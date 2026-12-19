@@ -29,8 +29,19 @@ func LoadParsedPackage(path string) (*ParsedPackage, error) {
 // LoadParsedPackageWithBuildContext is LoadParsedPackage with an explicit
 // build context for companion Go schema selection.
 func LoadParsedPackageWithBuildContext(path string, ctx build.Context) (*ParsedPackage, error) {
+	return loadParsedPackage(path, nil, ctx)
+}
+
+// LoadParsedPackageFromSource parses a saved GSX package with the editor's
+// source for path. The caller owns the returned snapshot and must Release it.
+// The source must remain immutable until Release.
+func LoadParsedPackageFromSource(path string, source []byte) (*ParsedPackage, error) {
+	return loadParsedPackage(path, source, build.Default)
+}
+
+func loadParsedPackage(path string, source []byte, ctx build.Context) (*ParsedPackage, error) {
 	p := &ParsedPackage{syntax: make(map[string]packageSyntax)}
-	files, err := loadPackage(path, func(path string, source []byte) (*ir.Program, error) {
+	files, err := loadPackageSource(path, source, func(path string, source []byte) (*ir.Program, error) {
 		tree, lang, prog, err := gosx.ParseAndCompileFileWithBuildContext(path, source, ctx)
 		if err != nil {
 			tree.Release()

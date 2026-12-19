@@ -179,10 +179,14 @@ func mustJSON(t *testing.T, v any) string {
 	return strings.ReplaceAll(string(b), "%", "%%")
 }
 
-func decalBrowser(t *testing.T, backend string) (context.Context, func()) {
+func decalBrowser(t *testing.T, backend string, extraFlags ...string) (context.Context, func()) {
 	t.Helper()
-	browser, err := browsertest.Start(t.Context(), e2eChromePath(t), "--no-sandbox", "--mute-audio", "--window-size=900,520")
+	flags := []string{"--no-sandbox", "--mute-audio", "--window-size=900,520"}
+	browser, err := browsertest.Start(t.Context(), e2eChromePath(t), append(flags, extraFlags...)...)
 	if err != nil {
+		if os.Getenv("GOSX_REQUIRE_CHROME") == "1" || waterRequireWebGPU() {
+			t.Fatalf("required chrome unavailable: %v", err)
+		}
 		t.Skipf("chrome unavailable: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(browser.Context, 240*time.Second)

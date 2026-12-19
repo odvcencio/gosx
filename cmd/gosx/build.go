@@ -186,6 +186,17 @@ func writeBrotliSidecarIfSmaller(path string, data []byte) error {
 }
 
 func writeCompressedSidecarsIfSmaller(path string, data []byte) error {
+	// Each codec writes a separate sidecar. Keep small inputs synchronous and
+	// overlap gzip with the costlier Brotli encoder on larger assets.
+	if len(data) >= 32*1024 {
+		done := make(chan error, 1)
+		go func() { done <- writeGzipSidecarIfSmaller(path, data) }()
+		brotliErr := writeBrotliSidecarIfSmaller(path, data)
+		if err := <-done; err != nil {
+			return err
+		}
+		return brotliErr
+	}
 	if err := writeGzipSidecarIfSmaller(path, data); err != nil {
 		return err
 	}

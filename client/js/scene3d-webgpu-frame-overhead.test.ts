@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const { transpileRuntimeSource } = require("./runtime-source.ts");
 const { createBoardWebGPUHarness, bundleBoxes, flushAsyncWork, deviceCallSnapshot, bundleMeshScene } = require("./runtime-test-harness.ts");
 
+/** @param {{ zeroFrameStamps?: boolean, post?: boolean, timing?: boolean, optIn?: boolean, asyncScopes?: boolean, perf?: boolean, mesh?: boolean, postTail?: string, passStampsMS?: number[] | null }} [options] */
 async function setup({ zeroFrameStamps = false, post = false, timing = false, optIn = false, asyncScopes = false, perf = false, mesh = false, postTail = "toneMapping", passStampsMS = null } = {}) {
   let now = 0;
   const resolves = [];
@@ -126,6 +127,8 @@ test("WebGPU frame attributes report the samples and target format the frame dre
 
 test("WebGPU scaled and unknown trailing effects retain the present blit", async () => {
   const h = await setup({ post: true });
+  const presentFilter = /** @param {{ bindGroups: Array<{ slot: number, group: { desc: { entries: Array<{ binding: number, resource: { desc: { magFilter: string } } }> } }> }> }} pass */ (pass) => pass.bindGroups.find(bg => bg.slot === 0).group.desc.entries
+    .find(entry => entry.binding === 1).resource.desc.magFilter;
   try {
     for (const scale of [0.5, 1, 0.5, 1]) {
       h.bundle.postFXMaxPixels = scale === 1 ? 0 : 640 * 480 / 4;
@@ -135,10 +138,12 @@ test("WebGPU scaled and unknown trailing effects retain the present blit", async
       assert.equal(passes.length, scale === 1 ? 7 : 8);
       assert.equal(passes.at(-1).draws[0].pipeline.desc.fragment.module.label,
         scale === 1 ? "post-toneMapping" : "post-present");
+      if (scale !== 1) assert.equal(presentFilter(passes.at(-1)), "linear");
     }
     h.bundle.postEffects.push({ kind: "unknown" });
     await h.frame(768);
     assert.equal(h.fake.state.renderPasses.at(-1).draws[0].pipeline.desc.fragment.module.label, "post-present");
+    assert.equal(presentFilter(h.fake.state.renderPasses.at(-1)), "nearest");
     h.bundle.postEffects = [];
     await h.frame(1024);
     assert.equal(h.mount.__gosxScene3DWebGPUStats.postChain, undefined, "prior post results must not survive a post toggle");
@@ -295,6 +300,7 @@ test("WebGPU pass timing ends the frame with a marker that loads the presented i
 
 test("On a tile GPU the governor sheds quality for a GPU-bound post chain and keeps it for CPU-bound frames", async () => {
   const { createAdaptiveQualityHarness } = require("./runtime-test-harness.ts");
+/** @param {number[]} passStampsMS @param {number} frameGapMS */
   async function samplesFrom(passStampsMS, frameGapMS) {
     const h = await setup({ timing: true, zeroFrameStamps: true, post: true, passStampsMS });
     try {
@@ -314,7 +320,7 @@ test("On a tile GPU the governor sheds quality for a GPU-bound post chain and ke
   const cpuBound = await samplesFrom([0, 1, 1.5, 4, 4.5, 5], 40);
   assert.ok(gpuBound.length > 0 && gpuBound.every(s => s.gpuMS === 30 && s.scope === "frame-end-marker"), "the frame span reaches the governor, though the marker began before the main pass ended");
   assert.ok(cpuBound.length > 0 && cpuBound.every(s => s.gpuMS === 5), "GPU time, not the page's frame interval");
-  for (const [samples, sheds, label, cpuMS, gapMS] of [[gpuBound, true, "GPU-bound frames shed quality", 3, 16], [cpuBound, false, "CPU-bound frames keep quality", 30, 34]]) {
+  for (const [samples, sheds, label, cpuMS, gapMS] of [[gpuBound, true, "GPU-bound frames shed quality", 3, 16], [cpuBound, false, "CPU-bound frames keep quality", 30, 34]] as const) {
     const q = createAdaptiveQualityHarness({ qualityTier: "full", adaptiveBudget: "gpu" });
     const initial = q.state.activeTier;
     for (let i = 0; i < 40; i++) {

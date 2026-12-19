@@ -1,0 +1,12 @@
+{
+  "name": "@gosx/scene3d-bench",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.5",
+  "dependencies": {
+    "@babylonjs/core": "9.40.0",
+    "esbuild": "0.28.2",
+    "playcanvas": "2.25.0",
+    "three": "0.187.0"
+  }
+}

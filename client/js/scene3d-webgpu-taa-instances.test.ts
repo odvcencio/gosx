@@ -63,7 +63,7 @@ function stubEncoder(log) {
 }
 
 // scene: one instanced mesh whose matrices the test changes between frames.
-function scene({ trackInstances = true, blend = "opaque" } = {}) {
+function scene({ trackInstances = true, blend = "opaque", motionBlur = false, taa = true, velocityOnly = false } = {}) {
   const writes = [], log = [], modules = [], mount = {};
   const device = stubDevice(writes, modules);
   const mesh = { id: "ball", count: 2, matrices: new Float32Array(32), blend };
@@ -73,7 +73,10 @@ function scene({ trackInstances = true, blend = "opaque" } = {}) {
     previousSkin: () => null, skinRecord: () => null, bindPositions: () => true, bindIndices: () => 0, canvas: () => ({ parentNode: mount }),
     instanced: { count: (m) => m.count, data: (m, n) => m.matrices.subarray(0, n * 16), geometry: () => ({ vertexCount: 36, positions: [] }), positions: () => ({ tag: "positions" }) },
   }));
-  const effects = [{ kind: "taa", trackInstances }];
+  const effects = [
+    ...(motionBlur ? [{ kind: "motionBlur", trackInstances: velocityOnly && trackInstances }] : []),
+    ...(taa ? [{ kind: "taa", trackInstances }] : []),
+  ];
   const projection = new Float32Array(32);
   projection.set([1.2, 0, 0, 0, 0, 1.6, 0, 0, 0, 0, -0.5, -1, 0, 0, -0.05, 0], 16);
   let now = 0;
@@ -182,4 +185,37 @@ test("the velocity readback is absent from the frame's commands while its switch
   assert.equal(result.format, "rgba16float");
   assert.equal(result.data.length, 320 * 180 * 4);
   assert.match(result.channels.a, /reactive mask/, "the result says what each channel means");
+});
+
+test("motion blur receives a moving opaque instance's velocity when TAA tracks it", () => {
+  for (const options of [
+    { taa: true, trackInstances: true },
+    { taa: true, trackInstances: false },
+    { taa: false, trackInstances: true },
+  ]) {
+    const s = scene({ ...options, motionBlur: true });
+    s.step();
+    s.step();
+    s.mesh.matrices[12] += 0.25;
+    const commands = s.step();
+    assert.ok(s.temporal.velocityView(), "motion blur reads the velocity attachment");
+    const tracked = options.taa && options.trackInstances;
+    assert.equal(commands.includes("pipeline:gosx-taa-velocity-instanced"), tracked);
+    assert.equal(s.temporal.stats().taaInstancedVelocityDraws, tracked ? 1 : 0);
+    assert.equal(instancedDraws(commands).length, tracked ? 1 : 0);
+  }
+});
+
+test("the upscaler's velocity-only pass tracks an opaque mover without accumulating TAA history", () => {
+  for (const trackInstances of [true, false]) {
+    const s = scene({ trackInstances, taa: false, motionBlur: true, velocityOnly: true });
+    s.step();
+    s.step();
+    s.mesh.matrices[12] += 0.25;
+    const commands = s.step();
+    assert.equal(instancedDraws(commands).length, trackInstances ? 1 : 0);
+    assert.equal(commands.includes("pipeline:gosx-taa-velocity-instanced"), trackInstances);
+    assert.ok(!commands.some(c => c.startsWith("pass:gosx-taa-resolve")));
+    assert.ok(s.temporal.velocityView());
+  }
 });

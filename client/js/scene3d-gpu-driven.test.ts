@@ -488,6 +488,12 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
   const { harness, api } = await gpuDrivenHarness({});
   const F32 = require("node:vm").runInContext("Float32Array", harness.env.context);
   let fingerprintCalls = 0;
+  const origScale = api.sceneInstancedMaxTransformScale;
+  let scaleScans = 0;
+  api.sceneInstancedMaxTransformScale = (tf: Float32Array, count: number) => {
+    scaleScans++;
+    return origScale(tf, count);
+  };
   const origFingerprint = api.sceneInstanceTransformFingerprint;
   api.sceneInstanceTransformFingerprint = function(tf: any, count: any) {
     fingerprintCalls += 1;
@@ -529,6 +535,22 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     const afterBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
     assert.equal(afterBump, beforeBump + 1, "bumping transformRevision triggers input buffer upload");
 
+    // Equal revisions describe reuse of the same array only. A replacement
+    // array can come from a new stream with its own revision counter.
+    const replacement = new F32(revState.instancedMeshes[0].transforms);
+    replacement[12] += 8;
+    revState.instancedMeshes[0].transforms = replacement;
+    for (let i = 0; i < 2; i++) {
+      const next = api.createSceneRenderBundle(
+        64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+        [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(revState), [], [], [], 0, false,
+      );
+      harness.renderer.render(next, { width: 64, height: 64 }, { nowMS: 5004 + i * 4, active: true });
+      assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length,
+        afterBump + 1, "replacement with unchanged revision uploads once");
+    }
+    assert.equal(fingerprintCalls, 0);
+
     const mutTf = new F32(transformsFor(256));
     const mutState = api.createSceneState({
       scene: { instancedMeshes: [{ id: "mutable-culled", count: 256, kind: "box", transforms: mutTf }] },
@@ -554,7 +576,9 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     assert.ok(fingerprintCalls >= 2, "unowned mutable transforms must keep fingerprinting");
     const mutAfter = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
     assert.equal(mutAfter, mutBefore + 1, "in-place mutation without transformRevision must upload via fingerprint");
+    assert.equal(scaleScans, 0, "the built-in kernel scales each sphere on the GPU");
   } finally {
+    api.sceneInstancedMaxTransformScale = origScale;
     api.sceneInstanceTransformFingerprint = origFingerprint;
     harness.renderer.dispose();
   }
@@ -593,8 +617,35 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
     harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: tMS, active: true });
     await flushAsyncWork();
   };
-  await renderOnce(0);
-  await renderOnce(16);
+  const maxScale = api.sceneInstancedMaxTransformScale;
+  const scans: number[] = [];
+  api.sceneInstancedMaxTransformScale = (tf: Float32Array, count: number) => {
+    scans.push(count);
+    return maxScale(tf, count);
+  };
+  try {
+    await renderOnce(0);
+    const direct = mainPasses(harness.fake).at(-1);
+    const buffers = harness.fake.state.buffers;
+    const matrices = buffers.find((b: any) => label(b) === "gosx.cull.input");
+    const visible = buffers.find((b: any) => label(b) === "gosx.cull.output");
+    assert.ok(direct.vertexBuffers.some((v: any) => v.buffer === matrices),
+      "the initial direct draw must bind the same matrices as the subsequent cull");
+    assert.ok(!direct.vertexBuffers.some((v: any) => v.buffer === visible), "the first draw cannot read the unfilled output");
+    assert.equal(matrices.size, 256 * 64, "the built-in input holds just the live matrices");
+    assert.equal(visible.size, 256 * 80, "the built-in output cannot exceed the live count");
+    assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => c.buffer === matrices).length, 1,
+      "the warm-up draw needs initialized transforms");
+    await renderOnce(16);
+    await renderOnce(32);
+    assert.deepEqual(scans, [256], "only the custom kernel needs a CPU radius bound, once per revision");
+    const inputs = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input");
+    assert.deepEqual(inputs.map((c: any) => c.data.byteLength), [256 * 64, 256 * 80], "built-in uploads matrices and custom uploads records");
+    assert.equal(inputs[0].buffer, matrices, "pipeline readiness must not cause a second matrix upload");
+    assert.equal(inputs[1].buffer.size, 320 * 80);
+  } finally {
+    api.sceneInstancedMaxTransformScale = maxScale;
+  }
   const drawArgsBufs = harness.fake.state.buffers.filter((b: any) => label(b) === "gosx.cull.drawArgs");
   assert.ok(drawArgsBufs.some((b: any) => b.size === 20), "built-in indexed cull allocates 20B DrawIndexedIndirect args");
   assert.ok(drawArgsBufs.some((b: any) => b.size === 16), "custom-kernel cull preserves 16B drawIndirect args");
@@ -603,5 +654,27 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
   assert.ok(main.drawIndexedIndirects[0].indexBuffer, "index buffer is bound before drawIndexedIndirect");
   assert.equal(main.drawIndexedIndirects[0].buffer.size, 20);
   assert.ok(main.drawIndirects.some((d: any) => d.buffer.size === 16), "custom-kernel indexed mesh keeps 16B drawIndirect");
+  harness.renderer.dispose();
+});
+
+test("built-in culling falls back before allocating buffers beyond device limits", async () => {
+  const { harness, api } = await gpuDrivenHarness({});
+  const fake = harness.fake;
+  const before = fake.state.buffers.length;
+  for (const limits of [
+    { maxStorageBufferBindingSize: 257 * 80 - 1 },
+    { maxBufferSize: 257 * 80 - 1 },
+    { maxComputeWorkgroupsPerDimension: 4 },
+  ]) {
+    const device = { ...fake.device, limits };
+    const sys = api.createSceneInstancedCullSystem(device, { id: "large", count: 257 }, { matrixInput: true });
+    assert.equal(sys, null, JSON.stringify(limits));
+    assert.equal(fake.state.buffers.length, before, "an unsupported cull must not partially allocate");
+  }
+  const limits = { maxStorageBufferBindingSize: 257 * 80, maxBufferSize: 257 * 80, maxComputeWorkgroupsPerDimension: 5 };
+  const exact = api.createSceneInstancedCullSystem({ ...fake.device, limits }, { count: 257 }, { matrixInput: true });
+  assert.equal(exact.capacity, 257);
+  assert.equal(exact.outputBuf.size, limits.maxStorageBufferBindingSize);
+  exact.dispose();
   harness.renderer.dispose();
 });

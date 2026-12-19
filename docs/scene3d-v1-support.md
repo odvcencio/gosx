@@ -1,5 +1,7 @@
 # Scene3D v1 support contract
 
+Use the [renderer reference](scene3d-renderers.md) to check feature availability and material approximations on each browser backend.
+
 This document defines the narrow Scene3D v1 boundary. It is a convergence
 contract, not a claim of generic Three.js parity and not a claim that every
 row is complete today. The executable source of truth is
@@ -181,18 +183,17 @@ dashboards, and interactive scenes. Its supported boundary is:
   translation, rotation, scale, and morph weights. The existing mixer
   play/stop/fade/loop/weight surface is the v1 action boundary.
 - The currently tested standard material/texture subset is supported.
-  Meshopt- and Draco-compressed geometry fails closed with named errors.
-  `KHR_texture_basisu` is not silently advertised: renderer KTX2 block upload
-  and glTF Basis import are separate browser capabilities. Asset-pipeline normalization is a separate area, and this row
-  makes no asset-pipeline support claim.
+  The browser decodes meshopt directly. The asynchronous loader can use
+  [self-hosted Draco and Basis decoders](scene3d-codecs.md). Draco handles
+  triangles and Basis decodes the base level of single-face KTX2 images.
+  Native GPU block upload and glTF transcoding have separate requirements.
 - Desktop orbit/fly/first-person controls, pointer lock, picking, object drag,
   and transform-gizmo commits are the v1 interaction boundary.
-- Supported browser post effects preserve declaration order. The native
-  renderer does not run custom post shaders: a pass with WGSL is an identity
-  passthrough on the headless device, and a pass without WGSL is skipped. Each
-  one is reported as a diagnostic (`scene.native.custom_post_passthrough` or
-  `scene.native.custom_post_skipped`) that names the pass. This is not browser
-  parity.
+- Browser post effects run in declaration order. Native rendering runs custom
+  passes with a supported WGSL fragment shader. A pass without WGSL produces
+  `scene.native.custom_post_skipped`. Headless previews can run a registered
+  Go implementation for the same pass. Without one, they copy the input and
+  report `scene.native.custom_post_passthrough` with the pass name.
 - Hub updates either emit complete commands or reject a remount-required diff
   atomically. Generic hydration must not discard Scene3D command output.
 - A corpus route must publish measured p95/p99 frame evidence and stay inside
@@ -283,52 +284,115 @@ without a jump:
 
 | Corpus ID | Current state | Closure needed |
 | --- | --- | --- |
-| `gltf-single-buffer-textured` | enforced | Single-BIN GLB with embedded PNG and standard PBR material produces four texture colors in native WebGL2 canvas pixels and production WebGPU pixels from the proof-private target. A white-image control fails both color oracles; actual WebGPU canvas presentation still requires release-pinned hardware evidence. |
+| `gltf-single-buffer-textured` | enforced | The embedded PNG must produce four texture colors. Hosted checks include a white-image control. The hardware run checks screenshots of both presented canvases. |
 | `gltf-multi-buffer-external` | enforced | Indexed data-URI and same-origin external buffers are tested. |
 | `glb-bin-plus-external` | enforced | GLB BIN buffer 0 plus external buffer 1 is tested. |
 | `gltf-sparse-embedded-image` | enforced | Sparse overlays and embedded bufferView images are tested. |
-| `gltf-meshopt-rejection` | enforced | Meshopt input fails closed with a named error. |
-| `gltf-draco-rejection` | enforced | Draco input fails closed with a named error. |
-| `gltf-basis-ktx2-policy` | enforced | Basis import degradation and renderer KTX2 upload are separate browser facts; the asset pipeline owns that policy separately. |
-| `gltf-cubic-trs-morph` | enforced | Analytic fixture covers TRS, morph weights, clamps, seeks, native WebGL2 canvas pixels, and production WebGPU renderer pixels from the exact proof-private target. Actual WebGPU canvas presentation remains part of the release-pinned hardware completion obligation. |
+| `gltf-meshopt-rejection` | enforced | The loader decodes compressed GLBs to the same mesh as uncompressed GLBs. If the decoder is missing, the error names `EXT_meshopt_compression`. |
+| `gltf-draco-rejection` | enforced | A required Draco primitive fails with a named error when no decoder is configured. |
+| `gltf-basis-ktx2-policy` | enforced | The loader initializes the optional Basis decoder on demand. Separate checks cover missing decoders and direct KTX2 upload. |
+| `gltf-cubic-trs-morph` | enforced | Hosted checks compare TRS and morph channels to the cubic fixture. Hardware checks compare the projected silhouette to the analytic pose at three clip times. Seeking back to zero must restore the same pixels. |
 | `nested-group-scale-pick` | enforced | Nesting is proven in Go: scene lowering and `scene.RaycastGraph` handle nested non-uniform scale (`scene/group_scale_affine_test.go`), and VM lowering does too (`client/vm/scene_group_scale_test.go`). Rendering and pick are proven per backend. WebGPU and WebGL2 (hosted Chrome, `scene3d-v1-browser-renderer-proof`): the renderer draws one triangle under a scaled, reflected parent matrix, and a pointer pick at a pixel only the scaled triangle covers reports the world point and depth derived from that matrix; the check fails if the pick ignores the scale. Native preview (Go test `TestHeadlessNestedGroupScaleNormalsWindingAndPick`): the lit path shades with the inverse-transpose normal, discards fragments whose winding disagrees with the matrix's orientation, and its pick agrees with `scene.RaycastGraph`, under nested non-uniform scale, a reflection and nested uniform scale. Not proven: the browser fixture hand-writes one pre-composed parent matrix instead of nesting groups, the browser proof checks pick and transforms but not normals, and the native shadow depth pass does not yet discard by orientation. |
 | `desktop-controls-picking` | enforced | Orbit/first-person controls and picking stay inside the v1 boundary. |
-| `desktop-gizmo-commit` | blocked | Add one end-to-end fly/pointer-lock/object-drag/gizmo commit proof. The Node tests in `client/js/w1-gpu-wireup.test.mts` and the Go test `TestV1DesktopGizmoCommitEndToEndProof` exercise these paths against fake devices; they do not count as the end-to-end proof. |
+| `desktop-gizmo-commit` | enforced | The desktop browser proof drives fly controls with pointer lock, drags a mesh and verifies one transform commit and its output signal on WebGPU and WebGL2. |
 | `ordered-post-custom-uniforms` | enforced | Two Node tests (WebGPU and WebGL2, run against fake GPU devices, not real-GPU evidence) run a custom pass, tone mapping, and a second custom pass in declaration order, then send a live uniform patch through the post-uniforms scene command. The next frame uploads the new value and creates no shader module, pipeline, or program. They cover custom passes around tone mapping. |
-| `native-preview-degradation` | enforced | One Go test in `render/bundle` shows that on the headless device a custom post pass draws the same pixels as no pass and that the pass is reported by name; one Go test in `scene/preview` checks that the preview entry points return that diagnostic (it does not compare pixels). The native renderer still does not execute custom post shaders; it now says so. A pass whose pipeline fails to build on the headless device is not reported separately. |
+| `native-preview-degradation` | enforced | The `render/bundle` tests check the pixels for a registered headless post effect and the identity fallback when it has no CPU implementation. The `scene/preview` tests check that callers receive the diagnostic. |
 | `hub-command-diff` | enforced | Diffable fields produce a lossless command stream. |
 | `hub-remount-atomic-reject` | enforced | Remount fields reject before mutation or watcher notification. |
-| `scene-p95-budget-route` | blocked | Add a dedicated corpus route and measured p95/p99 evidence. The Node tests in `client/js/w1-gpu-wireup.test.mts` and the Go test `TestV1SceneP95BudgetRouteProof` check the budget arithmetic on synthetic frame times; they are not measured frame evidence. |
+| `scene-p95-budget-route` | enforced | The hardware runner records both backends on a clean revision. `scripts/scene3d-frame-evidence.mts` recalculates p95 and p99 from every submitted interval and checks the runtime hashes and budgets. |
 | `static-shadow-layer` | enforced | `StaticShadow` meshes cast into one extra depth layer per directional light, fitted to the marked meshes and drawn only when the light direction or a marked mesh changes. Proven by layer: the Go IR carries the flag (`scene/static_shadow_test.go`); the native renderer draws the layer once and keeps marked meshes out of the cascades (`render/bundle/static_shadow_test.go`), and the headless rasterizer shades geometry the cascades miss (`TestStaticShadowShadowsGeometryTheCascadesMiss`); the WebGPU and WebGL2 passes, layer counts and uniforms are Node contract tests on the fake device (`client/js/scene3d-static-shadow.test.ts`). Pixels on a real GPU: `TestStaticShadowOnTheGPU` (`e2e/scene3d_static_shadow_e2e_test.go`) compares both browser backends with a cascade-shadowed reference and the native oracle; it runs on a GPU runner and is not a CI lane. Not supported, and not drawn silently: spot lights, skinned, crowd and instanced meshes ignore the flag, and custom Selena materials that sample the cascades by hand do not read the layer. |
 | `generic-adapter-command-envelope` | enforced | ABI 4 returns a strict versioned initial-command envelope; real WebGL2/WebGPU WASM mounts prove stale suppression, targeted hub application, and atomic remount rejection. |
 
+## Features beyond the v1 checks
+
+Use the table above to see which behaviors CI verifies for v1. Several other
+features have narrower tests or require application code.
+
+- The [animation graph](scene3d-animation.md) blends masked layers and can
+  retarget clips. The [rig tests](../client/js/scene3d-animation-graph.test.mts)
+  check two-bone IK, foot placement and retargeting across different rigs.
+- [GoSX Studio](scene3d-studio.md) can preview materials locally or connect to
+  a running project. Editing a preview and saving a source file are separate
+  operations.
+- The [WebXR helper](scene3d-xr.md) supplies a view and projection for each
+  eye on WebGL2. The application draws each view. Test it on the target headset.
+- [Draco and Basis](scene3d-codecs.md) require self-hosted decoders for assets
+  without an ordinary fallback. The browser ships its meshopt decoder with the
+  glTF loader.
+
 ## Explicit non-goals
 
-The following are outside the Scene3D v1 contract unless a later decision adds
-their dependency, byte, and certification cost:
+The v1 release checks do not require the following features.
 
-- generic Three.js feature parity or generic performance superiority;
-- WebXR/XR;
-- runtime meshopt, Draco, or BasisLZ transcoders (build-time normalization is
-  permitted as a separate feature);
-- IK, retargeting, broad animation state machines, CSG, NURBS, Studio, or a
-  modeling kernel;
-- advanced TAA, SSR, or motion-blur pipelines;
-- full native visual parity or macOS/Linux native renderer parity;
-- general mobile touch/pinch/gamepad Scene3D controls;
-- SH light probes, custom vertex attributes, and point shadows as v1 completion
-  requirements;
-- alpha-mask-aware shadow-caster silhouettes as a v1 completion requirement.
-  Alpha cutoff is supported on visible PBR surfaces, but the current depth-only
-  directional and spot shadow passes cast the closed mesh silhouette.
+- Feature or performance parity with other engines across all workloads.
+- WebXR headset certification.
+- Bundled Draco and Basis decoders or compressed texture passthrough from glTF.
+- Comprehensive animation and Studio workflows, CSG, NURBS or a modeling kernel.
+- Advanced TAA, SSR or motion blur.
+- Full visual parity among native renderers on macOS and Linux.
+- General mobile touch, pinch and gamepad controls.
+- SH light probes, custom vertex attributes and point shadows.
+- Alpha-mask-aware shadows across every caster path. WebGPU and WebGL2 apply a
+  material's cutoff on supported meshes with UVs and a ready base texture.
+  Native and headless bundle shadows also test texture alpha. Paths without the
+  required texture or coordinates can still cast a closed silhouette.
+
+## What the hosted browser checks cover
+
+The hosted CUBICSPLINE test compares poses and rendered pixels on a private
+WebGPU texture. Actual WebGPU canvas presentation remains part of the release-pinned hardware
+check. Use the GPU procedure below to verify presentation and frame timing.
 
 ## Completion rule
 
 Scene3D v1 is ready only when the manifest has no `blocked` rows, the named CI
 lanes are green, budget changes are backed by measurements, and real WebGPU
-hardware evidence exists for the release-pinned corpus. Passing the manifest
-shape test alone proves that the contract is coherent; it does not certify the
-blocked cases.
+hardware evidence exists for the release-pinned corpus. The manifest check
+verifies that each case names its tests and CI owner. It cannot verify the
+hardware run.
+
+### Check a release on a GPU
+
+The `water-webgpu-certification` job runs on trusted branches when the
+repository has a `WATER_WEBGPU_RUNNER` label. Set `WATER_WEBGPU_CHROME` to
+the Chrome executable on that runner. The job uploads the revision, adapter,
+script hashes, frame intervals, canvas captures and inspector screenshots.
+It also checks the cutout shadows, sky lighting, motion vectors, material maps,
+post effects, neural models, meshlet draws, crowd culling and GPU sorting on
+the same machine.
+A skipped job leaves the release without hardware evidence.
+
+To reproduce the run, use a clean checkout, Node 22.23.4 or later, Chrome
+with hardware acceleration and `playwright-core@1.58.2`. Set
+`GOSX_CHROME_BIN` to the executable. Keep the output outside the checkout.
+
+```sh
+out=$(mktemp -d)
+node scripts/scene3d-browser-proof.mts --release="$(git rev-parse HEAD)" --frames=1800 --out="$out"
+node scripts/scene3d-frame-evidence.mts "$out"
+```
+
+The second command rechecks an extracted artifact against the current commit,
+including the raw intervals and the size of the drawing buffer. The material
+check uses physical lighting so the packed occlusion channel affects indirect
+diffuse light. It turns parallax off and back on, then checks that the original
+surface returns. The inspector stays open for all three captures.
+
+Each backend draws 49 objects at 640 × 360 while the camera moves. The first 90 frames
+warm the renderer. The next 1,800 frame intervals determine p95 and p99
+under the `scene3d` profile in `perf/budgets/default.json`. Use
+`--scale=3 --extra=1951` without `--release` to profile 2,000 objects at
+1920 × 1080. Keep that stress run separate from release results.
+
+To check crowd culling on the same adapter, run the following command.
+
+```sh
+node scripts/scene3d-crowd-webgpu-bench.mts --verify agents=5000,7800 frames=240
+```
+
+The check compares the final image with culling off, frustum culling on
+and occlusion culling on. It checks indirect draw counts and queue submissions
+and allows two pixels at equal-depth edges to change at 640 × 360.
 
 ## Frame completion timing
 
@@ -349,10 +413,11 @@ does not consume the sample used by adaptive quality.
   `EXT_disjoint_timer_query_webgl2` around the full render call. Both include
   water, world geometry, and post effects. They exclude display scanout and
   asset uploads that occur outside the frame.
-  With WebGPU GPU-driven crowds (`scene.GPUDriven`), the crowd frustum culls
-  for the camera and shadow lights run in a separate command buffer that is
-  submitted before the frame's, so `gpuMS` no longer counts them. The occlusion
-  cull stays in the frame and is counted.
+  On NVIDIA adapters, the frame encoder also runs the GPU-driven crowd
+  frustum checks for the camera and shadow lights. Their time is included in
+  `gpuMS`. Other adapters submit those checks separately to avoid a device
+  loss seen on Metal. The time spent on those separate checks is excluded.
+  All adapters count the in-frame occlusion check.
 - `source` is `gpu-timestamp`, `webgl-timer`, or `none`. `scope` is `frame`.
   `frameSeq` identifies the measured frame; asynchronous readback can lag the
   current frame. `atMS` is the time when the result was read.
@@ -371,11 +436,23 @@ context loss invalidates GPU samples. Renderer replacement starts a new ring.
 
 ### HDR post processing
 
-When a WebGPU scene has post effects, the scene, auxiliary, bloom, and MSAA color targets use `rgba16float`. The canvas keeps its preferred presentation format. The final blit converts the last post target to that format. Resize and post-effect changes rebuild targets and pipelines with matching formats.
+When a WebGPU scene has post effects, the scene, auxiliary, bloom and MSAA
+color targets use `rgba16float`. The canvas keeps its preferred presentation
+format. At full resolution the last tone map, color grade, vignette or FXAA
+pass can write directly to the canvas. If the renderer needs a separate
+presentation pass, it copies one texel per pixel at full resolution and
+filters linearly when scaling. Resize and post-effect changes rebuild
+targets and pipelines with matching formats.
 
 The tone-map effect applies the same display transfer as WebGL. Linear, ACES, and Reinhard modes apply gamma 2.2 after the curve. Filmic already includes its output response and gets no second transfer. Put bloom before tone mapping to select radiance above one. An explicit tone-map effect remains required; an identity or custom-only chain does not gain an implicit curve. Custom shader color conventions remain the author’s responsibility.
 
 Set `scene.Bloom{Mode: "mip"}` to opt into mip-chain bloom on WebGL2 and WebGPU. The prefilter clamps linear RGB to 64, uses the maximum color channel for brightness, and applies a soft knee of half the threshold. `Scale` remains the prefilter resolution factor, defaulting to 0.5. Up to six levels halve each dimension, stopping before the short side would fall below eight pixels; a smaller initial target still works as one level. Each reduction uses 13 bilinear taps (outer offsets of two source texels and inner diagonals of one), with normalized weights. Upsampling adds a 3×3 tent with weights `[1, 2, 1] × [1, 2, 1] / 16` into separate scratch targets. The tent radius is `Radius / 5`, clamped to 0.25–2 source texels, with a default of one. The scene receives the resulting bloom multiplied by `Strength` in linear HDR before the following tone map. Resize and disposal release all levels and scratch targets. Empty and unknown modes retain the existing algorithm and emit no mode key from Go.
+
+### Lighting a new scene
+
+Load a model without adding any lights to preview its materials. WebGPU and WebGL2 light it from a cool sky and a warm ground, with a little ambient fill. This uses the existing hemisphere shader and takes no light slot or shadow map. Unlit materials keep their authored colors.
+
+For a dark studio or a night scene, set the environment explicitly. For example, set `Environment.AmbientColor` to `"#000000"` with zero intensity. The renderer respects an explicit black environment. Adding lights selects the normal scene lighting path. A physical sky, an explicit lighting model or auto exposure also takes precedence over preview lighting.
 
 ### Browser sky
 
@@ -441,11 +518,11 @@ edge and a fast object does not smear over a still one in front of it.
 - `Strength`: the fraction of a frame the shutter is open, 0..1. Default 0.5, a 180 degree shutter.
 - `MaxBlur`: the longest blur in pixels at 1080p, 1..128, and never more than the tile size. Default 32.
 
-**Backends.** WebGPU blurs camera motion, rigid bodies and skinned meshes, using the motion vectors the renderer
-already draws for TAA (static geometry reprojects through the depth buffer and the previous view-projection; moving
-meshes write their own velocity). WebGL2 has no per-object velocity target, so it blurs camera motion only: a turning
-or moving camera blurs the view, while an object that moves in front of a still camera does not blur there. The
-effect needs `EXT_color_buffer_float` on WebGL2 and does nothing without it.
+**Backends.** WebGPU and WebGL2 reproject static surfaces from depth and the previous camera transform.
+Moving meshes write velocity into a separate texture, so a moving object can blur even when the camera stays
+still. The pass shares this texture with TAA and can generate it on its own without jittering the camera.
+WebGL2 needs `EXT_color_buffer_float`. The browser test moves a box in both directions with a fixed camera
+and reads back the signed motion vectors on both backends.
 
 **Adaptive quality.** The pass reads the active quality tier. The `survival`, `minimal` and `low` tiers skip it. The
 `reduced`, `balanced` and `medium` tiers draw the `low` preset whatever `Quality` says. Adaptive post-FX suppression

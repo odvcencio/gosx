@@ -468,10 +468,10 @@ test("pin source-level Metal >= 10k crowd limits and fixed guards across rendere
   // 4. S3D-13: the renderer splits the main pass once via
   //    wgpuExecuteOcclusionMainPassSplit, which ends the early pass, drives each
   //    host's encodeLateCull on the frame encoder, then opens the late pass and
-  //    draws through drawLatePass. Only the pre-frame beginFrame encoders remain
-  //    (crowdEncoder / gosx-gpu-driven-cull); no mid-frame gosx-gpu-driven-hiz
-  //    encoder is spawned or submitted.
-  assert.match(webgpuTS, /crowdEncoder\s*=\s*bundle\.gpuDriven\s*\?\s*s\.device\.createCommandEncoder/);
+  //    draws through drawLatePass. Unverified adapters keep the separate
+  //    frustum encoder. The Hi-Z dispatches stay on the frame encoder.
+  assert.match(webgpuTS, /bundle\.gpuDriven && !s\.inlineCull \? s\.device\.createCommandEncoder/);
+  assert.match(indirectTS, /!frame\.inlineCull && typeof device\.createCommandEncoder/);
   assert.match(webgpuTS, /gpuDriven\.beginFrame\(bundle,\s*encoder,/);
   assert.match(webgpuTS, /wgpuExecuteOcclusionMainPassSplit/);
   assert.match(webgpuTS, /encodeLateCull/);

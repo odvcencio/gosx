@@ -84,14 +84,15 @@ function normalizeCamera(opts: any): SplatCameraState {
 }
 
 function extractSplats(bundle: any): SplatNodeSnapshot[] {
-  const candidates = bundle?.splats ?? bundle?.nodes ?? [];
+  const candidates = bundle?.splats?.length ? bundle.splats : bundle?.nodes ?? [];
   return Array.isArray(candidates)
     ? candidates
         .filter((node: any) => node && (node.kind === 'splat' || bundle?.splats === candidates))
         .map((node: any, index: number) => ({
           ...node,
+          ...node.splat,
           id: String(node.id ?? `splat-${index}`),
-          src: String(node.src ?? node.source ?? ''),
+          src: String(node.splat?.src ?? node.src ?? node.source ?? ''),
         }))
         .filter((node: SplatNodeSnapshot) => !!node.src)
     : [];
@@ -283,7 +284,7 @@ const api = {
     }
   },
   prepareWebGPU(encoder: any, opts: any = {}) {
-    if (!opts?.bundle?.splats?.length) return;
+    if (!opts?.bundle?.splats?.length && !opts?.bundle?.nodes?.some((n: any) => n.kind === 'splat')) return;
     const mount = ensureMountForBundle(opts, true);
     if (!mount) return;
     const cam = normalizeCamera(opts);
@@ -292,14 +293,14 @@ const api = {
     mount.controller.prepareWebGPUSync(encoder, cam, opts);
   },
   drawWebGPU(pass: any, opts: any = {}) {
-    if (opts?.bundle && !opts.bundle.splats?.length) return;
+    if (opts?.bundle && !opts.bundle.splats?.length && !opts.bundle.nodes?.some((n: any) => n.kind === 'splat')) return;
     const mount = getMount(opts);
     if (!mount) return;
     const cam = mount.lastCamera ?? normalizeCamera(opts);
     mount.controller.drawWebGPUSync(pass, cam, opts);
   },
   drawWebGL(gl: any, opts: any = {}) {
-    if (!opts?.bundle?.splats?.length) return;
+    if (!opts?.bundle?.splats?.length && !opts?.bundle?.nodes?.some((n: any) => n.kind === 'splat')) return;
     const mount = ensureMountForBundle({ ...opts, owner: gl }, false);
     if (!mount) return;
     const cam = normalizeCamera(opts);
@@ -377,7 +378,7 @@ const api = {
     if (!mount || !entry) return false;
     mount.overridden = true;
     mount.deform.delete(entry.node.id);
-    const nextNode: SplatNodeSnapshot = { ...entry.node, src, ...(upAxis ? { upAxis } : {}) };
+    const nextNode: SplatNodeSnapshot = { ...entry.node, src, stream: undefined, ...(upAxis ? { upAxis } : {}) };
     mount.controller.upsertNode(nextNode);
     const splats = mount.controller.getVisibleEntries().map((e: any) => e.node);
     mount.lastSyncSignature = JSON.stringify(splats);
@@ -401,6 +402,10 @@ const api = {
     const active = mount.controller.getVisibleEntries();
     return {
       ...base,
+      streams: active.flatMap((entry: { node: { id: string } }) => {
+        const info = mount.controller.streamStats(entry.node.id);
+        return info ? [{ id: entry.node.id, ...info }] : [];
+      }),
       animating: states.some((s) => s.solver.isAnimating()),
       youngsModulus: states[0]?.solver.youngsModulus ?? 0,
       cageVertices: states.reduce((n, s) => n + s.cage.vertices.length / 3, 0),

@@ -81,6 +81,7 @@ test('loads and caches a PLY, applies CRDT-like add, patch, remove updates, and 
   assert.equal(disposed, 1);
   controller.removeNode('a');
   controller.removeNode('b');
+  assert.equal(controller.stats().cachedAssets, 0, 'last reference releases source bytes and parsed records');
   assert.equal(controller.stats().activeNodes, 0);
   assert.equal(disposed, 2);
   controller.dispose();
@@ -223,4 +224,46 @@ test('dispose aborts requests, releases passes, and is safe when repeated', asyn
   assert.equal(disposed, 1);
   assert.equal(signal?.aborted, false, 'completed requests do not need cancellation');
   assert.equal(controller.stats().activeNodes, 0);
+});
+
+test('splat controller loads trained lighting once and cancels obsolete model requests', async () => {
+  const global = globalThis as any;
+  const runtime = global.window ?? global;
+  const oldML = runtime.__gosx_scene3d_neural_mll_api, oldRelight = runtime.__gosx_scene3d_splat_relight_api;
+  const requests: AbortSignal[] = [];
+  const calls: unknown[] = [];
+  runtime.__gosx_scene3d_splat_relight_api = {};
+  runtime.__gosx_scene3d_neural_mll_api = {
+    async loadMLShaderBytes(url: string, signal: AbortSignal) {
+      requests.push(signal);
+      if (url === '/slow.mll') await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      return new Uint8Array([1, 2, 3]);
+    },
+  };
+  const controller = new Scene3DSplatController({
+    device: {}, fetchFn: async () => response(),
+    createWebGPURenderer: () => ({
+      ...mockPass(),
+      setRelighting(bytes, options) { calls.push([bytes, options]); return true; },
+    }),
+  });
+  try {
+    const node = { id: 'test', src: '/test.ply', relight: { model: '/light.mll', intrinsicMix: 0.7 } };
+    controller.syncFromSceneIR([node]);
+    controller.syncFromSceneIR([node]);
+    await controller.render(camera, {});
+    assert.equal(requests.length, 1);
+    assert.deepEqual(calls, [[new Uint8Array([1, 2, 3]), node.relight]]);
+    controller.upsertNode({ ...node, relight: { model: '/slow.mll' } });
+    const pending = controller.render(camera, {});
+    await new Promise(resolve => setImmediate(resolve));
+    controller.removeNode(node.id);
+    await pending;
+    assert.equal(requests[1]!.aborted, true);
+    assert.equal(calls.length, 1);
+  } finally {
+    controller.dispose();
+    runtime.__gosx_scene3d_neural_mll_api = oldML;
+    runtime.__gosx_scene3d_splat_relight_api = oldRelight;
+  }
 });

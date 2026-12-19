@@ -8,8 +8,7 @@ function wgpuPostfxModule(name: string, inert: any, resources: () => any) {
   Object.keys(inert).forEach(function(method: string) {
     if (method === "dispose") { out[method] = function() { var t = impl; impl = null; return t && t.dispose ? t.dispose() : undefined; }; return; }
     out[method] = function() {
-      var api = (window as any).__gosx_scene3d_postfx_webgpu_api;
-      if (!impl && api && api[name]) impl = api[name](resources, wgpuPostfxHelpers());
+      impl ||= (window as any).__gosx_scene3d_postfx_webgpu_api?.[name]?.(resources, wgpuPostfxHelpers());
       return (impl || inert)[method].apply(impl || inert, arguments);
     };
   });
@@ -45,21 +44,22 @@ function wgpuPostfxTemporalAA(resources: () => any) {
     resolve: function(_encoder: any, effects: any[]) { return effects; }, capturePreviousSkins: function() {}, velocityView: function(): any { return null; },
     reconstructedView: function(): any { return null; }, reconstructedTexture: (): any => null, selectDepthView: function(main: any) { return main; },
     stats: function() { return { taaActive: 0, taaHistoryValid: 0, taaMovers: 0, taaResets: 0 }; }, dispose: function() {} }, resources);
-  const taau = wgpuPostfxTAAU(resources), motion = [{ kind: "motionBlur" }];
-  let taauActive = false;
+  const taau = wgpuPostfxTAAU(resources), plain = [{ kind: "motionBlur" }], tracked = [{ kind: "motionBlur", trackInstances: true }];
+  const velocityOnly = (effects: any[]) => effects?.some(e => e?.kind === "taa" && e.trackInstances === true) ? tracked : plain;
+  let taauActive = false, motion = plain;
   return {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale?: boolean, bundle?: any) {
       const compute = postProcessing && wgpuPostfxFindTAAUConfig(effects, { bundle }) &&
         (window as any).__gosx_scene3d_taau_wgpu_api && typeof resources()?.device?.createComputePipeline === "function";
-      legacy.prepare(compute ? motion : effects, postProcessing, samples, compute ? false : upscale);
+      legacy.prepare(compute ? velocityOnly(effects) : effects, postProcessing, samples, compute ? false : upscale);
     },
     beginFrame: function(effects: any[], frame: any) {
       const cfg = frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
       const res = cfg && taau.beginFrame(frame, cfg);
       taauActive = !!res;
       if (!res) return legacy.beginFrame(effects, frame);
-      // Movers rasterize at the same jitter as the color pass, while writing
-      // velocities in unjittered UV space.
+      // Match color jitter when rasterizing movers. Velocities stay in unjittered UV space.
+      motion = velocityOnly(effects);
       legacy.beginFrame(motion, { ...frame, width: res.renderWidth, height: res.renderHeight,
         velocityJitter: res.jitter && [res.jitter[0] / 2, -res.jitter[1] / 2] });
       return true;
@@ -167,7 +167,7 @@ function wgpuPostfxVolumetrics(resources: () => any) {
       var updated = impl.update(encoder, { host: { inlineTiming }, config: wgpuBuildVolumetricConfig(effect, c),
         invViewProj: invVP || undefined, prevViewProj: (prevViewProj || vp) || undefined,
         shadowView: c.shadowView, shadowSampler: c.shadowSampler, shadowMatrix: c.shadowMatrix,
-        shadowLayer: c.shadowLayer, shadowBias: c.shadowBias,
+        shadowLayer: c.shadowLayer, shadowBias: c.shadowBias, viewMatrix: c.viewMatrix, shadowSlotData: c.shadowSlotData,
         skyTransmittanceLUT: c.skyTransmittanceLUT, skyViewLUT: c.skyViewLUT, skyLUTStrength: c.skyLUTStrength,
         cameraPos: camera ? [sceneNumber(camera.x, 0), sceneNumber(camera.y, 0), sceneNumber(camera.z, 0)] : [0, 0, 0] });
       if (vp) prevViewProj = vp;
@@ -276,10 +276,8 @@ function wgpuCreatePostRenderGraphManager(device: any, presentationFormat: strin
       const deferred = finalView && finalView === device.__gosxPipelineGuard?.canvasView;
       executor?.setExternal("final-output", deferred ? null : { view: finalView, texture: finalTexture });
     },
-    outputViewForPass: function(passIndex: number, currentTexView: any, finalView: any, directPresent: boolean): any {
-      if (directPresent) return finalView;
-      return otherColorView(currentTexView);
-    },
+    outputViewForPass: (_index: number, current: any, final: any, direct: boolean) =>
+      direct ? final : otherColorView(current),
     otherColorView,
     bloomTargets: function(passIndex: number): { aView: any; bView: any } | null {
       if (!executor) return null;
@@ -312,6 +310,8 @@ var WGSL_POST_DOF_PASSTHROUGH = "@group(0) @binding(0) var inputTex: texture_2d<
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return textureSampleLevel(inputTex, inputSamp, uv, 0.0); }";
 function wgpuPostfxDOFFragment(): string { return (window as any).__gosx_scene3d_postfx_webgpu_api?.dofFragment || WGSL_POST_DOF_PASSTHROUGH; }
 function wgpuPostfxDOFParams(effect: any, camera: any, width: number, height: number): Float32Array {
-  const fn = (window as any).__gosx_scene3d_postfx_webgpu_api?.dofParams;
-  return fn ? fn(effect, camera, width, height) : new Float32Array(8);
+  return (window as any).__gosx_scene3d_postfx_webgpu_api?.dofParams?.(effect, camera, width, height) ?? new Float32Array(8);
+}
+function wgpuPostBloomScale(scale: number): number {
+  return scale > 0 && scale <= 1 ? scale : 0.5;
 }

@@ -11,6 +11,7 @@ func TestParseRejectsMalformedMarkup(t *testing.T) {
 		name, markup, message, hint string
 		column                      int
 	}{
+		{"mismatched after Go", "wrap(1 + 2, <b>late</i>, 5)", "mismatched closing tag </i>; expected </b>", "replace </i> with </b>", 28},
 		{"mismatched", "<h2>Next steps</h3>", "mismatched closing tag </h3>; expected </h2>", "replace </h3> with </h2>", 23},
 		{"unclosed", "<h2>Next steps", "unclosed tag <h2>; expected </h2>", "add </h2>", 9},
 		{"nested missing close", "<div><h2>Next steps</div>", "mismatched closing tag </div>; expected </h2>", "close <h2> before this tag", 28},

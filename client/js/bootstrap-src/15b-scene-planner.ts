@@ -52,6 +52,25 @@
     }
   }
 
+  // A producer reusing a fixed array of static draw records can stamp it with
+  // a positive revision. It must advance the revision before editing any mesh
+  // fields, including matrices, visibility, bounds, or vertex storage. Keep the
+  // normal content hashes so a stamp never changes deterministic plan output.
+  function sceneStaticMeshCache(source, previous) {
+    const revision = source.staticMeshRevision;
+    if (!Number.isSafeInteger(revision) || revision <= 0) return null;
+    const rows = source.meshObjects;
+    if (!Array.isArray(rows) || !rows.length) return null;
+    if (previous && previous.revision === revision && previous.rows === rows &&
+        previous.count === rows.length) return previous;
+    for (const row of rows) {
+      if (!row || row.static !== true || !row.retainedGeometry || !row.directVertices ||
+          row.vertices?.immutable !== true || row.skin || row.computedMorph || row.cut ||
+          row._crowdBatch || row._crowdSkin || row._rigidImportedBatch || row.crowdMotion) return null;
+    }
+    return { revision, rows, count: rows.length, cssSeed: -1, planSeed: -1 };
+  }
+
   function prepareScene(ir, camera, viewport, lastPrepared, cssContext) {
     const plannerStartedAt = scenePlannerNow();
     const fullVertexHashScansBefore = scenePlannerTelemetryState.fullVertexHashScans;
@@ -59,7 +78,8 @@
     const initialSource = ir && typeof ir === "object" ? ir : {};
     const css = sceneCSSResolverContext(cssContext);
     css.nowMs = typeof cssContext === "object" && cssContext && cssContext.nowMs ? cssContext.nowMs : Date.now();
-    const cssInputSignature = sceneCSSInputSignature(initialSource);
+    const meshCache = sceneStaticMeshCache(initialSource, lastPrepared && lastPrepared.staticMeshes);
+    const cssInputSignature = sceneCSSInputSignature(initialSource, meshCache);
     const cssCache = lastPrepared && lastPrepared.cssCache;
     // Pass previous cache so var transitions can interpolate from old values
     css.prevCache = cssCache || null;
@@ -73,14 +93,18 @@
         : sceneResolveCSSBundleWithContext(initialSource, css, cssInputSignature);
     const source = cssResolved.ir;
     const resolvedCamera = camera || source.camera || {};
-    const signature = scenePreparedSignature(source, resolvedCamera, viewport);
+    const staticMeshes = !cssResolved.dynamic && source.meshObjects === initialSource.meshObjects ? meshCache : null;
+    const signature = scenePreparedSignature(source, resolvedCamera, viewport, staticMeshes);
     if (lastPrepared && lastPrepared.signature === signature) {
       scenePlannerTelemetryState.cacheHits += 1;
       lastPrepared.ir = source;
       // Equal render content can arrive in fresh per-frame mesh objects. The
       // renderer keys crowd/rigid batches by those identities, so cached pass
       // buckets must follow this bundle even when their ordering is unchanged.
-      lastPrepared.pbrPasses = refreshScenePBRPasses(source, lastPrepared.pbrPasses);
+      if (!staticMeshes || staticMeshes !== lastPrepared.staticMeshes) {
+        lastPrepared.pbrPasses = refreshScenePBRPasses(source, lastPrepared.pbrPasses);
+      }
+      lastPrepared.staticMeshes = staticMeshes;
       lastPrepared.camera = resolvedCamera;
       lastPrepared.viewport = viewport;
       lastPrepared.resolvedEnv = source.environment || {};
@@ -104,6 +128,7 @@
       camera: resolvedCamera,
       viewport,
       signature,
+      staticMeshes,
       passes: scenePreparedPassList(worldDrawPlan, pbrPasses),
       pbrPasses,
       worldDrawPlan,
@@ -375,13 +400,14 @@
     "id", "kind", "material", "materialIndex", "depthCenter", "vertexOffset",
     "vertexCount", "color", "opacity", "roughness", "metalness", "ior", "alphaCutoff",
     "specularIntensity", "specularColor", "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
+    "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "diffuseTransmission",
   ];
   const sceneCSSMaterialInputKeys = [
     "id", "name", "kind", "color", "opacity", "emissive", "roughness", "metalness", "ior",
     "specularIntensity", "specularColor", "alphaCutoff",
     "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "blendMode",
     "renderPass", "_blendModeDerived", "_renderPassDerived",
-    "depthWrite", "style", "size", "attenuation",
+    "depthWrite", "style", "size", "attenuation", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "diffuseTransmission",
   ];
   const sceneCSSLightInputKeys = [
     "id", "kind", "color", "groundColor", "intensity", "x", "y", "z",
@@ -393,6 +419,7 @@
     "roughness", "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "lineWidth", "x", "y", "z", "rotationX",
     "rotationY", "rotationZ", "spinX", "spinY", "spinZ",
     "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
+    "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "diffuseTransmission",
   ];
   const sceneCSSPointsInputKeys = [
     "id", "material", "materialIndex", "count", "color", "size", "opacity",
@@ -403,6 +430,7 @@
     "id", "kind", "material", "materialIndex", "count", "color", "roughness",
     "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "width", "height", "depth", "radius",
     "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
+    "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "diffuseTransmission",
   ];
   const sceneCSSLabelInputKeys = ["id", "color", "background", "borderColor", "offsetX", "offsetY", "opacity"];
   const sceneCSSSpriteInputKeys = ["id", "width", "height", "scale", "opacity", "offsetX", "offsetY"];
@@ -424,14 +452,19 @@
     "kind", "threshold", "intensity", "radius", "scale", "bias", "saturation", "contrast", "exposure",
   ];
 
-  function sceneCSSInputSignature(bundle) {
+  function sceneCSSInputSignature(bundle, meshCache = null) {
     let hash = 2166136261 >>> 0;
     hash = scenePlannerHashString(hash, "css");
     hash = scenePlannerHashAny(hash, bundle && bundle.environment, 0);
     hash = sceneCSSHashCollection(hash, bundle && bundle.materials, sceneCSSMaterialInputKeys);
     hash = sceneCSSHashCollection(hash, bundle && bundle.lights, sceneCSSLightInputKeys);
     hash = sceneCSSHashCollection(hash, bundle && bundle.objects, sceneCSSObjectInputKeys);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.meshObjects, sceneCSSMeshInputKeys);
+    if (meshCache && meshCache.cssSeed === hash) hash = meshCache.cssHash;
+    else {
+      if (meshCache) meshCache.cssSeed = hash;
+      hash = sceneCSSHashCollection(hash, bundle && bundle.meshObjects, sceneCSSMeshInputKeys);
+      if (meshCache) meshCache.cssHash = hash;
+    }
     hash = sceneCSSHashCollection(hash, bundle && bundle.points, sceneCSSPointsInputKeys);
     hash = sceneCSSHashCollection(hash, bundle && bundle.instancedMeshes, sceneCSSInstancedInputKeys);
     hash = sceneCSSHashCollection(hash, bundle && bundle.labels, sceneCSSLabelInputKeys);
@@ -475,7 +508,12 @@
         Object.is(record.depthWrite, values[20]) &&
         Object.is(record.style, values[21]) &&
         Object.is(record.size, values[22]) &&
-        Object.is(record.attenuation, values[23]);
+        Object.is(record.attenuation, values[23]) &&
+        Object.is(record.ormMap, values[24]) &&
+        Object.is(record.heightMap, values[25]) &&
+        Object.is(record.parallaxScale, values[26]) &&
+        Object.is(record.neuralBRDF, values[27]) &&
+        Object.is(record.diffuseTransmission, values[28]);
     }
     if (keys === sceneCSSInstancedInputKeys) {
       return Object.is(record.id, values[0]) &&
@@ -497,7 +535,12 @@
         Object.is(record.blendMode, values[16]) &&
         Object.is(record.renderPass, values[17]) &&
         Object.is(record._blendModeDerived, values[18]) &&
-        Object.is(record._renderPassDerived, values[19]);
+        Object.is(record._renderPassDerived, values[19]) &&
+        Object.is(record.ormMap, values[20]) &&
+        Object.is(record.heightMap, values[21]) &&
+        Object.is(record.parallaxScale, values[22]) &&
+        Object.is(record.neuralBRDF, values[23]) &&
+        Object.is(record.diffuseTransmission, values[24]);
     }
     if (keys === sceneCSSMeshInputKeys) {
       return Object.is(record.id, values[0]) &&
@@ -518,7 +561,12 @@
         Object.is(record.blendMode, values[15]) &&
         Object.is(record.renderPass, values[16]) &&
         Object.is(record._blendModeDerived, values[17]) &&
-        Object.is(record._renderPassDerived, values[18]);
+        Object.is(record._renderPassDerived, values[18]) &&
+        Object.is(record.ormMap, values[19]) &&
+        Object.is(record.heightMap, values[20]) &&
+        Object.is(record.parallaxScale, values[21]) &&
+        Object.is(record.neuralBRDF, values[22]) &&
+        Object.is(record.diffuseTransmission, values[23]);
     }
 
     return false;
@@ -535,10 +583,14 @@
   }
 
   function sceneCSSHashSlot(hash, record, keys, slots, index) {
-    if (!record || typeof record !== "object" || index >= 512 ||
-        (keys === sceneCSSMeshInputKeys && sceneRetainedMeshCSSInputFingerprint(record))) {
-      return sceneCSSHashRecordKeys(hash, record, keys);
+    // Dense projects often have thousands of unique materials. Keep a
+    // bounded working set and use the same row hash for the overflow.
+    if (!record || typeof record !== "object") return sceneCSSHashRecordKeys(hash, record, keys);
+    if (keys === sceneCSSMeshInputKeys) {
+      const fingerprint = sceneRetainedMeshCSSInputFingerprint(record);
+      if (fingerprint > 0) return sceneCSSMixRow(hash, scenePlannerHashNumber(2166136261, fingerprint));
     }
+    if (index >= (keys === sceneCSSMaterialInputKeys ? 16384 : 512)) return sceneCSSHashRecordKeys(hash, record, keys);
     const slot = slots[index] ??= { values: [], result: undefined };
     const values = slot.values;
     if (slot.result !== undefined && sceneCSSSlotMatches(record, keys, values)) {
@@ -573,6 +625,7 @@
     }
     hash = scenePlannerHashNumber(hash, collection.length);
     const slots = sceneCSSSlots.get(keys);
+    if (slots && slots.length > 512 && slots.length > collection.length * 2) slots.length = Math.max(collection.length, 512);
     for (let index = 0; index < collection.length; index += 1) {
       hash = slots
         ? sceneCSSHashSlot(hash, collection[index], keys, slots, index)
@@ -637,7 +690,7 @@
     if (!record || typeof record !== "object") {
       return scenePlannerHashString(hash, "null");
     }
-    if (keys === sceneCSSMeshInputKeys) {
+    if (!slot && keys === sceneCSSMeshInputKeys) {
       const fingerprint = sceneRetainedMeshCSSInputFingerprint(record);
       if (fingerprint > 0) return scenePlannerHashNumber(hash, fingerprint);
     }
@@ -836,8 +889,8 @@
       "color", "opacity", "emissive", "roughness", "metalness", "ior",
       "specularIntensity", "specularColor",
       "alphaCutoff",
-      "clearcoat", "sheen", "transmission", "iridescence", "anisotropy",
-      "normalMap", "roughnessMap", "metalnessMap", "emissiveMap",
+      "clearcoat", "sheen", "transmission", "diffuseTransmission", "iridescence", "anisotropy",
+      "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "ormMap", "heightMap",
     ], null);
     sceneCSSResolveCollectionKeys(state, css, "lights", [
       "color", "groundColor", "intensity", "x", "y", "z",
@@ -848,13 +901,13 @@
       "color", "opacity", "emissive", "roughness", "metalness", "ior",
       "specularIntensity", "specularColor",
       "alphaCutoff",
-      "clearcoat", "sheen", "transmission", "iridescence", "anisotropy", "lineWidth",
+      "clearcoat", "sheen", "transmission", "diffuseTransmission", "iridescence", "anisotropy", "lineWidth",
       "x", "y", "z", "rotationX", "rotationY", "rotationZ",
       "spinX", "spinY", "spinZ",
     ], sceneCSSRecordElement);
     sceneCSSResolveCollectionKeys(state, css, "meshObjects", [
       "depthCenter", "vertexOffset", "vertexCount", "ior", "specularIntensity", "specularColor",
-      "alphaCutoff",
+      "diffuseTransmission", "alphaCutoff",
     ], sceneCSSRecordElement);
     sceneCSSResolveCollectionKeys(state, css, "points", [
       "color", "size", "opacity", "x", "y", "z",
@@ -862,7 +915,7 @@
     ], sceneCSSRecordElement);
     sceneCSSResolveCollectionKeys(state, css, "instancedMeshes", [
       "color", "roughness", "metalness", "ior", "specularIntensity", "specularColor",
-      "alphaCutoff", "width", "height", "depth", "radius",
+      "diffuseTransmission", "alphaCutoff", "width", "height", "depth", "radius",
     ], sceneCSSRecordElement);
     sceneCSSResolveCollectionKeys(state, css, "labels", [
       "color", "background", "borderColor", "offsetX", "offsetY", "opacity",
@@ -1813,7 +1866,7 @@
     return handle;
   }
 
-  function scenePreparedSignature(bundle, camera, viewport) {
+  function scenePreparedSignature(bundle, camera, viewport, meshCache = null) {
     let hash = 2166136261 >>> 0;
     hash = scenePlannerHashString(hash, "v");
     hash = scenePlannerHashNumber(hash, sceneNumber(bundle && (bundle.bundleVersion != null ? bundle.bundleVersion : bundle.version), 0));
@@ -1822,7 +1875,12 @@
     // the translucent ones from the current records, and the renderer reads the
     // camera and viewport from the bundle for its uniforms. Hashing them
     // rebuilt the plan on every camera move.
-    hash = scenePlannerHashCollection(hash, bundle && bundle.meshObjects, scenePlannerHashMeshObject);
+    if (meshCache && meshCache.planSeed === hash) hash = meshCache.planHash;
+    else {
+      if (meshCache) meshCache.planSeed = hash;
+      hash = scenePlannerHashCollection(hash, bundle && bundle.meshObjects, scenePlannerHashMeshObject);
+      if (meshCache) meshCache.planHash = hash;
+    }
     hash = scenePlannerHashCollection(hash, bundle && bundle.objects, scenePlannerHashLineObject);
     hash = scenePlannerHashCollection(hash, bundle && bundle.materials, scenePlannerHashMaterial);
     hash = scenePlannerHashCollection(hash, bundle && bundle.lights, scenePlannerHashLight);
@@ -2135,6 +2193,18 @@
 
   function scenePlannerHashMaterial(hash, material) {
     if (material && material.detail) hash = scenePlannerHashNumber(hash, scenePlannerDetailFingerprint(material.detail));
+    if (material && material.neuralBRDF) hash = scenePlannerHashString(hash, material.neuralBRDF);
+    if (material && (material.diffuseTransmission || material.diffuseTransmissionColor || material.diffuseTransmissionMap || material.diffuseTransmissionColorMap)) {
+      hash = scenePlannerHashString(hash, String(material.diffuseTransmission ?? 0));
+      hash = scenePlannerHashAny(hash, material.diffuseTransmissionColor, 0);
+      hash = scenePlannerHashString(hash, material.diffuseTransmissionMap || "");
+      hash = scenePlannerHashString(hash, material.diffuseTransmissionColorMap || "");
+    }
+    if (material && (material.ormMap || material.heightMap || material.parallaxScale)) {
+      hash = scenePlannerHashString(hash, material.ormMap || "");
+      hash = scenePlannerHashString(hash, material.heightMap || "");
+      hash = scenePlannerHashNumber(hash, sceneNumber(material.parallaxScale, 0));
+    }
     // Historical shortcut: if a material has a stable `key`, hash only the key
     // to avoid churn on unrelated fields. But that also excluded `color`/
     // `opacity`/`emissive`/`roughness`/`metalness`/`texture` from the hash —

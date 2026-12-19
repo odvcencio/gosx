@@ -130,12 +130,10 @@ test("the supported list equals the extensions the loader reads", () => {
   const listed = new Set([...listMatch[1].matchAll(/"((?:KHR|EXT|GOSX)_[A-Za-z0-9_]+)"/g)].map((m) => m[1]));
   const read = new Set([...rawGltfSource.matchAll(/gltfExtension\([^,()]+,\s*"((?:KHR|EXT|GOSX)_[A-Za-z0-9_]+)"/g)].map((m) => m[1]));
   assert.ok(read.size > 10, "the loader reads many extensions");
-  // Draco is rejected by name at the point of use. KHR_texture_basisu is read
-  // only to warn and drop the map: the loader cannot transcode KTX2.
-  const notImplemented = new Set(["KHR_draco_mesh_compression", "KHR_texture_basisu"]);
-  const missing = [...read].filter((name) => !notImplemented.has(name) && !listed.has(name));
+  const missing = [...read].filter((name) => !listed.has(name));
   assert.deepEqual(missing, [], `the loader reads these but the list lacks them: ${missing.join(", ")}`);
-  for (const name of notImplemented) {
-    assert.ok(!listed.has(name), `${name} must not be listed as supported`);
-  }
+  // These three use accessor formats, node attributes and a shared extension constant.
+  assert.deepEqual([...listed].filter(name => !read.has(name)).sort(), [
+    "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_mesh_quantization",
+  ]);
 });

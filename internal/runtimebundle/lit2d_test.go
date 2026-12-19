@@ -103,7 +103,9 @@ func TestLit2DChunkIsCompiledNotCommitted(t *testing.T) {
 	if present := checkedInFiles(filepath.Join(dir, name)); len(present) != 0 {
 		t.Fatalf("build-only output is checked in: %v", present)
 	}
-	data, err := bundleLock(dir)
+	// Check this independently compiled chunk against the committed bytes.
+	// TestBundleLockMatchesCommittedOutputs rebuilds the full inventory.
+	data, err := os.ReadFile(filepath.Join(dir, "..", "..", LockPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,7 @@ func TestLit2DChunkIsCompiledNotCommitted(t *testing.T) {
 	if err := json.Unmarshal(data, &lock); err != nil {
 		t.Fatal(err)
 	}
-	built, err := buildBundle(dir, *entry, "esbuild", false)
+	built, err := shippedBuild(dir, *entry, false)
 	if err != nil {
 		t.Fatal(err)
 	}

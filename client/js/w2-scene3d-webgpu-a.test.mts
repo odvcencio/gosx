@@ -316,7 +316,7 @@ test("F1 pathtracer pipelines use explicit layouts matching supplied bind groups
   }
 });
 
-test("F2 pathtracer isSupported requires ten storage buffers per stage", () => {
+test("F2 pathtracer fits eight storage buffers per stage", () => {
   const ctx = loadContext();
   const pt = ctx.__gosx_scene3d_pathtracer_wgpu_api;
   const mkDevice = (n: number) => ({
@@ -324,8 +324,9 @@ test("F2 pathtracer isSupported requires ten storage buffers per stage", () => {
     createComputePipeline() { return {}; },
     createBuffer() { return {}; },
   });
-  assert.equal(pt.isSupported(mkDevice(8)), false, "8 storage buffers/stage cannot build the extend pipeline");
-  assert.equal(pt.isSupported(mkDevice(9)), false);
+  assert.equal(pt.isSupported(mkDevice(7)), false);
+  assert.equal(pt.isSupported(mkDevice(8)), true, "baseline adapters can run the complete wavefront pipeline");
+  assert.equal(pt.isSupported(mkDevice(9)), true);
   assert.equal(pt.isSupported(mkDevice(10)), true);
 });
 
@@ -347,15 +348,17 @@ test("F3 pathtracer combines direct and indirect when SVGF is disabled", () => {
   assert.ok(texLabels.some((l) => l.includes("indirect")), "combine reads indirectTex");
 });
 
-test("F4 pathtracer promotes nextCount before later bounce preparation", () => {
+test("F4 pathtracer swaps the count and queue together without a promotion dispatch", () => {
   const { pt, mock } = renderPathTracerOnce({ maxBounces: 3 });
-  assert.ok(pt.WGSL_PT_PROMOTE_QUEUE, "promote queue shader exported");
-  assert.match(pt.WGSL_PT_PROMOTE_QUEUE, /activeCount/, "promote writes activeCount");
-  assert.match(pt.WGSL_PT_PROMOTE_QUEUE, /nextCount/, "promote reads nextCount");
-  const labels = mock.recordedPasses.map((p) => p.label);
-  const promote1 = labels.findIndex((l) => l.includes("promote") && l.includes("1"));
-  const prep1 = labels.findIndex((l) => l.includes("prep-ind-1"));
-  assert.ok(promote1 >= 0 && prep1 > promote1, "bounce 1 promotes queue before preparing indirect dispatch");
+  assert.match(pt.WGSL_PT_WAVEFRONT_EXTEND, /atomicAdd\(&pathQueueOut.count/);
+  const preps = mock.recordedPasses.filter(p => p.label.includes("prep-ind-"));
+  assert.equal(preps.length, 3);
+  assert.equal(mock.recordedPasses.some(p => p.label.includes("promote")), false);
+  const header = (bounce: number, binding: number) => preps[bounce]!.bindGroups[0].entries.find(e => e.binding === binding)!.resource;
+  assert.equal(header(0, 0).size, 16);
+  assert.notEqual(header(0, 0).buffer, header(0, 2).buffer);
+  assert.equal(header(0, 2).buffer, header(1, 0).buffer);
+  assert.equal(header(0, 0).buffer, header(2, 0).buffer);
 });
 
 test("F13 pathtracer samplesPerPixel dispatches multiple primary samples", () => {
@@ -371,12 +374,13 @@ test("F5 pathtracer path state carries hit normal/material and later radiance ac
   const extend = pt.WGSL_PT_WAVEFRONT_EXTEND;
   assert.match(extend, /hitNormalMat/, "extend reads carried hit normal/material from path state");
   assert.match(pt.WGSL_PT_RAYGEN_PRIMARY, /hitNormalMat/, "raygen seeds path state with primary hit normal/material");
-  assert.match(extend, /textureLoad\(prevIndirectTex/, "later bounces read existing indirect instead of overwriting");
+  assert.match(extend, /curHitRes\.radianceW\.rgb/, "later bounces reuse accumulated radiance");
+  assert.doesNotMatch(extend, /prevIndirectTex/);
   assert.ok(!/if \(bounce == 0u\) \{\s*let lum/.test(extend), "surface-hit radiance is not restricted to bounce 0");
   // Queue buffers use the widened 20-float (80 byte) path-state stride.
   const queueBufs = mock.createdBuffers.filter((b) => b.label.includes("paths-"));
   assert.ok(queueBufs.length >= 2);
-  assert.equal(queueBufs[0].size, 4 * 4 * 20 * 4, "path queue stride is 20 floats per pixel (4x4)");
+  assert.equal(queueBufs[0].size, 16 + 4 * 4 * 20 * 4, "count header plus 20 floats per path");
 });
 
 test("F6 rendergraph prebuilt resize rebuilds transient slot dimensions", () => {

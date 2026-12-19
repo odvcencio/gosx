@@ -70,6 +70,9 @@ type Renderer struct {
 	worldLineBindGrp         gpu.BindGroup
 	shadowPipeline           gpu.RenderPipeline
 	shadowBGLayout           gpu.BindGroupLayout
+	shadowMaskPipeline       gpu.RenderPipeline
+	shadowMaskLayout         gpu.BindGroupLayout
+	shadowMaskGroups         [shadowLayerCount]gpu.BindGroup
 
 	// Scene uniforms (viewProj + 3 lightViewProjs + camera + light + env).
 	sceneUniformBuf gpu.Buffer
@@ -183,11 +186,8 @@ type Renderer struct {
 	colorGradePipeline gpu.RenderPipeline
 	colorGradeBGLayout gpu.BindGroupLayout
 	nativePostFX       *nativePostFXResources
-	// Custom post pipelines keyed by "name:wgsl_prefix" (first 128 bytes of
-	// source) for dedup. Built lazily when a customPost entry appears in the
-	// bundle.  On failure the entry is skipped (identity passthrough for that
-	// pass) and an error is printed once.
-	customPostCache map[string]*nativeCustomPostResources
+	// Retain only pipelines and failed compilations referenced by the active chain.
+	customPostCache map[nativePostKey]*nativeCustomPostResources
 
 	// Compute-particle pipelines. Per-system resources live in particleCache.
 	particleUpdatePipeline gpu.ComputePipeline
@@ -360,6 +360,7 @@ type primitiveResources struct {
 }
 
 type objectMeshResources struct {
+	shadowMask   gpu.BindGroup // borrowed from the current material
 	positions    gpu.Buffer
 	colors       gpu.Buffer
 	normals      gpu.Buffer
@@ -502,6 +503,7 @@ func New(cfg Config) (*Renderer, error) {
 		bonePalettes:                 make(map[string]*BonePalette),
 		cascadeLambda:                resolveCascadeLambda(cfg.ShadowCascadeLambda),
 	}
+	r.materialDiagnostics.bindDevice(cfg.Device)
 	if err := r.buildUniformBuffers(); err != nil {
 		return nil, err
 	}
@@ -605,6 +607,9 @@ func (r *Renderer) Destroy() {
 		if m != nil && m.skinnedBindGroup != nil {
 			m.skinnedBindGroup.Destroy()
 		}
+		if m != nil && m.shadowMask != nil {
+			m.shadowMask.Destroy()
+		}
 		for _, bg := range m.surfaceBindGroups {
 			if bg != nil {
 				bg.Destroy()
@@ -655,6 +660,7 @@ func (r *Renderer) Destroy() {
 		destroyNativePostFXResources(r.nativePostFX)
 		r.nativePostFX = nil
 	}
+	r.pruneCustomPostPipelines(nil)
 	if r.brightPipeline != nil {
 		r.brightPipeline.Destroy()
 	}
@@ -723,6 +729,10 @@ func (r *Renderer) Destroy() {
 		r.lastLightBytes = r.lastLightBytes[:0]
 	}
 	for i := range r.shadowUniformBufs {
+		if group := r.shadowMaskGroups[i]; group != nil {
+			group.Destroy()
+			r.shadowMaskGroups[i] = nil
+		}
 		if r.shadowUniformBufs[i] != nil {
 			r.shadowUniformBufs[i].Destroy()
 		}
@@ -755,6 +765,10 @@ func (r *Renderer) Destroy() {
 	}
 	if r.worldLinePipeline != nil {
 		r.worldLinePipeline.Destroy()
+	}
+	if r.shadowMaskPipeline != nil {
+		r.shadowMaskPipeline.Destroy()
+		r.shadowMaskPipeline = nil
 	}
 	if r.shadowPipeline != nil {
 		r.shadowPipeline.Destroy()
@@ -933,6 +947,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 	bloom := resolveBloomConfig(b)
 	nativePostFX := resolveNativePostFXEffects(b)
+	r.pruneCustomPostPipelines(nativePostFX)
 
 	// The main pass now writes into the HDR intermediate instead of the
 	// swap chain. Bloom chain + present pass then tone-map HDR → swap chain.
@@ -1506,11 +1521,13 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 	if len(r.meshStates) > 0 {
 		pass.SetPipeline(r.shadowPipeline)
 		pass.SetBindGroup(0, r.shadowBindGrps[cascade])
+		masked := false
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
 			if !st.drawable || !r.castsIntoCascades(st) {
 				continue
 			}
+			r.bindShadowMask(pass, cascade, &masked, st.mat.shadowMask, st.prim.uvs)
 			posBuf, _ := r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
 			if caster := st.cull.casters[cascade]; caster != nil {
 				// Per-cascade caster cull: draw only the instances whose
@@ -1528,6 +1545,7 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 	if len(b.Objects) > 0 {
 		pass.SetPipeline(r.shadowPipeline)
 		pass.SetBindGroup(0, r.shadowBindGrps[cascade])
+		masked := false
 		for i, object := range b.Objects {
 			if !object.CastShadow || (r.staticShadowActive && object.StaticShadow) || !nativeObjectDrawable(b, object) {
 				continue
@@ -1537,6 +1555,7 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 			if res == nil || res.vertexCount == 0 || res.instance == nil {
 				continue
 			}
+			r.bindShadowMask(pass, cascade, &masked, res.shadowMask, res.uvs)
 			posBuf, _ := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
 			pass.SetVertexBuffer(0, posBuf)
 			pass.SetVertexBuffer(1, res.instance)
@@ -2096,17 +2115,28 @@ func (r *Renderer) buildSkinnedLitPipeline() error {
 	return nil
 }
 
-// buildShadowPipeline is the depth-only pipeline used during the shadow pass.
-// Positions + per-instance mat4. No color, no normal, no fragment output.
+// Opaque shadows stay on the position-only pipeline. The first cutout
+// material creates the UV pipeline and its compatible cascade groups.
 func (r *Renderer) buildShadowPipeline() error {
+	pipeline, err := r.newCasterPipeline(false)
+	if err != nil {
+		return err
+	}
+	r.shadowPipeline = pipeline
+	r.shadowBGLayout = pipeline.GetBindGroupLayout(0)
+	return nil
+}
+
+func (r *Renderer) newCasterPipeline(masked bool) (gpu.RenderPipeline, error) {
 	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{
 		SourceWGSL: shadowWGSL,
 		Label:      "bundle.shadow",
 	})
 	if err != nil {
-		return fmt.Errorf("bundle.buildShadowPipeline: %w", err)
+		return nil, fmt.Errorf("bundle.buildShadowPipeline: %w", err)
 	}
-	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
+	defer shader.Destroy()
+	desc := gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
 			Module:     shader,
 			EntryPoint: "vs_main",
@@ -2136,13 +2166,20 @@ func (r *Renderer) buildShadowPipeline() error {
 		},
 		AutoLayout: true,
 		Label:      "bundle.shadow",
-	})
-	if err != nil {
-		return fmt.Errorf("bundle.buildShadowPipeline: %w", err)
 	}
-	r.shadowPipeline = pipeline
-	r.shadowBGLayout = pipeline.GetBindGroupLayout(0)
-	return nil
+	if masked {
+		desc.Label = "bundle.shadow.mask"
+		desc.Vertex.EntryPoint = "vs_mask"
+		desc.Vertex.Buffers = append(desc.Vertex.Buffers, gpu.VertexBufferLayout{
+			ArrayStride: 8, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{{ShaderLocation: 5, Format: gpu.VertexFormatFloat32x2}},
+		})
+		desc.Fragment.EntryPoint = "fs_mask"
+	}
+	pipeline, err := r.device.CreateRenderPipeline(desc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", desc.Label, err)
+	}
+	return pipeline, nil
 }
 
 // buildBindGroups builds the per-pipeline bind groups. The lit bind group

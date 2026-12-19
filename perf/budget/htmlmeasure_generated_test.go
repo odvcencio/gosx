@@ -129,7 +129,17 @@ func normalizationIdentity(body []byte) (assetmeasure.Sizes, error) {
 func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 	random := rand.New(rand.NewSource(53404))
 	corpus := normalizationCorpus(t, random)
-	truncations, mutations, ignoredMutations := 0, 0, 0
+	type counts struct{ truncations, mutations, ignored int }
+	var results []*counts
+	t.Cleanup(func() {
+		var total counts
+		for _, c := range results {
+			total.truncations += c.truncations
+			total.mutations += c.mutations
+			total.ignored += c.ignored
+		}
+		t.Logf("seed=53404 documents=%d configurations=%d truncations=%d mutations=%d ignored-value mutations=%d", len(corpus), len(results), total.truncations, total.mutations, total.ignored)
+	})
 	for _, item := range corpus {
 		for _, declared := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/declared-%t", item.name, declared), func(t *testing.T) {
@@ -151,6 +161,17 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 				} else {
 					expected.Write(item.body)
 				}
+				// Consume the shared seed in corpus order before running the
+				// independent document checks in parallel.
+				replacements := make([]byte, len(mask))
+				for i, ignored := range mask {
+					if !ignored {
+						replacements[i] = byte(random.Intn(256))
+					}
+				}
+				c := new(counts)
+				results = append(results, c)
+				t.Parallel()
 				original, err := measureHTML(item.body, opts, normalizationIdentity)
 				if err != nil || !bytes.Equal(original.full, expected.Bytes()) {
 					t.Fatal("original differs from source-span oracle", err)
@@ -166,7 +187,7 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 					}
 				}
 				for offset := 0; offset < len(item.body); offset++ {
-					truncations++
+					c.truncations++
 					assertChanged(item.body[:offset], "truncation", offset)
 					if mask[offset] {
 						// An opaque alphanumeric substitution stays within the value;
@@ -176,7 +197,7 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 						if changed[offset] == item.body[offset] {
 							changed[offset] = 'Y'
 						}
-						ignoredMutations++
+						c.ignored++
 						result, err := measureHTML(changed, opts, normalizationIdentity)
 						if err != nil || VerifyHTMLRenders(original, result) != nil {
 							t.Fatalf("ignored value mutation at byte %d changed identity: %v", offset, err)
@@ -185,13 +206,13 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 					}
 					// Exercise every offset with syntax, controls, case changes and
 					// fixed-seed arbitrary bytes, including invalid UTF-8.
-					for _, replacement := range []byte{'<', '>', '/', '\'', '"', '&', '=', ' ', '\t', '\n', 0, item.body[offset] ^ 0x20, byte(random.Intn(256))} {
+					for _, replacement := range []byte{'<', '>', '/', '\'', '"', '&', '=', ' ', '\t', '\n', 0, item.body[offset] ^ 0x20, replacements[offset]} {
 						if replacement == item.body[offset] {
 							continue
 						}
 						changed := bytes.Clone(item.body)
 						changed[offset] = replacement
-						mutations++
+						c.mutations++
 						assertChanged(changed, "mutation", offset)
 					}
 				}
@@ -201,5 +222,4 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 			})
 		}
 	}
-	t.Logf("seed=53404 documents=%d configurations=%d truncations=%d mutations=%d ignored-value mutations=%d", len(corpus), 2*len(corpus), truncations, mutations, ignoredMutations)
 }

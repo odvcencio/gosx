@@ -807,6 +807,22 @@ test("gpu-cull T2b6: the transform fingerprint changes with the data", async () 
   assert.equal(fp(a, 1), fp(c, 1), "the fold covers exactly count instances");
   // A plain Array must fold identically to the typed array with the same values.
   assert.equal(fp(a, 2), fp(Array.from(a), 2), "a plain Array must fold the same way");
+  const words = new Uint32Array(35);
+  const tf = new Float32Array(words.buffer, 4, 32);
+  const baseline = fp(tf, 2);
+  for (let i = 0; i < 32; i++) {
+    for (const bits of [1, 0x80000000, 0x3f800000]) {
+      words[i + 1] = bits;
+      assert.notEqual(fp(tf, 2), baseline, "changed word " + i + " bits " + bits);
+    }
+    words[i + 1] = 0;
+  }
+  for (let n = 1; n <= 3; n++) {
+    const partial = Array(16 + n).fill(0);
+    const value = fp(partial, 2);
+    partial[partial.length - 1] = 1;
+    assert.notEqual(fp(partial, 2), value, "trailing words participate");
+  }
 });
 
 test("gpu-cull T2c: zero/missing cullRadius defaults to non-zero (never literal 0)", async () => {

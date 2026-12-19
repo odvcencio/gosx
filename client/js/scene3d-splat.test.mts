@@ -117,3 +117,83 @@ test('WebGPU pass supports shared depth, external storage, and compute-sort disp
   pass.dispose();
   assert.equal(external.destroyed, false);
 });
+
+test('allocates and disposes radix buffers only above the count threshold', () => {
+  for (const count of [4096, 4097]) {
+    const data = new Float32Array(count * 4);
+    const cloud = {
+      count,
+      positions: data,
+      scales: data,
+      quats: data,
+      colors: data,
+      opacities: data,
+      shRest: null,
+      shBands: 0,
+      center: [0, 0, 0] as [number, number, number],
+      radius: 0,
+    };
+    const buffers: { label: string; destroyCount: number; destroy(): void }[] = [];
+    const device = {
+      queue: { writeBuffer: () => {} },
+      createBuffer: (descriptor: any) => {
+        const buffer = {
+          label: descriptor.label as string,
+          destroyCount: 0,
+          destroy() { this.destroyCount++; },
+        };
+        buffers.push(buffer);
+        return buffer;
+      },
+      createShaderModule: (descriptor: any) => descriptor,
+      createBindGroup: (descriptor: any) => descriptor,
+      createBindGroupLayout: (descriptor: any) => descriptor,
+      createPipelineLayout: (descriptor: any) => descriptor,
+      createRenderPipeline: (descriptor: any) => descriptor,
+      createComputePipeline: (descriptor: any) => descriptor,
+    };
+
+    const pass = createWebGPUSplatPass(device, 'bgra8unorm', cloud);
+    assert.equal(buffers.filter((b) => b.label.includes('radix')).length, count > 4096 ? 8 : 0);
+
+    pass.dispose();
+    pass.dispose();
+    for (const buffer of buffers) {
+      assert.equal(buffer.destroyCount, 1, `buffer ${buffer.label} should be destroyed exactly once`);
+    }
+  }
+});
+
+test('splat buffer reuse, non-power-of-two radix capacity and lower SH bands', () => {
+  const n = 4097, data = new Float32Array(n * 4), groups: any[] = [], buffers: any[] = [];
+  const writes = new Map<string, any>();
+  const create = (descriptor: any) => descriptor;
+  const device = {
+    createBuffer(descriptor: any) { buffers.push(descriptor); return { ...descriptor, destroy() {} }; },
+    createBindGroup(descriptor: any) { assert.ok(descriptor.layout); groups.push(descriptor); return {}; },
+    createBindGroupLayout: create, createPipelineLayout: create, createShaderModule: create, createComputePipeline: create,
+    queue: { writeBuffer(buf: any, _: number, source: any) { writes.set(buf.label, source); } },
+  };
+  const cloud = { count: n, positions: data, scales: data, quats: data, opacities: data, colors: data,
+    center: [0,0,0] as [number,number,number], radius: 1, shBands: 0, shRest: null };
+  const pass = createWebGPUSplatPass(device, 'rgba8unorm', cloud);
+  assert.equal(buffers.find(b => b.label === 'gaussian-splat-radix-scratch-keys').size, n * 4);
+  assert.ok(!buffers.some(b => b.label === 'gaussian-splat-sort-stage-params'));
+  assert.ok(!writes.has('gaussian-splat-sh-rest'));
+  const a = {}, b = {};
+  pass.setExternalSplatBuffer(a);
+  pass.setExternalSplatBuffer(b);
+  const firstPair = groups.length;
+  pass.setExternalSplatBuffer(a);
+  pass.setExternalSplatBuffer(b);
+  assert.equal(groups.length, firstPair);
+  for (let i = 0; i < 3; i++) pass.setExternalSplatBuffer({});
+  pass.setExternalSplatBuffer(a);
+  assert.equal(groups.length, firstPair + 8);
+  const shRest = new Float32Array(n * 9);
+  shRest.set([1,2,3,4,5,6,7,8,9]);
+  pass.updateCloud({ ...cloud, shRest, shBands: 1 });
+  assert.equal(pass.getSHBands(), 1);
+  assert.deepEqual(Array.from(writes.get('gaussian-splat-sh-rest').slice(0, 12)), [1,4,7,0,2,5,8,0,3,6,9,0]);
+  pass.dispose();
+});

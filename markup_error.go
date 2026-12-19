@@ -3,6 +3,7 @@
 package gosx
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 
@@ -17,6 +18,17 @@ func validateMarkup(root *gotreesitter.Node, source []byte, lang *gotreesitter.L
 		name  string
 		point gotreesitter.Point
 		end   uint32
+	}
+	// Opening tags, closing tags and fragment punctuation all contain '<'.
+	// Skip the Go before the first candidate and after the last one. Walk
+	// the full recovery tree because missing nodes can have zero width.
+	first, last := -1, len(source)
+	if root != nil && !root.HasError() {
+		first = bytes.IndexByte(source, '<')
+		if first < 0 {
+			return nil
+		}
+		last = bytes.LastIndexByte(source, '<')
 	}
 	var stack []opening
 	closeTag := func(name string, point gotreesitter.Point, raw bool) error {
@@ -60,13 +72,16 @@ func validateMarkup(root *gotreesitter.Node, source []byte, lang *gotreesitter.L
 			if at := strings.LastIndex(text, "</"); at >= 0 {
 				name := strings.TrimSpace(strings.TrimSuffix(text[at+2:], ">"))
 				prefix := source[:int(n.StartByte())+at]
-				point := gotreesitter.Point{Row: uint32(strings.Count(string(prefix), "\n")), Column: uint32(len(prefix) - strings.LastIndex(string(prefix), "\n") - 1)}
+				point := gotreesitter.Point{Row: uint32(bytes.Count(prefix, []byte{'\n'})), Column: uint32(len(prefix) - bytes.LastIndexByte(prefix, '\n') - 1)}
 				return closeTag(name, point, true)
 			}
 			return nil
 		}
 		for i := 0; i < n.ChildCount(); i++ {
 			child := n.Child(i)
+			if int(child.EndByte()) <= first || int(child.StartByte()) > last {
+				continue
+			}
 			// Fragments have anonymous punctuation rather than named tag nodes.
 			// This also catches fragment punctuation retained by recovery.
 			if child.Type(lang) == "<" && i+1 < n.ChildCount() {

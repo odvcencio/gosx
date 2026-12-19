@@ -46,8 +46,14 @@ func ReplayInventoryReconstruction(ctx context.Context, repoRoot string, inv *In
 	if inv.OverlayHash == "" {
 		return evidence, fmt.Errorf("inventory overlayHash is empty")
 	}
-	if _, err := gitOutput(ctx, repoRoot, "git", "cat-file", "-e", inv.BaseRevision+"^{commit}"); err != nil {
+	base, err := gitOutput(ctx, repoRoot, "git", "rev-parse", "--verify", inv.BaseRevision+"^{commit}")
+	if err != nil {
 		return evidence, fmt.Errorf("base revision unavailable: %w", err)
+	}
+	base = strings.TrimSpace(base)
+	source, err := filepath.Abs(repoRoot)
+	if err != nil {
+		return evidence, err
 	}
 
 	tempRoot, err := os.MkdirTemp("", "gosx-ouroboros-reconstruction-*")
@@ -57,11 +63,21 @@ func ReplayInventoryReconstruction(ctx context.Context, repoRoot string, inv *In
 	defer os.RemoveAll(tempRoot)
 
 	cloneRoot := filepath.Join(tempRoot, "repo")
-	if _, err := gitOutput(ctx, "", "git", "clone", "--no-checkout", "--no-local", repoRoot, cloneRoot); err != nil {
-		return evidence, fmt.Errorf("clone isolated repository: %w", err)
+	// Replay needs exactly one tree, even if the anchor predates HEAD.
+	// Fetch its objects into an independent repository. A full clone also
+	// copies every branch and tag, including unrelated historical assets.
+	format := "sha1"
+	if len(base) == 64 {
+		format = "sha256"
+	}
+	if _, err := gitOutput(ctx, "", "git", "init", "--quiet", "--object-format="+format, cloneRoot); err != nil {
+		return evidence, fmt.Errorf("initialize isolated repository: %w", err)
+	}
+	if _, err := gitOutput(ctx, cloneRoot, "git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--depth=1", "--", source, base); err != nil {
+		return evidence, fmt.Errorf("fetch isolated base revision: %w", err)
 	}
 	evidence.Isolated = true
-	if _, err := gitOutput(ctx, cloneRoot, "git", "checkout", "--detach", inv.BaseRevision); err != nil {
+	if _, err := gitOutput(ctx, cloneRoot, "git", "checkout", "--detach", base); err != nil {
 		return evidence, fmt.Errorf("checkout base revision: %w", err)
 	}
 

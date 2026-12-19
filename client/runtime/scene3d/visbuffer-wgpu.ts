@@ -17,6 +17,7 @@ interface VisBufferNegotiation {
 interface VisBufferCreateOptions {
   forceFallback?: boolean;
   requirePrimitiveIndex?: boolean;
+  compactRaster?: boolean;
   gpuScene?: any;
   onForwardFallback?: (encoder: any, frame: any) => boolean;
   labelPrefix?: string;
@@ -32,6 +33,7 @@ interface VisBufferFrameInput {
   eye: [number, number, number];
   maxDistance?: number;
   lodErrorThreshold?: number;
+  lodErrorPixels?: number;
   minScreenExtentPx?: number;
   sunDir?: [number, number, number];
   sunColor?: [number, number, number];
@@ -97,10 +99,8 @@ interface VisBufferController {
       Boolean(features && typeof features.has === "function" && features.has(name));
     const usePrimitiveIndex = hasFeature("primitive-index") || hasFeature("chromium-experimental-primitive-index");
     const indirectFirstInstance = hasFeature("indirect-first-instance");
-    // Indexed visbuffer raster uses @builtin(primitive_index) (never a vertex-index
-    // substitute) and drawIndexedIndirect with firstInstance; both are required.
-    // Base (GPU scene) support takes precedence over the visbuffer-specific
-    // feature checks below.
+    // The indexed fast path needs both optional features. Devices missing
+    // either feature can use vertex pulling with a per-corner triangle ID.
     if (!base.supported) {
       return {
         supported: false,
@@ -113,7 +113,7 @@ interface VisBufferController {
         storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
       };
     }
-    if (!usePrimitiveIndex || !indirectFirstInstance) {
+    if (opts?.requirePrimitiveIndex && (!usePrimitiveIndex || !indirectFirstInstance)) {
       return {
         supported: false,
         mode: "forward-fallback",
@@ -149,28 +149,33 @@ interface VisBufferController {
   }
 
   // VisBuffer Rasterize Vertex+Fragment shader.
-  // Uses ONLY 3 storage buffers in vertex stage (vertexPool, meshlets, instancesMaterials) + hardware index buffer.
-  function wgpuVisBufferRasterWGSL(_usePrimitiveIndex = true): string {
-    // Triangle identity comes solely from @builtin(primitive_index),
-    // which is shared by the three vertices of an indexed triangle. The legacy
-    // boolean is retained for API compatibility but no longer selects a
-    // vertex_index substitute; negotiation gates unsupported devices to
-    // forward fallback before this shader is used live.
-    const header = "enable primitive_index;\n";
-    const fsSig = "@fragment fn fragmentMain(in: VisVertexOut, @builtin(primitive_index) primId: u32) -> @location(0) vec4u {";
+  // Both paths bind three vertex-stage storage buffers. The compact path
+  // pulls the original indices from the pool and feeds one indirect record
+  // per visible meshlet through an instanced vertex stream.
+  function wgpuVisBufferRasterWGSL(_usePrimitiveIndex = true, compact = false): string {
+    const header = compact ? "" : "enable primitive_index;\n";
+    const fsSig = compact
+      ? "@fragment fn fragmentMain(in: VisVertexOut) -> @location(0) vec4u { let primId = in.triangle;"
+      : "@fragment fn fragmentMain(in: VisVertexOut, @builtin(primitive_index) primId: u32) -> @location(0) vec4u {";
     return [
       header + buildStructsWGSL(),
       "@group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;",
       "@group(0) @binding(1) var<storage, read> vertexPool: array<GPUVertex>;",
-      "@group(0) @binding(2) var<storage, read> meshlets: array<GPUMeshletDesc>;",
+      compact ? "@group(0) @binding(2) var<storage, read> indexPool: array<u32>;" :
+        "@group(0) @binding(2) var<storage, read> meshlets: array<GPUMeshletDesc>;",
       "@group(0) @binding(3) var<storage, read> instancesMaterials: array<vec4u>;",
       "",
       "struct VisVertexOut {",
       "    @builtin(position) clipPos: vec4f,",
       "    @location(0) @interpolate(flat) clusterSlot: u32,",
+      compact ? "    @location(1) @interpolate(flat) triangle: u32," : "",
       "};",
       "",
-      "@vertex fn vertexMain(@builtin(vertex_index) vid: u32, @builtin(instance_index) instSlot: u32) -> VisVertexOut {",
+      ...(compact ? [
+        "@vertex fn vertexMain(@builtin(vertex_index) corner: u32, @location(0) count: u32, @location(1) first: u32, @location(2) instSlot: u32) -> VisVertexOut {",
+        "    if (corner >= count) { return VisVertexOut(vec4f(2.0, 2.0, 2.0, 1.0), 0u, 0u); }",
+        "    let vid = indexPool[first + corner];",
+      ] : ["@vertex fn vertexMain(@builtin(vertex_index) vid: u32, @builtin(instance_index) instSlot: u32) -> VisVertexOut {"]),
       "    let instId = instSlot >> 14u;",
       "    let instBase = view.offsets.x + instId * 8u;",
       "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
@@ -179,6 +184,7 @@ interface VisBufferController {
       "    var out: VisVertexOut;",
       "    out.clipPos = view.viewProj * worldPos;",
       "    out.clusterSlot = instSlot;",
+      compact ? "    out.triangle = corner / 3u;" : "",
       "    return out;",
       "}",
       "",
@@ -218,20 +224,18 @@ interface VisBufferController {
       "    let ndc1 = c1.xy * invW.y;",
       "    let ndc2 = c2.xy * invW.z;",
       "    let det = determinant(mat2x2f(ndc1 - ndc0, ndc2 - ndc0));",
-      "    let invDet = 1.0 / select(det, sign(det) * 1e-8 + 1e-8, abs(det) < 1e-8);",
+      "    let invDet = select(-1.0, 1.0, det >= 0.0) / max(abs(det), 1e-8);",
       "    let d0 = vec2f(ndc1.y - ndc2.y, ndc2.x - ndc1.x) * invDet;",
       "    let d1 = vec2f(ndc2.y - ndc0.y, ndc0.x - ndc2.x) * invDet;",
       "    let d2 = vec2f(ndc0.y - ndc1.y, ndc1.x - ndc0.x) * invDet;",
-      "    let ddx2d = vec2f(d0.x, d1.x) * (2.0 * invViewport.x);",
-      "    let ddy2d = vec2f(d0.y, d1.y) * (-2.0 * invViewport.y);",
+      "    let ddxL = vec3f(d0.x, d1.x, d2.x) * (2.0 * invViewport.x) * invW;",
+      "    let ddyL = vec3f(d0.y, d1.y, d2.y) * (-2.0 * invViewport.y) * invW;",
       "    let rel0 = pixelNdc - ndc0;",
       "    let l1 = dot(rel0, d1);",
       "    let l2 = dot(rel0, d2);",
       "    let l0 = 1.0 - l1 - l2;",
       "    let w = 1.0 / max(l0 * invW.x + l1 * invW.y + l2 * invW.z, 1e-6);",
       "    let lambda = vec3f(l0 * invW.x * w, l1 * invW.y * w, l2 * invW.z * w);",
-      "    let ddxL = vec3f(-(ddx2d.x + ddx2d.y), ddx2d.x, ddx2d.y) * invW;",
-      "    let ddyL = vec3f(-(ddy2d.x + ddy2d.y), ddy2d.x, ddy2d.y) * invW;",
       "    var out: BaryDerivs;",
       "    out.lambda = lambda;",
       "    out.ddx = (ddxL - lambda * dot(ddxL, vec3f(1.0))) * w;",
@@ -499,160 +503,6 @@ function visBufferFallbackStructsWGSL(): string {
   ].join("\n");
 }
 
-function visBufferShadeHelpersWGSL(): string {
-  return [
-    "fn decodeOctNormal(packed: u32) -> vec3f {",
-    "    let ix = f32(i32(packed << 16u) >> 16u) / 32767.0;",
-    "    let iy = f32(i32(packed) >> 16u) / 32767.0;",
-    "    var n = vec3f(ix, iy, 1.0 - abs(ix) - abs(iy));",
-    "    let t = max(-n.z, 0.0);",
-    "    n.x += select(t, -t, n.x >= 0.0);",
-    "    n.y += select(t, -t, n.y >= 0.0);",
-    "    return normalize(n);",
-    "}",
-    "fn decodeTangent(packed: u32) -> vec4f {",
-    "    return vec4f(",
-    "        f32(i32(packed << 24u) >> 24u) / 127.0,",
-    "        f32(i32(packed << 16u) >> 24u) / 127.0,",
-    "        f32(i32(packed << 8u) >> 24u) / 127.0,",
-    "        f32(i32(packed) >> 24u) / 127.0",
-    "    );",
-    "}",
-    "struct BaryDerivs { lambda: vec3f, ddx: vec3f, ddy: vec3f };",
-    "fn computeBarycentrics(c0: vec4f, c1: vec4f, c2: vec4f, pixelNdc: vec2f, invViewport: vec2f) -> BaryDerivs {",
-    "    let invW = vec3f(1.0 / max(abs(c0.w), 1e-5), 1.0 / max(abs(c1.w), 1e-5), 1.0 / max(abs(c2.w), 1e-5));",
-    "    let ndc0 = c0.xy * invW.x; let ndc1 = c1.xy * invW.y; let ndc2 = c2.xy * invW.z;",
-    "    let det = determinant(mat2x2f(ndc1 - ndc0, ndc2 - ndc0));",
-    "    let invDet = 1.0 / select(det, sign(det) * 1e-8 + 1e-8, abs(det) < 1e-8);",
-    "    let d0 = vec2f(ndc1.y - ndc2.y, ndc2.x - ndc1.x) * invDet;",
-    "    let d1 = vec2f(ndc2.y - ndc0.y, ndc0.x - ndc2.x) * invDet;",
-    "    let d2 = vec2f(ndc0.y - ndc1.y, ndc1.x - ndc0.x) * invDet;",
-    "    let ddxL = vec3f(d0.x, d1.x, d2.x) * (2.0 * invViewport.x) * invW;",
-    "    let ddyL = vec3f(d0.y, d1.y, d2.y) * (-2.0 * invViewport.y) * invW;",
-    "    let rel0 = pixelNdc - ndc0; let l1 = dot(rel0, d1); let l2 = dot(rel0, d2); let l0 = 1.0 - l1 - l2;",
-    "    let wSum = l0 * invW.x + l1 * invW.y + l2 * invW.z; let w = 1.0 / max(wSum, 1e-6);",
-    "    let lambda = vec3f(l0 * invW.x * w, l1 * invW.y * w, l2 * invW.z * w);",
-    "    let ddxL = vec3f(-(ddx2d.x + ddx2d.y), ddx2d.x, ddx2d.y) * invW;",
-    "    let ddyL = vec3f(-(ddy2d.x + ddy2d.y), ddy2d.x, ddy2d.y) * invW;",
-    "    var out: BaryDerivs;",
-    "    out.lambda = lambda;",
-    "    out.ddx = (ddxL - lambda * dot(ddxL, vec3f(1.0))) * w;",
-    "    out.ddy = (ddyL - lambda * dot(ddyL, vec3f(1.0))) * w;",
-    "    return out;",
-    "}",
-    "fn vbDGGX(NdotH: f32, roughness: f32) -> f32 {",
-    "    let a = roughness * roughness; let a2 = a * a; let d = NdotH * NdotH * (a2 - 1.0) + 1.0;",
-    "    return a2 / max(VB_PI * d * d, 1e-7);",
-    "}",
-    "fn vbSmith(NdotV: f32, NdotL: f32, roughness: f32) -> f32 {",
-    "    let r = roughness + 1.0; let k = (r * r) * 0.125;",
-    "    return (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));",
-    "}",
-    "fn vbHalfVector(N: vec3f, V: vec3f, L: vec3f) -> vec3f {",
-    "    let vl = V + L; let len = length(vl); return select(N, vl / max(len, 1e-5), len > 1e-5);",
-    "}",
-    "fn vbEnvIBL(R: vec3f, roughness: f32, sky: vec3f, ground: vec3f, sunDir: vec3f, sunCol: vec3f) -> vec3f {",
-    "    let h = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);",
-    "    let hemi = mix(ground, sky, smoothstep(0.15, 0.85, h));",
-    "    let sunGloss = pow(max(dot(normalize(R), normalize(sunDir)), 0.0), mix(64.0, 4.0, roughness)) * (1.0 - roughness * 0.7);",
-    "    return hemi + sunCol * sunGloss * 0.12;",
-    "}",
-  ].join("\n");
-}
-
-function visBufferShadeMainWGSL(): string {
-  return [
-    "@compute @workgroup_size(8, 8, 1)",
-    "fn shadeVisBuffer(@builtin(global_invocation_id) gid: vec3u) {",
-    "    let dim = textureDimensions(visTex);",
-    "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
-    "    let px = vec2i(gid.xy);",
-    "    let vis = textureLoad(visTex, px, 0);",
-    "    if (vis.x == 0xffffffffu) {",
-    "        let skyBg = mix(view.groundColor.rgb, view.skyColor.rgb, 0.5) * view.ambientColor.rgb;",
-    "        textureStore(outColor, px, vec4f(skyBg * 0.35, 0.0));",
-    "        textureStore(outNormalRoughness, px, vec4f(0.0, 1.0, 0.0, 1.0));",
-    "        return;",
-    "    }",
-    "    let instId = vis.x >> 14u;",
-    "    let localMeshlet = vis.x & 0x3fffu;",
-    "    let instBase = view.offsets.x + instId * 8u;",
-    "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
-    "    let instMeta = instancesMaterials[instBase + 5u];",
-    "    let m = meshlets[instMeta.x + localMeshlet];",
-    "    let triCount = max(m.counts & 0xffffu, 1u);",
-    "    let triId = min(vis.y, triCount - 1u);",
-    "    let i0 = indexPool[m.indexOffset + triId * 3u + 0u];",
-    "    let i1 = indexPool[m.indexOffset + triId * 3u + 1u];",
-    "    let i2 = indexPool[m.indexOffset + triId * 3u + 2u];",
-    "    let v0 = vertexPool[i0]; let v1 = vertexPool[i1]; let v2 = vertexPool[i2];",
-    "    let wp0 = (model * vec4f(v0.posX, v0.posY, v0.posZ, 1.0)).xyz;",
-    "    let wp1 = (model * vec4f(v1.posX, v1.posY, v1.posZ, 1.0)).xyz;",
-    "    let wp2 = (model * vec4f(v2.posX, v2.posY, v2.posZ, 1.0)).xyz;",
-    "    let c0 = view.viewProj * vec4f(wp0, 1.0);",
-    "    let c1 = view.viewProj * vec4f(wp1, 1.0);",
-    "    let c2 = view.viewProj * vec4f(wp2, 1.0);",
-    "    let invDim = 1.0 / vec2f(f32(dim.x), f32(dim.y));",
-    "    let uvScreen = (vec2f(gid.xy) + vec2f(0.5)) * invDim;",
-    "    let pixelNdc = vec2f(uvScreen.x * 2.0 - 1.0, 1.0 - uvScreen.y * 2.0);",
-    "    let bary = computeBarycentrics(c0, c1, c2, pixelNdc, invDim);",
-    "    let worldPos = wp0 * bary.lambda.x + wp1 * bary.lambda.y + wp2 * bary.lambda.z;",
-    "    let n0 = normalize((model * vec4f(decodeOctNormal(v0.octNormal), 0.0)).xyz);",
-    "    let n1 = normalize((model * vec4f(decodeOctNormal(v1.octNormal), 0.0)).xyz);",
-    "    let n2 = normalize((model * vec4f(decodeOctNormal(v2.octNormal), 0.0)).xyz);",
-    "    let Ngeom = normalize(n0 * bary.lambda.x + n1 * bary.lambda.y + n2 * bary.lambda.z);",
-    "    let t0 = decodeTangent(v0.tangentSnorm); let t1 = decodeTangent(v1.tangentSnorm); let t2 = decodeTangent(v2.tangentSnorm);",
-    "    let tRaw = (model * vec4f(t0.xyz * bary.lambda.x + t1.xyz * bary.lambda.y + t2.xyz * bary.lambda.z, 0.0)).xyz;",
-    "    let T = normalize(tRaw - Ngeom * dot(Ngeom, tRaw) + vec3f(1e-5, 0.0, 0.0));",
-    "    let B = cross(Ngeom, T) * select(-1.0, 1.0, t0.w >= 0.0);",
-    "    let N = Ngeom;",
-    "    let dNdx = n0 * bary.ddx.x + n1 * bary.ddx.y + n2 * bary.ddx.z;",
-    "    let dNdy = n0 * bary.ddy.x + n1 * bary.ddy.y + n2 * bary.ddy.z;",
-    "    let normalVariance = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.25);",
-    "    let uv0 = unpack2x16float(v0.uvHalf); let uv1 = unpack2x16float(v1.uvHalf); let uv2 = unpack2x16float(v2.uvHalf);",
-    "    let uv = uv0 * bary.lambda.x + uv1 * bary.lambda.y + uv2 * bary.lambda.z;",
-    "    let duvdx = uv0 * bary.ddx.x + uv1 * bary.ddx.y + uv2 * bary.ddx.z;",
-    "    let duvdy = uv0 * bary.ddy.x + uv1 * bary.ddy.y + uv2 * bary.ddy.z;",
-    "    let matBase = view.offsets.y + m.materialId * 4u;",
-    "    let mat0 = bitcast<vec4f>(instancesMaterials[matBase + 0u]);",
-    "    let mat1 = bitcast<vec4f>(instancesMaterials[matBase + 1u]);",
-    "    let mat2 = bitcast<vec4f>(instancesMaterials[matBase + 2u]);",
-    "    let baseColor = mat0.rgb; let emissive = mat1.rgb;",
-    "    let roughness = clamp(sqrt(mat1.w * mat1.w + normalVariance * 0.5), 0.04, 1.0);",
-    "    let metallic = clamp(mat2.x, 0.0, 1.0); let ior = max(mat2.y, 1.0);",
-    "    let clearcoat = clamp(mat2.z, 0.0, 1.0); let clearcoatRoughness = clamp(mat2.w, 0.06, 1.0);",
-    "    let dielectricF0 = pow((ior - 1.0) / (ior + 1.0), 2.0);",
-    "    let F0 = mix(vec3f(dielectricF0), baseColor, metallic);",
-    "    let V = normalize(view.eyeAndMaxDist.xyz - worldPos);",
-    "    let L = normalize(view.sunDir.xyz); let H = vbHalfVector(N, V, L);",
-    "    let NdotV = max(dot(N, V), 1e-4); let NdotL = max(dot(N, L), 0.0);",
-    "    let NdotH = max(dot(N, H), 0.0); let VdotH = clamp(dot(V, H), 0.0, 1.0);",
-    "    let D = vbDGGX(NdotH, roughness); let G = vbSmith(NdotV, max(NdotL, 1e-4), roughness);",
-    "    let F = F0 + (vec3f(1.0) - F0) * pow(1.0 - VdotH, 5.0);",
-    "    let spec = (D * G * F) / max(4.0 * NdotV * max(NdotL, 1e-4), 1e-4);",
-    "    let diff = (vec3f(1.0) - F) * (1.0 - metallic) * baseColor / VB_PI;",
-    "    let coatD = vbDGGX(NdotH, clearcoatRoughness); let coatF = 0.04 + 0.96 * pow(1.0 - VdotH, 5.0);",
-    "    let coatSpec = min(clearcoat * coatD * coatF * 0.25, 64.0);",
-    "    let shadowDim = textureDimensions(shadowMaskTex);",
-    "    let shadowPx = min(px, vec2i(i32(shadowDim.x) - 1, i32(shadowDim.y) - 1));",
-    "    let shadowFactor = mix(1.0, textureLoad(shadowMaskTex, shadowPx, 0).r, clamp(view.shadowParams.y, 0.0, 1.0));",
-    "    let direct = (diff + spec + vec3f(coatSpec)) * view.sunColor.rgb * NdotL * shadowFactor;",
-    "    let R = reflect(-V, N); let iblStr = max(view.skyColor.w, 0.0); let envInt = max(view.groundColor.w, 0.0);",
-    "    let F_ibl = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);",
-    "    let kD_ibl = (vec3f(1.0) - F_ibl) * (1.0 - metallic);",
-    "    let irradiance = mix(view.groundColor.rgb, view.skyColor.rgb, N.y * 0.5 + 0.5) * view.ambientColor.rgb;",
-    "    let envSpecCol = vbEnvIBL(R, roughness, view.skyColor.rgb, view.groundColor.rgb, L, view.sunColor.rgb);",
-    "    let iblDiffuse = kD_ibl * baseColor * irradiance * iblStr;",
-    "    let iblSpecular = F_ibl * envSpecCol * (1.0 - roughness * 0.65) * envInt;",
-    "    let coatIBL = clearcoat * (0.04 + 0.96 * pow(1.0 - NdotV, 5.0)) * envSpecCol * (1.0 - clearcoatRoughness * 0.6) * envInt;",
-    "    let mipHint = clamp(0.5 * log2(max(dot(duvdx, duvdx) + dot(duvdy, duvdy), 1e-8)), -2.0, 2.0) * 0.0001;",
-    "    let hdr = direct + iblDiffuse + iblSpecular + vec3f(coatIBL) + emissive + vec3f(max(mipHint, 0.0) + (abs(B.x) + abs(uv.x)) * 0.0);",
-    "    textureStore(outColor, px, vec4f(hdr, 1.0));",
-    "    textureStore(outNormalRoughness, px, vec4f(N * 0.5 + 0.5, roughness));",
-    "}",
-  ].join("\n");
-}
-
 function visBufferVSMEvalCS(vsmTranslateSnippet: string): string {
   return [
     vsmTranslateSnippet,
@@ -786,11 +636,22 @@ function visBufferEnsurePipelines(st: any, device: any, neg: VisBufferNegotiatio
         { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
       ],
     });
-    const mod = device.createShaderModule({ label: st.labelPrefix + "raster-wgsl", code: api.wgpuVisBufferRasterWGSL(neg.usePrimitiveIndex) });
+    // At most two CPU draw calls for large scenes. Small meshes can use
+    // the hardware index cache when both optional features are present.
+    st.compactRaster = !neg.usePrimitiveIndex || !neg.indirectFirstInstance ||
+      (!st.opts?.requirePrimitiveIndex && (st.opts?.compactRaster ?? (st.gpuScene.counts?.().totalClusterDraws >= 64)));
+    const mod = device.createShaderModule({ label: st.labelPrefix + "raster-wgsl",
+      code: api.wgpuVisBufferRasterWGSL(neg.usePrimitiveIndex, st.compactRaster) });
     st.rasterPipeline = device.createRenderPipeline({
       label: st.labelPrefix + "raster-pipe",
       layout: device.createPipelineLayout({ bindGroupLayouts: [st.rasterLayout] }),
-      vertex: { module: mod, entryPoint: "vertexMain" },
+      vertex: { module: mod, entryPoint: "vertexMain", buffers: st.compactRaster ? [
+        { arrayStride: 20, stepMode: "instance", attributes: [
+          { shaderLocation: 0, offset: 0, format: "uint32" },
+          { shaderLocation: 1, offset: 8, format: "uint32" },
+          { shaderLocation: 2, offset: 16, format: "uint32" },
+        ] },
+      ] : [] },
       fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: "rg32uint" }] },
       primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
       depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" },
@@ -903,10 +764,16 @@ function visBufferEncodeRasterPhase(opts: {
   });
   pass.setPipeline(st.rasterPipeline);
   pass.setBindGroup(0, rasterBG);
-  pass.setIndexBuffer(bufs.indexPool, "uint32");
-  for (let d = 0; d < maxDraws; d++) {
-    pass.drawIndexedIndirect(bufs.drawArgsAndVis, byteOffset + d * 20);
+  if (st.compactRaster) {
+    pass.setVertexBuffer(0, bufs.drawArgsAndVis, byteOffset, maxDraws * 20);
+    pass.drawIndirect(bufs.drawArgsAndVis, late ? 32 : 16);
     st.indirectCalls++;
+  } else {
+    pass.setIndexBuffer(bufs.indexPool, "uint32");
+    for (let d = 0; d < maxDraws; d++) {
+      pass.drawIndexedIndirect(bufs.drawArgsAndVis, byteOffset + d * 20);
+      st.indirectCalls++;
+    }
   }
   pass.end();
 }
@@ -942,7 +809,7 @@ function visBufferEncodeVSMPass(st: any, device: any, encoder: any, vsmBindings:
   return st.shadowMaskViewObj;
 }
 
-function visBufferBuildCullArgs(frame: VisBufferFrameInput, hasVSM: boolean) {
+function visBufferBuildCullArgs(frame: VisBufferFrameInput, hasVSM: boolean, compactRaster: boolean) {
   return {
     viewProj: frame.viewProj,
     invViewProj: frame.invViewProj,
@@ -951,7 +818,7 @@ function visBufferBuildCullArgs(frame: VisBufferFrameInput, hasVSM: boolean) {
     maxDistance: frame.maxDistance,
     viewportWidth: frame.width,
     viewportHeight: frame.height,
-    lodErrorThreshold: frame.lodErrorThreshold,
+    lodErrorThreshold: frame.lodErrorThreshold, lodErrorPixels: frame.lodErrorPixels, compactRaster,
     minScreenExtentPx: frame.minScreenExtentPx,
     sunDir: frame.sunDir,
     sunColor: frame.sunColor,
@@ -1028,24 +895,25 @@ function visBufferRenderFrameInternal(
     return false;
   }
 
+  const rasterIndices = st.compactRaster ? bufs.indexPool : bufs.meshlets;
   let rasterBG = st.cachedRasterBG;
-  if (!rasterBG || st.cachedRasterLayout !== st.rasterLayout || st.cachedRasterViewU !== bufs.viewUniforms || st.cachedRasterVP !== bufs.vertexPool || st.cachedRasterM !== bufs.meshlets || st.cachedRasterIM !== bufs.instancesMaterials) {
+  if (!rasterBG || st.cachedRasterLayout !== st.rasterLayout || st.cachedRasterViewU !== bufs.viewUniforms || st.cachedRasterVP !== bufs.vertexPool || st.cachedRasterM !== rasterIndices || st.cachedRasterIM !== bufs.instancesMaterials) {
     rasterBG = device.createBindGroup({
       label: st.labelPrefix + "raster-bg",
       layout: st.rasterLayout,
       entries: [
         { binding: 0, resource: { buffer: bufs.viewUniforms } },
         { binding: 1, resource: { buffer: bufs.vertexPool } },
-        { binding: 2, resource: { buffer: bufs.meshlets } },
+        { binding: 2, resource: { buffer: rasterIndices } },
         { binding: 3, resource: { buffer: bufs.instancesMaterials } },
       ],
     });
-    st.cachedRasterBG = rasterBG; st.cachedRasterLayout = st.rasterLayout; st.cachedRasterViewU = bufs.viewUniforms; st.cachedRasterVP = bufs.vertexPool; st.cachedRasterM = bufs.meshlets; st.cachedRasterIM = bufs.instancesMaterials;
+    st.cachedRasterBG = rasterBG; st.cachedRasterLayout = st.rasterLayout; st.cachedRasterViewU = bufs.viewUniforms; st.cachedRasterVP = bufs.vertexPool; st.cachedRasterM = rasterIndices; st.cachedRasterIM = bufs.instancesMaterials;
   }
 
   const vsmBindings = frame.vsm && frame.vsm.vsmPageTableView ? frame.vsm : null;
   const hasVSM = Boolean(vsmBindings && vsmBindings.vsmPageTableView && vsmBindings.vsmPhysicalPoolView && vsmBindings.vsmUniformBuffer && st.shadowMaskViewObj);
-  const cullArgs = visBufferBuildCullArgs(frame, hasVSM);
+  const cullArgs = visBufferBuildCullArgs(frame, hasVSM, st.compactRaster);
   const baseOffset = counts.drawIndirectByteOffset;
   const strideDraws = counts.maxDrawArgs || Math.max(64, counts.totalClusterDraws);
   const maxDraws = Math.min(counts.totalClusterDraws, strideDraws);
@@ -1070,7 +938,7 @@ function visBufferControllerStats(st: any, negotiate: () => VisBufferNegotiation
     maxStorageBuffersPerStage: 4,
     renderedFrames: st.renderedFrames,
     fallbackFrames: st.fallbackFrames,
-    indirectCalls: st.indirectCalls,
+    indirectCalls: st.indirectCalls, compactRaster: Boolean(st.compactRaster),
     vsmShadowPasses: st.vsmShadowPasses,
     width: st.curW,
     height: st.curH,
@@ -1116,7 +984,56 @@ function visBufferControllerForOwner(ownerKey: any, device: any, opts?: VisBuffe
   return ctrl || null;
 }
 
+interface VisDAGAsset {
+  url: string;
+  abort: AbortController;
+  input?: any;
+  failure?: string;
+}
+
+// A pending load may predate the first GPU controller. Tie cancellation
+// to the scene owner, including during a device reset or an early unmount.
+let visDAGAssets = new WeakMap<object, VisDAGAsset>();
+const visDAGPending = new Set<VisDAGAsset>();
+
+function visBufferReleaseDAG(owner?: object) {
+  if (owner) {
+    const asset = visDAGAssets.get(owner);
+    if (asset) {
+      visDAGAssets.delete(owner);
+      visDAGPending.delete(asset);
+      asset.abort.abort();
+    }
+    return;
+  }
+  for (const a of visDAGPending) a.abort.abort();
+  visDAGPending.clear();
+  visDAGAssets = new WeakMap();
+}
+
+function visBufferOpenDAG(ctx: any, device: any, owner: object, url: string, api: any): VisDAGAsset {
+  const previous = visDAGAssets.get(owner);
+  if (previous?.url === url) return previous;
+  visBufferReleaseDAG(owner);
+  const asset: VisDAGAsset = { url, abort: new AbortController() };
+  visDAGAssets.set(owner, asset);
+  visDAGPending.add(asset);
+  api.fetchDAG(url, ctx.materials || ctx.bundle?.materials, device?.limits, asset.abort.signal).then(
+    (input: any) => { asset.input = input; },
+    (err: any) => {
+      if (asset.abort.signal.aborted) return;
+      asset.failure = String(err?.message || err);
+      console.warn("Scene3D meshlet load failed", asset.failure);
+    },
+  ).finally(() => {
+    visDAGPending.delete(asset);
+    if (visDAGAssets.get(owner) === asset) ctx.onDAGReady?.();
+  });
+  return asset;
+}
+
 function visBufferDisposeAll(ownerOrDevice?: any): void {
+  visBufferReleaseDAG(ownerOrDevice);
   const key = visActiveControllersByOwner.has(ownerOrDevice) ? ownerOrDevice : visBufferResolveOwnerKey(ownerOrDevice);
   if (key && typeof key === "object") {
     visForwardResources.delete(key);
@@ -1180,26 +1097,7 @@ function visBufferFallbackResult(ok: boolean, mode: string, reason: string, fall
   };
 }
 
-function visBufferRenderFrame(ctx: any): Record<string, unknown> {
-  const emptyFallback = { alpha: [] as any[], additive: [] as any[], selena: [] as any[], nonIndexed: [] as any[], all: [] as any[], hasFallback: false, opaqueVisCount: 0 };
-  if (!ctx) return visBufferFallbackResult(false, "forward-fallback", "missing-context", emptyFallback);
-  const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
-  const gpuSceneApi = typeof window !== "undefined" ? (window as any).__gosx_scene3d_gpu_scene_wgpu_api : null;
-  const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
-  const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"
-    ? gpuSceneApi.extractSceneForVisBuffer(ctx)
-    : { uploadInput: ctx.uploadInput || null, fallbackDraws: emptyFallback, geometryHash: "none" };
-  const neg = api && typeof api.negotiateSupport === "function" ? api.negotiateSupport(device, ctx.options) : { supported: false, reason: "missing-api" };
-  if (!neg.supported) return visBufferFallbackResult(false, "forward-fallback", neg.reason, extracted.fallbackDraws);
-  if (!ctx.encoder) return visBufferFallbackResult(false, "forward-fallback", "missing-encoder", extracted.fallbackDraws);
-  if (!extracted.uploadInput || extracted.fallbackDraws.opaqueVisCount === 0) {
-    return visBufferFallbackResult(true, "visbuffer", "no-visbuffer-draws", extracted.fallbackDraws);
-  }
-  const ownerKey = visBufferResolveOwnerKey(ctx, device) || device;
-  const ctrl = ctx.controller || visBufferControllerForOwner(ownerKey, device, ctx.options);
-  if (!ctrl) return visBufferFallbackResult(false, "forward-fallback", "missing-controller", extracted.fallbackDraws);
-
-  const syncStats = ctrl.syncScene(extracted.uploadInput);
+function visBufferFrameParams(ctx: any, ownerKey: any) {
   const width = Math.max(1, (ctx.width || ctx.scaledW || ctx.viewportWidth || 1280) | 0);
   const height = Math.max(1, (ctx.height || ctx.scaledH || ctx.viewportHeight || 720) | 0);
   const cam = ctx.camera || {};
@@ -1209,13 +1107,45 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   const vsmApi = visBufferGetVSMAPI();
   const vsmBindings = ctx.vsm === undefined ? vsmApi?.getBindings?.(ownerKey) : ctx.vsm;
 
-  const rendered = ctrl.render(ctx.encoder, {
+  return {
     width, height, viewProj, invViewProj: ctx.invViewProj, prevViewProj: ctx.prevViewProj, eye,
     maxDistance: ctx.maxDistance, lodErrorThreshold: ctx.lodErrorThreshold, minScreenExtentPx: ctx.minScreenExtentPx,
+    lodErrorPixels: ctx.lodErrorPixels ?? ctx.options?.lodErrorPixels,
     sunDir: lighting.sunDir, sunColor: lighting.sunColor, ambientColor: lighting.ambientColor,
     skyColor: lighting.skyColor, groundColor: lighting.groundColor, iblStrength: ctx.iblStrength,
     envIntensity: ctx.envIntensity, vsm: vsmBindings, inlineTiming: Boolean(ctx.inlineTiming), timestampWrites: ctx.timestampWrites,
-  });
+  };
+}
+
+function visBufferRenderFrame(ctx: any): Record<string, unknown> {
+  const emptyFallback = { alpha: [] as any[], additive: [] as any[], selena: [] as any[], nonIndexed: [] as any[], all: [] as any[], hasFallback: false, opaqueVisCount: 0 };
+  if (!ctx) return visBufferFallbackResult(false, "forward-fallback", "missing-context", emptyFallback);
+  const device = ctx.device || (ctx.resources && ctx.resources.device) || null;
+  const gpuSceneApi = typeof window !== "undefined" ? (window as any).__gosx_scene3d_gpu_scene_wgpu_api : null;
+  const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
+  const ownerKey = visBufferResolveOwnerKey(ctx, device) || device;
+  const neg = api?.negotiateSupport?.(device, ctx.options) || { supported: false, reason: "missing-api" };
+  const dagURL = ctx.options?.dagURL;
+  if (ownerKey && !dagURL && visDAGAssets.has(ownerKey)) visBufferReleaseDAG(ownerKey);
+  if (dagURL && !ctx.uploadInput && device && neg.supported && gpuSceneApi?.fetchDAG) {
+    const dag = visBufferOpenDAG(ctx, device, ownerKey, dagURL, gpuSceneApi);
+    if (!dag.input) return visBufferFallbackResult(!dag.failure, "forward-fallback", dag.failure || "loading-dag", emptyFallback);
+    ctx = { ...ctx, uploadInput: dag.input };
+  }
+  const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"
+    ? gpuSceneApi.extractSceneForVisBuffer(ctx)
+    : { uploadInput: ctx.uploadInput || null, fallbackDraws: emptyFallback, geometryHash: "none" };
+  if (!neg.supported) return visBufferFallbackResult(false, "forward-fallback", neg.reason, extracted.fallbackDraws);
+  if (!ctx.encoder) return visBufferFallbackResult(false, "forward-fallback", "missing-encoder", extracted.fallbackDraws);
+  if (!extracted.uploadInput || extracted.fallbackDraws.opaqueVisCount === 0) {
+    return visBufferFallbackResult(true, "visbuffer", "no-visbuffer-draws", extracted.fallbackDraws);
+  }
+  const ctrl = ctx.controller || visBufferControllerForOwner(ownerKey, device, ctx.options);
+  if (!ctrl) return visBufferFallbackResult(false, "forward-fallback", "missing-controller", extracted.fallbackDraws);
+
+  const syncStats = ctrl.syncScene(extracted.uploadInput);
+  if (syncStats?.ok === false) return visBufferFallbackResult(false, "forward-fallback", syncStats.reason || "upload-failed", extracted.fallbackDraws);
+  const rendered = ctrl.render(ctx.encoder, visBufferFrameParams(ctx, ownerKey));
 
   return {
     ok: rendered,
@@ -1294,6 +1224,7 @@ function visBufferSeedForwardPass(ctx: any): void {
 Object.assign((window as any).__gosx_scene3d_visbuffer_wgpu_api, {
   wgpuVisBufferVSMEvalCS: visBufferVSMEvalCS,
   getController: visBufferGetController,
+  releaseDAG: visBufferReleaseDAG,
   seedForwardPass: visBufferSeedForwardPass,
   forwardOpaque: visBufferForwardOpaque,
   renderVisBufferFrame: visBufferRenderFrame,

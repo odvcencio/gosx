@@ -11,13 +11,9 @@ const WGSL_NEURAL_BRDF_BAKE = [
   "    tintParams: vec4f,", // tintParam, hDotLScale, res0, res1
   "};",
   "@group(0) @binding(0) var<uniform> params: NeuralBRDFParams;",
-  "@group(0) @binding(1) var<storage, read> mlpWeights: array<f32>;", // 6->32->32->3 = 1379 floats
+  "@group(0) @binding(1) var<storage, read> mlpWeights: array<u32>;", // 6->32->32->3 = 1379 floats
   "@group(0) @binding(2) var lutOut: texture_storage_2d_array<rgba16float, write>;",
-  "fn brdfGeluTanh(x: f32) -> f32 {",
-  "    let xc = clamp(x, -10.0, 10.0);",
-  "    let x3 = xc * xc * xc;",
-  "    return 0.5 * xc * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
-  "}",
+  mlShaderWGSL([6, 32, 32, 3]),
   "@compute @workgroup_size(8, 8, 1)",
   "fn bakeNeuralBRDF(@builtin(global_invocation_id) gid: vec3u) {",
   "    if (gid.x >= params.gridDims.x || gid.y >= params.gridDims.y || gid.z >= params.gridDims.z) { return; }",
@@ -30,27 +26,7 @@ const WGSL_NEURAL_BRDF_BAKE = [
   "    var x: array<f32, 6>;",
   "    x[0] = ndoth; x[1] = ndotv; x[2] = ndotl; x[3] = hdotl; x[4] = rough; x[5] = tint;",
   "",
-  "    var h1: array<f32, 32>;",
-  "    for (var o: u32 = 0u; o < 32u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.y + o];",
-  "        let row = params.offsets0.x + o * 6u;",
-  "        for (var i: u32 = 0u; i < 6u; i++) { acc += mlpWeights[row + i] * x[i]; }",
-  "        h1[o] = brdfGeluTanh(acc);",
-  "    }",
-  "    var h2: array<f32, 32>;",
-  "    for (var o: u32 = 0u; o < 32u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.w + o];",
-  "        let row = params.offsets0.z + o * 32u;",
-  "        for (var i: u32 = 0u; i < 32u; i++) { acc += mlpWeights[row + i] * h1[i]; }",
-  "        h2[o] = brdfGeluTanh(acc);",
-  "    }",
-  "    var rgb = vec3f(0.0);",
-  "    for (var o: u32 = 0u; o < 3u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets1.y + o];",
-  "        let row = params.offsets1.x + o * 32u;",
-  "        for (var i: u32 = 0u; i < 32u; i++) { acc += mlpWeights[row + i] * h2[i]; }",
-  "        rgb[o] = clamp(acc, 0.0, 2.5);",
-  "    }",
+  "    let rgb = clamp(mlEvaluate(x, params.offsets1.w != 0u).rgb, vec3f(0.0), vec3f(2.5));",
   "    textureStore(lutOut, vec2i(i32(gid.x), i32(gid.y)), i32(gid.z), vec4f(rgb, 1.0));",
   "}",
 ].join("\n");
@@ -85,21 +61,16 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
     const layers = Math.max(2, (config.layers ?? 4) | 0);
     let disposed = false;
 
-    const mllApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_neural_mll_api)
-      || (globalThis as any).__gosx_scene3d_neural_mll_api;
-    let activeWeights = mllApi
-      ? mllApi.buildDefaultShaderMLP(BRDF_DIMS, "brdf_velvet", 0.05)
-      : { packedWeights: new Float32Array(1379), paramCount: 1379, format: "default" };
+    const weights = createMLShaderWeights(device, "neural-brdf-weights", BRDF_DIMS, "brdf_velvet", 0.05, () => { bakeBindGroup = null; });
 
     const uniformBuf = device.createBuffer({ label: "neural-brdf-params", size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const weightsBuf = device.createBuffer({ label: "neural-brdf-weights", size: activeWeights.packedWeights.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
+
 
     const lutTex = device.createTexture({
       label: "neural-brdf-lut",
       size: { width: lutSize, height: lutSize, depthOrArrayLayers: layers },
       format: "rgba16float",
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
     });
     const lutStorageView = lutTex.createView({ dimension: "2d-array" });
     const lutSampleView = lutTex.createView({ dimension: "2d-array" });
@@ -109,15 +80,16 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
 
     let bakeBindGroup: any;
 
+    const buf = new ArrayBuffer(64);
+    const u = new Uint32Array(buf);
+    const f = new Float32Array(buf);
     const encodeBake = (encoder: any, tintParam = 0.5) => {
       if (disposed) return;
-      const buf = new ArrayBuffer(64);
-      const u = new Uint32Array(buf);
-      const f = new Float32Array(buf);
+      const weightsBuf = weights.gpu();
       u[0] = lutSize >>> 0; u[1] = lutSize >>> 0; u[2] = layers >>> 0; u[3] = 0;
       // 6->32->32->3 exact offsets: w1=0 (192), b1=192 (32), w2=224 (1024), b2=1248 (32), w3=1280 (96), b3=1376 (3)
       u[4] = 0; u[5] = 192; u[6] = 224; u[7] = 1248;
-      u[8] = 1280; u[9] = 1376; u[10] = 0; u[11] = 0;
+      u[8] = 1280; u[9] = 1376; u[10] = 0; u[11] = weights.packed();
       f[12] = tintParam; f[13] = 1.0; f[14] = 0.0; f[15] = 0.0;
       device.queue.writeBuffer(uniformBuf, 0, buf);
 
@@ -138,10 +110,8 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
     };
 
     const bakeFromMLL = (bytes: ArrayBuffer | ArrayBufferView, encoder?: any, tintParam = 0.5) => {
-      if (disposed || !mllApi) return activeWeights;
-      const parsed = mllApi.parseShaderMLL(bytes, BRDF_DIMS);
-      activeWeights = parsed;
-      device.queue.writeBuffer(weightsBuf, 0, parsed.packedWeights);
+      if (disposed) return weights.current();
+      const parsed = weights.load(bytes);
       if (encoder) encodeBake(encoder, tintParam);
       return parsed;
     };
@@ -150,7 +120,7 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
       if (disposed) return;
       disposed = true;
       uniformBuf?.destroy?.();
-      weightsBuf?.destroy?.();
+      weights.dispose();
       lutTex?.destroy?.();
     };
 
@@ -160,11 +130,33 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
       getLUTTexture: () => lutTex,
       getLUTSampleView: () => lutSampleView,
       dispose,
-      getStats: () => ({ lutSize, layers, paramCount: activeWeights.paramCount, kind: activeWeights.config?.kind, disposed }),
+      getStats: () => ({ lutSize, layers, ...weights.stats(), disposed }),
     };
   }
 
+  // Copy the native half floats into a read-only storage table. No
+  // readback, conversion or additional material texture/sampler is needed.
+  function bakeMaterialTable(device: any, bytes: ArrayBuffer | ArrayBufferView) {
+    const baker = createNeuralBRDFSystem(device);
+    let table: any;
+    try {
+      const encoder = device.createCommandEncoder({ label: "gosx-neural-brdf-bake" });
+      const model = baker.bakeFromMLL(bytes, encoder);
+      if (!model.config.kind?.startsWith("brdf_")) throw new Error("Expected a BRDF model");
+      table = device.createBuffer({ label: "gosx-neural-brdf-table", size: 64 * 64 * 4 * 8,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      encoder.copyTextureToBuffer({ texture: baker.getLUTTexture() },
+        { buffer: table, bytesPerRow: 64 * 8, rowsPerImage: 64 }, [64, 64, 4]);
+      device.queue.submit([encoder.finish()]);
+      return table;
+    } catch (err) {
+      table?.destroy();
+      throw err;
+    } finally { baker.dispose(); }
+  }
+
   const api = {
+    bakeMaterialTable,
     WGSL_NEURAL_BRDF_BAKE,
     WGSL_SAMPLE_NEURAL_BRDF,
     createNeuralBRDFSystem,

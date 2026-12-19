@@ -912,6 +912,7 @@ func renderMaterialEqual(left, right rootengine.RenderMaterial) bool {
 		left.Color != right.Color ||
 		left.Texture != right.Texture ||
 		left.Opacity != right.Opacity ||
+		left.AlphaCutoff != right.AlphaCutoff ||
 		left.Wireframe != right.Wireframe ||
 		left.BlendMode != right.BlendMode ||
 		left.RenderPass != right.RenderPass ||
@@ -927,6 +928,17 @@ func renderMaterialEqual(left, right rootengine.RenderMaterial) bool {
 		left.RoughnessMap != right.RoughnessMap ||
 		left.MetalnessMap != right.MetalnessMap ||
 		left.EmissiveMap != right.EmissiveMap ||
+		left.ORMMap != right.ORMMap ||
+		left.HeightMap != right.HeightMap ||
+		left.OcclusionMap != right.OcclusionMap ||
+		left.SpecularIntensityMap != right.SpecularIntensityMap ||
+		left.SpecularColorMap != right.SpecularColorMap ||
+		left.DiffuseTransmission != right.DiffuseTransmission ||
+		left.DiffuseTransmissionMap != right.DiffuseTransmissionMap ||
+		left.DiffuseTransmissionColorMap != right.DiffuseTransmissionColorMap ||
+		(left.DiffuseTransmissionColor != right.DiffuseTransmissionColor && !reflect.DeepEqual(left.DiffuseTransmissionColor, right.DiffuseTransmissionColor)) ||
+		left.ParallaxScale != right.ParallaxScale ||
+		(left.OcclusionStrength != right.OcclusionStrength && !reflect.DeepEqual(left.OcclusionStrength, right.OcclusionStrength)) ||
 		left.CustomVertex != right.CustomVertex ||
 		left.CustomFragment != right.CustomFragment ||
 		left.CustomVertexWGSL != right.CustomVertexWGSL ||
@@ -949,15 +961,26 @@ func renderMaterialEqual(left, right rootengine.RenderMaterial) bool {
 
 func resolveRenderMaterial(object sceneObject) rootengine.RenderMaterial {
 	profile := rootengine.RenderMaterial{
-		Kind:      stringFromAny(object.Material, "flat"),
-		Color:     object.Color,
-		Texture:   strings.TrimSpace(object.Texture),
-		Opacity:   1,
-		Wireframe: true,
-		BlendMode: "opaque",
-		Emissive:  0,
-		Roughness: 0.55,
-		Metalness: 0,
+		Kind:                        stringFromAny(object.Material, "flat"),
+		Color:                       object.Color,
+		Texture:                     strings.TrimSpace(object.Texture),
+		AlphaCutoff:                 object.AlphaCutoff,
+		ORMMap:                      object.ORMMap,
+		HeightMap:                   object.HeightMap,
+		OcclusionMap:                object.OcclusionMap,
+		SpecularIntensityMap:        object.SpecularIntensityMap,
+		SpecularColorMap:            object.SpecularColorMap,
+		DiffuseTransmissionColor:    object.DiffuseTransmissionColor,
+		DiffuseTransmissionMap:      object.DiffuseTransmissionMap,
+		DiffuseTransmissionColorMap: object.DiffuseTransmissionColorMap,
+		OcclusionStrength:           object.OcclusionStrength,
+		ParallaxScale:               object.ParallaxScale,
+		Opacity:                     1,
+		Wireframe:                   true,
+		BlendMode:                   "opaque",
+		Emissive:                    0,
+		Roughness:                   0.55,
+		Metalness:                   0,
 	}
 	profile.CustomVertex = object.CustomVertex
 	profile.CustomFragment = object.CustomFragment
@@ -997,6 +1020,9 @@ func resolveRenderMaterial(object sceneObject) rootengine.RenderMaterial {
 		}
 		if customProfile.HasTransmission {
 			profile.Transmission = clamp(customProfile.Transmission, 0, 1)
+		}
+		if customProfile.HasDiffuseTransmission {
+			profile.DiffuseTransmission = clamp(customProfile.DiffuseTransmission, 0, 1)
 		}
 		if customProfile.HasIridescence {
 			profile.Iridescence = clamp(customProfile.Iridescence, 0, 1)
@@ -1070,6 +1096,9 @@ func resolveRenderMaterial(object sceneObject) rootengine.RenderMaterial {
 	}
 	if object.HasTransmission {
 		profile.Transmission = object.Transmission
+	}
+	if object.HasDiffuseTransmission {
+		profile.DiffuseTransmission = object.DiffuseTransmission
 	}
 	if object.HasIridescence {
 		profile.Iridescence = object.Iridescence
@@ -1160,6 +1189,37 @@ func renderMaterialKey(profile rootengine.RenderMaterial) string {
 	b.WriteString(emissiveMap)
 	b.WriteByte('|')
 	b.WriteString(strconv.FormatFloat(profile.Opacity, 'f', 3, 64))
+	if profile.AlphaCutoff > 0 {
+		b.WriteString("/cutoff=")
+		b.WriteString(strconv.FormatFloat(profile.AlphaCutoff, 'g', -1, 64))
+	}
+	if profile.DiffuseTransmission != 0 || profile.DiffuseTransmissionColor != nil || profile.DiffuseTransmissionMap != "" || profile.DiffuseTransmissionColorMap != "" {
+		b.WriteString("/thin=")
+		b.WriteString(strconv.FormatFloat(profile.DiffuseTransmission, 'g', -1, 64))
+		b.WriteString(strconv.Quote(profile.DiffuseTransmissionMap))
+		b.WriteString(strconv.Quote(profile.DiffuseTransmissionColorMap))
+		if profile.DiffuseTransmissionColor != nil {
+			for _, channel := range *profile.DiffuseTransmissionColor {
+				b.WriteByte('/')
+				b.WriteString(strconv.FormatFloat(channel, 'g', -1, 64))
+			}
+		}
+	}
+	if profile.ORMMap != "" ||
+		profile.HeightMap != "" ||
+		profile.OcclusionMap != "" ||
+		profile.SpecularIntensityMap != "" ||
+		profile.SpecularColorMap != "" || profile.OcclusionStrength != nil || profile.ParallaxScale != 0 {
+		b.WriteString("/pbr=")
+		for _, source := range [...]string{profile.ORMMap, profile.HeightMap, profile.OcclusionMap, profile.SpecularIntensityMap, profile.SpecularColorMap} {
+			b.WriteString(strconv.Quote(source))
+		}
+		b.WriteString(strconv.FormatFloat(profile.ParallaxScale, 'g', -1, 64))
+		if profile.OcclusionStrength != nil {
+			b.WriteByte('/')
+			b.WriteString(strconv.FormatFloat(*profile.OcclusionStrength, 'g', -1, 64))
+		}
+	}
 	b.WriteByte('|')
 	b.WriteString(strconv.FormatBool(profile.Wireframe))
 	b.WriteByte('|')

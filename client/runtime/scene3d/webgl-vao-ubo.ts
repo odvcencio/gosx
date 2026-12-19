@@ -65,6 +65,7 @@ interface SceneWebGLUBOSlot {
   hash: number;
   initialized: boolean;
   snapshot: Uint32Array;
+  rectReady?: boolean;
 }
 
 interface SceneWebGLUBOPool {
@@ -525,13 +526,15 @@ function sceneWebGLDisposeUBOPool(gl: any, pool: SceneWebGLUBOPool): void {
 
 function sceneWebGLPackSingleLight(f32: Float32Array, idx: number, light: any, physical: boolean): void {
   const o = idx * 4, n = sceneWebGLTurboNum, s = sceneWebGLTurboSRGBToLinear, l = light || {}, k = typeof l.kind === "string" ? l.kind.toLowerCase() : "";
-  const tc = k === "ambient" || k === "light-probe" ? 0 : k === "directional" ? 1 : k === "spot" ? 3 : k === "hemisphere" ? 4 : 2;
+  const localType = k === "spot" ? 3 : k === "rect-area" ? 5 : 2;
+  const tc = k === "ambient" || k === "light-probe" ? 0 : k === "directional" ? 1 : k === "hemisphere" ? 4 : localType;
   const col = (raw: any, def: number[], w: number) => {
     const c = light ? sceneWebGLTurboColorRGBA(raw, def) : [0, 0, 0, 0];
     return [physical ? s(c[0]) : c[0], physical ? s(c[1]) : c[1], physical ? s(c[2]) : c[2], w];
   };
   [n(l.x, 0), n(l.y, 0), n(l.z, 0), light ? tc : 0, n(l.directionX, 0), light ? n(l.directionY, -1) : -1, n(l.directionZ, 0), n(l.range, 0),
-    ...col(l.color, [1, 1, 1, 1], light ? n(l.intensity, 1) : 0), n(l.decay, 2), n(l.angle, 0), n(l.penumbra, 0), 0, ...col(l.groundColor, [0, 0, 0, 1], 0),
+    ...col(l.color, [1, 1, 1, 1], light ? n(l.intensity, 1) : 0), n(l.decay, 2),
+    tc === 5 ? n(l.width, 1) : n(l.angle, 0), tc === 5 ? n(l.height, 1) : n(l.penumbra, 0), 0, ...col(l.groundColor, [0, 0, 0, 1], 0),
   ].forEach((v, i) => f32[4 + o + (i >> 2) * 32 + (i & 3)] = v);
 }
 
@@ -555,8 +558,49 @@ function sceneWebGLSyncFrameUBO(gl: any, program: object | null, viewMatrix: Flo
     return sceneWebGLPackStd140FrameUBO(st.frameScratch, Object.assign({ viewMatrix, projectionMatrix, cameraPosition, environment: env, linear, lightCount: lights.length, hasEnvMap: Boolean(env?.envMap), hasIBL: Boolean(env?.ibl) }, bundle?._gosxUBOFrameMeta), st.viewProjScratch).f32;
   }, 320, "uboFrame");
 }
+// Preserve the 656-byte std140 layout for live light updates. The immutable
+// 31 by 31 half-float table fits in the same WebGL2 16 KiB block.
+const SCENE_WEBGL_RECT_TEXELS = 31 * 31;
+const SCENE_WEBGL_LIGHT_BLOCK_BYTES = SCENE_WEBGL_LIGHTS_UBO_BYTES + SCENE_WEBGL_RECT_TEXELS * 16;
+function sceneWebGLRectTable(): Uint16Array | null {
+  const api = typeof window !== "undefined" && (window as any).__gosx_scene3d_hair_sss_wgpu_api;
+  const data = api?.generateLTCLUTData?.(31);
+  const count = SCENE_WEBGL_RECT_TEXELS;
+  if (data?.ltc1Half?.length !== count * 4 || data?.ltc2Half?.length !== count * 4) return null;
+  const out = new Uint16Array(count * 8);
+  for (let i = 0; i < count; ++i) {
+    for (let j = 0; j < 4; ++j) out[i * 8 + j] = data.ltc1Half[i * 4 + j];
+    out[i * 8 + 4] = data.ltc2Half[i * 4];
+    out[i * 8 + 5] = data.ltc2Half[i * 4 + 1];
+  }
+  return out;
+}
+
 function sceneWebGLSyncLightsUBO(gl: any, program: object | null, lights: any, environment: any): boolean {
-  return sceneWebGLSyncUBO(gl, program, "SceneLightsUBO", 2, st => sceneWebGLPackStd140LightsUBO(st.lightsScratch, lights, environment).f32, 656, "uboLights");
+  const st = sceneWebGLGetTurboState(gl);
+  if (!st || !gl.createBuffer || !gl.bindBufferRange) return false;
+  const pool = st.uboPool;
+  const scratch = sceneWebGLPackStd140LightsUBO(st.lightsScratch, lights, environment);
+  const prior = pool.uboLights;
+  const ready = prior?.rectReady && prior.byteLength === SCENE_WEBGL_LIGHT_BLOCK_BYTES;
+  let table: Uint16Array | null = null;
+  if (!ready) {
+    for (let i = 0; i < scratch.u32[0]; ++i) {
+      if (scratch.f32[7 + i * 4] === 5) { table = sceneWebGLRectTable(); break; }
+    }
+  }
+  scratch.u32[2] = ready || table ? 1 : 0;
+  const slot = sceneWebGLUploadUBO(gl, pool, "SceneLightsUBO", 2, scratch.f32, SCENE_WEBGL_LIGHT_BLOCK_BYTES);
+  if (!slot) return false;
+  if (table) {
+    gl.bindBuffer(gl.UNIFORM_BUFFER, slot.buffer);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, SCENE_WEBGL_LIGHTS_UBO_BYTES, table);
+    pool.uboLights!.rectReady = true;
+    pool.stats.uploads++;
+    pool.stats.bytesUploaded += table.byteLength;
+  }
+  sceneWebGLBindProgramUBO(gl, pool, program, "SceneLightsUBO", 2, "uboLights");
+  return true;
 }
 function sceneWebGLSyncMaterialUBO(gl: any, program: object | null, material: any, materialIndex: number, textureCache: any, lobeMapMask: number): boolean {
   return sceneWebGLSyncUBO(gl, program, "SceneMaterialUBO", 1, st => sceneWebGLPackStd140MaterialUBO(st.materialScratch, material, materialIndex, ((textureCache?._gosxLoadedMask ?? sceneWebGLMaterialTextureMask(material || {})) & 255) | ((+(textureCache?._sceneTextureEpoch || 0) & 255) << 24), lobeMapMask).f32, 192);
@@ -594,7 +638,7 @@ function sceneWebGLInjectUBOSources(gl: any, vertexSource: string, fragmentSourc
   const fOut = fragmentSource.replace(new RegExp("\\buniform\\s+(?:\\w+\\s+)?\\w+\\s+u_(?:" + rm.join("|") + ")(?:\\s*\\[\\s*\\d+\\s*\\])?\\s*;", "g"), "").replace(/\bu_light([A-Za-z]+)\[([^\]]+)\]/g, (m, k, idx) => lm[k] ? lm[k].replace("#", "[" + idx + "]") : m);
   return {
     vertexSource: ins(vertexSource.replace(/\buniform\s+(?:\w+\s+)?mat4\s+u_(?:view|projection)Matrix\s*;\n?/g, ""), fH),
-    fragmentSource: ins(fOut, fH + fMap + "layout(std140) uniform SceneMaterialUBO{vec4 gosxMaterialRows[11];uvec4 mf;};\n" + defs + "layout(std140) uniform SceneLightsUBO{uvec4 lm;vec4 lp[8],ld[8],lc[8],la[8],lg[8];};\n"),
+    fragmentSource: ins(fOut, fH + fMap + "layout(std140) uniform SceneMaterialUBO{vec4 gosxMaterialRows[11];uvec4 mf;};\n" + defs + "layout(std140) uniform SceneLightsUBO{uvec4 lm;vec4 lp[8],ld[8],lc[8],la[8],lg[8];highp uvec4 gosxRectLTC[961];};\n#define GOSX_RECT_LTC 1\n"),
   };
 }
 

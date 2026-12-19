@@ -21,9 +21,14 @@ func MaterialDiagnostics(b engine.RenderBundle) []engine.RenderDiagnostic {
 // mutated in place. Recheck current geometry and programs on every frame instead
 // of using their addresses or lengths as an invalidation key.
 type materialDiagnosticsCache struct {
+	post       postExecutorLookup
 	referenced []bool
 	entries    []materialDiagnosticEntry
 	out        []engine.RenderDiagnostic
+}
+
+func (c *materialDiagnosticsCache) bindDevice(device any) {
+	c.post, _ = device.(postExecutorLookup)
 }
 
 type materialDiagnosticEntry struct {
@@ -35,7 +40,7 @@ var diagnosticTargets = [...]string{"wgsl", "glsl", "metal", "gles"}
 
 func (c *materialDiagnosticsCache) update(b engine.RenderBundle) []engine.RenderDiagnostic {
 	c.out = c.out[:0]
-	c.out = appendPostEffectDiagnostics(c.out, b)
+	c.out = appendPostEffectDiagnostics(c.out, b, c.post)
 	hasCustom := false
 	for i := range b.Materials {
 		if isCustomMaterial(&b.Materials[i]) {

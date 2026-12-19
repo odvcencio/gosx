@@ -31,7 +31,7 @@ func TestRegistryBrowserAndBuildContracts(t *testing.T) {
 			t.Errorf("missing demand order %d", i)
 		}
 	}
-	if len(Legacy()) != 11 {
+	if len(Legacy()) != 12 || Legacy()[11].Key != NeuralML {
 		t.Fatalf("public flag contract changed: %d entries", len(Legacy()))
 	}
 }

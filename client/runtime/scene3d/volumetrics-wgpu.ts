@@ -11,6 +11,7 @@ interface VolumetricsCreateOptions { host?: VolumetricsHostOptions; config?: Vol
 interface VolumetricsFrameInput {
   host?: VolumetricsHostOptions; config?: VolumetricConfigInput; invViewProj?: Float32Array | number[]; prevViewProj?: Float32Array | number[];
   cameraPos?: number[]; prevCameraPos?: number[]; shadowView?: any; shadowSampler?: any; shadowMatrix?: Float32Array | number[];
+  viewMatrix?: ArrayLike<number>; shadowSlotData?: Float32Array;
   shadowLayer?: number; shadowBias?: number; skyTransmittanceLUT?: any; skyTransmittanceView?: any; skyViewLUT?: any; skyAerialLUT?: any; skyScatteringView?: any; skyLUTStrength?: number;
   timestampWrites?: Record<string, unknown>;
 }
@@ -24,12 +25,17 @@ interface VolumetricsController {
 
 const VOL_MAX_LIGHTS = 64;
 const VOL_UNIFORM_FLOATS = 64;
-const VOL_EXTRA_FLOATS = 24;
+// The first 24 floats hold frame data. The remainder mirrors one packed
+// The packed ShadowCascades slot produced by wgpuPackShadowUniforms.
+const VOL_SHADOW_SLOT_FLOATS = 100;
+const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
 
 (function () {
   const WGSL_FROXEL_COMMON = [
     "struct FroxelParams { invViewProj: mat4x4f, prevViewProj: mat4x4f, cameraPos: vec4f, sunDir: vec4f, sunColor: vec4f, ambientColor: vec4f, fogParams: vec4f, gridParams: vec4f, depthParams: vec4f, albedoParams: vec4f, };",
-    "struct FroxelExtra { prevCameraPos: vec4f, shadowMatrix: mat4x4f, shadowParams: vec4f, };",
+    "struct FroxelExtra { prevCameraPos: vec4f, viewMatrix: mat4x4f, shadowParams: vec4f,",
+    "  matrices: array<mat4x4f, 4>, splits: vec4f, cascadeParams: vec4f, scales: vec4f, texel: vec4f,",
+    "  staticMatrix: mat4x4f, staticParams: vec4f, };",
     "struct VolumetricLight { posRange: vec4f, colorIntensity: vec4f, dirSpotKind: vec4f, };",
     "fn froxelSliceDepth(s: f32, n: f32, nz: f32, fz: f32, dp: f32) -> f32 { return nz * pow(max(fz / max(nz, 0.001), 1.0001), pow(clamp(s / max(n, 1.0), 0.0, 1.0), max(dp, 0.25))); }",
     "fn froxelSliceFromViewZ(vz: f32, n: f32, nz: f32, fz: f32, dp: f32) -> f32 { let sn = max(nz, 0.001); let sf = max(fz, sn + 0.01); return pow(clamp(log(clamp(vz, sn, sf) / sn) / max(log(sf / sn), 1e-5), 0.0, 1.0), 1.0 / max(dp, 0.25)) * n; }",
@@ -47,6 +53,48 @@ const VOL_EXTRA_FLOATS = 24;
     "@group(0) @binding(3) var shadowMapTex: texture_depth_2d_array; @group(0) @binding(4) var shadowSamp: sampler_comparison;",
     "@group(0) @binding(5) var skyTransmittanceLUT: texture_2d<f32>; @group(0) @binding(6) var skyViewLUT: texture_2d<f32>; @group(0) @binding(7) var skySamp: sampler;",
     "@group(0) @binding(8) var<uniform> extra: FroxelExtra;",
+    "fn froxelShadowTap(lightVP: mat4x4f, wp: vec3f, layer: u32, biasScale: f32) -> f32 {",
+    "  let sc = lightVP * vec4f(wp, 1.0);",
+    "  if (sc.w <= 1e-5) { return 1.0; }",
+    "  let sn = sc.xyz / sc.w;",
+    "  if (any(abs(sn.xy) > vec2f(1.0)) || sn.z < 0.0 || sn.z > 1.0) { return 1.0; }",
+    "  let uv = vec2f(sn.x, -sn.y) * 0.5 + 0.5;",
+    "  let refDepth = clamp(sn.z - extra.cascadeParams.y * biasScale, 0.0, 1.0);",
+    "  return textureSampleCompareLevel(shadowMapTex, shadowSamp, uv, i32(layer), refDepth);",
+    "}",
+    "fn froxelShadow(wp: vec3f) -> f32 {",
+    "  if (extra.prevCameraPos.w < 0.5) { return 1.0; }",
+    "  let layers = textureNumLayers(shadowMapTex);",
+    "  let first = min(u32(extra.shadowParams.y), layers - 1u);",
+    "  let count = min(min(u32(extra.cascadeParams.x), 4u), layers - first);",
+    "  if (count == 0u) { return 1.0; }",
+    "  let depth = -(extra.viewMatrix * vec4f(wp, 1.0)).z;",
+    "  var factor = 1.0;",
+    "  if (count == 1u || depth < extra.splits[count - 1u]) {",
+    "    var c = 0u;",
+    "    for (var k = 0u; k + 1u < count; k++) {",
+    "      if (depth >= extra.splits[k]) { c = k + 1u; }",
+    "    }",
+    "    factor = froxelShadowTap(extra.matrices[c], wp, first + c, extra.scales[c]);",
+    "    if (count > 1u) {",
+    "      let far = extra.splits[c];",
+    "      let near = select(0.0, extra.splits[max(c, 1u) - 1u], c > 0u);",
+    "      let band = max((far - near) * extra.cascadeParams.w, 0.0001);",
+    "      let blend = clamp((depth - (far - band)) / band, 0.0, 1.0);",
+    "      if (blend > 0.0) {",
+    "        var next = 1.0;",
+    "        if (c + 1u < count) {",
+    "          next = froxelShadowTap(extra.matrices[c + 1u], wp, first + c + 1u, extra.scales[c + 1u]);",
+    "        }",
+    "        factor = mix(factor, next, blend);",
+    "      }",
+    "    }",
+    "  }",
+    "  if (extra.staticParams.x > 0.5 && first + count < layers) {",
+    "    factor = min(factor, froxelShadowTap(extra.staticMatrix, wp, first + count, extra.staticParams.y));",
+    "  }",
+    "  return factor;",
+    "}",
     "@compute @workgroup_size(4, 4, 4) fn injectMain(@builtin(global_invocation_id) gid: vec3u) {",
     "let dm = textureDimensions(rawOut); if (gid.x >= dm.x || gid.y >= dm.y || gid.z >= dm.z) { return; }",
     "let j = select(0.0, froxelIGN3(vec3f(gid), params.cameraPos.w) - 0.5, params.depthParams.w > 0.5);",
@@ -55,10 +103,7 @@ const VOL_EXTRA_FLOATS = 24;
     "let dn = froxelHeightDensity(wp.y, params.fogParams.x, params.fogParams.y, params.fogParams.z); let ex = dn * max(0.0, params.fogParams.w);",
     "let sl = length(params.sunDir.xyz); let sd = select(vec3f(0.0, 1.0, 0.0), params.sunDir.xyz / max(sl, 1e-6), sl > 1e-6);",
     "let ct = dot(vd, sd); let sp = mix(froxelHenyeyGreenstein(ct, 0.82), froxelHenyeyGreenstein(ct, -0.22), 0.25);",
-    "let sc = extra.shadowMatrix * vec4f(wp, 1.0); let sn = sc.xyz / select(1.0, sc.w, abs(sc.w) > 1e-5); let suv = vec2f(sn.x * 0.5 + 0.5, 0.5 - sn.y * 0.5);",
-    "let cascadeCount = max(textureNumLayers(shadowMapTex), 1u); let firstLayer = min(u32(max(0.0, extra.shadowParams.y)), cascadeCount - 1u); let layerCount = max(cascadeCount - firstLayer, 1u);",
-    "let cascadeDepth = froxelSliceDepth(f32(gid.z) + 0.5, f32(dm.z), params.gridParams.w, params.depthParams.x, params.depthParams.y); let cascadePos = clamp(cascadeDepth / max(params.depthParams.x, 1e-3), 0.0, 0.9999) * f32(layerCount); let cascade0 = firstLayer + min(u32(cascadePos), layerCount - 1u); let cascade1 = min(cascade0 + 1u, cascadeCount - 1u); let cascadeBlend = select(0.0, fract(cascadePos), cascade1 > cascade0);",
-    "var ss = 1.0; if (extra.prevCameraPos.w > 0.5 && sc.w > 1e-5 && all(suv >= vec2f(0.0)) && all(suv <= vec2f(1.0)) && sn.z >= 0.0 && sn.z <= 1.0) { let shadowRef = clamp(sn.z - extra.shadowParams.x, 0.0, 1.0); let shadow0 = textureSampleCompareLevel(shadowMapTex, shadowSamp, suv, i32(cascade0), shadowRef); let shadow1 = textureSampleCompareLevel(shadowMapTex, shadowSamp, suv, i32(cascade1), shadowRef); ss = mix(shadow0, shadow1, cascadeBlend); }",
+    "let ss = froxelShadow(wp);",
     "let sh = ss;",
     "let hs = extra.shadowParams.z > 0.5; var st = vec3f(1.0); var sv = params.ambientColor.rgb; if (hs) { st = textureSampleLevel(skyTransmittanceLUT, skySamp, vec2f(clamp(sd.y * 0.5 + 0.5, 0.0, 1.0), clamp(max(0.0, wp.y) / 80000.0, 0.0, 1.0)), 0.0).rgb; sv = textureSampleLevel(skyViewLUT, skySamp, vec2f(atan2(vd.z, vd.x) / 6.2831853 + 0.5, asin(clamp(vd.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb; }",
     "",
@@ -151,7 +196,6 @@ const VOL_EXTRA_FLOATS = 24;
       rawT = rawV = intT = intV = null; hT = [null, null]; hV = [null, null]; clearBGs();
     }
     function ensureVols(device: any, g: [number, number, number]) {
-      g = volClampGrid(device, g);
       if (rawT && grid[0] === g[0] && grid[1] === g[1] && grid[2] === g[2]) return;
       dropVols();
       [rawT, rawV] = mk3d(device, "raw", g, 0); [intT, intV] = mk3d(device, "integrated", g, 0);
@@ -209,17 +253,19 @@ const VOL_EXTRA_FLOATS = 24;
       prepare: (outputFormat: string = "rgba16float") => {
         if (disposed) return;
         const device = resolveDevice();
+        if (!rawT) grid = volNormalizeGrid(defaultCfg, device);
         ensureCompute(device); ensureVols(device, grid); ensureComp(device, outputFormat);
       },
       update: (encoder: any, frame?: VolumetricsFrameInput): boolean => {
         if (disposed || !encoder) return false;
         const cfg = Object.assign({}, defaultCfg, frame?.config || {});
         if (cfg.enabled === false) return false;
-        const device = resolveDevice(), g = volNormalizeGrid(cfg);
+        const device = resolveDevice(), g = volNormalizeGrid(cfg, device);
         ensureCompute(device); ensureVols(device, g);
         fc = (fc + 1) & 0x7fffffff;
         volPackParams(paramFloats, extraFloats, cfg, g, fc, frame, prevCam);
-        prevCam = [paramFloats[32]!, paramFloats[33]!, paramFloats[34]!];
+        prevCam ??= [0, 0, 0];
+        prevCam[0] = paramFloats[32]!; prevCam[1] = paramFloats[33]!; prevCam[2] = paramFloats[34]!;
         volPackLights(lightFloats, cfg.lights);
         device.queue.writeBuffer(pBuf, 0, paramFloats);
         device.queue.writeBuffer(lBuf, 0, lightFloats);
@@ -231,7 +277,7 @@ const VOL_EXTRA_FLOATS = 24;
         if (disposed || !encoder || !inputView || !depthView || !outputView || !intV) return false;
         const device = resolveDevice();
         ensureComp(device, compOpts?.outputFormat || "rgba16float");
-        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "dont-care", storeOp: "store" }] });
+        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store" }] });
         pass.setPipeline(cP);
         pass.setBindGroup(0, volBindGroup(device, bgC, cL, [pBuf, inputView, depthView, intV, lSamp], pBuf, lBuf));
         pass.draw(3); pass.end();
@@ -267,30 +313,18 @@ function volClamp(v: unknown, lo: number, hi: number, def: number): number {
   return Math.min(hi, Math.max(lo, n));
 }
 
-function volNormalizeGrid(cfg: VolumetricConfigInput): [number, number, number] {
-  const gw = Math.min(512, Math.max(8, (cfg.gridWidth || 160) | 0));
-  const gh = Math.min(256, Math.max(8, (cfg.gridHeight || 90) | 0));
-  const gd = Math.min(256, Math.max(8, (cfg.gridDepth || 64) | 0));
-  return [gw, gh, gd];
-}
-
-function volClampGrid(device: any, g: [number, number, number]): [number, number, number] {
-  const maxDim = Math.max(1, Number(device?.limits?.maxTextureDimension3D) || 256);
-  let [gw, gh, gd] = g.map((v) => Math.max(1, Math.min(maxDim, Math.floor(v)))) as [number, number, number];
-  const maxFroxels = 256 * 128 * 128;
+function volNormalizeGrid(cfg: VolumetricConfigInput, device?: any): [number, number, number] {
+  const max3D = device?.limits?.maxTextureDimension3D || 256;
+  const gw = Math.min(max3D, 512, Math.max(8, (cfg.gridWidth || 160) | 0));
+  const gh = Math.min(max3D, 256, Math.max(8, (cfg.gridHeight || 90) | 0));
+  const gd = Math.min(max3D, 256, Math.max(8, (cfg.gridDepth || 64) | 0));
+  // The raw volume, both history volumes and integrated light use RGBA16F.
+  // Limit their combined texels to 128 MiB, including on large adapters.
+  const budget = 256 * 128 * 128;
   const count = gw * gh * gd;
-  if (count > maxFroxels) {
-    const scale = Math.cbrt(maxFroxels / count);
-    gw = Math.max(1, Math.floor(gw * scale));
-    gh = Math.max(1, Math.floor(gh * scale));
-    gd = Math.max(1, Math.floor(gd * scale));
-    while (gw * gh * gd > maxFroxels) {
-      if (gw >= gh && gw >= gd) gw--;
-      else if (gh >= gd) gh--;
-      else gd--;
-    }
-  }
-  return [gw, gh, gd];
+  if (count <= budget) return [gw, gh, gd];
+  const scale = Math.cbrt(budget / count);
+  return [Math.floor(gw * scale), Math.floor(gh * scale), Math.floor(gd * scale)];
 }
 
 function volWriteVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number], lo: number = -1e6, hi: number = 1e6): void {
@@ -325,7 +359,7 @@ function volPackParams(
     const ok = m && m.length >= 16;
     for (let i = 0; i < 16; i++) { const v = ok ? Number(m[i]) : NaN; dst[base + i] = Number.isFinite(v) ? v : (i % 5 === 0 ? 1 : 0); }
   };
-  writeMat(out, 0, frame?.invViewProj); writeMat(out, 16, frame?.prevViewProj); writeMat(extra, 4, frame?.shadowMatrix);
+  writeMat(out, 0, frame?.invViewProj); writeMat(out, 16, frame?.prevViewProj); writeMat(extra, 4, frame?.viewMatrix);
   const vc = volClamp, w3 = volWriteVec3;
   w3(out, 32, frame?.cameraPos, [0, 0, 0]);
   out[35] = frameCounter;
@@ -346,7 +380,22 @@ function volPackParams(
   w3(out, 60, cfg.albedo, [0.85, 0.90, 0.98], 0, 100);
   out[63] = Math.min(64, cfg.lights ? cfg.lights.length : 0);
   w3(extra, 0, frame?.prevCameraPos || prevCamStored || frame?.cameraPos, [0, 0, 0]);
-  extra[3] = frame?.shadowView && frame.shadowMatrix?.length >= 16 ? 1 : 0;
+  const slot = frame?.shadowSlotData;
+  const packed = slot && slot.length >= VOL_SHADOW_SLOT_FLOATS;
+  // A separate static shadow layer can follow the dynamic cascades.
+  // Use the renderer's actual split distances, matrices, bias and blend band.
+  if (frame?.shadowView && packed) {
+    for (let i = 0; i < VOL_SHADOW_SLOT_FLOATS; i++) extra[24 + i] = slot[i]!;
+    extra[3] = slot[68]! > 0 ? 1 : 0;
+  } else if (frame?.shadowView && frame.shadowMatrix && frame.shadowMatrix.length >= 16) {
+    // Standalone users may supply a single matrix and a base layer.
+    extra.fill(0, 24);
+    writeMat(extra, 24, frame.shadowMatrix);
+    extra[3] = extra[92] = extra[96] = 1;
+    extra[93] = vc(frame.shadowBias, 0, 0.1, 0.002);
+  } else {
+    extra[3] = 0;
+  }
   extra[20] = vc(frame?.shadowBias, 0, 0.1, 0.002); extra[21] = vc(frame?.shadowLayer, 0, 16, 0);
   extra[22] = volSkyViews(frame, null)[2] ? 1 : 0; extra[23] = vc(frame?.skyLUTStrength, 0, 4, 1);
 }

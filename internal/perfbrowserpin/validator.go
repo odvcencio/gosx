@@ -41,6 +41,7 @@ const (
 	stableSetupName   = "Set up stable Chrome for Testing"
 	stableNodeName    = "Set up Node.js"
 	stableProofName   = "Run Scene3D CUBICSPLINE browser renderer proof"
+	stableDesktopName = "Run Scene3D desktop browser proof"
 	stableUploadName  = "Upload Scene3D proof diagnostics"
 	stableCleanName   = "Clean Scene3D proof artifacts"
 	adapterSetupName  = "Set up stable Chrome for adapter proof"
@@ -96,6 +97,20 @@ if [ "$proof_status" -ne 0 ] && [ -f "$artifact_dir/matrix-report.json" ]; then
   cat "$artifact_dir/matrix-report.json"
 fi
 exit "$proof_status"
+`
+	stableDesktopRun = `set -eu
+if [ -z "${RUNNER_TEMP:-}" ] || [ "$RUNNER_TEMP" = "/" ]; then
+  echo "unsafe RUNNER_TEMP" >&2
+  exit 2
+fi
+tools="$(mktemp -d "$RUNNER_TEMP/gosx-scene-tools.XXXXXX")"
+trap 'rm -rf -- "$tools"' EXIT
+npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.2
+npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
+export SCENE3D_TOOLS_DIR="$tools"
+node client/js/testdata/scene3d-desktop-browser.cts "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gosx-cubic-proof/desktop"
+node scripts/scene3d-lighting-defaults.mts --software
+node scripts/scene3d-rect-webgl.mts --software
 `
 	stableCleanRun = `set -eu
 if [ -z "${RUNNER_TEMP:-}" ] || [ "$RUNNER_TEMP" = "/" ]; then
@@ -529,6 +544,7 @@ func stableStepContracts() []stepContract {
 		{stableSetupName, "stable Scene3D renderer proof setup", validateStableSetup},
 		{stableNodeName, "stable Scene3D renderer proof Node setup", validateStableNode},
 		{stableProofName, "stable Scene3D renderer proof", validateStableProof},
+		{stableDesktopName, "stable Scene3D desktop browser proof", validateStableDesktopProof},
 		{stableUploadName, "stable Scene3D diagnostic upload", validateStableUpload},
 		{stableCleanName, "stable Scene3D artifact cleanup", validateStableCleanup},
 	}
@@ -893,6 +909,24 @@ func validateStableProof(node *yaml.Node) error {
 		"GOSX_CHROME_BIN":                  latestChromePath,
 		"GOSX_EXPECTED_CHROME_VERSION":     "${{ steps.chrome.outputs.chrome-version }}",
 		"GOSX_SCENE3D_CUBIC_WEBGPU_TARGET": "private-texture",
+	})
+}
+
+func validateStableDesktopProof(node *yaml.Node) error {
+	const label = "stable Scene3D desktop browser proof"
+	step, err := exactMapping(node, label, "name", "env", "run")
+	if err != nil {
+		return err
+	}
+	if err := exactStrings(step, label, map[string]string{
+		"name": stableDesktopName,
+		"run":  stableDesktopRun,
+	}); err != nil {
+		return err
+	}
+	return exactStringMap(step["env"], label+".env", map[string]string{
+		"GOSX_CHROME_BIN":              latestChromePath,
+		"GOSX_EXPECTED_CHROME_VERSION": "${{ steps.chrome.outputs.chrome-version }}",
 	})
 }
 

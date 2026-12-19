@@ -322,12 +322,7 @@ exec tail -f /dev/null
 
 func TestStartOverallBudgetBoundsRetries(t *testing.T) {
 	requirePOSIXShell(t)
-	logPath := filepath.Join(t.TempDir(), "attempts.log")
-	t.Setenv("GOSX_FAKE_LOG", logPath)
-	executable := writeFakeChrome(t, `
-printf 'attempt\n' >> "$GOSX_FAKE_LOG"
-exec tail -f /dev/null
-`)
+	executable := writeFakeChrome(t, "exec tail -f /dev/null\n")
 	policy := fastPolicy(3)
 	policy.attemptTimeout = time.Second
 	policy.overallTimeout = cleanupAllowance + 50*time.Millisecond
@@ -336,8 +331,10 @@ exec tail -f /dev/null
 	if err == nil || !strings.Contains(err.Error(), "overall budget") {
 		t.Fatalf("overall startup deadline = %v", err)
 	}
-	if time.Since(started) >= time.Second || countLogLines(t, logPath) != 1 {
-		t.Fatal("overall budget allowed an additional attempt")
+	// Count launch attempts in the parent. A slow host can expire the deadline
+	// before the new shell gets CPU time to write a marker file.
+	if time.Since(started) >= policy.attemptTimeout || strings.Count(err.Error(), "attempt 1:") != 1 || strings.Contains(err.Error(), "attempt 2:") {
+		t.Fatalf("overall budget failed to bound the first attempt in %s, got %v", time.Since(started), err)
 	}
 }
 

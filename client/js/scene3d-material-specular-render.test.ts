@@ -104,6 +104,7 @@ function setupWebGLRenderer() {
     sliceBetween(source, "function scenePBRHDRIBLTextureMinimum", "function scenePBRFragmentSourceForContext"),
     sliceBetween(source, "function scenePBRMaxTextureUnits", "function scenePBRTextureLayoutForFrame"),
     sliceBetween(source, "function scenePBRTextureLayoutForFrame", "// Upload both array samplers"),
+    sliceBetween(source, "function scenePBRBindMaterialTextures", "function sceneWebGLBindDataTextureSlot"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
     sliceBetween(source, "function scenePBRUploadLegacyMaterial", "function sceneWebGLObjectReflected"),
     "function uploadMaterial(gl, uniforms, material, textureCache) {",
@@ -168,7 +169,7 @@ function setupWebGLRenderer() {
       "  entry.record = record;",
       "  return record;",
       "}",
-      sliceBetween(source, "function scenePBRBindTexture", "function scenePBRDielectricF0"),
+      sliceBetween(source, "function scenePBRBindTexture", "\n  }") + "\n  }",
       "function glWithUnits(count) {",
       "  return { MAX_TEXTURE_IMAGE_UNITS: 34930,",
       "    getParameter: function(p) { if (p !== 34930) throw new Error('unexpected query'); return count; } };",
@@ -714,10 +715,10 @@ test("WebGL PBR shader consumes the uploaded factors in direct and IBL paths", (
   assert.match(source, /uniform bool u_hasSpecularIntensityMap;/);
   assert.match(source, /descriptor: "specularIntensity", role: "specular-intensity"/);
   assert.match(source, /unit: SCENE_TEXTURE_UNIT_MATERIALS\.specularIntensity\s*\}/);
-  assert.match(source, /float specTex = texture\(u_specularIntensityMap, v_uv\)\.a;/);
+  assert.match(source, /float specTex = texture\(u_specularIntensityMap, materialUV\)\.a;/);
   assert.match(source, /specF0 \*= specTex;/);
   assert.match(source, /specF90 \*= specTex;/);
-  assert.doesNotMatch(source, /texture\(u_specularIntensityMap, v_uv\)\.rgb/);
+  assert.doesNotMatch(source, /texture\(u_specularIntensityMap, materialUV\)\.rgb/);
   // Direct Schlick carries F90: an omitted intensity must scale the lobe.
   assert.match(source, /vec3 fresnelSchlick\(float cosTheta, vec3 F0, float F90\) \{/);
   assert.match(source, /return F0 \+ \(vec3\(F90\) - F0\) \* pow/);
@@ -951,7 +952,7 @@ test("WebGL PBR shader samples the specular-color map RGB-only before the metall
   assert.match(source,
     /gl\.uniform3f\(uniforms\.specularColorLog, specularColorLogs\[0\], specularColorLogs\[1\], specularColorLogs\[2\]\);/);
   // Linear RGB only; alpha is never read.
-  const colorSample = source.match(/texture\(u_specularColorMap, v_uv\)[^;]*;/);
+  const colorSample = source.match(/texture\(u_specularColorMap, materialUV\)[^;]*;/);
   assert.ok(colorSample && /\.rgb\s*;/.test(colorSample[0]) && !/\.a\s*;/.test(colorSample[0]),
     "specular-color sample reads RGB only");
   // Per-channel reconstruction with the finite sentinel guard and the
@@ -1236,9 +1237,9 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
   assert.doesNotMatch(source, /prefiltered \* \(F0 \* brdf\.x \+ brdf\.y\)/);
   // Roughness-adjusted environment Fresnel honours F90.
   assert.match(source, /fn fresnelSchlickRoughness\(cosTheta: f32, F0: vec3f, F90: f32, roughness: f32\) -> vec3f \{/);
-  // The rect-area approximate specular path takes the mixed factors too.
+  // The rect-area specular path takes the mixed factors too.
   assert.match(source, /fn rectAreaLightRadiance\(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec3f, roughness: f32, metalness: f32, F0: vec3f, F90: f32, NoV: f32\)/);
-  assert.match(source, /rectAreaLightRadiance\(light, in\.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV\)/);
+  assert.match(source, /rectAreaLightRadiance\(light, in\.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV\)/);
   // Fully-metal branch keeps dielectric settings out of a metal.
   assert.match(source, /if \(metalness >= 1\.0\) \{\s*F0 = albedo;\s*F90 = 1\.0;\s*\}/);
   // Specular-intensity texture slice: group1 bindings 13/14 exist, the flag
@@ -1288,6 +1289,9 @@ function setupWebGPUMaterialBinding() {
   const bufferDecls = "var " + bufMatch[0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf), materialFrame: { buffer: null } };";
   runFragment(context, [
     bufferDecls,
+    sliceBetween(source, "function wgpuHasLobeMaps", "function wgpuBakeLobeStack"),
+    sliceBetween(source, "const WGPU_SURFACE_SLOTS", "function wgpuEnsureRectLTC"),
+    readBootstrapSource("16c-scene-shared-pbr.ts"),
     sliceBetween(source, "function wgpuTextureDescriptor", "function wgpuLoadTexture"),
     sliceBetween(source, "function sceneWebGPUSRGBChannelToLinear", "var WGSL_COMMON_CONSTANTS"),
     sliceBetween(source, "function sceneWebGPUDielectricF0", "function webGPUObjectVertexCount"),
@@ -1302,7 +1306,7 @@ function setupWebGPUMaterialBinding() {
 // materialUniformData, createMaterialBindGroup and bind-group cache execute
 // for real against the real 256-byte shared buffer.
 function makeGPUHarness(context, textureStates) {
-  const calls = { loads: [], bindGroups: [], buffers: [], samplers: [] };
+  const calls = { loads: [], bindGroups: [] as Array<{ entries: Array<{ binding: number }> }>, buffers: [], samplers: [] };
   context.GPUBufferUsage = { UNIFORM: 0x40, COPY_DST: 0x8 };
   context.placeholderView = { __view: "placeholder" };
   context.linearSampler = { __sampler: "linear", descriptor: { addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" } };
@@ -1409,8 +1413,8 @@ test("WebGPU specular-intensity loaded map binds the real view and reuses the bi
   // pairs, including the new specular-intensity texture and sampler.
   // entries is a VM-created array; Array.from copies it into a host array so
   // deepStrictEqual compares primitive numbers rather than foreign prototypes.
-  const bindings = Array.from(calls.bindGroups[0].entries, (entry) => entry.binding);
-  assert.deepStrictEqual(bindings, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  const bindings = Array.from(calls.bindGroups[0]!.entries, (entry) => entry.binding);
+  assert.deepStrictEqual(bindings, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 22]);
 });
 
 test("WebGPU specular-intensity late load and new view invalidate the cached bind group", () => {
@@ -1454,7 +1458,8 @@ test("WebGPU material bind group layout declares specular-intensity texture and 
     "webgpu-layout-extract.js");
   context.device = { createBindGroupLayout: (desc) => desc };
   const desc = callIn(context, "wgpuCreateMaterialBindGroupLayout(device)");
-  assert.strictEqual(desc.entries.length, 19);
+  assert.strictEqual(desc.entries.length, 20);
+  assert.strictEqual(desc.entries.find((entry: {binding: number}) => entry.binding === 22).buffer.type, "read-only-storage");
   // The found entry objects were created inside the VM with foreign Object
   // prototypes; compare JSON roundtrips so only the values matter.
   assert.deepStrictEqual(JSON.parse(JSON.stringify(
@@ -1628,8 +1633,8 @@ test("signed and zero normal scales survive glTF, object profiles and both rende
     });
     // Numeric sampling oracle for the production shader expressions and uploaded
     // scales: periodic coordinates select the same texel without an image capture.
-    assert.match(glBackend.source, /texture\(u_normalMap, v_uv \* u_normalUVScale\)/);
-    assert.match(gpuBackend.source, /textureSample\(normalTex, normalSamp, in.uv \* vec2f\(material.modelScaleSigns.w, material.normalUVScaleV\)\)/);
+    assert.match(glBackend.source, /texture\(u_normalMap, materialUV \* u_normalUVScale\)/);
+    assert.match(gpuBackend.source, /textureSample\(normalTex, normalSamp, materialUV \* vec2f\(material\.modelScaleSigns\.w, material\.normalUVScaleV\)\)/);
     for (const actual of [Array.from(result.scale), [packed[39], packed[43]]]) {
       const uv = [0.123, 0.234];
       const repeat = x => x - Math.floor(x);

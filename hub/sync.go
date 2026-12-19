@@ -12,10 +12,10 @@ import (
 )
 
 type syncedDoc struct {
-	name   string
-	prefix byte
-	doc    *crdt.Doc
-	cancel func()
+	name        string
+	prefix      byte
+	doc         *crdt.Doc
+	unsubscribe func()
 }
 
 // BinaryAuthorizer decides whether an inbound binary CRDT sync frame
@@ -155,25 +155,25 @@ func (h *Hub) SyncDoc(name string, doc *crdt.Doc) {
 		}
 		h.syncDocName[name] = prefix
 	}
-	previous := h.syncDocs[prefix]
+	oldBinding := h.syncDocs[prefix]
 	binding := &syncedDoc{name: name, prefix: prefix, doc: doc}
 	h.syncDocs[prefix] = binding
 	h.syncMu.Unlock()
-
-	if previous != nil && previous.cancel != nil {
-		previous.cancel()
+	if oldBinding != nil && oldBinding.unsubscribe != nil {
+		oldBinding.unsubscribe()
 	}
-	cancel := doc.OnChangeCancel(func(_ []crdt.Patch) {
+
+	unsubscribe := doc.OnChangeCancel(func(_ []crdt.Patch) {
 		h.broadcastSyncDoc(binding)
 	})
 	h.syncMu.Lock()
-	if h.syncDocs[prefix] == binding {
-		binding.cancel = cancel
-		cancel = nil
+	installed := h.syncDocs[prefix] == binding
+	if installed {
+		binding.unsubscribe = unsubscribe
 	}
 	h.syncMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if !installed {
+		unsubscribe()
 	}
 }
 
@@ -199,21 +199,17 @@ func (h *Hub) UnsyncDoc(name string) bool {
 	h.syncMu.Lock()
 	prefix, ok := h.syncDocName[name]
 	binding := h.syncDocs[prefix]
-	var cancel func()
 	if ok {
 		delete(h.syncDocName, name)
 		delete(h.syncDocs, prefix)
-		if binding != nil {
-			cancel = binding.cancel
-			binding.cancel = nil
-		}
+
 	}
 	h.syncMu.Unlock()
 	if !ok {
 		return false
 	}
-	if cancel != nil {
-		cancel()
+	if binding != nil && binding.unsubscribe != nil {
+		binding.unsubscribe()
 	}
 	h.mu.RLock()
 	clients := make([]*Client, 0, len(h.clients))

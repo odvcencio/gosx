@@ -166,20 +166,14 @@ test("no light kind falls through to the point-light default any more", () => {
   }
 });
 
-test("codes 0 through 4 match the WebGL2 renderer, and only rect-area diverges", () => {
+test("WebGPU and WebGL2 agree on all light type codes", () => {
   const scene = api();
   const webgl = webglTypeCodes();
   for (const kind of ALL_KINDS) {
     const gpu = scene.sceneWebGPULightTypeCode(kind);
     const gl = webgl[kind];
     assert.equal(typeof gl, "number", `WebGL has no mapping for ${kind}`);
-    if (kind === "rect-area") {
-      // Documented divergence: WebGL2 draws a rect-area light as a point
-      // light (code 2); WebGPU shades the rectangle (code 5).
-      assert.equal(gpu, 5);
-      assert.equal(gl, 2);
-      continue;
-    }
+    if (kind === "rect-area") assert.equal(gpu, 5);
     assert.equal(gpu, gl, `${kind} must carry the same type code on both backends`);
   }
 });
@@ -257,15 +251,16 @@ test("a hemisphere light packs sky colour and ground colour separately", () => {
   assert.equal(out[7], 1.25);
 });
 
-test("a light probe packs as an ambient term and never as a point light", () => {
+test("a directional probe marks its ambient slot for SH instead of point attenuation", () => {
   const { out, census } = packOne({
     kind: "light-probe", color: "#ffffff", intensity: 0.7,
     coefficients: [{ x: 1, y: 1, z: 1 }],
   });
-  assert.equal(out[3], 0, "a probe shades as ambient");
+  assert.equal(out[3], 0, "a probe remains a global light");
+  assert.equal(out[23], 1, "skip the flat contribution for this probe");
   assert.equal(out[11], 0, "a probe carries no range");
   assert.equal(census.lightProbe, 1);
-  assert.equal(census.lightProbeWithCoefficients, 1, "ignored coefficients must be counted");
+  assert.equal(census.lightProbeWithCoefficients, 1, "coefficient sets must be counted");
 });
 
 test("non-rect lights zero the area edge vectors", () => {
@@ -471,12 +466,12 @@ test("a rect-area light reports its approximate specular lobe", () => {
   assert.match(issues[0].message, /LTC/, "the message must name what is missing");
 });
 
-test("a light probe reports its ignored spherical-harmonic coefficients", () => {
+test("a supported spherical-harmonic probe has no fallback warning", () => {
   const codes = issueCodes(
     { ...emptyCensus, count: 1, lightProbe: 1, lightProbeWithCoefficients: 1 },
     1, 8,
   );
-  assert.deepEqual(codes, ["light-probe-sh"]);
+  assert.deepEqual(codes, []);
 });
 
 test("a probe without coefficients reports nothing", () => {
@@ -727,7 +722,7 @@ test("the fragment shader carries a branch for every light type it declares", ()
   assert.match(body, /lightType == 3u/, "spot");
   assert.match(body, /spotConeAttenuation\(L, light\.direction\.xyz, light\.params\.w, light\.groundPenumbra\.a\)/);
   assert.match(body, /mix\(light\.groundPenumbra\.rgb, lightColor, hBlend\)/);
-  assert.match(body, /rectAreaLightRadiance\(light, in\.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV\)/);
+  assert.match(body, /rectAreaLightRadiance\(light, in\.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV\)/);
 });
 
 test("the WGSL spot cone reproduces the WebGL2 cone, term for term", () => {
@@ -784,13 +779,21 @@ test(
     // This catches a malformed struct or a bad builtin call. It does NOT
     // check the image; no adapter exists here.
     const { context } = createContext();
-    const code = vm.runInContext("WGSL_PBR_FRAGMENT", context);
-    assert.equal(typeof code, "string");
+    const variants = [
+      ["pbr-fragment", "WGSL_PBR_FRAGMENT"],
+      ["pbr-lean", "wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT)"],
+      ["pbr-unshadowed", "wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT)"],
+      ["pbr-lean-unshadowed", "wgpuUnshadowedPBRFragment(wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT))"],
+    ] as const;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-wgsl-"));
-    const file = path.join(dir, "pbr-fragment.wgsl");
-    fs.writeFileSync(file, code);
     try {
-      execFileSync("naga", [file], { stdio: "pipe" });
+      for (const [name, expression] of variants) {
+        const code = vm.runInContext(expression, context);
+        assert.equal(typeof code, "string");
+        const file = path.join(dir, name + ".wgsl");
+        fs.writeFileSync(file, code);
+        execFileSync("naga", [file], { stdio: "pipe", timeout: 15000 });
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -813,12 +816,16 @@ test("the physical light model decodes light colours from sRGB to linear", () =>
 });
 
 test("the physical light model lights ambient and hemisphere terms as indirect diffuse on both backends", () => {
+  for (const source of [webgpuSource, webglSource]) {
+    assert.match(source, /frontAlbedo = albedo \* \(1\.0 - thin\.a\)/);
+    assert.match(source, /envAlbedo = frontAlbedo \+ tint/);
+  }
   assert.match(webgpuSource, /lightModel: u32,/, "EnvUniforms carries the light model");
   assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ indirectLight = indirectLight \+ lightColor \* intensity; \}/);
-  assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ ambient \+= indirectLight \* albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}[^\n]*ambient \*= ambientOcclusion;"/,
+  assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ ambient \+= indirectLight \* envAlbedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}[^\n]*ambient \*= ambientOcclusion;"/,
     "indirect light joins the ambient term before ambient occlusion");
   assert.match(webgpuSource, /words\[18\] = physical \? 1 : 0;/, "the environment upload sets the flag");
   assert.match(webglSource, /uniform int u_lightModel;/, "the WebGL shader declares the light model");
-  assert.match(webglSource, /if \(u_lightModel == 1\) \{ ambient \+= indirectLight \* albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}/);
+  assert.match(webglSource, /if \(u_lightModel == 1\) \{ ambient \+= indirectLight \* envAlbedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}/);
   assert.match(webglSource, /scenePBRLightColor\(colorCache, env\.fogColor, \[0\.5, 0\.5, 0\.5, 1\], physical\)/);
 });

@@ -260,11 +260,20 @@ function collectStandaloneAndModuleShaders(collected) {
   const shaderFiles = [];
   for (const file of tsFiles) {
     const full = path.join(scene3DDir, file);
-    const src = fs.readFileSync(full, "utf8");
+    let src = fs.readFileSync(full, "utf8");
     if (!/@(vertex|fragment|compute)\b/.test(src) && !src.includes("createShaderModule")) continue;
     shaderFiles.push(file);
 
     const { ctx, windowObj, device } = makeSandbox(collected, file);
+    if (file === "motion-blur-wgpu.ts") {
+      // Evaluate the private shader builders inside their closure without
+      // exporting test hooks or shipping a second set of strings.
+      windowObj.__gosx_scene3d_depthfx_api = { motionBlurPlan: true, webgpu: {} };
+      src = src.replace("fx.webgpu.motionBlur = createWebGPUMotionBlur;", `
+        fx.modules = { velocity: VELOCITY_WGSL, tile: tileWGSL(16),
+          fragmentTile: tileFragmentWGSL(16), neighbor: NEIGHBOR_WGSL,
+          gather: gatherWGSL(16, 12) };`);
+    }
     try { vm.runInContext(bootstrapLibs, ctx); } catch (_) {}
     // Provide dependencies needed by multi-module files (e.g. ocean-fft + kernels, clustered-lights-kernel + elio, visbuffer + vsm).
     if (file === "ocean-fft.ts") {
@@ -337,12 +346,19 @@ function collectStandaloneAndModuleShaders(collected) {
       tryCall("wgpuTAARCASWGSL()", "taa-rcas");
     }
     if (file === "gtao-wgpu.ts") {
-      if (ctx.WGSL_GTAO_FULLSCREEN_VERTEX && ctx.WGSL_POST_GTAO_FRAGMENT) {
-        pushCode("gtao-trace", ctx.WGSL_GTAO_FULLSCREEN_VERTEX + "\n" + ctx.WGSL_POST_GTAO_FRAGMENT);
-      }
-      if (ctx.WGSL_GTAO_FULLSCREEN_VERTEX && ctx.WGSL_POST_GTAO_DENOISE_FRAGMENT) {
-        pushCode("gtao-denoise", ctx.WGSL_GTAO_FULLSCREEN_VERTEX + "\n" + ctx.WGSL_POST_GTAO_DENOISE_FRAGMENT);
-      }
+      for (const [stage, fragment] of Object.entries({
+        trace: "WGSL_POST_GTAO_FRAGMENT", temporal: "WGSL_POST_GTAO_TEMPORAL_FRAGMENT",
+        denoise: "WGSL_POST_GTAO_DENOISE_FRAGMENT",
+      })) tryCall('WGSL_GTAO_FULLSCREEN_VERTEX + "\\n" + ' + fragment, "gtao-" + stage);
+    }
+    if (file === "motion-blur-wgpu.ts") {
+      for (const [stage, code] of Object.entries((windowObj.__gosx_scene3d_depthfx_api as { modules: Record<string, string> }).modules))
+        pushCode("motion-" + stage, code);
+    }
+    if (file === "smaa-wgpu.ts") {
+      const { wgsl: shaders } = windowObj.__gosx_scene3d_smaa_api as { wgsl: Record<string, string> };
+      for (const stage of ["edges", "weights", "blend"])
+        pushCode("smaa-" + stage, shaders.vertex + "\n" + shaders[stage]);
     }
     if (file === "ssr-wgpu.ts") {
       if (ctx.WGSL_SSR_FULLSCREEN_VERTEX && ctx.WGSL_SSR_TRACE_FRAGMENT) {
@@ -372,9 +388,10 @@ function collectStandaloneAndModuleShaders(collected) {
       }
     }
     if (file === "visbuffer-wgpu.ts") {
-      tryCall("wgpuVisBufferRasterWGSL(false)", "visbuffer-raster-no-pi");
-      tryCall("wgpuVisBufferRasterWGSL(true)", "visbuffer-raster-pi");
-      tryCall("wgpuVisBufferShadeCS()", "visbuffer-shade");
+      tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferRasterWGSL(false)", "visbuffer-raster-no-pi");
+      tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferRasterWGSL(true)", "visbuffer-raster-pi");
+      tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferRasterWGSL(false, true)", "visbuffer-raster-indirect");
+      tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferShadeCS()", "visbuffer-shade");
     }
     if (file === "crowd-wgsl.ts") {
       const frame = "struct FrameUniforms { viewMatrix: mat4x4f, projMatrix: mat4x4f, cameraPos: vec3f, lightCount: u32, viewportWidth: f32, viewportHeight: f32, toneMap: u32, clusteredLighting: u32, };";
@@ -482,15 +499,7 @@ function collectStandaloneAndModuleShaders(collected) {
       sys?.stepAndRender?.(dev.createCommandEncoder(), { colorView: dev.createTexture().createView(), depthView: dev.createTexture().createView(), width: 64, height: 64, viewProj: new Float32Array(16) });
       sys?.dispose?.();
     });
-    invokeController("__gosx_scene3d_smaa_api", (api, dev) => {
-      const s = api.create?.(dev, "bgra8unorm");
-      s?.prepare?.();
-      s?.dispose?.();
-    });
-    invokeController("__gosx_scene3d_depthfx_api", (api, dev) => {
-      api.createDecalPass?.(dev, "rgba16float");
-      api.createMotionBlurPass?.(dev, "rgba16float");
-    });
+
     if (typeof ctx.createSceneElioClusterGrid === "function") {
       try { ctx.createSceneElioClusterGrid(device); } catch (_) {}
     }
@@ -591,6 +600,13 @@ function collectBatch1ShaderVariants(collected, backend) {
   assert.ok(uv1Modules.every(({ code }) => code.includes("@location(6) uv1: vec2f")));
 
   for (const [label, code] of Object.entries({
+    "lobe-bake": vm.runInContext("WGSL_PBR_LOBE_BAKE", ctx),
+    "detail-pbr-16": ctx.sceneWebGPUDetailFragment(pbr, true, true),
+    "detail-pbr": ctx.sceneWebGPUDetailFragment(pbr, true),
+    "inspect-depth": ctx.wgpuInspectorShader("texture_depth_2d"),
+    "inspect-msaa": ctx.wgpuInspectorShader("texture_depth_multisampled_2d"),
+    "inspect-color": ctx.wgpuInspectorShader("texture_2d<f32>"),
+    "inspect-ids": ctx.wgpuInspectorShader("texture_2d<u32>"),
     "lean-pbr": lean,
     "unshadowed-pbr": unshadowed,
     "lean-unshadowed-pbr": ctx.wgpuUnshadowedPBRFragment(lean),
@@ -602,6 +618,7 @@ function collectBatch1ShaderVariants(collected, backend) {
     "taau-rcas": WGSL_TAAU_RCAS_CS,
     "ddgi-distance": ddgiDistance,
     "ddgi-irradiance": gi.buildDDGIUpdateIrradianceWGSL(),
+    "ddgi-classify": gi.WGSL_DDGI_CLASSIFY,
   })) {
     assert.match(code, /@(vertex|fragment|compute)\b/, label);
     collected.push({ origin: "batch1", label, code });
@@ -633,6 +650,9 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
     collected.push({ origin: "render/bundle", label: file, code: fs.readFileSync(path.join(nativeDir, file), "utf8") });
   }
 
+  for (const label of ["motion-tile", "motion-fragmentTile", "motion-gather", "smaa-edges",
+    "smaa-weights", "smaa-blend", "gtao-temporal", "visbuffer-raster-indirect"])
+    assert.ok(collected.some(shader => shader.label === label), "missing WGSL variant " + label);
   assert.ok(scannedFiles.length >= 15, `expected at least 15 WGSL source files, got ${scannedFiles.length}`);
   assert.ok(collected.length >= 30, `expected at least 30 WGSL shaders collected, got ${collected.length}`);
 

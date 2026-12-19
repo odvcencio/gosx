@@ -233,3 +233,34 @@ func TestShaderLocalEditsPreserveOutAndInoutParameterQualifiers(t *testing.T) {
 		t.Fatalf("expected out/inout qualifiers preserved, got: %s", packed)
 	}
 }
+
+func TestWGSLPackingProtectsInjectedArrayFragments(t *testing.T) {
+	// A fragment from a separate source file can read values in its
+	// enclosing light loop. The packer cannot rewrite that other file.
+	for _, fragment := range []string{"WGSL_RELIEF_SHADOW", "selectShadowCode(options)", "...shadowLines"} {
+		input := "const WGSL_PBR_FRAGMENT = [\"fn f(lightType: u32) -> f32 {\", \"var attenuation = 1.0;\", " + fragment + ", \"return attenuation;\", \"}\"].join(\"\\n\");"
+		if got := packBuiltinWGSL(input); got != input {
+			t.Fatalf("shader references an external fragment but its locals changed: %s", got)
+		}
+	}
+	safe := "const WGSL_TEST = [MODULE_CONSTANTS, \"fn g(longValue: f32) -> f32 { return longValue; }\"].join(\"\\n\");"
+	if got := packBuiltinWGSL(safe); strings.Contains(got, "g(longValue") || !strings.Contains(got, "MODULE_CONSTANTS") {
+		t.Fatalf("a module-level include should still allow packing: %s", got)
+	}
+}
+
+func TestGLSLPackingPreservesLocalsReadByExternalFragments(t *testing.T) {
+	// POM shadows live in a separate module and read the light loop's locals.
+	for _, fragment := range []string{"GLSL_RELIEF_SHADOW", "shadowCode(options)", "...shadowLines"} {
+		source := "const SCENE_PBR_FRAGMENT_SOURCE = [\"void main() {\", \"int lightType = 1;\", \"float attenuation = 1.0;\", " + fragment + ", \"}\"].join(\"\\n\");"
+		if got := packBuiltinGLSL(source); got != source {
+			t.Fatalf("light loop locals changed for %s: %s", fragment, got)
+		}
+	}
+	const body = "const GLSL_LIGHT = `float f(float intensity) { return ${light}; }`;"
+	const header = "const GLSL_OTHER = `${common}\nfloat g(float intensity) { return intensity; }`;"
+	packed := packBuiltinGLSL(body + "\n" + header)
+	if !strings.HasPrefix(packed, body+"\n") || strings.Contains(packed, "g(float intensity)") || !strings.Contains(packed, "${common}") {
+		t.Fatalf("only module-level includes allow local renaming: %s", packed)
+	}
+}

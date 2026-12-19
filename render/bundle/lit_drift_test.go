@@ -93,7 +93,7 @@ var litSharedTerms = []sharedTerm{
 		// the native copy must read the prepared effective F0 the material
 		// uploaded (specularParams.xyz), and the negative mutation below
 		// proves that reverting it fails this row.
-		goPat: `mix\(material\.specularParams\.xyz, baseColor, metalness\)`,
+		goPat: `var specF0 = material\.specularParams\.xyz;[\s\S]*?mix\(specF0, baseColor, metalness\)`,
 		jsPat: `mix\(specF0, albedo, metalness\)`,
 		want:  "",
 	},
@@ -113,7 +113,7 @@ var litSharedTerms = []sharedTerm{
 		// sub-1 intensity dims the whole specular lobe on both backends.
 		id:     "specular-f90-authored",
 		effect: "An authored specular intensity below 1 dims the specular lobe on one backend only.",
-		goPat:  `var F90 = mix\(material\.specularParams\.w, 1\.0, metalness\);`,
+		goPat:  `var specF90 = material\.specularParams\.w;[\s\S]*?var F90 = mix\(specF90, 1\.0, metalness\);`,
 		jsPat:  `var F90 = mix\(specF90, 1\.0, metalness\);`,
 	},
 	{
@@ -206,14 +206,14 @@ var litSharedTerms = []sharedTerm{
 		id:     "roughness-map-channel",
 		effect: "A packed glTF texture drives roughness from the occlusion channel on one backend.",
 		goPat:  `let roughSample = textureSample\(roughnessMapTex, baseColorSampler, in\.uv\)\.([rgba]);`,
-		jsPat:  `roughness = roughness \* textureSample\(roughnessTex, roughnessSamp, in\.uv\)\.([rgba]);`,
+		jsPat:  `orm = textureSample\(roughnessTex, roughnessSamp, materialUV\)\.rgb; } var roughness = material\.roughness \* orm\.([rgba]);`,
 		want:   "g",
 	},
 	{
 		id:     "metalness-map-channel",
 		effect: "A packed glTF texture drives metalness from the occlusion channel on one backend.",
 		goPat:  `let metalSample = textureSample\(metalnessMapTex, baseColorSampler, in\.uv\)\.([rgba]);`,
-		jsPat:  `metalness = metalness \* textureSample\(metalnessTex, metalnessSamp, in\.uv\)\.([rgba]);`,
+		jsPat:  `metalness = metalness \* textureSample\(metalnessTex, metalnessSamp, materialUV\)\.([rgba]);`,
 		want:   "b",
 	},
 	{
@@ -222,8 +222,8 @@ var litSharedTerms = []sharedTerm{
 		// select(1.0, 1.0 - metalness, env.lightModel == 1u).
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
-		goPat:  `let ambient = envDiffuse \* baseColor;`,
-		jsPat:  `GosxLit\(envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
+		goPat:  `let ambient = envDiffuse \* baseColor \* ao;`,
+		jsPat:  `GosxLit\(\(envDiffuse \* frontAlbedo \+ \(eA \+ mix\(eS, eG, hemi\)\) \* tint\) \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
 	},
 	{
 		// The emissive map replaces the emissive colour. The native copy used to
@@ -238,7 +238,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "emissive-map-replaces-colour",
 		effect: "With an emissive map one backend emits the map colour and the other emits the map times the base colour.",
 		goPat:  `let emissiveColor = mix\(baseColor, emissiveSample, hasEmissiveMap\);`,
-		jsPat:  `emissiveColor = textureSample\(emissiveTex, emissiveSamp, in\.uv\)\.rgb;`,
+		jsPat:  `emissiveColor = textureSample\(emissiveTex, emissiveSamp, materialUV\)\.rgb;`,
 	},
 	{
 		id:     "emissive-strength-scales-colour",
@@ -294,7 +294,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "ambient-light-is-flat",
 		effect: "An ambient light picks up a cosine term or a falloff on one backend.",
 		goPat:  `directSum = directSum \+ baseColor \* lightColor \* intensity;`,
-		jsPat:  `Lo = Lo \+ albedo \* lightColor \* intensity;`,
+		jsPat:  `Lo = Lo \+ envAlbedo \* lightColor \* intensity;`,
 	},
 	{
 		id:     "hemisphere-light-blend",
@@ -802,7 +802,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "Rough surfaces, rough metals most, read brighter in the browser than under server side rendering. Single scattering GGX loses the light that bounces between microfacets; the browser adds it back.",
 		verdict: "Keep the browser form. It follows Fdez-Aguera 2019: image light adds Fms * Ems lit by irradiance, and direct light scales the lobe by 1 + F0 * (1 / Ess - 1). The white-furnace test in e2e/selena_surface_e2e_test.go reads one uniform value across every roughness on both browser backends. Port gosxLayerSetup and gosxMultiscatter into litWGSL to close this row; the native copy has no lookup table, so it would use gosxDFGApprox.",
 		goLine:  "let specular = D * G * F;",
-		jsLine:  "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
+		jsLine:  "specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
 	},
 	{
 		// Opened 2026-11-09 together with the row above. Until then both
@@ -864,7 +864,7 @@ var litDivergentTerms = []divergentTerm{
 		id:      "environment-map",
 		effect:  "The native renderer consumes the authored raw environment cube while browser WebGPU consumes only generated split-sum IBL products, so the two surfaces can light differently.",
 		verdict: "Keep both honest paths and record the remaining carrier gap. Browser WebGPU now consumes assetpipe split-sum products, but it still does not consume the raw EnvironmentMap field that the native renderer samples.",
-		goLine:  "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z;",
+		goLine:  "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
 		jsLine:  "ambient = ibl.color * env.envIntensity;",
 	},
 	{
@@ -881,7 +881,7 @@ var litDivergentTerms = []divergentTerm{
 		id:      "normal-map-tangent-basis",
 		effect:  "A normal mapped surface lights differently on the two backends, most visibly on low polygon geometry.",
 		verdict: "Go derives the tangent frame per pixel from screen space derivatives because its vertex format carries no tangent. The browser uses the authored vertex tangent. Neither is wrong, but the results differ. Record the gap, or add a tangent attribute to the native path.",
-		goLine:  "let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;",
+		goLine:  "let raw = (q1 * dy.y - q2 * dx.y) / det;",
 		jsLine:  "let TBN = mat3x3f(T, B, N);",
 	},
 	{
@@ -895,14 +895,14 @@ var litDivergentTerms = []divergentTerm{
 		// engine.RenderLight, carry them through scene/preview/preview.go, pack
 		// two more vec4 into resolveSceneLights, port the three LTC functions
 		// into litWGSL, and then change the rect-area-light cell in
-		// scene/capability/capability.go from {WebGPU true, WebGL false} to name
+		// scene/capability/capability.go from browser support to name
 		// the native backend as well. Do not change that cell before the shader
 		// draws the light: a false cell that reads true is worse than a gap.
 		id:      "rect-area-light",
 		effect:  "A rect-area light lights the scene in the browser under WebGPU and contributes nothing under server side rendering, on the desktop, or in a poster.",
 		verdict: "Keep the native copy silent. The browser evaluates the exact three.js diffuse form factor plus a representative-point specular lobe. The native path has no rectangle to integrate, because engine.RenderLight carries no width and no height, so any native answer would be invented. scene/preview/coverage.go reports the drop to the author.",
 		goLine:  "if (kind == 5u) {",
-		jsLine:  "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV);",
+		jsLine:  "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV);",
 	},
 }
 
@@ -1042,7 +1042,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer replaces the authored F0 with the fixed default",
 		side:    "go",
-		from:    "mix(material.specularParams.xyz, baseColor, metalness)",
+		from:    "mix(specF0, baseColor, metalness)",
 		to:      "mix(vec3f(0.04), baseColor, metalness)",
 		wantRow: "dielectric-f0-authored",
 	},
@@ -1063,7 +1063,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the authored F90 from the specular mix",
 		side:    "go",
-		from:    "var F90 = mix(material.specularParams.w, 1.0, metalness);",
+		from:    "var F90 = mix(specF90, 1.0, metalness);",
 		to:      "var F90 = 1.0;",
 		wantRow: "specular-f90-authored",
 	},
@@ -1112,8 +1112,8 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "browser moves the roughness map to the red channel",
 		side:    "js",
-		from:    "roughness = roughness * textureSample(roughnessTex, roughnessSamp, in.uv).g;",
-		to:      "roughness = roughness * textureSample(roughnessTex, roughnessSamp, in.uv).r;",
+		from:    "var roughness = material.roughness * orm.g;",
+		to:      "var roughness = material.roughness * orm.r;",
 		wantRow: "roughness-map-channel",
 	},
 	{
@@ -1140,7 +1140,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the base colour from the ambient term",
 		side:    "go",
-		from:    "let ambient = envDiffuse * baseColor;",
+		from:    "let ambient = envDiffuse * baseColor * ao;",
 		to:      "let ambient = envDiffuse;",
 		wantRow: "ambient-scaled-by-base-colour",
 	},
@@ -1275,7 +1275,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the environment-map tap to reach parity without updating the ledger",
 		side:    "go",
-		from:    "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z;",
+		from:    "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
 		to:      "let cubeIBL = vec3f(0.0);",
 		wantRow: "environment-map",
 	},
@@ -1289,8 +1289,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser drops the multiple-scattering energy without updating the ledger",
 		side:    "js",
-		from:    "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
-		to:      "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
+		from:    "specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
+		to:      "specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
 		wantRow: "specular-multiple-scattering",
 	},
 	{
@@ -1380,8 +1380,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer adopts an authored tangent basis without updating the ledger",
 		side:    "go",
-		from:    "let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;",
-		to:      "let tangentRaw = in.tangent.xyz;",
+		from:    "let raw = (q1 * dy.y - q2 * dx.y) / det;",
+		to:      "let raw = in.tangent.xyz;",
 		wantRow: "normal-map-tangent-basis",
 	},
 	{
@@ -1394,7 +1394,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser stops shading a rect-area light without updating the ledger",
 		side:    "js",
-		from:    "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV);",
+		from:    "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV);",
 		to:      "Lo = Lo + vec3f(0.0);",
 		wantRow: "rect-area-light",
 	},

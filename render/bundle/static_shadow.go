@@ -96,6 +96,7 @@ func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32,
 		ok = true
 		transforms := b.InstancedMeshes[i].Transforms
 		key = (key ^ instanceTransformHash(transforms, st.instanceCount, 0)) * prime
+		key = staticMaskKey(key, st.fp)
 		for _, c := range []byte(st.key) {
 			key = (key ^ uint64(c)) * prime
 		}
@@ -111,6 +112,15 @@ func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32,
 	for _, object := range b.Objects {
 		if !object.CastShadow || !object.StaticShadow || !nativeObjectDrawable(b, object) {
 			continue
+		}
+		if object.MaterialIndex >= 0 && object.MaterialIndex < len(b.Materials) && b.Materials[object.MaterialIndex].AlphaCutoff > 0 {
+			key = staticMaskKey(key, resolveObjectMaterialFingerprint(b, object))
+			if objectComponentRangeOK(b.WorldUVs, object, 2) {
+				start := object.VertexOffset * 2
+				for _, uv := range b.WorldUVs[start : start+object.VertexCount*2] {
+					key = (key ^ math.Float64bits(uv)) * prime
+				}
+			}
 		}
 		ok = true
 		start := object.VertexOffset * 3
@@ -167,11 +177,13 @@ func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.Rende
 	})
 	pass.SetPipeline(r.shadowPipeline)
 	pass.SetBindGroup(0, r.shadowBindGrps[staticShadowLayer])
+	masked := false
 	for i := range r.meshStates {
 		st := &r.meshStates[i]
 		if !st.drawable || !st.castShadow || !st.staticShadow {
 			continue
 		}
+		r.bindShadowMask(pass, staticShadowLayer, &masked, st.mat.shadowMask, st.prim.uvs)
 		pass.SetVertexBuffer(0, st.prim.positions)
 		pass.SetVertexBuffer(1, st.cull.inputBuf)
 		pass.Draw(st.vertexCount, st.instanceCount, 0, 0)
@@ -184,6 +196,7 @@ func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.Rende
 		if res == nil || res.vertexCount == 0 || res.instance == nil {
 			continue
 		}
+		r.bindShadowMask(pass, staticShadowLayer, &masked, res.shadowMask, res.uvs)
 		pass.SetVertexBuffer(0, res.positions)
 		pass.SetVertexBuffer(1, res.instance)
 		pass.Draw(res.vertexCount, 1, 0, 0)

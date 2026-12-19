@@ -1100,3 +1100,64 @@ test("Scene3D publishes the planner's live counters on window.__gosx_scene3d_cou
   assert.equal(typeof planner.plans, "number");
   assert.equal(typeof planner.fullVertexHashScans, "number");
 });
+
+test("Scene3D generated solids share one immutable stream per shape within a scene", () => {
+  const h = createWebGLRendererForPost({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const gl = h.canvas.getContext("webgl2");
+  const viewport = { cssWidth: 320, cssHeight: 180, width: 320, height: 180 };
+  const light = { kind: "directional", color: "#ffffff", intensity: 1, x: 0, y: 5, z: 3,
+    directionX: -0.4, directionY: -1, directionZ: -0.3, castShadow: true, shadowSize: 256 };
+  const objects = Array.from({ length: 6 }, (_, i) => ({
+    id: "tile-" + i, kind: "box", material: "standard", wireframe: false, size: 0.7,
+    x: i - 2, rotationY: i * 0.08, pickable: true, castShadow: true,
+    color: i < 4 ? "#9ad597" : "#896431",
+  }));
+  try {
+    const state = api.createSceneState({ scene: { objects } });
+    const items = api.sceneStateObjectsWithMaterials(state);
+    const bundle = renderBundle(api, items, 0, [], true, [light], false);
+    const draws = bundle.meshObjects;
+    assert.equal(draws.length, objects.length);
+    assert.equal(new Set(draws.map((m: {vertices: unknown}) => m.vertices)).size, 1);
+    assert.equal(draws[0].modelMatrix[12], -2);
+    assert.equal(draws[5].modelMatrix[12], 3);
+    assert.equal(api.sceneRaycastPick(160, 90, 320, 180, bundle.camera, bundle).object.id, "tile-2");
+    h.renderer.render(bundle, viewport);
+    const counts = (start: number) => gl.ops.slice(start)
+      .filter((op: unknown[]) => op[0] === "drawArraysInstanced" && op[3] === 36)
+      .map((op: number[]) => op[4]).sort();
+    assert.deepEqual(counts(0), [2, 2, 4, 4], "two materials each draw a color and a shadow batch");
+
+    const start = gl.ops.length;
+    items[2].x = 4;
+    items[2].color = "#896431";
+    const edited = renderBundle(api, items, 1, [], true, [], false);
+    assert.equal(edited.meshObjects[2].modelMatrix[12], 4);
+    assert.ok(!api.sceneRaycastPick(160, 90, 320, 180, edited.camera, edited));
+    h.renderer.render(edited, viewport);
+    assert.deepEqual(counts(start), [3, 3], "a changed material rejoins the right batch");
+    assert.notEqual(api.sceneStateObjects(api.createSceneState({ scene: { objects } }))[0].vertices, items[0].vertices);
+  } finally {
+    h.renderer.dispose();
+  }
+});
+
+test("Scene3D solid mesh reuse distinguishes dimensions and tessellation", () => {
+  const { api } = loadFreshSceneAPI();
+  const objects = [
+    { kind: "cube", height: 1 }, { kind: "cube", height: 2 },
+    { kind: "sphere", segments: 10 }, { kind: "sphere", segments: 14 },
+    { kind: "plane", depth: 1 }, { kind: "plane", depth: 4 },
+    { kind: "torus", tube: 0.2 }, { kind: "torus", tube: 0.3 },
+    { kind: "cylinder", radiusTop: 0.1 }, { kind: "cylinder", radiusTop: 0.2 },
+    { kind: "cone", radiusBottom: 0.1 }, { kind: "cone", radiusBottom: 0.2 },
+    { kind: "pyramid", width: 1 }, { kind: "pyramid", width: 2 },
+    { kind: "torusknot", radialSegments: 8 }, { kind: "torusknot", radialSegments: 12 },
+  ].map((obj, i) => ({ ...obj, id: "primitive-" + i, material: "standard", wireframe: false }));
+  const state = api.createSceneState({ scene: { objects } });
+  const vertices = api.sceneStateObjects(state).map((m: {vertices: unknown}) => m.vertices);
+  assert.equal(vertices.length, objects.length);
+  assert.ok(vertices.every(Boolean));
+  assert.equal(new Set(vertices).size, objects.length);
+});

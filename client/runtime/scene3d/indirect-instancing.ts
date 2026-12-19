@@ -1157,10 +1157,10 @@ fn gdDepthAt(p: vec2u) -> f32 {
           cameraView.phase = 1;
           writeView(1, cameraView);
         }
-        lightDispatched = [0, 0];
+        lightDispatched.fill(0);
         active = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
-        var cullEnc = typeof device.createCommandEncoder === "function"
+        var cullEnc = !frame.inlineCull && typeof device.createCommandEncoder === "function"
           ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
           : encoder;
         dispatchCull(cullEnc, 0);

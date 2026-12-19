@@ -58,26 +58,9 @@ test("missing, failed and pending detail textures stay neutral through existing 
 test("WebGL detail is a cached compile variant with nil source unchanged", () => {
   const c = detailContext("webgl"); const base = vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", c);
   assert.equal(c.sceneWebGLDetailFragment(base, null), base);
-  // Reviewed optics/MRT base: thickness, geometric AA and reflected-radiance output.
-  // The browser optics oracle covers behavior; nil detail must keep this base exact.
-  // Reviewed vessel cutaway base: two u_cut clip planes discard before shading; all-zero planes cut nothing
-  // (scripts/scene3d-vessel-cutaway.mts checks the pixels).
-  // Reviewed cascaded-shadow base: u_shadowBias0/1 are per-cascade arrays scaled to each cascade's texels
-  // (scene3d-shadow-cascade-bias.test.ts; e2e TestBeaconTowerShadowBand checks the pixels).
-  // Reviewed shared BRDF base: multiscatter energy, the layered clear coat and the surface inputs a Selena
-  // surface hook replaces (scene3d-selena-surface.test.ts and the white-furnace e2e cover behavior).
-  // Reviewed physical light model base: u_lightModel routes ambient and hemisphere light into the indirect term
-  // (16a-scene-webgpu-lights.test.mts covers the routing; the legacy model is the default and unchanged).
-  // Reviewed shadow-comparison base: a scene with no shadow softness compares four centred taps, each the 2 by 2
-  // texels around it blended by bilinear weights (the comparison WebGPU's linear sampler makes), on the raw
-  // sampler; no sampler is added (scene3d-shadow-parity.test.ts; e2e TestShadowParityOnTheGPU checks the pixels).
-  // Use the exact sRGB transfer for the final display color.
-  // Double-sided back-face normals flip N via gl_FrontFacing before normal mapping and lighting.
-  // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
-  // Wave 4A: height-correlated Smith GGX BRDF, equirect V-coord fix, unlit sRGB encode, backface TBN bitangent flip.
-  // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
-  // Wave 10: screen-space IGN soft-shadow disk rotation with adaptive tap count and horizon aerial perspective blending.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "bd0751870f9fa3df3a029436ae5ccd0b47d30e89a3f5535addaa0d52e3b5dac7");
+  // Lock the base source alongside the nil-variant equality check. The browser
+  // comparison also renders height and optical maps with and without detail.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "b8fd49600e08c6496393a6bf0f384951e5118562b6dda56b35bcdd7c52da2f21");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -110,32 +93,8 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
 test("WebGPU detail preserves the nil shader and uses a separate array binding", () => {
   const c = detailContext("webgpu"); const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
   assert.equal(c.sceneWebGPUDetailFragment(base, null), base);
-  // Reviewed optics/MRT base and explicit environment-map LOD for seam-free reflections.
-  // The browser optics oracle covers behavior; nil detail must keep this base exact.
-  // Reviewed vessel cutaway base: the fragment reads two planes from its model slot and discards before shading;
-  // all-zero planes cut nothing.
-  // Reviewed cascaded-shadow base: shadow maps are depth arrays sampled through
-  // shadowSlotFactor (webgpu-shadows module); the detail splice points are unchanged.
-  // Reviewed shadow hoist: each slot's factor is computed once before the light loop.
-  // Reviewed shared BRDF base: multiscatter energy, the layered clear coat and the surface inputs a Selena
-  // surface hook replaces (scene3d-selena-surface.test.ts and the white-furnace e2e cover behavior).
-  // Reviewed physical light model base: env.lightModel routes ambient and hemisphere light into the indirect term.
-  // Reviewed shadow-comparison base: the no-softness path takes the four centred taps of kShadowHard4, the same
-  // taps the WebGL renderer takes (scene3d-shadow-parity.test.ts).
-  // The base shader includes exact sRGB output, local probes ordered before physical indirect light, clustered light lists, and double-sided back-face normal flipping.
-  // Reviewed shadow-atlas + WBOIT + Selena v3 base: WBOIT fragment entry points, shadowAtlasTex sampling, and Selena v3 region markers leave the detail splice points unchanged.
-  // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
-  // Static shadow layer: the WebGL shadowFactor takes a clampDepth flag and the per-light cascade-plus-static loop; the WebGPU slot struct gains staticMatrix/staticParams and shadowSlotFactor takes the darker of the cascades and the static layer.
-  // Shadow atlas reuse: shadowAtlas uniforms at @binding(19); sampling reuses @binding(6)/@binding(7) (shadowMap1/shadowSampler1) as texture_depth_2d_array layer 0 to stay <= 16 fragment sampled textures.
-  // Reviewed WBOIT base: GOSX_WBOIT_WEIGHT_POWER / GOSX_WBOIT_DEPTH_SCALE overrides
-  // (defaults 3.0 / 1.0) parameterize gosxWBOITAccumOut; nil detail keeps this base exact.
-  // Reviewed S3D-50 base: gosxLastDiffuseAlbedo output and MRT normal-albedo entrypoints leave detail splice points unchanged.
-  // Wave 4A: height-correlated Smith GGX BRDF, ortho PCSS + rotated shadow disk, equirect V-coord fix, early alpha-cutoff discard, unlit sRGB encode, hemisphere specular fallback, and frosted transmission env LOD.
-  // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
-  // Wave 6: remove dead shadowAtlasParaboloid branch from embedded WGSL_SHADOW_ATLAS_SAMPLE (point lights always use cube-face tiles).
-  // Wave 9: PCSS blocker search and rotated 12-tap Vogel-disk PCF in WGSL_SHADOW_ATLAS_SAMPLE.
-  // Wave 10: horizon aerial blending and shared WebGPU BRDF/shadow refinements.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "d6bc58aa1dff5d4eade918f4f288c195993f11ba2654635ae807bdc6e411cd89");
+  // Keep the full PBR program stable when the detail atlas is absent.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "cd51a42ad6c7bf47a89300d91ce94867dfc337b2b8864a9b3bb9bc4f05ea9ecf");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);
@@ -160,6 +119,15 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   assert.equal(layouts[0].entries[1].texture.viewDimension, "2d-array");
   assert.deepEqual(Array.from(r.pipelineLayout.bindGroupLayouts.slice(0, 2)), ["frame", "material"]);
   assert.equal(modules.length, 1); assert.equal(modules[0].code, shader);
+  const bounded = { ...device, limits: { maxSampledTexturesPerShaderStage: 16 } };
+  const gpu: any = {};
+  const compact = c.sceneWebGPUEnsureDetailResources(bounded, null, [{ detail: {} }], "frame", "material", base, gpu);
+  assert.ok(gpu.detailPackedLayout);
+  assert.equal(compact.pipelineLayout.bindGroupLayouts[1], gpu.detailPackedLayout);
+  assert.equal(gpu.detailPackedLayout.entries.filter((e: { texture?: unknown }) => e.texture).length, 8);
+  assert.doesNotMatch(compact.fragment.code, /specularIntensityTex|specularIntensitySamp/);
+  assert.match(compact.fragment.code, /gosxLobeMap\(9, materialUV\)\.a/);
+  assert.match(compact.fragment.code, /var transmissionScene/);
 });
 
 test("WebGL uploads detail controls and the atlas without rebinding base maps", () => {
@@ -230,4 +198,29 @@ test("model overrides retain volume controls and replace embedded glTF volume", 
   assert.equal(primitive.material.thickness,volume.thickness);
   assert.deepEqual(Array.from(primitive.material.attenuationColor),volume.attenuationColor);
  }
+});
+
+test("model and instanced GLB overrides preserve the new maps without changing the imported descriptors", () => {
+  const c = modelOverrideContext();
+  const source = { material: { kind: "standard", textureDescriptors: {
+    normal: { uri: "/original-normal" }, specularIntensity: { uri: "/original-intensity" },
+  } } };
+  const patch = { id: "asset", src: "/example.glb", material: { heightMap: "/raised", parallaxScale: 0.045,
+    ormMap: "/packed", specularIntensityMap: "/alpha", neuralBRDF: "/light.mll",
+    clearcoatRoughnessMap: "/top" } };
+  const model = c.normalizeSceneModel(patch, 0);
+  const group = c.normalizeSceneInstancedGLBMeshEntry({ ...patch, instances: [{ id: "one" }] }, 0);
+  const [instanced] = c.sceneInstancedGLBMeshToModels(group, 0);
+  for (const owner of [model, instanced]) {
+    const out = c.sceneApplyMaterialOverride(source, owner);
+    assert.equal(out.material.heightMap, "/raised");
+    assert.equal(out.material.parallaxScale, 0.045);
+    assert.equal(out.material.ormMap, "/packed");
+    assert.equal(out.material.neuralBRDF, "/light.mll");
+    assert.equal(out.material.textureDescriptors.normal.uri, "/original-normal");
+    assert.equal(out.material.textureDescriptors.specularIntensity, undefined);
+    assert.equal(out.material.specularIntensityMap, "/alpha");
+  }
+  assert.equal(c.sceneApplyMaterialOverride(source, model).material.clearcoatRoughnessMap, "/top");
+  assert.equal(source.material.textureDescriptors.specularIntensity.uri, "/original-intensity");
 });

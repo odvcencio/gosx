@@ -50,7 +50,7 @@ func TestLazyFeaturesStandardScenesAreAllFalse(t *testing.T) {
 
 	// Also test realistic raw /demos/water wire JSON including waterSystems,
 	// computeBackend="elio", materialBackend="selena", and existing v0.61 features
-	// (TAA{Upscale: true}, SMAA, GPUDriven, ComputeParticles, RectAreaLight).
+	// (TAA{Upscale: true}, SMAA, GPUDriven, ComputeParticles).
 	existingV061Props := Props{
 		GPUDriven: &GPUDriven{Occlusion: true},
 		PostFX: PostFX{
@@ -60,7 +60,7 @@ func TestLazyFeaturesStandardScenesAreAllFalse(t *testing.T) {
 			},
 		},
 		Graph: NewGraph(
-			RectAreaLight{ID: "panel", Color: "#ffffff", Intensity: 2, Width: 2, Height: 1},
+			DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 2, Direction: Vec3(1, 2, 3)},
 			ComputeParticles{ID: "sparks", Count: 256, ComputeWGSL: "@compute @workgroup_size(64) fn main() {}"},
 		),
 	}
@@ -81,7 +81,7 @@ func TestLazyFeaturesStandardScenesAreAllFalse(t *testing.T) {
 		{"simple box + directional light (IR JSON)", []byte(`{"scene":{"objects":[{"id":"box","kind":"box"}],"lights":[{"kind":"directional","intensity":1}]}}`)},
 		{"demos/water-like Props", waterLikeJSON},
 		{"demos/water wire payload", []byte(`{"preferWebGPU":true,"scene":{"waterSystems":[{"id":"water-main","computeBackend":"elio","materialBackend":"selena","resolution":256}],"computeGraphs":[{"id":"water-main"}],"materials":[{"id":"duck","shaderLayout":{"context":["lightDir"]},"customUniforms":{"water":"gosx:water:water-main:state"}}],"lights":[{"kind":"directional"}]}}`)},
-		{"v0.61 TAA upscale + SMAA + GPUDriven + ComputeParticles + RectAreaLight", existingV061Props.RawPropsJSON()},
+		{"v0.61 TAA upscale + SMAA + GPUDriven + ComputeParticles + DirectionalLight", existingV061Props.RawPropsJSON()},
 		{"explicit disabled configs", []byte(`{"visBuffer":{"enabled":false,"hiZOcclusion":true},"vsm":{"enabled":false},"taau":{"enabled":false},"hairSSS":{"enabled":false},"gi":{"enabled":false},"pathTracer":{"enabled":false},"elioVFX":{"enabled":false},"elioSynth":{"enabled":false}}`)},
 		{"empty config objects", []byte(`{"visBuffer":{},"vsm":{},"taau":{},"hairSSS":{},"gi":{},"pathTracer":{},"elioVFX":{},"elioSynth":{}}`)},
 		{"null and false shorthands", []byte(`{"visBuffer":null,"vsm":false,"taau":null,"hairSSS":false,"gi":null,"pathTracer":false,"elioVFX":null,"elioSynth":false}`)},
@@ -330,7 +330,7 @@ func TestLazyFeaturesMergeOrderAndDeterminism(t *testing.T) {
 		"hairSSS":          HairSSSConfig{Enabled: true, HairMarschner: true},
 		"gpuBVH":           GPUBVHConfig{Enabled: true, MaxTriangles: 100000, RefitDynamic: true},
 		"gi":               GIConfig{Enabled: true, Mode: "ddgi"},
-		"pathTracer":       PathTracerConfig{Enabled: true, SVGF: true},
+		"pathTracer":       PathTracerConfig{Enabled: true, SVGF: true, NeuralDenoise: true, DenoiseModel: "/denoise.mll"},
 		"elioVFX":          ElioVFXConfig{Enabled: true, XPBDCloth: true},
 		"elioSynth":        ElioSynthConfig{Enabled: true, Resolution: 512},
 		"worldStream":      WorldStreamConfig{Enabled: true, CellSize: 512},
@@ -401,7 +401,7 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 			VisBuffer:  &VisBufferConfig{Enabled: true, HiZOcclusion: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124},
 			VSM:        &VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128, PhysicalPages: 512, StaticPageCache: true},
 			GI:         &GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4, ProbeSpacing: 2.0, RaysPerProbe: 64},
-			PathTracer: &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true},
+			PathTracer: &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true, NeuralDenoise: true, DenoiseModel: "/denoise.mll"},
 			TAAU:       &TAAUConfig{Enabled: true, RenderScale: 0.67, ReactiveMask: true, Sharpness: 0.3},
 			HairSSS:    &HairSSSConfig{Enabled: true, HairMarschner: true, Subsurface: true, LTCAreaLights: true, ScatterRadius: 1.2},
 			GPUBVH:     &GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
@@ -490,5 +490,33 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 	}
 	if _, ok := topProps.LegacyProps()["scene"].(map[string]any)["environment"]; !ok {
 		t.Fatal("expected LegacyProps().scene.environment to contain lowered Lazy fields")
+	}
+}
+
+func TestRectAreaLightLoadsLTCWithoutEnablingSSS(t *testing.T) {
+	for _, src := range []string{`{"lights":[{"kind":"rect-area"}]}`, `{"scene":{"lights":[{"kind":"point"},{"kind":"rect-area"}]}}`} {
+		got := ParseLazyFeatures([]byte(src))
+		if !got.Flags.HairSSS || got.HairSSS != nil || len(got.AreaLights) > 0 {
+			t.Errorf("rectangle must request the table alone, got %+v", got)
+		}
+	}
+	if DetectLazyFeatures([]byte(`{"lights":[{"kind":"spot"}]}`)).HairSSS {
+		t.Fatal("spot light requested LTC")
+	}
+}
+
+func TestPathTracerOnlyLoadsNeuralChunkForActiveModel(t *testing.T) {
+	for _, raw := range []string{
+		`{"pathTracer":{"enabled":true,"neuralDenoise":true}}`,
+		`{"pathTracer":{"enabled":true,"denoiseModel":"m.mll"}}`,
+		`{"pathTracer":{"enabled":false,"neuralDenoise":true,"denoiseModel":"m.mll"}}`,
+	} {
+		if DetectLazyFeatures([]byte(raw)).NeuralML {
+			t.Errorf("inactive model requested the ML chunk for %s", raw)
+		}
+	}
+	raw := []byte(`{"environment":{"pathTracer":{"enabled":true,"neuralDenoise":true,"denoiseModel":"m.mll"}}}`)
+	if !DetectLazyFeatures(raw).Map()[LazyFeatureNeuralML] {
+		t.Fatal("denoiser did not request the ML chunk")
 	}
 }

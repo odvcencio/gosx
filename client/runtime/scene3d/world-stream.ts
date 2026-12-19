@@ -288,7 +288,7 @@ interface ImpostorSelectionResult {
     };
     const str = (): string => {
       const len = u32();
-      if (off + len > payloadLen) throw new Error("world-stream: unexpected EOF reading string");
+      if (len > 16 * 1024 * 1024 || off + len > payloadLen) throw new Error("world-stream: unexpected EOF reading string");
       const s = decodeUTF8(bytes.subarray(off, off + len));
       off += len;
       return s;
@@ -304,7 +304,9 @@ interface ImpostorSelectionResult {
     }
     const flags = u32();
     const cellCount = u32();
-    if (cellCount > 1000000) throw new Error("world-stream: binary manifest cell count exceeds limit (1000000)");
+    if (cellCount > 1000000 || cellCount > Math.floor((payloadLen - off) / 160)) {
+      throw new Error("world-stream: invalid cell count");
+    }
     const cellSize = f64();
     const loadRadius = f64();
     const unloadRadius = f64();
@@ -333,7 +335,7 @@ interface ImpostorSelectionResult {
       const cellBytes = i64();
       const priority = f64();
       const objCount = u32();
-      if (objCount > 100000) throw new Error("world-stream: binary manifest object count exceeds limit (100000)");
+      if (objCount > 100000 || objCount > Math.floor((payloadLen - off) / 56)) throw new Error("world-stream: invalid object count");
       const objects: WorldStreamCellObject[] = new Array(objCount);
 
       for (let o = 0; o < objCount; o++) {
@@ -347,7 +349,7 @@ interface ImpostorSelectionResult {
         const hlodLevel = i32();
         const objImpostorUri = str();
         const tagCount = u32();
-        if (tagCount > 1024) throw new Error("world-stream: binary manifest tag count exceeds limit (1024)");
+        if (tagCount > 1024 || tagCount > Math.floor((payloadLen - off) / 4)) throw new Error("world-stream: invalid tag count");
         const tags: string[] = new Array(tagCount);
         for (let t = 0; t < tagCount; t++) {
           tags[t] = str();
@@ -679,6 +681,50 @@ interface ImpostorSelectionResult {
     const impostorDistance = Math.max(hlodDistance, finiteNum(options.impostorDistance, manifest.impostorDistance));
     const floatingOrigin = options.floatingOrigin || null;
 
+    // Static XZ buckets bound work per update even in very large worlds.
+    // A regular cell spans at most two bucket widths. Its midpoint can
+    // therefore be at most two buckets from a camera within unloadRadius.
+    // Keep larger cells separately so even distant midpoints are considered.
+    const bucketSize = Math.max(manifest.cellSize, unloadRadius);
+    const buckets = new Map<number, Map<number, WorldStreamCell[]>>();
+    const wide: WorldStreamCell[] = [];
+    const candidates: WorldStreamCell[] = [];
+    if (manifest.cells.length >= 128 && Number.isFinite(bucketSize) && bucketSize > 0) {
+      for (const cell of manifest.cells) {
+        const lo = cell.boundsMin, hi = cell.boundsMax;
+        const x = Math.floor((lo[0] + hi[0]) * 0.5 / bucketSize);
+        const z = Math.floor((lo[2] + hi[2]) * 0.5 / bucketSize);
+        if (!Number.isSafeInteger(x) || !Number.isSafeInteger(z) ||
+            hi[0] - lo[0] > 2 * bucketSize || hi[2] - lo[2] > 2 * bucketSize ||
+            hi[0] < lo[0] || hi[2] < lo[2]) {
+          wide.push(cell);
+          continue;
+        }
+        let row = buckets.get(x);
+        if (!row) buckets.set(x, row = new Map());
+        let group = row.get(z);
+        if (!group) row.set(z, group = []);
+        group.push(cell);
+      }
+    }
+
+    function nearby(cam: readonly [number, number, number]): WorldStreamCell[] {
+      if (!buckets.size) return manifest.cells;
+      const cx = Math.floor(cam[0] / bucketSize), cz = Math.floor(cam[2] / bucketSize);
+      if (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cz)) return manifest.cells;
+      candidates.length = 0;
+      for (const cell of wide) candidates.push(cell);
+      for (let i = -2; i <= 2; i++) {
+        const row = buckets.get(cx + i);
+        if (!row) continue;
+        for (let j = -2; j <= 2; j++) {
+          const list = row.get(cz + j);
+          if (list) for (const cell of list) candidates.push(cell);
+        }
+      }
+      return candidates;
+    }
+
     const cellsByKey = new Map<string, WorldStreamCell>();
     for (let i = 0; i < manifest.cells.length; i++) {
       cellsByKey.set(manifest.cells[i].key, manifest.cells[i]);
@@ -705,6 +751,14 @@ interface ImpostorSelectionResult {
       cameraWorld: readonly [number, number, number],
       cameraForward?: readonly [number, number, number]
     ): WorldStreamPlanEntry[] {
+      return rank(cameraWorld, cameraForward, false);
+    }
+
+    function rank(
+      cameraWorld: readonly [number, number, number],
+      cameraForward: readonly [number, number, number] | undefined,
+      local: boolean
+    ): WorldStreamPlanEntry[] {
       const fwdRaw = cameraForward || defaultFwd;
       const fwd = normalize3(
         finiteNum(fwdRaw[0], 0),
@@ -718,9 +772,11 @@ interface ImpostorSelectionResult {
       ];
 
       const out: WorldStreamPlanEntry[] = [];
-      for (let i = 0; i < manifest.cells.length; i++) {
-        const cell = manifest.cells[i];
+      const cells = local ? nearby(cam) : manifest.cells;
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
         const distance = cellSurfaceDistance(cell, cam);
+        if (local && distance > unloadRadius) continue;
         const tier = resolveTier(distance);
         const score = computePriorityScore(cell, cam, fwd, distance);
         out.push({ key: cell.key, tier, distance, score });
@@ -770,7 +826,7 @@ interface ImpostorSelectionResult {
         originShifted = Boolean(shiftRes && shiftRes.shifted);
       }
 
-      const entries = plan(cameraWorld, cameraForward);
+      const entries = rank(cameraWorld, cameraForward, true);
       const entryByKey = entryByKeyScratch;
       entryByKey.clear();
       for (let i = 0; i < entries.length; i++) {

@@ -1,19 +1,22 @@
 #!/usr/bin/env node
 // Crowd batches on a moving ship, WebGPU against WebGL, with and without GPU
-// culling. A stand-in for the Bon Voyage! cruise ship: six decks inside a hull
-// whose lower four decks are closed by a front wall, a crowd of N agents spread
-// over the decks, the whole ship heaving and rolling every frame.
+// culling. The ship has six decks. A front wall hides the lower four, and
+// the whole ship heaves and rolls every frame.
 //
-//   SCENE3D_TOOLS_DIR=<dir containing node_modules/playwright> \
+//   Use the shared GPU Chrome endpoint or set SCENE3D_TOOLS_DIR to a Playwright install.
 //     node scripts/scene3d-crowd-webgpu-bench.mts [agents=5000,7800] [frames=120] [present] [webgl]
 //
 //   agents=A,B   crowd sizes (default 5000,7800)
 //   frames=N     measured frames per run (default 120, after 30 warm-up frames)
+// Software verification uses shorter warm-up and completion batches. Its
+// frame measurements include CPU rasterization and are for diagnostics only.
 //   present      draw to a real WebGPU canvas instead of an offscreen texture.
 //                Use this on a machine with a real GPU and a headed browser:
 //                SCENE3D_BROWSER=/path/to/chrome node ... present
 //   webgl        also run the same scene on the WebGL renderer
 //   dump=DIR     write the last frame of each run as a PPM file into DIR
+//   --verify     check submission, indirect counts, validation and frozen pixel parity
+//   --software   use software Chrome for local correctness checks
 //
 // Each run reports, per frame, the main-thread time in three parts: the planner
 // (createSceneRenderBundle, which walks every agent), the renderer's render()
@@ -28,6 +31,7 @@
 //
 // Per frame the crowd changes the way a networked game would: every sixth
 // frame a partial motion frame rewrites 5% of the agents' motion records.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -35,19 +39,44 @@ import { fileURLToPath } from 'node:url';
 import { builtFile } from "../client/js/built-runtime.mts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'js');
+const remote = process.env.SCENE3D_CDP || process.env.GPU_CHROME_ENDPOINT || process.env.GPU_CHROME_STATE;
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
-if (!toolsDir) throw new Error('set SCENE3D_TOOLS_DIR to a directory that contains node_modules/playwright');
-const { chromium } = createRequire(import.meta.url)(path.join(toolsDir, 'node_modules/playwright'));
-const argv = process.argv.slice(2);
-const option = name => { const hit = argv.find(a => a.startsWith(name + '=')); return hit ? hit.slice(name.length + 1) : ''; };
+type Backend = "gpu" | "gl";
+type Scenario = { agents: number; label: string; culling: "" | "frustum" | "occlusion" };
+type Agent = {
+  parentMatrix: Float32Array;
+  _crowdMotion: { record: Float32Array; dirty: boolean; localRadius: number;
+    bounds: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } };
+};
+const argv: string[] = process.argv.slice(2);
+const option = (name: string) => { const hit = argv.find(a => a.startsWith(name + '=')); return hit ? hit.slice(name.length + 1) : ''; };
 const sizes = (option('agents') || '5000,7800').split(',').map(Number);
 const frames = Number(option('frames') || 120);
 const present = argv.includes('present');
 const withWebGL = argv.includes('webgl');
 const dumpDir = option('dump');
+const verify = argv.includes('--verify'), software = argv.includes('--software');
+const errors: string[] = [];
+if (verify) assert.ok(!present && sizes.length && sizes.every(n => Number.isInteger(n) && n > 0) &&
+  Number.isInteger(frames) && frames > 0, 'Verification requires positive sizes, frame count and offscreen readback');
 
-async function runBackend(backendKind, runs) {
-  const browser = await chromium.launch({
+async function runBackend(backendKind: Backend, runs: Scenario[]) {
+  const browser = remote || verify || software ? await (await import('./scene3d-browser.mts')).openSceneBrowser() : await launch(backendKind);
+  try {
+    const page = await browser.newPage({ viewport: { width: 700, height: 400 } });
+    try {
+      return await measure(page, backendKind, runs);
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+function launch(backendKind: Backend) {
+  const { chromium } = createRequire(import.meta.url)(toolsDir ? path.join(toolsDir, 'node_modules/playwright') : 'playwright');
+  return chromium.launch({
     executablePath: process.env.SCENE3D_BROWSER || undefined,
     headless: !present,
     // WebGPU needs only --enable-unsafe-webgpu; the ANGLE flags that WebGL
@@ -55,22 +84,28 @@ async function runBackend(backendKind, runs) {
     args: backendKind === 'gpu' ? ['--enable-unsafe-webgpu']
       : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--use-gl=angle'],
   });
-  const page = await browser.newPage({ viewport: { width: 700, height: 400 } });
-  page.on('pageerror', error => console.error('[pageerror]', error.message));
-  page.on('console', message => { if (message.type() === 'warning' || message.type() === 'error') console.error('[console]', message.text().slice(0, 300)); });
-  await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html',
+}
+
+async function measure(page: any, backendKind: Backend, runs: Scenario[]) {
+  page.on('pageerror', (error: Error) => { errors.push(error.message); console.error('[pageerror]', error.message); });
+  page.on('console', (message: any) => {
+    const text = message.text().slice(0, 500);
+    if (message.type() === 'error' || /validation error|device lost|invalid bind group|uncaptured/i.test(text)) errors.push(text);
+    if (message.type() === 'warning' || message.type() === 'error') console.error('[console]', text);
+  });
+  await page.route('http://localhost/**', (route: any) => route.fulfill({ contentType: 'text/html',
     body: '<!doctype html><html><body style="margin:0"><canvas id="c" width="640" height="360"></canvas></body></html>' }));
   await page.goto('http://localhost/');
   await page.addScriptTag({ path: path.join(root, '../runtime/host/host-compat.js') });
   await page.addScriptTag({ path: builtFile('bootstrap.js') });
   await page.addScriptTag({ path: builtFile('bootstrap-feature-scene3d-animation.js') });
-  await page.addScriptTag({ path: builtFile('bootstrap-feature-scene3d-webgpu.js') });
-  await page.waitForFunction(() => window.__gosx_scene3d_api && window.__gosx_scene3d_animation_api, null, { timeout: 10000 });
+  await page.addScriptTag({ path: builtFile('bootstrap-feature-scene3d-' + (backendKind === 'gpu' ? 'webgpu' : 'webgl') + '.js') });
+  await page.waitForFunction(() => (window as any).__gosx_scene3d_api && (window as any).__gosx_scene3d_animation_api, null, { timeout: 10000 });
   const out = [];
   for (const run of runs) {
     // A fresh canvas per run: a canvas that has a WebGPU context cannot get another.
-    await page.evaluate(() => { const old = document.getElementById('c'); const next = old.cloneNode(false); old.replaceWith(next); });
-    out.push(await page.evaluate(runScene, [backendKind, run, frames, present]));
+    await page.evaluate(() => { const old = document.getElementById('c')!; const next = old.cloneNode(false); old.replaceWith(next); });
+    out.push(await page.evaluate(runScene, [backendKind, run, frames, present, verify && software]));
     if (dumpDir && out[out.length - 1].last) {
       const r = out[out.length - 1];
       fs.mkdirSync(dumpDir, { recursive: true });
@@ -80,27 +115,29 @@ async function runBackend(backendKind, runs) {
       fs.writeFileSync(path.join(dumpDir, `${backendKind}-${r.label.replace(/[^a-z0-9]+/gi, '-')}.ppm`), Buffer.concat([Buffer.from('P6\n640 360\n255\n'), rgb]));
     }
   }
-  await browser.close();
   return out;
 }
 
 // Runs in the page.
-async function runScene([backendKind, run, frames, present]) {
-  const api = window.__gosx_scene3d_api;
-  const anim = window.__gosx_scene3d_animation_api;
-  const canvas = document.getElementById('c');
+async function runScene([backendKind, run, frames, present, softwareCheck]: [Backend, Scenario, number, boolean, boolean]) {
+  const host = window as any;
+  const { GPUTextureUsage, GPUBufferUsage, GPUMapMode } = host;
+  const api = host.__gosx_scene3d_api;
+  const anim = host.__gosx_scene3d_animation_api;
+  const canvas = document.getElementById('c') as HTMLCanvasElement;
   const W = 640, H = 360;
-  let target, offscreen = null;
+  type Target = { texture: any; format: string };
+  let target: any, offscreen: { device: any; state: Target } | null = null;
   if (backendKind === 'gpu') {
-    if (!(await window.__gosx_scene3d_webgpu_probe_ready())) return { label: run.label, error: 'WebGPU probe failed: ' + JSON.stringify(window.__gosx_scene3d_webgpu_probe().error) };
-    const device = window.__gosx_scene3d_webgpu_probe().device;
+    if (!(await host.__gosx_scene3d_webgpu_probe_ready())) return { label: run.label, error: 'WebGPU probe failed: ' + JSON.stringify(host.__gosx_scene3d_webgpu_probe().error) };
+    const device = host.__gosx_scene3d_webgpu_probe().device;
     if (!present) {
       // Headless Chromium on SwiftShader cannot present a WebGPU canvas (the GPU
       // process loses its Instance). Hand the renderer an offscreen texture.
-      const state = { format: navigator.gpu.getPreferredCanvasFormat(), texture: null };
+      const state: Target = { format: (navigator as any).gpu.getPreferredCanvasFormat(), texture: null };
       const fakeContext = {
         canvas,
-        configure(config) {
+        configure(config: { format?: string }) {
           state.format = config.format || state.format;
           if (state.texture) state.texture.destroy();
           state.texture = device.createTexture({ size: [canvas.width, canvas.height, 1], format: state.format,
@@ -110,7 +147,9 @@ async function runScene([backendKind, run, frames, present]) {
         unconfigure() {},
       };
       const realGetContext = canvas.getContext.bind(canvas);
-      canvas.getContext = kind => (kind === 'webgpu' ? fakeContext : realGetContext(kind));
+      Object.defineProperty(canvas, "getContext", {
+        value: (kind: string) => kind === 'webgpu' ? fakeContext : realGetContext(kind),
+      });
       offscreen = { device, state };
     }
     const backend = api.sceneBackendRegistry.select({ webgpu: true, preferWebGPU: true, webgl: false });
@@ -122,8 +161,9 @@ async function runScene([backendKind, run, frames, present]) {
   }
 
   // Agent: a tapered prism skinned to one joint, 12 vertices.
-  const pos = [], nor = [], uv = [], tan = [], joints = [], weights = [];
-  const tri = (a, b, c, n) => { for (const p of [a, b, c]) { pos.push(...p); nor.push(...n); uv.push(p[0], p[1]); tan.push(1, 0, 0, 1); joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0); } };
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], tan: number[] = [];
+  const joints: number[] = [], weights: number[] = [];
+  const tri = (a: number[], b: number[], c: number[], n: number[]) => { for (const p of [a, b, c]) { pos.push(...p); nor.push(...n); uv.push(p[0], p[1]); tan.push(1, 0, 0, 1); joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0); } };
   const s = 0.2;
   tri([-s, 0, s], [s, 0, s], [0, 1.7, 0], [0, 0.3, 1]);
   tri([s, 0, s], [s, 0, -s], [0, 1.7, 0], [1, 0.3, 0]);
@@ -138,13 +178,15 @@ async function runScene([backendKind, run, frames, present]) {
     data[o + 13] = row * 0.01;
   }
   const atlas = { id: 'bench-atlas', width, height, data, clips: new Map([['Walk', { start: 1, segments: 30, duration: 1 }]]), missingClips: new Set() };
-  const bounds = { minX: -.25, minY: 0, minZ: -.25, maxX: .25, maxY: 1.7, maxZ: .25 };
+  // The last palette entry raises the tip by 0.31. Culling needs the
+  // union of all poses, including the tip at the top of the walk cycle.
+  const bounds = { minX: -.25, minY: 0, minZ: -.25, maxX: .25, maxY: 1.7 + (height - 1) * 0.01, maxZ: .25 };
   const clipTable = anim.crowdMotionClipTable(atlas);
   const walkRow = anim.crowdMotionClipIndex(atlas, 'Walk');
 
   // Ship: six decks, 40 x 12 m, 3.2 m apart. The lower four decks sit behind a
   // front wall; the two upper decks are open to the camera in front.
-  const mesh = (id, positions, normals, color, parentMatrix, index) => {
+  const mesh = (id: string, positions: number[], normals: number[], color: string, parentMatrix: Float32Array, index: number) => {
     const o = api.normalizeSceneObject({ id, kind: 'mesh', materialKind: 'standard', color, roughness: .8,
       vertices: { count: positions.length / 3, immutable: true, revision: 0, positions: new Float32Array(positions), normals: new Float32Array(normals),
         uvs: new Float32Array(positions.length / 3 * 2), tangents: new Float32Array(positions.length / 3 * 4).map((_v, k) => (k % 4 === 0 || k % 4 === 3 ? 1 : 0)) } }, index);
@@ -153,7 +195,7 @@ async function runScene([backendKind, run, frames, present]) {
     o.vertices.immutable = true; o.vertices.revision = 0;
     return o;
   };
-  const quad = (a, b, c, d) => [...a, ...b, ...c, ...a, ...c, ...d];
+  const quad = (a: number[], b: number[], c: number[], d: number[]) => [...a, ...b, ...c, ...a, ...c, ...d];
   const shipPose = new Float32Array(16);
   const decks = 6, deckGap = 3.2, halfX = 20, halfZ = 6;
   const parts = [];
@@ -163,14 +205,15 @@ async function runScene([backendKind, run, frames, present]) {
   }
   const top = decks * deckGap;
   const closed = 4 * deckGap;
-  const wall = (id, a, b, c, d, color, n, index) => mesh(id, quad(a, b, c, d), new Array(6).fill(n).flat(), color, shipPose, index);
+  const wall = (id: string, a: number[], b: number[], c: number[], d: number[], color: string, n: number[], index: number) =>
+    mesh(id, quad(a, b, c, d), new Array(6).fill(n).flat(), color, shipPose, index);
   parts.push(wall('ship/front', [-halfX, 0, halfZ], [halfX, 0, halfZ], [halfX, closed, halfZ], [-halfX, closed, halfZ], '#3a4a5a', [0, 0, 1], 30));
   parts.push(wall('ship/back', [halfX, 0, -halfZ], [-halfX, 0, -halfZ], [-halfX, top, -halfZ], [halfX, top, -halfZ], '#3a4a5a', [0, 0, 1], 31));
   parts.push(wall('ship/left', [-halfX, 0, -halfZ], [-halfX, 0, halfZ], [-halfX, top, halfZ], [-halfX, top, -halfZ], '#3a4a5a', [1, 0, 0], 32));
   parts.push(wall('ship/right', [halfX, 0, halfZ], [halfX, 0, -halfZ], [halfX, top, -halfZ], [halfX, top, halfZ], '#3a4a5a', [-1, 0, 0], 33));
   const hull = parts[0];
 
-  const agents = [];
+  const agents: Agent[] = [];
   const perDeck = Math.ceil(run.agents / decks);
   const cols = Math.max(2, Math.ceil(Math.sqrt(perDeck * (2 * halfX) / (2 * halfZ))));
   const rowsPerDeck = Math.ceil(perDeck / cols);
@@ -188,7 +231,7 @@ async function runScene([backendKind, run, frames, present]) {
     agents.push(agent);
   }
   let motionStep = 0;
-  const writeMotion = (agent, i) => {
+  const writeMotion = (agent: Agent, i: number) => {
     const x = agent.parentMatrix[12], y = agent.parentMatrix[13], z = agent.parentMatrix[14];
     const dx = Math.sin(motionStep * .7 + i) * .4, dz = Math.cos(motionStep * .5 + i) * .3;
     anim.crowdMotionWriteRecord(agent._crowdMotion.record, { prevX: x, prevY: y, prevZ: z, prevRotationX: 0, prevRotationY: i * .01, prevRotationZ: 0,
@@ -204,7 +247,7 @@ async function runScene([backendKind, run, frames, present]) {
   if (typeof target.prepareCrowdAtlas === 'function') target.prepareCrowdAtlas(atlas);
   if (typeof target.prepareCrowdMotionShaders === 'function') target.prepareCrowdMotionShaders();
 
-  const setShip = t => {
+  const setShip = (t: number) => {
     const roll = Math.sin(t * .02) * .05, heave = Math.sin(t * .031) * .6, yaw = Math.sin(t * .011) * .08;
     const cr = Math.cos(roll), sr = Math.sin(roll), cy = Math.cos(yaw), sy = Math.sin(yaw);
     // yaw (Y) then roll (Z): R = Ry * Rz, column-major
@@ -222,7 +265,7 @@ async function runScene([backendKind, run, frames, present]) {
     if (backendKind === 'gpu' && run.culling) bundle.gpuDriven = { occlusion: run.culling === 'occlusion', shadowCulling: true };
     return bundle;
   };
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
   let frameNo = 0;
   const partialCount = Math.max(1, Math.floor(agents.length * .05));
   function step() {
@@ -235,7 +278,7 @@ async function runScene([backendKind, run, frames, present]) {
       for (let i = start; i < start + partialCount; i++) writeMotion(agents[i], i);
     }
   }
-  async function frame(timed) {
+  async function frame() {
     step();
     const t0 = performance.now();
     const bundle = build();
@@ -244,19 +287,37 @@ async function runScene([backendKind, run, frames, present]) {
     const t2 = performance.now();
     return { status, planner: t1 - t0, render: t2 - t1 };
   }
-  // Warm up: pipelines compile asynchronously, so render until they are ready.
-  let status = 'pending';
-  for (let tries = 0; tries < 400 && status !== 'submitted'; tries++) { status = (await frame(false)).status; if (status !== 'submitted') await wait(25); }
-  if (status !== 'submitted') return { label: run.label, error: 'frames stayed ' + status };
-  for (let i = 0; i < 30; i++) { await frame(false); await wait(0); }
-  if (backendKind === 'gpu' && run.culling) await wait(200);
-  const samples = [];
-  for (let i = 0; i < frames; i++) {
-    samples.push(await frame(true));
-    // Yield so the GPU process and the readback map callbacks run, as a real page's rAF loop does.
-    if (i % 4 === 3) await wait(0);
+  const probe = backendKind === 'gpu' ? host.__gosx_scene3d_webgpu_probe() : null;
+  const queue = probe?.device.queue, submit = queue?.submit;
+  // Compiling the depth or late pipeline may start after the first
+  // submission. Only count a continuous run of ready frames as warm-up.
+  const warmup = softwareCheck ? 3 : 30;
+  const block = softwareCheck ? 3 : 20;
+  let consecutive = 0, status = 'pending';
+  for (let tries = 0; tries < 400 && consecutive < warmup; tries++) {
+    status = (await frame()).status;
+    if (status !== 'pending' && status !== 'submitted') return { label: run.label, error: 'warm-up ' + status };
+    consecutive = status === 'submitted' ? consecutive + 1 : 0;
+    if (queue && (consecutive === 1 || consecutive === warmup)) await queue.onSubmittedWorkDone();
+    await wait(consecutive ? 0 : 25);
   }
-  const stat = values => {
+  if (consecutive < warmup) return { label: run.label, error: 'frames stayed ' + status };
+  const samples = [];
+  const info = probe?.device.adapterInfo || probe?.adapterInfo;
+  const adapter = info && { vendor: info.vendor, architecture: info.architecture, description: info.description };
+  let submits = 0;
+  if (queue) queue.submit = function (buffers: unknown[]) { submits++; return submit.call(this, buffers); };
+  try {
+    for (let i = 0; i < frames; i++) {
+      samples.push(await frame());
+      // Yield to the GPU process and pending readbacks.
+      if (i % 4 === 3) await wait(0);
+    }
+  } finally {
+    if (queue) queue.submit = submit;
+  }
+  const incomplete = samples.filter(sample => sample.status !== 'submitted').length;
+  const stat = (values: number[]) => {
     const sorted = values.slice().sort((a, b) => a - b);
     return { mean: values.reduce((a, b) => a + b, 0) / values.length, p50: sorted[Math.floor(sorted.length * .5)], p99: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * .99))] };
   };
@@ -264,24 +325,44 @@ async function runScene([backendKind, run, frames, present]) {
   // Time until the device finishes a block of frames.
   let completionMS = null;
   if (backendKind === 'gpu') {
-    const device = window.__gosx_scene3d_webgpu_probe().device;
+    const device = host.__gosx_scene3d_webgpu_probe().device;
     await device.queue.onSubmittedWorkDone();
     const t0 = performance.now();
-    for (let i = 0; i < 20; i++) await frame(false);
+    for (let i = 0; i < block; i++) {
+      const { status } = await frame();
+      if (status !== 'submitted') throw new Error(run.label + ' completion frame ' + status);
+    }
     await device.queue.onSubmittedWorkDone();
-    completionMS = (performance.now() - t0) / 20;
+    completionMS = (performance.now() - t0) / block;
   } else {
-    const ctx = canvas.getContext('webgl2');
+    const ctx = canvas.getContext('webgl2')!;
     const t0 = performance.now();
-    for (let i = 0; i < 20; i++) await frame(false);
+    for (let i = 0; i < block; i++) {
+      const { status } = await frame();
+      if (status !== 'submitted') throw new Error(run.label + ' completion frame ' + status);
+    }
     ctx.finish();
-    completionMS = (performance.now() - t0) / 20;
+    completionMS = (performance.now() - t0) / block;
   }
   // Counters.
   let counts = null, gpuTiming = null;
   if (backendKind === 'gpu') {
-    for (let i = 0; i < 6; i++) { await frame(false); await wait(40); }
-    const st = document.body.__gosxScene3DWebGPUStats || {};
+    // The indirect-count readback is opt-in and must stay outside the timed frames.
+    const saved = host.__gosx_scene3d_gpu_driven_readback;
+    host.__gosx_scene3d_gpu_driven_readback = true;
+    try {
+      // mapAsync may take longer than a fixed delay. Drain the readback,
+      // then publish its result to the next frame's stats.
+      for (let i = 0; i < 2; i++) {
+        await frame();
+        await queue.onSubmittedWorkDone();
+        await wait(0);
+      }
+    } finally {
+      if (saved === undefined) delete host.__gosx_scene3d_gpu_driven_readback;
+      else host.__gosx_scene3d_gpu_driven_readback = saved;
+    }
+    const st = (document.body as any).__gosxScene3DWebGPUStats || {};
     counts = { agents: st.crowdAgents, batches: st.crowdBatches, culling: st.crowdCulling, occlusion: st.crowdOcclusion, draws: st.crowdDraws,
       early: st.crowdEarlyVisible, late: st.crowdLateVisible, dispatches: st.crowdDispatches, uploads: st.crowdUploads, uploadedBytes: st.crowdUploadedBytes };
     const timing = typeof target.getFrameTiming === 'function' ? target.getFrameTiming() : null;
@@ -293,13 +374,14 @@ async function runScene([backendKind, run, frames, present]) {
   agents.forEach(writeMotion);
   frameNo = 1000;
   setShip(frameNo);
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < (softwareCheck ? 3 : 8); i++) {
     const bundle = build();
-    for (let tries = 0; tries < 100; tries++) {
-      const r = target.render(bundle, viewport, { sceneTime: 1000 / 60, nowMS: 5000 + i, active: true });
-      if (r !== 'pending') break;
-      await wait(25);
+    let result = 'pending';
+    for (let tries = 0; tries < 100 && result === 'pending'; tries++) {
+      result = target.render(bundle, viewport, { sceneTime: 1000 / 60, nowMS: 5000 + i, active: true });
+      if (result === 'pending') await wait(25);
     }
+    if (result !== 'submitted') throw new Error(run.label + ' frozen frame ' + result);
     await wait(30);
   }
   let last = '';
@@ -318,34 +400,36 @@ async function runScene([backendKind, run, frames, present]) {
       const from = y * paddedRow + x * 4, to = (y * W + x) * 4;
       pixels[to] = mapped[from + (swap ? 2 : 0)]; pixels[to + 1] = mapped[from + 1]; pixels[to + 2] = mapped[from + (swap ? 0 : 2)]; pixels[to + 3] = 255;
     }
-    buffer.unmap();
+    buffer.unmap(); buffer.destroy();
     let binary = '';
-    for (let i = 0; i < pixels.length; i += 0x8000) binary += String.fromCharCode.apply(null, pixels.subarray(i, i + 0x8000));
+    for (let i = 0; i < pixels.length; i += 0x8000) binary += String.fromCharCode(...pixels.subarray(i, i + 0x8000));
     last = btoa(binary);
   } else if (backendKind === 'gl') {
-    const ctx = canvas.getContext('webgl2');
+    const ctx = canvas.getContext('webgl2')!;
     const raw = new Uint8Array(W * H * 4);
     ctx.readPixels(0, 0, W, H, ctx.RGBA, ctx.UNSIGNED_BYTE, raw);
     const pixels = new Uint8Array(raw.length);
     for (let y = 0; y < H; y++) pixels.set(raw.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
     let binary = '';
-    for (let i = 0; i < pixels.length; i += 0x8000) binary += String.fromCharCode.apply(null, pixels.subarray(i, i + 0x8000));
+    for (let i = 0; i < pixels.length; i += 0x8000) binary += String.fromCharCode(...pixels.subarray(i, i + 0x8000));
     last = btoa(binary);
   }
+  target.dispose?.();
+  offscreen?.state.texture?.destroy();
   return { label: run.label, agents: run.agents, planner: stat(samples.map(x => x.planner)), render: stat(samples.map(x => x.render)), total: stat(totals),
-    completionMS, counts, gpuTiming, last };
+    completionMS, counts, gpuTiming, last, adapter, incomplete, submits: queue ? submits / frames : null };
 }
 
-const runs = [];
+const runs: Scenario[] = [];
 for (const agents of sizes) {
   runs.push({ agents, label: `${agents} unculled`, culling: '' });
   runs.push({ agents, label: `${agents} frustum`, culling: 'frustum' });
   runs.push({ agents, label: `${agents} occlusion`, culling: 'occlusion' });
 }
-const results = { gpu: await runBackend('gpu', runs) };
+const results: { gpu: any[]; gl?: any[] } = { gpu: await runBackend('gpu', runs) };
 if (withWebGL) results.gl = await runBackend('gl', sizes.map(agents => ({ agents, label: `${agents} webgl`, culling: '' })));
 
-// Culling may not change a pixel: compare each culled run's frozen frame with the unculled one.
+// Compare each culling mode to a frozen unculled frame of the same size.
 const frozen = new Map();
 for (const r of results.gpu) if (r.last) frozen.set(r.label, Buffer.from(r.last, 'base64'));
 for (const r of results.gpu) {
@@ -355,17 +439,42 @@ for (const r of results.gpu) {
   for (let i = 0; i < base.length; i += 4) if (base[i] !== mine[i] || base[i + 1] !== mine[i + 1] || base[i + 2] !== mine[i + 2]) differ++;
   r.pixelsDifferFromUnculled = differ;
 }
-const f = v => (v == null ? '-' : v.toFixed(2));
+const f = (v: number | null | undefined) => (v == null ? '-' : v.toFixed(2));
 console.log(`frames per run: ${frames}; viewport 640x360; partial motion frame (5% of agents) every 6th frame; ship moves every frame`);
-console.log('backend | run | planner ms | render() ms | main thread mean / p50 / p99 ms | completion ms/frame | submitted | frustum-visible | drawn (early+late) | pixels differing from unculled (frozen frame)');
+console.log('backend | run | planner ms | render() ms | main thread mean / p50 / p99 ms | completion ms/frame | submits/frame | agents | frustum-visible | drawn (early+late) | pixels differing from unculled (frozen frame)');
 for (const [backend, list] of Object.entries(results)) {
   for (const r of list) {
     if (r.error) { console.log(`${backend} | ${r.label} | ERROR ${r.error}`); continue; }
     const c = r.counts;
-    const drawn = c ? (c.early || 0) + (c.late || 0) : '-';
+    const drawn = c ? c.culling ? c.early + c.late : c.agents : '-';
     console.log([backend, r.label, f(r.planner.mean), f(r.render.mean), `${f(r.total.mean)} / ${f(r.total.p50)} / ${f(r.total.p99)}`, f(r.completionMS),
-      c ? c.agents : r.agents, c && c.culling && !c.occlusion ? c.early : '-', drawn, r.pixelsDifferFromUnculled == null ? '-' : r.pixelsDifferFromUnculled, r.gpuTiming != null ? `renderer timing ${r.gpuTiming}` : ''].join(' | '));
+      f(r.submits), c ? c.agents : r.agents, c && c.culling && !c.occlusion ? c.early : '-', drawn, r.pixelsDifferFromUnculled == null ? '-' : r.pixelsDifferFromUnculled, r.gpuTiming != null ? `renderer timing ${r.gpuTiming}` : ''].join(' | '));
   }
 }
 console.log(JSON.stringify(results, (key, value) => (key === 'last' ? undefined : value)));
-if (Object.values(results).flat().some((r: any) => r.error)) process.exitCode = 1;
+if (Object.values(results).flat().some((r: any) => r.error || r.incomplete)) process.exitCode = 1;
+
+if (verify) {
+  assert.deepEqual(errors, [], "Browser or WebGPU validation errors");
+  for (const size of sizes) {
+    const runs = results.gpu.filter(r => r.agents === size);
+    assert.equal(runs.length, 3, "Missing crowd result for " + size);
+    const [all, frustum, occluded] = runs;
+    for (const run of runs) {
+      assert.ok(!run.error && !run.incomplete && run.last, run.label + " must submit every frame and capture pixels");
+      assert.equal(run.counts.agents, size);
+      if (!software) {
+        assert.ok(run.adapter?.vendor, "Hardware verification requires adapter identity");
+        assert.doesNotMatch(JSON.stringify(run.adapter), /swiftshader|software|llvmpipe|lavapipe/i);
+      }
+      // Visibility compaction can reverse equal-depth fragments. Allow at
+      // most 0.001% of the 640x360 image to differ from the unculled frame.
+      if (run !== all) assert.ok(run.pixelsDifferFromUnculled <= 2, run.label + " changed visible geometry");
+      if (run.adapter?.vendor === "nvidia" || run === all) assert.equal(run.submits, 1, run.label);
+    }
+    assert.ok(!all.counts.culling && frustum.counts.culling && !frustum.counts.occlusion && occluded.counts.occlusion);
+    const visible = frustum.counts.early + frustum.counts.late;
+    const drawn = occluded.counts.early + occluded.counts.late;
+    assert.ok(visible > 0 && visible <= size && drawn > 0 && drawn < visible, "Indirect draws must exclude hidden agents");
+  }
+}

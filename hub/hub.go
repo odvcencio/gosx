@@ -18,7 +18,6 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -439,11 +438,11 @@ func sameOrigin(r *http.Request, require bool) bool {
 	if origin == "" {
 		return !require
 	}
-	isTLS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-	if isTLS {
-		return origin == "https://"+r.Host
+	scheme := "http://"
+	if r.TLS != nil {
+		scheme = "https://"
 	}
-	return origin == "http://"+r.Host || origin == "https://"+r.Host
+	return origin == scheme+r.Host
 }
 
 // SetCheckOrigin overrides the default origin check for WebSocket upgrades.

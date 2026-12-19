@@ -19,6 +19,10 @@ fn vs_main(
   @location(4) m3  : vec4<f32>,
 ) -> ShadowOut {
   let model = mat4x4<f32>(m0, m1, m2, m3);
+  return projectCaster(pos, model);
+}
+
+fn projectCaster(pos : vec3<f32>, model : mat4x4<f32>) -> ShadowOut {
   let linearScale = max(max(max(abs(model[0].x), abs(model[0].y)), max(abs(model[0].z), abs(model[1].x))), max(max(abs(model[1].y), abs(model[1].z)), max(max(abs(model[2].x), abs(model[2].y)), abs(model[2].z))));
   var orientation = 1.0;
   if (linearScale > 0.0) {
@@ -42,4 +46,40 @@ fn vs_main(
 @fragment
 fn fs_main(in : ShadowOut, @builtin(front_facing) frontFacing : bool) {
   if (frontFacing != (in.orientation > 0.0)) { discard; }
+}
+
+// Masked casters use a separate pipeline so opaque shadow draws need only
+// the position and transform streams. Reuse the lit pass's material bytes.
+struct MaskMaterial {
+  baseColor : vec4<f32>,
+  @size(48) reserved : vec4<f32>,
+  textureParams2 : vec4<f32>,
+};
+@group(1) @binding(0) var<uniform> mask : MaskMaterial;
+@group(1) @binding(1) var colorMap : texture_2d<f32>;
+@group(1) @binding(2) var colorSampler : sampler;
+
+struct MaskOut {
+  @builtin(position) position : vec4<f32>,
+  @location(0) @interpolate(flat) orientation : f32,
+  @location(1) uv : vec2<f32>,
+};
+
+@vertex
+fn vs_mask(
+  @location(0) pos : vec3<f32>,
+  @location(1) m0 : vec4<f32>,
+  @location(2) m1 : vec4<f32>,
+  @location(3) m2 : vec4<f32>,
+  @location(4) m3 : vec4<f32>,
+  @location(5) uv : vec2<f32>,
+) -> MaskOut {
+  let vertex = projectCaster(pos, mat4x4<f32>(m0, m1, m2, m3));
+  return MaskOut(vertex.position, vertex.orientation, uv);
+}
+
+@fragment
+fn fs_mask(in : MaskOut, @builtin(front_facing) frontFacing : bool) {
+  let coverage = textureSample(colorMap, colorSampler, in.uv).a * mask.baseColor.a;
+  if (frontFacing != (in.orientation > 0.0) || coverage < mask.textureParams2.y) { discard; }
 }

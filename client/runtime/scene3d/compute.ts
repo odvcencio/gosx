@@ -1214,7 +1214,7 @@
   // -----------------------------------------------------------------------
   // Creates the per-InstancedMesh GPU buffers, bind group, and compute
   // pipeline for frustum culling. Mirrors the native render/bundle/cull.go
-  // architecture: inputBuf (80B InstanceRecords) → compute → outputBuf +
+  // architecture: inputBuf (matrices or InstanceRecords) → compute → outputBuf +
   // drawArgsBuf (indirect draw args). Capacity grows geometrically, never
   // shrinks.
   //
@@ -1230,7 +1230,7 @@
   //
   // Binding contract (mirrors native cull.go:33-36):
   //   @group(0) @binding(0) — CullUniforms (uniform, 112B)
-  //   @group(0) @binding(1) — input InstanceRecords (read-only-storage)
+  //   @group(0) @binding(1) — input records, or binding 4 for tightly packed matrices
   //   @group(0) @binding(2) — output InstanceRecords (storage, also vertex)
   //   @group(0) @binding(3) — drawArgs [u32; 4] (storage+indirect)
 
@@ -1276,28 +1276,23 @@
     return max > 0 ? max : 1;
   }
 
-  // sceneInstanceTransformFingerprint folds a packed mat4 array into four
-  // interleaved FNV-1a lanes. It allocates nothing and reads each float once.
-  // The renderer skips the instance-record encode AND the queue.writeBuffer
-  // when the fingerprint repeats, so a static 10 000-instance mesh stops
-  // re-uploading 800 KB every frame.
-  //
-  // Four lanes instead of one: a single 32-bit lane collides often on float
-  // data that differs in one component. Four lanes over interleaved strides
-  // make an undetected change far less likely, and they cost the same pass.
+  // Hash all 32 bits of each transform component. Four independent word lanes
+  // let the CPU overlap multiplies. Rotate first so neighboring float exponents
+  // and sign changes do not cancel at the same bit position across matrices.
   function sceneInstanceTransformFingerprint(transforms: any, count: any) {
     if (!transforms || !(count > 0)) return "0:0:0:0:0";
     var limit = Math.min(count * 16, transforms.length);
     var view = _sceneFingerprintView(transforms, limit);
     var h0 = 2166136261, h1 = 2166136261, h2 = 2166136261, h3 = 2166136261;
-    for (var i = 0; i < limit; i++) {
-      var bits = view[i];
-      h0 = (h0 ^ (bits & 0xff)) * 16777619;
-      h1 = (h1 ^ ((bits >>> 8) & 0xff)) * 16777619;
-      h2 = (h2 ^ ((bits >>> 16) & 0xff)) * 16777619;
-      h3 = (h3 ^ (bits >>> 24)) * 16777619;
-      h0 = h0 >>> 0; h1 = h1 >>> 0; h2 = h2 >>> 0; h3 = h3 >>> 0;
+    var i = 0;
+    for (; i + 3 < limit; i += 4) {
+      h0 ^= view[i];     h0 = Math.imul(h0 << 13 | h0 >>> 19, 16777619);
+      h1 ^= view[i + 1]; h1 = Math.imul(h1 << 13 | h1 >>> 19, 16777619);
+      h2 ^= view[i + 2]; h2 = Math.imul(h2 << 13 | h2 >>> 19, 16777619);
+      h3 ^= view[i + 3]; h3 = Math.imul(h3 << 13 | h3 >>> 19, 16777619);
     }
+    for (; i < limit; i++) h0 = Math.imul(h0 ^ view[i], 16777619);
+    return limit + ":" + (h0 >>> 0) + ":" + (h1 >>> 0) + ":" + (h2 >>> 0) + ":" + (h3 >>> 0);
     return limit + ":" + h0 + ":" + h1 + ":" + h2 + ":" + h3;
   }
 
@@ -1352,7 +1347,10 @@
     var cullWGSL = authoredWGSL || SCENE_INSTANCED_CULL_BUILTIN_WGSL;
     var usesBuiltinKernel = !authoredWGSL;
     var isIndexed = usesBuiltinKernel && createOptions.indexed === true;
-    var entryPoint = (!usesBuiltinKernel && typeof mesh.cullKernelEntry === "string" && mesh.cullKernelEntry.trim()) ? mesh.cullKernelEntry : "main";
+    var matrixInput = usesBuiltinKernel && createOptions.matrixInput === true;
+    var inputStride = matrixInput ? 64 : INSTANCED_CULL_RECORD_STRIDE;
+    var entryPoint = matrixInput ? "cullMatrices" : "main";
+    if (!usesBuiltinKernel && typeof mesh.cullKernelEntry === "string" && mesh.cullKernelEntry.trim()) entryPoint = mesh.cullKernelEntry;
     // Radius resolution order: the authored cullRadius, then the caller's
     // geometry-derived bound, then 2.0. The 2.0 tail is a last resort and it
     // under-estimates a large primitive, so 16a always supplies
@@ -1371,7 +1369,9 @@
     // sized for the real instance count, not 1.
     var instanceCount = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0));
     if (instanceCount <= 0) instanceCount = 1;
-    var capacity = Math.max(32, instanceCount + Math.floor(instanceCount / 4));
+    // The renderer recreates matrix systems on a count change. Each thread
+    // emits at most one survivor, so neither buffer needs growth space.
+    var capacity = matrixInput ? Math.ceil(instanceCount) : Math.max(32, instanceCount + Math.floor(instanceCount / 4));
 
     var disposed = false;
     var ready = false;
@@ -1389,10 +1389,15 @@
     var lastDispatchInstanceCount = -1;
 
     var bufBytes = capacity * INSTANCED_CULL_RECORD_STRIDE;
+    // A direct draw only needs the 64-byte vertex stream. Prefer it when
+    // the larger storage binding or one-dimensional dispatch would fail.
+    if (matrixInput && (bufBytes > device.limits?.maxStorageBufferBindingSize ||
+        bufBytes > device.limits?.maxBufferSize ||
+        Math.ceil(capacity / 64) > device.limits?.maxComputeWorkgroupsPerDimension)) return null;
 
     var inputBuf = device.createBuffer({
-      size: bufBytes,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      size: capacity * inputStride,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | (matrixInput ? GPUBufferUsage.VERTEX : 0),
       label: "gosx.cull.input",
     });
     var outputBuf = device.createBuffer({
@@ -1419,7 +1424,7 @@
     var bindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: matrixInput ? 4 : 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
         { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
         { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
       ],
@@ -1427,12 +1432,13 @@
     var pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
 
     function ensureBindGroup(liveCount: any) {
-      var liveBytes = Math.max(1, Math.min(capacity, Math.floor(sceneNumber(liveCount, instanceCount || 1)))) * INSTANCED_CULL_RECORD_STRIDE;
+      var live = Math.max(1, Math.min(capacity, Math.floor(sceneNumber(liveCount, instanceCount || 1))));
+      var liveBytes = live * INSTANCED_CULL_RECORD_STRIDE;
       if (bindGroup && boundRecordBytes === liveBytes) return;
       boundRecordBytes = liveBytes;
       bindGroup = device.createBindGroup({ layout: bindGroupLayout, entries: [
         { binding: 0, resource: { buffer: cullUniformBuf, size: INSTANCED_CULL_UNIFORM_SIZE } },
-        { binding: 1, resource: { buffer: inputBuf, size: liveBytes } },
+        { binding: matrixInput ? 4 : 1, resource: { buffer: inputBuf, size: live * inputStride } },
         { binding: 2, resource: { buffer: outputBuf, size: liveBytes } },
         { binding: 3, resource: { buffer: drawArgsBuf, size: 16 } },
       ] });
@@ -1445,13 +1451,8 @@
       ready = true;
     }
 
-    // Async-validate-with-fallback: validate payload kernel. On failure, stay
-    // not-ready (caller draws-all, D3). No builtin fallback kernel exists for
-    // the cull path — the kernel is always payload-provided (from the mesh's
-    // cullKernelWGSL; Elio produces this in the native dominance pass).
-    // Validation is per-object (promise + getCompilationInfo); the device
-    // error scope this used to push could be popped by any other overlapping
-    // build. See sceneShaderModuleError.
+    // If validation fails, leave the system unready so the caller draws all
+    // instances. Per-module diagnostics keep overlapping builds independent.
     var cullMeshID = (mesh && mesh.id) || "?";
     var cullModule = device.createShaderModule({ label: "gpu-cull-kernel", code: cullWGSL });
     sceneCompileComputePipeline(device, {
@@ -1472,6 +1473,7 @@
       cullRadius: cullRadius,
       instanceCount: instanceCount,
       usesBuiltinKernel: usesBuiltinKernel,
+      matrixInput: matrixInput,
       indexed: isIndexed,
       lastSurvivors: null as any,  // null until first successful poll; then a number
       lastVertexCount: 0,
@@ -1510,7 +1512,7 @@
       // update() is called once per frame, before the main pass.
       // planes: [6][4] float array — [nx,ny,nz,d] per plane.
       // vertexCount: geometry primitive vertex count.
-      // instanceRecords: Float32Array of 80B InstanceRecord data (mat4 + pickData),
+      // instanceRecords: packed matrices in matrixInput mode, otherwise 80B records,
       //   or null when the caller knows the input buffer already holds them.
       // instanceCount: number of active instances.
       // options.transformFingerprint: fold of the source transforms. When it
@@ -1523,7 +1525,16 @@
       //   kernel may ignore scale, so the uniform radius carries the bound.
       // Returns true when the dispatch was encoded, false when it was skipped.
       update: function(device: any, encoder: any, planes: any, vertexCount: any, instanceRecords: any, instanceCount: any, options: any) {
-        if (!ready) return false;
+        if (disposed) return false;
+        if (!ready) {
+          // A direct draw can consume the matrix input while the compute
+          // pipeline compiles. The first dispatch reuses that same upload.
+          if (matrixInput && instanceRecords?.byteLength) {
+            device.queue.writeBuffer(inputBuf, 0, instanceRecords);
+            uploadedOnce = true;
+          }
+          return false;
+        }
         var opts = options || {};
         var fingerprint = typeof opts.transformFingerprint === "string" ? opts.transformFingerprint : null;
         var planeKey = scenePlaneFingerprint(planes);

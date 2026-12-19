@@ -10,21 +10,19 @@ import (
 
 // PostEffectDiagnostics reports requested effects the native renderer cannot
 // execute. An unsupported selected signal is skipped, never replaced with color.
-//
-// It also reports every custom post pass the native renderer does not run, one
-// diagnostic per pass in declaration order: a pass with no WGSL source is
-// skipped, and a pass with WGSL source is an identity passthrough because the
-// only native GPU device is the headless CPU rasterizer, which runs no custom
-// shaders. The two drop sites in resolveNativePostFXEffects and
-// recordNativePostFXPasses rely on this function to make that drop visible.
+// With no device, diagnostics assume the default headless implementation.
+// A live renderer also checks for a registered CPU implementation of each
+// custom pass when publishing per-frame diagnostics.
 func PostEffectDiagnostics(b engine.RenderBundle) []engine.RenderDiagnostic {
-	return appendPostEffectDiagnostics(nil, b)
+	return appendPostEffectDiagnostics(nil, b, nil)
 }
+
+type postExecutorLookup interface{ HasPostExecutor(label string) bool }
 
 // A new diagnostic code added here must also be added to the filter in
 // withPostEffectDiagnostics (scene/preview/preview.go), or the preview reports
 // it twice. TestWithPostEffectDiagnosticsReportsEachCodeOnce checks the filter.
-func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderBundle) []engine.RenderDiagnostic {
+func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderBundle, post postExecutorLookup) []engine.RenderDiagnostic {
 	for _, effect := range b.PostEffects {
 		switch strings.ToLower(strings.TrimSpace(effect.Kind)) {
 		case "bloom":
@@ -46,10 +44,12 @@ func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderB
 				})
 				continue
 			}
+			if post != nil && post.HasPostExecutor("bundle.postfx.custom:"+name) {
+				continue
+			}
 			out = append(out, engine.RenderDiagnostic{
 				Severity: "warning", Code: "scene.native.custom_post_passthrough", Backend: "native", Target: name,
-				Message: "custom post pass \"" + name + "\" is not executed: the native renderer has no GPU device outside a browser, " +
-					"so on the headless device the pass is an identity passthrough and its shader does not run",
+				Message: "custom post pass \"" + name + "\" has no CPU implementation on this device. The headless renderer copies its input.",
 			})
 		}
 	}

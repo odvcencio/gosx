@@ -151,30 +151,45 @@ type InteractionProfileIR struct {
 // InstancedGLBMeshIR is the typed compatibility record for one GLB-backed
 // instanced mesh batch — one wire node per (src, material) pair.
 type InstancedGLBMeshIR struct {
-	Detail               *Detail     `json:"detail,omitempty"`
-	ID                   string      `json:"id"`
-	Src                  string      `json:"src"`
-	MaterialKind         string      `json:"materialKind,omitempty"`
-	Color                string      `json:"color,omitempty"`
-	Texture              string      `json:"texture,omitempty"`
-	Opacity              *float64    `json:"opacity,omitempty"`
-	Emissive             *float64    `json:"emissive,omitempty"`
-	EmissiveColor        *[3]float64 `json:"emissiveColor,omitempty"`
-	NormalScale          *float64    `json:"normalScale,omitempty"`
-	OcclusionStrength    *float64    `json:"occlusionStrength,omitempty"`
-	AlphaCutoff          AlphaCutoff `json:"alphaCutoff,omitzero"`
-	BlendMode            string      `json:"blendMode,omitempty"`
-	Roughness            float64     `json:"roughness,omitempty"`
-	Metalness            float64     `json:"metalness,omitempty"`
-	SpecularIntensity    *float64    `json:"specularIntensity,omitempty"`
-	SpecularColor        *[3]float64 `json:"specularColor,omitempty"`
-	IOR                  *float64    `json:"ior,omitempty"`
-	CustomVertex         string      `json:"customVertex,omitempty"`
-	CustomFragment       string      `json:"customFragment,omitempty"`
-	CustomVertexWGSL     string      `json:"customVertexWGSL,omitempty"`
-	CustomFragmentWGSL   string      `json:"customFragmentWGSL,omitempty"`
-	SpecularFragmentGLSL string      `json:"specularFragmentGLSL,omitempty"`
-	SpecularFragmentWGSL string      `json:"specularFragmentWGSL,omitempty"`
+	Detail                      *Detail     `json:"detail,omitempty"`
+	ID                          string      `json:"id"`
+	Src                         string      `json:"src"`
+	MaterialKind                string      `json:"materialKind,omitempty"`
+	Color                       string      `json:"color,omitempty"`
+	Texture                     string      `json:"texture,omitempty"`
+	NormalMap                   string      `json:"normalMap,omitempty"`
+	MetalnessMap                string      `json:"metalnessMap,omitempty"`
+	RoughnessMap                string      `json:"roughnessMap,omitempty"`
+	OcclusionMap                string      `json:"occlusionMap,omitempty"`
+	EmissiveMap                 string      `json:"emissiveMap,omitempty"`
+	ORMMap                      string      `json:"ormMap,omitempty"`
+	HeightMap                   string      `json:"heightMap,omitempty"`
+	SpecularIntensityMap        string      `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap            string      `json:"specularColorMap,omitempty"`
+	DiffuseTransmission         float64     `json:"diffuseTransmission,omitempty"`
+	DiffuseTransmissionColor    *[3]float64 `json:"diffuseTransmissionColor,omitempty"`
+	DiffuseTransmissionMap      string      `json:"diffuseTransmissionMap,omitempty"`
+	DiffuseTransmissionColorMap string      `json:"diffuseTransmissionColorMap,omitempty"`
+	NeuralBRDF                  string      `json:"neuralBRDF,omitempty"`
+	ParallaxScale               float64     `json:"parallaxScale,omitempty"`
+	Opacity                     *float64    `json:"opacity,omitempty"`
+	Emissive                    *float64    `json:"emissive,omitempty"`
+	EmissiveColor               *[3]float64 `json:"emissiveColor,omitempty"`
+	NormalScale                 *float64    `json:"normalScale,omitempty"`
+	OcclusionStrength           *float64    `json:"occlusionStrength,omitempty"`
+	AlphaCutoff                 AlphaCutoff `json:"alphaCutoff,omitzero"`
+	BlendMode                   string      `json:"blendMode,omitempty"`
+	Roughness                   float64     `json:"roughness,omitempty"`
+	Metalness                   float64     `json:"metalness,omitempty"`
+	SpecularIntensity           *float64    `json:"specularIntensity,omitempty"`
+	SpecularColor               *[3]float64 `json:"specularColor,omitempty"`
+	IOR                         *float64    `json:"ior,omitempty"`
+	CustomVertex                string      `json:"customVertex,omitempty"`
+	CustomFragment              string      `json:"customFragment,omitempty"`
+	CustomVertexWGSL            string      `json:"customVertexWGSL,omitempty"`
+	CustomFragmentWGSL          string      `json:"customFragmentWGSL,omitempty"`
+	SpecularFragmentGLSL        string      `json:"specularFragmentGLSL,omitempty"`
+	SpecularFragmentWGSL        string      `json:"specularFragmentWGSL,omitempty"`
 	// *Ref fields replace their inline source when SceneIR hoists repeated shaders.
 	CustomVertexRef         string            `json:"customVertexRef,omitempty"`
 	CustomFragmentRef       string            `json:"customFragmentRef,omitempty"`
@@ -294,54 +309,64 @@ type ObjectIR struct {
 	GizmoFormMode string `json:"gizmoFormMode,omitempty"`
 	// QualityGroup: see scene.Mesh.QualityGroup and QualityRung.LayerGroups
 	// (scene/quality_ladder.go). Empty means unconditionally visible.
-	QualityGroup            string               `json:"qualityGroup,omitempty"`
-	OutlineColor            string               `json:"outlineColor,omitempty"`
-	OutlineWidth            float64              `json:"outlineWidth,omitempty"`
-	CastShadow              bool                 `json:"castShadow,omitempty"`
-	ReceiveShadow           bool                 `json:"receiveShadow,omitempty"`
-	PlanarReflection        *bool                `json:"planarReflection,omitempty"`
-	StaticShadow            bool                 `json:"staticShadow,omitempty"`
-	DepthWrite              *bool                `json:"depthWrite,omitempty"`
-	Overlay                 string               `json:"overlay,omitempty"`
-	OverlayOrder            int                  `json:"overlayOrder,omitempty"`
-	Roughness               float64              `json:"roughness,omitempty"`
-	Metalness               float64              `json:"metalness,omitempty"`
-	Clearcoat               float64              `json:"clearcoat,omitempty"`
-	ClearcoatRoughness      float64              `json:"clearcoatRoughness,omitempty"`
-	ClearcoatRoughnessMap   string               `json:"clearcoatRoughnessMap,omitempty"`
-	ClearcoatNormalMap      string               `json:"clearcoatNormalMap,omitempty"`
-	ClearcoatNormalScale    *float64             `json:"clearcoatNormalScale,omitempty"`
-	Sheen                   float64              `json:"sheen,omitempty"`
-	SheenColor              *[3]float64          `json:"sheenColor,omitempty"`
-	SheenRoughness          *float64             `json:"sheenRoughness,omitempty"`
-	SheenColorMap           string               `json:"sheenColorMap,omitempty"`
-	SheenRoughnessMap       string               `json:"sheenRoughnessMap,omitempty"`
-	Transmission            float64              `json:"transmission,omitempty"`
-	TransmissionMap         string               `json:"transmissionMap,omitempty"`
-	Dispersion              float64              `json:"dispersion,omitempty"`
-	Subsurface              float64              `json:"subsurface,omitempty"`
-	Thickness               float64              `json:"thickness,omitempty"`
-	ThicknessMap            string               `json:"thicknessMap,omitempty"`
-	SpecularAA              *GeometricSpecularAA `json:"specularAA,omitempty"`
-	AttenuationDistance     float64              `json:"attenuationDistance,omitempty"`
-	AttenuationColor        *[3]float64          `json:"attenuationColor,omitempty"`
-	Iridescence             float64              `json:"iridescence,omitempty"`
-	IridescenceIOR          *float64             `json:"iridescenceIOR,omitempty"`
-	IridescenceThicknessMin *float64             `json:"iridescenceThicknessMin,omitempty"`
-	IridescenceThicknessMax *float64             `json:"iridescenceThicknessMax,omitempty"`
-	IridescenceThicknessMap string               `json:"iridescenceThicknessMap,omitempty"`
-	Anisotropy              float64              `json:"anisotropy,omitempty"`
-	AnisotropyRotation      float64              `json:"anisotropyRotation,omitempty"`
-	AnisotropyMap           string               `json:"anisotropyMap,omitempty"`
-	SpecularIntensity       *float64             `json:"specularIntensity,omitempty"`
-	SpecularColor           *[3]float64          `json:"specularColor,omitempty"`
-	IOR                     *float64             `json:"ior,omitempty"`
-	NormalMap               string               `json:"normalMap,omitempty"`
-	RoughnessMap            string               `json:"roughnessMap,omitempty"`
-	MetalnessMap            string               `json:"metalnessMap,omitempty"`
-	OcclusionMap            string               `json:"occlusionMap,omitempty"`
-	EmissiveMap             string               `json:"emissiveMap,omitempty"`
-	AlphaCutoff             AlphaCutoff          `json:"alphaCutoff,omitzero"`
+	QualityGroup                string               `json:"qualityGroup,omitempty"`
+	OutlineColor                string               `json:"outlineColor,omitempty"`
+	OutlineWidth                float64              `json:"outlineWidth,omitempty"`
+	CastShadow                  bool                 `json:"castShadow,omitempty"`
+	ReceiveShadow               bool                 `json:"receiveShadow,omitempty"`
+	PlanarReflection            *bool                `json:"planarReflection,omitempty"`
+	StaticShadow                bool                 `json:"staticShadow,omitempty"`
+	DepthWrite                  *bool                `json:"depthWrite,omitempty"`
+	Overlay                     string               `json:"overlay,omitempty"`
+	OverlayOrder                int                  `json:"overlayOrder,omitempty"`
+	Roughness                   float64              `json:"roughness,omitempty"`
+	Metalness                   float64              `json:"metalness,omitempty"`
+	Clearcoat                   float64              `json:"clearcoat,omitempty"`
+	ClearcoatRoughness          float64              `json:"clearcoatRoughness,omitempty"`
+	ClearcoatRoughnessMap       string               `json:"clearcoatRoughnessMap,omitempty"`
+	ClearcoatNormalMap          string               `json:"clearcoatNormalMap,omitempty"`
+	ClearcoatNormalScale        *float64             `json:"clearcoatNormalScale,omitempty"`
+	Sheen                       float64              `json:"sheen,omitempty"`
+	SheenColor                  *[3]float64          `json:"sheenColor,omitempty"`
+	SheenRoughness              *float64             `json:"sheenRoughness,omitempty"`
+	SheenColorMap               string               `json:"sheenColorMap,omitempty"`
+	SheenRoughnessMap           string               `json:"sheenRoughnessMap,omitempty"`
+	Transmission                float64              `json:"transmission,omitempty"`
+	TransmissionMap             string               `json:"transmissionMap,omitempty"`
+	Dispersion                  float64              `json:"dispersion,omitempty"`
+	Subsurface                  float64              `json:"subsurface,omitempty"`
+	Thickness                   float64              `json:"thickness,omitempty"`
+	ThicknessMap                string               `json:"thicknessMap,omitempty"`
+	SpecularAA                  *GeometricSpecularAA `json:"specularAA,omitempty"`
+	AttenuationDistance         float64              `json:"attenuationDistance,omitempty"`
+	AttenuationColor            *[3]float64          `json:"attenuationColor,omitempty"`
+	Iridescence                 float64              `json:"iridescence,omitempty"`
+	IridescenceIOR              *float64             `json:"iridescenceIOR,omitempty"`
+	IridescenceThicknessMin     *float64             `json:"iridescenceThicknessMin,omitempty"`
+	IridescenceThicknessMax     *float64             `json:"iridescenceThicknessMax,omitempty"`
+	IridescenceThicknessMap     string               `json:"iridescenceThicknessMap,omitempty"`
+	Anisotropy                  float64              `json:"anisotropy,omitempty"`
+	AnisotropyRotation          float64              `json:"anisotropyRotation,omitempty"`
+	AnisotropyMap               string               `json:"anisotropyMap,omitempty"`
+	SpecularIntensity           *float64             `json:"specularIntensity,omitempty"`
+	SpecularColor               *[3]float64          `json:"specularColor,omitempty"`
+	IOR                         *float64             `json:"ior,omitempty"`
+	NormalMap                   string               `json:"normalMap,omitempty"`
+	RoughnessMap                string               `json:"roughnessMap,omitempty"`
+	MetalnessMap                string               `json:"metalnessMap,omitempty"`
+	OcclusionMap                string               `json:"occlusionMap,omitempty"`
+	ORMMap                      string               `json:"ormMap,omitempty"`
+	HeightMap                   string               `json:"heightMap,omitempty"`
+	SpecularIntensityMap        string               `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap            string               `json:"specularColorMap,omitempty"`
+	DiffuseTransmission         float64              `json:"diffuseTransmission,omitempty"`
+	DiffuseTransmissionColor    *[3]float64          `json:"diffuseTransmissionColor,omitempty"`
+	DiffuseTransmissionMap      string               `json:"diffuseTransmissionMap,omitempty"`
+	DiffuseTransmissionColorMap string               `json:"diffuseTransmissionColorMap,omitempty"`
+	NeuralBRDF                  string               `json:"neuralBRDF,omitempty"`
+	ParallaxScale               float64              `json:"parallaxScale,omitempty"`
+	EmissiveMap                 string               `json:"emissiveMap,omitempty"`
+	AlphaCutoff                 AlphaCutoff          `json:"alphaCutoff,omitzero"`
 	// RimColor/RimPower/RimStrength: see StandardMaterial. Off by default.
 	RimColor           *[3]float64                `json:"rimColor,omitempty"`
 	RimPower           float64                    `json:"rimPower,omitempty"`
@@ -753,85 +778,95 @@ type InstancedMeshIR struct {
 	Vertices        *MeshVertices `json:"vertices,omitempty"`
 	// VerticesURL references immutable MeshVertices JSON served by
 	// GeometryAssets, in place of Vertices (see Props.GeometryAssets).
-	VerticesURL             string                     `json:"verticesURL,omitempty"`
-	MaterialKind            string                     `json:"materialKind,omitempty"`
-	Color                   string                     `json:"color,omitempty"`
-	Texture                 string                     `json:"texture,omitempty"`
-	Opacity                 *float64                   `json:"opacity,omitempty"`
-	Emissive                *float64                   `json:"emissive,omitempty"`
-	EmissiveColor           *[3]float64                `json:"emissiveColor,omitempty"`
-	NormalScale             *float64                   `json:"normalScale,omitempty"`
-	OcclusionStrength       *float64                   `json:"occlusionStrength,omitempty"`
-	BlendMode               string                     `json:"blendMode,omitempty"`
-	RenderPass              string                     `json:"renderPass,omitempty"`
-	Wireframe               *bool                      `json:"wireframe,omitempty"`
-	DoubleSided             *bool                      `json:"doubleSided,omitempty"`
-	DepthWrite              *bool                      `json:"depthWrite,omitempty"`
-	Roughness               float64                    `json:"roughness,omitempty"`
-	Metalness               float64                    `json:"metalness,omitempty"`
-	Clearcoat               float64                    `json:"clearcoat,omitempty"`
-	ClearcoatRoughness      float64                    `json:"clearcoatRoughness,omitempty"`
-	ClearcoatRoughnessMap   string                     `json:"clearcoatRoughnessMap,omitempty"`
-	ClearcoatNormalMap      string                     `json:"clearcoatNormalMap,omitempty"`
-	ClearcoatNormalScale    *float64                   `json:"clearcoatNormalScale,omitempty"`
-	Sheen                   float64                    `json:"sheen,omitempty"`
-	SheenColor              *[3]float64                `json:"sheenColor,omitempty"`
-	SheenRoughness          *float64                   `json:"sheenRoughness,omitempty"`
-	SheenColorMap           string                     `json:"sheenColorMap,omitempty"`
-	SheenRoughnessMap       string                     `json:"sheenRoughnessMap,omitempty"`
-	Transmission            float64                    `json:"transmission,omitempty"`
-	TransmissionMap         string                     `json:"transmissionMap,omitempty"`
-	Dispersion              float64                    `json:"dispersion,omitempty"`
-	Subsurface              float64                    `json:"subsurface,omitempty"`
-	Thickness               float64                    `json:"thickness,omitempty"`
-	ThicknessMap            string                     `json:"thicknessMap,omitempty"`
-	SpecularAA              *GeometricSpecularAA       `json:"specularAA,omitempty"`
-	AttenuationDistance     float64                    `json:"attenuationDistance,omitempty"`
-	AttenuationColor        *[3]float64                `json:"attenuationColor,omitempty"`
-	Iridescence             float64                    `json:"iridescence,omitempty"`
-	IridescenceIOR          *float64                   `json:"iridescenceIOR,omitempty"`
-	IridescenceThicknessMin *float64                   `json:"iridescenceThicknessMin,omitempty"`
-	IridescenceThicknessMax *float64                   `json:"iridescenceThicknessMax,omitempty"`
-	IridescenceThicknessMap string                     `json:"iridescenceThicknessMap,omitempty"`
-	Anisotropy              float64                    `json:"anisotropy,omitempty"`
-	AnisotropyRotation      float64                    `json:"anisotropyRotation,omitempty"`
-	AnisotropyMap           string                     `json:"anisotropyMap,omitempty"`
-	SpecularIntensity       *float64                   `json:"specularIntensity,omitempty"`
-	SpecularColor           *[3]float64                `json:"specularColor,omitempty"`
-	IOR                     *float64                   `json:"ior,omitempty"`
-	NormalMap               string                     `json:"normalMap,omitempty"`
-	RoughnessMap            string                     `json:"roughnessMap,omitempty"`
-	MetalnessMap            string                     `json:"metalnessMap,omitempty"`
-	OcclusionMap            string                     `json:"occlusionMap,omitempty"`
-	EmissiveMap             string                     `json:"emissiveMap,omitempty"`
-	AlphaCutoff             AlphaCutoff                `json:"alphaCutoff,omitzero"`
-	TextureDescriptors      MaterialTextureDescriptors `json:"textureDescriptors,omitzero"`
-	CustomVertex            string                     `json:"customVertex,omitempty"`
-	CustomFragment          string                     `json:"customFragment,omitempty"`
-	CustomVertexWGSL        string                     `json:"customVertexWGSL,omitempty"`
-	CustomFragmentWGSL      string                     `json:"customFragmentWGSL,omitempty"`
-	SpecularFragmentGLSL    string                     `json:"specularFragmentGLSL,omitempty"`
-	SpecularFragmentWGSL    string                     `json:"specularFragmentWGSL,omitempty"`
-	CustomUniforms          map[string]any             `json:"customUniforms,omitempty"`
-	ShaderBackend           string                     `json:"shaderBackend,omitempty"`
-	ShaderLayout            map[string]any             `json:"shaderLayout,omitempty"`
-	ShaderSource            string                     `json:"shaderSource,omitempty"`
-	ShaderSourceFiles       map[string]string          `json:"shaderSourceFiles,omitempty"`
-	Transforms              []float64                  `json:"transforms"`
-	Colors                  []string                   `json:"colors,omitempty"`
-	Attributes              map[string][]float64       `json:"attributes,omitempty"`
-	Pickable                *bool                      `json:"pickable,omitempty"`
-	CastShadow              bool                       `json:"castShadow,omitempty"`
-	ReceiveShadow           bool                       `json:"receiveShadow,omitempty"`
-	Overlay                 string                     `json:"overlay,omitempty"`
-	OverlayOrder            int                        `json:"overlayOrder,omitempty"`
-	CompressedTransforms    []CompressedArray          `json:"compressedTransforms,omitempty"`
-	PreviewTransforms       []CompressedArray          `json:"previewTransforms,omitempty"`
-	TransformStride         int                        `json:"transformStride,omitempty"`
-	Transition              TransitionIR               `json:"transition,omitzero"`
-	InState                 map[string]any             `json:"inState,omitempty"`
-	OutState                map[string]any             `json:"outState,omitempty"`
-	Live                    []string                   `json:"live,omitempty"`
+	VerticesURL                 string                     `json:"verticesURL,omitempty"`
+	MaterialKind                string                     `json:"materialKind,omitempty"`
+	Color                       string                     `json:"color,omitempty"`
+	Texture                     string                     `json:"texture,omitempty"`
+	Opacity                     *float64                   `json:"opacity,omitempty"`
+	Emissive                    *float64                   `json:"emissive,omitempty"`
+	EmissiveColor               *[3]float64                `json:"emissiveColor,omitempty"`
+	NormalScale                 *float64                   `json:"normalScale,omitempty"`
+	OcclusionStrength           *float64                   `json:"occlusionStrength,omitempty"`
+	BlendMode                   string                     `json:"blendMode,omitempty"`
+	RenderPass                  string                     `json:"renderPass,omitempty"`
+	Wireframe                   *bool                      `json:"wireframe,omitempty"`
+	DoubleSided                 *bool                      `json:"doubleSided,omitempty"`
+	DepthWrite                  *bool                      `json:"depthWrite,omitempty"`
+	Roughness                   float64                    `json:"roughness,omitempty"`
+	Metalness                   float64                    `json:"metalness,omitempty"`
+	Clearcoat                   float64                    `json:"clearcoat,omitempty"`
+	ClearcoatRoughness          float64                    `json:"clearcoatRoughness,omitempty"`
+	ClearcoatRoughnessMap       string                     `json:"clearcoatRoughnessMap,omitempty"`
+	ClearcoatNormalMap          string                     `json:"clearcoatNormalMap,omitempty"`
+	ClearcoatNormalScale        *float64                   `json:"clearcoatNormalScale,omitempty"`
+	Sheen                       float64                    `json:"sheen,omitempty"`
+	SheenColor                  *[3]float64                `json:"sheenColor,omitempty"`
+	SheenRoughness              *float64                   `json:"sheenRoughness,omitempty"`
+	SheenColorMap               string                     `json:"sheenColorMap,omitempty"`
+	SheenRoughnessMap           string                     `json:"sheenRoughnessMap,omitempty"`
+	Transmission                float64                    `json:"transmission,omitempty"`
+	TransmissionMap             string                     `json:"transmissionMap,omitempty"`
+	Dispersion                  float64                    `json:"dispersion,omitempty"`
+	Subsurface                  float64                    `json:"subsurface,omitempty"`
+	Thickness                   float64                    `json:"thickness,omitempty"`
+	ThicknessMap                string                     `json:"thicknessMap,omitempty"`
+	SpecularAA                  *GeometricSpecularAA       `json:"specularAA,omitempty"`
+	AttenuationDistance         float64                    `json:"attenuationDistance,omitempty"`
+	AttenuationColor            *[3]float64                `json:"attenuationColor,omitempty"`
+	Iridescence                 float64                    `json:"iridescence,omitempty"`
+	IridescenceIOR              *float64                   `json:"iridescenceIOR,omitempty"`
+	IridescenceThicknessMin     *float64                   `json:"iridescenceThicknessMin,omitempty"`
+	IridescenceThicknessMax     *float64                   `json:"iridescenceThicknessMax,omitempty"`
+	IridescenceThicknessMap     string                     `json:"iridescenceThicknessMap,omitempty"`
+	Anisotropy                  float64                    `json:"anisotropy,omitempty"`
+	AnisotropyRotation          float64                    `json:"anisotropyRotation,omitempty"`
+	AnisotropyMap               string                     `json:"anisotropyMap,omitempty"`
+	SpecularIntensity           *float64                   `json:"specularIntensity,omitempty"`
+	SpecularColor               *[3]float64                `json:"specularColor,omitempty"`
+	IOR                         *float64                   `json:"ior,omitempty"`
+	NormalMap                   string                     `json:"normalMap,omitempty"`
+	RoughnessMap                string                     `json:"roughnessMap,omitempty"`
+	MetalnessMap                string                     `json:"metalnessMap,omitempty"`
+	OcclusionMap                string                     `json:"occlusionMap,omitempty"`
+	ORMMap                      string                     `json:"ormMap,omitempty"`
+	HeightMap                   string                     `json:"heightMap,omitempty"`
+	SpecularIntensityMap        string                     `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap            string                     `json:"specularColorMap,omitempty"`
+	DiffuseTransmission         float64                    `json:"diffuseTransmission,omitempty"`
+	DiffuseTransmissionColor    *[3]float64                `json:"diffuseTransmissionColor,omitempty"`
+	DiffuseTransmissionMap      string                     `json:"diffuseTransmissionMap,omitempty"`
+	DiffuseTransmissionColorMap string                     `json:"diffuseTransmissionColorMap,omitempty"`
+	NeuralBRDF                  string                     `json:"neuralBRDF,omitempty"`
+	ParallaxScale               float64                    `json:"parallaxScale,omitempty"`
+	EmissiveMap                 string                     `json:"emissiveMap,omitempty"`
+	AlphaCutoff                 AlphaCutoff                `json:"alphaCutoff,omitzero"`
+	TextureDescriptors          MaterialTextureDescriptors `json:"textureDescriptors,omitzero"`
+	CustomVertex                string                     `json:"customVertex,omitempty"`
+	CustomFragment              string                     `json:"customFragment,omitempty"`
+	CustomVertexWGSL            string                     `json:"customVertexWGSL,omitempty"`
+	CustomFragmentWGSL          string                     `json:"customFragmentWGSL,omitempty"`
+	SpecularFragmentGLSL        string                     `json:"specularFragmentGLSL,omitempty"`
+	SpecularFragmentWGSL        string                     `json:"specularFragmentWGSL,omitempty"`
+	CustomUniforms              map[string]any             `json:"customUniforms,omitempty"`
+	ShaderBackend               string                     `json:"shaderBackend,omitempty"`
+	ShaderLayout                map[string]any             `json:"shaderLayout,omitempty"`
+	ShaderSource                string                     `json:"shaderSource,omitempty"`
+	ShaderSourceFiles           map[string]string          `json:"shaderSourceFiles,omitempty"`
+	Transforms                  []float64                  `json:"transforms"`
+	Colors                      []string                   `json:"colors,omitempty"`
+	Attributes                  map[string][]float64       `json:"attributes,omitempty"`
+	Pickable                    *bool                      `json:"pickable,omitempty"`
+	CastShadow                  bool                       `json:"castShadow,omitempty"`
+	ReceiveShadow               bool                       `json:"receiveShadow,omitempty"`
+	Overlay                     string                     `json:"overlay,omitempty"`
+	OverlayOrder                int                        `json:"overlayOrder,omitempty"`
+	CompressedTransforms        []CompressedArray          `json:"compressedTransforms,omitempty"`
+	PreviewTransforms           []CompressedArray          `json:"previewTransforms,omitempty"`
+	TransformStride             int                        `json:"transformStride,omitempty"`
+	Transition                  TransitionIR               `json:"transition,omitzero"`
+	InState                     map[string]any             `json:"inState,omitempty"`
+	OutState                    map[string]any             `json:"outState,omitempty"`
+	Live                        []string                   `json:"live,omitempty"`
 
 	// Optional Elio GPU cull kernel carried through the scene payload.
 	// CullKernelWGSL is the inline WGSL source; CullKernelWGSLRef replaces it
@@ -2590,6 +2625,16 @@ func (item ObjectIR) legacyProps() map[string]any {
 	setString(record, "roughnessMap", item.RoughnessMap)
 	setString(record, "metalnessMap", item.MetalnessMap)
 	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setNumeric(record, "diffuseTransmission", item.DiffuseTransmission)
+	setColor3Ptr(record, "diffuseTransmissionColor", item.DiffuseTransmissionColor)
+	setString(record, "diffuseTransmissionMap", item.DiffuseTransmissionMap)
+	setString(record, "diffuseTransmissionColorMap", item.DiffuseTransmissionColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	setNumeric(record, "parallaxScale", item.ParallaxScale)
 	setString(record, "emissiveMap", item.EmissiveMap)
 	setAlphaCutoff(record, "alphaCutoff", item.AlphaCutoff)
 	if descriptors := legacyTextureDescriptors(item.TextureDescriptors); len(descriptors) > 0 {
@@ -2727,6 +2772,16 @@ func (item ModelIR) legacyProps() map[string]any {
 	setString(record, "roughnessMap", item.RoughnessMap)
 	setString(record, "metalnessMap", item.MetalnessMap)
 	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setNumeric(record, "diffuseTransmission", item.DiffuseTransmission)
+	setColor3Ptr(record, "diffuseTransmissionColor", item.DiffuseTransmissionColor)
+	setString(record, "diffuseTransmissionMap", item.DiffuseTransmissionMap)
+	setString(record, "diffuseTransmissionColorMap", item.DiffuseTransmissionColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	setNumeric(record, "parallaxScale", item.ParallaxScale)
 	setString(record, "emissiveMap", item.EmissiveMap)
 	setAlphaCutoff(record, "alphaCutoff", item.AlphaCutoff)
 	if descriptors := legacyTextureDescriptors(item.TextureDescriptors); len(descriptors) > 0 {
@@ -2995,6 +3050,16 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setString(record, "roughnessMap", item.RoughnessMap)
 	setString(record, "metalnessMap", item.MetalnessMap)
 	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setNumeric(record, "diffuseTransmission", item.DiffuseTransmission)
+	setColor3Ptr(record, "diffuseTransmissionColor", item.DiffuseTransmissionColor)
+	setString(record, "diffuseTransmissionMap", item.DiffuseTransmissionMap)
+	setString(record, "diffuseTransmissionColorMap", item.DiffuseTransmissionColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	setNumeric(record, "parallaxScale", item.ParallaxScale)
 	setString(record, "emissiveMap", item.EmissiveMap)
 	setAlphaCutoff(record, "alphaCutoff", item.AlphaCutoff)
 	if descriptors := legacyTextureDescriptors(item.TextureDescriptors); len(descriptors) > 0 {
@@ -3075,6 +3140,23 @@ func (item InstancedGLBMeshIR) legacyProps() map[string]any {
 	setString(record, "materialKind", item.MaterialKind)
 	setString(record, "color", item.Color)
 	setString(record, "texture", item.Texture)
+	setString(record, "normalMap", item.NormalMap)
+	setString(record, "metalnessMap", item.MetalnessMap)
+	setString(record, "roughnessMap", item.RoughnessMap)
+	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "emissiveMap", item.EmissiveMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setNumeric(record, "diffuseTransmission", item.DiffuseTransmission)
+	setColor3Ptr(record, "diffuseTransmissionColor", item.DiffuseTransmissionColor)
+	setString(record, "diffuseTransmissionMap", item.DiffuseTransmissionMap)
+	setString(record, "diffuseTransmissionColorMap", item.DiffuseTransmissionColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	if item.ParallaxScale > 0 {
+		record["parallaxScale"] = item.ParallaxScale
+	}
 	setNumericPtr(record, "opacity", item.Opacity)
 	setNumericPtr(record, "emissive", item.Emissive)
 	setColor3Ptr(record, "emissiveColor", item.EmissiveColor)
@@ -4238,14 +4320,8 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 		}
 	}
 
-	// Per-light-kind features. The WebGPU renderer honours all seven light
-	// kinds, but two carry a known shortfall that the author must be told
-	// about: rect-area specular substitutes a representative-point lobe for
-	// the fitted LTC tables, and a light probe folds to ambient rather than
-	// evaluating its spherical-harmonic coefficients. capability.Matrix marks
-	// both false on every backend, so each reports a degradation. None of the
-	// three light features sits in DefaultPolicy().Required, so none can
-	// exclude a backend.
+	// These capabilities report per-backend lighting differences without
+	// excluding a backend from selection.
 	for i := range ir.Lights {
 		for _, f := range capability.LightKindFeatures(ir.Lights[i].Kind) {
 			seen[f] = true

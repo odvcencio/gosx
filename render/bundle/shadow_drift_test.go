@@ -133,6 +133,20 @@ var shadowDivergentTerms = []divergentTerm{
 	},
 }
 
+// Both native entry points share the same instance stream. Pin both
+// signatures so a correct masked caster cannot hide a broken opaque one.
+func checkShadowLedger(goSrc, jsSrc string) []string {
+	problems := checkDivergentTerms(shadowDivergentTerms, goShadowWhere, goSrc, jsShadowWhere, jsSrc)
+	for _, name := range []string{"vs_main", "vs_mask"} {
+		_, entry, found := strings.Cut(goSrc, "fn "+name+"(")
+		args, _, closed := strings.Cut(entry, ") ->")
+		if !found || !closed || !strings.Contains(args, "@location(1) m0 : vec4f,\n@location(2) m1 : vec4f,\n@location(3) m2 : vec4f,\n@location(4) m3 : vec4f,") {
+			problems = append(problems, "ledger row \"instance-matrix-attribute-locations\": native "+name+" needs matrix columns at locations 1 through 4")
+		}
+	}
+	return problems
+}
+
 // TestShadowWGSLKnownDivergenceFromJSWebGPU pins the recorded differences
 // between the two shadow paths.
 //
@@ -150,7 +164,7 @@ var shadowDivergentTerms = []divergentTerm{
 func TestShadowWGSLKnownDivergenceFromJSWebGPU(t *testing.T) {
 	goSrc, jsInstanced, jsPlain := shadowShaderCopies(t)
 	jsSrc := jsInstanced + "\n" + jsPlain
-	for _, problem := range checkDivergentTerms(shadowDivergentTerms, goShadowWhere, goSrc, jsShadowWhere, jsSrc) {
+	for _, problem := range checkShadowLedger(goSrc, jsSrc) {
 		t.Error(problem)
 	}
 }
@@ -200,6 +214,13 @@ var shadowSharedGuardMutations = []litGuardMutation{
 // shadowDivergentGuardMutations are edits that change a recorded divergence.
 var shadowDivergentGuardMutations = []litGuardMutation{
 	{
+		name:    "masked caster renumbers a matrix column",
+		side:    "go",
+		from:    "@location(4) m3 : vec4f,\n@location(5) uv : vec2f,",
+		to:      "@location(6) m3 : vec4f,\n@location(5) uv : vec2f,",
+		wantRow: "instance-matrix-attribute-locations",
+	},
+	{
 		name:    "native renderer renumbers the instance matrix attributes to match the browser",
 		side:    "go",
 		from:    "@location(1) m0 : vec4f,",
@@ -227,7 +248,7 @@ func TestShadowDriftGuardsDetectMutation(t *testing.T) {
 	if problems := checkSharedTerms(shadowSharedTerms, goShadowWhere, goSrc, jsShadowWhere, jsInstanced); len(problems) != 0 {
 		t.Fatalf("the shadow contract table must pass on the shipped sources before the mutation check means anything; got %d problems:\n%s", len(problems), strings.Join(problems, "\n"))
 	}
-	if problems := checkDivergentTerms(shadowDivergentTerms, goShadowWhere, goSrc, jsShadowWhere, jsLedgerSrc); len(problems) != 0 {
+	if problems := checkShadowLedger(goSrc, jsLedgerSrc); len(problems) != 0 {
 		t.Fatalf("the shadow divergence ledger must pass on the shipped sources before the mutation check means anything; got %d problems:\n%s", len(problems), strings.Join(problems, "\n"))
 	}
 
@@ -244,7 +265,7 @@ func TestShadowDriftGuardsDetectMutation(t *testing.T) {
 		for _, mut := range shadowDivergentGuardMutations {
 			t.Run(mut.name, func(t *testing.T) {
 				mutGo, mutJS := applyLitMutation(t, mut, goSrc, jsLedgerSrc)
-				assertProblemNamesRow(t, checkDivergentTerms(shadowDivergentTerms, goShadowWhere, mutGo, jsShadowWhere, mutJS), mut)
+				assertProblemNamesRow(t, checkShadowLedger(mutGo, mutJS), mut)
 			})
 		}
 	})

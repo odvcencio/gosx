@@ -116,6 +116,11 @@ interface VSMController {
 
   const VSM_MAX_VIRTUAL_PAGES = 1 << 20; // CPU budget: virtual pages across all lights
 
+  // Fractional counts give the shader and the page table different strides.
+  function vsmLightCount(value: number): number {
+    return Math.min(VSM_MAX_LIGHTS, Math.max(0, Math.floor(value) || 0));
+  }
+
   function clampVSMVirtualAxis(requested: number, maxLights: number, device?: any): number {
     let axis = Math.max(4, Math.floor(Number(requested) || VSM_VIRTUAL_PAGES_PER_AXIS));
     const lights = Math.max(1, maxLights | 0);
@@ -162,7 +167,8 @@ interface VSMController {
     }
 
     const virtualMap = new Map<number, number>();
-    const pageTableScratch = new Uint32Array(VSM_MAX_LIGHTS * vPagesAxis * vPagesAxis);
+    // Reuse a table sized to the actual GPU allocation on every frame.
+    let pageTableScratch = new Uint32Array(0);
     const freeSlots: number[] = [];
     const lruPrev = new Int32Array(totalPhysicalPages);
     const lruNext = new Int32Array(totalPhysicalPages);
@@ -257,13 +263,16 @@ interface VSMController {
         let minV = 1.0;
         let maxV = 0.0;
         let anyFront = false;
-        let crossesNear = false;
+        let anyBehind = false;
 
         for (let ix = 0; ix < 2; ix++) {
           for (let iy = 0; iy < 2; iy++) {
             for (let iz = 0; iz < 2; iz++) {
               const clip = projectWorldPoint(light.viewProj, xs[ix]!, ys[iy]!, zs[iz]!);
-              if (clip[3] <= 0) { crossesNear = true; continue; }
+              if (clip[3] <= 1e-5) {
+                anyBehind = true;
+                continue;
+              }
               anyFront = true;
               const ndcX = clip[0] / clip[3];
               const ndcY = clip[1] / clip[3];
@@ -276,9 +285,12 @@ interface VSMController {
             }
           }
         }
-        if (crossesNear) {
-          minU = 0; maxU = 1; minV = 0; maxV = 1;
-        } else if (!anyFront || maxU < 0 || minU > 1 || maxV < 0 || minV > 1) continue;
+        if (anyBehind && anyFront) {
+          // A box crossing the near plane may cover the full light frustum.
+          minU = minV = 0;
+          maxU = maxV = 1;
+        }
+        if (!anyFront || maxU < 0 || minU > 1 || maxV < 0 || minV > 1) continue;
         const vx0 = Math.max(0, Math.min(vPagesAxis - 1, Math.floor(minU * vPagesAxis)));
         const vx1 = Math.max(0, Math.min(vPagesAxis - 1, Math.floor(maxU * vPagesAxis)));
         const vy0 = Math.max(0, Math.min(vPagesAxis - 1, Math.floor(minV * vPagesAxis)));
@@ -335,19 +347,21 @@ interface VSMController {
     }
 
     function packPageTable(maxLights = VSM_MAX_LIGHTS): Uint32Array {
+      maxLights = vsmLightCount(maxLights);
       const perLight = vPagesAxis * vPagesAxis;
+      const entries = maxLights * perLight;
+      if (pageTableScratch.length !== entries) pageTableScratch = new Uint32Array(entries);
+      else pageTableScratch.fill(0);
       const out = pageTableScratch;
-      out.fill(0);
-      const lightLimit = Math.max(0, Math.min(VSM_MAX_LIGHTS, maxLights | 0));
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
-        if (!s.allocated || s.lightId < 0 || s.lightId >= lightLimit) continue;
+        if (!s.allocated || s.lightId < 0 || s.lightId >= maxLights) continue;
         let entry = PAGE_VALID_BIT | ((s.physY & 0xfff) << 12) | (s.physX & 0xfff);
         if (s.dirty) entry |= PAGE_DIRTY_BIT;
         if (s.staticCached) entry |= PAGE_STATIC_CACHED_BIT;
         out[s.lightId * perLight + s.vy * vPagesAxis + s.vx] = entry >>> 0;
       }
-      return pageTableScratch.subarray(0, lightLimit * perLight);
+      return out;
     }
 
     function translate(lightId: number, virtualU: number, virtualV: number, mip = 0) {
@@ -596,7 +610,7 @@ interface VSMController {
     const labelPrefix = (opts && opts.labelPrefix) || "gosx-vsm-";
     const poolSize = normalizePoolSize(opts?.physicalPoolSize);
     const depthFormat = opts?.depthFormat || "depth32float";
-    const maxLights = Math.min(VSM_MAX_LIGHTS, Math.max(1, (opts && opts.maxLights) || VSM_MAX_LIGHTS));
+    const maxLights = Math.max(1, vsmLightCount(opts?.maxLights || VSM_MAX_LIGHTS));
     const virtualPagesPerAxis = clampVSMVirtualAxis((opts && opts.virtualPagesPerAxis) || VSM_VIRTUAL_PAGES_PER_AXIS, maxLights, resolveDevice());
     const alloc = createVSMPageAllocator(poolSize, virtualPagesPerAxis);
 
@@ -1119,7 +1133,7 @@ interface VSMController {
     const config = ctx.environment.vsm;
     const bounds = host.computeBounds(owner.drawState, device, bundle);
     const vsmLights: VSMVirtualLight[] = [];
-    const maxLights = Math.min(VSM_MAX_LIGHTS, config.maxLights || 4);
+    const maxLights = vsmLightCount(config.maxLights || 4);
     for (const light of bundle.lights || []) {
       if (!host.castsShadow(light) || vsmLights.length >= maxLights) continue;
       const matrix = host.fitLight(light, bounds);

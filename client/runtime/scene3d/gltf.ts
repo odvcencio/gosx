@@ -217,7 +217,7 @@
     function gltfRejectCompressedPrimitive(primitive: any) {
       if (gltfExtension(primitive, "KHR_draco_mesh_compression")) {
         throw new Error(
-          "glTF cannot decode KHR_draco_mesh_compression. Re-export the asset without Draco compression."
+          "Configure a Draco decoder for KHR_draco_mesh_compression and use the asynchronous loader. Re-export the asset without Draco compression to load it without the codec."
         );
       }
     }
@@ -961,7 +961,7 @@
         emissive: mat.emissiveTexture,
       };
       for (const [extension, ...slots] of [
-        ["KHR_materials_specular", "specular", "specularColor"],
+        ["KHR_materials_specular", "specular", "specularColor"], ["KHR_materials_diffuse_transmission", "diffuseTransmission", "diffuseTransmissionColor"],
         ["KHR_materials_clearcoat", "clearcoat", "clearcoatRoughness", "clearcoatNormal"],
         ["KHR_materials_sheen", "sheenColor", "sheenRoughness"],
         ["KHR_materials_transmission", "transmission"], ["KHR_materials_volume", "thickness"],
@@ -1346,7 +1346,7 @@
         for (const m of uses.keys()) {
           const primitives = json.meshes[m].primitives || [];
           for (const [p, prim] of primitives.entries()) {
-            if ((prim.mode ?? 4) !== 4 || prim.targets?.length) continue;
+            if ((prim.mode ?? 4) !== 4 || prim.targets?.length || gltfExtension(prim, "KHR_draco_mesh_compression")) continue;
             const ids = Object.values(prim.attributes);
             if (prim.indices != null) ids.push(prim.indices);
             if (!ids.every((id: any) => {
@@ -2163,6 +2163,7 @@
     ["baseColor", "rgba", "base-color"], ["normal", "rgb", "normal"],
     ["roughness", "g", "roughness", "metallicRoughness"], ["metalness", "b", "metalness", "metallicRoughness"],
     ["occlusion", "r", "ambient-occlusion"], ["emissive", "rgb", "emissive"],
+    ["diffuseTransmission", "a", "diffuse-transmission"], ["diffuseTransmissionColor", "rgb", "diffuse-transmission-color"],
     ["specularIntensity", "a", "specular-intensity", "specular"], ["specularColor", "rgb", "specular-color"],
     ["thickness", "g"], ["clearcoat", "r"], ["clearcoatRoughness", "g"],
     ["clearcoatNormal", "rgb", "normal"], ["sheenColor", "rgb", "albedo"],
@@ -2176,9 +2177,8 @@
       return "";
     }
     if (texture.source == null) {
-      // KHR_texture_basisu moves the image reference into the extension and
-      // points it at a KTX2 container. The loader has no Basis transcoder, so
-      // report the missing map and keep the mesh. Other maps still load.
+      // Synchronous callers and optional maps without a configured decoder
+      // may reach this point without a fallback source.
       if (gltfExtension(texture, "KHR_texture_basisu")) {
         console.warn("[gosx] glTF texture uses KHR_texture_basisu, skipping map.");
       }
@@ -2288,7 +2288,7 @@
       const uri = urls[slot] = gltfResolveTexture(gltf, info, binaryBuffer);
       if (!uri) continue;
       const sampler = gltf.samplers?.[gltf.textures[info.index].sampler];
-      const colorSpace = ["baseColor", "emissive", "specularColor", "sheenColor"].includes(slot) ? "srgb" : "linear";
+      const colorSpace = ["baseColor", "emissive", "specularColor", "sheenColor", "diffuseTransmissionColor"].includes(slot) ? "srgb" : "linear";
       const descriptor: any = textureDescriptors[slot] = { uri, role, colorSpace, channels, view: "2d" };
       for (const axis of ["wrapS", "wrapT"]) {
         const value = sampler?.[axis];
@@ -2326,7 +2326,7 @@
       doubleSided: mat.doubleSided || false,
     };
     for (const slot of ["clearcoat", "clearcoatRoughness", "clearcoatNormal", "sheenColor",
-        "sheenRoughness", "transmission", "iridescence", "iridescenceThickness", "anisotropy"]) {
+        "sheenRoughness", "transmission", "diffuseTransmission", "diffuseTransmissionColor", "iridescence", "iridescenceThickness", "anisotropy"]) {
       if (urls[slot]) record[slot + "Map"] = urls[slot];
     }
     if (effectiveAlphaMode === "MASK") {
@@ -2362,7 +2362,12 @@
       record.sheenRoughness = gltfExtensionFactor(sheen, "sheenRoughnessFactor", 0, 0, 1);
     }
 
-    // KHR_materials_transmission -> factor + transmissionMap.
+    const diffuse = gltfExtension(mat, "KHR_materials_diffuse_transmission");
+    if (diffuse) {
+      record.diffuseTransmission = gltfExtensionFactor(diffuse, "diffuseTransmissionFactor", 0, 0, 1);
+      const tint = gltfExtensionColor3(diffuse, "diffuseTransmissionColorFactor");
+      record.diffuseTransmissionColor = tint ? tint.map(c => Math.min(1, c)) : [1, 1, 1];
+    }
     var transmission = gltfExtension(mat, "KHR_materials_transmission");
     if (transmission) {
       record.transmission = gltfExtensionFactor(transmission, "transmissionFactor", 0, 0, 1);
@@ -2992,6 +2997,8 @@
     // normalized flag, and the node transform carries the dequantization, so
     // the loader needs no decoder for this one.
     "KHR_mesh_quantization",
+    "KHR_draco_mesh_compression",
+    "KHR_texture_basisu",
     "EXT_mesh_gpu_instancing",
     "KHR_materials_emissive_strength",
     "KHR_materials_ior",
@@ -2999,6 +3006,7 @@
     "KHR_materials_clearcoat",
     "KHR_materials_sheen",
     "KHR_materials_transmission",
+    "KHR_materials_diffuse_transmission",
     "KHR_materials_iridescence",
     "KHR_materials_anisotropy",
     "KHR_materials_dispersion",
@@ -3010,11 +3018,8 @@
     "EXT_meshopt_compression",
   ];
 
-  // An extension the loader neither lists nor rejects at the point of use.
-  // Draco is refused by name when a primitive uses it, so the file check
-  // leaves it to that message.
   function gltfExtensionIsUnsupported(name: any) {
-    return GLTF_SUPPORTED_EXTENSIONS.indexOf(name) === -1 && name !== "KHR_draco_mesh_compression";
+    return GLTF_SUPPORTED_EXTENSIONS.indexOf(name) === -1;
   }
 
   // A required extension the loader lacks fails the load, naming its JSON path
@@ -3498,6 +3503,11 @@
       add(material.normalTexture, "normal", "linear");
       add(material.occlusionTexture, "mask", "linear");
       add(material.emissiveTexture, "emissive", "srgb");
+      const diffuse = gltfExtension(material, "KHR_materials_diffuse_transmission");
+      if (diffuse) {
+        add(diffuse.diffuseTransmissionTexture, "mask", "linear", true);
+        add(diffuse.diffuseTransmissionColorTexture, "base-color", "srgb");
+      }
       markExtensionImages(material.extensions);
     }
     return usages;
@@ -3666,6 +3676,10 @@
       }
       gltfThrowIfAborted(loadSignal);
       gltfSeedStaticGeometry(parsed);
+      if (typeof gltfPrepareCodecs === "function") {
+        const codecs = options?.codecs ?? (globalThis as any).__gosx_scene3d_gltf_codecs;
+        await gltfPrepareCodecs(parsed, base, codecs, loadSignal);
+      }
       return parsed;
     }
 

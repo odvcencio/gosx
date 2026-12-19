@@ -782,7 +782,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   if (st.taa) { taaResolvePipeline(st, r, ms, st.upscale); if (!st.upscale) taaBlitPipeline(st, r, frame.colorFormat); }
   taaVelocityPipeline(st, r);
   if (Array.isArray(frame.particles) && frame.particles.length) taaMaskPipeline(st, r, ms);
-  var effect = effects.find(function(e: any) { return e && e.kind === "taa"; }) || {};
+  var effect = effects.find(function(e: any) { return e && e.kind === (st.taa ? "taa" : "motionBlur"); }) || {};
   const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
   var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocityView)],
     depthStencilAttachment: { view: st.velocityDepthView || st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
@@ -885,7 +885,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false, particleMask = false) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
       var r = st.resources(); taaVelocityPipeline(st, r);
-      if (effects.some((e: any) => e?.kind === "taa" && e.trackInstances === true)) { taaInstancePipeline(st, r); taaInstancePipeline(st, r, true, samples > 1); }
+      if (effects.some((e: any) => (e?.kind === "taa" || e?.kind === "motionBlur") && e.trackInstances === true)) { taaInstancePipeline(st, r); taaInstancePipeline(st, r, true, samples > 1); }
       if (effects.some(function(e: any) { return e && e.kind === "taa"; })) {
         taaResolvePipeline(st, r, samples > 1, upscale);
         if (!upscale) taaBlitPipeline(st, r, "rgba16float");
@@ -906,7 +906,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
       if (!st.rcasBuffer) st.rcasBuffer = r.device.createBuffer({ label: "gosx-taa-rcas-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const rf = st.rcasFloats || (st.rcasFloats = new Float32Array(4)); rf[0] = Math.max(0, Math.min(1, sceneNumber(strength, 0.5))); rf[1] = Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))); r.device.queue.writeBuffer(st.rcasBuffer, 0, rf);
       taaFullscreen(r, encoder, "gosx-taa-rcas", rp, [inputView, { buffer: st.rcasBuffer }],
-        [{ view: outputView, loadOp: "dont-care", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
+        [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
       return true;
     },
     capturePreviousSkins: function(encoder: any, objects: any[]) { taaCapturePreviousSkins(st, encoder, objects); },

@@ -4,22 +4,24 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 
-function loadSection(start, end, globals = {}) {
+function loadSection(start: string, end: string, globals: Record<string, unknown> = {}) {
   const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
   const source = readSceneRendererBackendSrc("webgpu");
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first);
-  const layouts = source.slice(source.indexOf("  function wgpuBundleNeedsFullLayouts("), source.indexOf("  function wgpuBGL("));
+  const layouts = source.slice(source.indexOf("function wgpuHasLobeMaps("), source.indexOf("function wgpuLobeResources(")) +
+    source.slice(source.indexOf("  function wgpuBundleNeedsFullLayouts("), source.indexOf("  function wgpuBGL("));
   const sidedness = source.slice(source.indexOf("  function wgpuObjectIsDoubleSided("), source.indexOf("  function wgpuPBRUsesLean("));
-  const code = ts.transpileModule(layouts + sidedness + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const solidInstance = source.slice(source.indexOf("function wgpuSolidInstance("), source.indexOf("function wgpuSolidInstancePipeline("));
+  const code = ts.transpileModule(layouts + sidedness + solidInstance + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = vm.createContext({ window: { __gosx_scene3d_asset_ext: { uv1: { gpuWanted: () => "" } } }, ...globals });
   vm.runInContext(code, context);
   return context;
 }
 
 function encoderFixture() {
-  const calls = [];
-  const pass = { setPipeline(...args) { calls.push(["pipeline", ...args]); }, draw(...args) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
+  const calls: unknown[][] = [];
+  const pass = { setPipeline(...args: unknown[]) { calls.push(["pipeline", ...args]); }, draw(...args: unknown[]) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
   const encoder = { beginRenderPass() { return pass; }, finish() { return calls; } };
   const guard = { pending: 0, framePipelinesReady: false };
   return { calls, pass, encoder, guard };
@@ -149,7 +151,7 @@ test("the skin input buffer is exactly the packed size, so a player whose gear s
     GPUBufferUsage: { STORAGE: 1, COPY_DST: 2 },
     webGPUDirectAttribute: (obj, key) => obj.vertices[key],
     webGPUDefaultAttributeData: (_state, obj, key) => obj.vertices[key],
-    wgpuSameItems: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]),
+    wgpuSameItems: (a: unknown[], b: unknown[]) => a.length === b.length && a.every((item, i) => item === b[i]),
     wgpuPackElioSkinVertices: (_key, _count, padded) => new Uint8Array(padded * 72),
     wgpuTrackedBufferSize: (buffer) => buffer.size,
     wgpuCreateTrackedBuffer: (state, _device, _usage, size) => { const buffer = { size, destroyed: false, destroy() { this.destroyed = true; } }; state.pointsEntryGPUBuffers.add(buffer); return buffer; },
@@ -374,4 +376,29 @@ test("mount.ts keeps paused scenes silent on hub-event/css and paces passive ren
   assert.match(mountSrc, /if \(scheduledRender && !passiveScheduled\) \{ if \(typeof now === "number"\) lastAnimationFrameAt = now; renderFrame\(now, lastRenderReason \|\| "refresh"\); return; \}/);
   assert.match(mountSrc, /if \(!animationPaused\) scheduleRender\(reason \|\| "css"\);/);
   assert.match(mountSrc, /if \(\(cameraChanged \|\| modelChanged \|\| liveChanged\) && !animationPaused\) \{/);
+});
+
+test("enabling the point atlas prepares the shadowed variant before the first draw", () => {
+  const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
+    wgpuShadowCaster: (light: { kind: string; castShadow: boolean }) => light.kind !== "point" && light.castShadow,
+    wgpuShadowCasterIncludesPoint: (light: { castShadow: boolean }) => light.castShadow,
+    getShadowPipeline: () => ({}),
+  });
+  const pipeState: { targetFormat: string; activeSampleCount: number; pbrShadowsActive?: boolean } =
+    { targetFormat: "rgba8unorm", activeSampleCount: 1 };
+  const s = { pipeState, warmPipelineKey: "", preparedPipelineKey: "" };
+  const bundle = { lights: [{ kind: "point", castShadow: true }], shadowAtlas: false, shadowAtlasMaxPixels: 0 };
+  const prepared = { shadowPassHash: "fixed-lights", pbrPasses: {} };
+  const prepare = () => api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
+  prepare();
+  assert.equal(s.pipeState.pbrShadowsActive, false);
+  s.warmPipelineKey = s.preparedPipelineKey;
+  bundle.shadowAtlas = true;
+  prepare();
+  assert.equal(s.pipeState.pbrShadowsActive, true);
+  assert.equal(s.warmPipelineKey, "");
+  s.warmPipelineKey = s.preparedPipelineKey;
+  bundle.shadowAtlasMaxPixels = 1;
+  prepare();
+  assert.equal(s.warmPipelineKey, "", "dropping tiles can select an unshadowed pipeline");
 });

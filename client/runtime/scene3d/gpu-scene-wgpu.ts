@@ -67,6 +67,8 @@ interface GPUSceneCullFrameInput {
   eye: [number, number, number];
   maxDistance?: number;
   lodErrorThreshold?: number;
+  lodErrorPixels?: number;
+  compactRaster?: boolean;
   minScreenExtentPx?: number;
   sunDir?: [number, number, number];
   sunColor?: [number, number, number];
@@ -518,10 +520,14 @@ interface GPUSceneHostController {
     "    if (mipCount == 0u) { return true; }",
     "    let mip = min(u32(max(ceil(log2(max(extent, 1.0))) - 1.0, 0.0)), mipCount - 1u);",
     "    let lv = view.hzbSizes[min(mip, 11u)];",
-    "    let tx0 = min(u32(x0 / w * f32(lv.x)), max(lv.x, 1u) - 1u);",
-    "    let tx1 = min(u32(x1 / w * f32(lv.x)), max(lv.x, 1u) - 1u);",
-    "    let ty0 = min(u32(y0 / h * f32(lv.y)), max(lv.y, 1u) - 1u);",
-    "    let ty1 = min(u32(y1 / h * f32(lv.y)), max(lv.y, 1u) - 1u);",
+    // Each level folds any odd edge into the last texel. Normalized
+    // coordinates select the wrong cell for non-power-of-two dimensions.
+    "    let shift = mip + 1u;",
+    "    let tx0 = min(u32(x0) >> shift, max(lv.x, 1u) - 1u);",
+    "    let tx1 = min(u32(x1) >> shift, max(lv.x, 1u) - 1u);",
+    "    let ty0 = min(u32(y0) >> shift, max(lv.y, 1u) - 1u);",
+    "    let ty1 = min(u32(y1) >> shift, max(lv.y, 1u) - 1u);",
+    "    if (tx1 - tx0 > 1u || ty1 - ty0 > 1u) { return true; }",
     "    let z00 = textureLoad(hizTex, vec2i(i32(tx0), i32(ty0)), i32(mip)).r;",
     "    let z10 = textureLoad(hizTex, vec2i(i32(tx1), i32(ty0)), i32(mip)).r;",
     "    let z01 = textureLoad(hizTex, vec2i(i32(tx0), i32(ty1)), i32(mip)).r;",
@@ -555,7 +561,17 @@ interface GPUSceneHostController {
     "    if (phase == 1u && wasVisible) { return; }",
     "",
     "    // LOD DAG cut test: keep cluster if lodError <= threshold < parentError.",
-    "    let errThresh = view.viewportAndLod.z;",
+    // In pixel mode every child and replacement cluster uses the same
+    // instance sphere. Testing independent cluster depths would create gaps.
+    "    var errThresh = view.viewportAndLod.z;",
+    "    if (errThresh < 0.0) {",
+    "        let sphere = bitcast<vec4f>(instancesMaterials[instBase + 4u]);",
+    "        let s = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));",
+    "        let centerClip = view.viewProj * (model * vec4f(sphere.xyz, 1.0));",
+    "        let wSlope = length(vec3f(view.viewProj[0].w, view.viewProj[1].w, view.viewProj[2].w));",
+    "        let front = max(0.0, centerClip.w - wSlope * sphere.w * s);",
+    "        errThresh = -errThresh * front / max(1e-8, s);",
+    "    }",
     "    if (m.lodError > errThresh || errThresh >= m.parentError) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
     "",
     "    let worldCenter = (model * vec4f(m.boundSphere.xyz, 1.0)).xyz;",
@@ -581,10 +597,15 @@ interface GPUSceneHostController {
     "    if (phase == 1u) {",
     "        atomicOr(&drawArgsAndVis[prevBitWordOff], bitMask);",
     "    }",
-    "    let drawIdx = atomicAdd(&drawArgsAndVis[phase], 1u);",
+    // Header words 4..7 and 8..11 hold two drawIndirect records.
+    // Their instance counts double as compaction cursors.
+    "    let compact = (view.control.w & 0x80000000u) != 0u;",
+    "    let header = 4u + phase * 4u;",
+    "    let drawIdx = atomicAdd(&drawArgsAndVis[select(phase, header + 1u, compact)], 1u);",
     "    if (drawIdx >= view.offsets.w) { return; }",
     "    let argBase = view.offsets.z + (phase * view.offsets.w + drawIdx) * 5u;",
     "    let triCount = m.counts & 0xffffu;",
+    "    if (compact) { atomicMax(&drawArgsAndVis[header], triCount * 3u); }",
     "    atomicStore(&drawArgsAndVis[argBase + 0u], triCount * 3u);",
     "    atomicStore(&drawArgsAndVis[argBase + 1u], 1u);",
     "    atomicStore(&drawArgsAndVis[argBase + 2u], m.indexOffset);",
@@ -1179,7 +1200,7 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
   const drawArgsBytes = (st.drawArgsU32Offset + st.maxDrawArgs * 2 * 5) * 4;
   const needResetVis = !st.drawArgsAndVisBuf || st.drawArgsAndVisBuf.size < drawArgsBytes ||
     g.uploaded || st.totalClusterDraws !== st.lastTotalClusterDraws || input.force === true;
-  st.drawArgsAndVisBuf = gpuSceneEnsureStorageBuf(device, st.drawArgsAndVisBuf, "gosx-gpusecene-draw-args-vis", drawArgsBytes, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+  st.drawArgsAndVisBuf = gpuSceneEnsureStorageBuf(device, st.drawArgsAndVisBuf, "gosx-gpusecene-draw-args-vis", drawArgsBytes, GPUBufferUsage.INDIRECT | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC);
   if (needResetVis) {
     device.queue.writeBuffer(st.drawArgsAndVisBuf, 0, new Uint32Array(st.drawArgsU32Offset));
     st.lastTotalClusterDraws = st.totalClusterDraws;
@@ -1219,19 +1240,28 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
   const device = gpuSceneResolveDevice(st);
   if (!device || !targetBuf) return;
   const buf = st.viewUniformData || (st.viewUniformData = new ArrayBuffer(st.VIEW_UNIFORM_BYTES));
-  const f32 = new Float32Array(buf);
-  const u32 = new Uint32Array(buf);
+  const f32: Float32Array = st.viewFloats ??= new Float32Array(buf);
+  const u32: Uint32Array = st.viewWords ??= new Uint32Array(buf);
 
   for (let i = 0; i < 16; i++) f32[i] = frame.viewProj[i] ?? (i % 5 === 0 ? 1 : 0);
   f32.set(frame.invViewProj || gpuSceneInvertMat4(frame.viewProj), 16);
   f32.set(st.extractFrustumPlanes(frame.viewProj, st.planesScratch || (st.planesScratch = new Float32Array(24))), 32);
   f32[56] = frame.eye[0]; f32[57] = frame.eye[1]; f32[58] = frame.eye[2]; f32[59] = frame.maxDistance || 0;
   f32[60] = Math.max(1, frame.viewportWidth); f32[61] = Math.max(1, frame.viewportHeight);
-  f32[62] = frame.lodErrorThreshold ?? 0.0; f32[63] = frame.minScreenExtentPx ?? 1.0;
+  // A negative threshold encodes pixels / focal length. This works for
+  // perspective and orthographic projections and needs no extra uniforms.
+  const pixels = frame.lodErrorPixels ?? 0;
+  if (pixels > 0 && Number.isFinite(pixels)) {
+    const focal = 0.5 * Math.max(
+      f32[60]! * Math.hypot(f32[0]!, f32[4]!, f32[8]!),
+      f32[61]! * Math.hypot(f32[1]!, f32[5]!, f32[9]!));
+    f32[62] = focal > 0 ? -pixels / focal : 0;
+  } else f32[62] = Math.max(0, frame.lodErrorThreshold ?? 0.0);
+  f32[63] = frame.minScreenExtentPx ?? 1.0;
 
   const bitsetWords = Math.max(1, Math.ceil(Math.max(1, st.totalClusterDraws) / 32));
   u32[64] = st.totalClusterDraws >>> 0; u32[65] = phase >>> 0;
-  u32[66] = st.hizLevelList.length >>> 0; u32[67] = bitsetWords >>> 0;
+  u32[66] = st.hizLevelList.length >>> 0; u32[67] = bitsetWords | (frame.compactRaster ? 0x80000000 : 0);
   u32[68] = st.instVec4Offset >>> 0; u32[69] = st.matVec4Offset >>> 0;
   u32[70] = st.drawArgsU32Offset >>> 0; u32[71] = st.maxDrawArgs >>> 0;
 
@@ -1255,12 +1285,19 @@ function gpuSceneRunCullPhase(st: any, encoder: any, frame: GPUSceneCullFrameInp
   gpuSceneEnsureHostHiZ(st, frame.viewportWidth, frame.viewportHeight);
   if (!st.hizFullView) return false;
 
-  device.queue.writeBuffer(st.drawArgsAndVisBuf, phase * 4, new Uint32Array([0]));
-  const phaseSliceU32Offset = st.drawArgsU32Offset + phase * st.maxDrawArgs * 5;
-  if (typeof encoder.clearBuffer === "function") {
-    encoder.clearBuffer(st.drawArgsAndVisBuf, phaseSliceU32Offset * 4, st.maxDrawArgs * 5 * 4);
-  } else {
-    device.queue.writeBuffer(st.drawArgsAndVisBuf, phaseSliceU32Offset * 4, new Uint32Array(st.maxDrawArgs * 5));
+  const clear = (offset: number, size: number) => {
+    if (typeof encoder.clearBuffer === "function") encoder.clearBuffer(st.drawArgsAndVisBuf, offset, size);
+    else {
+      if (!st.zeroes || st.zeroes.byteLength < size) st.zeroes = new Uint32Array(size / 4);
+      device.queue.writeBuffer(st.drawArgsAndVisBuf, offset, st.zeroes, 0, size / 4);
+    }
+  };
+  // The compact raster reads exactly the emitted records. Unused slots
+  // require no clearing, even when the number of visible clusters shrinks.
+  if (frame.compactRaster) clear(16 + phase * 16, 16);
+  else {
+    clear(phase * 4, 4);
+    clear((st.drawArgsU32Offset + phase * st.maxDrawArgs * 5) * 4, st.maxDrawArgs * 5 * 4);
   }
 
   const uniformTarget = phase === 0 ? st.viewUniformBuf : st.viewUniformBufLate;
@@ -1792,7 +1829,112 @@ function gpuSceneDisposeAll(ownerOrDevice?: any): void {
   gpuSceneAllActiveHosts.clear();
 }
 
+// GSD1 is emitted by assetpipe/meshlet.WriteDAG. The full hierarchy stays
+// resident. Every frame changes only the projected error threshold.
+const gpuSceneDAGMaxBytes = 256 * 1024 * 1024;
+let gpuSceneDAGRevision = 0;
+
+function gpuSceneDAGLayout(bytes: Uint8Array, limits?: any) {
+  if (bytes.byteLength < 16) throw new Error("Truncated meshlet header");
+  const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (d.getUint32(0, true) !== 0x31445347) throw new Error("Expected a GSD1 meshlet hierarchy");
+  const vertices = d.getUint32(4, true), indices = d.getUint32(8, true), clusters = d.getUint32(12, true);
+  const indexStart = 16 + vertices * 32, clusterStart = indexStart + indices * 4;
+  const size = clusterStart + clusters * 48;
+  const max = Math.min(limits?.maxStorageBufferBindingSize || 134217728, limits?.maxBufferSize || 268435456);
+  if (!vertices || !clusters || !indices || indices % 3 || size > gpuSceneDAGMaxBytes ||
+      Math.max(vertices * 32, indices * 4, clusters * 48) > max ||
+      clusters > (limits?.maxComputeWorkgroupsPerDimension || 65535) * 64) {
+    throw new Error("Unsupported meshlet buffer dimensions");
+  }
+  return { d, vertices, indices, clusters, indexStart, clusterStart, size };
+}
+
+function gpuSceneDAGBounds(view: DataView, start: number, count: number, indices: number, materials: number) {
+  let next = 0;
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const at = start + i * 48;
+    const x = view.getFloat32(at, true), y = view.getFloat32(at + 4, true), z = view.getFloat32(at + 8, true);
+    const r = view.getFloat32(at + 12, true), first = view.getUint32(at + 24, true);
+    const triangles = view.getUint16(at + 28, true), vertices = view.getUint16(at + 30, true);
+    const error = view.getFloat32(at + 32, true), parent = view.getFloat32(at + 36, true);
+    if (!Number.isFinite(x + y + z + r) || r < 0 || first !== next || !triangles || triangles > 124 ||
+        !vertices || vertices > 64 || !(error >= 0 && error < parent && Number.isFinite(parent)) ||
+        view.getUint32(at + 40, true) >= materials) throw new Error("Invalid meshlet descriptor " + i);
+    next += 3 * triangles;
+    minX = Math.min(minX, x - r); minY = Math.min(minY, y - r); minZ = Math.min(minZ, z - r);
+    maxX = Math.max(maxX, x + r); maxY = Math.max(maxY, y + r); maxZ = Math.max(maxZ, z + r);
+  }
+  if (next !== indices) throw new Error("Meshlet index range mismatch");
+  const center: [number, number, number] = [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5];
+  return { boundsCenter: center, boundsRadius: Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5 };
+}
+
+function gpuSceneDecodeDAG(src: ArrayBuffer | Uint8Array, materials: GPUSceneMaterialInput[] = [{}], limits?: any): GPUSceneUploadInput {
+  const bytes = src instanceof Uint8Array ? src : new Uint8Array(src);
+  const { d, vertices, indices, clusters, indexStart, clusterStart, size } = gpuSceneDAGLayout(bytes, limits);
+  if (bytes.byteLength !== size) throw new Error("Meshlet asset length mismatch");
+  const bounds = gpuSceneDAGBounds(d, clusterStart, clusters, indices, materials.length);
+  for (let i = 16; i < indexStart; i += 32) {
+    if (!Number.isFinite(d.getFloat32(i, true) + d.getFloat32(i + 4, true) + d.getFloat32(i + 8, true)))
+      throw new Error("Non-finite meshlet position");
+  }
+  for (let offset = indexStart; offset < clusterStart; offset += 4) {
+    if (d.getUint32(offset, true) >= vertices) throw new Error("Invalid meshlet vertex index");
+  }
+  const model = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const instances: GPUSceneInstanceInput[] = [];
+  // Local cluster IDs have 14 bits. Keep a common sphere for the entire
+  // hierarchy so adjacent sections always choose the same cut.
+  for (let first = 0; first < clusters; first += 0x3fff) instances.push({
+    ...bounds, model, firstMeshlet: first, meshletCount: Math.min(clusters - first, 0x3fff), materialId: 0,
+  });
+  return { vertexPool: bytes.subarray(16, indexStart), indexPool: bytes.subarray(indexStart, clusterStart),
+    meshlets: bytes.subarray(clusterStart), meshletCount: clusters, instances, materials,
+    geometryHash: "gsd1-" + (++gpuSceneDAGRevision) };
+}
+
+// Allocate the exact uncompressed payload once, as soon as the header has
+// arrived. The transfer may be compressed or have no Content-Length header.
+async function gpuSceneFetchDAG(path: string, materials: any[], limits: any, signal: AbortSignal): Promise<GPUSceneUploadInput> {
+  const url = new URL(path, window.location.href);
+  if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol) || url.username || url.password)
+    throw new Error("Meshlet assets require a same-origin HTTP URL");
+  const response = await fetch(url, { signal, mode: "same-origin", redirect: "error" });
+  if (!response.ok || !response.body) throw new Error("Meshlet request failed " + response.status);
+  const reader = response.body.getReader();
+  let bytes = new Uint8Array(16), pos = 0, complete = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      let at = 0;
+      if (pos < 16) {
+        at = Math.min(16 - pos, value.length);
+        bytes.set(value.subarray(0, at), pos);
+        pos += at;
+        if (pos < 16) continue;
+        const payload = new Uint8Array(gpuSceneDAGLayout(bytes, limits).size);
+        payload.set(bytes);
+        bytes = payload;
+      }
+      if (pos + value.length - at > bytes.length) throw new Error("Excess meshlet data");
+      bytes.set(value.subarray(at), pos);
+      pos += value.length - at;
+    }
+    complete = true;
+    if (pos !== bytes.length) throw new Error("Truncated meshlet asset");
+    return gpuSceneDecodeDAG(bytes, materials?.length ? materials.map(gpuSceneToMaterial) : [{}], limits);
+  } finally {
+    if (!complete) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 Object.assign((window as any).__gosx_scene3d_gpu_scene_wgpu_api, {
+  decodeDAG: gpuSceneDecodeDAG,
+  fetchDAG: gpuSceneFetchDAG,
   extractSceneForVisBuffer: gpuSceneExtractSceneForVisBuffer,
   dispose: gpuSceneDisposeAll,
 });

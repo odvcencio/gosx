@@ -92,10 +92,15 @@ func ScalingTransform(bufW, bufH, surfW, surfH int, mode ScalingMode) (scale flo
 		scale = math.Min(scaleX, scaleY)
 	}
 
-	scaledW := float64(bufW) * scale
-	scaledH := float64(bufH) * scale
-	offsetX = (float64(surfW) - scaledW) / 2
-	offsetY = (float64(surfH) - scaledH) / 2
+	// A fitted axis touches the surface exactly. A fused multiply-subtract
+	// on arm64 can otherwise move its origin just past the edge and put
+	// the first row or column outside the hit area.
+	if scale != scaleX {
+		offsetX = (float64(surfW) - float64(bufW)*scale) / 2
+	}
+	if scale != scaleY {
+		offsetY = (float64(surfH) - float64(bufH)*scale) / 2
+	}
 
 	return scale, offsetX, offsetY
 }

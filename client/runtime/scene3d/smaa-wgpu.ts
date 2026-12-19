@@ -128,7 +128,7 @@ fn W(p: vec2i) -> vec4f {
 @fragment fn fragmentMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   dims = vec2i(textureDimensions(wts));
   let p = vec2i(pos.xy);
-  let srcP = clamp(vec2i(pos.xy * vec2f(textureDimensions(src)) / prm.targetDims), vec2i(0), textureDimensions(src) - 1);
+  let srcP = clamp(vec2i(pos.xy * vec2f(textureDimensions(src)) / prm.targetDims), vec2i(0), vec2i(textureDimensions(src)) - 1);
   let own = W(p);
   let up = own.x;
   let left = own.z;
@@ -199,7 +199,7 @@ fn W(p: vec2i) -> vec4f {
       width = height = 0;
     }
     function draw(encoder: any, p: any, g: any, target: any): void {
-      const pass = encoder.beginRenderPass({ label: p.label, colorAttachments: [{ view: target, loadOp: "dont-care", storeOp: "store" }] });
+      const pass = encoder.beginRenderPass({ label: p.label, colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }] });
       pass.setPipeline(p);
       pass.setBindGroup(0, g);
       pass.draw(3);

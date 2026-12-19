@@ -270,8 +270,8 @@ test("repo-wide renderer references scan Git-tracked text without suffix escape 
       "probe.yml",
     ]);
     const generated = [...generatedBootstrapArtifactPaths()];
-    assert.equal(generated.length, 328); // includes the deformable, neural-ml, splat, opengame and opengame-sdk chunks
-    for (const chunk of ["scene3d-deformable", "scene3d-neural-ml", "scene3d-splat", "opengame", "opengame-sdk"]) {
+    assert.equal(generated.length, 332); // Includes the lazy WebXR chunk and its three sidecars.
+    for (const chunk of ["scene3d-deformable", "scene3d-neural-ml", "scene3d-splat", "scene3d-xr", "opengame", "opengame-sdk"]) {
       assert.ok(["", ".map", ".gz", ".br"].every(suffix => generated.includes("client/js/bootstrap-feature-" + chunk + ".js" + suffix)));
     }
     assert.ok(["", ".map", ".gz", ".br"].every(suffix => generated.includes("client/js/bootstrap-feature-scene3d-model-preparation.js" + suffix)));

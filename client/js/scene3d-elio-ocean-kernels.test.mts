@@ -62,8 +62,7 @@ test("generated Elio ocean kernels assign one frozen global", () => {
 });
 
 test("generated Elio ocean kernels match a fresh Elio emit when ELIO_DIR is set", { skip: !process.env.ELIO_DIR }, () => {
-  const fresh = execFileSync("go", ["run", "./cmd/elio", "emit", "ts", "--set", "ocean", "--global", "__gosx_scene3d_elio_ocean"], {
-    cwd: process.env.ELIO_DIR,
+  const fresh = execFileSync("bash", [path.join(root, "scripts/generate-elio-ocean.sh"), process.env.ELIO_DIR!, "--stdout"], {
     env: { ...process.env, GOWORK: "off" },
     encoding: "utf8",
     maxBuffer: 1 << 28,

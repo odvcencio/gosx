@@ -126,10 +126,8 @@ func TestNativePostFXPassesKeepTheFrame(t *testing.T) {
 		{"colorgrade-desaturate", true, []engine.RenderPostEffect{
 			{Kind: "colorgrade", Params: map[string]float64{"saturation": 0.1}},
 		}},
-		// Ambient occlusion and depth of field read the depth attachment, which
-		// this backend does not bind to a fragment stage. They still copy.
-		{"ssao", false, []engine.RenderPostEffect{{Kind: "ssao", Radius: 4, Intensity: 1.2}}},
-		{"dof", false, []engine.RenderPostEffect{{Kind: "dof"}}},
+		{"ssao", true, []engine.RenderPostEffect{{Kind: "ssao", Radius: 4, Intensity: 1.2}}},
+		{"dof", true, []engine.RenderPostEffect{{Kind: "dof", Params: map[string]float64{"aperture": 1.2, "focusDistance": 0.5}}}},
 		{"chain", true, []engine.RenderPostEffect{
 			{Kind: "bloom", Intensity: 1.2}, {Kind: "ssao"}, {Kind: "dof"},
 			{Kind: "vignette", Intensity: 1}, {Kind: "colorgrade"}, {Kind: "tonemap"},
@@ -151,7 +149,7 @@ func TestNativePostFXPassesKeepTheFrame(t *testing.T) {
 				t.Fatalf("%s runs on this backend but changed no pixel; the fragment stage is dead", tc.name)
 			}
 			if !tc.changes && !equal {
-				t.Fatalf("%s changed the pixels; this backend does not shade that pass, so it must copy", tc.name)
+				t.Fatalf("neutral %s changed the pixels", tc.name)
 			}
 		})
 	}
@@ -168,9 +166,14 @@ func postLabelProbeBindGroup(t *testing.T) *BindGroup {
 	if err != nil {
 		t.Fatalf("CreateTexture: %v", err)
 	}
-	return &BindGroup{desc: gpu.BindGroupDesc{
-		Entries: []gpu.BindGroupEntry{{Binding: 0, TextureView: tex.CreateView()}},
-	}}
+	depth, err := device.CreateTexture(gpu.TextureDesc{Width: 2, Height: 2, Format: gpu.FormatDepth24Plus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &BindGroup{desc: gpu.BindGroupDesc{Entries: []gpu.BindGroupEntry{
+		{Binding: 0, TextureView: tex.CreateView()},
+		{Binding: 2, TextureView: depth.CreateView()},
+	}}}
 }
 
 // TestFullscreenCopyPassLabels pins the label routing between the three ways a
@@ -182,18 +185,18 @@ func TestFullscreenCopyPassLabels(t *testing.T) {
 	// isFullscreenCopyPass, so these labels never reach the copy.
 	shadedLabels := []string{
 		"bundle.present", "bundle.present.compose",
+		"bundle.postfx.ssao", "bundle.postfx.dof", "bundle.fxaa311",
 		"bundle.postfx.vignette", "bundle.postfx.colorGrade",
 		"bundle.bloom.bright", "bundle.bloom.blurH", "bundle.bloom.blurV",
 	}
 	for _, label := range shadedLabels {
-		if postFragmentFor(label, probe, probeTarget) == nil && !isFullscreenCopyPass(label) {
-			t.Errorf("label %q reaches neither the fragment stage nor the copy, so its target keeps only its clear colour", label)
+		if postFragmentFor(label, probe, probeTarget) == nil {
+			t.Errorf("no fragment stage for %q with valid source and depth", label)
 		}
 	}
 	// A pass this backend cannot shade. It must copy, or the chain presents a
 	// cleared target.
 	copyLabels := []string{
-		"bundle.fxaa311", "bundle.postfx.ssao", "bundle.postfx.dof",
 		"bundle.postfx.custom:grain",
 	}
 	for _, label := range copyLabels {

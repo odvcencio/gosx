@@ -120,14 +120,17 @@ function sceneTerrainNormalMips(model: any): any[] {
     }
   }
   const mips: any[] = [];
-  for (;;) {
-    const data = new Uint8Array(width * height * 4);
-    for (let i = 0; i < width * height; i++) {
+  const pack = (data: Uint8Array, level: Float32Array, count: number): void => {
+    for (let i = 0; i < count; i++) {
       const length = Math.hypot(level[3 * i], level[3 * i + 1], level[3 * i + 2]) || 1;
       for (let k = 0; k < 3; k++) data[4 * i + k] = Math.round((level[3 * i + k] / length * 0.5 + 0.5) * 255);
       data[4 * i + 3] = 255;
     }
-    mips.push({ width, height, data });
+  };
+  const firstData = new Uint8Array(width * height * 4);
+  pack(firstData, level, width * height);
+  mips.push({ width, height, data: firstData });
+  for (;;) {
     if (width === 1 && height === 1) break;
     const nextWidth = Math.max(1, width >> 1), nextHeight = Math.max(1, height >> 1);
     const next = new Float32Array(nextWidth * nextHeight * 3);
@@ -141,6 +144,9 @@ function sceneTerrainNormalMips(model: any): any[] {
         }
       }
     }
+    const data = new Uint8Array(nextWidth * nextHeight * 4);
+    pack(data, next, nextWidth * nextHeight);
+    mips.push({ width: nextWidth, height: nextHeight, data });
     level = next; width = nextWidth; height = nextHeight;
   }
   return mips;

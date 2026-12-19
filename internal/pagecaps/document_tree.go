@@ -167,7 +167,7 @@ func ParseDocumentTree(body []byte, documentURL string, load DocumentLoader) (*D
 // consumers use the HTML5 tree builder's namespaces and first-attribute rule.
 // Other documents are explicit nodes rather than hidden recursive tag scans.
 func (doc *Document) Walk(visit func(*html.Node, map[string]string, int) error) error {
-	return WalkHTML(doc.Root, func(n *html.Node, state HTMLState) error {
+	return walkHTML(doc.Root, false, func(n *html.Node, state HTMLState) error {
 		if state.Inert {
 			return nil
 		}

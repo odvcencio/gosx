@@ -34,7 +34,7 @@ func (f *Flow) Wait(portal int, now float64) float64 {
 // elevator takes Capacity people per car; each extra car waits for the first car
 // to come back, 2*TripTime apart.
 func (f *Flow) Admit(l *Layout, portal, from, to, n int, now float64) (start, arrive float64, ok bool) {
-	if f == nil || l == nil || portal < 0 || portal >= len(l.Portals) || portal >= len(f.FreeAt) {
+	if f == nil || l == nil || len(f.FreeAt) != len(l.Portals) || portal < 0 || portal >= len(f.FreeAt) || portal >= len(l.Portals) || from < 0 || to < 0 || from >= len(l.Decks) || to >= len(l.Decks) {
 		return 0, 0, false
 	}
 	p := &l.Portals[portal]
@@ -91,8 +91,12 @@ type RouteOptions struct {
 // ok=false when no route exists. The search is a Dijkstra over portal stops
 // with fixed tie-breaking, so every platform returns the same route.
 func (l *Layout) Route(from int, fromX, fromZ float64, to int, toX, toZ float64, opt RouteOptions) (Route, bool) {
-	if from < 0 || to < 0 || from >= len(l.Decks) || to >= len(l.Decks) {
+	if l == nil || from < 0 || to < 0 || from >= len(l.Decks) || to >= len(l.Decks) {
 		return Route{}, false
+	}
+	flow := opt.Flow
+	if flow != nil && len(flow.FreeAt) != len(l.Portals) {
+		flow = nil
 	}
 	speed := opt.WalkSpeed
 	if speed <= 0 {
@@ -148,8 +152,8 @@ func (l *Layout) Route(from int, fromX, fromZ float64, to int, toX, toZ float64,
 			case a.portal >= 0 && a.portal == b.portal && l.Portals[a.portal].CanTravel(a.deck, b.deck):
 				p := &l.Portals[a.portal]
 				w = p.TripTime(a.deck, b.deck)
-				if opt.Flow != nil {
-					w += opt.Flow.Wait(a.portal, opt.Now+cost[u])
+				if flow != nil {
+					w += flow.Wait(a.portal, opt.Now+cost[u])
 				}
 			default:
 				continue
@@ -180,9 +184,9 @@ func (l *Layout) Route(from int, fromX, fromZ float64, to int, toX, toZ float64,
 		if a.portal >= 0 && a.portal == b.portal {
 			h := Hop{Portal: a.portal, From: a.deck, To: b.deck, Walk: det.Hypot(a.x-walkFrom.x, a.z-walkFrom.z)}
 			h.Ride = l.Portals[a.portal].TripTime(a.deck, b.deck)
-			if opt.Flow != nil {
+			if flow != nil {
 				// Wait is measured at the time the walker reaches the portal.
-				h.Wait = opt.Flow.Wait(a.portal, opt.Now+cost[chain[k-1]])
+				h.Wait = flow.Wait(a.portal, opt.Now+cost[chain[k-1]])
 			}
 			r.Hops = append(r.Hops, h)
 			walkFrom = b

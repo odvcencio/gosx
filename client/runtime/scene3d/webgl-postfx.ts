@@ -7,7 +7,7 @@ function sceneWebGLPostfxHelpers() {
   return { SCENE_POST_VIEW_POSITION_GLSL: SCENE_POST_VIEW_POSITION_GLSL, createSceneFullscreenQuad: createSceneFullscreenQuad,
     createScenePostFBO: createScenePostFBO, createScenePostProgram: createScenePostProgram, disposeScenePostFBO: disposeScenePostFBO,
     drawSceneFullscreenQuad: drawSceneFullscreenQuad, objectIsSkinned: objectIsSkinned, sceneInvertOrthonormalView: sceneInvertOrthonormalView,
-    scenePBRCreateProgramInfo: scenePBRCreateProgramInfo, scenePBRProgramReady: scenePBRProgramReady, scenePBRRenderTruth: scenePBRRenderTruth,
+    scenePBRCreateProgramInfo: sceneWebGLMotionProgramInfo, scenePBRProgramReady: scenePBRProgramReady, scenePBRRenderTruth: scenePBRRenderTruth,
     sceneWaterUniformLocation: sceneWaterUniformLocation };
 }
 // sceneWebGLPostfxModule returns an object with inert's methods. The first
@@ -212,4 +212,24 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     samples: function() { return curSamples; },
     dispose: dispose,
   };
+}
+
+// A temporal chain can disappear while KHR_parallel_shader_compile still
+// owns its programs. Retire those initializers before releasing GL objects.
+function sceneWebGLMotionProgramInfo(...args: Parameters<typeof scenePBRCreateProgramInfo>) {
+  const info = scenePBRCreateProgramInfo(...args), gl = args[0];
+  if (!info) return null;
+  info.dispose = function() {
+    const pending = scenePBRProgramStates.get(info.program);
+    if (pending?.status === "failed") return;
+    if (pending?.status === "pending") {
+      scenePBRCompileContexts.get(gl)?.pending.delete(pending);
+      pending.programInitializers = [];
+      pending.status = "failed";
+    }
+    gl.deleteProgram(info.program);
+    gl.deleteShader(info.vertexShader);
+    gl.deleteShader(info.fragmentShader);
+  };
+  return info;
 }

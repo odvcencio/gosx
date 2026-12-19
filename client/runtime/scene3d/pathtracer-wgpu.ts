@@ -33,6 +33,7 @@ interface PathTracerConfig {
   svgf: boolean;
   svgfIterations: number;
   neuralDenoise?: boolean;
+  denoiseModel?: string;
   neuralUpscaleScale?: number;
   diCandidates: number;
   diSpatialNeighbors: number;
@@ -56,6 +57,7 @@ interface PathTracerCreateOptions {
   bvh?: any;
   lights?: PathTracerLightInput[];
   labelPrefix?: string;
+  onResourceReady?: () => void;
 }
 
 interface PathTracerFrameInput {
@@ -91,6 +93,8 @@ interface PathTracerStats {
   convergence: number;
   resets: number;
   resetReason: string;
+  neuralDenoise: string;
+  neuralError: string;
   geometryHash: string;
   lightHash: string;
   frameIndex: number;
@@ -107,6 +111,7 @@ interface PathTracerController {
   setBVH: (bvhHandle: any) => void;
   setLights: (lights: PathTracerLightInput[]) => void;
   resetAccumulation: () => void;
+  loadDenoiseWeights: (bytes: ArrayBuffer | ArrayBufferView) => void;
   render: (encoder: any, frame?: PathTracerFrameInput) => boolean;
   resize: (width: number, height: number) => void;
   outputView: () => any;
@@ -121,7 +126,9 @@ interface PathTracerController {
 (function () {
   const MAX_PT_LIGHTS = 64;
   const PT_LIGHT_FLOATS = 16; // 64 bytes per light
-  const PT_UNIFORM_FLOATS = 76; // 304 bytes
+  const PT_UNIFORM_FLOATS = 84;
+  const PT_UNIFORM_STRIDE = 512; // 336 bytes rounded up to WebGPU uniform alignment
+  const PATH_QUEUE_HEADER = 16;  // active count and padding before the first vec4
   const GBUFFER_FLOATS = 20; // 80 bytes per pixel
   const PATH_STATE_FLOATS = 20; // 80 bytes per path (incl. carried hit normal/material)
   const DI_RES_FLOATS = 8; // 32 bytes per reservoir
@@ -130,8 +137,9 @@ interface PathTracerController {
   const PT_PIXEL_BYTES = Math.max(GBUFFER_FLOATS, PATH_STATE_FLOATS, DI_RES_FLOATS, GI_RES_FLOATS) * 4;
 
   function pathTracerPixelLimit(limits: any): number {
-    return Math.floor(Math.min(limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
-      limits?.maxBufferSize ?? Infinity) / PT_PIXEL_BYTES);
+    const bytes = Math.min(limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
+      limits?.maxBufferSize ?? Infinity);
+    return Math.max(0, Math.floor((bytes - PATH_QUEUE_HEADER) / PT_PIXEL_BYTES));
   }
 
   function pathTracerResolution(device: any, width: number, height: number): [number, number] {
@@ -149,7 +157,7 @@ interface PathTracerController {
     const limits = (device && device.limits) || (adapter && adapter.limits) || null;
     if (pathTracerPixelLimit(limits) < 1) return false;
     if (limits) {
-      if (typeof limits.maxStorageBuffersPerShaderStage === "number" && limits.maxStorageBuffersPerShaderStage < 10) {
+      if (typeof limits.maxStorageBuffersPerShaderStage === "number" && limits.maxStorageBuffersPerShaderStage < 8) {
         return false;
       }
       if (typeof limits.maxComputeInvocationsPerWorkgroup === "number" && limits.maxComputeInvocationsPerWorkgroup < 64) {
@@ -203,6 +211,7 @@ interface PathTracerController {
       svgf: s.svgf !== false,
       svgfIterations: Math.max(1, Math.min(5, (s.svgfIterations ?? d.svgfIterations) | 0)),
       neuralDenoise: s.neuralDenoise === true,
+      denoiseModel: typeof s.denoiseModel === "string" ? s.denoiseModel.trim() : "",
       neuralUpscaleScale: Math.max(0.5, Math.min(2.0, s.neuralUpscaleScale ?? (d.neuralUpscaleScale ?? 1.0))),
       diCandidates: Math.max(1, Math.min(32, (s.diCandidates ?? d.diCandidates) | 0)),
       diSpatialNeighbors: Math.max(0, Math.min(8, (s.diSpatialNeighbors ?? d.diSpatialNeighbors) | 0)),
@@ -322,7 +331,7 @@ interface PathTracerController {
     "    invViewProj: mat4x4f,",
     "    viewProj: mat4x4f,",
     "    prevViewProj: mat4x4f,",
-    "    cameraPos: vec4f,",      // xyz, frameIndex
+    "    cameraPos: vec4f,",      // xyz, signed frameIndex (negative rejects stale history)
     "    cameraForward: vec4f,",  // xyz, aperture
     "    cameraRight: vec4f,",    // xyz, focusDistance
     "    cameraUp: vec4f,",       // xyz, sampleCount
@@ -352,6 +361,8 @@ interface PathTracerController {
     "    pixelSeed: vec4u,",       // pixelX, pixelY, rngState, bouncedSpec
     "    hitNormalMat: vec4f,",    // xyz, bitcast<f32>(materialIndex) of last hit surface
     "};",
+    "struct PTReadQueue { count: u32, paths: array<PTPathState> };",
+    "struct PTWriteQueue { count: atomic<u32>, paths: array<PTPathState> };",
     "struct PTQueueCounters {",
     "    activeCount: atomic<u32>,",
     "    nextCount: atomic<u32>,",
@@ -561,15 +572,16 @@ interface PathTracerController {
     WGSL_PT_TYPES,
     "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
     "@group(1) @binding(1) var<storage, read_write> gbuffer: array<PTGBuffer>;",
-    "@group(1) @binding(2) var<storage, read_write> pathQueueA: array<PTPathState>;",
-    "@group(1) @binding(3) var<storage, read_write> counters: PTQueueCounters;",
+    "@group(1) @binding(2) var<storage, read_write> pathQueueA: PTWriteQueue;",
+    "@group(1) @binding(3) var<storage, read_write> giRes: array<PTGIReservoir>;",
     "@group(1) @binding(4) var directTex: texture_storage_2d<rgba16float, write>;",
+    "@group(1) @binding(5) var indirectTex: texture_storage_2d<rgba16float, write>;",
     "@compute @workgroup_size(8, 8, 1) fn ptRaygen(@builtin(global_invocation_id) gid: vec3u) {",
     "    let w = ptParams.screenMeta.x;",
     "    let h = ptParams.screenMeta.y;",
     "    if (gid.x >= w || gid.y >= h) { return; }",
     "    let pxIdx = gid.y * w + gid.x;",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 71993u + 17u + ptParams.restirMeta.w * 2654435761u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 71993u + 17u + ptParams.restirMeta.w * 2654435761u));",
     "    let jx = ptRand(&rng) - 0.5;",
     "    let jy = ptRand(&rng) - 0.5;",
     "    let uv = (vec2f(gid.xy) + 0.5 + vec2f(jx, jy)) / vec2f(f32(w), f32(h));",
@@ -593,6 +605,8 @@ interface PathTracerController {
     "    if (hit.hit == 0u) {",
     "        gbuffer[pxIdx] = PTGBuffer(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));",
     "        textureStore(directTex, vec2i(gid.xy), vec4f(ptSky(rayDir, ptParams), 1.0));",
+    "        textureStore(indirectTex, vec2i(gid.xy), vec4f(0.0));",
+    "        giRes[pxIdx] = PTGIReservoir();",
     "        return;",
     "    }",
     "    let surf = bvhSampleSurface(hit, rayDir);",
@@ -614,8 +628,8 @@ interface PathTracerController {
     "    );",
     "    let emis = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
     "    textureStore(directTex, vec2i(gid.xy), vec4f(emis, 1.0));",
-    "    let slot = atomicAdd(&counters.activeCount, 1u);",
-    "    pathQueueA[slot] = PTPathState(",
+    "    let slot = atomicAdd(&pathQueueA.count, 1u);",
+    "    pathQueueA.paths[slot] = PTPathState(",
     "        vec4f(worldP + surf.normal * 0.002, hit.t),",
     "        vec4f(rayDir, 0.0),",
     "        vec4f(1.0, 1.0, 1.0, f32(surf.frontFace)),",
@@ -674,7 +688,7 @@ interface PathTracerController {
     "        diResOut[pxIdx] = PTDIReservoir(vec4f(0.0), vec4f(0.0));",
     "        return;",
     "    }",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 19349663u + 101u + ptParams.restirMeta.w * 83492791u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 19349663u + 101u + ptParams.restirMeta.w * 83492791u));",
     "    let P = gb.worldPosDepth.xyz;",
     "    let N = normalize(gb.normalRough.xyz);",
     "    let V = normalize(ptParams.cameraPos.xyz - P);",
@@ -753,7 +767,7 @@ interface PathTracerController {
     "        return;",
     "    }",
     "    let prev = prevRes[u32(prevPx.y) * w + u32(prevPx.x)];",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 83492791u + 313u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 83492791u + 313u));",
     "    var wSum = cur.weightMeta.w * cur.weightMeta.y * cur.weightMeta.z;",
     "    var selIdx = bitcast<u32>(cur.lightPosIdx.w);",
     "    var selPdf = cur.weightMeta.w;",
@@ -793,7 +807,7 @@ interface PathTracerController {
     "        return;",
     "    }",
     "    let center = inRes[pxIdx];",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 2971215073u + 997u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 2971215073u + 997u));",
     "    let P = gb.worldPosDepth.xyz;",
     "    let N = normalize(gb.normalRough.xyz);",
     "    let V = normalize(ptParams.cameraPos.xyz - P);",
@@ -853,18 +867,21 @@ interface PathTracerController {
 
   const WGSL_PT_PREPARE_INDIRECT = [
     WGSL_PT_TYPES,
-    "@group(0) @binding(0) var<storage, read_write> counters: PTQueueCounters;",
+    "@group(0) @binding(0) var<storage, read> inHeader: array<u32, 4>;",
     "@group(0) @binding(1) var<storage, read_write> indirectBuf: array<u32, 4>;",
+    "@group(0) @binding(2) var<storage, read_write> outHeader: array<u32, 4>;",
     "@compute @workgroup_size(1, 1, 1) fn ptPrepareIndirect() {",
-    "    let activeN = atomicLoad(&counters.activeCount);",
-    "    indirectBuf[0] = (activeN + 63u) / 64u;",
-    "    indirectBuf[1] = 1u;",
+    "    let groups = (inHeader[0] + 63u) / 64u;",
+    "    indirectBuf[0] = min(groups, 65535u);",
+    "    indirectBuf[1] = max(1u, (groups + 65534u) / 65535u);",
     "    indirectBuf[2] = 1u;",
-    "    indirectBuf[3] = activeN;",
-    "    atomicStore(&counters.nextCount, 0u);",
+    "    indirectBuf[3] = inHeader[0];",
+    "    outHeader[0] = 0u;",
     "}",
   ].join("\n");
 
+  // Compatibility source for callers using the original two-counter ABI.
+  // The controller now swaps queues with their counts in the same allocation.
   const WGSL_PT_PROMOTE_QUEUE = [
     WGSL_PT_TYPES,
     "@group(0) @binding(0) var<storage, read_write> counters: PTQueueCounters;",
@@ -880,17 +897,14 @@ interface PathTracerController {
     WGSL_PT_TYPES,
     WGSL_PT_BSDF,
     "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
-    "@group(1) @binding(1) var<storage, read> gbuffer: array<PTGBuffer>;",
-    "@group(1) @binding(2) var<storage, read> pathQueueIn: array<PTPathState>;",
-    "@group(1) @binding(3) var<storage, read_write> pathQueueOut: array<PTPathState>;",
-    "@group(1) @binding(4) var<storage, read_write> counters: PTQueueCounters;",
+    "@group(1) @binding(2) var<storage, read> pathQueueIn: PTReadQueue;",
+    "@group(1) @binding(3) var<storage, read_write> pathQueueOut: PTWriteQueue;",
     "@group(1) @binding(5) var<storage, read_write> giRes: array<PTGIReservoir>;",
     "@group(1) @binding(6) var indirectTex: texture_storage_2d<rgba16float, write>;",
-    "@group(1) @binding(7) var prevIndirectTex: texture_2d<f32>;",
     "@compute @workgroup_size(64, 1, 1) fn ptWavefrontExtend(@builtin(global_invocation_id) gid: vec3u) {",
-    "    let activeN = atomicLoad(&counters.activeCount);",
-    "    if (gid.x >= activeN) { return; }",
-    "    let state = pathQueueIn[gid.x];",
+    "    let pathIndex = gid.y * (65535u * 64u) + gid.x;",
+    "    if (pathIndex >= pathQueueIn.count) { return; }",
+    "    let state = pathQueueIn.paths[pathIndex];",
     "    let w = ptParams.screenMeta.x;",
     "    let pxIdx = state.pixelSeed.y * w + state.pixelSeed.x;",
     "    var rng = state.pixelSeed.z;",
@@ -902,15 +916,22 @@ interface PathTracerController {
     "    let mat = bvhMaterials[matIdx];",
     "    let samp = ptSampleBSDF(mat, prevNormal, V, u32(state.throughputFlags.w), &rng);",
     "    let nextThroughput = state.throughputFlags.rgb * samp.weight;",
-    "    if (ptLuminance(nextThroughput) < 1e-4) { return; }",
+    "    if (ptLuminance(nextThroughput) < 1e-4) {",
+    "        if (bounce == 0u) {",
+    "            giRes[pxIdx] = PTGIReservoir();",
+    "            textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(0.0));",
+    "        }",
+    "        return;",
+    "    }",
     "    let hit = bvhTraceStacklessClosest(prevPos, samp.dir, 0.002, 1e6);",
     "    if (hit.hit == 0u) {",
     "        let skyRad = ptClampRad(nextThroughput * ptSky(samp.dir, ptParams), ptParams.sunDir.w);",
-    "        let prevSky = select(vec3f(0.0), textureLoad(prevIndirectTex, vec2i(state.pixelSeed.xy), 0).rgb, bounce > 0u);",
     "        let skyLum = ptLuminance(skyRad);",
     "        let curSkyRes = giRes[pxIdx];",
-    "        giRes[pxIdx] = PTGIReservoir(select(curSkyRes.samplePos, vec4f(prevPos + samp.dir * 100.0, 1.0), bounce == 0u), select(curSkyRes.sampleNormal, vec4f(-samp.dir, skyLum), bounce == 0u), vec4f(curSkyRes.radianceW.rgb * select(1.0, 0.0, bounce == 0u) + skyRad, select(curSkyRes.radianceW.w, 1.0, bounce == 0u)), select(curSkyRes.weightMeta, vec4f(skyLum, 1.0, 1.0, 0.0), bounce == 0u));",
-    "        textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(ptClampRad(prevSky + skyRad, ptParams.sunDir.w), 1.0));",
+    "        let prevSky = select(curSkyRes.radianceW.rgb, vec3f(0.0), bounce == 0u);",
+    "        let accumulated = ptClampRad(prevSky + skyRad, ptParams.sunDir.w);",
+    "        giRes[pxIdx] = PTGIReservoir(select(curSkyRes.samplePos, vec4f(prevPos + samp.dir * 100.0, 1.0), bounce == 0u), select(curSkyRes.sampleNormal, vec4f(-samp.dir, skyLum), bounce == 0u), vec4f(accumulated, select(curSkyRes.radianceW.w, 1.0, bounce == 0u)), select(curSkyRes.weightMeta, vec4f(skyLum, 1.0, 1.0, 0.0), bounce == 0u));",
+    "        textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(accumulated, 1.0));",
     "        return;",
     "    }",
     "    let hitSurf = bvhSampleSurface(hit, samp.dir);",
@@ -923,16 +944,17 @@ interface PathTracerController {
     "    let directAtHit = ptEvalBSDF(hitMat, hitSurf.normal, -samp.dir, sunL) * ptParams.sunColor.rgb * ptParams.skyColor.w * sunVis;",
     "    let emisAtHit = hitMat.emissiveColorStrength.rgb * hitMat.emissiveColorStrength.w;",
     "    let hitRad = ptClampRad(nextThroughput * (directAtHit + emisAtHit), ptParams.sunDir.w);",
-    "    let prevHit = select(vec3f(0.0), textureLoad(prevIndirectTex, vec2i(state.pixelSeed.xy), 0).rgb, bounce > 0u);",
     "    let lum = ptLuminance(hitRad);",
     "    let curHitRes = giRes[pxIdx];",
-    "    giRes[pxIdx] = PTGIReservoir(select(curHitRes.samplePos, vec4f(hitPos, 1.0), bounce == 0u), select(curHitRes.sampleNormal, vec4f(hitSurf.normal, lum), bounce == 0u), vec4f(curHitRes.radianceW.rgb * select(1.0, 0.0, bounce == 0u) + hitRad, select(curHitRes.radianceW.w, 1.0, bounce == 0u)), select(curHitRes.weightMeta, vec4f(lum, 1.0, 1.0, 0.0), bounce == 0u));",
-    "    textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(ptClampRad(prevHit + hitRad, ptParams.sunDir.w), 1.0));",
+    "    let prevHit = select(curHitRes.radianceW.rgb, vec3f(0.0), bounce == 0u);",
+    "    let accumulated = ptClampRad(prevHit + hitRad, ptParams.sunDir.w);",
+    "    giRes[pxIdx] = PTGIReservoir(select(curHitRes.samplePos, vec4f(hitPos, 1.0), bounce == 0u), select(curHitRes.sampleNormal, vec4f(hitSurf.normal, lum), bounce == 0u), vec4f(accumulated, select(curHitRes.radianceW.w, 1.0, bounce == 0u)), select(curHitRes.weightMeta, vec4f(lum, 1.0, 1.0, 0.0), bounce == 0u));",
+    "    textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(accumulated, 1.0));",
     "    if (bounce + 1u < ptParams.screenMeta.z) {",
     "        let surviveProb = select(1.0, clamp(max(nextThroughput.x, max(nextThroughput.y, nextThroughput.z)), 0.1, 0.95), bounce >= 1u);",
     "        if (ptRand(&rng) < surviveProb) {",
-    "            let nextSlot = atomicAdd(&counters.nextCount, 1u);",
-    "            pathQueueOut[nextSlot] = PTPathState(",
+    "            let nextSlot = atomicAdd(&pathQueueOut.count, 1u);",
+    "            pathQueueOut.paths[nextSlot] = PTPathState(",
     "                vec4f(hitPos + hitSurf.normal * 0.002, hit.t),",
     "                vec4f(samp.dir, f32(bounce + 1u)),",
     "                vec4f(nextThroughput / surviveProb, f32(hitSurf.frontFace)),",
@@ -971,7 +993,7 @@ interface PathTracerController {
     "    let prevPx = clamp(vec2i(prevUV * vec2f(f32(w), f32(h))), vec2i(0), vec2i(i32(w) - 1, i32(h) - 1));",
     "    let prev = prevGI[u32(prevPx.y) * w + u32(prevPx.x)];",
     "    if (prev.samplePos.w < 0.5) { outGI[pxIdx] = cur; return; }",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 4123123u + 59u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 4123123u + 59u));",
     "    let curM = cur.weightMeta.y;",
     "    let prevM = min(prev.weightMeta.y, 16.0);",
     "    var wSum = cur.sampleNormal.w * cur.radianceW.w * curM;",
@@ -1004,7 +1026,7 @@ interface PathTracerController {
     "    let P = gb.worldPosDepth.xyz;",
     "    let N = normalize(gb.normalRough.xyz);",
     "    var chosen = inGI[pxIdx];",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 1597334677u + 41u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 1597334677u + 41u));",
     "    var wSum = chosen.sampleNormal.w * chosen.radianceW.w * chosen.weightMeta.y;",
     "    var totalM = chosen.weightMeta.y;",
     "    let neighbors = ptParams.restirMeta.z;",
@@ -1200,6 +1222,51 @@ interface PathTracerController {
     let currentSampleSubIndex = 0;
     let resets = 0;
     let resetReason = "";
+    let denoiser: any = null;
+    let denoiseState = cfg.neuralDenoise ? "waiting" : "off", denoiseError = "";
+    let request: AbortController | null = null;
+
+    function loadDenoiseWeights(bytes: ArrayBuffer | ArrayBufferView): void {
+      if (disposed || !cfg.neuralDenoise) return;
+      const api = (globalThis as any).__gosx_scene3d_neural_denoise_api;
+      if (!api?.createNeuralDenoiser) throw new Error("pathtracer: neural-ml is unavailable");
+      const next = api.createNeuralDenoiser(device, { width: cfg.width, height: cfg.height, pathTracer: true });
+      try {
+        const model = next.loadWeights(bytes);
+        if (model.config.kind !== "neural_denoise") throw new Error("pathtracer: expected a neural_denoise model");
+      } catch (error) {
+        next.dispose();
+        throw error;
+      }
+      request?.abort();
+      request = null;
+      denoiser?.dispose();
+      denoiser = next;
+      denoiseState = "ready";
+      denoiseError = "";
+      sampleCount = 0;
+      resetReason = "neural-model";
+    }
+
+    function requestDenoiser(): void {
+      if (denoiseState !== "waiting" || !cfg.denoiseModel) return;
+      const mll = (globalThis as any).__gosx_scene3d_neural_mll_api;
+      if (!mll?.loadMLShaderBytes) return;
+      const pending = new AbortController();
+      request = pending;
+      denoiseState = "loading";
+      mll.loadMLShaderBytes(cfg.denoiseModel, pending.signal).then((bytes: Uint8Array) => {
+        if (disposed || request !== pending) return;
+        request = null;
+        loadDenoiseWeights(bytes);
+        opts?.onResourceReady?.();
+      }).catch((error: any) => {
+        if (disposed || pending.signal.aborted) return;
+        request = null;
+        denoiseState = "failed";
+        denoiseError = String(error?.message || error);
+      });
+    }
     let lastViewProj: Float32Array | null = null;
     const prevRayViewProjBuf = new Float32Array(16);
     let hasPrevRayViewProj = false;
@@ -1212,13 +1279,28 @@ interface PathTracerController {
     let fallbackBVH: any = null;
     let packedLights = packLights(opts && opts.lights);
     const zeroCounters = new Uint32Array([0, 0, 0, 0]);
+    // A pipeline may return a new wrapper on each getBindGroupLayout call.
+    // Cache by pipeline and compare the actual buffers after a BVH rebuild.
     const bvhBindGroupCache = new WeakMap<object, WeakMap<object, any>>();
-    const getBVHBindGroup = (bvh: any, layout: any): any => {
-      let byLayout = bvhBindGroupCache.get(bvh);
-      if (!byLayout) { byLayout = new WeakMap<object, any>(); bvhBindGroupCache.set(bvh, byLayout); }
-      let bindGroup = byLayout.get(layout);
-      if (!bindGroup) { bindGroup = bvh.createBindGroup(device, layout); byLayout.set(layout, bindGroup); }
-      return bindGroup;
+    const bvhNames = ["header", "nodes", "triIndices", "triangles", "shading", "materials"];
+    const completeBVH = [0, 1, 2, 3, 4, 5], visibilityBVH = [0, 1, 2, 3, 5], materialBVH = [5];
+    const getBVHBindGroup = (bvh: any, pipe: any, slots = completeBVH): any => {
+      let byPipeline = bvhBindGroupCache.get(bvh);
+      if (!byPipeline) { byPipeline = new WeakMap(); bvhBindGroupCache.set(bvh, byPipeline); }
+      const buffers = bvh.getBuffers?.();
+      const cached = byPipeline.get(pipe);
+      if (cached) {
+        let same = true;
+        if (buffers) for (let i = 0; i < slots.length; ++i) {
+          if (cached.entries[i].resource.buffer !== buffers[bvhNames[slots[i]!]!]) { same = false; break; }
+        }
+        if (same) return cached.group;
+      }
+      const layout = pipe.getBindGroupLayout(0);
+      const entries = buffers && slots.map(binding => ({ binding, resource: { buffer: buffers[bvhNames[binding]!] } }));
+      const group = entries ? device.createBindGroup({ layout, entries }) : bvh.createBindGroup(device, layout);
+      byPipeline.set(pipe, { entries, group });
+      return group;
     };
     const bgCache = new Map<string, any>();
     let diFlip = 0;
@@ -1238,7 +1320,8 @@ interface PathTracerController {
       return bg;
     };
 
-    const uniformData = new ArrayBuffer(PT_UNIFORM_FLOATS * 4);
+    const uniformSlots = cfg.samplesPerPixel * (cfg.svgf ? cfg.svgfIterations : 1);
+    const uniformData = new ArrayBuffer(PT_UNIFORM_STRIDE * uniformSlots);
     const uniformF32 = new Float32Array(uniformData);
     const uniformU32 = new Uint32Array(uniformData);
 
@@ -1249,11 +1332,6 @@ interface PathTracerController {
     });
     device.queue.writeBuffer(lightBuffer, 0, packedLights.buffer);
 
-    const countersBuffer = device.createBuffer({
-      label: prefix + "counters",
-      size: 16,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
     const indirectBuffer = device.createBuffer({
       label: prefix + "indirect",
       size: 16,
@@ -1272,7 +1350,6 @@ interface PathTracerController {
 
     let directTex: { tex: any; view: any } | null = null;
     let indirectTex: { tex: any; view: any } | null = null;
-    let indirectPrevTex: { tex: any; view: any } | null = null;
     let svgfHistA: { tex: any; view: any } | null = null;
     let svgfHistB: { tex: any; view: any } | null = null;
     let svgfMomA: { tex: any; view: any } | null = null;
@@ -1309,16 +1386,16 @@ interface PathTracerController {
 
       const stor = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
       gbufferBuffer = device.createBuffer({ label: prefix + "gbuffer", size: pxCount * GBUFFER_FLOATS * 4, usage: stor });
-      pathQueueA = device.createBuffer({ label: prefix + "paths-a", size: pxCount * PATH_STATE_FLOATS * 4, usage: stor });
-      pathQueueB = device.createBuffer({ label: prefix + "paths-b", size: pxCount * PATH_STATE_FLOATS * 4, usage: stor });
-      diResPrev = device.createBuffer({ label: prefix + "di-res-prev", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
-      diResCurr = device.createBuffer({ label: prefix + "di-res-curr", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
-      diResTemp = device.createBuffer({ label: prefix + "di-res-temp", size: pxCount * DI_RES_FLOATS * 4, usage: stor });
-      giResPrev = device.createBuffer({ label: prefix + "gi-res-prev", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
+      pathQueueA = device.createBuffer({ label: prefix + "paths-a", size: PATH_QUEUE_HEADER + pxCount * PATH_STATE_FLOATS * 4, usage: stor });
+      pathQueueB = device.createBuffer({ label: prefix + "paths-b", size: PATH_QUEUE_HEADER + pxCount * PATH_STATE_FLOATS * 4, usage: stor });
+      diResPrev = cfg.restirDI ? device.createBuffer({ label: prefix + "di-res-prev", size: pxCount * DI_RES_FLOATS * 4, usage: stor }) : null;
+      diResCurr = cfg.restirDI ? device.createBuffer({ label: prefix + "di-res-curr", size: pxCount * DI_RES_FLOATS * 4, usage: stor }) : null;
+      diResTemp = cfg.restirDI ? device.createBuffer({ label: prefix + "di-res-temp", size: pxCount * DI_RES_FLOATS * 4, usage: stor }) : null;
+      giResPrev = cfg.restirGI ? device.createBuffer({ label: prefix + "gi-res-prev", size: pxCount * GI_RES_FLOATS * 4, usage: stor }) : null;
       giResCurr = device.createBuffer({ label: prefix + "gi-res-curr", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
-      giResTemp = device.createBuffer({ label: prefix + "gi-res-temp", size: pxCount * GI_RES_FLOATS * 4, usage: stor });
+      giResTemp = cfg.restirGI ? device.createBuffer({ label: prefix + "gi-res-temp", size: pxCount * GI_RES_FLOATS * 4, usage: stor }) : null;
 
-      destroyTex(directTex); destroyTex(indirectTex); destroyTex(indirectPrevTex);
+      destroyTex(directTex); destroyTex(indirectTex);
       destroyTex(svgfHistA); destroyTex(svgfHistB);
       destroyTex(svgfMomA); destroyTex(svgfMomB);
       destroyTex(svgfPing); destroyTex(svgfPong);
@@ -1326,15 +1403,15 @@ interface PathTracerController {
 
       directTex = makeTex("direct", w, h);
       indirectTex = makeTex("indirect", w, h);
-      indirectPrevTex = makeTex("indirect-prev", w, h);
-      svgfHistA = makeTex("svgf-hist-a", w, h);
-      svgfHistB = makeTex("svgf-hist-b", w, h);
-      svgfMomA = makeTex("svgf-mom-a", w, h);
-      svgfMomB = makeTex("svgf-mom-b", w, h);
+      svgfHistA = cfg.svgf ? makeTex("svgf-hist-a", w, h) : null;
+      svgfHistB = cfg.svgf ? makeTex("svgf-hist-b", w, h) : null;
+      svgfMomA = cfg.svgf ? makeTex("svgf-mom-a", w, h) : null;
+      svgfMomB = cfg.svgf ? makeTex("svgf-mom-b", w, h) : null;
       svgfPing = makeTex("svgf-ping", w, h);
-      svgfPong = makeTex("svgf-pong", w, h);
+      svgfPong = cfg.neuralDenoise || (cfg.svgf && cfg.svgfIterations > 1) ? makeTex("svgf-pong", w, h) : null;
       accumA = makeTex("accum-a", w, h);
       accumB = makeTex("accum-b", w, h);
+      denoiser?.resize(w, h);
       bgCache.clear();
       diFlip = giFlip = svgfFlip = accumFlip = 0;
       lastBlitSrcView = lastBlitDstView = lastBlitBG = null;
@@ -1384,17 +1461,16 @@ interface PathTracerController {
       };
       const U = "uniform", RO = "read-only-storage", RW = "storage";
       pipelines = {
-        raygen: makeCompute("raygen", WGSL_PT_RAYGEN_PRIMARY, "ptRaygen", [bvhEntries, [bufEntry(0, U), bufEntry(1, RW), bufEntry(2, RW), bufEntry(3, RW), storeEntry(4)]]),
-        diInitial: makeCompute("di-init", WGSL_PT_RESTIR_DI_INITIAL, "ptRestirDIInitial", [bvhEntries, [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RW)]]),
-        diTemporal: makeCompute("di-temp", WGSL_PT_RESTIR_DI_TEMPORAL, "ptRestirDITemporal", [bvhEntries, [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RO), bufEntry(4, RO), bufEntry(5, RW)]]),
-        diSpatial: makeCompute("di-spat", WGSL_PT_RESTIR_DI_SPATIAL, "ptRestirDISpatial", [bvhEntries, [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RO), bufEntry(4, RW), storeEntry(5)]]),
-        prepIndirect: makeCompute("prep-ind", WGSL_PT_PREPARE_INDIRECT, "ptPrepareIndirect", [[bufEntry(0, RW), bufEntry(1, RW)]]),
-        promoteQueue: makeCompute("promote-queue", WGSL_PT_PROMOTE_QUEUE, "ptPromoteQueue", [[bufEntry(0, RW)]]),
-        extend: makeCompute("extend", WGSL_PT_WAVEFRONT_EXTEND, "ptWavefrontExtend", [bvhEntries, [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RW), bufEntry(4, RW), bufEntry(5, RW), storeEntry(6), texEntry(7)]]),
-        giTemporal: makeCompute("gi-temp", WGSL_PT_RESTIR_GI_TEMPORAL, "ptRestirGITemporal", [[bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RO), bufEntry(4, RW)]]),
-        giSpatial: makeCompute("gi-spat", WGSL_PT_RESTIR_GI_SPATIAL, "ptRestirGISpatial", [bvhEntries, [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RW), storeEntry(4)]]),
-        svgfTemporal: makeCompute("svgf-temp", WGSL_PT_SVGF_TEMPORAL, "svgfTemporal", [[bufEntry(0, U), bufEntry(1, RO), texEntry(2), texEntry(3), texEntry(4), texEntry(5), storeEntry(6), storeEntry(7)]]),
-        svgfAtrous: makeCompute("svgf-atrous", WGSL_PT_SVGF_ATROUS, "svgfAtrous", [[bufEntry(0, U), bufEntry(1, RO), texEntry(2), texEntry(3), storeEntry(4)]]),
+        raygen: makeCompute("raygen", WGSL_PT_RAYGEN_PRIMARY, "ptRaygen", [bvhEntries, [bufEntry(0, U), bufEntry(1, RW), bufEntry(2, RW), bufEntry(3, RW), storeEntry(4), storeEntry(5)]]),
+        diInitial: cfg.restirDI && makeCompute("di-init", WGSL_PT_RESTIR_DI_INITIAL, "ptRestirDIInitial", [visibilityBVH.map(n => bvhEntries[n]), [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RW)]]),
+        diTemporal: cfg.restirDI && makeCompute("di-temp", WGSL_PT_RESTIR_DI_TEMPORAL, "ptRestirDITemporal", [materialBVH.map(n => bvhEntries[n]), [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RO), bufEntry(4, RO), bufEntry(5, RW)]]),
+        diSpatial: cfg.restirDI && makeCompute("di-spat", WGSL_PT_RESTIR_DI_SPATIAL, "ptRestirDISpatial", [visibilityBVH.map(n => bvhEntries[n]), [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RO), bufEntry(4, RW), storeEntry(5)]]),
+        prepIndirect: makeCompute("prep-ind", WGSL_PT_PREPARE_INDIRECT, "ptPrepareIndirect", [[bufEntry(0, RO), bufEntry(1, RW), bufEntry(2, RW)]]),
+        extend: makeCompute("extend", WGSL_PT_WAVEFRONT_EXTEND, "ptWavefrontExtend", [bvhEntries, [bufEntry(0, U), bufEntry(2, RO), bufEntry(3, RW), bufEntry(5, RW), storeEntry(6)]]),
+        giTemporal: cfg.restirGI && makeCompute("gi-temp", WGSL_PT_RESTIR_GI_TEMPORAL, "ptRestirGITemporal", [[bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RO), bufEntry(4, RW)]]),
+        giSpatial: cfg.restirGI && makeCompute("gi-spat", WGSL_PT_RESTIR_GI_SPATIAL, "ptRestirGISpatial", [bvhEntries, [bufEntry(0, U), bufEntry(1, RO), bufEntry(2, RO), bufEntry(3, RW), storeEntry(4)]]),
+        svgfTemporal: cfg.svgf && makeCompute("svgf-temp", WGSL_PT_SVGF_TEMPORAL, "svgfTemporal", [[bufEntry(0, U), bufEntry(1, RO), texEntry(2), texEntry(3), texEntry(4), texEntry(5), storeEntry(6), storeEntry(7)]]),
+        svgfAtrous: cfg.svgf && makeCompute("svgf-atrous", WGSL_PT_SVGF_ATROUS, "svgfAtrous", [[bufEntry(0, U), bufEntry(1, RO), texEntry(2), texEntry(3), storeEntry(4)]]),
         accumulate: makeCompute("accum", WGSL_PT_ACCUMULATE, "ptAccumulate", [[bufEntry(0, U), texEntry(1), texEntry(2), storeEntry(3)]]),
         combineDI: makeCompute("combine-di", WGSL_PT_COMBINE, "ptCombineDirectIndirect", [[bufEntry(0, U), texEntry(1), texEntry(2), storeEntry(3)]]),
         blitHDR: makeCompute("blit-hdr", WGSL_PT_BLIT_HDR, "ptBlitHDR", [[bufEntry(0, U), texEntry(1), storeEntry(2)]]),
@@ -1409,25 +1485,28 @@ interface PathTracerController {
       }
     };
 
-    const writeUniforms = (frame: PathTracerFrameInput | undefined, atrousStep: number, targetBuf: any): void => {
+    // One upload covers all subsamples and filter steps. A bind group
+    // selects a distinct aligned slice, even when recorded before submit.
+    const writeUniforms = (frame: PathTracerFrameInput | undefined, samples: number, historyValid = true): void => {
       writeMat4(0, frame && frame.invViewProj);
       writeMat4(16, frame && frame.viewProj);
       writeMat4(32, (frame && frame.prevViewProj) || effectivePrevViewProj || (frame && frame.viewProj));
 
-      const cp = (frame && frame.cameraPos) || [0, 1.5, 4];
-      const cf = (frame && frame.cameraForward) || [0, 0, -1];
-      const cr = (frame && frame.cameraRight) || [1, 0, 0];
-      const cu = (frame && frame.cameraUp) || [0, 1, 0];
+      const cp = frame?.cameraPos;
+      const cf = frame?.cameraForward;
+      const cr = frame?.cameraRight;
+      const cu = frame?.cameraUp;
 
-      uniformF32[48] = cp[0] ?? 0; uniformF32[49] = cp[1] ?? 1.5; uniformF32[50] = cp[2] ?? 4;
-      uniformF32[51] = frameIndex;
-      uniformF32[52] = cf[0] ?? 0; uniformF32[53] = cf[1] ?? 0; uniformF32[54] = cf[2] ?? -1;
+      uniformF32[48] = cp?.[0] ?? 0; uniformF32[49] = cp?.[1] ?? 1.5; uniformF32[50] = cp?.[2] ?? 4;
+      // Keep the noise sequence independent of history invalidation. The temporal
+      // passes reject nonpositive frame numbers on the first sample after a cut.
+      uniformF32[51] = historyValid ? frameIndex : -frameIndex;
+      uniformF32[52] = cf?.[0] ?? 0; uniformF32[53] = cf?.[1] ?? 0; uniformF32[54] = cf?.[2] ?? -1;
       uniformF32[55] = cfg.aperture;
-      uniformF32[56] = cr[0] ?? 1; uniformF32[57] = cr[1] ?? 0; uniformF32[58] = cr[2] ?? 0;
+      uniformF32[56] = cr?.[0] ?? 1; uniformF32[57] = cr?.[1] ?? 0; uniformF32[58] = cr?.[2] ?? 0;
       uniformF32[59] = cfg.focusDistance;
-      uniformF32[60] = cu[0] ?? 0; uniformF32[61] = cu[1] ?? 1; uniformF32[62] = cu[2] ?? 0;
+      uniformF32[60] = cu?.[0] ?? 0; uniformF32[61] = cu?.[1] ?? 1; uniformF32[62] = cu?.[2] ?? 0;
       uniformF32[63] = sampleCount;
-
       uniformU32[64] = cfg.width >>> 0;
       uniformU32[65] = cfg.height >>> 0;
       uniformU32[66] = cfg.maxBounces >>> 0;
@@ -1440,43 +1519,29 @@ interface PathTracerController {
 
       uniformF32[72] = cfg.skyColor[0]; uniformF32[73] = cfg.skyColor[1]; uniformF32[74] = cfg.skyColor[2];
       uniformF32[75] = cfg.sunIntensity;
-      // Expand uniform buffer for sunDir + sunColor if needed? Wait: PT_UNIFORM_FLOATS = 76 only goes up to 75!
-      // Let's keep sunDir + sunColor inside a 84-float buffer (336 bytes).
-      void atrousStep;
-      void targetBuf;
-    };
-
-    const fullUniformData = new ArrayBuffer(84 * 4);
-    const fullF32 = new Float32Array(fullUniformData);
-    const fullU32 = new Uint32Array(fullUniformData);
-
-    const writeFullUniforms = (frame: PathTracerFrameInput | undefined, atrousStep: number, targetBuf: any): void => {
-      writeUniforms(frame, atrousStep, targetBuf);
-      fullF32.set(uniformF32, 0);
-      fullF32[76] = cfg.sunDirection[0]; fullF32[77] = cfg.sunDirection[1]; fullF32[78] = cfg.sunDirection[2];
-      fullF32[79] = cfg.clampRadiance;
-      fullF32[80] = cfg.sunColor[0]; fullF32[81] = cfg.sunColor[1]; fullF32[82] = cfg.sunColor[2];
-      fullF32[83] = atrousStep;
-      if (targetBuf === mainUniformBuffer) {
-        device.queue.writeBuffer(targetBuf, currentSampleSubIndex * 512, fullUniformData);
-      } else {
-        device.queue.writeBuffer(targetBuf, 0, fullUniformData);
+      uniformF32[76] = cfg.sunDirection[0]; uniformF32[77] = cfg.sunDirection[1]; uniformF32[78] = cfg.sunDirection[2];
+      uniformF32[79] = cfg.clampRadiance;
+      uniformF32[80] = cfg.sunColor[0]; uniformF32[81] = cfg.sunColor[1]; uniformF32[82] = cfg.sunColor[2];
+      const iterations = cfg.svgf && !denoiser ? cfg.svgfIterations : 1;
+      const words = PT_UNIFORM_STRIDE / 4;
+      for (let iter = 0; iter < iterations; ++iter) {
+        for (let sample = 0; sample < samples; ++sample) {
+          const offset = (iter * cfg.samplesPerPixel + sample) * words;
+          if (offset) uniformU32.copyWithin(offset, 0, PT_UNIFORM_FLOATS);
+          if (sample > 0) uniformF32[offset + 51] = frameIndex;
+          uniformF32[offset + 63] = sampleCount + sample + 1;
+          uniformU32[offset + 71] = sample;
+          uniformF32[offset + 83] = 1 << iter;
+        }
       }
+      const used = ((iterations - 1) * cfg.samplesPerPixel + samples - 1) * PT_UNIFORM_STRIDE + PT_UNIFORM_FLOATS * 4;
+      device.queue.writeBuffer(mainUniformBuffer, 0, uniformData, 0, used);
     };
 
     const mainUniformBuffer = device.createBuffer({
-      label: prefix + "params-full",
-      size: 512 * Math.max(1, cfg.samplesPerPixel),
+      label: prefix + "params-full", size: uniformData.byteLength,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    const atrousUniformBuffers: any[] = [];
-    for (let i = 0; i < 5; i++) {
-      atrousUniformBuffers.push(device.createBuffer({
-        label: `${prefix}atrous-params-${i}`,
-        size: 84 * 4,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      }));
-    }
 
     const setLights = (lights: PathTracerLightInput[]): void => {
       if (disposed) return;
@@ -1504,6 +1569,7 @@ interface PathTracerController {
 
     const render = (encoder: any, frame?: PathTracerFrameInput): boolean => {
       if (disposed || !cfg.enabled || !encoder) return false;
+      if (cfg.neuralDenoise) requestDenoiser();
       if (frame && frame.bvh) bvhHandle = frame.bvh;
       if (frame && frame.lights) setLights(frame.lights);
       const activeBVH = ensureBVHHandle();
@@ -1566,7 +1632,7 @@ interface PathTracerController {
         lastBlitBG = device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+            { binding: 0, resource: { buffer: mainUniformBuffer, offset: 0, size: PT_UNIFORM_FLOATS * 4 } },
             { binding: 1, resource: srcView },
             { binding: 2, resource: dstView },
           ],
@@ -1580,7 +1646,7 @@ interface PathTracerController {
       const converged = cfg.progressive && cfg.maxFrames > 0 && sampleCount >= cfg.maxFrames;
       if (converged && !(frame && frame.forceRender)) {
         if (frame && frame.hdrOutputView && accumA) {
-          writeFullUniforms(frame, 1, mainUniformBuffer);
+          writeUniforms(frame, 1);
           const blitPass = beginCompute(encoder, "pt-blit-hdr", frame);
           const pipe = pipelines.blitHDR;
           blitPass.setPipeline(pipe);
@@ -1596,18 +1662,21 @@ interface PathTracerController {
         return true;
       }
 
+      const historyValid = sampleCount > 0;
       if (!cfg.progressive) sampleCount = 0;
-      for (let sampleSubIndex = 0; sampleSubIndex < cfg.samplesPerPixel; sampleSubIndex++) {
+      const sampleTotal = cfg.progressive && cfg.maxFrames > 0 && !frame?.forceRender
+        ? Math.min(cfg.samplesPerPixel, cfg.maxFrames - sampleCount) : cfg.samplesPerPixel;
+      writeUniforms(frame, sampleTotal, historyValid);
+      for (let sampleSubIndex = 0; sampleSubIndex < sampleTotal; sampleSubIndex++) {
         currentSampleSubIndex = sampleSubIndex;
         sampleCount++;
-        writeFullUniforms(frame, 1, mainUniformBuffer);
 
         // Clear queue counters in encoder order for every subsample; queue writes issued
         // while recording would otherwise all target the same counter state.
         if (typeof encoder.clearBuffer === "function") {
-          encoder.clearBuffer(countersBuffer, 0, 16);
+          encoder.clearBuffer(pathQueueA, 0, PATH_QUEUE_HEADER);
         } else {
-          device.queue.writeBuffer(countersBuffer, 0, zeroCounters);
+          device.queue.writeBuffer(pathQueueA, 0, zeroCounters);
         }
 
       // 1. Primary Raygen + G-Buffer
@@ -1615,15 +1684,16 @@ interface PathTracerController {
         const pass = beginCompute(encoder, "pt-raygen", frame);
         const pipe = pipelines.raygen;
         pass.setPipeline(pipe);
-        pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe.getBindGroupLayout(0)));
-        pass.setBindGroup(1, cachedBG("raygen", () => device.createBindGroup({
+        pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe));
+        pass.setBindGroup(1, cachedBG("raygen|" + giFlip, () => device.createBindGroup({
           layout: pipe.getBindGroupLayout(1),
           entries: [
-            { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+            { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
             { binding: 1, resource: { buffer: gbufferBuffer } },
             { binding: 2, resource: { buffer: pathQueueA } },
-            { binding: 3, resource: { buffer: countersBuffer } },
+            { binding: 3, resource: { buffer: giResCurr } },
             { binding: 4, resource: directTex!.view },
+            { binding: 5, resource: indirectTex!.view },
           ],
         })));
         pass.dispatchWorkgroups(wgX, wgY, 1);
@@ -1636,11 +1706,11 @@ interface PathTracerController {
           const pass = beginCompute(encoder, "pt-di-init", frame);
           const pipe = pipelines.diInitial;
           pass.setPipeline(pipe);
-          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe, visibilityBVH));
           pass.setBindGroup(1, cachedBG("diInit|" + diFlip, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(1),
             entries: [
-              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: lightBuffer } },
               { binding: 3, resource: { buffer: diResCurr } },
@@ -1653,11 +1723,11 @@ interface PathTracerController {
           const pass = beginCompute(encoder, "pt-di-temporal", frame);
           const pipe = pipelines.diTemporal;
           pass.setPipeline(pipe);
-          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe, materialBVH));
           pass.setBindGroup(1, cachedBG("diTemp|" + diFlip, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(1),
             entries: [
-              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: lightBuffer } },
               { binding: 3, resource: { buffer: diResCurr } },
@@ -1672,11 +1742,11 @@ interface PathTracerController {
           const pass = beginCompute(encoder, "pt-di-spatial", frame);
           const pipe = pipelines.diSpatial;
           pass.setPipeline(pipe);
-          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe, visibilityBVH));
           pass.setBindGroup(1, cachedBG("diSpat|" + diFlip, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(1),
             entries: [
-              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: lightBuffer } },
               { binding: 3, resource: { buffer: diResTemp } },
@@ -1692,36 +1762,20 @@ interface PathTracerController {
       // 3. Wavefront Indirect Bounces via Indirect Dispatch
       let qIn = pathQueueA;
       let qOut = pathQueueB;
-      let indDst = (cfg.maxBounces & 1) === 1 ? indirectTex! : indirectPrevTex!;
-      let indSrc = indDst === indirectTex ? indirectPrevTex! : indirectTex!;
+      // Active counts travel with their queues. Preparation reads only
+      // the input header and resets the next output header. Completed rays
+      // leave their accumulated value in the one shared indirect image.
       for (let bounce = 0; bounce < cfg.maxBounces; bounce++) {
-        if (bounce > 0 && typeof encoder.copyTextureToTexture === "function") {
-          // Preserve the accumulated radiance for pixels whose paths terminated
-          // on an earlier bounce before active paths write this ping-pong target.
-          encoder.copyTextureToTexture({ texture: indSrc.tex }, { texture: indDst.tex }, [cfg.width, cfg.height, 1]);
-        }
-        if (bounce > 0) {
-          const pass = beginCompute(encoder, `pt-promote-queue-${bounce}`, frame);
-          const pipe = pipelines.promoteQueue;
-          pass.setPipeline(pipe);
-          pass.setBindGroup(0, cachedBG("promote", () => device.createBindGroup({
-            layout: pipe.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: { buffer: countersBuffer } },
-            ],
-          })));
-          pass.dispatchWorkgroups(1, 1, 1);
-          pass.end();
-        }
         {
           const pass = beginCompute(encoder, `pt-prep-ind-${bounce}`, frame);
           const pipe = pipelines.prepIndirect;
           pass.setPipeline(pipe);
-          pass.setBindGroup(0, cachedBG("prepInd", () => device.createBindGroup({
+          pass.setBindGroup(0, cachedBG("prepInd|" + (qIn === pathQueueA ? 0 : 1), () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(0),
             entries: [
-              { binding: 0, resource: { buffer: countersBuffer } },
+              { binding: 0, resource: { buffer: qIn, size: PATH_QUEUE_HEADER } },
               { binding: 1, resource: { buffer: indirectBuffer } },
+              { binding: 2, resource: { buffer: qOut, size: PATH_QUEUE_HEADER } },
             ],
           })));
           pass.dispatchWorkgroups(1, 1, 1);
@@ -1731,26 +1785,22 @@ interface PathTracerController {
           const pass = beginCompute(encoder, `pt-extend-${bounce}`, frame);
           const pipe = pipelines.extend;
           pass.setPipeline(pipe);
-          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe.getBindGroupLayout(0)));
-          const indKey = "extend|" + (qIn === pathQueueA ? 0 : 1) + "|" + giFlip + "|" + (indDst === indirectTex ? 0 : 1);
+          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe));
+          const indKey = "extend|" + (qIn === pathQueueA ? 0 : 1) + "|" + giFlip;
           pass.setBindGroup(1, cachedBG(indKey, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(1),
             entries: [
-              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
-              { binding: 1, resource: { buffer: gbufferBuffer } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 2, resource: { buffer: qIn } },
               { binding: 3, resource: { buffer: qOut } },
-              { binding: 4, resource: { buffer: countersBuffer } },
               { binding: 5, resource: { buffer: giResCurr } },
-              { binding: 6, resource: indDst.view },
-              { binding: 7, resource: indSrc.view },
+              { binding: 6, resource: indirectTex!.view },
             ],
           })));
           pass.dispatchWorkgroupsIndirect(indirectBuffer, 0);
           pass.end();
         }
         const tmp = qIn; qIn = qOut; qOut = tmp;
-        const tmpInd = indSrc; indSrc = indDst; indDst = tmpInd;
       }
 
       // 4. ReSTIR GI (Temporal + Spatial)
@@ -1762,7 +1812,7 @@ interface PathTracerController {
           pass.setBindGroup(0, cachedBG("giTemp|" + giFlip, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(0),
             entries: [
-              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: giResCurr } },
               { binding: 3, resource: { buffer: giResPrev } },
@@ -1776,11 +1826,11 @@ interface PathTracerController {
           const pass = beginCompute(encoder, "pt-gi-spatial", frame);
           const pipe = pipelines.giSpatial;
           pass.setPipeline(pipe);
-          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe.getBindGroupLayout(0)));
+          pass.setBindGroup(0, getBVHBindGroup(activeBVH, pipe));
           pass.setBindGroup(1, cachedBG("giSpat|" + giFlip, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(1),
             entries: [
-              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: { buffer: giResTemp } },
               { binding: 3, resource: { buffer: giResCurr } },
@@ -1795,7 +1845,7 @@ interface PathTracerController {
       // 5. SVGF Spatio-Temporal Variance-Guided Denoiser
       let finalFrameView = indirectTex!.view;
       let finalTag = "ind";
-      if (cfg.svgf) {
+      if (cfg.svgf && !denoiser) {
         {
           const pass = beginCompute(encoder, "pt-svgf-temporal", frame);
           const pipe = pipelines.svgfTemporal;
@@ -1803,7 +1853,7 @@ interface PathTracerController {
           pass.setBindGroup(0, cachedBG("svgfTemp|" + svgfFlip, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(0),
             entries: [
-              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: directTex!.view },
               { binding: 3, resource: indirectTex!.view },
@@ -1824,8 +1874,6 @@ interface PathTracerController {
         let dstTex = svgfPing!;
         let srcTag = "h" + svgfFlip;
         for (let iter = 0; iter < cfg.svgfIterations; iter++) {
-          const step = 1 << iter;
-          writeFullUniforms(frame, step, atrousUniformBuffers[iter]!);
           const pass = beginCompute(encoder, `pt-svgf-atrous-${iter}`, frame);
           const pipe = pipelines.svgfAtrous;
           pass.setPipeline(pipe);
@@ -1834,7 +1882,7 @@ interface PathTracerController {
           pass.setBindGroup(0, cachedBG(atrousKey, () => device.createBindGroup({
             layout: pipe.getBindGroupLayout(0),
             entries: [
-              { binding: 0, resource: { buffer: atrousUniformBuffers[iter]! } },
+              { binding: 0, resource: { buffer: mainUniformBuffer, offset: (iter * cfg.samplesPerPixel + currentSampleSubIndex) * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
               { binding: 1, resource: { buffer: gbufferBuffer } },
               { binding: 2, resource: srcTex.view },
               { binding: 3, resource: svgfMomA!.view },
@@ -1856,7 +1904,7 @@ interface PathTracerController {
         pass.setBindGroup(0, cachedBG("combineDI", () => device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+            { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
             { binding: 1, resource: directTex!.view },
             { binding: 2, resource: indirectTex!.view },
             { binding: 3, resource: svgfPing!.view },
@@ -1868,17 +1916,15 @@ interface PathTracerController {
         finalTag = "p0";
       }
 
-      // Optional neural denoising is supplied by the gated neural-ml feature.
-      // Keep the regular path tracer output when the feature is unavailable.
-      if (cfg.neuralDenoise && typeof window !== "undefined") {
-        const neuralDenoise = (window as any).__gosx_scene3d_neural_denoise_api;
-        if (typeof neuralDenoise?.denoise === "function") {
-          const denoisedView = neuralDenoise.denoise({ device, encoder, frame, input: finalFrameView });
-          if (denoisedView) {
-            finalFrameView = denoisedView;
-            finalTag = "neural";
-          }
-        }
+      // The trained pass replaces SVGF once the model is ready. The combine
+      // pass wrote ping. Reuse pong and the existing accumulation history.
+      if (denoiser) {
+        denoiser.encode(encoder, {
+          noisyView: finalFrameView, historyView: accumA!.view, gbuffer: gbufferBuffer,
+          outputView: svgfPong!.view, reset: !historyValid && currentSampleSubIndex === 0,
+        });
+        finalFrameView = svgfPong!.view;
+        finalTag = "neural";
       }
 
       // 6. Progressive Accumulation
@@ -1889,7 +1935,7 @@ interface PathTracerController {
         pass.setBindGroup(0, cachedBG("accum|" + finalTag + "|" + accumFlip, () => device.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * 512, size: 84 * 4 } },
+            { binding: 0, resource: { buffer: mainUniformBuffer, offset: currentSampleSubIndex * PT_UNIFORM_STRIDE, size: PT_UNIFORM_FLOATS * 4 } },
             { binding: 1, resource: finalFrameView },
             { binding: 2, resource: accumA!.view },
             { binding: 3, resource: accumB!.view },
@@ -1947,7 +1993,9 @@ interface PathTracerController {
         lightCount: packedLights.count,
         restirDI: cfg.restirDI,
         restirGI: cfg.restirGI,
-        svgf: cfg.svgf,
+        svgf: cfg.svgf && !denoiser,
+        neuralDenoise: denoiseState,
+        neuralError: denoiseError,
         progressive: cfg.progressive,
       };
     };
@@ -1956,6 +2004,7 @@ interface PathTracerController {
       prepare,
       setBVH: (handle: any) => { bvhHandle = handle; sampleCount = 0; resetReason = "bvh"; },
       setLights: (lights: PathTracerLightInput[]) => { setLights(lights); sampleCount = 0; resetReason = "lights"; },
+      loadDenoiseWeights,
       resetAccumulation: () => { sampleCount = 0; resetReason = "manual"; },
       render,
       resize: (width: number, height: number) => {
@@ -1974,16 +2023,18 @@ interface PathTracerController {
       dispose: () => {
         if (disposed) return;
         disposed = true;
+        request?.abort();
+        request = null;
+        denoiser?.dispose();
+        denoiser = null;
         mainUniformBuffer.destroy?.();
-        for (const b of atrousUniformBuffers) b.destroy?.();
         lightBuffer.destroy?.();
-        countersBuffer.destroy?.();
         indirectBuffer.destroy?.();
         gbufferBuffer?.destroy?.();
         pathQueueA?.destroy?.(); pathQueueB?.destroy?.();
         diResPrev?.destroy?.(); diResCurr?.destroy?.(); diResTemp?.destroy?.();
         giResPrev?.destroy?.(); giResCurr?.destroy?.(); giResTemp?.destroy?.();
-        directTex?.tex.destroy?.(); indirectTex?.tex.destroy?.(); indirectPrevTex?.tex.destroy?.();
+        directTex?.tex.destroy?.(); indirectTex?.tex.destroy?.();
         svgfHistA?.tex.destroy?.(); svgfHistB?.tex.destroy?.();
         svgfMomA?.tex.destroy?.(); svgfMomB?.tex.destroy?.();
         svgfPing?.tex.destroy?.(); svgfPong?.tex.destroy?.();
@@ -2073,6 +2124,8 @@ interface PathTracerController {
       normCfg.restirGI ? 1 : 0,
       normCfg.svgf ? normCfg.svgfIterations : 0,
       normCfg.progressive ? 1 : 0,
+      normCfg.neuralDenoise ? 1 : 0,
+      normCfg.denoiseModel,
     ].join("|");
 
     const ownerKey = resolvePTOwnerKey(ctx, device) || device;
@@ -2107,6 +2160,7 @@ interface PathTracerController {
       state.controller?.dispose();
       state.controller = createController(device, {
         config: mergedCfg,
+        onResourceReady: ctx.onResourceReady || ctx.owner?.gpuRes?.textureCache?._gosxGeneration?.onResourceReady,
         host: ctx.host || (ctx.inlineTiming != null ? { inlineTiming: Boolean(ctx.inlineTiming) } : undefined),
         bvh: activeBVH,
         lights,

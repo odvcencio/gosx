@@ -2,14 +2,16 @@ package headless
 
 import (
 	"encoding/binary"
-	"fmt"
+	"errors"
 	"image"
 	"image/color"
 	"math"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/render/gpu"
+	"m31labs.dev/gosx/render/internal/litmaps"
 )
 
 // ComputeExecutor is the interface for a CPU-side implementation of a named
@@ -35,6 +37,7 @@ type Device struct {
 	queue            *Queue
 	surface          *Surface
 	computeExecutors map[string]ComputeExecutor
+	postExecutors    sync.Map // render pass label -> PostExecutor
 }
 
 // New creates a headless device targeting a width×height RGBA framebuffer.
@@ -117,40 +120,39 @@ func (d *Device) CreateBuffer(desc gpu.BufferDesc) (gpu.Buffer, error) {
 }
 
 func (d *Device) CreateTexture(desc gpu.TextureDesc) (gpu.Texture, error) {
-	w := desc.Width
-	if w <= 0 {
-		w = 1
+	w, h := desc.Width, desc.Height
+	if w <= 0 || h <= 0 || desc.DepthOrArrayLayers < 0 || desc.MipLevelCount < 0 {
+		return nil, errors.New("headless: invalid texture dimensions")
 	}
-	h := desc.Height
-	if h <= 0 {
-		h = 1
+	layers, mips := max(1, desc.DepthOrArrayLayers), max(1, desc.MipLevelCount)
+	// A single software image must fit the address space, including all
+	// layers, optional RGBA conversion storage, and the full mip chain.
+	// Check divisions before products so malformed dimensions cannot wrap.
+	const maxBytes = 256 << 20
+	if w > 16384 || h > 16384 || layers > 16384 {
+		return nil, errors.New("headless: texture dimension exceeds 16384")
 	}
-	layers := desc.DepthOrArrayLayers
-	if layers <= 0 {
-		layers = 1
+	if mips > 32 {
+		return nil, errors.New("headless: too many mip levels")
 	}
-	mips := desc.MipLevelCount
-	if mips <= 0 {
-		mips = 1
-	}
-	if w > 16384 || h > 16384 || layers > 16384 || mips > 32 {
-		return nil, fmt.Errorf("headless texture dimensions exceed limits: %dx%dx%d with %d mip levels", w, h, layers, mips)
-	}
-	bpp := bytesPerPixel(desc.Format)
-	var allocation int64
+	shared := desc.Format == gpu.FormatRGBA8Unorm || desc.Format == gpu.FormatRGBA8UnormSRGB
+	remaining := maxBytes
 	for level := 0; level < mips; level++ {
 		lw, lh := mipSize(w, h, level)
-		pixels := int64(lw) * int64(lh)
-		allocation += pixels * int64(layers) * int64(bpp)
-		if !desc.Format.HasDepth() {
-			allocation += pixels * 4
+		bpp := bytesPerPixel(desc.Format)
+		if desc.Format.HasDepth() && level == 0 {
+			bpp += 4
 		}
-	}
-	if desc.Format.HasDepth() {
-		allocation += int64(w) * int64(h) * int64(layers) * 4
-	}
-	if allocation > 256<<20 {
-		return nil, fmt.Errorf("headless texture allocation exceeds 256 MiB: %d bytes", allocation)
+		if bpp > 0 && lw > remaining/bpp/lh/layers {
+			return nil, errors.New("headless: texture exceeds allocation limit")
+		}
+		remaining -= lw * lh * layers * bpp
+		if !desc.Format.HasDepth() && !shared {
+			if lw > remaining/4/lh {
+				return nil, errors.New("headless: RGBA conversion exceeds allocation limit")
+			}
+			remaining -= lw * lh * 4
+		}
 	}
 	t := &Texture{width: w, height: h, layers: layers, format: desc.Format, mipLevels: mips}
 	t.dimension = desc.Dimension
@@ -169,8 +171,9 @@ func (d *Device) CreateTexture(desc gpu.TextureDesc) (gpu.Texture, error) {
 		t.mipRGBA = make([][]byte, mips)
 		for level := 0; level < mips; level++ {
 			lw, lh := mipSize(w, h, level)
-			if !desc.Format.HasDepth() && layers == 1 && bpp == 4 && (desc.Format == gpu.FormatRGBA8Unorm || desc.Format == gpu.FormatRGBA8UnormSRGB) {
-				t.mipRGBA[level] = t.mipData[level]
+			if shared {
+				size := lw * lh * 4
+				t.mipRGBA[level] = t.mipData[level][:size:size]
 			} else {
 				t.mipRGBA[level] = make([]byte, lw*lh*4)
 			}
@@ -275,7 +278,9 @@ func (q *Queue) WriteTextureLevelLayer(t gpu.Texture, mipLevel, layer int, data 
 		rowBytes := min(copyW*bpp, len(data)-srcOff, len(dst)-dstOff)
 		copy(dst[dstOff:min(dstOff+rowBytes, len(dst))], data[srcOff:srcOff+rowBytes])
 	}
-	tex.refreshRGBALevel(mipLevel)
+	if tex.format != gpu.FormatRGBA8Unorm && tex.format != gpu.FormatRGBA8UnormSRGB {
+		tex.refreshRGBALevel(mipLevel)
+	}
 }
 
 func (q *Queue) Submit(...gpu.CommandBuffer) {
@@ -585,6 +590,8 @@ type RenderPassEncoder struct {
 	bindGroup     *BindGroup
 	bindGroups    map[int]*BindGroup
 	vertexBuffers map[int]*Buffer
+	indexBuffer   *Buffer
+	indexFormat   gpu.IndexFormat
 }
 
 func (r *RenderPassEncoder) SetPipeline(p gpu.RenderPipeline) {
@@ -612,26 +619,23 @@ func (r *RenderPassEncoder) SetVertexBuffer(slot int, b gpu.Buffer) {
 	}
 }
 
-// SetIndexBuffer and DrawIndexed are not implemented. The bundle renderer
-// draws every mesh non-indexed, so nothing exercises them today. They stay as
-// no-ops rather than panics because a host may bind an index buffer it never
-// draws from. Implement both before adding an indexed path: an indexed draw
-// through this backend renders nothing and reports no error.
-func (r *RenderPassEncoder) SetIndexBuffer(gpu.Buffer, gpu.IndexFormat) {}
+func (r *RenderPassEncoder) SetIndexBuffer(b gpu.Buffer, format gpu.IndexFormat) {
+	r.indexBuffer, _ = b.(*Buffer)
+	r.indexFormat = format
+}
+
 func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstInstance int) {
-	// A fullscreen pass this backend implements runs its fragment stage. The
-	// tone-map, bloom, vignette and colour-grade passes are in that set; read
-	// postFragmentFor in postfx.go for the list and the reason.
+	// Dispatch built-in fullscreen passes and any registered CPU post programs.
 	if r.bindGroup != nil {
 		if dst, ok := r.postDestination(); ok {
-			if shade := postFragmentFor(r.desc.Label, r.bindGroup, dst); shade != nil {
+			if shade := r.postFragment(dst); shade != nil {
 				runPostPass(dst, shade)
 				return
 			}
 		}
 	}
 	if !isFullscreenCopyPass(r.desc.Label) || r.bindGroup == nil {
-		r.rasterizeDraw(vertexCount, instanceCount, firstVertex, firstInstance)
+		r.rasterizeDraw(vertexCount, instanceCount, firstVertex, firstInstance, nil, 0)
 		return
 	}
 	var src *Texture
@@ -659,8 +663,27 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 	}
 }
 
-// DrawIndexed is not implemented. See the note on SetIndexBuffer.
-func (r *RenderPassEncoder) DrawIndexed(int, int, int, int, int) {}
+// DrawIndexed pulls vertices from the original streams so the same index
+// selects position, normal, UV, skin weights and vertex color.
+func (r *RenderPassEncoder) DrawIndexed(indexCount, instanceCount, firstIndex, baseVertex, firstInstance int) {
+	if r.indexBuffer == nil || indexCount < 3 || instanceCount <= 0 || firstIndex < 0 || firstInstance < 0 {
+		return
+	}
+	stride := 2
+	switch r.indexFormat {
+	case gpu.IndexFormatUint32:
+		stride = 4
+	case gpu.IndexFormatUint16:
+	default:
+		return
+	}
+	data := r.indexBuffer.data
+	if firstIndex > len(data)/stride || indexCount > len(data)/stride-firstIndex {
+		return
+	}
+	data = data[firstIndex*stride : (firstIndex+indexCount)*stride]
+	r.rasterizeDraw(indexCount, instanceCount, baseVertex, firstInstance, data, stride)
+}
 func (r *RenderPassEncoder) DrawIndirect(b gpu.Buffer, offset int) {
 	buf, ok := b.(*Buffer)
 	if !ok || buf == nil || offset < 0 || offset+16 > len(buf.data) {
@@ -674,22 +697,8 @@ func (r *RenderPassEncoder) DrawIndirect(b gpu.Buffer, offset int) {
 }
 func (r *RenderPassEncoder) End() {}
 
-// isFullscreenCopyPass reports whether a render pass draws one screen-filling
-// triangle that reads its whole input from the texture at binding zero and that
-// this backend does not shade. Such a pass copies its source through unchanged.
-//
-// Draw asks postFragmentFor first, so a label this backend does shade never
-// reaches the copy. The set that still copies is ambient occlusion, depth of
-// field, anti-aliasing, and every Selena custom pass. The first two read the
-// depth attachment and the last runs author-supplied WGSL, none of which this
-// backend interprets.
-//
-// Read the chain to see why. Each effect clears a scratch target, draws into it,
-// and hands the scratch view to the next stage. The last stage's target becomes
-// the presented image. A dropped draw therefore presents a target that holds
-// only its clear colour, so one authored vignette turned every headless frame
-// into flat black and the backend reported success. A copy makes the effect
-// visibly absent instead, which is honest and keeps the scene.
+// If a fullscreen pass has no CPU implementation or lacks a required input,
+// preserve the source image through the ping-pong chain.
 func isFullscreenCopyPass(label string) bool {
 	switch label {
 	case "bundle.present", "bundle.present.compose", "bundle.fxaa311":
@@ -1428,7 +1437,7 @@ func skinVertex(palette *Buffer, paletteOffset, paletteCount int, pos, normal [3
 	return outPos, normalize3(outNrm), true
 }
 
-func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVertex, firstInstance int) {
+func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVertex, firstInstance int, indices []byte, indexStride int) {
 	if r.pipeline == nil || vertexCount < 3 || instanceCount <= 0 {
 		return
 	}
@@ -1436,6 +1445,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if label == "bundle.particles.render" {
 		r.rasterizeParticles(instanceCount, firstInstance)
 		return
+	}
+	maskedShadow := label == "bundle.shadow.mask"
+	if maskedShadow {
+		label = "bundle.shadow"
 	}
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
@@ -1467,6 +1480,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		colorBuf = nil
 		normalBuf = nil
 		uvBuf = nil
+		if maskedShadow {
+			uvBuf = r.vertexBuffers[2]
+		}
 	}
 	var jointsBuf, weightsBuf, bindPoseBuf *Buffer
 	var paletteBuf *Buffer
@@ -1520,12 +1536,14 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 			instanceStride = stride
 		}
 	}
-	// The lit pipeline shades per pixel. Every other pipeline hands the fill a
-	// finished colour to interpolate.
+	// Masked depth draws need perspective-correct UVs and orientation,
+	// but never the lighting calculations used by the surface pipeline.
 	var shading *litProgram
 	if isLit {
 		program := newLitProgram(lighting, material)
 		shading = &program
+	} else if maskedShadow {
+		shading = &litProgram{material: material, depthOnly: true}
 	}
 	var tri [3]clipVertex
 	var clipScratch [4]clipVertex
@@ -1555,6 +1573,21 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 			valid := true
 			for i := 0; i < 3; i++ {
 				vertex := firstVertex + base + i
+				if indices != nil {
+					offset := (base + i) * indexStride
+					var index uint32
+					if indexStride == 2 {
+						index = uint32(binary.LittleEndian.Uint16(indices[offset:]))
+					} else {
+						index = binary.LittleEndian.Uint32(indices[offset:])
+					}
+					resolved := int64(firstVertex) + int64(index)
+					if resolved < 0 || resolved >= int64(len(posBuf.data)/12) {
+						valid = false
+						break
+					}
+					vertex = int(resolved)
+				}
 				pos, ok := readVec3(posBuf, vertex)
 				if !ok {
 					valid = false
@@ -1613,6 +1646,8 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 						normal = basis.normal(normal)
 					}
 					tri[i].normal = normal
+				} else if maskedShadow {
+					tri[i].uv = readUV(uvBuf, vertex)
 				} else {
 					color := readColor(colorBuf, vertex)
 					tri[i].color = [4]float32{color[0], color[1], color[2], 1}
@@ -2309,7 +2344,7 @@ func clampIndex(i, size int) int {
 }
 
 // materialState is the CPU copy of the Material uniform litWGSL reads at group 1
-// binding 0, plus the five texture views bound beside it.
+// binding 0, plus the nine texture views bound beside it.
 //
 // The byte offsets follow materialUniformBytes in render/bundle/material.go. Add
 // a lane there and add a field here, or the rasterizer shades a material the
@@ -2317,14 +2352,13 @@ func clampIndex(i, size int) int {
 type materialState struct {
 	baseColor      [3]float32
 	opacity        float32
+	alphaCutoff    float32
 	metalness      float32
 	roughness      float32
 	emissiveScale  float32
 	useVertexColor bool
-	// emissive holds the Material.emissive vec4. litWGSL no longer reads it:
-	// the emissive colour comes from the base colour, or from the emissive map
-	// when one is bound. Keep the field so a dedicated emissive colour has a
-	// place to arrive.
+	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
+	// reflectance. Emission comes from the base colour or the emissive map.
 	emissive [3]float32
 
 	clearcoat    float32
@@ -2351,11 +2385,14 @@ type materialState struct {
 	hasMetalMap    bool
 	hasEmissiveMap bool
 
-	baseColorMap textureBinding
-	normalMap    textureBinding
-	roughMap     textureBinding
-	metalMap     textureBinding
-	emissiveMap  textureBinding
+	baseColorMap                                            textureBinding
+	normalMap                                               textureBinding
+	roughMap                                                textureBinding
+	metalMap                                                textureBinding
+	emissiveMap                                             textureBinding
+	mapFlags                                                uint32
+	parallaxScale, occlusionStrength                        float32
+	occlusionMap, heightMap, specIntensityMap, specColorMap textureBinding
 }
 
 // defaultMaterialState matches defaultVertexColorMaterial in render/bundle: a
@@ -2430,6 +2467,12 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
 			state.hasMetalMap = readFloat32At(data, offset+60) >= 0.5
 			state.hasEmissiveMap = readFloat32At(data, offset+64) >= 0.5
+			state.alphaCutoff = readFloat32At(data, offset+68)
+			state.mapFlags = uint32(readFloat32At(data, offset+72))
+			if state.mapFlags&(litmaps.Height|litmaps.ORM) != 0 {
+				state.parallaxScale = clampRange(readFloat32At(data, offset+76), 0, litmaps.MaxScale)
+			}
+			state.occlusionStrength = clamp01f(readFloat32At(data, offset+104))
 			state.clearcoat = readFloat32At(data, offset+80)
 			state.sheen = readFloat32At(data, offset+84)
 			state.transmission = readFloat32At(data, offset+88)
@@ -2460,6 +2503,14 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.metalMap = bind(entry)
 		case 7:
 			state.emissiveMap = bind(entry)
+		case 8:
+			state.occlusionMap = bind(entry)
+		case 9:
+			state.heightMap = bind(entry)
+		case 10:
+			state.specIntensityMap = bind(entry)
+		case 11:
+			state.specColorMap = bind(entry)
 		}
 	}
 	return state
@@ -2803,6 +2854,7 @@ func decodeSceneLights(data []byte, offset int) []sceneLight {
 // and the browser copies still disagree and which one this repository judges
 // correct.
 type litProgram struct {
+	depthOnly bool
 	// orientation is the sign of the current instance's model determinant, set
 	// per instance by rasterizeDraw. Zero means no instance matrix, so no winding
 	// test.
@@ -2883,11 +2935,12 @@ func max32(a, b float32) float32 {
 // texture-space basis of the triangle, which a normal map needs and every other
 // material reads past.
 type fragment struct {
-	base   [3]float32
-	world  [3]float32
-	normal [3]float32
-	uv     [2]float32
-	frame  tangentFrame
+	base            [3]float32
+	world           [3]float32
+	normal          [3]float32
+	uv              [2]float32
+	frame           tangentFrame
+	reliefDepth, ao float32
 }
 
 // tangentFrame is the texture-space tangent of one triangle.
@@ -2901,6 +2954,7 @@ type fragment struct {
 type tangentFrame struct {
 	tangent [3]float32
 	valid   bool
+	flip    bool
 }
 
 // triangleTangent solves the same linear system litWGSL solves with dpdx and
@@ -2926,24 +2980,20 @@ func triangleTangent(verts [3]rasterVertex) tangentFrame {
 	if length3(tangent) < 1e-8 {
 		return tangentFrame{}
 	}
-	return tangentFrame{tangent: tangent, valid: true}
+	// Determine handedness from dP/dv, including mirrored islands.
+	dv := scaleVec3(subVec3(scaleVec3(e2, du1), scaleVec3(e1, du2)), inv)
+	flip := dotVec3(crossVec3(verts[0].normal, tangent), dv) < 0
+	return tangentFrame{tangent: tangent, valid: true, flip: flip}
 }
 
 // perturbNormal rotates the geometric normal by a tangent-space normal map
 // sample. It copies perturbNormal in litWGSL, including the Gram-Schmidt step
 // that squares the tangent against the normal.
 func perturbNormal(geomN [3]float32, frame tangentFrame, sample [3]float32) [3]float32 {
-	if !frame.valid {
+	tangent, bitangent, ok := frame.axes(geomN)
+	if !ok {
 		return geomN
 	}
-	raw := frame.tangent
-	along := dotVec3(geomN, raw)
-	tangent := normalize3([3]float32{
-		raw[0] - float32(geomN[0]*along),
-		raw[1] - float32(geomN[1]*along),
-		raw[2] - float32(geomN[2]*along),
-	})
-	bitangent := normalize3(crossVec3(geomN, tangent))
 	mapped := [3]float32{sample[0]*2 - 1, sample[1]*2 - 1, sample[2]*2 - 1}
 	return normalize3([3]float32{
 		float32(tangent[0]*mapped[0]) + float32(bitangent[0]*mapped[1]) + float32(geomN[0]*mapped[2]),
@@ -3080,14 +3130,14 @@ func (p *litProgram) directLight(
 		switch light.kind {
 		case lightKindAmbient:
 			for i := 0; i < 3; i++ {
-				sum[i] += float32(baseColor[i] * light.color[i] * light.intensity)
+				sum[i] += float32(baseColor[i] * light.color[i] * light.intensity * f.ao)
 			}
 			continue
 		case lightKindHemisphere:
 			hemiBlend := N[1]*0.5 + 0.5
 			for i := 0; i < 3; i++ {
 				hemiColor := mix(light.groundColor[i], light.color[i], hemiBlend)
-				sum[i] += float32(baseColor[i] * hemiColor * light.intensity)
+				sum[i] += float32(baseColor[i] * hemiColor * light.intensity * f.ao)
 			}
 			continue
 		case lightKindRectArea:
@@ -3099,6 +3149,10 @@ func (p *litProgram) directLight(
 		switch light.kind {
 		case lightKindDirectional:
 			L = normalize3([3]float32{-light.direction[0], -light.direction[1], -light.direction[2]})
+			if f.reliefDepth > 0 {
+				attenuation = p.material.reliefShadow(f, L)
+				f.reliefDepth = 0
+			}
 		case lightKindSpot:
 			toLight := subVec3(light.position, f.world)
 			dist := length3(toLight)
@@ -3178,16 +3232,8 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// glTF 2.0 packs roughness in green and metalness in blue. Read the same two
 	// channels litWGSL reads, or a packed texture drives both factors from the
 	// occlusion channel.
-	metalness := m.metalness
-	if m.hasMetalMap {
-		metalness = float32(metalness * m.metalMap.sampleRGB(f.uv)[2])
-	}
-	metalness = clamp01f(metalness)
-	roughness := m.roughness
-	if m.hasRoughMap {
-		roughness = float32(roughness * m.roughMap.sampleRGB(f.uv)[1])
-	}
-	roughness = clampRange(roughness, roughnessFloor, 1)
+	roughness, metalness, ao := m.surfaceFactors(f.uv)
+	f.ao = ao
 	anisotropy := clampSignedUnit(m.anisotropy)
 	roughness = clampRange(float32(roughness*(1-float32(absf(anisotropy)*anisotropyRoughnessGain))), roughnessFloor, 1)
 
@@ -3195,12 +3241,13 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// (min(IOR F0 * colour, 1) * intensity), and F90 its grazing reflectance
 	// (the intensity). A fully metallic surface takes the base colour
 	// exactly, so no dielectric lane can leak in through lerp rounding.
+	specF0, specF90 := m.dielectricAt(f.uv)
 	f0 := [3]float32{
-		mix(m.specularF0[0], baseColor[0], metalness),
-		mix(m.specularF0[1], baseColor[1], metalness),
-		mix(m.specularF0[2], baseColor[2], metalness),
+		mix(specF0[0], baseColor[0], metalness),
+		mix(specF0[1], baseColor[1], metalness),
+		mix(specF0[2], baseColor[2], metalness),
 	}
-	f90 := mix(m.specularF90, float32(1), metalness)
+	f90 := mix(specF90, float32(1), metalness)
 	if metalness >= 1 {
 		f0 = baseColor
 		f90 = 1
@@ -3213,11 +3260,11 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// form tinted the diffuse by the metallic Fresnel and double-counted the
 	// base colour; the browser copy still does. See the divergence ledger.
 	fresnel := fresnelSchlick(f0, f90, VdotH)
-	fdiel := fresnelSchlick(m.specularF0, m.specularF90, VdotH)
+	fdiel := fresnelSchlick(specF0, specF90, VdotH)
 	kD := float32((1 - max32(fdiel[0], max32(fdiel[1], fdiel[2]))) * (1 - metalness))
 
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	color := p.directLight(f, N, V, baseColor, f0, f90, m.specularF0, m.specularF90, metalness, roughness, NdotV)
+	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
@@ -3227,7 +3274,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	for i := 0; i < 3; i++ {
 		envDiffuse := float32(l.ambientColor[i]*l.ambientColor[3]) +
 			float32(l.skyColor[i]*hemi) + float32(l.groundColor[i]*(1-hemi))
-		ambient[i] = float32(envDiffuse * baseColor[i])
+		ambient[i] = float32(envDiffuse * baseColor[i] * ao)
 		color[i] += ambient[i]
 	}
 
@@ -3238,7 +3285,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		diffuseEnv := l.envCube.sampleCube(rotateEnvY(N, rotation))
 		reflected := reflect3(V, N)
 		specularEnv := l.envCube.sampleCube(rotateEnvY(reflected, rotation))
-		gain := float32(l.envParams[0] * l.envParams[2])
+		gain := float32(l.envParams[0] * l.envParams[2] * ao)
 		roughFade := 1 - float32(roughness*envSpecularRoughFade)
 		for i := 0; i < 3; i++ {
 			cubeDiffuse := float32(diffuseEnv[i] * baseColor[i] * kD)
@@ -3551,9 +3598,9 @@ type rasterVertex struct {
 // shadow lands on.
 func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litProgram) {
 	// The texture-space basis is a property of the triangle, so solve it once
-	// outside the pixel loop, and only when a normal map is bound.
+	// outside the pixel loop, and only for a normal or height map.
 	var frame tangentFrame
-	if shading != nil && shading.material.hasNormalMap {
+	if shading != nil && !shading.depthOnly && (shading.material.hasNormalMap || shading.material.parallaxScale > 0) {
 		frame = triangleTangent(verts)
 	}
 	pts := [3][2]float32{
@@ -3613,12 +3660,26 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 					base:  [3]float32{out[0], out[1], out[2]},
 					frame: frame,
 				}
-				for i := 0; i < 3; i++ {
-					frag.world[i] = float32(verts[0].world[i]*p0) + float32(verts[1].world[i]*p1) + float32(verts[2].world[i]*p2)
-					frag.normal[i] = float32(verts[0].normal[i]*p0) + float32(verts[1].normal[i]*p1) + float32(verts[2].normal[i]*p2)
-				}
 				for i := 0; i < 2; i++ {
 					frag.uv[i] = float32(verts[0].uv[i]*p0) + float32(verts[1].uv[i]*p1) + float32(verts[2].uv[i]*p2)
+				}
+				if !shading.depthOnly {
+					for i := 0; i < 3; i++ {
+						frag.world[i] = float32(verts[0].world[i]*p0) + float32(verts[1].world[i]*p1) + float32(verts[2].world[i]*p2)
+						frag.normal[i] = float32(verts[0].normal[i]*p0) + float32(verts[1].normal[i]*p1) + float32(verts[2].normal[i]*p2)
+					}
+					if shading.material.parallaxScale > 0 && frame.valid {
+						shading.displace(&frag)
+					}
+				}
+				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
+					continue
+				}
+				if shading.depthOnly {
+					if target.depthWrite {
+						writeDepth(target.depth, target.depthLayer, x, y, ndcToDepth(depth))
+					}
+					continue
 				}
 				lit := shading.shade(frag)
 				out[0], out[1], out[2] = lit[0], lit[1], lit[2]
@@ -3869,6 +3930,50 @@ func readRasterColor(target rasterTarget, x, y int) color.RGBA {
 		return target.img.RGBAAt(bounds.Min.X+x, bounds.Min.Y+y)
 	}
 	return readTextureRGBA(target.tex, target.texLayer, x, y)
+}
+
+// The cutout test uses the same repeat addressing, half-texel offset
+// and bilinear footprint as the base color. Alpha stays linear in sRGB.
+func (b textureBinding) sampleAlpha(uv [2]float32) float32 {
+	t, layer := b.tex, b.layer
+	if t == nil || t.width < 1 || t.height < 1 {
+		return 1
+	}
+	if t.width == 1 && t.height == 1 {
+		return sampleTexturePixelAlpha(t, layer, 0, 0)
+	}
+	u := fract32(uv[0])
+	v := fract32(uv[1])
+	x := float32(u*float32(t.width)) - 0.5
+	y := float32(v*float32(t.height)) - 0.5
+	x0 := int(math.Floor(float64(x)))
+	y0 := int(math.Floor(float64(y)))
+	tx := x - float32(x0)
+	ty := y - float32(y0)
+	c00 := sampleTexturePixelAlpha(t, layer, x0, y0)
+	c10 := sampleTexturePixelAlpha(t, layer, x0+1, y0)
+	c01 := sampleTexturePixelAlpha(t, layer, x0, y0+1)
+	c11 := sampleTexturePixelAlpha(t, layer, x0+1, y0+1)
+	return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty)
+}
+
+func sampleTexturePixelAlpha(t *Texture, layer, x, y int) float32 {
+	x, y = wrapTextureIndex(x, t.width), wrapTextureIndex(y, t.height)
+	switch t.format {
+	case gpu.FormatRGBA16Float:
+		off := texturePixelIndex(t, layer, x, y)*8 + 6
+		if off >= 0 && off+2 <= len(t.data) {
+			return halfToFloat32(binary.LittleEndian.Uint16(t.data[off:]))
+		}
+		return 0
+	case gpu.FormatRGBA32Float:
+		off := texturePixelIndex(t, layer, x, y)*16 + 12
+		if off >= 0 && off+4 <= len(t.data) {
+			return math.Float32frombits(binary.LittleEndian.Uint32(t.data[off:]))
+		}
+		return 0
+	}
+	return float32(readTextureRGBA(t, layer, x, y).A) / 255
 }
 
 func sampleTextureRGB(t *Texture, layer int, uv [2]float32) [3]float32 {

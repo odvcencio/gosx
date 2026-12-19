@@ -320,6 +320,8 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 
 	modelKey := computeModelCacheKey(opts, input, source, resolve)
 	if cachedModel, cachedWarnings, hit := cache.loadModel(modelKey, outDir); hit {
+		// The same cache entry can be restored in another checkout.
+		cachedModel.Source = filepath.ToSlash(input.Path)
 		return cachedModel, cachedWarnings, modelKey, nil
 	}
 	writtenFiles := map[string][]byte{}
@@ -553,7 +555,6 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 	}
 	payload := struct {
 		Name                  string          `json:"name"`
-		Source                string          `json:"source"`
 		LODRatios             []float64       `json:"lodRatios"`
 		NoLOD                 bool            `json:"noLod"`
 		NoTextures            bool            `json:"noTextures"`
@@ -568,7 +569,6 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 		LODDistanceScale      float64         `json:"lodDistanceScale"`
 	}{
 		Name:                  input.Name,
-		Source:                filepath.ToSlash(input.Path),
 		LODRatios:             ratios,
 		NoLOD:                 opts.NoLOD,
 		NoTextures:            opts.NoTextures,

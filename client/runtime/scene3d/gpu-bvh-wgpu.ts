@@ -1,3 +1,4 @@
+/// <reference path="./bvh-refit.ts" />
 // Shared GPU BVH storage buffer uploader and WGSL stackless/indexed traversal library.
 // Exposed via window.__gosx_scene3d_bvh_wgpu_api.
 
@@ -84,6 +85,8 @@ interface GPUBVHResourceHandle {
   getBindGroupLayout: (device?: any, visibility?: number) => any;
   createBindGroup: (device?: any, layout?: any) => any;
   getPack: () => GPUBVHPackData;
+  /** After editing getPack().triangles, refit bounds and upload changed rows. */
+  refitDirty: (ids: readonly number[] | Uint32Array) => number;
   stats: () => GPUBVHStats;
   dispose: () => void;
   isDisposed: () => boolean;
@@ -890,6 +893,7 @@ interface GPUBVHResourceHandle {
     const uniformUsage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | extraUsage;
 
     let currentPack = normalizePackInput(packOrBytes);
+    const dirty: GPUBVHDirtyIndex = {};
     let disposed = false;
     let cachedLayout: any = null;
     let cachedBindGroup: any = null;
@@ -897,18 +901,6 @@ interface GPUBVHResourceHandle {
     const allocBuffer = (label: string, byteSize: number, usage: number): any => {
       const size = Math.max(16, align16(byteSize));
       return device.createBuffer({ label: prefix + label, size, usage });
-    };
-
-    const writeHeader = (buf: any, pack: GPUBVHPackData): void => {
-      const hdr = new ArrayBuffer(32);
-      const u32 = new Uint32Array(hdr);
-      const f32 = new Float32Array(hdr);
-      u32[0] = pack.nodeCount >>> 0;
-      u32[1] = pack.triCount >>> 0;
-      u32[2] = pack.materialCount >>> 0;
-      u32[3] = 0;
-      f32[4] = pack.worldMin[0]; f32[5] = pack.worldMin[1]; f32[6] = pack.worldMin[2]; f32[7] = 0;
-      device.queue.writeBuffer(buf, 0, hdr);
     };
 
     const writeHeaderFull = (buf: any, pack: GPUBVHPackData): void => {
@@ -923,7 +915,6 @@ interface GPUBVHResourceHandle {
       f32[8] = pack.worldMax[0]; f32[9] = pack.worldMax[1]; f32[10] = pack.worldMax[2]; f32[11] = 0;
       device.queue.writeBuffer(buf, 0, hdr);
     };
-    void writeHeader;
 
     const buffers: GPUBVHBufferSet = {
       header: allocBuffer("header", 48, uniformUsage),
@@ -932,18 +923,6 @@ interface GPUBVHResourceHandle {
       triangles: allocBuffer("triangles", Math.max(TRI_STRIDE_BYTES, currentPack.triangles.byteLength), storageUsage),
       shading: allocBuffer("shading", Math.max(SHADING_STRIDE_BYTES, currentPack.shading.byteLength), storageUsage),
       materials: allocBuffer("materials", Math.max(MATERIAL_STRIDE_BYTES, currentPack.materials.byteLength), storageUsage),
-    };
-
-    const writeTyped = (buf: any, arr: ArrayBufferView): void => {
-      if (arr.byteLength === 0) return;
-      const alignedLen = align16(arr.byteLength);
-      if (alignedLen === arr.byteLength) {
-        device.queue.writeBuffer(buf, 0, arr.buffer, arr.byteOffset, arr.byteLength);
-        return;
-      }
-      const padded = new Uint8Array(alignedLen);
-      padded.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
-      device.queue.writeBuffer(buf, 0, padded.buffer, 0, alignedLen);
     };
 
     const uploadAll = (pack: GPUBVHPackData): void => {
@@ -962,11 +941,11 @@ interface GPUBVHResourceHandle {
       if (resized) cachedBindGroup = null;
 
       writeHeaderFull(buffers.header, pack);
-      writeTyped(buffers.nodes, pack.nodes);
-      writeTyped(buffers.triIndices, pack.triIndices);
-      writeTyped(buffers.triangles, pack.triangles);
-      writeTyped(buffers.shading, pack.shading);
-      writeTyped(buffers.materials, pack.materials);
+      gpuBvhWriteTyped(device, buffers.nodes, pack.nodes);
+      gpuBvhWriteTyped(device, buffers.triIndices, pack.triIndices);
+      gpuBvhWriteTyped(device, buffers.triangles, pack.triangles);
+      gpuBvhWriteTyped(device, buffers.shading, pack.shading);
+      gpuBvhWriteTyped(device, buffers.materials, pack.materials);
     };
 
     uploadAll(currentPack);
@@ -1014,12 +993,14 @@ interface GPUBVHResourceHandle {
       update: (next: GPUBVHPackData | ArrayBuffer | Uint8Array) => {
         if (disposed) return;
         currentPack = normalizePackInput(next);
+        dirty.refitter = undefined;
         uploadAll(currentPack);
       },
       getBuffers: () => buffers,
       getBindGroupLayout,
       createBindGroup,
       getPack: () => currentPack,
+      refitDirty: ids => disposed ? 0 : gpuBvhUploadDirty(device, buffers, currentPack, dirty, ids, writeHeaderFull),
       stats: () => ({
         nodeCount: currentPack.nodeCount,
         triIndexCount: currentPack.triIndexCount,
@@ -1063,7 +1044,7 @@ interface GPUBVHResourceHandle {
     WGSL_BVH_TRAVERSAL_STACKLESS,
     WGSL_BVH_LIBRARY,
     buildTraversalWGSL,
-    refitFromTriangles: gpuBvhBindRefit(normalizePackInput, encodePack, fnv1a64Hex, HEADER_BYTES),
+    refitFromTriangles: gpuBvhBindRefit(normalizePackInput),
     decodePack,
     encodePack,
     buildFromTriangles,
@@ -1997,9 +1978,9 @@ function gpuBvhRefitLeafBounds(nodes: Float32Array, triIndices: Uint32Array, tri
   for (let k = first; k < first + count; k++) {
     const tri = triIndices[k]! * 12;
     for (let v = 0; v < 3; v++) {
-      const x = triangles[tri]! + (v === 0 ? 0 : triangles[tri + 4 * v - 1]!);
-      const y = triangles[tri + 1]! + (v === 0 ? 0 : triangles[tri + 4 * v]!);
-      const z = triangles[tri + 2]! + (v === 0 ? 0 : triangles[tri + 4 * v + 1]!);
+      const x = triangles[tri]! + (v === 0 ? 0 : triangles[tri + 4 * v]!);
+      const y = triangles[tri + 1]! + (v === 0 ? 0 : triangles[tri + 4 * v + 1]!);
+      const z = triangles[tri + 2]! + (v === 0 ? 0 : triangles[tri + 4 * v + 2]!);
       minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
       maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
     }
@@ -2009,7 +1990,7 @@ function gpuBvhRefitLeafBounds(nodes: Float32Array, triIndices: Uint32Array, tri
   nodes[o + 4] = maxX; nodes[o + 5] = maxY; nodes[o + 6] = maxZ;
 }
 
-function gpuBvhRefitFromTriangles(source: GPUBVHPackData, triangles: Float32Array, encodePack: (p: GPUBVHPackData) => Uint8Array, hashHex: (b: Uint8Array) => string, headerBytes: number): GPUBVHPackData {
+function gpuBvhRefitFromTriangles(source: GPUBVHPackData, triangles: Float32Array): GPUBVHPackData {
   if (triangles.length !== source.triCount * 12) throw new Error("GPUBVH refit triangle data length mismatch");
   const nodes = new Float32Array(source.nodes), nodeWords = new Uint32Array(nodes.buffer);
   const triIndices = new Uint32Array(source.triIndices), updatedTriangles = new Float32Array(triangles);
@@ -2019,7 +2000,7 @@ function gpuBvhRefitFromTriangles(source: GPUBVHPackData, triangles: Float32Arra
       gpuBvhRefitLeafBounds(nodes, triIndices, updatedTriangles, i, nodeWords[o + 3]!, triCount);
     } else {
       const leftO = (i + 1) * 8;
-      const rightO = (nodeWords[leftO + 7]! > 0 ? nodeWords[leftO + 3]! : i + 2) * 8;
+      const rightO = (nodeWords[leftO + 7]! > 0 ? i + 2 : nodeWords[leftO + 3]!) * 8;
       nodes[o] = Math.min(nodes[leftO]!, nodes[rightO]!); nodes[o + 1] = Math.min(nodes[leftO + 1]!, nodes[rightO + 1]!); nodes[o + 2] = Math.min(nodes[leftO + 2]!, nodes[rightO + 2]!);
       nodes[o + 4] = Math.max(nodes[leftO + 4]!, nodes[rightO + 4]!); nodes[o + 5] = Math.max(nodes[leftO + 5]!, nodes[rightO + 5]!); nodes[o + 6] = Math.max(nodes[leftO + 6]!, nodes[rightO + 6]!);
     }
@@ -2027,13 +2008,13 @@ function gpuBvhRefitFromTriangles(source: GPUBVHPackData, triangles: Float32Arra
   const worldMin: [number, number, number] = source.nodeCount ? [nodes[0]!, nodes[1]!, nodes[2]!] : [...source.worldMin];
   const worldMax: [number, number, number] = source.nodeCount ? [nodes[4]!, nodes[5]!, nodes[6]!] : [...source.worldMax];
   const result: GPUBVHPackData = { ...source, nodes, triIndices, triangles: updatedTriangles, worldMin, worldMax, digestHex: "" };
-  result.digestHex = hashHex(encodePack(result).subarray(headerBytes));
+  result.digestHex = gpuBvhHashPack(result);
   return result;
 }
 
-function gpuBvhBindRefit(normalizePack: (p: GPUBVHPackData | ArrayBuffer | Uint8Array) => GPUBVHPackData, encodePack: (p: GPUBVHPackData) => Uint8Array, hashHex: (b: Uint8Array) => string, headerBytes: number) {
-  return (packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array, triangles: Float32Array): GPUBVHPackData =>
-    gpuBvhRefitFromTriangles(normalizePack(packOrBytes), triangles, encodePack, hashHex, headerBytes);
+function gpuBvhBindRefit(normalizePack: (p: GPUBVHPackData | ArrayBuffer | Uint8Array) => GPUBVHPackData) {
+  return (packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array, triangles: Float32Array) =>
+    gpuBvhRefitFromTriangles(normalizePack(packOrBytes), triangles);
 }
 
 Object.assign((window as any).__gosx_scene3d_bvh_wgpu_api, {
@@ -2050,3 +2031,48 @@ Object.assign((window as any).__gosx_scene3d_bvh_wgpu_api, {
   getSceneSync: gpuBvhGetSceneSync,
   dispose: gpuBvhDispose,
 });
+
+function gpuBvhWriteTyped(device: any, buf: any, arr: ArrayBufferView): void {
+  if (!arr.byteLength) return;
+  const aligned = Math.ceil(arr.byteLength / 16) * 16;
+  if (aligned === arr.byteLength) {
+    device.queue.writeBuffer(buf, 0, arr.buffer, arr.byteOffset, arr.byteLength);
+    return;
+  }
+  const padded = new Uint8Array(aligned);
+  padded.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
+  device.queue.writeBuffer(buf, 0, padded.buffer, 0, aligned);
+}
+
+type GPUBVHDirtyIndex = { refitter?: ReturnType<typeof createBVHRefitter> };
+
+function gpuBvhUploadDirty(device: any, buffers: GPUBVHBufferSet, pack: GPUBVHPackData,
+  dirty: GPUBVHDirtyIndex, ids: readonly number[] | Uint32Array,
+  writeHeaderFull: (buf: any, pack: GPUBVHPackData) => void): number {
+  if (!ids.length) return 0;
+  dirty.refitter ??= createBVHRefitter(pack);
+  const ranges = dirty.refitter.refit(ids);
+  let written = 0;
+  for (const kind of ["triangles", "nodes"] as const) {
+    const data = pack[kind];
+    for (const { offsetBytes, sizeBytes } of ranges[kind]) {
+      device.queue.writeBuffer(buffers[kind], offsetBytes, data.buffer, data.byteOffset + offsetBytes, sizeBytes);
+      written += sizeBytes;
+    }
+  }
+  if (ranges.nodes[0]?.offsetBytes === 0) {
+    const n = pack.nodes;
+    pack.worldMin = [n[0]!, n[1]!, n[2]!];
+    pack.worldMax = [n[4]!, n[5]!, n[6]!];
+    writeHeaderFull(buffers.header, pack);
+    written += 48;
+  }
+  // Computing a full content hash on every vertex edit would dominate
+  // the refit. Materialize it only for callers requesting the digest.
+  let digest: string | undefined;
+  Object.defineProperty(pack, "digestHex", { enumerable: true, configurable: true,
+    get() { return digest ??= gpuBvhHashPack(pack); },
+    set(value: string) { digest = value; },
+  });
+  return written;
+}

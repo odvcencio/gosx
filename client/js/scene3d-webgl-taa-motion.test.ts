@@ -100,3 +100,38 @@ test("the resolve shader uses a mover's offset only on its own surface and skips
   assert.match(source, /float reactive = max\(maskReactive, waterAt\(world\.xyz\) \? 0\.75 : 0\.0\);/);
   assert.match(source, /fragColor = vec4\(\(v_previous\.xy \/ v_previous\.w - v_current\.xy \/ v_current\.w\) \* 0\.5, v_current\.w, 1\.0\)/);
 });
+
+for (const taa of [false, true]) test("WebGL blur reads object motion with TAA " + (taa ? "on" : "off"), () => {
+  let obj: ReturnType<typeof mover>;
+  const h = motionHarness(() => [obj = mover()]);
+  const received: unknown[] = [];
+  try {
+    const {readBuilt} = require("./built-runtime.ts");
+    vm.runInContext(readBuilt("bootstrap-feature-scene3d-depthfx.js", "utf8"), h.env.context);
+    const fx = h.env.context.__gosx_scene3d_depthfx_api;
+    const run = fx.webglRun;
+    fx.webglRun = function (...args: any[]) {
+      received.push(args.at(-1).velocityView);
+      return run.apply(this, args);
+    };
+    h.bundle.postEffects = [...(taa ? [{kind: "taa"}] : []), {kind: "motionBlur"}];
+    h.frame();
+    assert.ok(!received.at(-1), "cold frame has no object velocity");
+    obj!.modelMatrix[12] = 0.5;
+    h.frame();
+    assert.ok(received.at(-1), "the blur receives a mover target with a fixed camera");
+    assert.equal(Boolean(h.last("u_temporalParams")), taa, "a blur-only frame skips temporal resolve");
+    const target = received.at(-1);
+    obj!.modelMatrix[12] = 0.75;
+    h.frame();
+    assert.equal(received.at(-1), target, "the target is reused");
+    h.frame();
+    assert.ok(!received.at(-1), "a stopped mover cannot leak velocity");
+    h.bundle.postEffects = [{kind:"toneMapping"}];
+    h.frame();
+    h.bundle.postEffects = [{kind:"motionBlur"}];
+    obj!.modelMatrix[12] = 1;
+    h.frame();
+    assert.ok(!received.at(-1), "re-enabling starts with empty history");
+  } finally { h.renderer.dispose(); }
+});

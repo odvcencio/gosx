@@ -199,12 +199,14 @@ var outputs = append([]output{
 			// 10-runtime-scene-core.js used to carry. Only a WebGL page runs it,
 			// so it ships beside 16-scene-webgl.js in the WebGL chunk and here.
 			sourceFile("bootstrap-src/16e-scene-webgl-legacy.ts"),
+			sourceFile("../runtime/scene3d/webgl-material.ts"),
 			sourceFile("../runtime/scene3d/webgl-brdf.ts"),
 			sourceFile("../runtime/scene3d/webgl-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgl-detail.ts"),
 			sourceFile("../runtime/scene3d/webgl-selena-surface.ts"),
 			sourceFile("../runtime/scene3d/webgl-points.ts"),
 			sourceFile("../runtime/scene3d/webgl-vao-ubo.ts"),
+			sourceFile("../runtime/scene3d/webgl-textures.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
@@ -229,6 +231,7 @@ var outputs = append([]output{
 			// from wgpuCreatePostProcessor, which sits outside the renderer
 			// closure, so the packer cannot live inside that closure. It ships
 			// right after 16a because that placement compresses best.
+			sourceFile("../runtime/scene3d/webgpu-material.ts"),
 			sourceFile("../runtime/scene3d/webgpu-brdf.ts"),
 			sourceFile("../runtime/scene3d/webgpu-probes.ts"),
 			sourceFile("../runtime/scene3d/webgpu-clustered-lights.ts"),
@@ -243,12 +246,15 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
+			sourceFile("../runtime/scene3d/webgpu-inspector.ts"),
+			sourceFile("../runtime/scene3d/webgpu-timing.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
 			sourceFile("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-post.ts"),
 			sourceFile("../runtime/scene3d/webgpu-post-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-compose-present-shader.ts"),
 			sourceFile("../runtime/scene3d/webgpu-bloom-bright-shader.ts"),
+			sourceFile("../runtime/scene3d/webgpu-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
@@ -272,6 +278,9 @@ var outputs = append([]output{
 			// variant.
 			sourceFile("bootstrap-src/19a-scene-ktx2.ts"),
 			sourceFile("../runtime/scene3d/gltf-decode-worker.ts"),
+			sourceFile("../runtime/scene3d/gltf-draco.ts"),
+			sourceFile("../runtime/scene3d/gltf-basis.ts"),
+			sourceFile("../runtime/scene3d/gltf-codecs.ts"),
 			sourceFile("../runtime/scene3d/gltf.ts"),
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),
@@ -1266,8 +1275,8 @@ func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error
 }
 
 func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool) (builtBundle, error) {
-	if entry.name == "bootstrap-feature-scene3d-splat.js" {
-		code, rawMap, err := bundleSplatFeatureChunk(needMap)
+	if module := sceneModuleEntry(entry.name); module != "" {
+		code, rawMap, err := bundleSceneModule(entry.name, module, needMap)
 		if err != nil {
 			return builtBundle{}, err
 		}
@@ -1692,6 +1701,25 @@ func writeOutputDependencies(b *strings.Builder, entry output) {
 	b.WriteByte(']')
 }
 
+// compileOutputs keeps the worker pool independent of map iteration. Each
+// worker owns its slot, and the caller gets a complete set or the first
+// error in declaration order.
+func compileOutputs(compile func(output) (builtBundle, error)) (map[string]builtBundle, error) {
+	built := make([]builtBundle, len(outputs))
+	if err := runWorkerPool(len(outputs), func(i int) error {
+		var err error
+		built[i], err = compile(outputs[i])
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	result := make(map[string]builtBundle, len(built))
+	for i, entry := range outputs {
+		result[entry.name] = built[i]
+	}
+	return result, nil
+}
+
 // Run builds or checks runtime bundles using the buildbootstrap command flags.
 // Each call parses its own flags so callers can invoke it more than once.
 func Run(args []string) error {
@@ -1753,7 +1781,12 @@ func Run(args []string) error {
 	manifestPath := filepath.Join(dir, filepath.FromSlash(chunksManifestRel))
 	manifest := chunksManifestJSON()
 
-	compiled := map[string]builtBundle{}
+	compiled, err := compileOutputs(func(entry output) (builtBundle, error) {
+		return buildBundle(dir, entry, *minifier, debugSourcemaps)
+	})
+	if err != nil {
+		return err
+	}
 	if *check {
 		var stale []string
 		recordStale := func(name string) {
@@ -1762,19 +1795,7 @@ func Run(args []string) error {
 		if current, _ := os.ReadFile(manifestPath); string(current) != manifest {
 			recordStale(chunksManifestRel)
 		}
-		builtList := make([]builtBundle, len(outputs))
-		if err := runWorkerPool(len(outputs), func(i int) error {
-			next, err := buildBundle(dir, outputs[i], *minifier, debugSourcemaps)
-			if err != nil {
-				return err
-			}
-			builtList[i] = next
-			return nil
-		}); err != nil {
-			return err
-		}
-		for i, entry := range outputs {
-			compiled[entry.name] = builtList[i]
+		for _, entry := range outputs {
 			if present := checkedInFiles(filepath.Join(dir, entry.name)); len(present) > 0 {
 				recordStale(entry.name + " (not committed: remove " + strings.Join(present, ", ") + ")")
 			}
@@ -1803,25 +1824,13 @@ func Run(args []string) error {
 		if err := updateBundleLockWith(dir, true, *minifier, debugSourcemaps, compiled); err != nil {
 			return err
 		}
-		return writePerfGraph(dir, *perfGraphOut)
+		return writePerfGraph(dir, *perfGraphOut, compiled)
 	}
 
 	if err := os.WriteFile(manifestPath, []byte(manifest), 0o644); err != nil {
 		return err
 	}
-	builtList := make([]builtBundle, len(outputs))
-	if err := runWorkerPool(len(outputs), func(i int) error {
-		built, err := buildBundle(dir, outputs[i], *minifier, debugSourcemaps)
-		if err != nil {
-			return err
-		}
-		builtList[i] = built
-		return nil
-	}); err != nil {
-		return err
-	}
-	for i, entry := range outputs {
-		compiled[entry.name] = builtList[i]
+	for _, entry := range outputs {
 		// Remove files an older build wrote. Bundles are compiled, not committed.
 		for _, stale := range checkedInFiles(filepath.Join(dir, entry.name)) {
 			if err := os.Remove(stale); err != nil {
@@ -1848,5 +1857,5 @@ func Run(args []string) error {
 	if err := updateBundleLockWith(dir, false, *minifier, debugSourcemaps, compiled); err != nil {
 		return err
 	}
-	return writePerfGraph(dir, *perfGraphOut)
+	return writePerfGraph(dir, *perfGraphOut, compiled)
 }

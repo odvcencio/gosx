@@ -3,7 +3,8 @@
   const SCENE_WEBGPU_PROBES = 4;
   const SCENE_WEBGPU_PROBE_WORDS = 20;
   const SCENE_WEBGPU_ENV_BYTES = 80;
-  const SCENE_WEBGPU_PROBE_BUFFER_BYTES = SCENE_WEBGPU_ENV_BYTES + SCENE_WEBGPU_PROBES * SCENE_WEBGPU_PROBE_WORDS * 4;
+  const SCENE_WEBGPU_PROBE_SH_OFFSET = SCENE_WEBGPU_ENV_BYTES + SCENE_WEBGPU_PROBES * SCENE_WEBGPU_PROBE_WORDS * 4;
+  const SCENE_WEBGPU_PROBE_BUFFER_BYTES = SCENE_WEBGPU_PROBE_SH_OFFSET + 7 * 16;
 
   const WGSL_ENVIRONMENT_PROBE = `struct GosxProbeVolume {
     influenceMinFade: vec4f,
@@ -65,7 +66,7 @@ fn gosxLocalImageLight(base: GosxLit, P: vec3f, N: vec3f, V: vec3f, NoV: f32, al
 }`;
   // The global environment fills the uncovered share; overlapping probes share one unit of coverage so two cannot double the light.
 
-  function wgpuSyncEnvironmentProbes(uniformState: any, gpuRes: any, device: any, source: any, ibl: any) {
+  function wgpuSyncEnvironmentProbes(uniformState: any, gpuRes: any, device: any, source: any, ibl: any, encoder?: any) {
     if (!Array.isArray(source) || !source.length) {
       wgpuReleaseProbeArrays(uniformState.localProbes);
       uniformState.localProbes = null;
@@ -73,10 +74,10 @@ fn gosxLocalImageLight(base: GosxLit, P: vec3f, N: vec3f, V: vec3f, NoV: f32, al
     }
     const api = window.__gosx_scene3d_environment_probes_api;
     if (api && (uniformState.localProbes?.source === source || wgpuKTX2API())) {
-      // The lazy chunk gets handles explicitly. Renderer-private property names
-      // are local to the generated WebGPU bundle.
+      // Both public cube handles belong to the same environment. The lazy
+      // probe chunk compares their identities to detect a sky rebake.
       uniformState.localProbes = api.sync(uniformState.localProbes, device, source, gpuRes.textureCache, gpuRes.envUniformBuffer,
-        ibl.active ? ibl.radiance : null, ibl.active ? ibl.irradiance : null, wgpuProbeInputs);
+        ibl.active ? ibl : null, wgpuProbeInputs, encoder);
       return uniformState.localProbes.diagnostics.active;
     }
     if (!uniformState.localProbeLoad) {

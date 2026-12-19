@@ -28,9 +28,9 @@ func TestMaterialBindGroupIncludesNormalMap(t *testing.T) {
 	if !ok {
 		t.Fatalf("material bind group type = %T", res.bindGroup)
 	}
-	// uniform + baseColor tex + sampler + normal + sampler + rough + metal + emissive = 8.
-	if got := len(bg.desc.Entries); got != 8 {
-		t.Fatalf("material bind group entries = %d, want 8", got)
+	// One uniform, two samplers and nine texture views, including fallback views.
+	if got := len(bg.desc.Entries); got != 12 {
+		t.Fatalf("material bind group entries = %d, want 12", got)
 	}
 	if bg.desc.Entries[3].TextureView == nil {
 		t.Fatal("normal-map texture view was not bound")
@@ -46,6 +46,12 @@ func TestMaterialBindGroupIncludesNormalMap(t *testing.T) {
 	}
 	if bg.desc.Entries[7].TextureView == nil {
 		t.Fatal("emissive-map texture view was not bound")
+	}
+	for i, name := range []string{"occlusion or packed ORM", "height", "specular intensity", "specular tint"} {
+		entry := bg.desc.Entries[8+i]
+		if int(entry.Binding) != 8+i || entry.TextureView == nil {
+			t.Fatalf("missing %s texture at binding %d", name, 8+i)
+		}
 	}
 	// Data maps cache under their linear variant key, never the plain
 	// (sRGB color) entry.

@@ -1,7 +1,5 @@
-// WebGL2 motion blur: the same four passes as motion-blur-wgpu.ts. The WebGL2
-// renderer has no per-object velocity target, so only camera motion blurs
-// here: each pixel reprojects through the previous frame's view-projection.
-// Moving objects on a still camera are not blurred on this backend.
+// WebGL2 motion blur combines depth reprojection with the same mover
+// texture as TAA. A scene can request either effect independently.
 (() => {
   const fx = (window as any).__gosx_scene3d_depthfx_api;
   if (!fx || !fx.motionBlurPlan) return;
@@ -16,20 +14,27 @@ out vec4 fragColor;
 `;
 
   const VELOCITY = HEAD + `
-uniform sampler2D u_depth;
+uniform sampler2D u_depth; uniform sampler2D u_movers;
 uniform mat4 u_invViewProj; uniform mat4 u_prevViewProj;
 uniform vec3 u_eye; uniform vec3 u_forward;
 uniform vec4 u_settings; uniform vec2 u_size;
 void main() {
-  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec2 uv = gl_FragCoord.xy / u_size;
+  ivec2 px = ivec2(uv * vec2(textureSize(u_depth, 0)));
   float depth = texelFetch(u_depth, px, 0).r;
-  vec2 uv = (gl_FragCoord.xy) / u_size;
   vec4 world = u_invViewProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-  world /= world.w;
+  float surfaceW = 1.0 / world.w;
+  world *= surfaceW;
   vec2 v = vec2(0.0);
   if (u_settings.z > 0.5) {
     vec4 prev = u_prevViewProj * vec4(world.xyz, 1.0);
     if (prev.w > 0.0) v = prev.xy / prev.w * 0.5 + 0.5 - uv;
+  }
+  // Alpha 1 marks opaque movers. A translucent reactive mask has alpha 2.
+  // The velocity pass has its own depth, so reject hidden movers here.
+  if (u_settings.w > 0.5) {
+    vec4 mover = texelFetch(u_movers, ivec2(uv * vec2(textureSize(u_movers, 0))), 0);
+    if (mover.a > 0.5 && mover.a < 1.5 && abs(mover.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) v = mover.xy;
   }
   vec2 vp = v * u_size * u_settings.x;
   float len = length(vp);
@@ -211,10 +216,13 @@ void main() {
         const vel = program("velocity", VELOCITY);
         gl.useProgram(vel);
         bind(0, depthTex, vel, "u_depth");
+        const movers = frame.velocityView;
+        bind(1, movers || depthTex, vel, "u_movers");
+        if (movers) fx.stats.motionBlur.moverFrames++;
         gl.uniformMatrix4fv(uniform(vel, "u_invViewProj"), false, invVP);
         gl.uniformMatrix4fv(uniform(vel, "u_prevViewProj"), false, prevVP);
         gl.uniform3fv(uniform(vel, "u_eye"), eye); gl.uniform3fv(uniform(vel, "u_forward"), forward);
-        gl.uniform4f(uniform(vel, "u_settings"), plan.strength, plan.maxBlur, 1, 0);
+        gl.uniform4f(uniform(vel, "u_settings"), plan.strength, plan.maxBlur, 1, movers ? 1 : 0);
         gl.uniform2f(uniform(vel, "u_size"), width, height);
         pass(t.velocity.fbo, width, height, vel);
 

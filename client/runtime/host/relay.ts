@@ -38,6 +38,7 @@
     listening: boolean;
     preview?: boolean;
     inboundBuffer?: RelayInbound[];
+    inboundLength?: number;
     isPreview?: () => boolean;
     configure?: (configs: unknown) => void;
     registerPeer?: (target: RelayPeerTarget, origin?: unknown) => void;
@@ -67,6 +68,9 @@
   }
 
   const MESSAGE_TYPE = "gosx:shared-signal";
+  const MAX_PENDING_INBOUND = 256;
+  const MAX_INBOUND_TOTAL_LENGTH = 4 * 1024 * 1024;
+  const MAX_INBOUND_STRING_LENGTH = 64 * 1024;
 
   function ensureRelayState(): RelayState {
     // compatibility.ts creates the namespace even when relay loads before the
@@ -292,11 +296,13 @@
       if (typeof dispatch !== "function") {
         // WASM-side not ready yet — buffer briefly via deferred queue.
         const buffer = state.inboundBuffer || (state.inboundBuffer = []);
-        buffer.push({ name: name, valueJSON: valueJSON, origin: originatingOrigin });
-        let size = buffer.reduce((n, item) => n + item.name.length + item.valueJSON.length, 0);
-        while (buffer.length > 512 || size > 4 * 1024 * 1024) {
-          const dropped = buffer.shift();
-          if (dropped) size -= dropped.name.length + dropped.valueJSON.length;
+        // Keep complete messages only. Truncation can change a name or corrupt JSON.
+        if (buffer.length >= MAX_PENDING_INBOUND || typeof name !== "string" || typeof valueJSON !== "string") return;
+        const length = name.length + valueJSON.length + originatingOrigin.length;
+        const total = (state.inboundLength || 0) + length;
+        if (length <= MAX_INBOUND_STRING_LENGTH && total <= MAX_INBOUND_TOTAL_LENGTH) {
+          buffer.push({ name, valueJSON, origin: originatingOrigin });
+          state.inboundLength = total;
         }
         return;
       }
@@ -327,6 +333,7 @@
     }
     const pending = state.inboundBuffer;
     state.inboundBuffer = [];
+    state.inboundLength = 0;
     for (const item of pending) {
       try {
         dispatch(item.name, item.valueJSON, item.origin);

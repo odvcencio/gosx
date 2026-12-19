@@ -165,7 +165,7 @@ baked normal map and the exported vertex normals as they are.
 | Format | glTF Binary (.glb) | One file per model. `.gltf` with separate files also works. |
 | Mesh > Apply Modifiers | on | The loader never sees Blender modifiers. |
 | Mesh > Normals, Tangents | on | Tangents come from your bake. Without them GoSX computes tangents from the UVs. |
-| Mesh > Compression (Draco) | off | The loader rejects Draco. See "Compression". |
+| Mesh > Compression (Draco) | optional | Install the [Draco decoder](scene3d-codecs.md) for compressed meshes. |
 | Material > Images | Automatic | Embedded PNG or JPEG goes through `gosx assets build`. |
 | Animation > Sampling, Always Sample | on | Keeps cubic-spline and constraint results exact. |
 | Animation > Optimize Animation Size | on | Fewer keyframes load faster. `gosx assets build` also drops redundant keyframes. |
@@ -227,8 +227,8 @@ against the unit conversions Blender's exporter applies in each lighting mode.
 | `EXT_mesh_gpu_instancing` | Supported. |
 | `KHR_texture_transform` | Supported, one transform per material (base color). |
 | `EXT_meshopt_compression` | Supported: vertex attributes (codec versions 0 and 1), triangle lists (index codec versions 0 and 1), index sequences, and the octahedral, quaternion and exponential filters. Run `gosx assets build --meshopt` to write it. |
-| Draco (`KHR_draco_mesh_compression`) | Rejected at load. |
-| `KHR_texture_basisu` | Maps are dropped with a warning. Use the KTX2 files from `gosx assets build` through variants instead. |
+| Draco (`KHR_draco_mesh_compression`) | The asynchronous loader accepts triangles with a [configured decoder](scene3d-codecs.md). |
+| `KHR_texture_basisu` | The [optional Basis transcoder](scene3d-codecs.md) decodes KTX2 level zero to RGBA. An optional extension can use its ordinary image fallback. |
 
 ### Bounded decoding
 

@@ -341,3 +341,31 @@ test("loader runs a runtime that has no batch function or no exports", async () 
   await noExports.runtime.loader.load(noExports.reference);
   assert.equal(batch.exports, undefined);
 });
+
+test("concurrent islands share verification and compilation but receive distinct instances", async () => {
+  const env = makeEnvironment({ deferArrayBuffer: true });
+  const loader = env.runtime.loader;
+  const one = loader.loadAOTIsland("/shared.wasm", {}, env.reference.hash);
+  const two = loader.loadAOTIsland("/shared.wasm", {}, env.reference.hash.toUpperCase());
+  await flushAsyncWork();
+  assert.equal(env.streamingCalls(), 1);
+  assert.equal(env.moduleInstantiateCalls(), 0);
+  env.resolveArrayBuffer();
+  const [a, b] = await Promise.all([one, two]);
+  assert.equal(a.module, b.module);
+  assert.notEqual(a.instance, b.instance);
+  assert.equal(env.moduleInstantiateCalls(), 2);
+});
+
+test("the verified module cache evicts the least recently used artifact", async () => {
+  const env = makeEnvironment({});
+  const load = (i: number) => env.runtime.loader.loadAOTIsland("/v" + i + ".wasm", {}, env.reference.hash);
+  const first = await load(0);
+  for (let i = 1; i < 32; i++) await load(i);
+  await load(0);
+  await load(32);
+  assert.equal((await load(0)).module, first.module);
+  assert.equal(env.streamingCalls(), 33);
+  await load(1);
+  assert.equal(env.streamingCalls(), 34);
+});

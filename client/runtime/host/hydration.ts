@@ -181,13 +181,15 @@
     if (loader && typeof loader.loadAOTIsland === "function") return loader.loadAOTIsland(programRef, importObject, expectedHash);
     const r = await fetch(programRef);
     if (!r || !r.ok) throw new Error("AOT fetch:" + (r ? r.status : ""));
-    const expected = typeof expectedHash === "string" ? expectedHash.trim().toLowerCase() : "";
-    if (expected) {
+    if (expectedHash) {
       const bytes = await r.arrayBuffer();
-      if (typeof crypto === "undefined" || !crypto.subtle) throw new Error("AOT SHA-256 unavailable");
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-      const hash = Array.from(digest, function(b) { return b.toString(16).padStart(2, "0"); }).join("");
-      if (hash !== expected) throw new Error("AOT hash mismatch");
+      const subtle = window.crypto && window.crypto.subtle;
+      if (!subtle || typeof subtle.digest !== "function") throw new Error("Web Crypto SHA-256 is required to verify the runtime artifact");
+      const digest = new Uint8Array(await subtle.digest("SHA-256", bytes));
+      let actual = "";
+      for (const value of digest) actual += value.toString(16).padStart(2, "0");
+      const expected = String(expectedHash || "").toLowerCase();
+      if (actual.slice(0, expected.length) !== expected) throw new Error("runtime asset hash mismatch");
       return WebAssembly.instantiate(bytes, importObject);
     }
     try { return await WebAssembly.instantiateStreaming(r.clone ? r.clone() : r, importObject); } catch (_: any) {}

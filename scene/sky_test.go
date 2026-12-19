@@ -115,3 +115,27 @@ func TestSkyFeaturesMatchMode(t *testing.T) {
 		})
 	}
 }
+
+func TestPhysicalSkyNeuralIBL(t *testing.T) {
+	for _, tc := range []struct {
+		mode, url, want string
+	}{
+		{"physical", " /models/sky.mll ", "/models/sky.mll"},
+		{"physical", "  ", ""},
+		{"gradient", "/models/sky.mll", ""},
+		{"environment", "/models/sky.mll", ""},
+	} {
+		props := Props{Environment: Environment{Sky: &Sky{Mode: tc.mode, NeuralIBL: tc.url}}}
+		ir := props.SceneIR()
+		if sky := ir.Environment.Sky; sky == nil || sky.NeuralIBL != tc.want {
+			t.Errorf("sky %q serialized as %#v", tc.mode, sky)
+		}
+		raw, err := json.Marshal(ir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := DetectLazyFeatures(raw).NeuralML; got != (tc.want != "") {
+			t.Errorf("sky %q neural demand = %v", tc.mode, got)
+		}
+	}
+}

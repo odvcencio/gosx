@@ -210,12 +210,14 @@ const FREEZE_DETAIL = { event: 'cubic-control', data: { cubic: { animationSpeed:
 const STOP_DETAIL = { event: 'cubic-control',
   data: { cubic: { animation: '', animationFadeInMS: 0, animationFadeOutMS: 0 } } };
 
+// Both manifests require a fixed frame size and exact hydration event counts.
+// A slow software draw must not change tiers during the pixel comparison.
 function manifestFor(mount, engine, webgpu) {
   return JSON.stringify({ engines: [{
     id: engine, component: 'GoSXScene3D', kind: 'surface', mountId: mount,
     props: {
       width: W, height: H, autoRotate: false, animation: false,
-      responsive: false, maxDevicePixelRatio: 1, background: '#101418',
+      responsive: false, adaptiveQuality: false, maxDevicePixelRatio: 1, background: '#101418',
       camera: { x: 0.5, y: 0.5, z: 3, fov: 50 },
       lights: [{ id: 'key', kind: 'directional', intensity: 1.2,
         directionX: 0, directionY: 0, directionZ: -1 }],
@@ -235,7 +237,7 @@ function affineManifestFor(mount, engine, webgpu) {
     id: engine, component: 'GoSXScene3D', kind: 'surface', mountId: mount,
     props: {
       width: W, height: H, autoRotate: false, animation: false,
-      responsive: false, maxDevicePixelRatio: 1, background: '#101418',
+      responsive: false, adaptiveQuality: false, maxDevicePixelRatio: 1, background: '#101418',
       camera: Object.assign({}, affinePick.CAMERA),
       lights: [{ id: 'key', kind: 'directional', intensity: 1.2,
         directionX: 0, directionY: 0, directionZ: -1 }],

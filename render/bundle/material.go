@@ -7,6 +7,7 @@ import (
 
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/gpu"
+	"m31labs.dev/gosx/render/internal/litmaps"
 )
 
 // materialFingerprint is the hashable identity of a material as seen by the
@@ -17,6 +18,7 @@ type materialFingerprint struct {
 	// baseColor packs to vec4 (rgba). Stored as quantized uint16
 	// so the type stays comparable with == and usable as a map key.
 	baseColorR, baseColorG, baseColorB, opacity uint16
+	alphaCutoff                                 float32
 	metalness, roughness                        uint16
 	clearcoat, sheen, transmission, iridescence uint16
 	anisotropy                                  int16
@@ -47,9 +49,15 @@ type materialFingerprint struct {
 	// factor in pbrParams. The emissive map replaces the emissive colour, it
 	// does not tint it. Empty means the 1x1 white fallback, which leaves the
 	// flat factor unchanged.
-	roughnessURL string
-	metalnessURL string
-	emissiveURL  string
+	roughnessURL                           string
+	metalnessURL                           string
+	emissiveURL                            string
+	occlusionURL, heightURL                string
+	specularIntensityURL, specularColorURL string
+	mapFlags                               uint32
+	occlusionStrength, parallaxScale       float32
+	// F0 before clamping, for multiplying a texture into an HDR tint.
+	specularMapF0 [3]float32
 	// useVertexColor = 1 when the renderer should mix in the per-vertex color
 	// as baseColor. Unlit-fallback legacy primitives (cube/plane/sphere)
 	// set this; explicit RenderMaterial entries clear it.
@@ -61,6 +69,7 @@ type materialResources struct {
 	buf               gpu.Buffer
 	bindGroup         gpu.BindGroup
 	skinnedBindGroup  gpu.BindGroup
+	shadowMask        gpu.BindGroup
 	surfaceBindGroups map[string]gpu.BindGroup
 }
 
@@ -193,12 +202,8 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 	}
 	// RenderMaterial.Emissive is a scalar strength in the bundle schema, so the
 	// emissive colour has to come from somewhere else. Both browser renderers
-	// start from the shaded albedo. litWGSL now does the same: it takes the base
 	// colour it already sampled, and lets an emissive map replace it. The
-	// emissiveR/G/B lanes below therefore hold the flat base colour, and litWGSL
-	// no longer reads them. Keep them: they hold the Material.emissive vec4 that
-	// fixes the offset of every later field, and a dedicated emissive colour
-	// will fill them.
+	// reserved emissive RGB lanes hold unclamped F0 when a tint map is bound.
 	emissiveStrength := float32(mat.Emissive)
 	// Authored dielectric F0 from the optional IOR. Computed in float64 and
 	// cast once, with the default 0.04 for nil, non-finite, negative, or
@@ -212,7 +217,17 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		}
 	}
 	specF0, specF90 := effectiveDielectricSpecular(mat, dielectricF0)
-	return materialFingerprint{
+	var cutoff float32
+	if mat.AlphaCutoff > 0 {
+		// Values above one reject all fragments. Preserve that distinction
+		// even when the input rounds down to one in float32.
+		cutoff = float32(mat.AlphaCutoff)
+		if mat.AlphaCutoff > 1 {
+			cutoff = 2
+		}
+	}
+	fp := materialFingerprint{
+		alphaCutoff:      cutoff,
 		baseColorR:       quantize(base[0]),
 		baseColorG:       quantize(base[1]),
 		baseColorB:       quantize(base[2]),
@@ -240,6 +255,45 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		emissiveURL:      mat.EmissiveMap,
 		useVertexColor:   false,
 	}
+	if mat.ORMMap != "" {
+		fp.mapFlags |= litmaps.ORM
+		fp.roughnessURL = mat.ORMMap
+		fp.metalnessURL = ""
+	} else if mat.OcclusionMap != "" {
+		fp.mapFlags |= litmaps.Occlusion
+		fp.occlusionURL = mat.OcclusionMap
+	}
+	if fp.mapFlags&(litmaps.ORM|litmaps.Occlusion) != 0 {
+		fp.occlusionStrength = 1
+		if s := mat.OcclusionStrength; s != nil && *s >= 0 && *s <= 1 {
+			fp.occlusionStrength = float32(*s)
+		}
+	}
+	if scale := mat.ParallaxScale; scale > 0 && !math.IsInf(scale, 0) && (mat.HeightMap != "" || mat.ORMMap != "") {
+		fp.parallaxScale = float32(min(litmaps.MaxScale, scale))
+		if mat.HeightMap != "" {
+			fp.mapFlags |= litmaps.Height
+			fp.heightURL = mat.HeightMap
+		}
+	}
+	if mat.SpecularColorMap != "" {
+		fp.mapFlags |= litmaps.SpecularColor
+		fp.specularColorURL = mat.SpecularColorMap
+		for i, channel := range specularTint(mat) {
+			// Apply the texel before the physical clamp. Even the lightest
+			// nonzero byte in a colour map saturates above MaxFloat32.
+			fp.specularMapF0[i] = float32(min(dielectricF0*channel, math.MaxFloat32))
+		}
+	}
+	if mat.SpecularIntensityMap != "" {
+		if mat.SpecularIntensityMap == mat.SpecularColorMap {
+			fp.mapFlags |= litmaps.SharedSpecular
+		} else {
+			fp.mapFlags |= litmaps.SpecularIntensity
+			fp.specularIntensityURL = mat.SpecularIntensityMap
+		}
+	}
+	return fp
 }
 
 // effectiveDielectricSpecular folds the authored specular intensity and
@@ -264,6 +318,15 @@ func effectiveDielectricSpecular(mat engine.RenderMaterial, f0 float64) ([3]floa
 			intensity = v
 		}
 	}
+	color := specularTint(mat)
+	var out [3]float32
+	for i := range out {
+		out[i] = float32(math.Min(float64(f0*color[i]), 1) * intensity)
+	}
+	return out, float32(intensity)
+}
+
+func specularTint(mat engine.RenderMaterial) [3]float64 {
 	color := [3]float64{1, 1, 1}
 	if mat.SpecularColor != nil {
 		c := *mat.SpecularColor
@@ -278,11 +341,7 @@ func effectiveDielectricSpecular(mat engine.RenderMaterial, f0 float64) ([3]floa
 			color = c
 		}
 	}
-	var out [3]float32
-	for i := range out {
-		out[i] = float32(math.Min(float64(f0*color[i]), 1) * intensity)
-	}
-	return out, float32(intensity)
+	return color
 }
 
 func materialOpacity(mat engine.RenderMaterial) float32 {
@@ -367,60 +426,72 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 	}
 	r.device.Queue().WriteBuffer(buf, 0, materialUniformBytes(upload))
 
-	tex, err := r.ensureMaterialTexture(fp.textureURL, false)
-	if err != nil {
-		buf.Destroy()
-		return nil, fmt.Errorf("bundle: resolve material texture: %w", err)
+	// All absent maps share the existing white fallback. Color and data
+	// views of the same file must retain their distinct transfer functions.
+	sources := [...]struct {
+		url    string
+		linear bool
+		label  string
+	}{
+		{fp.textureURL, false, "material texture"},
+		{fp.normalURL, true, "material normal map"},
+		{fp.roughnessURL, true, "roughness map"},
+		{fp.metalnessURL, true, "metalness map"},
+		{fp.emissiveURL, false, "emissive map"},
+		{fp.occlusionURL, true, "occlusion map"},
+		{fp.heightURL, true, "height map"},
+		{fp.specularIntensityURL, true, "specular intensity map"},
+		{fp.specularColorURL, false, "specular color map"},
 	}
-	normalTex, err := r.ensureMaterialTexture(fp.normalURL, true)
-	if err != nil {
-		buf.Destroy()
-		return nil, fmt.Errorf("bundle: resolve material normal map: %w", err)
+	var textures [len(sources)]*textureResources
+	for i, source := range sources {
+		textures[i], err = r.ensureMaterialTexture(source.url, source.linear)
+		if err != nil {
+			buf.Destroy()
+			return nil, fmt.Errorf("bundle: resolve %s: %w", source.label, err)
+		}
 	}
-	roughTex, err := r.ensureMaterialTexture(fp.roughnessURL, true)
-	if err != nil {
-		buf.Destroy()
-		return nil, fmt.Errorf("bundle: resolve roughness map: %w", err)
-	}
-	metalTex, err := r.ensureMaterialTexture(fp.metalnessURL, true)
-	if err != nil {
-		buf.Destroy()
-		return nil, fmt.Errorf("bundle: resolve metalness map: %w", err)
-	}
-	emissiveTex, err := r.ensureMaterialTexture(fp.emissiveURL, false)
-	if err != nil {
-		buf.Destroy()
-		return nil, fmt.Errorf("bundle: resolve emissive map: %w", err)
-	}
-
-	bg, err := r.createMaterialBindGroup(r.litMaterialLayout, buf, tex, normalTex, roughTex, metalTex, emissiveTex, "bundle.material.bindgroup")
+	bg, err := r.createMaterialBindGroup(r.litMaterialLayout, buf, &textures, "bundle.material.bindgroup")
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle: create material bind group: %w", err)
 	}
-	skinnedBG, err := r.createMaterialBindGroup(r.skinnedLitMaterialLayout, buf, tex, normalTex, roughTex, metalTex, emissiveTex, "bundle.material.skinned.bindgroup")
+	skinnedBG, err := r.createMaterialBindGroup(r.skinnedLitMaterialLayout, buf, &textures, "bundle.material.skinned.bindgroup")
 	if err != nil {
 		buf.Destroy()
 		bg.Destroy()
 		return nil, fmt.Errorf("bundle: create skinned material bind group: %w", err)
 	}
 	res := &materialResources{buf: buf, bindGroup: bg, skinnedBindGroup: skinnedBG, surfaceBindGroups: make(map[string]gpu.BindGroup)}
+	if fp.alphaCutoff > 0 && r.shadowPipeline != nil {
+		res.shadowMask, err = r.newShadowMask(buf, textures[0].view)
+		if err != nil {
+			skinnedBG.Destroy()
+			bg.Destroy()
+			buf.Destroy()
+			return nil, fmt.Errorf("bundle: create shadow mask: %w", err)
+		}
+	}
 	r.materialCache[fp] = res
 	return res, nil
 }
 
-func (r *Renderer) createMaterialBindGroup(layout gpu.BindGroupLayout, buf gpu.Buffer, tex, normalTex, roughTex, metalTex, emissiveTex *textureResources, label string) (gpu.BindGroup, error) {
+func (r *Renderer) createMaterialBindGroup(layout gpu.BindGroupLayout, buf gpu.Buffer, textures *[9]*textureResources, label string) (gpu.BindGroup, error) {
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, Buffer: buf, Size: materialUniformSize},
-			{Binding: 1, TextureView: tex.view},
+			{Binding: 1, TextureView: textures[0].view},
 			{Binding: 2, Sampler: r.materialSampler},
-			{Binding: 3, TextureView: normalTex.view},
+			{Binding: 3, TextureView: textures[1].view},
 			{Binding: 4, Sampler: r.materialSampler},
-			{Binding: 5, TextureView: roughTex.view},
-			{Binding: 6, TextureView: metalTex.view},
-			{Binding: 7, TextureView: emissiveTex.view},
+			{Binding: 5, TextureView: textures[2].view},
+			{Binding: 6, TextureView: textures[3].view},
+			{Binding: 7, TextureView: textures[4].view},
+			{Binding: 8, TextureView: textures[5].view},
+			{Binding: 9, TextureView: textures[6].view},
+			{Binding: 10, TextureView: textures[7].view},
+			{Binding: 11, TextureView: textures[8].view},
 		},
 		Label: label,
 	})
@@ -439,11 +510,11 @@ func linearizeSRGB16(encoded uint16) uint16 {
 //
 //	 0..16  baseColor     vec4 (rgba)
 //	16..32  pbrParams     vec4 (metalness, roughness, emissiveStrength, useVertexColor)
-//	32..48  emissive      vec4 (rgba) — reserved, litWGSL reads baseColor
+//	32..48  emissive      vec4 (map F0 rgb when a tint is bound, 1)
 //	48..64  textureParams vec4 (hasBaseColor, hasNormal, hasRoughMap, hasMetalMap)
-//	64..80  textureParams2 vec4 (hasEmissiveMap, 0, 0, 0)
+//	64..80  textureParams2 vec4 (hasEmissiveMap, alphaCutoff, mapFlags, parallaxScale)
 //	80..96  physicalParams vec4 (clearcoat, sheen, transmission, iridescence)
-//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, 0, 0)
+//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, 0)
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
@@ -456,21 +527,25 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		}
 		return 1
 	}
+	emissive := [3]float32{dequantize(fp.emissiveR), dequantize(fp.emissiveG), dequantize(fp.emissiveB)}
+	if fp.mapFlags&litmaps.SpecularColor != 0 {
+		emissive = fp.specularMapF0
+	}
 	values := []float32{
 		// baseColor (rgba)
 		dequantize(fp.baseColorR), dequantize(fp.baseColorG), dequantize(fp.baseColorB), dequantize(fp.opacity),
 		// pbrParams (metal, rough, emissiveStrength, useVertexColor)
 		dequantize(fp.metalness), dequantize(fp.roughness), dequantize(fp.emissiveStrength), useVertex,
 		// emissive (rgba)
-		dequantize(fp.emissiveR), dequantize(fp.emissiveG), dequantize(fp.emissiveB), 1,
+		emissive[0], emissive[1], emissive[2], 1,
 		// textureParams (hasBaseColor, hasNormal, hasRough, hasMetal)
 		flag(fp.textureURL), flag(fp.normalURL), flag(fp.roughnessURL), flag(fp.metalnessURL),
-		// textureParams2 (hasEmissive, 0, 0, 0)
-		flag(fp.emissiveURL), 0, 0, 0,
+		// textureParams2 (hasEmissive, alphaCutoff, mapFlags, parallaxScale)
+		flag(fp.emissiveURL), fp.alphaCutoff, float32(fp.mapFlags), fp.parallaxScale,
 		// physicalParams (clearcoat, sheen, transmission, iridescence)
 		dequantize(fp.clearcoat), dequantize(fp.sheen), dequantize(fp.transmission), dequantize(fp.iridescence),
-		// physicalParams2 (anisotropy, dielectricF0, 0, 0)
-		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, 0, 0,
+		// physicalParams2 (anisotropy, dielectricF0, occlusionStrength, 0)
+		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, 0,
 		// specularParams (effective dielectric F0 rgb, F90)
 		fp.specF0R, fp.specF0G, fp.specF0B, fp.specF90,
 	}
