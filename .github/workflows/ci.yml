@@ -86,7 +86,7 @@ jobs:
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
             ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \
-            motion/ physics/ island/scene_preload.go
+            motion/ physics/ island/scene_preload.go dev/studio_ui/ perf/scene3d_bench/browser/
           emit_flag wasm client/wasm/ client/vm/ client/runtime/wasm/ cmd/gosx/ \
             island/ ir/ game/ crdt/ hub/ netplay/ motion/ physics/ det/ vessel/ \
             ':(glob)client/js/*parity*'
@@ -743,6 +743,9 @@ jobs:
 
       - name: Install runtime test dependencies
         run: cd client/runtime && npm ci
+
+      - name: Studio and browser benchmark tests
+        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts
 
       - name: Scene3D renderer contract tests (second half)
         run: make test-js-node NODE_TEST_GROUP=scene3d-b
