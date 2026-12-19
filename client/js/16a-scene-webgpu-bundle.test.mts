@@ -776,7 +776,7 @@ test("solid instancing only strips attributes when the color and transform are s
   assert.ok(start >= 0 && end > start);
   const eligible = vm.runInNewContext(webgpuScript.slice(start, end) + "\nwgpuSolidInstance");
   const solid = { unlit: true, opacity: 1 };
-  const check = (p = {}, mesh = {}, m = solid, variant = false, pass = "opaque", depth = true, ds = false) =>
+  const check = (p = {}, mesh = {}, m: typeof solid | { kind: "flat" } = solid, variant = false, pass = "opaque", depth = true, ds = false) =>
     eligible(p, mesh, m, variant, pass, depth, ds);
   assert.equal(check(), true);
   assert.equal(check({}, {}, { kind: "flat" }), true);
@@ -798,20 +798,20 @@ test("solid boxes share eight corners without changing triangle order or the lit
   const box = vm.runInNewContext(pbr.slice(i, j + 4) + "\ngenerateInstancedBoxGeometry")(1, 2, 3);
   const create = webgpuScript.indexOf("function getInstancedGeometry(");
   const geom = vm.runInNewContext(webgpuScript.slice(create, webgpuScript.indexOf("\n}", create) + 2) +
-    "\ngetInstancedGeometry", { sceneNumber: (n, d) => n ?? d, wgpuResolveInstancedBufferGeometry: () => null,
+    "\ngetInstancedGeometry", { sceneNumber: (n: number | undefined, d: number) => n ?? d, wgpuResolveInstancedBufferGeometry: () => null,
       generateInstancedGeometry: () => box })({ instancedGeometryCache: {} }, {}, { kind: "box", unlit: true });
   assert.equal(geom.indexCount, 36);
   const start = webgpuScript.indexOf("function wgpuBindInstanceIndices(");
   const end = webgpuScript.indexOf("\n}", webgpuScript.indexOf("function wgpuDrawInstancedGeometry(", start));
   assert.ok(start >= 0 && end > start);
   const draw = vm.runInNewContext(webgpuScript.slice(start, end + 2) + "\nwgpuDrawInstancedGeometry", {
-    wgpuInstancedIndicesValidCached: () => true, GPUBufferUsage: { INDEX: 16, COPY_DST: 8 }, wgpuCachedTrackedBuffer: (...args) => args[4],
+    wgpuInstancedIndicesValidCached: () => true, GPUBufferUsage: { INDEX: 16, COPY_DST: 8 }, wgpuCachedTrackedBuffer: (...args: unknown[]) => args[4],
   });
-  let indices, seen;
+  let indices = new Uint32Array(0), seen: [string, number, number] | undefined;
   const pass = {
-    setIndexBuffer(buffer, format) { assert.equal(format, "uint32"); indices = buffer; },
-    drawIndexed(n, instances) { seen = ["indexed", n, instances]; },
-    draw(n, instances) { seen = ["regular", n, instances]; },
+    setIndexBuffer(buffer: Uint32Array<ArrayBuffer>, format: string) { assert.equal(format, "uint32"); indices = buffer; },
+    drawIndexed(n: number, instances: number) { seen = ["indexed", n, instances]; },
+    draw(n: number, instances: number) { seen = ["regular", n, instances]; },
   };
   draw({}, {}, pass, box, 750, true);
   assert.deepEqual(seen, ["indexed", 36, 750]);
@@ -832,7 +832,7 @@ test("static mesh frames skip cache scans and collect unrelated and replaced buf
   assert.ok(start >= 0 && end > start);
   const { begin, sweep } = vm.runInNewContext(webgpuScript.slice(start, end) +
     "\n({begin:webGPUBeginRetainedMeshFrame,sweep:webGPUSweepRetainedMeshBuffers})", {
-    webGPURetireRetainedMeshEntry(s, v) { s.retainedMeshAttributeCache.delete(v); s.retainedMeshBufferStats.retirements++; },
+    webGPURetireRetainedMeshEntry(s: { retainedMeshAttributeCache: Map<object, unknown>; retainedMeshBufferStats: { retirements: number } }, v: object) { s.retainedMeshAttributeCache.delete(v); s.retainedMeshBufferStats.retirements++; },
   });
   let scans = 0;
   const cache = new Map(), stats = { retirements: 0 };

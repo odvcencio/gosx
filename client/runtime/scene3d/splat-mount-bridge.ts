@@ -402,7 +402,7 @@ const api = {
     const active = mount.controller.getVisibleEntries();
     return {
       ...base,
-      streams: active.flatMap(entry => {
+      streams: active.flatMap((entry: { node: { id: string } }) => {
         const info = mount.controller.streamStats(entry.node.id);
         return info ? [{ id: entry.node.id, ...info }] : [];
       }),

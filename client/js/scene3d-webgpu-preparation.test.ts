@@ -12,7 +12,8 @@ function loadSection(start, end, globals = {}) {
   const layouts = source.slice(source.indexOf("function wgpuHasLobeMaps("), source.indexOf("function wgpuLobeResources(")) +
     source.slice(source.indexOf("  function wgpuBundleNeedsFullLayouts("), source.indexOf("  function wgpuBGL("));
   const sidedness = source.slice(source.indexOf("  function wgpuObjectIsDoubleSided("), source.indexOf("  function wgpuPBRUsesLean("));
-  const code = ts.transpileModule(layouts + sidedness + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const solidInstance = source.slice(source.indexOf("function wgpuSolidInstance("), source.indexOf("function wgpuSolidInstancePipeline("));
+  const code = ts.transpileModule(layouts + sidedness + solidInstance + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = vm.createContext({ window: { __gosx_scene3d_asset_ext: { uv1: { gpuWanted: () => "" } } }, ...globals });
   vm.runInContext(code, context);
   return context;
@@ -379,11 +380,13 @@ test("mount.ts keeps paused scenes silent on hub-event/css and paces passive ren
 
 test("enabling the point atlas prepares the shadowed variant before the first draw", () => {
   const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
-    wgpuShadowCaster: (light) => light.kind !== "point" && light.castShadow,
-    wgpuShadowCasterIncludesPoint: (light) => light.castShadow,
+    wgpuShadowCaster: (light: { kind: string; castShadow: boolean }) => light.kind !== "point" && light.castShadow,
+    wgpuShadowCasterIncludesPoint: (light: { castShadow: boolean }) => light.castShadow,
     getShadowPipeline: () => ({}),
   });
-  const s = { pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1 }, warmPipelineKey: "", preparedPipelineKey: "" };
+  const pipeState: { targetFormat: string; activeSampleCount: number; pbrShadowsActive?: boolean } =
+    { targetFormat: "rgba8unorm", activeSampleCount: 1 };
+  const s = { pipeState, warmPipelineKey: "", preparedPipelineKey: "" };
   const bundle = { lights: [{ kind: "point", castShadow: true }], shadowAtlas: false, shadowAtlasMaxPixels: 0 };
   const prepared = { shadowPassHash: "fixed-lights", pbrPasses: {} };
   const prepare = () => api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);

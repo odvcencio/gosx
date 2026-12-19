@@ -337,7 +337,7 @@
   "../js/scene3d-webgpu-frame-overhead.test.ts": 32,
   "../js/scene3d-webgpu-instanced-cache.test.ts": 12,
   "../js/scene3d-webgpu-pipeline-fallback.test.ts": 110,
-  "../js/scene3d-webgpu-post-pixels.test.ts": 54,
+  "../js/scene3d-webgpu-post-pixels.test.ts": 43,
   "../js/scene3d-webgpu-preparation.test.ts": 78,
   "../js/scene3d-webgpu-taa-instances.test.ts": 46,
   "../js/scene3d-webgpu-taa.test.ts": 86,

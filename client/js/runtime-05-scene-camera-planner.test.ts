@@ -539,7 +539,7 @@ test("static mesh revisions preserve content signatures and invalidate independe
   const replaced = prepare(moved);
   assert.notEqual(replaced.staticMeshes, previous);
   assert.equal(replaced.pbrPasses.opaque[0], bundle.meshObjects[0]);
-  bundle.meshObjects[0].viewCulled = true;
+  Object.assign(bundle.meshObjects[0], { viewCulled: true });
   bundle.staticMeshRevision++;
   const hidden = prepare(replaced);
   assert.equal(hidden.pbrPasses.opaque.length, 0);

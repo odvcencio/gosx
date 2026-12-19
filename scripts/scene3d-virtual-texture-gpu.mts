@@ -16,10 +16,10 @@ try {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await page.route("http://localhost/**", route => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" }));
+    await page.route("http://localhost/**", (route: { fulfill(options: { status: number; contentType: string; body: string }): Promise<void> }) => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" }));
     await page.goto("http://localhost/");
     await page.addScriptTag({ content: runtime });
-    const result = await page.evaluate(async ({ software }) => {
+    const result = await page.evaluate(async ({ software }: { software: boolean }) => {
       const w = window as any;
       const adapter = await (navigator as any).gpu?.requestAdapter({ powerPreference: "high-performance" });
       if (!adapter) throw new Error("No WebGPU adapter");
