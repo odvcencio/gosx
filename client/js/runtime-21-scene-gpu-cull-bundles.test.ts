@@ -1001,61 +1001,66 @@ test("gpu-cull T3-golden: extractFrustumPlanesJS matches native Go cull.go outpu
   planeOk(planes[5],  0,  0, -1, 1, "far");     // r3-r2 = [0,0,-1,1], xyz-mag=1
 });
 
-test("gpu-cull T4a: no cullKernelWGSL → draw-all (direct pass.draw, not drawIndirect)", () => {
-  // Source-level structural test: drawInstancedMeshes must contain an else-branch
-  // that calls pass.draw (not drawIndirect) when no cullKernelWGSL or cull record.
-  //
-  // This is a source assertion because the full render pipeline needs the WebGL
-  // renderer module (generateInstancedGeometry) which is not loaded in the WebGPU
-  // test harness.  The behavioral contract is guaranteed by the source structure
-  // and proven at runtime by T2e (compute dispatch) + T5-drawIndirect (fake records).
-  const webgpu = readSceneRendererBackendSrc("webgpu");
+// Eight instances stay below the automatic cull threshold. Emissive material
+// exercises the full PBR path, including its instance color input.
+async function instancedDrawHarness(overrides: object) {
+  const harness = await createBoardWebGPUHarness({ fresh: true });
+  const api = harness.env.context.__gosx_scene3d_api;
+  const mesh = { ...bundleInstancedMesh(8, 1), emissive: 0.2, ...overrides };
+  const state = api.createSceneState({ scene: { instancedMeshes: [mesh] } }, { tier: "full" });
+  const bundle = api.createSceneRenderBundle(
+    64, 64, "#000000", { x: 0, y: 0, z: 40, fov: 60, near: 0.05, far: 256 },
+    [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
+  );
+  function render(nowMS: number) {
+    harness.fake.state.renderPasses.length = 0;
+    harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS, active: true });
+    return harness.fake.state.renderPasses.at(-1);
+  }
+  return { harness, render };
+}
 
-  // drawInstancedMeshes must contain a branch with wgpuDrawInstancedGeometry / pass.draw for draw-all.
-  assert.match(webgpu, /wgpuDrawInstancedGeometry\(drawState,\s*device,\s*pass,\s*geom,\s*instanceCount\)/,
-    "drawInstancedMeshes must have draw-all branch: wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount)");
-  assert.match(webgpu, /function wgpuDrawInstancedGeometry\([^)]*\)\s*\{[\s\S]*?pass\.drawIndexed\(geom\.indexCount,\s*instanceCount\)[\s\S]*?pass\.draw\(geom\.vertexCount,\s*instanceCount\)/,
-    "wgpuDrawInstancedGeometry must support both drawIndexed and pass.draw");
-
-  // The else branch must emit wgpuDrawInstancedGeometry (not drawIndirect) when no cull system.
-  assert.match(webgpu, /else\s*\{[^}]*wgpuDrawInstancedGeometry\(drawState,\s*device,\s*pass,\s*geom,\s*instanceCount\)/s,
-    "draw-all must be in the else branch of the cull ready check");
-
-  // The draw-indirect call must be in the if-branch (ready cull path).
-  assert.match(webgpu, /function wgpuInstancedCullReady\([^)]*\)\s*\{[^}]*cullSys\s*&&\s*cullSys\.isReady\(\)/,
-    "wgpuInstancedCullReady must gate on cullSys && cullSys.isReady()");
-  assert.match(webgpu, /if\s*\(wgpuInstancedCullReady\(cullSys,\s*surface\)\)/,
-    "drawIndirect path must be gated by wgpuInstancedCullReady(cullSys, surface)");
-
-  // Ensure the indirect draw call exists inside the if-branch.
-  assert.match(webgpu, /pass\.drawIndirect\(cullSys\.drawArgsBuf,\s*0\)/,
-    "drawIndirect must use cullSys.drawArgsBuf, offset 0");
+test("gpu-cull T4a: without a cull system the PBR pass draws every instance directly", async () => {
+  const { harness, render } = await instancedDrawHarness({});
+  try {
+    const pass = render(0);
+    assert.equal(pass.draws.length, 1);
+    assert.equal(pass.draws[0].instanceCount, 8);
+    assert.equal(pass.draws[0].pipeline.desc.vertex.buffers.length, 6);
+    assert.equal(pass.drawIndirects.length + pass.drawIndexedIndirects.length, 0);
+  } finally {
+    harness.renderer.dispose();
+  }
 });
 
-test("gpu-cull T4b: cullKernelWGSL present but system not-ready → draw-all fallback (D3 design decision)", () => {
-  // Source-level test: the not-ready fallback falls through to pass.draw.
-  // D3: not-ready → draw-all (NOT skip).  The else-branch handles this because
-  // cullSys.isReady() returns false when the async pipeline is pending.
-  const webgpu = readSceneRendererBackendSrc("webgpu");
-
-  // The draw path gating — if cull system NOT ready, falls to else (draw-all).
-  // Confirmed by: the if-guard is isReady(), so not-ready → else → pass.draw.
-  assert.match(webgpu, /cullSys\.isReady\(\)/,
-    "draw path must be gated by isReady() — not-ready falls to draw-all (else)");
-
-  // The else branch must NOT have a return or skip (D3: never invisible).
-  // Extract the drawInstancedMeshes function body and verify the else branch
-  // calls pass.draw rather than returning early.
-  const fnMatch = webgpu.match(/function drawInstancedMeshes\([^)]*\)\s*\{([\s\S]*?)\n    \}/);
-  assert.ok(fnMatch, "drawInstancedMeshes function must be present");
-  const body = fnMatch[1];
-
-  // The else branch has wgpuDrawInstancedGeometry / pass.draw, not a return/skip.
-  assert.ok(body.includes("wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount)") || body.includes("pass.draw(geom.vertexCount"),
-    "D3: drawInstancedMeshes must call wgpuDrawInstancedGeometry/pass.draw in else-branch (draw-all, not skip)");
-  // The if-branch has pass.drawIndirect.
-  assert.ok(body.includes("pass.drawIndirect(cullSys.drawArgsBuf"),
-    "ready cull path must call pass.drawIndirect");
+test("gpu-cull T4b: an authored cull draws all instances until its pipeline is ready", async () => {
+  const { harness, render } = await instancedDrawHarness({
+    cullKernelWGSL: MINIMAL_CULL_WGSL,
+    cullRadius: 1,
+    vertices: {
+      count: 3,
+      positions: [-1, -1, 0, 1, -1, 0, 0, 1, 0],
+      normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
+      uvs: [0, 0, 1, 0, 0.5, 1],
+      tangents: [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1],
+      indices: [0, 1, 2],
+    },
+  });
+  try {
+    const pending = render(0);
+    assert.equal(pending.drawIndexeds.length, 1);
+    assert.equal(pending.drawIndexeds[0].instanceCount, 8);
+    assert.equal(pending.drawIndexeds[0].pipeline.desc.vertex.buffers.length, 6);
+    assert.equal(pending.drawIndirects.length + pending.drawIndexedIndirects.length, 0);
+    await flushAsyncWork();
+    const ready = render(17);
+    assert.equal(ready.draws.length + ready.drawIndexeds.length, 0);
+    assert.equal(ready.drawIndirects.length, 1);
+    assert.equal(ready.drawIndirects[0].buffer.size, 16);
+    assert.equal(ready.drawIndirects[0].offset, 0);
+  } finally {
+    harness.renderer.dispose();
+  }
 });
 
 // -------------------------------------------------------------------------
