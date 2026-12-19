@@ -315,10 +315,10 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 	// Retained and skinned movers supply velocities to both renderers.
 	lobeEvidenceFor(t, LobeObjectMotionBlur, BackendWebGPU).
 		core(motionBlurWebGPUPath, mbGPU, "motion.velocityView").
-		core(taaWebGPUPath, taa, "function taaDrawMovers(").
-		standIn(taaWebGPUPath, taa, "(!obj.retainedGeometry && !skin)").
-		full(taaWebGPUPath, taa, "taaDrawInstanceMovers").
-		assertAgrees("Moving retained and skinned meshes add their own velocity; instanced batches and crowds blur with the camera only.")
+		core(taaWebGPUPath, taa, "function taaDrawMovers(", "function taaDrawInstancedMovers(", "st.trackInstances = effect.trackInstances === true").
+		standIn(taaWebGPUPath, taa, "(!obj.retainedGeometry && !skin)", "if (!st.trackInstances)").
+		full(taaWebGPUPath, taa, "taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid)").
+		assertAgrees("Retained, skinned and tracked opaque instance meshes supply velocities. Untracked instances use camera motion.")
 	taaGL := readRenderer(t, taaWebGLPath)
 	lobeEvidenceFor(t, LobeObjectMotionBlur, BackendWebGL).
 		core(motionBlurWebGLPath, mbGL, "frame.velocityView", "u_movers", "mover.b - surfaceW").

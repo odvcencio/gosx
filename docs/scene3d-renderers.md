@@ -50,7 +50,7 @@ Exact means the shader evaluates the published model for the listed inputs. Appr
 | dispersion | webgl | exact | chromatic RGB refraction split in volumeTransmission shifts R/G/B IOR around u_dispersion |
 | iridescence | webgpu | exact | Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap |
 | iridescence | webgl | exact | Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap |
-| object-motion-blur | webgpu | approximate | retained and skinned meshes blur along their own motion; instanced batches and crowds blur with the camera only |
+| object-motion-blur | webgpu | approximate | Retained and skinned meshes supply velocities. TAA.TrackInstances also tracks moving opaque instances with stable IDs. Blended instances mark reactive pixels. Untracked instances use camera motion. |
 | object-motion-blur | webgl | approximate | retained and skinned meshes supply velocities on float targets. Tracked opaque instances can share the TAA velocity pass. Other geometry uses camera motion |
 | sheen | webgpu | exact | Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor, sheenRoughness and both maps |
 | sheen | webgl | exact | Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor, sheenRoughness and both maps |

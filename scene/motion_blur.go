@@ -21,12 +21,12 @@ const (
 	DefaultMotionBlurMaxBlur  = 32  // longest blur, in pixels at 1080p
 )
 
-// MotionBlur blurs the scene along per-pixel motion. It is opt-in: add it to
-// PostFX.Effects. On WebGPU it reads the renderer's motion vectors (camera
-// motion, retained meshes and skinned meshes), so it blurs a moving object along
-// its path and a turning camera across the whole view. On WebGL2 only the camera
-// blurs: the renderer has no per-object velocity, so a moving object seen by a
-// still camera stays sharp. capability.Fidelity records both.
+// MotionBlur gathers samples along per-pixel motion. Add it to PostFX.Effects.
+// WebGPU and WebGL2 use camera motion and velocities from retained and skinned
+// meshes. WebGL2 needs floating-point targets for object velocities. To track
+// opaque instances as well, enable TAA.TrackInstances and keep each mesh ID
+// and instance order stable between frames. Blended instances mark the TAA
+// reactive mask. Untracked instances use camera motion.
 //
 // A pass finds the largest velocity in each screen tile, spreads it to the
 // neighbor tiles, then gathers samples along each pixel's own velocity,

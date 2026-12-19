@@ -89,7 +89,7 @@ var Fidelity = map[Lobe]map[Backend]FidelityNote{
 		BackendWebGL:  {Unsupported, "no scene input and no shader path: skin and wax shade as opaque surfaces"},
 	},
 	LobeObjectMotionBlur: {
-		BackendWebGPU: {Approximate, "retained and skinned meshes blur along their own motion; instanced batches and crowds blur with the camera only"},
+		BackendWebGPU: {Approximate, "Retained and skinned meshes supply velocities. TAA.TrackInstances also tracks moving opaque instances with stable IDs. Blended instances mark reactive pixels. Untracked instances use camera motion."},
 		BackendWebGL:  {Approximate, "retained and skinned meshes supply velocities on float targets. Tracked opaque instances can share the TAA velocity pass. Other geometry uses camera motion"},
 	},
 }
