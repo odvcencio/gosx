@@ -668,6 +668,30 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
   harness.renderer.dispose();
 });
 
+test("compact built-in cull binds instance colors for the direct PBR layout", async () => {
+  const { harness, api } = await gpuDrivenHarness({});
+  const vm = require("node:vm");
+  const F32 = vm.runInContext("Float32Array", harness.env.context);
+  const state = api.createSceneState({
+    scene: { instancedMeshes: [{ id: "lit-builtin", count: 256, kind: "box", emissive: 0.2, transforms: new F32(transformsFor(256)), transformRevision: 1 }] },
+  }, { tier: "full" });
+  for (const nowMS of [0, 16, 32]) {
+    const bundle = api.createSceneRenderBundle(
+      64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+      [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
+    );
+    harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS, active: true });
+    await flushAsyncWork();
+  }
+  const main = mainPasses(harness.fake).at(-1);
+  const draws = [...main.drawIndirects, ...main.drawIndexedIndirects];
+  assert.ok(draws.some((d: any) => d.pipeline?.desc?.vertex?.buffers?.length === 6),
+    "the built-in cull draws visible matrices through the six-buffer direct PBR layout");
+  assert.ok(main.vertexBuffers.some((v: any) => v.slot === 5 && v.buffer),
+    "that layout reads instance colors at slot 5, so the indirect draw must bind it");
+  harness.renderer.dispose();
+});
+
 test("built-in culling falls back before allocating buffers beyond device limits", async () => {
   const { harness, api } = await gpuDrivenHarness({});
   const fake = harness.fake;

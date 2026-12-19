@@ -14,6 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const baselineRef = process.argv[2] || 'origin/main';
 const requireRuntime = createRequire(path.join(root, 'client/runtime/package.json'));
 const ts = requireRuntime('typescript');
+const { webGLInstancedStreamSource } = createRequire(import.meta.url)('./scene3d-webgl-stream-source.ts');
 const files = {
   animation: 'client/runtime/scene3d/animation.ts',
   webgl: 'client/runtime/scene3d/webgl.ts',
@@ -62,7 +63,7 @@ function setup(before) {
     SCENE_CROWD_MOTION_RECORD_FLOATS: 24,
   });
   evaluate(context, animation);
-  evaluate(context, section(webgl, 'function uploadInstancedStream(', 'function bindInstancedVertexAttribute('));
+  evaluate(context, webGLInstancedStreamSource(webgl));
   if (before) {
     evaluate(context, section(core, 'function sceneObjectModelMatrix(', 'function sceneObjectMeshBakeLinearState('));
   } else {

@@ -185,8 +185,12 @@ dashboards, and interactive scenes. Its supported boundary is:
 - The currently tested standard material/texture subset is supported.
   The browser decodes meshopt directly. The asynchronous loader can use
   [self-hosted Draco and Basis decoders](scene3d-codecs.md). Draco handles
-  triangles and Basis decodes the base level of single-face KTX2 images.
-  Native GPU block upload and glTF transcoding have separate requirements.
+  triangles. Basis transcodes supported GPU block formats rather than passing the
+  source KTX2 container through to a GPU; its ordinary-image fallback is a lazy
+  RGBA PNG from level zero. Basis accepts single-layer, single-face images.
+  Portable authored PNG/JPEG fallbacks remain usable without the Basis codec;
+  KTX2-only textures need the configured decoder. WebGL2 mip streaming is not
+  supported.
 - Desktop orbit/fly/first-person controls, pointer lock, picking, object drag,
   and transform-gizmo commits are the v1 interaction boundary.
 - Browser post effects run in declaration order. Native rendering runs custom
@@ -290,7 +294,7 @@ without a jump:
 | `gltf-sparse-embedded-image` | enforced | Sparse overlays and embedded bufferView images are tested. |
 | `gltf-meshopt-rejection` | enforced | The loader decodes compressed GLBs to the same mesh as uncompressed GLBs. If the decoder is missing, the error names `EXT_meshopt_compression`. |
 | `gltf-draco-rejection` | enforced | A required Draco primitive fails with a named error when no decoder is configured. |
-| `gltf-basis-ktx2-policy` | enforced | The loader initializes the optional Basis decoder on demand. Separate checks cover missing decoders and direct KTX2 upload. |
+| `gltf-basis-ktx2-policy` | enforced | The loader initializes the optional Basis decoder on demand. Separate checks cover missing decoders and transcoded block upload; source KTX2 bytes are not directly uploaded. |
 | `gltf-cubic-trs-morph` | enforced | Hosted checks compare TRS and morph channels to the cubic fixture. Hardware checks compare the projected silhouette to the analytic pose at three clip times. Seeking back to zero must restore the same pixels. |
 | `nested-group-scale-pick` | enforced | Nesting is proven in Go: scene lowering and `scene.RaycastGraph` handle nested non-uniform scale (`scene/group_scale_affine_test.go`), and VM lowering does too (`client/vm/scene_group_scale_test.go`). Rendering and pick are proven per backend. WebGPU and WebGL2 (hosted Chrome, `scene3d-v1-browser-renderer-proof`): the renderer draws one triangle under a scaled, reflected parent matrix, and a pointer pick at a pixel only the scaled triangle covers reports the world point and depth derived from that matrix; the check fails if the pick ignores the scale. Native preview (Go test `TestHeadlessNestedGroupScaleNormalsWindingAndPick`): the lit path shades with the inverse-transpose normal, discards fragments whose winding disagrees with the matrix's orientation, and its pick agrees with `scene.RaycastGraph`, under nested non-uniform scale, a reflection and nested uniform scale. Not proven: the browser fixture hand-writes one pre-composed parent matrix instead of nesting groups, the browser proof checks pick and transforms but not normals, and the native shadow depth pass does not yet discard by orientation. |
 | `desktop-controls-picking` | enforced | Orbit/first-person controls and picking stay inside the v1 boundary. |
@@ -317,8 +321,9 @@ features have narrower tests or require application code.
 - The [WebXR helper](scene3d-xr.md) supplies a view and projection for each
   eye on WebGL2. The application draws each view. Test it on the target headset.
 - [Draco and Basis](scene3d-codecs.md) require self-hosted decoders for assets
-  without an ordinary fallback. The browser ships its meshopt decoder with the
-  glTF loader.
+  without a portable ordinary-image fallback. KTX2-only Basis textures need the
+  Basis decoder for block transcoding or the lazy level-zero PNG fallback. The
+  browser ships its meshopt decoder with the glTF loader.
 
 ## Explicit non-goals
 
@@ -326,7 +331,7 @@ The v1 release checks do not require the following features.
 
 - Feature or performance parity with other engines across all workloads.
 - WebXR headset certification.
-- Bundled Draco and Basis decoders or compressed texture passthrough from glTF.
+- Bundled Draco and Basis decoders, raw KTX2 passthrough, or WebGL2 mip streaming.
 - Comprehensive animation and Studio workflows, CSG, NURBS or a modeling kernel.
 - Advanced TAA, SSR or motion blur.
 - Full visual parity among native renderers on macOS and Linux.

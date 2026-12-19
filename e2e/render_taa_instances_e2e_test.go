@@ -183,7 +183,7 @@ func taaRunScript(frames []string, plan []taaStep) string {
     const velocityDraws = count('taaInstancedVelocityDraws', 'instanced-velocity-draws'), maskDraws = count('taaInstancedMaskDraws', 'instanced-mask-draws'), untracked = count('taaUntrackedMovers', 'untracked-movers');
     let n = 0, sx = 0, sy = 0, mask = 0;
     for (let i = 0; i < r.data.length; i += 4) { const a = r.data[i + 3]; if (a < 0 || (a > 0.5 && a < 1.5)) { n++; sx += r.data[i]; sy += r.data[i + 1]; } else if (a > 1.5) mask++; }
-    out.push({ step: step, apply: s.apply, frame: r.frame, velocityDraws, maskDraws, computePasses: window.__taaComputePassCalls || 0, width: r.width, height: r.height, n: n, vx: n ? sx / n * r.width : 0, vy: n ? sy / n * r.height : 0, mask: mask, read: r.read || "texture copy", jitter: r.jitterPx || [0, 0], attrs: attrs(), format: r.format, rowsTopFirst: r.rowsTopFirst, channels: r.channels });
+    out.push({ step: step, apply: s.apply, frame: r.frame, velocityDraws, maskDraws, untracked, computePasses: window.__taaComputePassCalls || 0, width: r.width, height: r.height, n: n, vx: n ? sx / n * r.width : 0, vy: n ? sy / n * r.height : 0, mask: mask, read: r.read || "texture copy", jitter: r.jitterPx || [0, 0], attrs: attrs(), format: r.format, rowsTopFirst: r.rowsTopFirst, channels: r.channels });
   }
   return out;
 })()`, f, p)
@@ -214,6 +214,7 @@ type taaReading struct {
 	Attrs         string     `json:"attrs"`
 	Jitter        [2]float64 `json:"jitter"`
 	Format        string     `json:"format"`
+	RowsTopFirst  bool       `json:"rowsTopFirst"`
 	Channels      struct {
 		R string `json:"r"`
 		G string `json:"g"`
@@ -369,6 +370,11 @@ func TestTAAInstancedReadbackMatchesTheMotionOnTheGPU(t *testing.T) {
 				t.Fatalf("%d readings came back, want 7: %+v", len(got), got)
 			}
 			wantX, wantY := taaExpectedVector(backend)
+			// Both readbacks return top-first rows, but the UV axes follow the backend.
+			wantU, wantV := "previous minus current U (right)", "previous minus current V (down)"
+			if backend == "webgl2" {
+				wantU, wantV = "previous frame minus this frame (x grows rightward)", "previous frame minus this frame (y grows upward, as the texture is addressed)"
+			}
 			area := math.Pi * math.Pow(taaBallDiameter/2, 2)
 			previous := 0
 			for _, r := range got {
@@ -376,8 +382,9 @@ func TestTAAInstancedReadbackMatchesTheMotionOnTheGPU(t *testing.T) {
 				if r.Missing {
 					t.Fatalf("step %d: no readback came back", r.Step)
 				}
-				if r.Format != "rgba16float" || !strings.Contains(r.Channels.A, "reactive mask") || !strings.Contains(r.Channels.R, "previous frame minus this frame") {
-					t.Errorf("step %d: the readback does not say what it is: format %q, r %q, a %q", r.Step, r.Format, r.Channels.R, r.Channels.A)
+				if r.Format != "rgba16float" || !r.RowsTopFirst || !strings.Contains(r.Channels.A, "reactive mask") ||
+					!strings.Contains(r.Channels.R, wantU) || !strings.Contains(r.Channels.G, wantV) {
+					t.Errorf("step %d: unexpected %s readback format %q, top-first %v, channels %+v", r.Step, backend, r.Format, r.RowsTopFirst, r.Channels)
 				}
 				if backend == "webgl2" && r.Read != "float read" {
 					t.Errorf("step %d: the WebGL read was %q, want a float read", r.Step, r.Read)
@@ -497,9 +504,13 @@ func TestTAAInstancedTrailsAndOffIdentityOnGPU(t *testing.T) {
 				if len(reads) != 1 || reads[0].Missing {
 					t.Fatalf("%s missing readback: %+v", name, reads)
 				}
-			}
-			if baseline[0].N != 0 || off[0].N != 0 || baseline[0].VelocityDraws != 0 || off[0].VelocityDraws != 0 || off[0].Untracked != 1 {
-				t.Fatal("disabled tracking drew vectors")
+				r := reads[0]
+				if name != "on" && (r.N != 0 || r.VelocityDraws != 0 || r.Untracked != 1) {
+					t.Errorf("%s: got %d velocity pixels, %d draws, %d untracked movers, want 0, 0, 1", name, r.N, r.VelocityDraws, r.Untracked)
+				}
+				if name == "on" && (r.VelocityDraws != 1 || r.Untracked != 0) {
+					t.Errorf("%s: got %d velocity draws and %d untracked movers, want 1 and 0", name, r.VelocityDraws, r.Untracked)
+				}
 			}
 			if on[0].N < 67 {
 				t.Fatalf("enabled tracking drew only %d velocity pixels", on[0].N)

@@ -2,8 +2,10 @@ package dev
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +16,36 @@ import (
 
 	"m31labs.dev/gosx/server"
 )
+
+func TestDevInspectorScriptCompression(t *testing.T) {
+	handler := (&Server{Dir: t.TempDir()}).StudioHandler()
+	for _, target := range []string{server.DevtoolsInspectorPath, inspectorMotionPath} {
+		t.Run(target, func(t *testing.T) {
+			plain := httptest.NewRecorder()
+			handler.ServeHTTP(plain, httptest.NewRequest(http.MethodGet, target, nil))
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			encoded := httptest.NewRecorder()
+			handler.ServeHTTP(encoded, req)
+			if encoded.Code != http.StatusOK || encoded.Header().Get("Content-Encoding") != "gzip" ||
+				!strings.Contains(encoded.Header().Get("Vary"), "Accept-Encoding") || encoded.Header().Get("Cache-Control") != "no-cache" {
+				t.Fatalf("unexpected script response %d %v", encoded.Code, encoded.Header())
+			}
+			if encoded.Body.Len() >= plain.Body.Len() {
+				t.Fatalf("gzip sent %d bytes for a %d byte script", encoded.Body.Len(), plain.Body.Len())
+			}
+			z, err := gzip.NewReader(encoded.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer z.Close()
+			got, err := io.ReadAll(z)
+			if err != nil || !bytes.Equal(got, plain.Body.Bytes()) {
+				t.Fatalf("compressed script differs from the identity response (read error %v)", err)
+			}
+		})
+	}
+}
 
 func TestInspectorMotionIsolation(t *testing.T) {
 	s := &Server{Dir: t.TempDir()}
