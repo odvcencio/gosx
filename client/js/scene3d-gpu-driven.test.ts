@@ -523,6 +523,9 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
 
     const beforeBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
     assert.ok(beforeBump >= 1, "initial culled transforms upload must have occurred");
+    const writesTo = (name: string) => harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === name).length;
+    const priorUniforms = writesTo("gosx.cull.uniform"), priorArgs = writesTo("gosx.cull.drawArgs");
+    assert.ok(priorUniforms > 0);
     revState.instancedMeshes[0].transforms[12] += 1;
     revState.instancedMeshes[0].transformRevision = 2;
     const bumpedBundle = api.createSceneRenderBundle(
@@ -534,6 +537,8 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     assert.equal(fingerprintCalls, 0);
     const afterBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
     assert.equal(afterBump, beforeBump + 1, "bumping transformRevision triggers input buffer upload");
+    assert.equal(writesTo("gosx.cull.uniform"), priorUniforms, "camera and instance count stayed fixed");
+    assert.equal(writesTo("gosx.cull.drawArgs"), priorArgs + 1, "new transforms still reset the counter");
 
     // Equal revisions describe reuse of the same array only. A replacement
     // array can come from a new stream with its own revision counter.
@@ -633,7 +638,7 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
       "the initial direct draw must bind the same matrices as the subsequent cull");
     assert.ok(!direct.vertexBuffers.some((v: any) => v.buffer === visible), "the first draw cannot read the unfilled output");
     assert.equal(matrices.size, 256 * 64, "the built-in input holds just the live matrices");
-    assert.equal(visible.size, 256 * 80, "the built-in output cannot exceed the live count");
+    assert.equal(visible.size, 256 * 64, "visible matrices use the direct draw layout without pick IDs");
     assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => c.buffer === matrices).length, 1,
       "the warm-up draw needs initialized transforms");
     await renderOnce(16);
@@ -642,7 +647,13 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
     const inputs = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input");
     assert.deepEqual(inputs.map((c: any) => c.data.byteLength), [256 * 64, 256 * 80], "built-in uploads matrices and custom uploads records");
     assert.equal(inputs[0].buffer, matrices, "pipeline readiness must not cause a second matrix upload");
+    const entries = harness.fake.state.bindGroups.find((g: any) => g.desc.entries.some((e: any) => e.resource?.buffer === matrices))?.desc.entries;
+    assert.equal(entries.find((e: any) => e.binding === 4)?.resource.size, 256 * 64);
+    assert.equal(entries.find((e: any) => e.binding === 5)?.resource.buffer, visible);
+    assert.equal(entries.find((e: any) => e.binding === 5)?.resource.size, 256 * 64);
     assert.equal(inputs[1].buffer.size, 320 * 80);
+    assert.ok(harness.fake.state.buffers.some((b: any) => label(b) === "gosx.cull.output" && b.size === 320 * 80),
+      "the custom kernel still writes full records with picking data");
   } finally {
     api.sceneInstancedMaxTransformScale = maxScale;
   }
@@ -662,8 +673,8 @@ test("built-in culling falls back before allocating buffers beyond device limits
   const fake = harness.fake;
   const before = fake.state.buffers.length;
   for (const limits of [
-    { maxStorageBufferBindingSize: 257 * 80 - 1 },
-    { maxBufferSize: 257 * 80 - 1 },
+    { maxStorageBufferBindingSize: 257 * 64 - 1 },
+    { maxBufferSize: 257 * 64 - 1 },
     { maxComputeWorkgroupsPerDimension: 4 },
   ]) {
     const device = { ...fake.device, limits };
@@ -671,7 +682,7 @@ test("built-in culling falls back before allocating buffers beyond device limits
     assert.equal(sys, null, JSON.stringify(limits));
     assert.equal(fake.state.buffers.length, before, "an unsupported cull must not partially allocate");
   }
-  const limits = { maxStorageBufferBindingSize: 257 * 80, maxBufferSize: 257 * 80, maxComputeWorkgroupsPerDimension: 5 };
+  const limits = { maxStorageBufferBindingSize: 257 * 64, maxBufferSize: 257 * 64, maxComputeWorkgroupsPerDimension: 5 };
   const exact = api.createSceneInstancedCullSystem({ ...fake.device, limits }, { count: 257 }, { matrixInput: true });
   assert.equal(exact.capacity, 257);
   assert.equal(exact.outputBuf.size, limits.maxStorageBufferBindingSize);
