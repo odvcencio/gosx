@@ -11,6 +11,8 @@ import (
 
 // crowdCullDeviceHook records how the page's WebGPU device ends.
 const crowdCullDeviceHook = `
+// The visible count comes from the optional indirect-argument readback.
+window.__gosx_scene3d_gpu_driven_readback = true;
 window.__crowdCullLost = "";
 if (window.GPUAdapter) {
   const request = GPUAdapter.prototype.requestDevice;
@@ -67,8 +69,8 @@ func TestCrowdGPUCullingKeepsTheWebGPUDevice(t *testing.T) {
 			if state.Lost != "" || state.Fallback != "" {
 				t.Fatalf("the WebGPU device did not survive GPU crowd culling: lost %q, fallback %q", state.Lost, state.Fallback)
 			}
-			if culling.IsZero() || !state.Culling {
-				t.Fatalf("GPU crowd culling never ran: %+v", state)
+			if state.Backend != "webgpu" || culling.IsZero() || !state.Culling {
+				t.Fatalf("expected WebGPU crowd culling, got %+v\nconsole: %.2000s", state, page.Console())
 			}
 			if state.Agents < 4000 || state.Early <= 0 {
 				t.Fatalf("the culled crowd drew no figure: %+v", state)
