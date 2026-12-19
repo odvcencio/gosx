@@ -85,7 +85,7 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263051,
-          "lazyJsWireBytes": 360507,
+          "lazyJsWireBytes": 360672,
           "requests": 8,
           "totalWireBytes": 315710,
           "wasmWireBytes": 256
@@ -99,7 +99,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw."
+        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw. Volumetrics practical cascade splits and world-stream spatial index add 165 B to the lazy Scene3D chunk."
       },
       "/demos/water": {
         "limits": {

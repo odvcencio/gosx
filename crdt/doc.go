@@ -88,17 +88,18 @@ type snapshot struct {
 }
 
 type Doc struct {
-	mu           stdsync.RWMutex
-	actorID      ActorID
-	objects      map[ObjID]*object
-	changes      []Change
-	changeChunks [][]byte   // Encoded immutable history chunks, aligned with changes.
-	changeHashes [][32]byte // Cached immutable hashes, aligned with changes.
-	syncHistory  *crdtsync.HistoryCache
-	changeIndex  map[string]Change
-	deps         []ChangeHash
-	seq          uint64
-	maxOp        uint64
+	mu             stdsync.RWMutex
+	actorID        ActorID
+	objects        map[ObjID]*object
+	changes        []Change
+	changeChunks   [][]byte   // Encoded immutable history chunks, aligned with changes.
+	changeHashes   [][32]byte // Cached immutable hashes, aligned with changes.
+	syncHistory    *crdtsync.HistoryCache
+	changeIndex    map[string]Change
+	deps           []ChangeHash
+	seq            uint64
+	minRetainedSeq uint64 // Absolute history position of changes[0].
+	maxOp          uint64
 	// pending and pendingPatches hold the journal of the edit in progress.
 	// Commit empties both. A caller that never commits therefore holds every
 	// operation and every patch it ever made, and each slice copies itself
@@ -261,6 +262,54 @@ func (d *Doc) saveLegacyJSON() ([]byte, error) {
 	}
 	fireHooks(hooks, patches)
 	return enc.EncodeDocument(body), nil
+}
+
+// CompactHistory retains at most maxEntries of the newest committed history
+// entries. It does not change the document state. The returned count is the
+// number of entries removed; negative limits are treated as zero.
+//
+// History cursors are absolute positions. After compaction, a cursor smaller
+// than the first value returned by HistoryCursor predates the retained log.
+func (d *Doc) CompactHistory(maxEntries int) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if maxEntries < 0 {
+		maxEntries = 0
+	}
+	if len(d.changes) <= maxEntries {
+		return 0
+	}
+	removed := len(d.changes) - maxEntries
+	for _, change := range d.changes[:removed] {
+		// Keep a hash tombstone so duplicate remote changes remain recognized
+		// without retaining their operations and dependencies.
+		d.changeIndex[change.Hash.String()] = Change{Hash: change.Hash}
+	}
+	d.changes = append([]Change(nil), d.changes[removed:]...)
+	if len(d.changeChunks) == len(d.changes)+removed {
+		d.changeChunks = append([][]byte(nil), d.changeChunks[removed:]...)
+	} else {
+		d.changeChunks = nil
+	}
+	if len(d.changeHashes) == len(d.changes)+removed {
+		d.changeHashes = append([][32]byte(nil), d.changeHashes[removed:]...)
+	} else {
+		d.changeHashes = nil
+	}
+	d.minRetainedSeq += uint64(removed)
+	// Peer delta caches are scoped to an immutable history identity. Resetting
+	// this cache ensures each fresh cursor replays the remaining history.
+	d.syncHistory = nil
+	return removed
+}
+
+// HistoryCursor reports the first retained history position and the current
+// end position. A cursor below minRetainedSeq predates CompactHistory.
+func (d *Doc) HistoryCursor() (minRetainedSeq, cursor uint64) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	minRetainedSeq = d.minRetainedSeq
+	return minRetainedSeq, minRetainedSeq + uint64(len(d.changes))
 }
 
 func (d *Doc) Put(obj ObjID, prop Prop, val Value) error {
@@ -742,8 +791,16 @@ func (d *Doc) Fork() (*Doc, error) {
 }
 
 func (d *Doc) GenerateSyncMessage(state *crdtsync.State) ([]byte, bool) {
+	msg, ok, _, _ := d.GenerateSyncMessageWithCursor(state)
+	return msg, ok
+}
+
+// GenerateSyncMessageWithCursor is GenerateSyncMessage and also returns the
+// absolute start and end cursors for the history used to generate the message.
+// A peer cursor smaller than the start cursor predates compaction.
+func (d *Doc) GenerateSyncMessageWithCursor(state *crdtsync.State) ([]byte, bool, uint64, uint64) {
 	if state == nil {
-		return nil, false
+		return nil, false, 0, 0
 	}
 
 	d.mu.Lock()
@@ -755,8 +812,10 @@ func (d *Doc) GenerateSyncMessage(state *crdtsync.State) ([]byte, bool) {
 		for i, change := range d.changes {
 			chunk, hash, err := EncodeChangeChunk(change)
 			if err != nil {
+				minCursor := d.minRetainedSeq
+				cursor := minCursor + uint64(i)
 				d.mu.Unlock()
-				return nil, false
+				return nil, false, minCursor, cursor
 			}
 			if change.Hash == (ChangeHash{}) {
 				change.Hash = ChangeHash(hash)
@@ -773,6 +832,8 @@ func (d *Doc) GenerateSyncMessage(state *crdtsync.State) ([]byte, bool) {
 	// The immutable prefix survives concurrent appends. Do not hold the
 	// document lock during per-peer filtering, Bloom construction or encoding.
 	history, hashes, chunks := d.syncHistory, d.changeHashes, d.changeChunks
+	minCursor := d.minRetainedSeq
+	cursor := minCursor + uint64(len(hashes))
 	var heads [][32]byte
 	if n := len(hashes); n > 0 && len(d.deps) == 1 && hashes[n-1] == [32]byte(d.deps[0]) {
 		// The common linear head is already in the immutable prefix. Do
@@ -785,7 +846,8 @@ func (d *Doc) GenerateSyncMessage(state *crdtsync.State) ([]byte, bool) {
 		}
 	}
 	d.mu.Unlock()
-	return history.EncodeDelta(state, heads, hashes, chunks)
+	msg, ok := history.EncodeDelta(state, heads, hashes, chunks)
+	return msg, ok, minCursor, cursor
 }
 
 func (d *Doc) ReceiveSyncMessage(state *crdtsync.State, msg []byte) error {

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -173,6 +174,131 @@ func TestSlowClientUsesIntervalDropDelta(t *testing.T) {
 	c.binaryDropped.Store(^uint64(0))
 	if !c.slowClient(5 * time.Second) {
 		t.Fatal("drop arithmetic overflow bypassed eviction")
+	}
+}
+
+func TestClientOutboundByteBudgetAndQueueDraining(t *testing.T) {
+	h := New("byte-budget")
+	h.MaxClientSendBytes = 10
+	client := &Client{
+		ID:         "limited",
+		Hub:        h,
+		send:       make(chan []byte, 4),
+		binarySend: make(chan []byte, 4),
+	}
+	h.clients[client.ID] = client
+
+	if !client.trySend([]byte("123456")) {
+		t.Fatal("text message rejected below byte budget")
+	}
+	if client.tryBinarySend([]byte("12345")) {
+		t.Fatal("binary message exceeded combined text/binary budget")
+	}
+	if got := client.queuedSendBytes.Load(); got != 6 {
+		t.Fatalf("queued bytes after rejected message = %d, want 6", got)
+	}
+	if got := client.DropStats(); got.Text != 0 || got.Binary != 1 {
+		t.Fatalf("byte-budget drop counters = %+v", got)
+	}
+	if got := h.DropStats(); got.Binary != 1 {
+		t.Fatalf("hub byte-budget drop counters = %+v", got)
+	}
+
+	dequeued := <-client.send
+	client.releaseQueuedSendBytes(dequeued)
+	if got := client.queuedSendBytes.Load(); got != 0 {
+		t.Fatalf("queued bytes after dequeue = %d, want 0", got)
+	}
+
+	payload := []byte("12345")
+	if !h.SendBinary(client.ID, payload) {
+		t.Fatal("binary message not accepted after dequeue")
+	}
+	copy(payload, "abcde")
+	queued := <-client.binarySend
+	if string(queued) != "12345" {
+		t.Fatalf("SendBinary did not copy caller payload: %q", queued)
+	}
+	client.releaseQueuedSendBytes(queued)
+
+	if !client.trySend([]byte("123")) || !client.tryBinarySend([]byte("1234")) {
+		t.Fatal("messages below the combined byte budget were rejected")
+	}
+	h.removeClient(client)
+	if got := client.queuedSendBytes.Load(); got != 0 {
+		t.Fatalf("queued bytes after queue drain = %d, want 0", got)
+	}
+}
+
+func TestClientOutboundByteBudgetDefaultsToThirtyTwoMiB(t *testing.T) {
+	c := &Client{Hub: New("default-byte-budget")}
+	if !c.reserveQueuedSendBytes(defaultClientSendBytes) {
+		t.Fatal("default budget did not allow a payload equal to the limit")
+	}
+	if c.reserveQueuedSendBytes(1) {
+		t.Fatal("default budget allowed bytes beyond its limit")
+	}
+}
+
+func TestClientOutboundByteAccountingConcurrentEnqueueAndDrain(t *testing.T) {
+	const limit = 1024
+	h := New("concurrent-byte-budget")
+	h.MaxClientSendBytes = limit
+	client := &Client{
+		Hub:        h,
+		send:       make(chan []byte, 16),
+		binarySend: make(chan []byte, 16),
+	}
+	payload := make([]byte, 64)
+	var start = make(chan struct{})
+	var producers sync.WaitGroup
+	var consumer sync.WaitGroup
+	var maximum atomic.Int64
+	consumer.Go(func() {
+		<-start
+		textQueue, binaryQueue := client.send, client.binarySend
+		for textQueue != nil || binaryQueue != nil {
+			select {
+			case msg, ok := <-textQueue:
+				if !ok {
+					textQueue = nil
+					continue
+				}
+				client.releaseQueuedSendBytes(msg)
+			case msg, ok := <-binaryQueue:
+				if !ok {
+					binaryQueue = nil
+					continue
+				}
+				client.releaseQueuedSendBytes(msg)
+			}
+		}
+	})
+	for range 8 {
+		producers.Go(func() {
+			<-start
+			for range 1000 {
+				client.trySend(payload)
+				client.tryBinarySend(payload)
+				queued := client.queuedSendBytes.Load()
+				for old := maximum.Load(); queued > old; old = maximum.Load() {
+					if maximum.CompareAndSwap(old, queued) {
+						break
+					}
+				}
+			}
+		})
+	}
+	close(start)
+	producers.Wait()
+	close(client.send)
+	close(client.binarySend)
+	consumer.Wait()
+	if got := maximum.Load(); got > limit {
+		t.Fatalf("observed queued bytes %d above limit %d", got, limit)
+	}
+	if got := client.queuedSendBytes.Load(); got != 0 {
+		t.Fatalf("queued bytes after concurrent drain = %d, want 0", got)
 	}
 }
 

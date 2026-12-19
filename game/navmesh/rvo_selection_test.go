@@ -95,3 +95,28 @@ func TestQueryNeighborsTieByIDAndIndex(t *testing.T) {
 		t.Fatalf("tie order: %+v", n)
 	}
 }
+
+func TestQueryNeighborsBoundedTiesByIDAndIndex(t *testing.T) {
+	c := NewCrowd(CrowdConfig{CellSize: 10})
+	c.AddAgent(CrowdAgent{ID: 100, NeighborDist: 2, MaxNeighbors: 3})
+	c.AddAgent(CrowdAgent{ID: 5, Position: Vec3{X: 1}})
+	c.AddAgent(CrowdAgent{ID: 9, Position: Vec3{X: -1}})
+	c.AddAgent(CrowdAgent{ID: 5, Position: Vec3{Z: 1}})
+	c.AddAgent(CrowdAgent{ID: 1, Position: Vec3{Z: -1}})
+	c.rebuildSpatialHash()
+
+	got := c.queryNeighbors(0)
+	want := []agentNeighbor{
+		{idx: 4, id: 1, distSq: 1},
+		{idx: 1, id: 5, distSq: 1},
+		{idx: 3, id: 5, distSq: 1},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d neighbors, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("neighbor %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
