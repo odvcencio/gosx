@@ -149,10 +149,11 @@
     // rungs at once. Promotion below keeps its long hysteresis untouched.
     const severeReady = state.severeFrames >= 3 && now >= sceneNumber(state.severeCooldownUntilMS, 0);
     const sustainedReady = state.badFrames >= 20 && now >= state.cooldownUntilMS;
+    // The caller may defer upgrades across a latency-sensitive interaction.
     if (severeReady || sustainedReady) {
       const steps = severeReady && frameMS >= 50 && state.ewmaFrameMS > target * 1.6 ? 2 : 1;
       changed = sceneQualityLadderSetRung(state, state.rungIndex - steps, severeReady ? "severe" : "sustained", now);
-    } else if (now >= state.cooldownUntilMS && state.goodFrames >= sceneAdaptivePromotionFrames(state, state.rungPromoteFrames)) {
+    } else if (!state.holdQualityPromotion && now >= state.cooldownUntilMS && state.goodFrames >= sceneAdaptivePromotionFrames(state, state.rungPromoteFrames)) {
       // PROMOTE: N (default ~120) consecutive headroom frames — NOT gated on
       // a 300-sample floor like the dprCap-tier controller, since the ladder
       // has no postFX-suppression secondary shed step to reserve budget for.

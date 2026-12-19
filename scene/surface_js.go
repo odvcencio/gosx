@@ -325,6 +325,9 @@ func (s *Surface) Update(options SurfaceOptions) (err error) {
 		}
 		partial["qualityRung"] = *options.QualityRung
 	}
+	if options.HoldQualityPromotion != nil {
+		partial["holdQualityPromotion"] = *options.HoldQualityPromotion
+	}
 	if options.AdaptiveCooldownMS != nil {
 		v := *options.AdaptiveCooldownMS
 		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {

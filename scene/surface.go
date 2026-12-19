@@ -19,6 +19,10 @@ type SurfaceOptions struct {
 	// QualityRung pins the authored ladder to this zero-based rung.
 	// Set it to -1 to resume automatic selection.
 	QualityRung *int
+	// HoldQualityPromotion defers automatic quality ladder upgrades while
+	// continuing to measure and permit demotions. False resumes promotion;
+	// nil leaves the current setting unchanged.
+	HoldQualityPromotion *bool
 	// AdaptiveCooldownMS retunes the auto governor's sustained
 	// demotion/promotion cooldown live, in milliseconds. Must be >= 0;
 	// 0 restores the governor default (1500 ms).

@@ -3656,6 +3656,9 @@
         }
         const bindings = sceneDOMRegionBindings(partial);
         if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
+        if (Object.prototype.hasOwnProperty.call(partial, "holdQualityPromotion") && adaptiveQuality.mode === "ladder") {
+          adaptiveQuality.holdQualityPromotion = partial.holdQualityPromotion === true;
+        }
         if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {
           const rung = Math.floor(sceneNumber(partial.qualityRung, -1));
           const now = sceneNowMilliseconds();

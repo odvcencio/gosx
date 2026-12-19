@@ -180,6 +180,30 @@ func TestStreamWriterSynchronousPreloadFailureIsBounded(t *testing.T) {
 	}
 }
 
+func TestSurfaceQualityPromotionHoldIsPartial(t *testing.T) {
+	f := surfaceFixture(t)
+	s := NewSurface("stage")
+	for i, hold := range []bool{true, false} {
+		if err := s.Update(SurfaceOptions{HoldQualityPromotion: &hold}); err != nil {
+			t.Fatal(err)
+		}
+		update := f.Get("handle").Get("updates").Index(i)
+		keys := js.Global().Get("Object").Call("keys", update)
+		if update.Get("holdQualityPromotion").Bool() != hold || keys.Length() != 1 || keys.Index(0).String() != "holdQualityPromotion" {
+			t.Fatalf("holdQualityPromotion update = %v, want only %t", update, hold)
+		}
+	}
+	fps := 60.0
+	if err := s.Update(SurfaceOptions{MaxFrameRate: &fps}); err != nil {
+		t.Fatal(err)
+	}
+	update := f.Get("handle").Get("updates").Index(2)
+	keys := js.Global().Get("Object").Call("keys", update)
+	if update.Get("maxFrameRate").Int() != 60 || update.Get("holdQualityPromotion").Truthy() || keys.Length() != 1 || keys.Index(0).String() != "maxFrameRate" {
+		t.Fatal("unrelated update included holdQualityPromotion")
+	}
+}
+
 func TestSurfaceOwnsCommandSnapshotAndPartialOptions(t *testing.T) {
 	f := surfaceFixture(t)
 	s := NewSurface("stage")
