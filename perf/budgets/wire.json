@@ -10,12 +10,12 @@
       "/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 280218,
+          "frameworkJsWireBytes": 280970,
           "htmlWireBytes": 11755,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 280218,
-          "lazyJsWireBytes": 319639,
+          "jsWireBytes": 280970,
+          "lazyJsWireBytes": 326117,
           "requests": 10,
           "totalWireBytes": 351196,
           "wasmWireBytes": 256
@@ -29,7 +29,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "Scene3D adds height and packed material inputs, shadow-mask handling and progressive GPU resource management. Lazy transfers include the shared Q8 shaders, inspector, meshlet rendering and fitted area light tables."
+        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
       },
       "/capabilities/": {
         "limits": {
@@ -80,14 +80,14 @@
       "/demos/scene3d/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 262402,
+          "frameworkJsWireBytes": 263051,
           "htmlWireBytes": 18747,
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 262402,
-          "lazyJsWireBytes": 353743,
+          "jsWireBytes": 263051,
+          "lazyJsWireBytes": 360221,
           "requests": 8,
-          "totalWireBytes": 314677,
+          "totalWireBytes": 315305,
           "wasmWireBytes": 256
         },
         "require": [
@@ -99,17 +99,17 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "Scene3D adds height and packed material inputs, shadow-mask handling and progressive GPU resource management. Lazy transfers include the shared Q8 shaders, inspector, meshlet rendering and fitted area light tables."
+        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
       },
       "/demos/water": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 262402,
+          "frameworkJsWireBytes": 263051,
           "htmlWireBytes": 54836,
           "imageWireBytes": 193942,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 262402,
-          "lazyJsWireBytes": 355461,
+          "jsWireBytes": 263051,
+          "lazyJsWireBytes": 361939,
           "requests": 14,
           "totalWireBytes": 531431,
           "wasmWireBytes": 256
@@ -123,7 +123,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "Scene3D adds height and packed material inputs, shadow-mask handling and progressive GPU resource management. Lazy transfers include the shared Q8 shaders, inspector, meshlet rendering and fitted area light tables."
+        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
       },
       "/docs/getting-started/": {
         "limits": {
