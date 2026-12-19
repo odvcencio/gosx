@@ -769,3 +769,92 @@ test("static replay tracks bound resources and excludes mixed or dynamic passes"
   s.drawState.deformableSkipIds.add("cloth");
   assert.equal(guard(s, scene, ctx), null);
 });
+
+test("solid instancing only strips attributes when the color and transform are sufficient", () => {
+  const start = webgpuScript.indexOf("function wgpuSolidInstance(");
+  const end = webgpuScript.indexOf("function wgpuSolidInstancePipeline(", start);
+  assert.ok(start >= 0 && end > start);
+  const eligible = vm.runInNewContext(webgpuScript.slice(start, end) + "\nwgpuSolidInstance");
+  const solid = { unlit: true, opacity: 1 };
+  const check = (p = {}, mesh = {}, m = solid, variant = false, pass = "opaque", depth = true, ds = false) =>
+    eligible(p, mesh, m, variant, pass, depth, ds);
+  assert.equal(check(), true);
+  assert.equal(check({}, {}, { kind: "flat" }), true);
+  for (const k of ["wboitActive", "_nrP", "selectiveBloom"]) assert.equal(check({ [k]: true }), false);
+  for (const mesh of [{ wind: {} }, { colors: [1, 1, 1, 1] }, { _instanceStreamColorStorage: {} }]) assert.equal(check({}, mesh), false);
+  for (const values of [{ unlit: false }, { alphaCutoff: 0 }, { opacity: .99 }, { texture: "image" }, { wind: {} },
+    { albedoMap: "texture" }, { emissive: .4 }, { emissiveMap: "glow" }]) assert.equal(check({}, {}, { ...solid, ...values }), false);
+  assert.equal(check({}, {}, solid, true), false);
+  assert.equal(check({}, {}, solid, false, "alpha"), false);
+  assert.equal(check({}, {}, solid, false, "opaque", false), false);
+  assert.equal(check({}, {}, solid, false, "opaque", true, true), false);
+});
+
+test("solid boxes share eight corners without changing triangle order or the lit vertex stream", () => {
+  const pbr = readSource("16c-scene-shared-pbr.ts");
+  const i = pbr.indexOf("function generateInstancedBoxGeometry(");
+  const j = pbr.indexOf("\n  }", i);
+  assert.ok(i > 0 && j > i);
+  const box = vm.runInNewContext(pbr.slice(i, j + 4) + "\ngenerateInstancedBoxGeometry")(1, 2, 3);
+  const create = webgpuScript.indexOf("function getInstancedGeometry(");
+  const geom = vm.runInNewContext(webgpuScript.slice(create, webgpuScript.indexOf("\n}", create) + 2) +
+    "\ngetInstancedGeometry", { sceneNumber: (n, d) => n ?? d, wgpuResolveInstancedBufferGeometry: () => null,
+      generateInstancedGeometry: () => box })({ instancedGeometryCache: {} }, {}, { kind: "box", unlit: true });
+  assert.equal(geom.indexCount, 36);
+  const start = webgpuScript.indexOf("function wgpuBindInstanceIndices(");
+  const end = webgpuScript.indexOf("\n}", webgpuScript.indexOf("function wgpuDrawInstancedGeometry(", start));
+  assert.ok(start >= 0 && end > start);
+  const draw = vm.runInNewContext(webgpuScript.slice(start, end + 2) + "\nwgpuDrawInstancedGeometry", {
+    wgpuInstancedIndicesValidCached: () => true, GPUBufferUsage: { INDEX: 16, COPY_DST: 8 }, wgpuCachedTrackedBuffer: (...args) => args[4],
+  });
+  let indices, seen;
+  const pass = {
+    setIndexBuffer(buffer, format) { assert.equal(format, "uint32"); indices = buffer; },
+    drawIndexed(n, instances) { seen = ["indexed", n, instances]; },
+    draw(n, instances) { seen = ["regular", n, instances]; },
+  };
+  draw({}, {}, pass, box, 750, true);
+  assert.deepEqual(seen, ["indexed", 36, 750]);
+  assert.equal(new Set(indices).size, 8);
+  for (let k = 0; k < 108; k++) assert.equal(box.positions[k], box.positions[indices[Math.floor(k / 3)] * 3 + k % 3]);
+  draw({}, {}, pass, box, 750);
+  assert.deepEqual(seen, ["indexed", 36, 750]);
+  assert.equal(new Set(indices).size, 24);
+  for (const stream of [box.positions, box.uvs, box.normals, box.tangents]) {
+    const width = stream.length / 36;
+    for (let k = 0; k < stream.length; k++) assert.equal(stream[k], stream[indices[Math.floor(k / width)] * width + k % width]);
+  }
+});
+
+test("static mesh frames skip cache scans and collect unrelated and replaced buffers", () => {
+  const start = webgpuScript.indexOf("function webGPUBeginRetainedMeshFrame(");
+  const end = webgpuScript.indexOf("function webGPURetainedMeshBufferStats(", start);
+  assert.ok(start >= 0 && end > start);
+  const { begin, sweep } = vm.runInNewContext(webgpuScript.slice(start, end) +
+    "\n({begin:webGPUBeginRetainedMeshFrame,sweep:webGPUSweepRetainedMeshBuffers})", {
+    webGPURetireRetainedMeshEntry(s, v) { s.retainedMeshAttributeCache.delete(v); s.retainedMeshBufferStats.retirements++; },
+  });
+  let scans = 0;
+  const cache = new Map(), stats = { retirements: 0 };
+  cache.forEach = callback => { scans++; Map.prototype.forEach.call(cache, callback); };
+  const state = { retainedMeshAttributeEpoch: 0, retainedMeshAttributeCache: cache, retainedMeshBufferStats: stats };
+  const a = {}, b = {}, extra = {};
+  const rows = [a, a, b].map(vertices => ({ vertices, retainedGeometry: true }));
+  const bundle = { meshObjects: rows }, stamp = { rows, count: rows.length };
+  cache.set(a, {}); cache.set(b, {});
+  const frame = () => { begin(state, bundle, stamp); sweep(state); };
+  frame(); frame(); frame();
+  assert.equal(scans, 1);
+  cache.set(extra, { lastSeenEpoch: 4 });
+  frame();
+  assert.equal(cache.size, 3);
+  frame();
+  assert.equal(cache.has(extra), false);
+  cache.delete(b); stats.retirements++;
+  cache.set(extra, {});
+  frame();
+  assert.equal(cache.size, 1);
+  assert.ok(cache.has(a));
+  begin(state, { meshObjects: [] }); sweep(state);
+  assert.equal(cache.size, 0);
+});

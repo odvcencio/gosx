@@ -127,9 +127,18 @@
     meshState.retainedMeshAttributeCache.delete(vertices);
   }
 
-  function webGPUBeginRetainedMeshFrame(meshState: any, bundle: any) {
+  function webGPUBeginRetainedMeshFrame(meshState: any, bundle: any, stamp?: any) {
     meshState.retainedMeshAttributeEpoch += 1;
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
+    if (stamp && stamp.rows === objects && stamp.count === objects.length) {
+      if (meshState.staticBatch?.stamp !== stamp) {
+        const members = new WeakSet();
+        for (const row of objects) members.add(row.vertices);
+        meshState.staticBatch = { stamp, members, live: -1 };
+      }
+      return;
+    }
+    meshState.staticBatch = null;
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
       // Keep retained and indexed direct-vertex resources alive for this frame.
@@ -141,9 +150,15 @@
   }
 
   function webGPUSweepRetainedMeshBuffers(meshState: any) {
-    meshState.retainedMeshAttributeCache.forEach((entry: any, vertices: any) => {
-      if (entry.lastSeenEpoch !== meshState.retainedMeshAttributeEpoch) webGPURetireRetainedMeshEntry(meshState, vertices, entry);
+    const batch = meshState.staticBatch, cache = meshState.retainedMeshAttributeCache, stats = meshState.retainedMeshBufferStats;
+    // Skip only a fully accounted cache. A replacement at constant size retires its old entry.
+    if (batch && batch.live === cache.size && batch.retired === stats.retirements) return;
+    let live = 0;
+    cache.forEach((entry: any, vertices: any) => {
+      if (batch?.members.has(vertices)) live++;
+      else if (entry.lastSeenEpoch !== meshState.retainedMeshAttributeEpoch) webGPURetireRetainedMeshEntry(meshState, vertices, entry);
     });
+    if (batch) { batch.live = live; batch.retired = stats.retirements; }
   }
 
   function webGPURetainedMeshBufferStats(meshState: any) {
@@ -236,10 +251,7 @@
     return true;
   }
 
-  // webGPUDirectMeshEntry returns the cache entry for a direct-vertex
-  // mesh's geometry and marks it live this frame. Retained entries rebuild
-  // on revision change; non-retained ones (skinned draws) are kept while
-  // their typed arrays keep the same identity.
+  // Retained geometry follows its revision. Skinned draws follow typed array identity.
   function webGPUDirectMeshEntry(meshState: any, obj: any) {
     var vertices = obj.vertices;
     var retained = obj.retainedGeometry === true;
@@ -262,14 +274,8 @@
     return entry;
   }
 
-  // webGPUBindSkinnedUVBuffer binds a skinned mesh's UVs. The compute pass
-  // deforms positions, normals and tangents; UVs are plain geometry, so
-  // they upload once per vertex stream, like the index buffer, and every
-  // skinned object that draws that stream shares the buffer. The record
-  // matches webGPUBindRetainedMeshAttribute's "uvs" record, so a retained
-  // draw of the same stream reuses it too. A mesh without UVs binds one
-  // zero-filled buffer per stream. Callers pass a skinned object, which
-  // always has vertices; every "uvs" record holds two components.
+  // Skinned UVs stay fixed. Share the two-component stream with retained draws,
+  // using one zero-filled buffer per stream when the mesh has no UVs.
   function webGPUBindSkinnedUVBuffer(meshState: any, device: any, pass: any, slot: number, obj: any, count: number) {
     if (!(count > 0)) return false;
     var entry = webGPUDirectMeshEntry(meshState, obj);
@@ -299,12 +305,8 @@
     return true;
   }
 
-  // webGPUBindRetainedMeshIndexBuffer uploads (once) and binds the optional
-  // authored index stream of a direct-vertex mesh as a uint32 index buffer,
-  // returning its triangle-index count. Retained entries rebuild on revision
-  // change and retire with their attribute buffers; non-retained direct
-  // geometry (skinned draws) reuses while the Uint32Array identity is stable.
-  // Returns 0 when there are no valid indices so callers keep draw().
+  // Direct meshes share uint32 indices by revision or skinned array identity.
+  // Return zero for missing or invalid indices so callers use draw().
   function webGPUBindRetainedMeshIndexBuffer(meshState: any, device: any, pass: any, obj: any) {
     if (!pass) return 0;
     var vertices = obj && obj.vertices;
@@ -1009,14 +1011,8 @@
     return { data: f, u: u };
   }
 
-  // Memoized bind group on an owner slot. Bind groups reference their
-  // resources by identity, so one stays valid while the device, the layout,
-  // and every bound resource are unchanged. Recreating them per frame
-  // churned thousands of GPU wrapper objects per second across the point
-  // layers; WebKit frees the backing Metal objects only on JS garbage
-  // collection, so the churn grows the GPU process between collections
-  // (iOS jetsam pressure). Identity source per entry: `resource.buffer`
-  // for buffer bindings, the resource itself for views and samplers.
+  // Reuse bind groups while the device, layout and each resource match by identity.
+  // Compare resource.buffer for buffer bindings. WebKit defers Metal releases to JS GC.
   function wgpuCachedBindGroup(device: any, owner: any, slot: any, layout: any, entries: any) {
     var cache = owner[slot];
     if (cache && cache.device === device && cache.layout === layout && cache.ids.length === entries.length) {
@@ -1381,6 +1377,35 @@
     return pipeline;
   }
 
+  // Solid unlit draws keep the material layout and only fetch positions and transforms.
+  function wgpuSolidInstance(p: any, mesh: any, m: any, variant: any, blend: string, depth: any, ds: boolean) {
+    return !variant && !ds && blend === "opaque" && depth === true && !p._nrP && !p.wboitActive && !p.selectiveBloom &&
+      (m?.unlit === true || m?.kind === "flat" || m?.materialKind === "flat") && !m.wind && !mesh.wind &&
+      !m.texture && !m.albedoMap && !m.emissiveMap && !m.emissive && !mesh.colors?.length &&
+      !mesh._instanceStreamColorStorage && (m.opacity == null || m.opacity === 1) && (m.alphaCutoff == null || m.alphaCutoff < 0);
+  }
+  function wgpuSolidInstancePipeline(p: any, device: any, lean: boolean, compacted = false) {
+    const name = (lean ? "unlit-instanced-lean" : "unlit-instanced") + (compacted ? "-cull" : "");
+    return wgpuCachedPipe(p, name, "opaque", true, () => {
+      const code = [WGSL_FRAME_STRUCTS, WGSL_MATERIAL_STRUCT, WGSL_ENCODE_SRGB, `
+@group(0) @binding(0) var<uniform> frame: FrameUniforms;
+@group(1) @binding(0) var<uniform> material: MaterialUniforms;
+@vertex fn vertexMain(@location(0) pos: vec3f, @location(4) a: vec4f, @location(5) b: vec4f,
+  @location(6) c: vec4f, @location(7) d: vec4f) -> @builtin(position) vec4f {
+  return frame.projMatrix * frame.viewMatrix * (mat4x4f(a,b,c,d) * vec4f(pos,1.0));
+}
+@fragment fn fragmentMain() -> @location(0) vec4f {
+  var color = material.albedo;
+  if (frame.toneMap != 4u && frame.toneMap != 3u) { color = gosxEncodeSRGB(color); }
+  return vec4f(color,1.0);
+}`].join("\n");
+      const mod = wgpuAuthoredShaderModules(device, "gosx-unlit-instanced-", code, code).v;
+      return wgpuRenderPipe(device, "gosx-" + name, lean ? p._lpL : p.pbrPipelineLayout,
+        wgpuVertexStage(mod, compacted ? [WGPU_SHADOW_VERTEX_LAYOUT[0], { arrayStride: 80, stepMode: "instance", attributes: _wgpuMat4Attrs }] : WGPU_SHADOW_INSTANCED_VERTEX_LAYOUT),
+        wgpuSimpleFragment(mod, p.targetFormat, "opaque"),
+        { topology: "triangle-list", cullMode: "back", frontFace: "ccw" }, true, p.activeSampleCount);
+    });
+  }
   function getInstancedPBRShared(pipeState: any, device: any, blendMode: any, depthWrite: any, detail: any, doubleSided: boolean, isCull: boolean) {
     var lean = wgpuPBRUsesLean(pipeState, detail);
     var parts = wgpuInstancedPipelineParts(detail, lean ? pipeState._lpL : pipeState.pbrPipelineLayout, pipeState.detailResources, (d: any) => pbrFragment(pipeState, device, d, lean), isCull ? "pbr-instanced-cull" : undefined);
@@ -1578,9 +1603,7 @@
     return Boolean(drawState.shadowFrameBuffer);
   }
 
-  // drawSharedBufferShadowCaster draws a caster whose positions live in a
-  // buffer the renderer owns: the skinning output or a computed morph. It
-  // returns the draws made, or -1 when obj is neither.
+  // Return the number of skin or morph shadow draws, or -1 for other objects.
   function drawSharedBufferShadowCaster(drawState: any, device: any, pass: any, shadowBG: any, baseMatrixOffset: any, sp: any, shadowState: any, obj: any) {
     var skinnedBuffer = null, morphRecord = null;
     if (webGPUObjectIsSkinned(obj)) {
@@ -1899,12 +1922,18 @@
     var s = sceneNumber(mesh.segments, 32);
     var radial = sceneNumber(mesh.radialSegments, 32);
     var tubular = sceneNumber(mesh.tubularSegments, 16);
-    var key = kind + ":" + size + ":" + w + ":" + h + ":" + d + ":" + r + ":" + rt + ":" + rb + ":" + tube + ":" + s + ":" + radial + ":" + tubular;
+    const plainBox = mesh.unlit === true && (kind === "cube" || kind === "box");
+    var key = kind + (plainBox ? ":unlit:" : ":") + size + ":" + w + ":" + h + ":" + d + ":" + r + ":" + rt + ":" + rb + ":" + tube + ":" + s + ":" + radial + ":" + tubular;
     if (drawState.instancedGeometryCache[key]) return drawState.instancedGeometryCache[key];
     var geom = generateInstancedGeometry(kind, {
       size: size, width: w, height: h, depth: d, radius: r, radiusTop: rt, radiusBottom: rb,
       tube: tube, segments: s, radialSegments: radial, tubularSegments: tubular,
     });
+    if (plainBox && geom?.vertexCount === 36) {
+      // Reuse corners within each face. Solid instances can share them across faces as well.
+      geom._box = true; geom.indexCount = 36;
+      geom.indices = Uint32Array.from({ length: 36 }, (_, i) => i % 6 === 3 ? i - 3 : i % 6 === 4 ? i - 2 : i);
+    }
     drawState.instancedGeometryCache[key] = geom;
     return geom;
   }
@@ -1926,8 +1955,7 @@
     return owner;
   }
 
-  // webGPUSweepInstancedCacheOwners frees the cached buffers of instanced
-  // meshes that have not drawn for 120 rendered frames.
+  // Retire buffer owners after 120 frames without a draw.
   function webGPUSweepInstancedCacheOwners(drawState: any, device: any) { wgpuSweepInstancedGeometry(drawState, device);
     drawState.instancedCacheOwners.forEach(function(owner: any, meshId: any) {
       if (drawState.meshState.instancedCacheOwnerEpoch - owner.seenEpoch <= 120) return;
@@ -1942,10 +1970,8 @@
     });
   }
 
-  // webGPUGPUDrivenHost returns this renderer's GPU-driven instancing host
-  // (indirect-instancing.ts), or the inert host until the compute chunk publishes the
-  // factory. The hooks are the renderer's own factories, shader sources and
-  // instanced helpers, so the host builds pipelines that match the renderer's.
+  // Use an inert host until the compute chunk registers GPU-driven instancing.
+  // Pass the renderer's shader factories to keep pipeline layouts compatible.
   function webGPUGPUDrivenHost(drawState: any, device: any) {
     var host = drawState.gpuDrivenHosts.get("host");
     if (host) return host;
@@ -2076,13 +2102,16 @@
       bindings.pipeline = null;
       bindings.instanceSlot = -1;
 
-      // Indirect draw via GPU cull (D3: ready cull record → drawIndirect;
-      // not-ready / no kernel / capability absent → draw-all).
+      // Draw all instances while the cull shader is unavailable.
       var meshId = (typeof mesh.id === "string" && mesh.id) ? mesh.id : ("mesh-" + i);
       var cullRecord = instancedMeshUsesCull(mesh) ? drawState.instancedCullSystems.get(meshId) : null;
       var cullSys = cullRecord && cullRecord.system;
 
       var meshDS = wgpuObjectIsDoubleSided(mesh, mat);
+      if (wgpuSolidInstance(drawState.pipeState, mesh, mat, variant, blendMode, meshDepthState, meshDS)) {
+        wgpuDrawSolidInstances(drawState, device, pass, mesh, geom, wgpuInstancedCullReady(cullSys, surface) ? cullSys : null, lean, transformData);
+        continue;
+      }
       if (wgpuInstancedCullReady(cullSys, surface)) {
         var useIdx = !!(cullSys.indexed && wgpuInstancedIndicesValidCached(geom) && typeof pass.drawIndexedIndirect === "function");
         var cullGeom = useIdx ? geom : (geom.indices ? unindexInstancedGeometry(geom) : geom);
@@ -2095,7 +2124,6 @@
         if (useIdx) { pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedIndexBuffer", geom.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32"); pass.drawIndexedIndirect(cullSys.drawArgsBuf, 0); }
         else { pass.drawIndirect(cullSys.drawArgsBuf, 0); }
       } else {
-        // Draw-all path (not-ready, no kernel, or capability absent).
         pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedPipeline(drawState.pipeState, device, blendMode, meshDepthState, variant, true) : getPBRInstancedPipeline(drawState.pipeState, device, blendMode, meshDepthState, variant)));
         pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
@@ -2149,8 +2177,7 @@
     }
   }
 
-  // webGPUSummarizeCullSystems totals the cull dispatch counters across the
-  // live systems so the mount can publish them.
+  // Publish cull counters across all live systems.
   function webGPUSummarizeCullSystems(drawState: any, device: any) {
     var dispatches = 0;
     var skipped = 0;
@@ -2165,10 +2192,7 @@
     return { dispatches: dispatches, skipped: skipped, builtin: builtin };
   }
 
-  // encodeBundleableSceneDraws drives ONE target through the PBR and instanced
-  // draws of all three passes. The target is either the recorder (a dry run
-  // that issues no WebGPU calls) or a real GPURenderBundleEncoder. Both see the
-  // same call sequence, which is what makes the recorder's verdict sound.
+  // The dry-run recorder and the real bundle encoder must see the same draws.
   function encodeBundleableSceneDraws(drawState: any, device: any, target: any, ctx: any) {
     var passes = [
       { name: "opaque", blend: "opaque", depthWrite: true },
@@ -2254,8 +2278,7 @@
     return buildAuthoredParticleOrPointsPipelineAsync(drawState, device, entry, blendMode, depthWrite, systemID, true);
   }
 
-  // ensurePointsAuthoredUserUniformBuffer: allocates / updates a per-layer
-  // user-uniform buffer from entry.customUniforms and shaderLayout.
+  // Pack each layer's custom uniforms according to its shader layout.
   function ensurePointsAuthoredUserUniformBuffer(drawState: any, device: any, entry: any, ownerKey: any, uniforms: any, layout: any) {
     var uniformData = sceneSelenaUniformData({ customUniforms: uniforms, shaderLayout: layout }, null, null, drawState.selenaState.frame);
     if (!uniformData || uniformData.byteLength === 0) {
@@ -2713,20 +2736,11 @@
     return stats;
   }
 
-  // -----------------------------------------------------------------------
-  // Board labels (M1 GPU-text slice 2): render canvas-board LABEL text as GPU
-  // glyphs through the BoardText Selena material. Canonical material source is
-  // render/boardgpu/board_text.sel → render/boardgpu/board_text.go (host-side
-  // tested). The WGSL + shaderLayout below are copied verbatim from that Go
-  // file's boardTextWGSL / boardTextShaderLayout; do NOT diverge from them (and
-  // do NOT change the RenderBundle Go schema in this slice).
-  // -----------------------------------------------------------------------
+  // Board labels use the BoardText Selena material. Keep the WGSL and layout in sync
+  // with boardTextWGSL and boardTextShaderLayout in render/boardgpu/board_text.go.
   var BOARD_TEXT_WGSL = "struct Uniforms {\n  mvp : mat4x4<f32>,\n  normalMatrix : mat3x3<f32>,\n  textColor : vec3<f32>,\n};\n@group(0) @binding(0) var<uniform> u : Uniforms;\n\n@group(0) @binding(1) var atlas : texture_2d<f32>;\n@group(0) @binding(2) var atlasSampler : sampler;\n\nstruct VertexInput {\n  @location(0) position : vec3<f32>,\n  @location(1) uv : vec2<f32>,\n};\n\nstruct VertexOutput {\n  @builtin(position) position : vec4<f32>,\n  @location(0) vUv : vec2<f32>,\n};\n\n@vertex\nfn vertexMain(in : VertexInput) -> VertexOutput {\n  var out : VertexOutput;\n  out.vUv = in.uv;\n  out.position = (u.mvp * vec4<f32>(in.position, 1.0));\n  return out;\n}\n\n@fragment\nfn fragmentMain(in : VertexOutput) -> @location(0) vec4<f32> {\n  let coverage = textureSample(atlas, atlasSampler, in.vUv).a;\n  return vec4<f32>(u.textColor.r, u.textColor.g, u.textColor.b, coverage);\n}\n";
 
-  // Only the fields the WebGPU Selena pipeline path reads are kept here
-  // (attributes, uniformBlock, textures[].wgsl, wgsl.binding, material). The gl/
-  // metal/schemaVersion/etc. fields in render/boardgpu/board_text.go's full
-  // boardTextShaderLayout are for the GLSL/Metal backends and are inert in JS.
+  // Retain only the WebGPU vertex attributes, uniform block, textures and material.
   var BOARD_TEXT_LAYOUT = {
     material: "BoardText",
     attributes: [
@@ -2761,16 +2775,9 @@
   // uploaded GPUTexture/view, atlas pixel dims, font ascent/descent (CSS px),
   // and a glyph map char → { u0,v0,u1,v1, w (cell width CSS px), advance CSS px }.
 
-  // Stable per-label GPU-buffer owners, keyed by the label's id. Board bundles
-  // are re-parsed every dirty frame, so the label objects are fresh each frame;
-  // keying the tracked-buffer cache on a persistent owner (not the per-frame
-  // object) lets wgpuCachedTrackedBuffer REUSE the uniform/pos/uv buffers across
-  // frames instead of reallocating (and leaking) 3×N buffers per pan/zoom frame.
+  // Key GPU buffers by label id. A pan or zoom replaces every JS label record.
 
-  // ensureBoardGlyphAtlas builds (and caches) a coverage atlas for `font`
-  // covering `chars` (a string of needed glyphs). White-on-transparent so the
-  // texture alpha = glyph coverage, matching the BoardText fragment's .a read.
-  // Returns null when canvas rasterization is unavailable (e.g. node tests).
+  // Cache a white atlas with coverage in alpha. Return null without canvas rasterization.
   function ensureBoardGlyphAtlas(drawState: any, device: any, font: any, chars: any) {
     var entry = drawState.boardGlyphAtlases.get(font);
     var needed = "";
@@ -3403,10 +3410,13 @@
     var material = instancedMeshMaterial(mesh, materials), meshBlend = scenePBRObjectBlendPass(mesh, material);
     var meshDepth = sceneOverlayDepthState(mesh, sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque")), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
     var meshDS = Boolean((mesh && (mesh.doubleSided || mesh.kind === "sprite")) || (material && (material.doubleSided || material.kind === "sprite")));
-    if (meshDS) getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, true);
-    else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
+    const solid = wgpuSolidInstance(s.pipeState, mesh, material, meshDetail, meshBlend, meshDepth, meshDS);
+    if (solid)
+      wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
+    else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
     if (instancedMeshUsesCull(mesh)) {
-      if (meshDS) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, true);
+      if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail), true);
+      else if (meshDS) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, true);
       else getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
     }
     if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
@@ -3457,7 +3467,7 @@
   function wgpuInstancedVertsMatch(a: any, b: any): boolean {
     return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) && wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) && wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
   }
-  var WGPU_INSTANCED_BUFFER_SLOTS = ["_gosxWGPUInstancedPositionBuffer", "_gosxWGPUInstancedNormalBuffer", "_gosxWGPUInstancedUVBuffer", "_gosxWGPUInstancedTangentBuffer", "_gosxWGPUInstancedShadowPositionBuffer", "_gosxWGPUInstancedIndexBuffer"];
+  var WGPU_INSTANCED_BUFFER_SLOTS = ["_gosxWGPUInstancedPositionBuffer", "_gosxWGPUInstancedNormalBuffer", "_gosxWGPUInstancedUVBuffer", "_gosxWGPUInstancedTangentBuffer", "_gosxWGPUInstancedShadowPositionBuffer", "_gosxWGPUInstancedIndexBuffer", "_gosxWGPUInstancedSolidIndexBuffer"];
   function wgpuCollectRetiredInstancedBuffers(target: any, tracked: any, retired: any[]): void {
     if (!target) return;
     for (var i = 0; i < WGPU_INSTANCED_BUFFER_SLOTS.length; i++) {
@@ -3578,11 +3588,27 @@
     geom._wgpuValidIdx = { indices: geom.indices, count: geom.indexCount, vertexCount: geom.vertexCount, rev: rev, ok: ok };
     return ok;
   }
-  function wgpuDrawInstancedGeometry(drawState: any, device: any, pass: any, geom: any, instanceCount: number): void {
+  function wgpuDrawSolidInstances(s: any, device: any, pass: any, mesh: any, geom: any, sys: any, lean: boolean, data: any) {
+    const indirect = !!sys, indexed = indirect && sys.indexed && wgpuInstancedIndicesValidCached(geom);
+    const vertices = indirect && !indexed && geom.indices ? unindexInstancedGeometry(geom) : geom;
+    pass.setPipeline(wgpuRequirePipeline(wgpuSolidInstancePipeline(s.pipeState, device, lean, indirect)));
+    pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(s, device, vertices, "_gosxWGPUInstancedPositionBuffer", vertices.positions));
+    pass.setVertexBuffer(1, indirect ? sys.outputBuf : ensureInstancedTransformGPUBuffer(s, device, mesh, data));
+    if (!indirect) wgpuDrawInstancedGeometry(s, device, pass, geom, instancedMeshCount(mesh), true);
+    else if (!indexed) pass.drawIndirect(sys.drawArgsBuf, 0);
+    else { wgpuBindInstanceIndices(s, device, pass, geom, true); pass.drawIndexedIndirect(sys.drawArgsBuf, 0); }
+  }
+  function wgpuBindInstanceIndices(drawState: any, device: any, pass: any, geom: any, solid: boolean) {
+    const shared = solid && geom._box;
+    const data = shared ? (geom._corners ||= new Uint32Array([0,1,2,0,2,5, 6,7,8,6,8,11, 1,6,11,1,11,2, 7,0,5,7,5,8, 5,2,11,5,11,8, 7,6,1,7,1,0])) : geom.indices;
+    const slot = shared ? "_gosxWGPUInstancedSolidIndexBuffer" : "_gosxWGPUInstancedIndexBuffer";
+    pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, slot, data, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32");
+  }
+  function wgpuDrawInstancedGeometry(drawState: any, device: any, pass: any, geom: any, instanceCount: number, positionsOnly = false): void {
     if (!geom || !(geom.vertexCount > 0) || !(instanceCount > 0)) return;
     if (geom.indices && geom.indexCount > 0) {
       if (!wgpuInstancedIndicesValidCached(geom)) return;
-      pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedIndexBuffer", geom.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32");
+      wgpuBindInstanceIndices(drawState, device, pass, geom, positionsOnly);
       pass.drawIndexed(geom.indexCount, instanceCount);
       return;
     }
