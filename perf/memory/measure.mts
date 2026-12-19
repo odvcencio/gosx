@@ -9,7 +9,7 @@ import { summarize, type Reading } from "./samples.mts";
 import { exercisePage } from "./pages.mts";
 import { exerciseScenes, fixtureHTML } from "./scenes.mts";
 
-const { builtFile, hasBuilt } = createRequire(import.meta.url)("../../client/js/built-runtime.ts");
+const { builtFile, builtRoot, hasBuilt } = createRequire(import.meta.url)("../../client/js/built-runtime.ts");
 const base = "http://localhost";
 const modules = {
   "wasm_exec_tiny.js": "runtime/wasm_exec",
@@ -50,6 +50,9 @@ async function serveFixture(page, name) {
 }
 
 export async function measure(browser, profile, name, route = null) {
+  // The first runtime lookup can synchronously compile the bundles on a cold
+  // runner. Finish that work before Playwright starts timing any navigation.
+  if (!route) builtRoot();
   const context = await browser.newContext({
     viewport: { width: profile.width, height: profile.height },
     deviceScaleFactor: profile.dprMilli / 1000, serviceWorkers: "block",
