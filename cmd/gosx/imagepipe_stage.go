@@ -19,7 +19,7 @@ import (
 // image variant stage probes and resizes. imagepipe itself (via its
 // blank-imported golang.org/x/image/webp decoder) can already probe and
 // decode all four; this set only decides which files under public/ this
-// stage bothers to walk into imagepipe.Process at all.
+// stage bothers to walk into imagepipe.ProcessEach at all.
 var imagePipeSourceExtensions = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
 }
@@ -47,7 +47,7 @@ func imagePipeNativeFormat(ext string) (imagepipe.Format, bool) {
 }
 
 // imagePipeExtraFormats lists every non-native output format this stage
-// asks imagepipe.Process for when -- and only when -- imagepipe.Encoder is
+// asks imagepipe.ProcessEach for when -- and only when -- imagepipe.Encoder is
 // registered for it (imagepipe.EncoderRegistered). Nothing in this module
 // calls imagepipe.RegisterEncoder: gosx ships no wasm runtime, no FFI shim,
 // and no WebP encoder in-tree (see package imagepipe's own doc comment). A
@@ -195,24 +195,23 @@ func processImagePipeSource(srcPath, source, ext, imagesDir string, candidates [
 		return buildmanifest.ImageAsset{}, false, nil
 	}
 
-	_, variants, err := imagepipe.Process(srcPath, widths, formats, imagepipe.EncodeOptions{})
-	if err != nil {
-		return buildmanifest.ImageAsset{}, false, err
-	}
-
 	baseName := imageAssetBaseName(source)
-	variantAssets := make([]buildmanifest.ImageVariantAsset, 0, len(variants))
-	for _, variant := range variants {
+	variantAssets := make([]buildmanifest.ImageVariantAsset, 0, len(widths)*len(formats))
+	_, err = imagepipe.ProcessEach(srcPath, widths, formats, imagepipe.EncodeOptions{}, func(variant imagepipe.Variant) error {
 		name := fmt.Sprintf("%s-%dw", baseName, variant.Width)
 		hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, name, variant.Format.Ext(), variant.Data)
 		if err != nil {
-			return buildmanifest.ImageAsset{}, false, fmt.Errorf("write %s variant: %w", variant.Format, err)
+			return fmt.Errorf("write %s variant: %w", variant.Format, err)
 		}
 		variantAssets = append(variantAssets, buildmanifest.ImageVariantAsset{
 			Width:       variant.Width,
 			Format:      string(variant.Format),
 			HashedAsset: hashed,
 		})
+		return nil
+	})
+	if err != nil {
+		return buildmanifest.ImageAsset{}, false, err
 	}
 
 	return buildmanifest.ImageAsset{

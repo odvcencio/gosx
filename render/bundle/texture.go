@@ -177,6 +177,10 @@ func (r *Renderer) invalidateMaterialCacheForTexture(key string) {
 			if res.skinnedBindGroup != nil {
 				res.skinnedBindGroup.Destroy()
 			}
+			if res.shadowMask != nil {
+				res.shadowMask.Destroy()
+				r.staticShadowDrawn = false
+			}
 			for _, bg := range res.surfaceBindGroups {
 				if bg != nil {
 					bg.Destroy()

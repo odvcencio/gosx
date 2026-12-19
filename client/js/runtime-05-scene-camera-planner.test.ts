@@ -112,14 +112,15 @@ test("bootstrap Scene3D PBR view matrix matches scalar camera-local transform", 
   assert.equal(typeof api.scenePBRViewMatrix, "function");
   assert.equal(typeof api.sceneCameraLocalPoint, "function");
 
-  function transformPoint(matrix, point) {
+  type CameraPoint = { x: number; y: number; z: number };
+  function transformPoint(matrix: ArrayLike<number>, point: CameraPoint) {
     return {
       x: matrix[0] * point.x + matrix[4] * point.y + matrix[8] * point.z + matrix[12],
       y: matrix[1] * point.x + matrix[5] * point.y + matrix[9] * point.z + matrix[13],
       z: matrix[2] * point.x + matrix[6] * point.y + matrix[10] * point.z + matrix[14],
     };
   }
-  function assertClose(actual, expected, label) {
+  function assertClose(actual: CameraPoint, expected: CameraPoint, label: string) {
     assert.ok(Math.abs(actual.x - expected.x) < 1e-6, label + " x got " + actual.x + " want " + expected.x);
     assert.ok(Math.abs(actual.y - expected.y) < 1e-6, label + " y got " + actual.y + " want " + expected.y);
     assert.ok(Math.abs(actual.z - expected.z) < 1e-6, label + " z got " + actual.z + " want " + expected.z);
@@ -351,7 +352,7 @@ test("bootstrap Scene3D PBR cameraPos uniforms use world eye position", () => {
 test("bootstrap resolves Scene3D CSS custom properties in the planner", async () => {
   let computedStyleCalls = 0;
   const env = createContext({
-    getComputedStyle(element) {
+    getComputedStyle(element: { computedStyle?: Record<string, string> } | null) {
       computedStyleCalls += 1;
       return element && element.computedStyle ? element.computedStyle : {};
     },
@@ -486,7 +487,7 @@ test("bootstrap Scene3D cached planner keeps current mesh identities for crowd a
     count: 3, immutable: true, revision: 0,
     positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
   };
-  function mesh(id, renderPass, row) {
+  function mesh(id: string, renderPass: string, row: number) {
     return {
       id, kind: "mesh", materialIndex: 0, renderPass, vertexOffset: 0,
       vertexCount: 3, depthCenter: 4, directVertices: true,
@@ -534,4 +535,47 @@ test("bootstrap Scene3D cached planner keeps current mesh identities for crowd a
   assert.equal(opaque.length, 1);
   assert.equal(alpha.length, 1);
   assert.equal(additive.length, 1);
+});
+
+test("static mesh revisions preserve content signatures and invalidate independently of materials", async () => {
+  const env = createContext({});
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
+  await flushAsyncWork();
+  const api = env.context.__gosx_scene3d_api;
+  const row = {
+    id: "panel", kind: "mesh", materialIndex: 0, renderPass: "opaque", vertexOffset: 0,
+    vertexCount: 3, depthCenter: 4, directVertices: true, static: true, retainedGeometry: true,
+    vertices: { immutable: true, count: 3, revision: 0 },
+    modelMatrix: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  };
+  const bundle = { meshObjects: [row], materials: [{ kind: "standard", roughness: .2 }],
+    objects: [], lights: [], points: [], environment: {}, camera: { z: 4 }, staticMeshRevision: 1 };
+  const prepare = (previous = null) => api.prepareScene(bundle, bundle.camera, {}, previous);
+  const first = prepare(), cache = first.staticMeshes;
+  assert.ok(cache);
+  assert.equal(prepare(first).staticMeshes, cache);
+  assert.equal(first.signature, api.prepareScene({ ...bundle, staticMeshRevision: 0 }, bundle.camera, {}, null).signature);
+  const original = first.signature;
+  bundle.materials[0].roughness = .8;
+  const material = prepare(first);
+  assert.notEqual(material.signature, original);
+  assert.equal(material.staticMeshes, cache);
+  row.modelMatrix[12] = 3;
+  bundle.staticMeshRevision++;
+  const moved = prepare(material);
+  assert.notEqual(moved.staticMeshes, cache);
+  assert.notEqual(moved.signature, material.signature);
+  const previous = moved.staticMeshes;
+  bundle.meshObjects = [{ ...row }];
+  const replaced = prepare(moved);
+  assert.notEqual(replaced.staticMeshes, previous);
+  assert.equal(replaced.pbrPasses.opaque[0], bundle.meshObjects[0]);
+  Object.assign(bundle.meshObjects[0], { viewCulled: true });
+  bundle.staticMeshRevision++;
+  const hidden = prepare(replaced);
+  assert.equal(hidden.pbrPasses.opaque.length, 0);
+  bundle.meshObjects[0].static = false;
+  bundle.staticMeshRevision++;
+  assert.equal(prepare(hidden).staticMeshes, null);
 });

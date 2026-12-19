@@ -107,7 +107,7 @@
     return { data, words: new Uint32Array(data.buffer, data.byteOffset, data.length), uploaded: new Uint32Array(data.length), written: 0, revision: 0 };
   }
 
-  function wgpuWriteChangedFloats(device: any, buffer: any, state: ReturnType<typeof wgpuRetainFloatUpload>, length = state.data.length) {
+  function wgpuWriteChangedFloats(device: any, buffer: any, state: ReturnType<typeof wgpuRetainFloatUpload>, length = state.data.length, byteOffset = 0) {
     // Compare the bits so packed integer uniforms, signed zero and NaN
     // payloads have the same identity as the bytes sent to the GPU.
     const { words, uploaded, written } = state;
@@ -116,7 +116,7 @@
     if (first === length) return;
     let end = length;
     while (end > first && end <= written && words[end - 1] === uploaded[end - 1]) end--;
-    device.queue.writeBuffer(buffer, first * 4, state.data, first, end - first);
+    device.queue.writeBuffer(buffer, byteOffset + first * 4, state.data, first, end - first);
     uploaded.set(words.subarray(first, end), first);
     state.written = Math.max(written, end); state.revision++;
   }
@@ -353,24 +353,9 @@
     return out;
   }
 
-  // sceneSelenaGridUniformData packs a Selena mesh+state material's
-  // StateGrid{gridWidth,gridHeight} uniform (8 bytes, 2x u32) from
-  // renderContext.grid: either a single number (square grid, e.g. the water
-  // heightfield's resolution x resolution) or a {width,height} pair. Returns
-  // null when renderContext carries no grid value (caller treats that as a
-  // bind-group build failure, mirroring the "missing storage buffer" null
-  // returns elsewhere in this function).
-  //
-  // Falls back to material.customUniforms.grid when renderContext supplies
-  // none, mirroring the SAME renderContext-then-customUniforms priority
-  // sceneSelenaUniformValue already uses for ordinary uniform fields (see
-  // sceneSelenaRenderContextUniformValue / sceneSelenaMaterialValue above).
-  // This matters for a Selena mesh+state material drawn through a call site
-  // that has no per-draw renderContext at all (e.g. drawPBRObjects' generic
-  // main-scene mesh path, used by the water object-material/duck-material
-  // Selena materials): without this fallback, the grid uniform would be
-  // silently unbuildable there even though the grid size is a known,
-  // effectively-static per-demo constant.
+  // Pack the grid as two u32 values, using a scalar for a square grid.
+  // Fall back to material.customUniforms.grid when a draw omits its grid.
+  // Without either value the caller cannot construct the bind group.
   function sceneSelenaGridUniformData(material: any, renderContext: any) {
     var grid = renderContext && renderContext.grid;
     if (grid === undefined || grid === null) {
@@ -1241,47 +1226,11 @@
     return text.indexOf("instance dropped") >= 0 && text.indexOf("poperrorscope") >= 0;
   }
 
-  // adaptOrtho2DBoardBundle is the Go-wire ↔ 16a seam for the 2D board path.
-  //
-  // The Go board pipeline (render/bundle2d/bundle2d_gpu.go documents the Go
-  // half) marshals engine.RenderBundle JSON in the NATIVE renderer
-  // vocabulary: rect quads live in `objects` (vertexOffset/vertexCount/
-  // materialIndex) slicing `worldPositions`/`worldNormals`/`worldUVs`. 16a
-  // draws the same geometry from the JS scene-core vocabulary (`meshObjects`
-  // + `worldMesh*`) — native drawObjectMeshes and 16a drawPBRObjects are the
-  // two consumers of one buffer layout, so the bridge is pure ZERO-COPY
-  // aliasing: no records are copied or transformed. Idempotent by
-  // construction via the !bundle.meshObjects re-entry guard (hosts re-render
-  // the same bundle object every frame, and 16a's attribute getter
-  // canonicalizes worldMesh* fields to typed arrays in place — re-aliasing
-  // would clobber that cache).
-  //
-  // The only per-record touch-ups are materializing the vertexOffset and
-  // materialIndex zeros that Go's `omitempty` elides from the wire (the
-  // first object marshals without either): 16a's draw gates require
-  // Number.isFinite(vertexOffset), and buildDrawList's pass classification
-  // reads materials[obj.materialIndex] directly — an elided zero would
-  // mis-default the first rect's material to null.
-  //
-  // Board bundles can also carry `lines`/`labels`/`sprites` (engine
-  // RenderLine {from,to,color,lineWidth} / RenderLabel / RenderSprite).
-  // Audited against this renderer: they are inert here, so they are left
-  // untouched rather than guarded —
-  //   - the world/screen line draw paths key off worldColors+
-  //     worldVertexCount / positions+colors+vertexCount, none of which the
-  //     board bundle sets, so hasWorldLineData/hasScreenLineData stay false;
-  //   - `lines` records are only read by webGPUUnsupportedLineStyles (Go
-  //     lines have no lineDash/material → false) and
-  //     webGPUHasThickWorldLines (lineWidth > 1 would flip supportsBundle
-  //     false at backend selection; the typed CanvasBoardNode wire always
-  //     emits lineWidth 1 today);
-  //   - `labels`/`sprites` are not read by 16a at all.
-  // TODO(M1 slice 2): line/label/sprite primitive parity gives these
-  // payloads a real draw path (and revisits the ortho2d gate in
-  // buildSceneWorldDrawPlan).
-  //
-  // `background` needs no bridging: the main-pass clear color already reads
-  // bundle.background (same JSON name on Scene3D and board bundles).
+  // Adapt the Go board wire format to the Scene3D mesh draw path. Alias
+  // typed worldMesh arrays once so later frames retain their GPU buffers.
+  // Go omits zero fields, so restore material and object indices explicitly.
+  // Leave board lines, labels and sprites untouched. They use a distinct
+  // wire layout and pass through the board renderer.
   function adaptOrtho2DBoardBundle(bundle: any) {
     if (
       !bundle ||
@@ -1766,27 +1715,9 @@
     return newBG;
   }
 
-  // -----------------------------------------------------------------------
-  // Generic Selena "feedback" kind COMPUTE path (getSelenaComputePipeline /
-  // createSelenaComputeBindGroup): closes gap G2 from the context-uniform
-  // design (selena-context-uniform-design.md 3.4.2) -- there was previously
-  // no descriptor-driven host path for a `kind feedback` material's single
-  // @compute module. Binding contract (see emit/wgsl/wgsl.go emitFeedback,
-  // and bindings.Layout's Grid/States/UniformBlock fields):
-  //   @group(0) @binding(grid.wgsl.binding)      GridUniforms  (uniform, {gridWidth,gridLen})
-  //   @group(0) @binding(states[0].wgsl.inBinding)  inState   (read-only-storage)
-  //   @group(0) @binding(states[0].wgsl.outBinding) outState  (storage)
-  //   @group(0) @binding(layout.wgsl.binding)    UserUniforms  (uniform; present
-  //     only when uniformBlock.fields is non-empty -- Selena's WGSL emitter
-  //     omits the whole UserUniforms struct+binding when a feedback material
-  //     declares no param/context fields at all, e.g. the water "normal"
-  //     kernel; see emitFeedback's `if (len(m.Uniforms)>0 || ...)` guard).
-  // This is the compute analogue of getSelenaPipeline/createSelenaBindGroup
-  // above: same per-material pipeline memo, same content-keyed pipeline
-  // cache, same cached-bind-group-pool-by-buffer-identity pattern (so the
-  // ping-pong in/out buffer swap each dispatch converges on 2 pooled bind
-  // groups per kernel, exactly like the render path's ping-pong texture).
-  // -----------------------------------------------------------------------
+  // Selena feedback kernels bind grid dimensions and state in group 0.
+  // Match the emitted binding numbers. Kernels without context or parameters
+  // omit UserUniforms entirely. Reuse groups while buffer identities match.
 
 
   // sceneSelenaComputeBindGroupLayout builds the @group(0) bind-group layout
@@ -1946,36 +1877,9 @@
     return newComputeBG;
   }
 
-  // -----------------------------------------------------------------------
-  // Generic Selena "post" kind render path (getSelenaPostPipeline /
-  // createSelenaPostBindGroup): the mesh/mesh+state generic path above
-  // (getSelenaPipeline / createSelenaBindGroup) cannot draw a kind:"post"
-  // Selena material -- its fixed @group(0) contract (binding 0=sceneColor
-  // texture, 1=its sampler, 2=sceneDepth texture, 3=its sampler, 4=the
-  // UserUniforms uniform block; see the "post" kind comment on
-  // wgpuCreateSelenaPostBGL/getSelenaPostBGL above) differs from the mesh
-  // kind's plain "uniform block first" layout, and post-kind pipelines never
-  // have vertex buffers or a depth-stencil attachment: they draw a
-  // hand-rolled 3-vertex fullscreen triangle from @builtin(vertex_index),
-  // matching every post-kind WGSL Selena emits (emitPost's
-  // `_postPositions`/`_postUVs` arrays).
-  //
-  // getSelenaWaterPostBGL() below builds the exact bind group layout every
-  // kind:"post" material needs (the SAME fixed contract
-  // wgpuCreatePostProcessor's private getSelenaPostBGL/buildCustomPostPipelineAsync
-  // use for the main-scene custom-post-effect chain, duplicated here because
-  // that factory's closure isn't reachable from water's earlier render
-  // phase -- see the comment on getSelenaWaterPostBGL); this generalizes it
-  // into a SYNC, memoized, target-format-configurable pipeline builder so a
-  // water-system-owned RTT pass (object-shadow/compound-shadow, rendered
-  // into their own small offscreen target -- NOT the main swapchain) can
-  // use it exactly like getSelenaPipeline is used for mesh-kind passes.
-  //
-  // Materials with additional textures/storage/state beyond the fixed 5
-  // bindings are out of scope (no current post-kind water material needs
-  // one; the water surface/caustics context arrays route through the
-  // MESH-kind path instead) -- createSelenaPostBindGroup only ever writes
-  // the fixed 5 entries.
+  // Selena post shaders draw a fullscreen triangle from vertex_index into
+  // an offscreen target. Use the five fixed post bindings, independent of
+  // the main swapchain. Surface and caustics arrays use the mesh path.
 
   // getSelenaWaterPostBGL/getSelenaWaterPostDepthSampler are LOCAL
   // equivalents of wgpuCreatePostProcessor's private getSelenaPostBGL/
@@ -2155,6 +2059,21 @@
     pass.executeBundles([run.bundle]);
   }
 
+  // Static replay requires opaque retained PBR draws and unchanged resources.
+  function wgpuStaticBundleGuard(s: any, prepared: any, ctx: any) {
+    const rows = prepared?.staticMeshes;
+    if (!rows) return null;
+    const u = s.uniformState, m = u.materialFrame, p = s.pipeState;
+    if (rows !== m.staticMeshes || rows.count !== ctx.drawList.opaque.length ||
+        ctx.bundle.instancedMeshes?.length || p._nrP || p.wboitActive || s.drawState.deformableSkipIds?.size ||
+        ctx.materials.some((mat: any) => !mat || mat.detail || mat.shaderBackend || mat.neuralBRDF)) return null;
+    const keys = [prepared, rows, ctx.drawList, ctx.frameBindGroup, u._lfg, m.buffer, m.textureRevision,
+      m.signatureRevision, p.pipelineCache, p.pbrShadowsActive, p._lp, p._lpL, s.preparedPipelineKey,
+      s.meshState.retainedMeshBufferStats.retirements];
+    for (const key of Object.keys(p.pipelineCache)) keys.push(key, p.pipelineCache[key]);
+    return { epoch: m.epoch, count: rows.count, keys };
+  }
+
   function sceneWebGPUBundleTokensMatch(tokens: any, length: any, saved: any) {
     if (!saved || saved.length !== length) return false;
     for (var i = 0; i < length; i++) {
@@ -2167,7 +2086,7 @@
   function wgpuInstancedGroups(drawState: any, device: any, materials: any) {
     const groupFor = (material: any, shadows: boolean, owner: any, lean: boolean) =>
       createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, material, shadows, owner,
-        lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout);
+        lean ? drawState.gpuRes._lmb : (material?.detail && drawState.gpuRes.detailPackedLayout || drawState.gpuRes.materialBindGroupLayout));
     const fullGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, false);
     const leanGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, true);
     return (mesh: any, mat: any, lean: boolean) => {

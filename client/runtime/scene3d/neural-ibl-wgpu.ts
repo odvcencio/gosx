@@ -13,13 +13,9 @@ const WGSL_NEURAL_IBL_COMMON = [
   "    offsets1: vec4u,",      // w3, b3, faceSize, res1
   "};",
   "@group(0) @binding(0) var<uniform> params: NeuralIBLParams;",
-  "@group(0) @binding(1) var<storage, read> mlpWeights: array<f32>;", // 16->32->32->4 = 1732 floats
+  "@group(0) @binding(1) var<storage, read> mlpWeights: array<u32>;", // 16->32->32->4 = 1732 floats
   "@group(0) @binding(2) var cubeOut: texture_storage_2d_array<rgba16float, write>;",
-  "fn iblGeluTanh(x: f32) -> f32 {",
-  "    let xc = clamp(x, -10.0, 10.0);",
-  "    let x3 = xc * xc * xc;",
-  "    return 0.5 * xc * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
-  "}",
+  mlShaderWGSL([16, 32, 32, 4]),
   "fn iblCubeDir(face: u32, uv: vec2f) -> vec3f {",
   "    let u = uv.x * 2.0 - 1.0;",
   "    let v = 1.0 - uv.y * 2.0;",
@@ -50,27 +46,7 @@ const WGSL_NEURAL_IBL_COMMON = [
   "    x[14] = sunDot;",
   "    x[15] = horizonF;",
   "",
-  "    var h1: array<f32, 32>;",
-  "    for (var o: u32 = 0u; o < 32u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.y + o];",
-  "        let row = params.offsets0.x + o * 16u;",
-  "        for (var i: u32 = 0u; i < 16u; i++) { acc += mlpWeights[row + i] * x[i]; }",
-  "        h1[o] = iblGeluTanh(acc);",
-  "    }",
-  "    var h2: array<f32, 32>;",
-  "    for (var o: u32 = 0u; o < 32u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.w + o];",
-  "        let row = params.offsets0.z + o * 32u;",
-  "        for (var i: u32 = 0u; i < 32u; i++) { acc += mlpWeights[row + i] * h1[i]; }",
-  "        h2[o] = iblGeluTanh(acc);",
-  "    }",
-  "    var rgb = vec3f(0.0);",
-  "    for (var o: u32 = 0u; o < 3u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets1.y + o];",
-  "        let row = params.offsets1.x + o * 32u;",
-  "        for (var i: u32 = 0u; i < 32u; i++) { acc += mlpWeights[row + i] * h2[i]; }",
-  "        rgb[o] = max(exp(clamp(acc, -2.0, 2.5)) - 1.0, 0.0);",
-  "    }",
+  "    let rgb = max(exp(clamp(mlEvaluate(x, params.offsets1.w != 0u).rgb, vec3f(-2.0), vec3f(2.5))) - vec3f(1.0), vec3f(0.0));",
   "    return vec4f(rgb * params.groundAlbedo.w, 1.0);",
   "}",
 ].join("\n");
@@ -111,18 +87,13 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
     const mipLevels = Math.max(1, Math.min(5, Math.floor(Math.log2(radSize)) + 1, (config.mipLevels ?? 4) | 0));
     let disposed = false;
 
-    const mllApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_neural_mll_api)
-      || (globalThis as any).__gosx_scene3d_neural_mll_api;
-    let activeWeights = mllApi
-      ? mllApi.buildDefaultShaderMLP(IBL_DIMS, "sky_ibl", 0.04)
-      : { packedWeights: new Float32Array(1732), paramCount: 1732, format: "default" };
+    const weights = createMLShaderWeights(device, "neural-ibl-weights", IBL_DIMS, "sky_ibl", 0.04, () => { radBindGroups.length = 0; irrBindGroup = null; });
 
     const radUniformBufs = Array.from({ length: mipLevels }, (_, mip) =>
       device.createBuffer({ label: `neural-ibl-rad-params-${mip}`, size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     );
     const irrUniformBuf = device.createBuffer({ label: "neural-ibl-irr-params", size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const weightsBuf = device.createBuffer({ label: "neural-ibl-weights", size: activeWeights.packedWeights.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
+
 
     const radTex = device.createTexture({
       label: "neural-ibl-radiance",
@@ -146,31 +117,38 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
 
     const radViews = Array.from({ length: mipLevels }, (_, mip) => radTex.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 }));
     const irrView = irrTex.createView({ dimension: "2d-array", baseMipLevel: 0, mipLevelCount: 1 });
-    const radBindGroups = radViews.map((view, mip) => device.createBindGroup({
-      label: `neural-ibl-rad-bg-${mip}`,
-      layout: radPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: radUniformBufs[mip]! } },
-        { binding: 1, resource: { buffer: weightsBuf } },
-        { binding: 2, resource: view },
-      ],
-    }));
-    const irrBindGroup = device.createBindGroup({
-      label: "neural-ibl-irr-bg",
-      layout: irrPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: irrUniformBuf } },
-        { binding: 1, resource: { buffer: weightsBuf } },
-        { binding: 2, resource: irrView },
-      ],
-    });
+    const radBindGroups: any[] = [];
+    let irrBindGroup: any = null;
+    const buf = new ArrayBuffer(80);
+    const f = new Float32Array(buf);
+    const u = new Uint32Array(buf);
+    function ensureBindGroups() {
+      const weightsBuf = weights.gpu();
+      if (irrBindGroup) return;
+      for (let mip = 0; mip < mipLevels; mip++) {
+        radBindGroups.push(device.createBindGroup({
+          label: "neural-ibl-rad-bg-" + mip,
+          layout: radPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: radUniformBufs[mip]! } },
+            { binding: 1, resource: { buffer: weightsBuf } },
+            { binding: 2, resource: radViews[mip]! },
+          ],
+        }));
+      }
+      irrBindGroup = device.createBindGroup({
+        label: "neural-ibl-irr-bg",
+        layout: irrPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: irrUniformBuf } },
+          { binding: 1, resource: { buffer: weightsBuf } },
+          { binding: 2, resource: irrView },
+        ],
+      });
+    }
 
     const loadWeights = (bytes: ArrayBuffer | ArrayBufferView) => {
-      if (disposed || !mllApi) return activeWeights;
-      const parsed = mllApi.parseShaderMLL(bytes, IBL_DIMS);
-      activeWeights = parsed;
-      device.queue.writeBuffer(weightsBuf, 0, parsed.packedWeights);
-      return parsed;
+      return disposed ? weights.current() : weights.load(bytes);
     };
 
     const encode = (
@@ -184,6 +162,7 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
       } = {},
     ) => {
       if (disposed) return;
+      ensureBindGroups();
       const sd = sky.sunDirection || [0.4, 0.55, 0.72];
       const sdLen = Math.hypot(sd[0] ?? 0, sd[1] ?? 1, sd[2] ?? 0);
       const snx = sdLen > 1e-6 ? (sd[0] ?? 0) / sdLen : 0;
@@ -194,15 +173,13 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
       for (let mip = 0; mip < mipLevels; mip++) {
         const mSize = Math.max(1, radSize >> mip);
         const rough = mipLevels > 1 ? mip / (mipLevels - 1) : 0.0;
-        const buf = new ArrayBuffer(80);
-        const f = new Float32Array(buf);
-        const u = new Uint32Array(buf);
+
         f[0] = snx; f[1] = sny; f[2] = snz; f[3] = sny;
         f[4] = sky.turbidity ?? 0.35; f[5] = rough; f[6] = sky.cloudCover ?? 0.1; f[7] = mSize;
         f[8] = ga[0] ?? 0.22; f[9] = ga[1] ?? 0.24; f[10] = ga[2] ?? 0.2; f[11] = sky.exposureScale ?? 1.0;
         // 16->32->32->4 exact offsets: w1=0 (512), b1=512 (32), w2=544 (1024), b2=1568 (32), w3=1600 (128), b3=1728 (4)
         u[12] = 0; u[13] = 512; u[14] = 544; u[15] = 1568;
-        u[16] = 1600; u[17] = 1728; u[18] = mSize >>> 0; u[19] = 0;
+        u[16] = 1600; u[17] = 1728; u[18] = mSize >>> 0; u[19] = weights.packed();
         device.queue.writeBuffer(radUniformBufs[mip]!, 0, buf);
 
         const bg = radBindGroups[mip]!;
@@ -213,15 +190,9 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
         pass.end();
       }
 
-      const ibuf = new ArrayBuffer(80);
-      const if32 = new Float32Array(ibuf);
-      const iu32 = new Uint32Array(ibuf);
-      if32[0] = snx; if32[1] = sny; if32[2] = snz; if32[3] = sny;
-      if32[4] = sky.turbidity ?? 0.35; if32[5] = 0.98; if32[6] = sky.cloudCover ?? 0.1; if32[7] = irrSize;
-      if32[8] = ga[0] ?? 0.22; if32[9] = ga[1] ?? 0.24; if32[10] = ga[2] ?? 0.2; if32[11] = sky.exposureScale ?? 1.0;
-      iu32[12] = 0; iu32[13] = 512; iu32[14] = 544; iu32[15] = 1568;
-      iu32[16] = 1600; iu32[17] = 1728; iu32[18] = irrSize >>> 0; iu32[19] = 0;
-      device.queue.writeBuffer(irrUniformBuf, 0, ibuf);
+      f[5] = 0.98; f[7] = irrSize;
+      u[18] = irrSize >>> 0;
+      device.queue.writeBuffer(irrUniformBuf, 0, buf);
 
       const pass = encoder.beginComputePass({ label: "neural-ibl-irr-pass" });
       pass.setPipeline(irrPipe);
@@ -235,7 +206,7 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
       disposed = true;
       for (const b of radUniformBufs) b?.destroy?.();
       irrUniformBuf?.destroy?.();
-      weightsBuf?.destroy?.();
+      weights.dispose();
       radTex?.destroy?.();
       irrTex?.destroy?.();
     };
@@ -246,14 +217,52 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
       getRadianceTexture: () => radTex,
       getIrradianceTexture: () => irrTex,
       dispose,
-      getStats: () => ({ radSize, irrSize, mipLevels, paramCount: activeWeights.paramCount, disposed }),
+      getStats: () => ({ radSize, irrSize, mipLevels, ...weights.stats(), disposed }),
     };
+  }
+
+  // Keep both cube views alive across sun changes. Local probe arrays
+  // compare record identity, so publish a new record after a fresh bake.
+  function createSkyLighting(device: any, bytes: ArrayBufferView) {
+    const predictor = createNeuralIBLPredictor(device, { mipLevels: 5 });
+    try { predictor.loadWeights(bytes); } catch (error) { predictor.dispose(); throw error; }
+    function cube(texture: any, levels: number) {
+      return { texture, view: texture.createView({ dimension: "cube" }),
+        width: texture.width, height: texture.height, levels, layers: 1, loaded: true, ready: true };
+    }
+    const radiance = cube(predictor.getRadianceTexture(), 5);
+    const irradiance = cube(predictor.getIrradianceTexture(), 1);
+    const sun: [number, number, number] = [0, 0, 0];
+    const ground: [number, number, number] = [0.22, 0.24, 0.2];
+    const input = { sunDirection: sun, groundAlbedo: ground, turbidity: 0, cloudCover: 0, exposureScale: 0 };
+    const diagnostics = { requested: true, active: true, state: "active", reason: "", source: "neural-sky",
+      radianceMipLevels: 5, bakes: 0 };
+    let result: any = null;
+    function update(encoder: any, sky: any, color: ArrayLike<number> | null) {
+      let x = sky.sunDirection?.x || 0, y = sky.sunDirection?.y || 0, z = sky.sunDirection?.z || 0;
+      if (Math.hypot(x, y, z) <= 1e-9) { x = 0; y = Math.sin(Math.PI / 30); z = -Math.cos(Math.PI / 30); }
+      const turbidity = Math.max(0, Math.min(1, ((sky.turbidity || 10) - 1) / 19));
+      const clouds = Math.max(0, Math.min(1, sky.clouds?.coverage || 0)), scale = sky.intensity || 1;
+      const r = color?.[0] ?? 0.22, g = color?.[1] ?? 0.24, b = color?.[2] ?? 0.2;
+      if (result && sun[0] === x && sun[1] === y && sun[2] === z && ground[0] === r &&
+          ground[1] === g && ground[2] === b && input.turbidity === turbidity &&
+          input.cloudCover === clouds && input.exposureScale === scale) return result;
+      sun[0] = x; sun[1] = y; sun[2] = z;
+      ground[0] = r; ground[1] = g; ground[2] = b;
+      input.turbidity = turbidity; input.cloudCover = clouds; input.exposureScale = scale;
+      result = null;
+      predictor.encode(encoder, input);
+      diagnostics.bakes++;
+      return result = { key: "", active: true, diagnostics, radiance: { ...radiance },
+        irradiance: { ...irradiance }, brdfLUT: null };
+    }
+    return { update, dispose: predictor.dispose };
   }
 
   const api = {
     WGSL_NEURAL_IBL_RADIANCE,
     WGSL_NEURAL_IBL_IRRADIANCE,
-    createNeuralIBLPredictor,
+    createNeuralIBLPredictor, createSkyLighting,
   };
   if (typeof window !== "undefined") (window as any).__gosx_scene3d_neural_ibl_api = api;
   (globalThis as any).__gosx_scene3d_neural_ibl_api = api;

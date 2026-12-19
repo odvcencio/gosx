@@ -1,4 +1,5 @@
 import type { ParsedSplatCloud } from './splat-ply.ts';
+import { checkedSplatRange, packSplatRecords, type SplatPageRange } from './splat-records.ts';
 
 export const SPLAT_GL_VERT = `#version 300 es
 precision highp float;
@@ -95,7 +96,7 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
   return shader;
 }
 
-export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSplatCloud) {
+export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSplatCloud, streaming = false) {
   const vertex = compile(gl, gl.VERTEX_SHADER, SPLAT_GL_VERT);
   const fragment = compile(gl, gl.FRAGMENT_SHADER, SPLAT_GL_FRAG);
   const program = gl.createProgram();
@@ -108,19 +109,12 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
   let activeCloud = cloud;
   const packed = new Float32Array(cloud.count * 16);
   const depths = new Float32Array(cloud.count), order = new Uint32Array(cloud.count);
+  const buckets = new Uint32Array(65536);
+  const visible = streaming ? new Uint32Array(cloud.count) : null;
+  let visibleCount = streaming ? 0 : cloud.count;
   let lastDirection: [number, number, number] | null = null;
   let positionsDirty = true;
-  const packCloud = (source: ParsedSplatCloud) => {
-    for (let i = 0; i < source.count; i++) {
-      const dst = i * 16;
-      packed.set([source.positions[i*3], source.positions[i*3+1], source.positions[i*3+2], source.opacities[i]], dst);
-      packed.set([source.scales[i*3], source.scales[i*3+1], source.scales[i*3+2], 1], dst+4);
-      packed.set(source.quats.subarray(i*4, i*4+4), dst+8);
-      packed.set([source.colors[i*3], source.colors[i*3+1], source.colors[i*3+2], 1], dst+12);
-      order[i] = i;
-    }
-  };
-  packCloud(cloud);
+  if (!streaming) packSplatRecords(packed, cloud);
   const dataTexture = gl.createTexture(), indexTexture = gl.createTexture();
   if (!dataTexture || !indexTexture) throw new Error('Unable to create splat textures');
   const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
@@ -132,24 +126,59 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTexture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, dataWidth, dataHeight, 0, gl.RGBA, gl.FLOAT, null);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, dataWidth, dataHeight, gl.RGBA, gl.FLOAT, new Float32Array(dataWidth * dataHeight * 4));
+
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, indexTexture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, indexWidth, indexHeight, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, new Uint32Array(indexWidth * indexHeight));
-  const uploadPacked = () => { const upload = new Float32Array(dataWidth * dataHeight * 4); upload.set(packed); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTexture); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, dataWidth, dataHeight, gl.RGBA, gl.FLOAT, upload); };
-  const uploadOrder = (values: Uint32Array, count: number) => {
-    const upload = new Uint32Array(indexWidth * indexHeight); upload.set(values.subarray(0, count));
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, indexTexture);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, indexWidth, indexHeight, gl.RED_INTEGER, gl.UNSIGNED_INT, upload);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, indexWidth, indexHeight, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
+
+  // Offset is in source elements. A page with unaligned ends needs at
+  // most three writes, and no padding or full-texture copy.
+  const uploadRows = (src: Float32Array | Uint32Array, width: number, texel: number, length: number, rgba: boolean) => {
+    const kind = rgba ? gl.RGBA : gl.RED_INTEGER, type = rgba ? gl.FLOAT : gl.UNSIGNED_INT;
+    while (length > 0) {
+      const x = texel % width;
+      const w = Math.min(length, width - x);
+      const h = w === width ? Math.floor(length / width) : 1;
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, Math.floor(texel / width), w, h, kind, type, src, texel * (rgba ? 4 : 1));
+      texel += w*h;
+      length -= w*h;
+    }
   };
-  uploadPacked();
+  const uploadPacked = (start = 0, count = cloud.count) => {
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTexture);
+    uploadRows(packed, dataWidth, start * 4, count * 4, true);
+  };
+  const uploadOrder = (values: Uint32Array, count: number) => {
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, indexTexture);
+    uploadRows(values, indexWidth, 0, count, false);
+  };
+  if (!streaming) uploadPacked();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   const uniforms = { view: uniform('view'), viewProj: uniform('viewProj'), focal: uniform('focal'), viewport: uniform('viewport'), data: uniform('splatData'), indices: uniform('sortedIndices'), dataWidth: uniform('dataWidth'), indexWidth: uniform('indexWidth') };
   return {
+    uploadPage(start: number, page: ParsedSplatCloud) {
+      if (!visible) throw new Error('Splat pass is not streamed');
+      checkedSplatRange(start, page.count, cloud.count);
+      packSplatRecords(packed, page, start);
+      uploadPacked(start, page.count);
+      positionsDirty = true;
+    },
+    selectPages(ranges: readonly SplatPageRange[]) {
+      if (!visible) throw new Error('Splat pass is not streamed');
+      let n = 0;
+      for (const {start, count} of ranges) {
+        checkedSplatRange(start, count, cloud.count);
+        if (n + count > cloud.count) throw new RangeError('Too many visible splats');
+        for (let j = 0; j < count; j++) visible[n++] = start + j;
+      }
+      visibleCount = n;
+      positionsDirty = true;
+    },
     render(camera: SplatCameraUniforms, indices?: Uint32Array) {
       gl.useProgram(program); gl.bindVertexArray(vao);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTexture);
@@ -172,24 +201,38 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
         const direction: [number, number, number] = [view[2]!, view[6]!, view[10]!];
         const length = Math.hypot(...direction) || 1;
         direction[0] /= length; direction[1] /= length; direction[2] /= length;
-        const changed = positionsDirty || !lastDirection || direction[0]*lastDirection[0] + direction[1]*lastDirection[1] + direction[2]*lastDirection[2] < 0.999;
+        const changed = positionsDirty || !lastDirection || direction[0]*lastDirection[0] + direction[1]*lastDirection[1] + direction[2]*lastDirection[2] < 0.999999;
         if (changed) {
-          for (let i = 0; i < activeCloud.count; i++) {
-            const p = i * 3;
-            depths[i] = -(view[2]!*activeCloud.positions[p]! + view[6]!*activeCloud.positions[p+1]! + view[10]!*activeCloud.positions[p+2]! + view[14]!);
+          let minDepth = Infinity, maxDepth = -Infinity;
+          for (let i = 0; i < visibleCount; i++) {
+            const at = (visible ? visible[i]! : i) * 16;
+            const d = -(view[2]!*packed[at]! + view[6]!*packed[at+1]! + view[10]!*packed[at+2]!);
+            depths[i] = d;
+            // Compare quantized values so the extrema agree with the keys.
+            minDepth = Math.min(minDepth, depths[i]!);
+            maxDepth = Math.max(maxDepth, depths[i]!);
           }
-          let minDepth=Infinity,maxDepth=-Infinity;
-          for(let i=0;i<activeCloud.count;i++){const depth=depths[i]!;if(depth<minDepth)minDepth=depth;if(depth>maxDepth)maxDepth=depth;}
-          const range=maxDepth-minDepth||1, counts=new Uint32Array(65536);
-          for(let i=0;i<activeCloud.count;i++){const key=65535-Math.max(0,Math.min(65535,Math.floor((depths[i]!-minDepth)/range*65535)));counts[key]++;}
-          let cursor=0;for(let key=0;key<counts.length;key++){const n=counts[key]!;counts[key]=cursor;cursor+=n;}
-          const sorted=new Uint32Array(activeCloud.count);
-          for(let i=0;i<activeCloud.count;i++){const key=65535-Math.max(0,Math.min(65535,Math.floor((depths[i]!-minDepth)/range*65535)));sorted[counts[key]!] = i;counts[key]++;}
-          order.set(sorted);
+          const factor = 65535 / (maxDepth - minDepth || 1);
+          buckets.fill(0);
+          for (let i = 0; i < visibleCount; i++) {
+            const key = 65535 - Math.max(0, Math.min(65535, Math.floor((depths[i]! - minDepth) * factor)));
+            depths[i] = key;
+            buckets[key]!++;
+          }
+          let cursor = 0;
+          for (let key = 0; key < buckets.length; key++) {
+            const count = buckets[key]!;
+            buckets[key] = cursor;
+            cursor += count;
+          }
+          for (let i = 0; i < visibleCount; i++) {
+            const key = depths[i]!;
+            order[buckets[key]!++] = visible ? visible[i]! : i;
+          }
           lastDirection = direction; positionsDirty = false;
-          uploadOrder(order, activeCloud.count);
+          uploadOrder(order, visibleCount);
         }
-        drawCount = activeCloud.count;
+        drawCount = visibleCount;
       }
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drawCount);
       gl.bindVertexArray(null); gl.depthMask(true); gl.disable(gl.BLEND);
@@ -203,7 +246,7 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
     },
     updateCloud(next: ParsedSplatCloud) {
       if (next.count !== activeCloud.count) throw new Error('WebGL splat cloud count cannot change');
-      activeCloud = next; packCloud(next); positionsDirty = true;
+      activeCloud = next; packSplatRecords(packed, next); positionsDirty = true;
       uploadPacked();
     },
     dispose() { gl.deleteBuffer(cornerBuffer); gl.deleteVertexArray(vao); gl.deleteTexture(dataTexture); gl.deleteTexture(indexTexture); gl.deleteProgram(program); },

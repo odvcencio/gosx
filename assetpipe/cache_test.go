@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/assetpipe/manifest"
 )
 
 func TestExecuteIncrementalCacheHitsAndInvalidation(t *testing.T) {
@@ -184,6 +186,69 @@ func TestBuildModelsIncrementalCacheRestoresCleanOutputDir(t *testing.T) {
 				t.Fatalf("cached texture %s missing from out2: %v", v.URI, err)
 			}
 		}
+	}
+}
+
+func TestBuildCacheUsesPluggableBlobStore(t *testing.T) {
+	store := &memoryBlobStore{blobs: map[string][]byte{}}
+	cache := openBuildCacheWithBlobStore(t.TempDir(), false, store)
+	output := "hero.glb"
+	payload := []byte("built model output")
+	model := manifest.Model{Name: "hero", URI: output, Bytes: int64(len(payload))}
+
+	if err := cache.storeModel("model-key", model, nil, map[string][]byte{output: payload}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.blobs) != 2 {
+		t.Fatalf("BlobStore received %d entries and blobs, want 2", len(store.blobs))
+	}
+
+	// A separate local cache directory must be able to restore using only the
+	// shared BlobStore, including the model metadata entry.
+	cache = openBuildCacheWithBlobStore(t.TempDir(), false, store)
+	outDir := t.TempDir()
+	gotModel, _, ok := cache.loadModel("model-key", outDir)
+	if !ok {
+		t.Fatal("expected model cache hit")
+	}
+	if gotModel.Name != model.Name {
+		t.Fatalf("cached model name = %q, want %q", gotModel.Name, model.Name)
+	}
+	gotPayload, err := os.ReadFile(filepath.Join(outDir, output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotPayload, payload) {
+		t.Fatalf("restored blob = %q, want %q", gotPayload, payload)
+	}
+}
+
+type memoryBlobStore struct {
+	blobs map[string][]byte
+}
+
+func (s *memoryBlobStore) Get(key string) ([]byte, bool, error) {
+	data, ok := s.blobs[key]
+	return append([]byte(nil), data...), ok, nil
+}
+
+func (s *memoryBlobStore) Put(key string, data []byte) error {
+	s.blobs[key] = append([]byte(nil), data...)
+	return nil
+}
+
+func TestComputeModelCacheKeyPortableAcrossInputPaths(t *testing.T) {
+	options := BuildOptions{NoLOD: true, NoTextures: true}
+	source := []byte("same model content")
+	resolve := func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	first := computeModelCacheKey(options, BuildInput{Path: "/workspace/one/models/hero.glb", Name: "hero"}, source, resolve)
+	second := computeModelCacheKey(options, BuildInput{Path: "/workspace/two/models/hero.glb", Name: "hero"}, source, resolve)
+	if first != second {
+		t.Fatalf("cache keys differ across workspace paths: %q != %q", first, second)
+	}
+	changed := computeModelCacheKey(options, BuildInput{Path: "/workspace/two/models/hero.glb", Name: "hero"}, []byte("changed model content"), resolve)
+	if first == changed {
+		t.Fatal("cache key did not change when source content changed")
 	}
 }
 

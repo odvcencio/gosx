@@ -22,8 +22,9 @@ for(const backend of ['WebGL','WebGPU'])test(`${backend} thickness and geometric
   h.renderer.render(disabled,{width:64,height:64});assert.deepEqual(aa.at(-1),[0,0]);assert.ok(aa.some(v=>v[0]===.15&&v[1]===.2));
  }else{
   h.renderer.render(enabled,{width:64,height:64});await flushAsyncWork();h.renderer.render(enabled,{width:64,height:64});
-  const groups=h.fake.state.renderPasses.flatMap(p=>p.bindGroups).filter(b=>b.slot===1&&b.group?.desc?.entries?.length===20).map(b=>b.group);assert.ok(groups.length,'material group is bound');
+  const groups=h.fake.state.renderPasses.flatMap(p=>p.bindGroups).filter(b=>b.slot===1&&b.group?.desc?.entries?.some((e:{binding:number})=>e.binding===17)).map(b=>b.group);assert.ok(groups.length,'material group is bound');
   const group=groups.at(-1),entries=group.desc.entries;assert.ok(entries.find(e=>e.binding===17)&&entries.find(e=>e.binding===18),'thickness texture and sampler are present');
+  assert.deepEqual(Array.from(entries,(e:{binding:number})=>e.binding).sort((a,b)=>a-b),[...Array.from({length:20},(_,i)=>i),22],'complete material layout with neural table');
   const buffer=entries.find(e=>e.binding===0).resource.buffer;
   const data=h.fake.state.writeBufferCalls.filter(w=>w.buffer===buffer).at(-1).data;
   assert.equal(data.length,84,'reuse material padding instead of increasing uniform allocation');assert.ok(Math.abs(data[63]-.15)<1e-6);assert.ok(Math.abs(data[67]-.2)<1e-6);assert.equal(new Uint32Array(data.buffer,data.byteOffset,84)[71],1,'loaded thickness flag reaches GPU');

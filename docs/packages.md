@@ -64,6 +64,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `assetpipe/meshsimplify` | experimental | yes | Reduces triangle meshes with the quadric error metric of Garland and Heckbert. |
 | `assetpipe/motionbake` | experimental | yes | The offline pose database baker for Motion Matching: it samples skeleton animation clips at a fixed rate, extracts future root trajectories and root-local bone positions/velocities, normalizes features, and emits a deterministic binary MotionDatabase (.gsmm) for animgraph. |
 | `assetpipe/quantize` | experimental | yes | Turns floating point vertex attributes into small integers and reports the error the change introduces. |
+| `assetpipe/splatstream` | experimental | yes | Writes spatially ordered, progressively refinable Gaussian clouds. |
 | `assetpipe/synth` | experimental | yes | Implements a compact (~2 KB) procedural .elio Substance-class material and terrain recipe compiler and validator. |
 | `assetpipe/texture` | experimental | yes | Builds GPU-ready raster texture variants in pure Go. |
 | `assetpipe/texture/bc7` | experimental | yes | Encodes and decodes BC7 texture blocks in pure Go. |

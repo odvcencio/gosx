@@ -18,6 +18,12 @@ import (
 // chunks.json remains source provenance; minification/compression prevent
 // additive byte attribution to individual source files.
 func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
+	return perfGraphWith(dir, nil)
+}
+
+// The builder has just compiled the build-only outputs for the lock. Use
+// exactly those bytes, including the selected minifier and source map mode.
+func perfGraphWith(dir string, bundles map[string]builtBundle) (*buildmanifest.PerfAssetUses, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, perfGraphError("asset-unavailable")
@@ -89,10 +95,13 @@ func perfGraph(dir string) (*buildmanifest.PerfAssetUses, error) {
 	for _, output := range outputs {
 		var compiled []byte
 		if _, statErr := os.Stat(filepath.Join(dir, output.name)); errors.Is(statErr, os.ErrNotExist) {
-			// Bundles are not committed: compile it, as the runtime cache does.
-			built, err := buildBundle(dir, output, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
-			if err != nil {
-				return nil, perfGraphError("asset-unavailable")
+			built, ok := bundles[output.name]
+			if !ok {
+				var err error
+				built, err = buildBundle(dir, output, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1")
+				if err != nil {
+					return nil, perfGraphError("asset-unavailable")
+				}
 			}
 			compiled = []byte(built.code)
 		}
@@ -120,11 +129,11 @@ func perfGraphError(code string) error {
 	return &buildmanifest.PerfAssetError{Code: code, Pointer: "/perfAssetUses"}
 }
 
-func writePerfGraph(dir, path string) error {
+func writePerfGraph(dir, path string, bundles map[string]builtBundle) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	graph, err := perfGraph(dir)
+	graph, err := perfGraphWith(dir, bundles)
 	if err != nil {
 		return err
 	}

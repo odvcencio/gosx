@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -200,7 +201,7 @@ func shippedBundleCode(t *testing.T, name string) string {
 	dir := shippedClientJS(t)
 	for _, entry := range outputs {
 		if entry.name == name {
-			built, err := buildBundle(dir, entry, "esbuild", false)
+			built, err := shippedBuild(dir, entry, false)
 			if err != nil {
 				t.Fatalf("compile %s: %v", name, err)
 			}
@@ -209,4 +210,33 @@ func shippedBundleCode(t *testing.T, name string) string {
 	}
 	t.Fatalf("no shipped output %s", name)
 	return ""
+}
+
+// The shipped tree is immutable for a test run. Share real compiler output
+// across lock, performance graph and shader assertions. Synthetic fixtures
+// change sources between calls and always exercise the uncached builder.
+var shippedBuilds sync.Map
+
+func shippedBuild(dir string, entry output, debug bool) (builtBundle, error) {
+	key := struct {
+		dir, name string
+		debug     bool
+	}{dir, entry.name, debug}
+	compile, _ := shippedBuilds.LoadOrStore(key, sync.OnceValues(func() (builtBundle, error) {
+		return buildBundle(dir, entry, "esbuild", debug)
+	}))
+	return compile.(func() (builtBundle, error))()
+}
+
+func shippedOutputSet(t *testing.T) map[string]builtBundle {
+	t.Helper()
+	dir := shippedClientJS(t)
+	debug := os.Getenv("GOSX_BUNDLE_DEBUG") == "1"
+	built, err := compileOutputs(func(entry output) (builtBundle, error) {
+		return shippedBuild(dir, entry, debug)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return built
 }

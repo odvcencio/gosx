@@ -232,7 +232,7 @@ func TestShippedRuntimeWASMLeavesAreTypedAndBuildInTheirOwners(t *testing.T) {
 		if entry.name == "" {
 			t.Fatalf("chunk table has no %s", name)
 		}
-		built, err := buildBundle(dir, entry, "esbuild", false)
+		built, err := shippedBuild(dir, entry, false)
 		if err != nil {
 			t.Fatalf("release build %s with typed runtime WASM leaves: %v", name, err)
 		}
@@ -246,7 +246,7 @@ func TestShippedRuntimeWASMLeavesAreTypedAndBuildInTheirOwners(t *testing.T) {
 		if strings.Contains(built.code, "sourceMappingURL") {
 			t.Errorf("release %s advertises a source map", name)
 		}
-		built, err = buildBundle(dir, entry, "esbuild", true)
+		built, err = shippedBuild(dir, entry, true)
 		if err != nil {
 			t.Fatalf("debug build %s with typed runtime WASM leaves: %v", name, err)
 		}

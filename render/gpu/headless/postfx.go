@@ -9,30 +9,9 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
-// This file gives the CPU backend a fragment stage for the fullscreen passes.
-//
-// The backend used to turn every post-effect pass into a copy. That was honest
-// about geometry — the frame survived instead of going black — but it made the
-// present pass a copy too, so a headless frame was the raw linear colour cut to
-// eight bits. The browser writes lit colour to a high dynamic range target and
-// tone maps it into the swap chain, so a bright surface rolls off there and
-// clipped here. Frames read darker in the browser, and an emissive material read
-// flat white on the server.
-//
-// That reached users the day build-time poster frames shipped. A poster is the
-// still image the page paints while the runtime loads, and the runtime replaces
-// it with the live canvas. A poster that clips where the canvas rolls off makes
-// the swap visible.
-//
-// Each pass here is a term-for-term reading of the WGSL that render/bundle
-// compiles for a real device. Read the WGSL first, then this file. Where the two
-// disagree the WGSL wins, because a browser and a native GPU both run the WGSL
-// and only the tests run this.
-//
-// Three passes still copy: ambient occlusion, depth of field, and every Selena
-// custom pass. They read the depth attachment or author-supplied WGSL, which
-// this file does not interpret. A copy keeps the frame and makes the effect
-// visibly absent, which is the honest failure.
+// Post effects run over the same color and depth inputs as the native
+// renderer. Keep tone mapping and the final display transfer here so
+// build-time posters and the first live frame agree on bright highlights.
 
 // postFragment shades one pixel of a fullscreen pass. uv runs from zero to one
 // across the destination, with v zero at the top row, which is the orientation
@@ -162,6 +141,10 @@ func postFragmentFor(label string, bg *BindGroup, dst postTarget) postFragment {
 	switch label {
 	case "bundle.present", "bundle.present.compose":
 		return newComposePresentFragment(bg, dst)
+	case "bundle.postfx.ssao", "bundle.postfx.dof":
+		return newDepthPostFragment(bg, dst, label == "bundle.postfx.ssao")
+	case "bundle.fxaa311":
+		return newFXAAFragment(bg, dst)
 	case "bundle.postfx.vignette":
 		return newVignetteFragment(bg, dst)
 	case "bundle.postfx.colorGrade":
@@ -550,4 +533,41 @@ func newBlurFragment(bg *BindGroup, dst postTarget) postFragment {
 // grade use.
 func rec709Luma(c [3]float32) float32 {
 	return float32(0.2126*c[0]) + float32(0.7152*c[1]) + float32(0.0722*c[2])
+}
+
+// PostExecutor shades a fullscreen pixel in linear RGB. uv is the normalized
+// pixel center with the origin at top left. sample reads the source texture
+// at binding zero with linear filtering and clamp-to-edge addressing.
+type PostExecutor func(uv [2]float32, sample func([2]float32) [3]float32) [3]float32
+
+// RegisterPostExecutor installs a CPU implementation for a fullscreen pass.
+// Use "bundle.postfx.custom:<name>" for an authored custom pass. Register
+// between frames. A nil executor restores the normal behavior of the pass.
+func (d *Device) RegisterPostExecutor(label string, exec PostExecutor) {
+	if exec == nil {
+		d.postExecutors.Delete(label)
+		return
+	}
+	d.postExecutors.Store(label, exec)
+}
+
+// HasPostExecutor reports whether a fullscreen pass has a CPU implementation
+// supplied by the caller.
+func (d *Device) HasPostExecutor(label string) bool {
+	_, ok := d.postExecutors.Load(label)
+	return ok
+}
+
+func (r *RenderPassEncoder) postFragment(dst postTarget) postFragment {
+	label := r.desc.Label
+	if r.device != nil && (isFullscreenCopyPass(label) || label == "bundle.bloom.bright" || label == "bundle.bloom.blurH" || label == "bundle.bloom.blurV") {
+		if value, ok := r.device.postExecutors.Load(label); ok {
+			exec := value.(PostExecutor)
+			sample := newPostSampler(postBindTexture(r.bindGroup, 0), dst).filtered().at
+			return func(uv [2]float32) [3]float32 {
+				return exec(uv, sample)
+			}
+		}
+	}
+	return postFragmentFor(label, r.bindGroup, dst)
 }

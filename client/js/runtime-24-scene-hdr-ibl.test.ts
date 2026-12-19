@@ -238,7 +238,8 @@ test("WebGL HDR IBL compiles the bounded variant and consumes split-sum products
   assert.match(source, /scenePBRFragmentSourceForContext\(gl, SCENE_PBR_FRAGMENT_SOURCE\)/);
   // The split-sum image light lives in the shared BRDF (gosxImageLight),
   // with the multiple-scattering term added to the single-scatter FssEss.
-  assert.match(fragment, /gosxImageLight\(N, V, NoV, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer, specularEnvironment\)/);
+  assert.match(fragment, /frontAlbedo = albedo \* \(1\.0 - thin\.a\), tint = thin\.rgb \* thin\.a, envAlbedo = frontAlbedo \+ tint/);
+  assert.match(fragment, /gosxImageLight\(N, V, NoV, envAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer, specularEnvironment\)/);
   assert.match(source, /textureLod\(u_iblRadiance, Rr, roughness \* u_iblRadianceMaxLod\)/);
   assert.match(source, /texture\(u_iblBRDFLUT, vec2\(NoV, roughness\)\)\.rg/);
   assert.match(source, /vec3 FssEss = F0 \* dfg\.x \+ vec3\(F90\) \* dfg\.y;/);

@@ -25,7 +25,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
 
   const device = {
     limits: {
-      maxStorageBuffersPerShaderStage: 16,
+      maxStorageBuffersPerShaderStage: 8,
       maxComputeInvocationsPerWorkgroup: 256,
       ...limitsOverride,
     },
@@ -80,6 +80,11 @@ function createMockWebGPUDevice(limitsOverride = {}) {
       return { _id: idSeq++, label: desc.label || "", entries: desc.entries || [] };
     },
     createPipelineLayout(desc: { label?: string; bindGroupLayouts?: unknown[] }) {
+      let buffers = 0;
+      for (const group of desc.bindGroupLayouts as any[]) {
+        for (const e of group.entries) if (e.buffer?.type?.endsWith("storage")) buffers++;
+      }
+      assert.ok(buffers <= device.limits.maxStorageBuffersPerShaderStage, `${desc.label} requires ${buffers} storage buffers`);
       return { _id: idSeq++, label: desc.label || "", bindGroupLayouts: desc.bindGroupLayouts || [] };
     },
     createBindGroup(desc) {
@@ -137,7 +142,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
   };
 }
 
-function loadWave2Context() {
+function loadWave2Context(ml = false) {
   const sandbox = {
     console,
     Math,
@@ -159,6 +164,7 @@ function loadWave2Context() {
     Error,
     Map,
     Set,
+    TextDecoder, AbortController,
     GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4, VERTEX: 8, STORAGE: 16, COPY_SRC: 32, INDIRECT: 64 },
     GPUTextureUsage: { RENDER_ATTACHMENT: 1, COPY_SRC: 2, TEXTURE_BINDING: 4, COPY_DST: 8, STORAGE_BINDING: 16 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
@@ -168,7 +174,8 @@ function loadWave2Context() {
   sandbox.globalThis = sandbox;
   const ctx = vm.createContext(sandbox);
 
-  for (const file of ["gpu-bvh-wgpu.ts", "gi-wgpu.ts", "pathtracer-wgpu.ts"]) {
+  const neural = ml ? ["neural-mll-wgpu.ts", "ml-shader-wgpu.ts", "neural-denoise-wgpu.ts"] : [];
+  for (const file of [...neural, "bvh-refit.ts", "gpu-bvh-wgpu.ts", "gi-wgpu.ts", "pathtracer-wgpu.ts"]) {
     const src = readScene3dFile(file);
     const js = ts.transpileModule(src, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
@@ -262,6 +269,23 @@ test("gpu-bvh-wgpu builds SAH BVH, round-trips binary pack, uploads storage buff
 
   const bg = handle.createBindGroup();
   assert.equal(bg.entries.length, 6);
+
+  const mutable = handle.getPack();
+  const maxX = Math.max(...tris.flatMap(t => [t.v0[0], t.v1[0], t.v2[0]]));
+  mutable.triangles[0] = maxX + 99;
+  const recomputed = bvhApi.refitFromTriangles(mutable, mutable.triangles);
+  assert.equal(recomputed.worldMax[0], maxX + 100);
+  assert.equal(recomputed.worldMax[1], 1);
+  const oldDigest = mutable.digestHex;
+  const bytes = handle.refitDirty(new Uint32Array([0, 0]));
+  assert.ok(bytes >= 48 + 48 + 32 && bytes < mutable.nodes.byteLength + mutable.triangles.byteLength);
+  assert.equal(handle.createBindGroup(), bg);
+  assert.equal(handle.getPack().worldMax[0], maxX + 100);
+  assert.notEqual(mutable.digestHex, oldDigest);
+  assert.equal(mutable.digestHex, recomputed.digestHex);
+  assert.deepEqual(Array.from(mutable.nodes), Array.from(recomputed.nodes));
+  assert.equal(handle.refitDirty([]), 0);
+  assert.equal(handle.refitDirty([0]), 48);
 
   // Small update reuses existing buffers; large update reallocates
   handle.update(packB);
@@ -399,8 +423,8 @@ test("pathtracer-wgpu is opt-in desktop, runs wavefront + ReSTIR DI/GI + SVGF + 
   assert.equal(pt.getStats().lightCount, 2);
 
   // Expected passes:
-  // 1 raygen + 3 ReSTIR DI + 3*(prepIndirect + extend) + 2 promote-queue (bounces 1-2) + 2 ReSTIR GI + (1 svgfTemporal + 3 svgfAtrous) + 1 accumulate = 19
-  assert.equal(mock.recordedPasses.length, 19);
+  // 1 raygen + 3 ReSTIR DI + 3*(prepIndirect + extend) + 2 ReSTIR GI + (1 svgfTemporal + 3 svgfAtrous) + 1 accumulate = 17
+  assert.equal(mock.recordedPasses.length, 17);
   const indirectDispatches = mock.recordedPasses.filter((p) => p.indirectDispatches.length > 0);
   assert.equal(indirectDispatches.length, 3);
   for (const pass of mock.recordedPasses) {
@@ -425,4 +449,150 @@ test("pathtracer-wgpu is opt-in desktop, runs wavefront + ReSTIR DI/GI + SVGF + 
   pt.dispose();
   bvh.dispose();
   assert.equal(pt.isDisposed(), true);
+});
+
+test("the trained PT denoiser reads G-buffer data, shares history and skips SVGF", () => {
+  const win: any = loadWave2Context(true);
+  const mock = createMockWebGPUDevice();
+  const pt = win.__gosx_scene3d_pathtracer_wgpu_api.createController(mock.device, {
+    config: { enabled: true, width: 64, height: 48, samplesPerPixel: 2, svgf: true, neuralDenoise: true },
+  });
+  const render = () => pt.render(mock.device.createCommandEncoder({}));
+  assert.equal(render(), true);
+  assert.equal(pt.getStats().neuralDenoise, "waiting");
+  assert.ok(mock.recordedPasses.some(p => p.label.endsWith("pt-svgf-temporal")));
+  assert.ok(!mock.createdBuffers.some(b => b.label === "neural-denoise-weights"));
+  const model = new URL("../../examples/gosx-docs/public/models/scene3d-ml/scene3d-neural-denoise-q8.mll", import.meta.url);
+  assert.throws(() => pt.loadDenoiseWeights(new Uint8Array(4)), /container too small/);
+  pt.loadDenoiseWeights(fs.readFileSync(model));
+  const count = mock.createdTextures.length;
+  mock.recordedPasses.length = 0;
+  render();
+  assert.equal(pt.getStats().neuralDenoise, "ready");
+  assert.equal(pt.getStats().sampleCount, 2);
+  assert.equal(mock.createdTextures.length, count);
+  const denoise = () => mock.recordedPasses.filter(p => p.label === "neural-denoise-pass");
+  assert.equal(denoise().length, 2);
+  assert.ok(!mock.recordedPasses.some(p => p.label.includes("svgf")));
+  const bound = (i: number, k: number) => (denoise()[i]!.bindGroups[0] as any).entries.find((e: any) => e.binding === k).resource;
+  assert.match(bound(0, 3).buffer.label, /gbuffer$/);
+  assert.equal(bound(0, 0).offset, 256);
+  assert.equal(bound(1, 0).offset, 0);
+  assert.notEqual(bound(0, 1)._texId, bound(0, 7)._texId);
+  assert.notEqual(bound(0, 2)._texId, bound(1, 2)._texId);
+  assert.ok(bound(0, 6).buffer.size < 1140 * 2);
+  render(); render();
+  assert.equal(denoise()[3]!.bindGroups[0], denoise()[5]!.bindGroups[0]);
+  pt.resize(128, 96);
+  render();
+  assert.notEqual(bound(0, 3).buffer, bound(6, 3).buffer);
+  pt.dispose(); pt.dispose();
+  assert.ok(mock.createdBuffers.filter(b => b.label.startsWith("neural-denoise")).every(b => b.destroyed));
+});
+
+test("PT model fetch resets a converged tracer and aborts on disposal", async () => {
+  const win: any = loadWave2Context(true);
+  const mock = createMockWebGPUDevice();
+  const model = fs.readFileSync(new URL("../../examples/gosx-docs/public/models/scene3d-ml/scene3d-neural-denoise-q8.mll", import.meta.url));
+  let ready = 0, requests = 0, signal: AbortSignal | undefined;
+  win.fetch = async (url: string, opts: { signal: AbortSignal }) => {
+    assert.equal(url, "/m.mll");
+    signal = opts.signal;
+    requests++;
+    return new Response(model);
+  };
+  const create = () => win.__gosx_scene3d_pathtracer_wgpu_api.createController(mock.device, {
+    onResourceReady() { ready++; },
+    config: { enabled: true, width: 8, height: 8, maxFrames: 1, neuralDenoise: true, denoiseModel: "/m.mll" },
+  });
+  const pt = create();
+  pt.render(mock.device.createCommandEncoder({}));
+  pt.render(mock.device.createCommandEncoder({}));
+  assert.equal(requests, 1);
+  assert.equal(pt.getStats().neuralDenoise, "loading");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pt.getStats().neuralDenoise, "ready", pt.getStats().neuralError);
+  assert.equal(pt.getStats().sampleCount, 0);
+  assert.equal(ready, 1);
+  pt.dispose();
+  const next = create();
+  next.render(mock.device.createCommandEncoder({}));
+  next.dispose();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(signal?.aborted, true);
+  assert.equal(ready, 1);
+});
+
+test("path tracing batches sample uniforms, respects the sample limit and skips disabled histories", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_pathtracer_wgpu_api;
+  const run = (enabled: boolean) => {
+    const mock = createMockWebGPUDevice();
+    const pt = api.createController(mock.device, { config: {
+      width: 80, height: 64, enabled: true, samplesPerPixel: 2, maxFrames: 3, svgfIterations: 3,
+      restirDI: enabled, restirGI: enabled, svgf: enabled, progressive: true,
+    } });
+    const render = () => pt.render(mock.device.createCommandEncoder({}));
+    const uploads = () => mock.writes.filter(w => w.buffer.label.endsWith("params-full"));
+    render();
+    assert.equal(uploads().length, 1);
+    assert.equal(pt.getStats().sampleCount, 2);
+    const passes = mock.recordedPasses.filter(p => p.label.includes("pt-svgf-atrous-"));
+    const offsets = passes.map(p => (p.bindGroups[0] as any).entries[0].resource.offset);
+    assert.deepEqual(offsets, enabled ? [0, 1024, 2048, 512, 1536, 2560] : []);
+    render();
+    assert.equal(uploads().length, 2);
+    assert.equal(pt.getStats().sampleCount, 3);
+    render();
+    assert.equal(uploads().length, 2);
+    const labels = [...mock.createdBuffers, ...mock.createdTextures].map(r => r.label);
+    for (const suffix of ["di-res-prev", "gi-res-prev", "gi-res-temp", "svgf-hist-a", "svgf-mom-b"]) {
+      assert.equal(labels.some(name => name.endsWith(suffix)), enabled, suffix);
+    }
+    const bytes = mock.createdBuffers.reduce((n, b) => n + b.size, 0);
+    pt.dispose();
+    return bytes;
+  };
+  assert.ok(run(false) < run(true));
+});
+
+test("DDGI bounds the largest probe atlases, classifies from the trace and batches each frame upload", () => {
+  const win: any = loadWave2Context();
+  const mock: any = createMockWebGPUDevice();
+  const bvhAPI = win.__gosx_scene3d_bvh_wgpu_api;
+  const bvh = bvhAPI.upload(mock.device, bvhAPI.buildFromTriangles([
+    { v0: [-2, 0, -2], v1: [2, 0, -2], v2: [0, 0, 2] },
+  ]));
+  const api = win.__gosx_scene3d_gi_wgpu_api;
+  const gi = api.createController(mock.device, { bvh, config: {
+    enabled: true, mode: "ddgi", width: 64, height: 64, ssrEnabled: true,
+    ddgi: { gridDims: [32, 16, 32], raysPerProbe: 64, distanceProbeSize: 32 },
+  } });
+  const groups = new Set<any>();
+  const render = () => {
+    mock.recordedPasses.length = mock.writes.length = 0;
+    assert.ok(gi.renderFrame(mock.device.createCommandEncoder({})));
+    const trace = mock.recordedPasses.find((p: any) => p.label.endsWith("ddgi-trace"));
+    assert.ok(trace);
+    assert.equal(trace.dispatches.length, 2);
+    assert.match(trace.pipeline.label, /ddgi-classify$/);
+    for (const pass of mock.recordedPasses) for (const group of pass.bindGroups) if (group) groups.add(group);
+    for (const w of mock.writes) {
+      assert.ok(w.offset + w.byteLength <= w.buffer.size, w.buffer.label);
+    }
+    assert.equal(mock.writes.filter((w: any) => w.byteLength === 224).length, 1);
+    assert.equal(mock.writes.filter((w: any) => w.byteLength === 288).length, 1);
+  };
+  render(); render();
+  const warmGroups = groups.size;
+  render(); render();
+  assert.equal(groups.size, warmGroups, "layouts, BVH and resource bind groups are reusable after both parities");
+  assert.ok(mock.createdTextures.every((tex: any) => tex.width <= 8192 && tex.height <= 8192));
+  const atlas = mock.createdTextures.find((t: any) => t.label.endsWith("ddgi-dist-a"));
+  assert.deepEqual([atlas?.width, atlas?.height], [4352, 4352]);
+  const metadata = mock.createdBuffers.find((b: any) => b.label.endsWith("ddgi-probes"));
+  assert.equal(metadata?.size, 32 * 16 * 32 * 32);
+  assert.ok(!mock.createdTextures.some((t: any) => t.label.includes("rc-a-")));
+  gi.dispose();
+  assert.equal(metadata?.destroyed, true);
+  bvh.dispose();
 });

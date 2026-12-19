@@ -1,16 +1,86 @@
-// WebGPU standard-lighting BRDF twin of WebGL2; keep their math identical.
-// GGX/Smith/Schlick, Fdez-Aguera 2019 multiple scattering, clear coat,
-// Charlie/Estevez-Kulla sheen, Belcour-Barla iridescence and Burley/Heitz
-// tangent-frame anisotropic GGX live here.
-// Rect-area diffuse is the exact polygon form factor (three.js RE_Direct_RectArea_Physical with identity LTC);
-// specular uses a representative point, not uploaded fitted LTCs (gap in scene/capability/capability.go); explicit LOD avoids non-uniform early-return control flow.
+// WebGPU standard-lighting BRDF, the twin of the WebGL2 BRDF module: keep
+// their math identical. The GGX lobe, Smith visibility, Schlick Fresnel and
+// the rect-area light live here, plus multiple-scattering energy (Fdez-Aguera
+// 2019), clear coat with roughness/normal perturbation, Charlie/Estevez-Kulla
+// sheen with directional albedo conservation, Belcour-Barla thin-film
+// iridescence, and Burley/Heitz tangent-frame anisotropic GGX.
+//
+// Rectangular emitters use the identity transform for diffuse and the
+// fitted GGX transform for specular. While the optional table loads, the
+// highlight uses a representative point.
+//
+// Samples use explicit LOD: a coat or an ambient branch can follow a
+// per-pixel early return, which WGSL treats as non-uniform control flow.
 const WGSL_BRDF = `
 const gosxUseAnisotropy: bool = true;
 const gosxUseRectArea: bool = true;
+// Heights run white (top) to black (bottom). Trace in normalized layer
+// depth, using the original pixel footprint even when adjacent rays exit
+// on different layers. The source is uniform across each draw.
+fn gosxDepthAt(uv: vec2f, dx: vec2f, dy: vec2f, source: u32) -> f32 {
+    if (source == 1u) { return 1.0 - textureSampleGrad(roughnessTex, roughnessSamp, uv, dx, dy).a; }
+    if (source == 2u) { return 1.0 - textureSampleGrad(roughnessTex, roughnessSamp, uv, dx, dy).r; }
+    if (source == 3u) { return 1.0 - textureSampleGrad(metalnessTex, metalnessSamp, uv, dx, dy).r; }
+    if (source == 4u) { return 1.0 - textureSampleGrad(emissiveTex, emissiveSamp, uv, dx, dy).r; }
+    if (source == 6u) { return 1.0 - textureSampleGrad(normalTex, normalSamp, uv, dx, dy).r; }
+    if (source == 7u) { return 1.0 - gosxLobeMap(7, uv).r; }
+    return 1.0 - textureSampleGrad(occlusionTex, occlusionSamp, uv, dx, dy).r;
+}
+fn gosxToSurface(v: vec3f, t: vec3f, b: vec3f, n: vec3f, side: f32) -> vec3f {
+    let lengths = max(vec3f(dot(t,t), dot(b,b), dot(n,n)), vec3f(1e-8));
+    return vec3f(dot(v,t), side*dot(v,b), side*dot(v,n)) * inverseSqrt(lengths);
+}
+fn gosxParallax(uv: vec2f, dx: vec2f, dy: vec2f, view: vec3f, source: u32, scale: f32) -> vec3f {
+    if (view.z <= 0.0) { return vec3f(uv, 0.0); }
+    let layers = ceil(mix(28.0, 8.0, min(view.z, 1.0)));
+    let step = vec3f(-view.xy * (scale / max(view.z, 0.15)), 1.0) / layers;
+    var pos = vec3f(uv, 0.0);
+    var gap = gosxDepthAt(uv, dx, dy, source);
+    for (var i = 0; i < 28 && gap > 0.0; i++) {
+        let last = gap;
+        pos += step;
+        gap = gosxDepthAt(pos.xy, dx, dy, source) - pos.z;
+        if (gap <= 0.0) { return pos + step * (gap / max(last - gap, 1e-6)); }
+    }
+    return pos;
+}
+fn gosxReliefShadow(hit: vec3f, dx: vec2f, dy: vec2f, light: vec3f, source: u32, scale: f32) -> f32 {
+    if (hit.z < 0.02 || light.z <= 0.0) { return 1.0; }
+    let step = vec3f(light.xy * (scale / max(light.z, 0.15)), -1.0) * (hit.z / 6.0);
+    var visible = 1.0;
+    for (var i = 1; i < 6; i++) {
+        let ray = hit + f32(i) * step;
+        let above = ray.z - gosxDepthAt(ray.xy, dx, dy, source);
+        visible = min(visible, 1.0 - smoothstep(0.025, 0.12, above));
+        if (visible <= 0.0) { break; }
+    }
+    return visible;
+}
+
 var<private> gosxCoatNormal: vec3f = vec3f(0.0, 1.0, 0.0);
 var<private> gosxAnisoT: vec3f = vec3f(1.0, 0.0, 0.0);
 var<private> gosxAnisoB: vec3f = vec3f(0.0, 0.0, 1.0);
 var<private> gosxAnisoStrength: f32 = 0.0;
+// Model tables are 64 x 64 x 4 RGBA16F. Keep the 16 sampled textures
+// available to the stock material and use explicit trilinear interpolation.
+@group(1) @binding(22) var<storage, read> gosxBRDFTable: array<vec2u>;
+var<private> gosxHasNeuralBRDF: bool;
+fn gosxBRDFTexel(i: u32) -> vec3f {
+    let texel = gosxBRDFTable[i];
+    return vec3f(unpack2x16float(texel.x), unpack2x16float(texel.y).x);
+}
+fn gosxBRDFSlice(i: u32, xy: vec2f) -> vec3f {
+    return mix(mix(gosxBRDFTexel(i), gosxBRDFTexel(i+1u), xy.x),
+               mix(gosxBRDFTexel(i+64u), gosxBRDFTexel(i+65u), xy.x), xy.y);
+}
+fn gosxLearnedLobe(NoH: f32, NoV: f32, roughness: f32) -> vec3f {
+    let point = vec3f(NoH, NoV, (roughness - 0.06) / 0.90);
+    let grid = clamp(point * vec3f(64.0, 64.0, 4.0) - 0.5, vec3f(0.0), vec3f(63.0, 63.0, 3.0));
+    let cell = min(vec3u(grid), vec3u(62u,62u,2u));
+    let t = grid - vec3f(cell);
+    let index = cell.x + cell.y*64u + cell.z*4096u;
+    return mix(gosxBRDFSlice(index,t.xy), gosxBRDFSlice(index+4096u,t.xy),t.z);
+}
 var<private> gosxSheenColor: vec3f = vec3f(0.0);
 var<private> gosxSheenRoughness: f32 = 0.5;
 var<private> gosxSheenLambdaABCD: vec4f = vec4f(0.0);
@@ -181,7 +251,9 @@ fn ltcEdgeVectorFormFactor(v1: vec3f, v2: vec3f) -> vec3f {
     if (x > 0.0) {
         thetaSinTheta = v;
     }
-    return cross(v1, v2) * thetaSinTheta;
+    // The rectangle winds toward the shaded point. Integrate its projected
+    // solid angle in the receiver's frame, whose positive axis faces the light.
+    return cross(v2, v1) * thetaSinTheta;
 }
 fn ltcClippedSphereFormFactor(f: vec3f) -> f32 {
     let l = length(f);
@@ -213,6 +285,46 @@ fn rectAreaFormFactor(N: vec3f, P: vec3f, halfWidth: vec3f, halfHeight: vec3f, c
     edges = edges + ltcEdgeVectorFormFactor(c3, c0);
     return ltcClippedSphereFormFactor(edges);
 }
+// Each entry stores the four fitted inverse-matrix coefficients and
+// the two amplitude terms as half floats. Four reads give bilinear
+// interpolation without consuming a material sampler or texture slot.
+@group(0) @binding(20) var<storage, read> rectLTCTable: array<vec4u>;
+struct RectLTCFit { inverse: vec4f, amplitude: vec2f, };
+fn rectLTCFetch(idx: u32) -> RectLTCFit {
+    let entry = rectLTCTable[idx];
+    return RectLTCFit(vec4f(unpack2x16float(entry.x), unpack2x16float(entry.y)), unpack2x16float(entry.z));
+}
+fn rectLTCMix(a: RectLTCFit, b: RectLTCFit, t: f32) -> RectLTCFit {
+    return RectLTCFit(mix(a.inverse, b.inverse, t), mix(a.amplitude, b.amplitude, t));
+}
+fn rectLTCFit(NoV: f32, roughness: f32) -> RectLTCFit {
+    let uv = vec2f(sqrt(1.0 - clamp(NoV, 0.001, 1.0)), clamp(roughness, 0.02, 1.0)) * 63.0;
+    let p = min(vec2u(uv), vec2u(62u));
+    let f = uv - vec2f(p);
+    let idx = p.y * 64u + p.x;
+    let lo = rectLTCMix(rectLTCFetch(idx), rectLTCFetch(idx + 1u), f.x);
+    let hi = rectLTCMix(rectLTCFetch(idx + 64u), rectLTCFetch(idx + 65u), f.x);
+    return rectLTCMix(lo, hi, f.y);
+}
+fn rectLTCSpecular(N: vec3f, V: vec3f, NoV: f32, roughness: f32, D: vec3f, W: vec3f, H: vec3f, F0: vec3f, F90: vec3f) -> vec3f {
+    let fit = rectLTCFit(NoV, roughness);
+    let k = fit.inverse;
+    let mInv = mat3x3f(vec3f(k.x, 0, k.w), vec3f(0, k.z, 0), vec3f(k.y, 0, 1));
+    var tangent = V - N * dot(N, V);
+    if (dot(tangent, tangent) < 1e-8) {
+        tangent = cross(select(vec3f(0,0,1), vec3f(1,0,0), abs(N.z) > 0.999), N);
+    }
+    let T = normalize(tangent);
+    let basis = mInv * transpose(mat3x3f(T, cross(N, T), N));
+    let v0 = normalize(basis * (D + W - H));
+    let v1 = normalize(basis * (D - W - H));
+    let v2 = normalize(basis * (D - W + H));
+    let v3 = normalize(basis * (D + W + H));
+    let edges = ltcEdgeVectorFormFactor(v0, v1) + ltcEdgeVectorFormFactor(v1, v2)
+              + ltcEdgeVectorFormFactor(v2, v3) + ltcEdgeVectorFormFactor(v3, v0);
+    let amplitude = F0 * fit.amplitude.x + (F90 - F0) * fit.amplitude.y;
+    return amplitude * ltcClippedSphereFormFactor(edges);
+}
 fn rectAreaRepresentativePoint(P: vec3f, N: vec3f, V: vec3f, center: vec3f, halfWidth: vec3f, halfHeight: vec3f, planeNormal: vec3f) -> vec3f {
     let R = reflect(-V, N);
     var hit = center;
@@ -242,6 +354,11 @@ fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec
     }
     let radiance = light.color.rgb * light.direction.w;
     var out = albedo * (1.0 - metalness) * radiance * formFactor;
+    if (arrayLength(&rectLTCTable) == 4096u && gosxAnisoStrength <= 0.0001) {
+        let spec = radiance * rectLTCSpecular(N, V, NoV, roughness, center - P, halfWidth, halfHeight, F0, vec3f(F90));
+        gosxSpecularRadiance += spec;
+        return out + spec;
+    }
     let repPoint = rectAreaRepresentativePoint(P, N, V, center, halfWidth, halfHeight, light.direction.xyz);
     let toRep = repPoint - P;
     let repDist = length(toRep);
@@ -267,7 +384,7 @@ fn gosxDFGApprox(NoV: f32, roughness: f32) -> vec2f {
     return vec2f(-1.04, 1.04) * a004 + r.zw;
 }
 fn gosxDFG(NoV: f32, roughness: f32) -> vec2f {
-    if (env.hasIBL != 0u) { return textureSampleLevel(iblBRDFLUT, iblSampler, vec2f(NoV, roughness), 0.0).rg; }
+    if (env.hasIBL == 1u) { return textureSampleLevel(iblBRDFLUT, iblSampler, vec2f(NoV, roughness), 0.0).rg; }
     return gosxDFGApprox(NoV, roughness);
 }
 fn gosxLayerSetup(NoV: f32, roughness: f32, F0: vec3f, coat: f32, coatRoughness: f32) -> GosxLayer {
@@ -342,18 +459,34 @@ fn gosxMultiscatter(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
     let Favg = F0 + (vec3f(1.0) - F0) / 21.0;
     return Ems * FssEss * Favg / (vec3f(1.0) - Ems * Favg);
 }
+fn gosxDiffuseTransmission(uv: vec2f, tint: vec3f, mask: u32) -> vec4f {
+    var factor = f32((mask >> 12u) & 4095u) / 4095.0;
+    var color = tint;
+    if ((mask & 1024u) != 0u) { factor *= gosxLobeMap(10, uv).a; }
+    if ((mask & 2048u) != 0u) {
+        let srgb = gosxLobeMap(11, uv).rgb;
+        color *= select(pow((srgb + vec3f(0.055)) / 1.055, vec3f(2.4)), srgb / 12.92, srgb <= vec3f(0.04045));
+    }
+    return vec4f(color, factor);
+}
+
 fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, roughness: f32, F0: vec3f, F90: f32, specF0: vec3f, specF90: f32, transmission: f32, layer: GosxLayer, NdotV: f32, NdotL: f32) -> GosxLit {
     let H = gosxHalfVector(N, V, L);
     let VdotH = clamp(dot(H, V), 0.0, 1.0);
-    var ndfVis: f32;
-    if (gosxUseAnisotropy && gosxAnisoStrength > 0.0001) { ndfVis = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength, H); }
-    else {
+    let fresnelWeight = gosxPow5(clamp(1.0 - VdotH, 0.0, 1.0));
+    var specular: vec3f;
+    if (gosxHasNeuralBRDF) {
+        specular = gosxLearnedLobe(dot(N, H), NdotV, roughness) * layer.energy;
+    } else {
+        var ndfVis: f32;
+        if (gosxUseAnisotropy && gosxAnisoStrength > 0.0001) { ndfVis = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength, H); }
+        else {
         let lv = NdotL * layer.smithViewSqrt;
         let ll = NdotV * sqrt(NdotL * NdotL * (1.0 - layer.smithA2) + layer.smithA2);
         ndfVis = distributionGGX(N, H, roughness) * (0.5 / max(lv + ll, 0.00001));
+        }
+        specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;
     }
-    let fresnelWeight = gosxPow5(clamp(1.0 - VdotH, 0.0, 1.0));
-    let specular = ndfVis * (F0 + (vec3f(F90) - F0) * fresnelWeight) * layer.energy;
     let Fdiel = specF0 + (vec3f(specF90) - specF0) * fresnelWeight;
     let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);
     var base = kD * albedo * (1.0 - transmission) / PI + specular;
@@ -418,134 +551,3 @@ fn gosxImageLight(N: vec3f, V: vec3f, NoV: f32, albedo: vec3f, metalness: f32, r
     return gosxCoatOver(lit, textureSampleLevel(iblRadiance, iblSampler, Rc, 0, layer.coatRoughness * maxLod).rgb, NcDotV, layer);
 }
 `;
-
-// WebGPU PBR lobe uniform packing and 7-layer texture array atlas helpers.
-const SCENE_WEBGPU_PBR_LOBE_SLOTS = [
-  { prop: "clearcoatRoughnessMap", descriptor: "clearcoatRoughness", role: "data" },
-  { prop: "clearcoatNormalMap", descriptor: "clearcoatNormal", role: "normal" },
-  { prop: "sheenColorMap", descriptor: "sheenColor", role: "sheen-color" },
-  { prop: "sheenRoughnessMap", descriptor: "sheenRoughness", role: "data" },
-  { prop: "iridescenceThicknessMap", descriptor: "iridescenceThickness", role: "data" },
-  { prop: "anisotropyMap", descriptor: "anisotropy", role: "data" },
-  { prop: "transmissionMap", descriptor: "transmission", role: "data" },
-];
-
-function wgpuPackPBRMaterialExtra(uniformState: any, material: any): number {
-  if (!uniformState || !uniformState._materialUniformF || uniformState._materialUniformF.length < 84) return 0;
-  const f: Float32Array = uniformState._materialUniformF;
-  const u: Uint32Array = uniformState._materialUniformU;
-  const mat = material || {};
-  f[72] = clamp01(sceneNumber(mat.clearcoatRoughness, 0));
-  f[73] = sceneNumber(mat.clearcoatNormalScale, 1);
-  f[74] = mat.sheenRoughness != null ? clamp01(sceneNumber(mat.sheenRoughness, 0.5)) : (mat.sheenRoughnessMap ? 1 : 0.5);
-  f[75] = mat.iridescenceIOR != null ? Math.max(1, sceneNumber(mat.iridescenceIOR, 1.3)) : 1.3;
-  const sheenScalar = clamp01(sceneNumber(mat.sheen, 0));
-  const hasSheenColor = Array.isArray(mat.sheenColor) && mat.sheenColor.length >= 3;
-  const sheenScale = hasSheenColor ? (sheenScalar > 0 ? sheenScalar : 1) : (sheenScalar > 0 ? sheenScalar : (mat.sheenColorMap ? 1 : 0));
-  for (let i = 0; i < 3; i++) f[76 + i] = (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[i], 1)) : 1) * sheenScale;
-  f[79] = mat.iridescenceThicknessMin != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMin, 100)) : 100;
-  f[80] = mat.iridescenceThicknessMax != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMax, 400)) : 400;
-  f[81] = sceneNumber(mat.anisotropyRotation, 0);
-  f[82] = Math.max(0, sceneNumber(mat.dispersion, 0));
-  u[83] = u[83] & 0xff000000;
-  return 84;
-}
-
-function wgpuCreatePBRLobeResources(device: any): any {
-  const placeholder = device.createTexture({
-    label: "gosx-pbr-lobes-placeholder", size: [1, 1, 7], format: "rgba8unorm",
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  const pixel = new Uint8Array([255, 255, 255, 255]);
-  for (let layer = 0; layer < 7; layer++) {
-    device.queue.writeTexture({ texture: placeholder, origin: [0, 0, layer] }, pixel, { bytesPerRow: 4 }, [1, 1, 1]);
-  }
-  const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
-  return { placeholder, placeholderView: placeholder.createView({ dimension: "2d-array" }), sampler, bake: null, atlases: new Map() };
-}
-
-function wgpuDisposePBRLobeResources(res: any): void {
-  if (!res) return;
-  res.placeholder?.destroy();
-  for (const atlas of res.atlases?.values() ?? []) atlas?.texture?.destroy();
-  res.atlases?.clear();
-  res.placeholder = null; res.placeholderView = null; res.bake = null;
-}
-
-function wgpuPBRLobeBakeResources(device: any, res: any, placeholderView: any): any {
-  if (res.bake) return res.bake;
-  const WGSL_PBR_LOBE_BAKE = `
-    @group(0) @binding(0) var src: texture_2d<f32>;
-    @group(0) @binding(1) var samp: sampler;
-    struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
-    @vertex fn vertexMain(@builtin(vertex_index) idx: u32) -> Out {
-      let p = vec2f(f32((idx << 1u) & 2u), f32(idx & 2u));
-      return Out(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
-    }
-    @fragment fn fragmentMain(in: Out) -> @location(0) vec4f { return textureSample(src, samp, in.uv); }`;
-  const module = device.createShaderModule({ label: "gosx-lobe-bake", code: WGSL_PBR_LOBE_BAKE });
-  const pipeline = wgpuCreateValidatedPipeline(device, "render", {
-    label: "gosx-lobe-bake", layout: "auto",
-    vertex: { module, entryPoint: "vertexMain" },
-    fragment: { module, entryPoint: "fragmentMain", targets: [{ format: "rgba8unorm" }] },
-    primitive: { topology: "triangle-list" },
-  });
-  res.bake = { pipeline, placeholder: placeholderView };
-  return res.bake;
-}
-
-function wgpuResolvePBRLobeAtlas(device: any, gpuRes: any, res: any, material: any, loadFn: any): any {
-  if (!res || !material) return { view: res ? res.placeholderView : null, mask: 0 };
-  let mask = 0;
-  const urls: string[] = [];
-  const records: any[] = [];
-  for (let i = 0; i < SCENE_WEBGPU_PBR_LOBE_SLOTS.length; i++) {
-    const slot = SCENE_WEBGPU_PBR_LOBE_SLOTS[i];
-    const desc = material.textureDescriptors && material.textureDescriptors[slot.descriptor];
-    const url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : (typeof material[slot.prop] === "string" ? material[slot.prop].trim() : "");
-    urls.push(url);
-    const rec = url ? loadFn(device, url, gpuRes.textureCache, desc, slot.role, "linear") : null;
-    records.push(rec);
-    if (rec && rec.loaded && !rec.failed && rec.view) mask |= (1 << i);
-  }
-  if (mask === 0) return { view: res.placeholderView, mask: 0 };
-  const key = urls.join("|");
-  let atlas = res.atlases.get(key);
-  if (!atlas) {
-    const texture = device.createTexture({
-      label: "gosx-pbr-lobe-atlas", size: [512, 512, 7], format: "rgba8unorm",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    atlas = { texture, view: texture.createView({ dimension: "2d-array" }), mask: -1, views: [] };
-    res.atlases.set(key, atlas);
-  }
-  const views = records.map(function(r: any) { return r && r.loaded && !r.failed && r.view ? r.view : null; });
-  if (atlas.mask !== mask || views.some(function(v: any, idx: number) { return atlas.views[idx] !== v; })) {
-    const bake = wgpuPBRLobeBakeResources(device, res, gpuRes.placeholderView);
-    const encoder = device.createCommandEncoder({ label: "gosx-lobe-bake" });
-    const pipe = wgpuRequirePipeline(bake.pipeline);
-    for (let layer = 0; layer < 7; layer++) {
-      if (!views[layer] || atlas.views[layer] === views[layer]) continue;
-      const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: views[layer] },
-        { binding: 1, resource: res.sampler },
-      ] });
-      const pass = encoder.beginRenderPass({ colorAttachments: [{
-        view: atlas.texture.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1 }),
-        loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 },
-      }] });
-      pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
-    }
-    device.queue.submit([encoder.finish()]);
-    atlas.mask = mask;
-    atlas.views = views;
-  }
-  return { view: atlas.view, mask };
-}
-
-function wgpuWithPBRLobeMaps(code: string): string {
-  return code.replace(
-    "fn gosxLobeMap(layer: i32, uv: vec2f) -> vec4f { return vec4f(0.0); }",
-    "@group(1) @binding(20) var pbrLobeMaps: texture_2d_array<f32>;\n@group(1) @binding(21) var pbrLobeSamp: sampler;\nfn gosxLobeMap(layer: i32, uv: vec2f) -> vec4f { return textureSample(pbrLobeMaps, pbrLobeSamp, uv, layer); }",
-  );
-}

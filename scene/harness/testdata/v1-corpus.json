@@ -74,33 +74,39 @@
       "requirement": "Meshopt-compressed buffer views decode, and fail closed with a named diagnostic when the decoder is absent.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
+        {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
+        {"kind": "node-test", "path": "client/js/scene3d-meshopt.test.mts", "contains": "the loader reads a meshopt-compressed GLB as the uncompressed mesh", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
         {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "EXT_meshopt_compression names the extension when its decoder is not loaded", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
       "id": "gltf-draco-rejection",
       "state": "enforced",
-      "requirement": "Draco-compressed primitives fail closed with a named diagnostic.",
+      "requirement": "The loader reports missing decoders for required Draco primitives and can use ordinary attributes for optional ones.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
+        {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
+        {"kind": "node-test", "path": "client/js/scene3d-gltf-codecs.test.mts", "contains": "codec-free optional compressed inputs degrade while required inputs explain configuration", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
         {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "KHR_draco_mesh_compression raises a named error", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
       "id": "gltf-basis-ktx2-policy",
       "state": "enforced",
-      "requirement": "glTF Basis degradation and renderer KTX2 block upload are reported as distinct browser capabilities.",
+      "requirement": "The optional Basis decoder loads on demand. The glTF fallback and direct KTX2 upload have separate tests.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
+        {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
+        {"kind": "node-test", "path": "client/js/scene3d-gltf-codecs.test.mts", "contains": "same configured factory initializes lazily once and concurrent codec requests share it", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
         {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "KHR_texture_basisu degrades to no texture and warns", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
         {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mts", "contains": "both renderer chunks open the KTX2 upload gate", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
         {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mts", "contains": "a successful upload swaps the texture and clears pending", "backends": ["webgpu"], "ciLabel": "js-tests-b"}
@@ -151,11 +157,15 @@
     },
     {
       "id": "desktop-gizmo-commit",
-      "state": "blocked",
+      "state": "enforced",
       "requirement": "Fly, pointer-lock, object-drag, and transform-gizmo commit behavior has one end-to-end proof.",
       "targetBackends": ["webgpu", "webgl2"],
-      "ciOwners": [],
-      "evidence": []
+      "ciOwners": [
+        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D desktop browser proof", "command": "node client/js/testdata/scene3d-desktop-browser.cts \"$GITHUB_WORKSPACE\" \"$RUNNER_TEMP/gosx-cubic-proof/desktop\""}
+      ],
+      "evidence": [
+        {"kind": "browser-e2e", "path": "client/js/testdata/scene3d-desktop-browser.cts", "contains": "desktop-flight-drag-and-gizmo", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"}
+      ]
     },
     {
       "id": "ordered-post-custom-uniforms",
@@ -209,11 +219,15 @@
     },
     {
       "id": "scene-p95-budget-route",
-      "state": "blocked",
+      "state": "enforced",
       "requirement": "A release-pinned Scene3D corpus route records p95 and p99 frame evidence under budgets.",
       "targetBackends": ["webgpu", "webgl2"],
-      "ciOwners": [],
-      "evidence": []
+      "ciOwners": [
+        {"label": "water-webgpu-certification", "job": "water-webgpu-certification", "step": "Run Scene3D hardware corpus", "command": "node scripts/scene3d-browser-proof.mts --release=\"$GITHUB_SHA\" --frames=1800 --out=\"$RUNNER_TEMP/gosx-scene3d-hardware\""}
+      ],
+      "evidence": [
+        {"kind": "hardware", "path": "scripts/scene3d-browser-proof.mts", "contains": "verifySceneFrameEvidence", "backends": ["webgpu", "webgl2"], "ciLabel": "water-webgpu-certification"}
+      ]
     },
     {
       "id": "generic-adapter-command-envelope",

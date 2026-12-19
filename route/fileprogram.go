@@ -240,6 +240,15 @@ func fileProgramRenderSizeHint(prog *ir.Program) int {
 
 var fileProgramLookups sync.Map // immutable lookups keyed by compiled program pointer
 
+const fileProgramLookupLimit = 128
+
+var fileProgramLookupCache struct {
+	mu    sync.Mutex
+	fifo  [fileProgramLookupLimit]*ir.Program
+	next  int
+	count int
+}
+
 type fileProgramLookup struct {
 	components map[string]*ir.Component
 	indices    map[string]int
@@ -248,15 +257,29 @@ type fileProgramLookup struct {
 func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgramRenderer {
 	lookup, ok := fileProgramLookups.Load(prog)
 	if !ok {
-		created := fileProgramLookup{
-			components: make(map[string]*ir.Component, len(prog.Components)),
-			indices:    make(map[string]int, len(prog.Components)),
+		fileProgramLookupCache.mu.Lock()
+		lookup, ok = fileProgramLookups.Load(prog)
+		if !ok {
+			created := fileProgramLookup{
+				components: make(map[string]*ir.Component, len(prog.Components)),
+				indices:    make(map[string]int, len(prog.Components)),
+			}
+			for i := range prog.Components {
+				created.components[prog.Components[i].Name] = &prog.Components[i]
+				created.indices[prog.Components[i].Name] = i
+			}
+			if fileProgramLookupCache.count == fileProgramLookupLimit {
+				oldest := fileProgramLookupCache.fifo[fileProgramLookupCache.next]
+				fileProgramLookups.Delete(oldest)
+			} else {
+				fileProgramLookupCache.count++
+			}
+			fileProgramLookupCache.fifo[fileProgramLookupCache.next] = prog
+			fileProgramLookupCache.next = (fileProgramLookupCache.next + 1) % fileProgramLookupLimit
+			fileProgramLookups.Store(prog, created)
+			lookup = created
 		}
-		for i := range prog.Components {
-			created.components[prog.Components[i].Name] = &prog.Components[i]
-			created.indices[prog.Components[i].Name] = i
-		}
-		lookup, _ = fileProgramLookups.LoadOrStore(prog, created)
+		fileProgramLookupCache.mu.Unlock()
 	}
 	cached := lookup.(fileProgramLookup)
 	return &fileProgramRenderer{

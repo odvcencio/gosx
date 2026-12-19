@@ -247,6 +247,45 @@ type relaySpec struct {
 	sent bool
 }
 
+// A tick can append many frames at the same instant. The log retains all
+// inputs for replays and late spectators, but timestamps are only needed
+// until the acknowledgement grace period or spectator delay expires.
+type relayArrival struct {
+	at  time.Duration
+	end int64 // exclusive frame number
+}
+
+type relayWindow struct {
+	batches []relayArrival
+	head    int
+	ready   int64
+}
+
+func (w *relayWindow) record(now time.Duration, end int64) {
+	n := len(w.batches)
+	if n > 0 && w.batches[n-1].at == now {
+		w.batches[n-1].end = end
+		return
+	}
+	if n == cap(w.batches) && w.head > 0 && w.head >= n/2 {
+		w.batches = w.batches[:copy(w.batches, w.batches[w.head:])]
+		w.head = 0
+	}
+	w.batches = append(w.batches, relayArrival{at: now, end: end})
+}
+
+func (w *relayWindow) advance(now, delay time.Duration) int64 {
+	for w.head < len(w.batches) && w.batches[w.head].at+delay <= now {
+		w.ready = w.batches[w.head].end
+		w.head++
+	}
+	if w.head == len(w.batches) {
+		w.head = 0
+		w.batches = w.batches[:0]
+	}
+	return w.ready
+}
+
 // Relay forwards packets between two sessions, logs their confirmed inputs,
 // verifies checksums with a native copy of the game and repairs a desync by
 // sending its Save blob.
@@ -272,7 +311,7 @@ type Relay[I any] struct {
 	checks   []ReplayCheck
 	reported [2][relayCPSlots]relayRep
 
-	confirmedAt []time.Duration
+	confirmedAt relayWindow
 	confN       int64
 
 	sentEpoch  [2]uint8
@@ -286,8 +325,7 @@ type Relay[I any] struct {
 
 	ticks int64
 	ack   [2]int64 // highest validated ack seen from each player
-	logAt [2][]time.Duration
-	elig  [2]int64 // frames of each player forwarded at least AckLagGrace ago
+	logAt [2]relayWindow
 	// behind[p] is true while the other player's log is longer than p's, as
 	// seen at the end of the previous Tick; behindSince[p] is when that
 	// began. prevNow is the previous Tick's time.
@@ -563,10 +601,8 @@ func (r *Relay[I]) noteAck(p int, ack int64) {
 func (r *Relay[I]) measureLag(p int) {
 	q := 1 - p
 	pr := &r.players[p]
-	for r.elig[q] < r.logN[q] && r.logAt[q][r.elig[q]]+r.cfg.AckLagGrace <= r.now {
-		r.elig[q]++
-	}
-	lag := int(r.elig[q] - r.ack[p])
+	eligible := r.logAt[q].advance(r.now, r.cfg.AckLagGrace)
+	lag := int(eligible - r.ack[p])
 	if lag < 0 {
 		lag = 0
 	}
@@ -646,6 +682,7 @@ func (r *Relay[I]) updateGaps() {
 // relay already holds are dropped from the log only, never from forwarding.
 func (r *Relay[I]) logInputs(p int, pk *inputPkt) {
 	q := 1 - p
+	before := r.logN[p]
 	for i := 0; i < pk.count; i++ {
 		f := int64(pk.start) + int64(i)
 		raw := pk.entries[i*r.isz : (i+1)*r.isz]
@@ -662,7 +699,6 @@ func (r *Relay[I]) logInputs(p int, pk *inputPkt) {
 			}
 			r.log[p] = append(r.log[p], raw...)
 			r.logN[p]++
-			r.logAt[p] = append(r.logAt[p], r.now)
 			pr := &r.players[p]
 			if r.behind[p] {
 				// This player was behind at the end of the previous Tick
@@ -689,9 +725,12 @@ func (r *Relay[I]) logInputs(p int, pk *inputPkt) {
 			r.noteLateness(p, q, f)
 		}
 	}
-	for r.confN < r.logN[0] && r.confN < r.logN[1] {
-		r.confirmedAt = append(r.confirmedAt, r.now)
-		r.confN++
+	if r.logN[p] != before {
+		r.logAt[p].record(r.now, r.logN[p])
+		if confirmed := min(r.logN[0], r.logN[1]); confirmed > r.confN {
+			r.confN = confirmed
+			r.confirmedAt.record(r.now, confirmed)
+		}
 	}
 }
 
@@ -856,9 +895,7 @@ func (r *Relay[I]) sendResyncs() {
 }
 
 func (r *Relay[I]) serveSpectators() {
-	for r.specVis < r.confN && r.confirmedAt[r.specVis]+r.cfg.SpectatorDelay <= r.now {
-		r.specVis++
-	}
+	r.specVis = r.confirmedAt.advance(r.now, r.cfg.SpectatorDelay)
 	per := (MaxPacketSize - specMaxHdr) / (2 * r.isz)
 	for _, s := range r.specs {
 		for n := 0; n < 64; n++ {
@@ -975,6 +1012,10 @@ func (s *Spectator[I]) Checksum() uint64 { return Checksum(s.cfg.Game.Save(nil))
 // Poll receives stream packets, simulates available frames and acknowledges.
 // It returns the number of frames simulated.
 func (s *Spectator[I]) Poll(now time.Duration) int {
+	// Buffer one full packet or one poll's worth of frames. The absolute
+	// acknowledgement tells the relay where to resume after backpressure.
+	stride := 2 * s.isz
+	limit := max(s.cfg.MaxFramesPerPoll, (MaxPacketSize-specMaxHdr)/stride)
 	for n := 0; n < 512; n++ {
 		m, ok := s.cfg.Transport.Recv(s.rbuf[:])
 		if !ok {
@@ -987,16 +1028,14 @@ func (s *Spectator[I]) Poll(now time.Duration) int {
 		}
 		start := int64(binary.LittleEndian.Uint32(b[10:]))
 		count := int(binary.LittleEndian.Uint16(b[14:]))
-		if len(b) != specMaxHdr+count*2*s.isz || start > s.base+int64(len(s.buf)/(2*s.isz)) {
+		held := len(s.buf) / stride
+		skip := s.base + int64(held) - start
+		if len(b) != specMaxHdr+count*stride || skip < 0 || skip >= int64(count) || held >= limit {
 			continue
 		}
-		for i := 0; i < count; i++ {
-			f := start + int64(i)
-			if f < s.base+int64(len(s.buf)/(2*s.isz)) {
-				continue // already held
-			}
-			s.buf = append(s.buf, b[specMaxHdr+i*2*s.isz:specMaxHdr+(i+1)*2*s.isz]...)
-		}
+		take := min(count-int(skip), limit-held)
+		offset := specMaxHdr + int(skip)*stride
+		s.buf = append(s.buf, b[offset:offset+take*stride]...)
 	}
 	stepped := 0
 	for stepped < s.cfg.MaxFramesPerPoll && s.frame < s.base+int64(len(s.buf)/(2*s.isz)) {
@@ -1011,13 +1050,8 @@ func (s *Spectator[I]) Poll(now time.Duration) int {
 	// played frames. The absolute base advances with it, keeping the ack
 	// (base + buffered frames) unchanged.
 	if consumed := s.frame - s.base; consumed > 0 {
-		remaining := len(s.buf) - int(consumed)*2*s.isz
-		if remaining <= 0 {
-			s.buf = nil
-		} else {
-			copy(s.buf, s.buf[int(consumed)*2*s.isz:])
-			s.buf = s.buf[:remaining]
-		}
+		n := copy(s.buf, s.buf[int(consumed)*stride:])
+		s.buf = s.buf[:n]
 		s.base = s.frame
 	}
 	_ = s.cfg.Transport.Send(putSmall(s.pkt[:], ptSpecAck, s.tag, 0, uint32(s.base+int64(len(s.buf)/(2*s.isz)))))

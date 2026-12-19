@@ -172,3 +172,41 @@ func TestStaticShadowRetriesAfterSurfaceAcquireFailure(t *testing.T) {
 		t.Fatalf("retry cleared %d cascades, want %d", got, cascadeCount)
 	}
 }
+
+func TestStaticShadowMaskUsesDedicatedPipelineAndInvalidates(t *testing.T) {
+	device := newFakeDevice()
+	renderer, err := New(Config{Device: device, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer renderer.Destroy()
+	scene := staticShadowBundle(0.3, 0, true)
+	for _, tc := range []struct {
+		cutoff       float64
+		draw, masked bool
+	}{
+		{0, true, false}, {0, false, false}, {.4, true, true}, {.4, false, false}, {.7, true, true}, {0, true, false},
+	} {
+		scene.Materials[0].AlphaCutoff = tc.cutoff
+		start := len(device.encoders)
+		if err := renderer.Frame(scene, 320, 180, 0); err != nil {
+			t.Fatal(err)
+		}
+		enc := device.encoders[start]
+		drew := countStaticShadowPasses(enc) > 0
+		masked := false
+		for _, pass := range enc.passes {
+			if pass.desc.Label != "bundle.shadow.static" {
+				continue
+			}
+			for _, label := range pass.pipelineLabels {
+				if label == "bundle.shadow.mask" {
+					masked = true
+				}
+			}
+		}
+		if drew != tc.draw || masked != tc.masked {
+			t.Fatalf("cutoff %g drew=%v masked=%v, want %v %v", tc.cutoff, drew, masked, tc.draw, tc.masked)
+		}
+	}
+}

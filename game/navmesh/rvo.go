@@ -93,9 +93,9 @@ type Crowd struct {
 	obstacleGen   int
 	obstacleQuery []int
 	newVels       []vec2
-	projScratch   []orcaLine
 	orcaScratch   []orcaLine
 	nbrScratch    []agentNeighbor
+	projScratch   []orcaLine
 }
 
 // NewCrowd creates an RVO2 crowd steering simulator.
@@ -182,15 +182,72 @@ func (c *Crowd) rebuildObstacleGrid() {
 	c.obstacleCells = c.obstacleCells[:0]
 	c.obstacleQuery = c.obstacleQuery[:0]
 	for i, seg := range c.obstacles {
-		minGX, minGZ := c.cellCoords(Vec3{X: math.Min(seg.A.X, seg.B.X), Z: math.Min(seg.A.Z, seg.B.Z)})
-		maxGX, maxGZ := c.cellCoords(Vec3{X: math.Max(seg.A.X, seg.B.X), Z: math.Max(seg.A.Z, seg.B.Z)})
-		for gz := minGZ; gz <= maxGZ; gz++ {
-			for gx := minGX; gx <= maxGX; gx++ {
-				bucket := cellBucket(gx, gz, len(c.obstacleHeads))
-				c.obstacleCells = append(c.obstacleCells, obstacleGridEntry{segment: i, next: c.obstacleHeads[bucket]})
-				c.obstacleHeads[bucket] = len(c.obstacleCells) - 1
+		c.indexObstacle(i, seg)
+	}
+}
+
+func (c *Crowd) addObstacleBucket(i, bucket int) {
+	head := c.obstacleHeads[bucket]
+	// One segment is inserted at a time. A hash collision can only
+	// duplicate it at the head of the chain.
+	if head >= 0 && c.obstacleCells[head].segment == i {
+		return
+	}
+	c.obstacleCells = append(c.obstacleCells, obstacleGridEntry{segment: i, next: head})
+	c.obstacleHeads[bucket] = len(c.obstacleCells) - 1
+}
+
+// indexObstacle visits the cells crossed by the segment in XZ. At a
+// corner include both side cells as well as the diagonal. Queries still
+// test the exact distance after the hash lookup.
+func (c *Crowd) indexObstacle(i int, s ObstacleSegment) {
+	n := len(c.obstacleHeads)
+	x, z := c.cellCoords(s.A)
+	ex, ez := c.cellCoords(s.B)
+	dx, dz := math.Abs(s.B.X-s.A.X), math.Abs(s.B.Z-s.A.Z)
+	// Bound very long traversals by the number of possible hash buckets.
+	// The query deduplicates segments and rejects distant geometry.
+	limit := float64(4 * n)
+	if (dx+dz)/c.cellSize > limit || math.Abs(float64(ex)-float64(x))+math.Abs(float64(ez)-float64(z)) > limit+2 {
+		for b := range c.obstacleHeads {
+			c.addObstacleBucket(i, b)
+		}
+		return
+	}
+	add := func(x, z int) { c.addObstacleBucket(i, cellBucket(x, z, n)) }
+	add(x, z)
+	stepX, stepZ := 1, 1
+	if ex < x {
+		stepX = -1
+	}
+	if ez < z {
+		stepZ = -1
+	}
+	// Compare the two next crossing times by cross multiplication. Use
+	// coordinates relative to the original endpoint to avoid cumulative
+	// error on long diagonals and keep axis-aligned walls division-free.
+	for x != ex || z != ez {
+		switch {
+		case x == ex:
+			z += stepZ
+		case z == ez:
+			x += stepX
+		default:
+			tx := float64(math.Abs(float64(float64(x+(stepX+1)/2)*c.cellSize)-s.A.X) * dz)
+			tz := float64(math.Abs(float64(float64(z+(stepZ+1)/2)*c.cellSize)-s.A.Z) * dx)
+			switch {
+			case tx < tz:
+				x += stepX
+			case tz < tx:
+				z += stepZ
+			default:
+				add(x+stepX, z)
+				add(x, z+stepZ)
+				x += stepX
+				z += stepZ
 			}
 		}
+		add(x, z)
 	}
 }
 
@@ -454,7 +511,17 @@ func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
 	c.nbrScratch = c.nbrScratch[:0]
 	posI := vec2{x: ag.Position.X, z: ag.Position.Z}
 	mask := len(c.cellHeads)
-
+	lessNeighbor := func(a, b agentNeighbor) bool {
+		if a.distSq != b.distSq {
+			return a.distSq < b.distSq
+		}
+		if a.id != b.id {
+			return a.id < b.id
+		}
+		return a.idx < b.idx
+	}
+	limit := ag.MaxNeighbors
+	bounded := limit > 0
 	for gz := minGZ; gz <= maxGZ; gz++ {
 		for gx := minGX; gx <= maxGX; gx++ {
 			bucket := cellBucket(gx, gz, mask)
@@ -474,25 +541,43 @@ func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
 				}
 				dSq := vec2{x: other.Position.X, z: other.Position.Z}.sub(posI).len2()
 				if dSq <= rangeSq {
-					c.nbrScratch = append(c.nbrScratch, agentNeighbor{
-						idx:    idx,
-						id:     other.ID,
-						distSq: dSq,
-					})
+					nb := agentNeighbor{idx: idx, id: other.ID, distSq: dSq}
+					if !bounded || len(c.nbrScratch) < limit {
+						c.nbrScratch = append(c.nbrScratch, nb)
+						if bounded {
+							for child := len(c.nbrScratch) - 1; child > 0; {
+								parent := (child - 1) / 2
+								if !lessNeighbor(c.nbrScratch[parent], c.nbrScratch[child]) {
+									break
+								}
+								c.nbrScratch[parent], c.nbrScratch[child] = c.nbrScratch[child], c.nbrScratch[parent]
+								child = parent
+							}
+						}
+					} else if lessNeighbor(nb, c.nbrScratch[0]) {
+						c.nbrScratch[0] = nb
+						for parent := 0; ; {
+							left := parent*2 + 1
+							if left >= len(c.nbrScratch) {
+								break
+							}
+							worst := left
+							if right := left + 1; right < len(c.nbrScratch) && lessNeighbor(c.nbrScratch[worst], c.nbrScratch[right]) {
+								worst = right
+							}
+							if !lessNeighbor(c.nbrScratch[parent], c.nbrScratch[worst]) {
+								break
+							}
+							c.nbrScratch[parent], c.nbrScratch[worst] = c.nbrScratch[worst], c.nbrScratch[parent]
+							parent = worst
+						}
+					}
 				}
 			}
 		}
 	}
 
-	sort.Slice(c.nbrScratch, func(i, j int) bool {
-		if c.nbrScratch[i].distSq != c.nbrScratch[j].distSq {
-			return c.nbrScratch[i].distSq < c.nbrScratch[j].distSq
-		}
-		return c.nbrScratch[i].id < c.nbrScratch[j].id
-	})
-	if ag.MaxNeighbors > 0 && len(c.nbrScratch) > ag.MaxNeighbors {
-		c.nbrScratch = c.nbrScratch[:ag.MaxNeighbors]
-	}
+	sort.Slice(c.nbrScratch, func(i, j int) bool { return lessNeighbor(c.nbrScratch[i], c.nbrScratch[j]) })
 	return c.nbrScratch
 }
 
@@ -627,7 +712,7 @@ func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
 	result := pref
 	lineFail := linearProgram2(c.orcaScratch, ag.MaxSpeed, pref, false, &result)
 	if lineFail < len(c.orcaScratch) {
-		c.linearProgram3(c.orcaScratch, numObstLines, lineFail, ag.MaxSpeed, &result)
+		linearProgram3Scratch(c.orcaScratch, numObstLines, lineFail, ag.MaxSpeed, &result, &c.projScratch)
 	}
 	return result
 }
@@ -761,14 +846,18 @@ func linearProgram2(lines []orcaLine, radius float64, optVelocity vec2, directio
 	return len(lines)
 }
 
-func (c *Crowd) linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
+func linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
+	var scratch []orcaLine
+	linearProgram3Scratch(lines, numObstLines, beginLine, radius, result, &scratch)
+}
+
+func linearProgram3Scratch(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2, projLines *[]orcaLine) {
 	distance := 0.0
-	c.projScratch = c.projScratch[:0]
-	projLines := c.projScratch
+	*projLines = (*projLines)[:0]
 	for i := beginLine; i < len(lines); i++ {
 		if lines[i].direction.det(lines[i].point.sub(*result)) > distance {
-			projLines = projLines[:0]
-			projLines = append(projLines, lines[:numObstLines]...)
+			*projLines = (*projLines)[:0]
+			*projLines = append(*projLines, lines[:numObstLines]...)
 			for j := numObstLines; j < i; j++ {
 				var line orcaLine
 				determinant := lines[i].direction.det(lines[j].direction)
@@ -788,13 +877,12 @@ func (c *Crowd) linearProgram3(lines []orcaLine, numObstLines, beginLine int, ra
 				} else {
 					line.direction = vec2{x: 1, z: 0}
 				}
-				projLines = append(projLines, line)
+				*projLines = append(*projLines, line)
 			}
-			c.projScratch = projLines
 
 			tempResult := *result
 			optDir := vec2{x: -lines[i].direction.z, z: lines[i].direction.x}
-			if linearProgram2(projLines, radius, optDir, true, result) < len(projLines) {
+			if linearProgram2(*projLines, radius, optDir, true, result) < len(*projLines) {
 				*result = tempResult
 			}
 			distance = lines[i].direction.det(lines[i].point.sub(*result))

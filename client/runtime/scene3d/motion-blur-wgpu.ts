@@ -81,7 +81,7 @@ var<workgroup> best: array<vec2f, 256>;
   let dims = vec2i(textureDimensions(velTex)); let base = vec2i(group.xy) * ${tile};
   var chosen = vec2f(0.0);
   for (var sample = index; sample < ${tile}u * ${tile}u; sample += 256u) {
-    let p = base + vec2i(sample % ${tile}u, sample / ${tile}u);
+    let p = base + vec2i(vec2u(sample % ${tile}u, sample / ${tile}u));
     if (p.x < dims.x && p.y < dims.y) { let v = textureLoad(velTex, p, 0).xy; if (dot(v, v) > dot(chosen, chosen)) { chosen = v; } }
   }
   best[index] = chosen; workgroupBarrier();

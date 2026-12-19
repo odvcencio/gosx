@@ -14,6 +14,7 @@ interface ParsedShaderMLP {
   format: "mll" | "default";
   config: ShaderMLPConfig;
   packedWeights: Float32Array;
+  q8Weights?: Uint32Array;
   paramCount: number;
   byteLength: number;
   storageDTypes: Record<string, string>;
@@ -21,9 +22,10 @@ interface ParsedShaderMLP {
 
 const WGSL_GELU_TANH = [
   "fn gosxGeluTanh(x: f32) -> f32 {",
+  // Bound the cubic argument only. The positive tail of GELU is linear.
   "    let xc = clamp(x, -10.0, 10.0);",
   "    let x3 = xc * xc * xc;",
-  "    return 0.5 * xc * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
+  "    return 0.5 * x * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
   "}",
   "fn gosxSigmoid(x: f32) -> f32 {",
   "    return 1.0 / (1.0 + exp(-clamp(x, -20.0, 20.0)));",
@@ -183,6 +185,31 @@ const WGSL_MLP_HELPERS = [
     return packShaderMLP(dims, weights, { kind });
   }
 
+  // Each GPU row starts with a floating scale and bias, followed by the
+  // original signed Q8 bytes. Keep the full-precision CPU view for reference
+  // evaluation, mixed-format models and the existing MLL API.
+  function packQ8Rows(dims: number[], matrices: Record<string, { bytes: Uint8Array; scales: number[] }>, tensors: Record<string, Float32Array>): Uint32Array | undefined {
+    if (!matrices.w1 || !matrices.w2 || !matrices.w3) return;
+    let count = 0;
+    for (let l = 1; l <= 3; l++) count += dims[l]! * (2 + Math.ceil(dims[l-1]! / 4));
+    const packed = new Uint32Array(count);
+    const floats = new Float32Array(packed.buffer);
+    let p = 0;
+    for (let l = 1; l <= 3; l++) {
+      const matrix = matrices["w" + l]!, bias = tensors["b" + l]!, cols = dims[l-1]!;
+      for (let row = 0; row < dims[l]!; row++) {
+        floats[p++] = matrix.scales[row]!;
+        floats[p++] = bias[row]!;
+        for (let c = 0; c < cols; c += 4) {
+          let word = 0;
+          for (let i = 0; i < 4 && c + i < cols; i++) word |= matrix.bytes[row*cols + c + i]! << (8 * i);
+          packed[p++] = word;
+        }
+      }
+    }
+    return packed;
+  }
+
   function parseShaderMLL(input: ArrayBuffer | ArrayBufferView, expectedDims?: number[]): ParsedShaderMLP {
     const data = toUint8View(input);
     if (data.byteLength < MLL_HEADER_SIZE) {
@@ -243,6 +270,7 @@ const WGSL_MLP_HELPERS = [
     const rawTensors: Record<string, Float32Array> = {};
     const shapes: Record<string, number[]> = {};
     const storageDTypes: Record<string, string> = {};
+    const q8Matrices: Record<string, { bytes: Uint8Array; scales: number[] }> = {};
 
     for (let i = 0; i < tensorCount; i++) {
       if (tp > tnsr.byteLength - 9) throw new Error("neural-mll: TNSR tensor header out of bounds");
@@ -265,6 +293,7 @@ const WGSL_MLP_HELPERS = [
       tp += 4;
       const name = strings[nameIdx];
       if (!name) throw new Error("neural-mll: missing STRG name for index " + nameIdx);
+      if (Object.hasOwn(shapes, name)) throw new Error("neural-mll: duplicate tensor " + name);
       if (!Number.isSafeInteger(bodyOffset) || !Number.isSafeInteger(bodySize) || bodyOffset > tnsr.byteLength || bodySize > tnsr.byteLength - bodyOffset) {
         throw new Error(`neural-mll: tensor body out of bounds for ${name}`);
       }
@@ -290,6 +319,11 @@ const WGSL_MLP_HELPERS = [
         const tensorScale = rawTensorScale == null ? NaN : Number(rawTensorScale);
         const tensorScaleValid = Number.isFinite(tensorScale) && tensorScale >= 0;
         if (!rowScalesValid && !tensorScaleValid) throw new Error(`neural-mll: Q8 tensor ${name} requires valid row scales or tensor scale`);
+        if (name === "w1" || name === "w2" || name === "w3") {
+          const scales = rowScalesValid ? Array.from(rowScales!, Number) : new Array<number>(rows).fill(tensorScale);
+          if (scales.some(scale => !Number.isFinite(Math.fround(scale)))) throw new Error("neural-mll: invalid GPU scale");
+          q8Matrices[name] = { bytes: body, scales };
+        }
         if (rowScalesValid) {
           for (let r = 0; r < rows; r++) {
             const rs = Number(rowScales[r]);
@@ -337,6 +371,7 @@ const WGSL_MLP_HELPERS = [
       ...packed,
       format: "mll",
       byteLength: data.byteLength,
+      q8Weights: packQ8Rows(inferredDims, q8Matrices, rawTensors),
       storageDTypes,
     };
   }

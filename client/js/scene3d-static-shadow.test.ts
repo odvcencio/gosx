@@ -27,7 +27,7 @@ function loadHelpers() {
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
     "function sceneShadowLightSpaceMatrix(light, bounds) { return { light, bounds }; }",
     ts.transpileModule(source.slice(start, end) + source.slice(boundsStart, boundsEnd), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
-    "globalThis.api = { sceneShadowIsStaticCaster, sceneShadowComputeBounds, sceneShadowStaticLightSpaceMatrix, sceneShadowStaticKey };",
+    "globalThis.api = { sceneShadowIsStaticCaster, sceneShadowComputeBounds, sceneShadowStaticLightSpaceMatrix, sceneShadowStaticKey, sceneShadowMaskKey };",
   ].join("\n"), context);
   return context.api;
 }
@@ -35,6 +35,36 @@ function loadHelpers() {
 const helpers = loadHelpers();
 const mesh = (id: string, extra: any = {}): any => ({ id, castShadow: true, staticShadow: true, vertexOffset: 0, vertexCount: 3,
   bounds: { minX: -1, minY: 0, minZ: -1, maxX: 1, maxY: 2, maxZ: 1 }, _worldBakedBounds: true, ...extra });
+
+test("masked shadows track coverage, instance alpha and upload completion", () => {
+  const mask = helpers.sceneShadowMaskKey;
+  const surface = { alphaCutoff: 0, opacity: 1, textureDescriptors: { baseColor: { uri: "a.png" } } };
+  const group = { castShadow: true, materialIndex: 0, colors: [1, 1, 1, 1, 1, 1, 1, 0.6] };
+  const bundle = { materials: [surface, { alphaCutoff: 0 }], instancedMeshes: [group] };
+  assert.equal(mask(bundle, 1), 0);
+  surface.alphaCutoff = 0.5;
+  const initial = mask(bundle, 1);
+  assert.notEqual(initial, 0);
+  assert.equal(mask(bundle, 1, false), 0);
+  assert.notEqual(mask(bundle, 2), initial);
+  group.colors[0] = 0.8;
+  assert.equal(mask(bundle, 1), initial, "color does not change coverage");
+  group.colors[7] = 0.1;
+  assert.notEqual(mask(bundle, 1), initial);
+  group.colors[7] = 0.6;
+  group.materialIndex = 1;
+  assert.notEqual(mask(bundle, 1), initial);
+  group.materialIndex = 0;
+  surface.opacity = 0.4;
+  assert.notEqual(mask(bundle, 1), initial);
+  surface.opacity = 1;
+  surface.textureDescriptors.baseColor.uri = "b.png";
+  assert.notEqual(mask(bundle, 1), initial);
+  surface.textureDescriptors.baseColor.uri = "a.png";
+  assert.equal(mask(bundle, 1), initial);
+  surface.alphaCutoff = 0.1;
+  assert.notEqual(mask(bundle, 1), initial);
+});
 
 test("only a static, casting, unskinned, uncrowded mesh is a static caster", () => {
   const is = helpers.sceneShadowIsStaticCaster;

@@ -238,3 +238,19 @@ test('WebGL blur releases targets created before an incomplete framebuffer', () 
   for (const t of textures) assert.equal(deletedTex.filter((d) => d === t).length, 1, 'each created texture deleted exactly once');
   for (const f of framebuffers) assert.equal(deletedFbo.filter((d) => d === f).length, 1, 'each created framebuffer deleted exactly once');
 });
+
+test('WebGL motion blur binds a depth-tested mover target only on moving frames', () => {
+  const fx = load(), { gl, calls } = mockGL(), state = { gl };
+  const effect = { kind: 'motionBlur' }, velocityView = { movers: true };
+  const frame = { viewProj: perspective(0, false) };
+  function draw(meta: typeof frame & {velocityView?: typeof velocityView}) { fx.webglRun(state, effect, 0, {}, null, 80, 60, {}, meta); }
+  clock = 1000; draw(frame);
+  clock += 16; draw({ ...frame, velocityView });
+  assert.equal(fx.stats.motionBlur.moverFrames, 1);
+  assert.ok(calls.some(c => c[0] === 'bindTexture' && c[2] === velocityView));
+  assert.ok(calls.some(c => c[0] === 'shaderSource' && /abs\(mover.b - surfaceW\)/.test(c[2])));
+  clock += 16; draw(frame);
+  assert.equal(fx.stats.motionBlur.moverFrames, 1);
+  assert.equal(fx.stats.motionBlur.frames, 2);
+  fx.dispose(state);
+});

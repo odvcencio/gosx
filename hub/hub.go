@@ -18,7 +18,6 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +36,11 @@ const (
 	// that may push CRDT sync. A full document bootstrap can be large, so the
 	// allowance is much larger than maxMessageSize.
 	defaultSyncMessageSize = 16 * 1024 * 1024
+
+	// defaultClientSendBytes bounds the combined queued text and binary
+	// payload bytes retained for one client when no explicit limit is set. It
+	// leaves room for one maximum-size 16 MiB sync frame and another frame.
+	defaultClientSendBytes = 32 * 1024 * 1024
 
 	// defaultCompressionLevel is the flate level a hub uses when
 	// EnableCompression is true and CompressionLevel is left at zero. Level 6
@@ -107,6 +111,12 @@ type Hub struct {
 
 	// MaxClients limits the number of concurrent connections. 0 = unlimited.
 	MaxClients int
+
+	// MaxClientSendBytes limits the combined queued outbound payload bytes per
+	// client across text and binary queues. Zero selects the safe 32 MiB
+	// default; configure before accepting the first connection. A negative
+	// value permits only zero-byte messages.
+	MaxClientSendBytes int
 
 	// RequireOrigin rejects WebSocket upgrades that omit Origin, in addition
 	// to the default same-origin check. Browsers send Origin for WebSockets;
@@ -183,6 +193,10 @@ type Client struct {
 	snapshotReplaced atomic.Uint64
 	syncStates       *peerSyncState
 	mu               sync.Mutex
+	// queuedSendBytes counts payload bytes retained in send and binarySend.
+	// Queue changes are atomic because the writer drains concurrently with
+	// broadcasters enqueueing messages.
+	queuedSendBytes atomic.Int64
 	// closed is set under mu by removeClient before it closes send/binarySend.
 	// trySend/tryBinarySend check it under the same mu before writing, so a
 	// send can never race with the close of the same channel — see trySend.
@@ -204,13 +218,12 @@ type Client struct {
 	messageLast   time.Time
 }
 
-// DropStats counts the messages a hub or one client lost because a send buffer
-// was full.
+// DropStats counts the messages a hub or one client lost because a send queue
+// was full or its configured byte budget would have been exceeded.
 //
-// The hub never blocks a broadcast on a slow consumer. A client whose 256-slot
-// buffer is full loses the message instead. That choice keeps one slow reader
-// from stalling every other reader, but it makes the loss invisible unless it
-// is counted. These counters make it visible.
+// The hub never blocks a broadcast on a slow consumer. A client can fill its
+// 256-slot queue or reach its byte budget, in which case the next message is
+// dropped. These counters make the loss visible.
 //
 // Text counts messages queued by Broadcast, BroadcastWhere, Send, and latch
 // replay. Binary counts CRDT sync frames. A binary drop is not data loss for a
@@ -257,7 +270,7 @@ func (c *Client) recordDrop(binary bool) {
 	if binary {
 		kind = "binary"
 	}
-	log.Printf("[hub/%s] client %s send buffer full: dropped a %s message. "+
+	log.Printf("[hub/%s] client %s send queue full or byte budget exceeded: dropped a %s message. "+
 		"Further drops for this client are counted, not logged.",
 		c.Hub.name, c.ID, kind)
 }
@@ -291,9 +304,9 @@ func (c *Client) Metadata(key string) (string, bool) {
 // close on c.mu makes them mutually exclusive: a send either completes
 // strictly before the channel is marked closed (and so is never racing an
 // in-flight close), or observes closed=true and is skipped.
-// A false return means either "client gone" or "buffer full". trySend counts
-// the buffer-full case as a drop; a departed client is not a drop, because
-// removeClient already reports the disconnect.
+// A false return means either "client gone" or "send queue full / byte budget
+// exceeded". A departed client is not a drop, because removeClient already
+// reports the disconnect.
 func (c *Client) trySend(msg []byte) bool {
 	sent, _ := c.trySendResult(msg)
 	return sent
@@ -304,14 +317,74 @@ func (c *Client) trySendResult(msg []byte) (sent, dropped bool) {
 }
 
 func (c *Client) enqueue(msg []byte, binary bool, batch *enqueueBatch) (sent, dropped bool) {
-	sent, dropped, event, publish := c.offer(msg, binary)
+	return c.enqueueMaybeCopy(msg, binary, batch, false)
+}
+
+func (c *Client) enqueueMaybeCopy(msg []byte, binary bool, batch *enqueueBatch, copyMessage bool) (sent, dropped bool) {
+	sent, dropped, event, publish := c.offerMaybeCopy(msg, binary, copyMessage)
 	c.reportOffer(binary, dropped, event, publish, batch)
 	return sent, dropped
+}
+
+// reserveQueuedSendBytes reserves payload bytes against the client's combined
+// outbound queue budget. The CAS loop accounts for concurrent writer drains.
+func (c *Client) reserveQueuedSendBytes(bytes int) bool {
+	size := int64(bytes)
+	limit := int64(defaultClientSendBytes)
+	if c.Hub != nil && c.Hub.MaxClientSendBytes != 0 {
+		limit = int64(c.Hub.MaxClientSendBytes)
+		if limit < 0 {
+			limit = 0
+		}
+	}
+	for {
+		queued := c.queuedSendBytes.Load()
+		if size > limit || queued > limit-size {
+			return false
+		}
+		if c.queuedSendBytes.CompareAndSwap(queued, queued+size) {
+			return true
+		}
+	}
+}
+
+// releaseQueuedSendBytes accounts for a dequeued or drained frame. Saturating
+// at zero also keeps clients constructed directly by same-package tests safe.
+func (c *Client) releaseQueuedSendBytes(msg []byte) {
+	size := int64(len(msg))
+	for {
+		queued := c.queuedSendBytes.Load()
+		decrement := size
+		if decrement > queued {
+			decrement = queued
+		}
+		if c.queuedSendBytes.CompareAndSwap(queued, queued-decrement) {
+			return
+		}
+	}
+}
+
+func (c *Client) drainQueuedSendBytes(queue <-chan []byte) {
+	for {
+		select {
+		case msg, ok := <-queue:
+			if !ok {
+				return
+			}
+			c.releaseQueuedSendBytes(msg)
+		default:
+			return
+		}
+	}
 }
 
 // offer touches only queue state. Call reportOffer after releasing any
 // document locks so observer callbacks may reenter the hub.
 func (c *Client) offer(msg []byte, binary bool) (sent, dropped bool, event TrafficEvent, publish bool) {
+	return c.offerMaybeCopy(msg, binary, false)
+}
+
+func (c *Client) offerMaybeCopy(msg []byte, binary, copyMessage bool) (sent, dropped bool, event TrafficEvent, publish bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -321,11 +394,19 @@ func (c *Client) offer(msg []byte, binary bool) (sent, dropped bool, event Traff
 	if binary {
 		queue = c.binarySend
 	}
-	select {
-	case queue <- msg:
-		sent = true
-	default:
+	if !c.reserveQueuedSendBytes(len(msg)) {
 		dropped = true
+	} else {
+		if copyMessage {
+			msg = append([]byte(nil), msg...)
+		}
+		select {
+		case queue <- msg:
+			sent = true
+		default:
+			dropped = true
+			c.releaseQueuedSendBytes(msg)
+		}
 	}
 	event, publish = c.queueEventLocked(binary, len(msg), dropped)
 	return
@@ -347,6 +428,11 @@ func (c *Client) tryBinarySend(msg []byte) bool {
 
 func (c *Client) tryBinarySendResult(msg []byte) (sent, dropped bool) {
 	return c.enqueue(msg, true, nil)
+}
+
+func (c *Client) enqueueBinaryCopy(msg []byte) bool {
+	sent, _ := c.enqueueMaybeCopy(msg, true, nil, true)
+	return sent
 }
 
 // HandlerFunc handles an event from a client.
@@ -439,11 +525,11 @@ func sameOrigin(r *http.Request, require bool) bool {
 	if origin == "" {
 		return !require
 	}
-	isTLS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-	if isTLS {
-		return origin == "https://"+r.Host
+	scheme := "http://"
+	if r.TLS != nil {
+		scheme = "https://"
 	}
-	return origin == "http://"+r.Host || origin == "https://"+r.Host
+	return origin == scheme+r.Host
 }
 
 // SetCheckOrigin overrides the default origin check for WebSocket upgrades.
@@ -578,7 +664,7 @@ func (h *Hub) BroadcastWhere(event string, data any, predicate func(*Client) boo
 
 // BroadcastBinary sends one binary WebSocket frame to every connected client
 // and returns the number of clients that accepted it. A client with a full
-// buffer loses the frame and raises the binary drop counters.
+// buffer or byte budget loses the frame and raises the binary drop counters.
 //
 // The frame shares the binary channel with CRDT sync, which routes on the first
 // byte. SyncDoc allocates prefixes 1 through 255, so an application frame must
@@ -613,7 +699,7 @@ func (h *Hub) SendBinary(clientID string, payload []byte) bool {
 	if !ok {
 		return false
 	}
-	return client.tryBinarySend(append([]byte(nil), payload...))
+	return client.enqueueBinaryCopy(payload)
 }
 
 // Send sends a message to a specific client.
@@ -931,6 +1017,7 @@ func (h *Hub) ServeHTTPWithMetadata(w http.ResponseWriter, r *http.Request, meta
 		Event: "__welcome",
 		Data:  mustMarshal(map[string]string{"clientId": clientID}),
 	})
+	client.queuedSendBytes.Add(int64(len(welcome)))
 	client.send <- welcome
 
 	// Register the client and convert its in-flight capacity reservation into
@@ -1161,6 +1248,9 @@ func (c *Client) writePump() {
 	preferSnapshot := false
 	for {
 		frame := c.nextOutbound(ticks, preferSnapshot)
+		if frame.kind != 0 && !frame.snapshot {
+			c.releaseQueuedSendBytes(frame.payload)
+		}
 		if frame.kind != 0 {
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if frame.closed {
@@ -1217,6 +1307,8 @@ func (h *Hub) removeClient(c *Client) {
 	}
 	close(c.send)
 	close(c.binarySend)
+	c.drainQueuedSendBytes(c.send)
+	c.drainQueuedSendBytes(c.binarySend)
 	c.mu.Unlock()
 	c.abandonPing(disconnect.Reason == "read_timeout")
 	h.mu.Lock()

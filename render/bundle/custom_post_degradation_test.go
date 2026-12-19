@@ -236,3 +236,77 @@ func TestDOFWeightsSumToOne(t *testing.T) {
 		t.Fatalf("DOF weights sum to %v, want 1", sum)
 	}
 }
+
+func TestHeadlessPostExecutorIsDeviceLocalAndReversible(t *testing.T) {
+	effect := engine.RenderPostEffect{Kind: "customPost", Name: "Tint", FragmentWGSL: customPostTestWGSL}
+	b := customPostTestBundle(effect)
+	d, surface := headless.New(64, 64)
+	r, err := New(Config{Device: d, Surface: surface})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+	const label = "bundle.postfx.custom:Tint"
+	calls := 0
+	d.RegisterPostExecutor(label, func(uv [2]float32, sample func([2]float32) [3]float32) [3]float32 {
+		calls++
+		if uv[0] < 0 || uv[0] > 1 || uv[1] < 0 || uv[1] > 1 {
+			t.Fatal("post UV out of range")
+		}
+		src := sample(uv)
+		return [3]float32{src[0], 0, 0}
+	})
+	render := func() []byte {
+		t.Helper()
+		if err := r.Frame(b, 64, 64, 0); err != nil {
+			t.Fatal(err)
+		}
+		return append([]byte(nil), d.Framebuffer().Pix...)
+	}
+	with := render()
+	if calls != 64*64 || distinctPixels(with) < 2 {
+		t.Fatalf("calls %d, distinct pixels %d", calls, distinctPixels(with))
+	}
+	for i := 0; i < len(with); i += 4 {
+		if with[i+1] != 0 || with[i+2] != 0 {
+			t.Fatalf("RGB = %v, want only red", with[i:i+3])
+		}
+	}
+	if got := r.Stats().MaterialFallbacks; len(got) != 0 {
+		t.Fatalf("registered executor reported %v", got)
+	}
+	other, diagnostics := renderHeadlessFrame(t, b)
+	if len(diagnostics) != 1 || bytes.Equal(with, other) {
+		t.Fatal("registered executor leaked to another device or had no effect")
+	}
+	d.RegisterPostExecutor(label, nil)
+	if restored := render(); !bytes.Equal(other, restored) || len(r.Stats().MaterialFallbacks) != 1 {
+		t.Fatal("unregister did not restore pixels and warning")
+	}
+	b.PostEffects = nil
+	render()
+	if len(r.customPostCache) != 0 {
+		t.Fatal("unused post shader retained")
+	}
+}
+
+func TestCustomPostCacheTracksActiveShaderSources(t *testing.T) {
+	r, err := New(Config{Device: newFakeDevice(), Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+	active := nativePostFXEffect{kind: nativePostFXCustom, customName: "locked", customWGSL: "base"}
+	res := r.ensureCustomPostPipeline(active)
+	for i := 0; i < 50; i++ {
+		updated := nativePostFXEffect{kind: nativePostFXCustom, customName: "editor", customWGSL: strconv.Itoa(i)}
+		r.pruneCustomPostPipelines([]nativePostFXEffect{active, updated})
+		if r.ensureCustomPostPipeline(updated) == nil || len(r.customPostCache) != 2 || res == nil || r.ensureCustomPostPipeline(active) != res {
+			t.Fatalf("active pipelines changed or leaked at iteration %d", i)
+		}
+	}
+	r.pruneCustomPostPipelines(nil)
+	if len(r.customPostCache) != 0 {
+		t.Fatal("empty chain retained pipelines")
+	}
+}

@@ -281,6 +281,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     hizAllView: null, hitTexture: null, hitView: null, linearSampler: null,
     curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, latestHiZFrame: null, disposed: false, bgs: {},
   };
+  const projection = new Float32Array(16), inverseWork = new Float32Array(16);
   const invProj = new Float32Array(16), traceParams = new Float32Array(44), resolveParams = new Float32Array(4);
   const fns = ssrCreateHelperFns(helpers);
   const requirePipeline = (p: any) => fns.require ? fns.require(p) : p;
@@ -325,10 +326,10 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       ssrRunHiZ(st, device, encoder, depthView, w, h, requirePipeline);
       st.latestHiZFrame = { frame: o.frameIndex ?? st.frameCounter, width: w, height: h, view: st.hizAllView, mipCount: st.hizMipCount };
 
-      const proj = o.projMatrix?.length >= 16 ? o.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
-      wgpuGTAOInvertMat4(proj, invProj);
-      traceParams.set(proj.subarray(0, 16), 0);
-      traceParams.set(invProj.subarray(0, 16), 16);
+      const proj = o.projMatrix?.length >= 16 ? o.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h), projection);
+      wgpuGTAOInvertMat4(proj, invProj, inverseWork);
+      for (let i = 0; i < 16; i++) traceParams[i] = proj[i]!;
+      traceParams.set(invProj, 16);
       traceParams[32] = sceneNumber(ef.maxDistance, 24.0);
       traceParams[33] = sceneNumber(ef.thickness, 0.25);
       traceParams[34] = sceneNumber(ef.roughnessLimit, 0.65);

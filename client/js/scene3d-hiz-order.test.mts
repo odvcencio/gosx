@@ -23,9 +23,8 @@ import { createRequire } from "node:module";
 // The renderer drives that sequence once through
 // wgpuPrepareOcclusionMainPass + wgpuExecuteOcclusionMainPassSplit; the hosts'
 // legacy splitMainPass methods encode the same way for standalone callers, on
-// the encoder they are handed. Only the pre-frame beginFrame cull encoders
-// (crowdEncoder, gosx-gpu-driven-cull in beginFrame) still submit separately,
-// before the frame encoder submits.
+// the encoder they are handed. Early frustum culls can run there too.
+// Devices that need the separate frustum encoders submit those first.
 //
 // These tests follow the VM loading conventions of scene3d-gpu-driven.test.ts
 // and scene3d-bench-threejs-parity.test.mts: a fresh Board WebGPU harness per
@@ -91,7 +90,7 @@ function snapshotDescriptor(desc: any) {
   };
 }
 
-async function recordingHarness() {
+async function recordingHarness(vendor = "") {
   const rec = {
     encoders: [] as any[],
     submits: [] as any[],
@@ -107,6 +106,7 @@ async function recordingHarness() {
     fresh: true,
     fakeDeviceOptions: { renderBundles: true, timestampQuery: true },
     configureDevice(device: any) {
+      if (vendor) device.adapterInfo = { vendor };
       const createEncoder = device.createCommandEncoder;
       device.createCommandEncoder = function (desc: any) {
         const enc = createEncoder.call(this, desc);
@@ -498,8 +498,8 @@ test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on t
   const querySet = { label: "timestamps" };
   const descriptor: any = {
     colorAttachments: [
-      { view: "main", loadOp: "clear", storeOp: "store", resolveTarget },
-      { view: "specular", loadOp: "clear", storeOp: "store" },
+      { view: "main", loadOp: "clear", storeOp: "discard", resolveTarget },
+      { view: "specular", loadOp: "clear", storeOp: "discard", resolveTarget: { view: "specular-resolve" } },
     ],
     depthStencilAttachment: { view: "depthView", depthLoadOp: "clear", depthStoreOp: "store" },
     timestampWrites: { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 },
@@ -508,8 +508,9 @@ test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on t
   const splitCtx = wgpuPrepareOcclusionMainPass(descriptor, gpuDriven, crowd);
   assert.ok(splitCtx, "prepare returns a split context when a host splits");
   assert.equal(splitCtx.resolveTargets[0], resolveTarget, "resolve targets captured before prepare strips them");
-  assert.equal(splitCtx.timestamps.endOfPassWriteIndex, 3, "full timestamps (incl. end) captured before prepare");
+  assert.equal(splitCtx.timestamps.endOfPassWriteIndex, 3, "end timestamp captured before prepare");
   assert.equal(descriptor.colorAttachments[0].resolveTarget, undefined, "early descriptor resolve stripped by prepare");
+  assert.ok(descriptor.colorAttachments.every((c: any) => c.storeOp === "store"), "both MSAA targets survive the early pass");
   assert.equal(descriptor.timestampWrites.endOfPassWriteIndex, undefined, "early descriptor end stamp stripped by prepare");
   assert.equal(descriptor.timestampWrites.beginningOfPassWriteIndex, 2, "early descriptor keeps the begin stamp");
 
@@ -535,7 +536,7 @@ test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on t
   assert.equal(latePass.descriptor.depthStencilAttachment.depthLoadOp, "load");
   assert.equal(latePass.descriptor.depthStencilAttachment.depthStoreOp, "store");
   assert.equal(latePass.descriptor.timestampWrites.querySet, querySet);
-  assert.equal(latePass.descriptor.timestampWrites.beginningOfPassWriteIndex, 2);
+  assert.equal(latePass.descriptor.timestampWrites.beginningOfPassWriteIndex, undefined, "the late pass must not overwrite the start timestamp");
   assert.equal(latePass.descriptor.timestampWrites.endOfPassWriteIndex, 3, "end timestamp preserved on the single late pass");
   assert.equal(descriptor.colorAttachments[0].resolveTarget, resolveTarget, "descriptor resolve restored for later passes");
 
@@ -751,4 +752,33 @@ test("hiz-order: gpuDriven and crowd build independent Hi-Z pyramids on gosx-fra
   assert.ok(crowdIndirects.length > 0 || passes[1].drawIndexeds.length + passes[1].draws.length > 0, "crowd late draws in the same late pass");
 
   harness.renderer.dispose();
+});
+
+test("hiz-order: NVIDIA submits camera culls, split passes and both Hi-Z pyramids together", async () => {
+  const { harness, rec, api } = await recordingHarness("nvidia");
+  try {
+    harness.canvas.width = 320;
+    harness.canvas.height = 240;
+    const F32: any = vm.runInContext("Float32Array", harness.env.context);
+    const { agents, atlas } = makeCrowdAgents(api, F32, 192);
+    harness.renderer.prepareCrowdAtlas(atlas);
+    const state = gpuDrivenSceneState(api);
+    await renderUntil(harness, rec,
+      () => crowdBundle(api, agents, api.sceneStateInstancedMeshesWithMaterials(state), 320, 240),
+      { width: 320, height: 240 },
+      () => hasFrameOp(rec, "gosx-gpu-driven-hiz") && hasFrameOp(rec, "gosx-crowd-hiz"),
+      "inline culling");
+    const frame = frameRecord(rec);
+    assert.equal(rec.submits.length, 1);
+    assert.equal(rec.submits[0], frame);
+    const { earlyBegin } = assertSplitWindow(rec, [
+      "gosx-gpu-driven-hiz", "gosx-gpu-driven-cull", "gosx-crowd-hiz", "gosx-crowd-cull",
+    ]);
+    for (const label of ["gosx-gpu-driven-cull", "gosx-crowd-cull"]) {
+      const first = frame.ops.findIndex((op: any) => op.kind === "compute" && op.label === label);
+      assert.ok(first >= 0 && first < frame.ops.indexOf(earlyBegin), label + " precedes the early pass");
+    }
+  } finally {
+    harness.renderer.dispose();
+  }
 });

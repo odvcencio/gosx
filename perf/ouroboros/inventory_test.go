@@ -506,6 +506,7 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 	wantFullOnly = uniqueStrings(append(wantFullOnly,
 		"__gosx_scene3d_hierarchy_api",         // Opt-in shared parent-transform evaluation for animated groups.
 		"__gosx_scene3d_model_preparation_api", // Opt-in mounted model/material preparation authority.
+		"__gosx_scene3d_neural_mll_api",        // Lazy Q8 inference shared by material, sky, path tracing and splat passes.
 		"__gosx_scene3d_webgpu_pass_timing",    // Opt-in per-pass GPU timestamp diagnostics.
 		"__gosx_scene3d_webgl_taa_readback",    // Test-only velocity readback, gated by render truth.
 		// Test-only native GPU parity hooks, built only with the gosx_native_gpu_e2e tag (client/wasm/native_gpu_harness_e2e.go).

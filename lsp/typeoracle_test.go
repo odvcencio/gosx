@@ -205,6 +205,17 @@ func RenderHeader(props CardProps, rec HelperRecord) Node {
 		t.Fatalf("expected Score completion for props.Owner., got %v", nestedItems)
 	}
 
+	// Exercise an unsaved type change with the same receiver and cursor.
+	// Reusing the on-disk session would offer Email instead of Label.
+	edited := strings.Replace(nestedDotSrc, "Owner Profile", "Owner HelperRecord", 1)
+	editedPos := positionForOffset(edited, strings.Index(edited, "{props.Owner.}")+len("{props.Owner."))
+	editedItems := completionLabels(CompleteAt(pageFile, []byte(edited), editedPos))
+	_, hasLabel := editedItems["Label"]
+	_, hasEmail := editedItems["Email"]
+	if !hasLabel || hasEmail {
+		t.Fatalf("live props completions: %v", editedItems)
+	}
+
 	// Verify signal dot completions (`count.`).
 	sigDotSrc := strings.Replace(pageGSX, "{count.Get()}", "{count.}", 1)
 	sigPos := positionForOffset(sigDotSrc, strings.Index(sigDotSrc, "{count.}")+len("{count."))

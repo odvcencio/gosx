@@ -331,7 +331,7 @@ function sceneTerrainGPUGroups(res: any, o: any): void {
   if (!res.group1 || res.group1Key.some(function(value: any, i: number) { return value !== key[i]; })) {
     const entries: any[] = [{ binding: 0, resource: { buffer: res.material } }];
     for (let i = 0; i < 9; i++) entries.push({ binding: 2 * i + 1, resource: views[i] }, { binding: 2 * i + 2, resource: samplers[i] });
-    entries.push({ binding: 19, resource: { buffer: res.slot, size: 112 } });
+    entries.push({ binding: 19, resource: { buffer: res.slot, size: 112 } }, { binding: 22, resource: { buffer: res.material, size: 8 } });
     res.group1 = o.device.createBindGroup({ label: "gosx-terrain-material", layout: o.materialLayout, entries });
     res.group1Key = key;
   }
@@ -398,7 +398,7 @@ function sceneTerrainGPUDraw(res: any, pass: any, o: any): string {
       if (!data) throw new Error("terrain material data missing");
       if (!res.material || res.materialSize !== data.byteLength) {
         if (res.material) res.material.destroy();
-        res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
         res.materialSize = data.byteLength;
       }
       o.device.queue.writeBuffer(res.material, 0, data);

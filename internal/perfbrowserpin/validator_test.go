@@ -570,6 +570,29 @@ func TestStableRendererProofComposition(t *testing.T) {
 			want: "repository checkout: unexpected field \"with\"",
 		},
 		{
+			name: "desktop renderer proof skipped",
+			mutate: insertAfter(
+				"      - name: Run Scene3D desktop browser proof\n",
+				"        if: false\n",
+			),
+			want: "stable Scene3D desktop browser proof: unexpected field \"if\"",
+		},
+		{
+			name:   "desktop renderer proof unpinned",
+			mutate: replaceStableOnce("playwright-core@1.58.2", "playwright-core"),
+			want:   "stable Scene3D desktop browser proof.run",
+		},
+		{
+			name:   "lighting test skipped",
+			mutate: replaceStableOnce("node scripts/scene3d-lighting-defaults.mts --software", "true"),
+			want:   "stable Scene3D desktop browser proof.run",
+		},
+		{
+			name:   "area light test skipped",
+			mutate: replaceStableOnce("node scripts/scene3d-rect-webgl.mts --software", "true"),
+			want:   "stable Scene3D desktop browser proof.run",
+		},
+		{
 			name: "stable renderer proof skipped",
 			mutate: insertAfter(
 				"      - name: Run Scene3D CUBICSPLINE browser renderer proof\n",
@@ -1160,6 +1183,25 @@ func ensureStableProof(t *testing.T, source string) string {
             cat "$artifact_dir/matrix-report.json"
           fi
           exit "$proof_status"
+
+      - name: Run Scene3D desktop browser proof
+        env:
+          GOSX_CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_EXPECTED_CHROME_VERSION: ${{ steps.chrome.outputs.chrome-version }}
+        run: |
+          set -eu
+          if [ -z "${RUNNER_TEMP:-}" ] || [ "$RUNNER_TEMP" = "/" ]; then
+            echo "unsafe RUNNER_TEMP" >&2
+            exit 2
+          fi
+          tools="$(mktemp -d "$RUNNER_TEMP/gosx-scene-tools.XXXXXX")"
+          trap 'rm -rf -- "$tools"' EXIT
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.2
+          npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
+          export SCENE3D_TOOLS_DIR="$tools"
+          node client/js/testdata/scene3d-desktop-browser.cts "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gosx-cubic-proof/desktop"
+          node scripts/scene3d-lighting-defaults.mts --software
+          node scripts/scene3d-rect-webgl.mts --software
 
       - name: Upload Scene3D proof diagnostics
         if: ${{ failure() }}

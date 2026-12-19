@@ -1180,3 +1180,19 @@ func TestHeadlessRGBA16FloatWriteAndSamplePreservesHDR(t *testing.T) {
 		t.Fatalf("readTextureRGBA(tex, 1, 0, 0) = %+v, want {32 128 255 255}", rgba)
 	}
 }
+
+func TestTextureAllocationLimits(t *testing.T) {
+	d, _ := New(1, 1)
+	for _, desc := range []gpu.TextureDesc{
+		{Width: 16385, Height: 1},
+		{Width: 1, Height: 16385},
+		{Width: 1, Height: 1, DepthOrArrayLayers: 16385},
+		{Width: 8192, Height: 8192, MipLevelCount: 2},
+		{Width: 4096, Height: 4096, DepthOrArrayLayers: 5},
+	} {
+		desc.Format = gpu.FormatRGBA8Unorm
+		if _, err := d.CreateTexture(desc); err == nil {
+			t.Fatalf("accepted oversized texture %+v", desc)
+		}
+	}
+}

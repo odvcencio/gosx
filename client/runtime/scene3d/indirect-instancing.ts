@@ -1159,11 +1159,11 @@ fn gdDepthAt(p: vec2u) -> f32 {
           cameraView.phase = 1;
           writeView(1, cameraView);
         }
-        lightDispatched = [0, 0];
+        lightDispatched.fill(0);
         active = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
-        const sharedCull = !occlusion.thisFrame && frame.cullEncoder && frame.cullEncoder !== encoder ? frame.cullEncoder : null;
-        var cullEnc = sharedCull || (typeof device.createCommandEncoder === "function"
+        const sharedCull = !frame.inlineCull && !occlusion.thisFrame && frame.cullEncoder && frame.cullEncoder !== encoder ? frame.cullEncoder : null;
+        var cullEnc = sharedCull || (!frame.inlineCull && typeof device.createCommandEncoder === "function"
           ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
           : encoder);
         dispatchCull(cullEnc, 0);

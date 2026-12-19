@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -31,6 +32,19 @@ function readWebGPULazyDispatchSource() {
   const entry = sources.find((s: string) => s.endsWith("-lazy-feature-dispatch.ts"));
   assert.ok(entry, "lazy feature dispatch source found via canonical rendererBackendSources");
   return fs.readFileSync(path.join(__dirname, entry), "utf8");
+}
+
+function validateWGSL(naga: string, name: string, source: string) {
+  // Use a regular file. Some hosts keep an inherited stdin pipe open after
+  // the parent has written the source, leaving the validator waiting for EOF.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-wgsl-"));
+  try {
+    const file = path.join(dir, name + ".wgsl");
+    fs.writeFileSync(file, source);
+    execFileSync(naga, [file], { stdio: ["ignore", "pipe", "pipe"], timeout: 15000 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function findNagaBinary() {
@@ -407,6 +421,7 @@ test("Strict + noImplicitAny TypeScript compilation & naga WGSL validation acros
     ["bvh_stackless", bvh.buildTraversalWGSL({ traversalMode: "stackless" }) + "\n@compute @workgroup_size(1) fn main() {}"],
     ["bvh_tlas", bvh.buildTraversalWGSL({ traversalMode: "indexed" }) + "\n" + bvh.WGSL_BVH_TLAS_TRAVERSAL + "\n@compute @workgroup_size(1) fn main() { _ = bvhTransformRay(mat4x4f(), vec3f(0.0), vec3f(0.0, 0.0, 1.0)); }"],
     ["gi_ddgi_trace", gi.buildDDGITraceWGSL()],
+    ["gi_ddgi_classify", gi.WGSL_DDGI_CLASSIFY],
     ["gi_ddgi_irr", gi.buildDDGIUpdateIrradianceWGSL()],
     ["gi_ddgi_dist", gi.buildDDGIUpdateDistanceWGSL()],
     ["gi_rc_trace", gi.buildRCTraceWGSL()],
@@ -441,10 +456,7 @@ test("Strict + noImplicitAny TypeScript compilation & naga WGSL validation acros
   const nagaBin = findNagaBinary();
   if (nagaBin) {
     for (const [name, code] of shaders) {
-      execFileSync(nagaBin, ["--input-kind", "wgsl", "--stdin-file-path", `${name}.wgsl`], {
-        input: code,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      validateWGSL(nagaBin, name, code);
     }
   } else {
     for (const [name, code] of shaders) {
@@ -900,7 +912,9 @@ test("S3D-50 PBR diffuse-albedo entrypoints compile under Naga and stage selects
   const src = readSceneRendererBackendSrc("webgpu");
   assert.match(src, /gosxLastDiffuseAlbedo: vec4f = vec4f\(0\.0, 0\.0, 0\.0, 1\.0\)/);
   assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(albedo, 1\.0\)/);
-  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\), 1\.0\)/);
+  assert.match(src, /let frontAlbedo = albedo \* \(1\.0 - thin\.a\); let tint = thin\.rgb \* thin\.a;/);
+  assert.match(src, /let envAlbedo = frontAlbedo \+ tint;/);
+  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(frontAlbedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\), 1\.0\)/);
   for (const name of ["GosxNormalAlbedo", "fragmentMainNormalAlbedo", "fragmentMainNormalAlbedoDoubleSided", "GosxNormalSSSAlbedo", "fragmentMainNormalSSSAlbedo", "fragmentMainNormalSSSAlbedoDoubleSided", "fragmentMainNormalSSSDoubleSided"]) {
     assert.ok(src.includes(name), `${name} present in WGSL_PBR_FRAGMENT / stage dispatch`);
   }
@@ -929,10 +943,7 @@ test("S3D-50 PBR diffuse-albedo entrypoints compile under Naga and stage selects
   ].join("\n");
   const nagaBin = findNagaBinary();
   if (nagaBin) {
-    execFileSync(nagaBin, ["--input-kind", "wgsl", "--stdin-file-path", "s3d50-pbr-albedo.wgsl"], {
-      input: snippet,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    validateWGSL(nagaBin, "s3d50-pbr-albedo", snippet);
   } else {
     assert.ok(snippet.length > 200, "WGSL snippet non-empty when naga is unavailable");
     assert.match(snippet, /fragmentMainNormalAlbedo/);

@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createBoardWebGPUHarness, makePointsBundle, createWebGLRendererForPost, makeWebGLBundleWithCustomPost, flushAsyncWork } = require("./runtime-test-harness.ts");
 
-const read = (name) => fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
+const read = (name: string) => fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 
 test("both DOF shaders gather over a fixed golden-angle spiral with the same circle of confusion", () => {
   for (const name of ["dof-gl.ts", "dof-wgpu.ts"]) {
@@ -18,6 +18,9 @@ test("both DOF shaders gather over a fixed golden-angle spiral with the same cir
     assert.match(source, /abs\(depth - (u_focusDistance|params\.focusDistance)\) \* (u_aperture|params\.aperture) \* maxBlur, 0\.0, maxBlur\)/, name + ": CoC grows with distance from focus, capped at MaxBlur");
     assert.match(source, /if \(sampleDepth > centerDepth\) \{? ?sampleCoC = min\(sampleCoC, centerCoC \* 2\.0\);/, name + ": background taps cannot spread past twice this pixel's CoC");
     assert.match(source, /smoothstep\(radius - 0\.5, radius \+ 0\.5, sampleCoC\)/, name + ": a tap counts only where its own CoC reaches this pixel");
+    assert.match(source, /maxBlur \* sqrt\(\(.*i\) \+ 0\.5\) \/ .*\(DOF_TAPS\)\)/, name);
+    assert.match(source, /bokW \* catEye \* depthReject/, name);
+    assert.match(source, /sampleDepth < centerDepth && centerCoC < sampleCoC/, name);
     assert.match(source, /\(2\.0 \* (u_near|params\.near) \* (u_far|params\.far)\) \/ max\(0\.0001, /, name + ": linear view depth");
   }
 });
@@ -29,11 +32,11 @@ test("WebGPU DOF uploads the focus distance and the camera clip planes", async (
     bundle.camera = { x: 0, y: 0, z: 5, fov: 60, near: 0.25, far: 300 };
     bundle.postEffects = [{ kind: "dof", focusDistance: 6, aperture: 0.08, maxBlur: 12 }];
     for (let i = 0; i < 3; i++) { h.renderer.render(bundle, { width: 320, height: 180 }); await flushAsyncWork(); }
-    const write = h.fake.state.writeBufferCalls.filter((c) => c.data && c.data.length === 8 && Math.abs(c.data[0] - 6) < 1e-6).at(-1);
+    const write = h.fake.state.writeBufferCalls.filter((c: {data?: Float32Array}) => c.data && c.data.length === 8 && Math.abs(c.data[0]! - 6) < 1e-6).at(-1);
     assert.ok(write, "a DOF parameter upload");
-    const d = Array.from(write.data);
-    assert.deepEqual([d[0], Math.round(d[1] * 100) / 100, d[2], d[3], d[6]], [6, 0.08, 12, 0.25, 300]);
-    const module = h.fake.state.shaderModules.find((m) => typeof m.code === "string" && m.code.includes("DOFParams"));
+    const d = Array.from(write.data as Float32Array);
+    assert.deepEqual([d[0], Math.round(d[1]! * 100) / 100, d[2], d[3], d[6]], [6, 0.08, 12, 0.25, 300]);
+    const module = h.fake.state.shaderModules.find((m: {code: string}) => typeof m.code === "string" && m.code.includes("DOFParams"));
     assert.ok(module && module.code.includes("GOLDEN_ANGLE"), "the gather shader ships");
   } finally { h.renderer.dispose(); }
 });
@@ -41,18 +44,19 @@ test("WebGPU DOF uploads the focus distance and the camera clip planes", async (
 test("WebGL DOF compiles the gather shader and keeps its uniforms", () => {
   const h = createWebGLRendererForPost({ fresh: true });
   const gl = h.canvas.getContext("webgl2");
-  const sources = [];
+  const sources: string[] = [];
   const shaderSource = gl.shaderSource.bind(gl);
-  gl.shaderSource = (shader, source) => { sources.push(source); shaderSource(shader, source); };
-  const uniforms = {};
+  gl.shaderSource = (shader: unknown, source: string) => { sources.push(source); shaderSource(shader, source); };
+  const uniforms: Record<string, number> = {};
   const uniform1f = gl.uniform1f.bind(gl);
-  gl.uniform1f = (loc, v) => { if (loc && loc.name) uniforms[loc.name] = v; uniform1f(loc, v); };
+  gl.uniform1f = (loc: {name?: string} | null, v: number) => { if (loc && loc.name) uniforms[loc.name] = v; uniform1f(loc, v); };
   try {
     const bundle = makeWebGLBundleWithCustomPost();
     bundle.camera = { x: 0, y: 0, z: 5, fov: 60, near: 0.25, far: 300 };
     bundle.postEffects = [{ kind: "dof", focusDistance: 6, aperture: 0.08, maxBlur: 12 }];
     h.renderer.render(bundle, { width: h.canvas.width, height: h.canvas.height });
     assert.ok(sources.some((s) => s.includes("GOLDEN_ANGLE") && s.includes("u_focusDistance")), "the gather fragment compiles");
+    assert.equal(uniforms.u_blades, 6);
     assert.deepEqual([uniforms.u_focusDistance, Math.round(uniforms.u_aperture * 100) / 100, uniforms.u_maxBlur, uniforms.u_near, uniforms.u_far], [6, 0.08, 12, 0.25, 300]);
   } finally { h.renderer.dispose(); }
 });

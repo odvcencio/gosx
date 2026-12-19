@@ -1,8 +1,6 @@
 package bundle
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -37,12 +35,11 @@ type nativePostFXEffect struct {
 	customLabel string
 }
 
-// nativeCustomPostResources holds per-name GPU resources for custom post passes.
-// Built lazily on first frame that carries a customPost entry; rebuilt when the
-// shader source changes (name+WGSL are the cache key).
+// Exact keys distinguish shaders that share a name and a common source prefix.
+type nativePostKey struct{ name, source string }
+
 type nativeCustomPostResources struct {
-	name     string
-	wgsl     string
+	keep     bool
 	pipeline gpu.RenderPipeline
 	bgLayout gpu.BindGroupLayout
 }
@@ -401,26 +398,46 @@ func (r *Renderer) buildColorGradePipeline() error {
 	return nil
 }
 
-// ensureCustomPostPipeline returns the compiled custom-post pipeline for the
-// given effect, building it on first use. Returns nil if compilation fails
-// (caller should skip this pass — identity passthrough for that frame's slot).
-//
-// Headless behavior: the headless device accepts all CreateRenderPipeline /
-// CreateShaderModule calls and never runs the shader. Its Draw treats any pass
-// whose label starts with "bundle.postfx." as a fullscreen copy of its input
-// (isFullscreenCopyPass in render/gpu/headless), and the label
-// "bundle.postfx.custom:<name>" has that prefix. So the custom pass is an
-// identity copy of its input, and the frame equals the frame without the pass.
-// PostEffectDiagnostics reports every such pass.
+// pruneCustomPostPipelines runs between frames, after submission of any
+// commands that use the previous pipelines. Failed compiles follow the same
+// lifetime, so a live shader editor cannot accumulate dead source strings.
+func (r *Renderer) pruneCustomPostPipelines(effects []nativePostFXEffect) {
+	if len(r.customPostCache) == 0 {
+		return
+	}
+	for _, effect := range effects {
+		if effect.kind == nativePostFXCustom {
+			if res := r.customPostCache[nativePostKey{effect.customName, effect.customWGSL}]; res != nil {
+				res.keep = true
+			}
+		}
+	}
+	for key, res := range r.customPostCache {
+		if res.keep {
+			res.keep = false
+			continue
+		}
+		if res.pipeline != nil {
+			res.pipeline.Destroy()
+		}
+		delete(r.customPostCache, key)
+	}
+}
+
+// A cached entry with no pipeline represents a failed compile.
 func (r *Renderer) ensureCustomPostPipeline(effect nativePostFXEffect) *nativeCustomPostResources {
 	if r.customPostCache == nil {
-		r.customPostCache = make(map[string]*nativeCustomPostResources)
+		r.customPostCache = make(map[nativePostKey]*nativeCustomPostResources)
 	}
-	sum := sha256.Sum256([]byte(effect.customWGSL))
-	cacheKey := effect.customName + "\x00" + hex.EncodeToString(sum[:])
-	if res, ok := r.customPostCache[cacheKey]; ok {
-		return res // may be nil (previously failed)
+	cacheKey := nativePostKey{effect.customName, effect.customWGSL}
+	if res := r.customPostCache[cacheKey]; res != nil {
+		if res.pipeline == nil {
+			return nil
+		}
+		return res
 	}
+	res := &nativeCustomPostResources{}
+	r.customPostCache[cacheKey] = res
 
 	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{
 		SourceWGSL: effect.customWGSL,
@@ -428,7 +445,6 @@ func (r *Renderer) ensureCustomPostPipeline(effect nativePostFXEffect) *nativeCu
 	})
 	if err != nil {
 		fmt.Printf("[gosx] bundle: custom post pass %q shader failed: %v\n", effect.customName, err)
-		r.customPostCache[cacheKey] = nil
 		return nil
 	}
 	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
@@ -441,18 +457,13 @@ func (r *Renderer) ensureCustomPostPipeline(effect nativePostFXEffect) *nativeCu
 		AutoLayout: true,
 		Label:      effect.customLabel,
 	})
+	shader.Destroy()
 	if err != nil {
 		fmt.Printf("[gosx] bundle: custom post pass %q pipeline failed: %v\n", effect.customName, err)
-		r.customPostCache[cacheKey] = nil
 		return nil
 	}
-	res := &nativeCustomPostResources{
-		name:     effect.customName,
-		wgsl:     effect.customWGSL,
-		pipeline: pipeline,
-		bgLayout: pipeline.GetBindGroupLayout(0),
-	}
-	r.customPostCache[cacheKey] = res
+	res.pipeline = pipeline
+	res.bgLayout = pipeline.GetBindGroupLayout(0)
 	return res
 }
 
@@ -787,13 +798,8 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 				bg = r.nativePostFX.colorGradeFromHDR
 			}
 		case nativePostFXCustom:
-			// Custom post pass compiled from Selena-emitted WGSL.
-			// Headless behavior: the pipeline label is
-			// "bundle.postfx.custom:<name>". The headless device copies the input
-			// for any "bundle.postfx." label (isFullscreenCopyPass), so the pass is
-			// an identity copy and its shader does not run; the native renderer
-			// does not implement the full Selena post contract.
-			// PostEffectDiagnostics reports every such pass, so the drop is not silent.
+			// The headless device can run an application-supplied CPU equivalent
+			// registered under this pass label. Otherwise it copies the input.
 			customRes := r.ensureCustomPostPipeline(effect)
 			if customRes == nil {
 				// Shader/pipeline failed; skip this pass (identity for this slot).
@@ -802,9 +808,8 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			}
 			label = effect.customLabel
 			pipeline = customRes.pipeline
-			// Custom passes use a simple 2-binding BG: sceneColor + sampler.
-			// Depth and user-uniforms are not bound on the native path — the
-			// headless draw is a no-op anyway; live rendering is browser-only.
+			// Custom passes bind scene color and its sampler. Depth and custom
+			// uniforms are unavailable on this path.
 			builtBG, bgErr := r.device.CreateBindGroup(gpu.BindGroupDesc{
 				Layout: customRes.bgLayout,
 				Entries: []gpu.BindGroupEntry{

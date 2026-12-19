@@ -350,6 +350,8 @@ func TestChangedDomainFlagsCoverOwningJobs(t *testing.T) {
 	}{
 		{"hub/webtransport/transport_test.go", "nested_mods"},
 		{"client/js/scene3d-readiness.test.ts", "scene3d"},
+		{"dev/studio_ui/bridge.mts", "scene3d"},
+		{"perf/scene3d_bench/browser/report.mts", "scene3d"},
 		{"physics/parity_test.go", "wasm"},
 		{"session/session.go", "fuzz"},
 		{"server/server.go", "fuzz"},

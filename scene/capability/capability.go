@@ -86,13 +86,9 @@ const (
 //	spot         same cone: cos(angle), cos(angle*(1-penumbra)), clamp
 //	hemisphere   same sky/ground blend by normal Y
 //
-// The two that remain carry real gaps. See the Matrix rows below.
-//
-// collectFeatures in scene/scene_ir.go calls this for every LightIR the graph
-// lowerer emits, so a rect-area light or a light probe raises its features on
-// the wire. The WebGPU renderer also reports the same two gaps to the author
-// itself, through the "rect-area-specular" and "light-probe-sh" issue codes in
-// 16a-scene-webgpu.js.
+// The graph lowerer requests rectangular-light and light-probe features
+// through collectFeatures. Canvas2D still lacks spherical harmonics.
+// Both PBR backends integrate the rectangular emitter over its surface.
 func LightKindFeatures(kind string) []Feature {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "rect-area":
@@ -276,28 +272,17 @@ var Matrix = map[Feature]map[Backend]bool{
 	// from LTC_Evaluate with an identity matrix, so the diffuse response is
 	// exact and needs no lookup table.
 	//
-	// WebGL2: 16-scene-webgl.js maps kind "rect-area" to light type 2, the
-	// point light. Width and Height reach the IR and then stop. A rect-area
-	// light on WebGL2 has no shape, so this cell is false.
-	FeatureRectAreaLight: {BackendWebGPU: true, BackendWebGL: false},
-	// rect-area-specular: the LTC-fitted specular lobe of a rect-area light.
-	//
-	// False everywhere, and that is the honest record. three.js reads two
-	// fitted 64x64 lookup tables (ltc_1 and ltc_2) to shape the specular
-	// highlight of a rectangle. Neither GoSX renderer uploads those tables.
-	// WebGPU substitutes a representative-point GGX lobe, which puts the
-	// energy in about the right place but gets the highlight's shape wrong on
-	// glossy surfaces. WebGL2 has no rect-area path at all.
-	FeatureRectAreaSpecular: {BackendWebGPU: false, BackendWebGL: false},
-	// light-probe-sh: spherical-harmonic probe coefficients.
-	//
-	// False everywhere. LightProbe.Coefficients survives lowering into
-	// LightIR.Coefficients, and then no renderer reads it. Both GPU backends
-	// shade a probe as a flat ambient term built from Color and Intensity.
-	// Ambient is the right fold — a probe carries no position, so a point
-	// light would invent a distance falloff — but it is not an SH evaluation,
-	// so the cell stays false until one exists.
-	FeatureLightProbeSH: {BackendWebGPU: false, BackendWebGL: false},
+	// Rect-area light dimensions reach the WebGL2 shader, which evaluates the
+	// one-sided polygon diffuse form factor and uses fitted LTC specular when
+	// the optional table is available. See lights_test.go.
+	FeatureRectAreaLight: {BackendWebGPU: true, BackendWebGL: true},
+	// Both GPU renderers use fitted GGX LTC for isotropic rectangular lights
+	// when the optional table is available. They use a representative point
+	// for anisotropic highlights and while the table is loading.
+	FeatureRectAreaSpecular: {BackendWebGPU: true, BackendWebGL: true},
+	// Both PBR backends evaluate the same nine linear RGB coefficients
+	// against the shaded world-space normal, including the quadratic band.
+	FeatureLightProbeSH: {BackendWebGPU: true, BackendWebGL: true},
 	// Both GPU backends draw gradient and environment skies. Canvas2D degrades.
 	FeatureSkyEnvironment:  {BackendWebGPU: true, BackendWebGL: true},
 	FeatureSkyGradient:     {BackendWebGPU: true, BackendWebGL: true},

@@ -80,7 +80,10 @@ test("the no-softness path takes four taps of a hand-made 2 by 2 comparison and 
   assert.doesNotMatch(hard, /texture\(/, "the hard path uses the raw sampler's texelFetch only");
   const tap = source.slice(source.indexOf('"float shadowTap('), source.indexOf('"float shadowFactor('));
   assert.equal((tap.match(/shadowLit\(shadowMap, t/g) || []).length, 4, "each tap reads the 2 by 2 texels around it: 4 fetches, 16 in all");
-  assert.match(source, /reference < texelFetch\(shadowMap/, "lit when the reference is nearer, as WebGPU's \"less\"");
+  // Static receivers beyond the fitted volume clamp to 1. A cleared texel
+  // must keep them lit, even with a zero shadow bias.
+  assert.match(source, /reference <= texelFetch\(shadowMap/);
+  assert.match(readSceneRendererBackendSrc("webgpu"), /comparisonSampler = [^;]*compare: "less-equal"/);
   assert.match(tap, /clamp\(uv, vec2\(0\.0\), vec2\(1\.0\)\)/, "taps clamp to the map as WebGPU's address mode does");
   assert.match(tap, /- 0\.5/, "the footprint is the one a linear filter uses: floor of uv * size - 0.5");
   assert.match(hard, /clamp\(receiverDepth - bias, 0\.0, 1\.0\)/, "the reference is WebGPU's: receiver depth less the bias, clamped to 0..1");

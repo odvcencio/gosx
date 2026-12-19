@@ -37,7 +37,7 @@ import (
 // material was ignored when it was not, which is the more expensive direction
 // of a wrong diagnostic: it invites deleting work that functions.
 //
-// Five remain, for different reasons.
+// The remaining fields affect browser rendering.
 //
 // materialKind: render/bundle drops it before the GPU. materialFromRender reads
 // colour, opacity, the physical scalars and the map slots, and never reads Kind.
@@ -47,11 +47,7 @@ import (
 //
 // wireframe: it has no lane in materialFingerprint, so it never reaches the
 // material uniform at all. It needs a line-topology pipeline and an edge walk in
-// render/bundle, not a shading term, so no shader change can move it.
-//
-// alphaCutoff: the CPU rasterizer has no alpha-test stage, so only a numeric
-// cutoff promises a pixel effect it cannot produce. An omitted cutoff and an
-// explicit null disable promise nothing and are not counted.
+// render/bundle.
 //
 // thicknessMap and specularAA: browser fragment stages sample spatial volume
 // thickness and filter geometric normal variance. Native headless currently
@@ -64,7 +60,6 @@ import (
 var ignoredMaterialFields = []string{
 	"materialKind",
 	"wireframe",
-	"alphaCutoff",
 	"thicknessMap",
 	"specularAA",
 }
@@ -107,14 +102,12 @@ func materialCoverageDiagnostic(ir scene.SceneIR) (engine.RenderDiagnostic, bool
 	for _, object := range ir.Objects {
 		countIgnoredMaterialFields(count, boolValue(object.Wireframe))
 		count("materialKind", materialKindIgnored(object.MaterialKind))
-		count("alphaCutoff", alphaCutoffIgnored(object.AlphaCutoff))
 		count("thicknessMap", object.ThicknessMap != "")
 		count("specularAA", object.SpecularAA != nil && object.SpecularAA.Variance > 0 && object.SpecularAA.Threshold > 0)
 	}
 	for _, mesh := range ir.InstancedMeshes {
 		countIgnoredMaterialFields(count, boolValue(mesh.Wireframe))
 		count("materialKind", materialKindIgnored(mesh.MaterialKind))
-		count("alphaCutoff", alphaCutoffIgnored(mesh.AlphaCutoff))
 		count("thicknessMap", mesh.ThicknessMap != "")
 		count("specularAA", mesh.SpecularAA != nil && mesh.SpecularAA.Variance > 0 && mesh.SpecularAA.Threshold > 0)
 	}
@@ -143,20 +136,9 @@ func materialCoverageDiagnostic(ir scene.SceneIR) (engine.RenderDiagnostic, bool
 // author their roughness or normal map was ignored while it was shading, which
 // is the expensive direction of a wrong diagnostic.
 //
-// Keep this function in step with ignoredMaterialFields; the doc comment there
-// explains why materialKind, wireframe and alphaCutoff are the three that
-// remain.
+// Keep this function in step with ignoredMaterialFields.
 func countIgnoredMaterialFields(count func(string, bool), wireframe bool) {
 	count("wireframe", wireframe)
-}
-
-// alphaCutoffIgnored reports whether an authored alpha cutoff promises a pixel
-// effect the CPU rasterizer does not produce. Only a numeric cutoff promises
-// anything, so only a numeric cutoff is counted; an omitted cutoff and an
-// explicit null disable promise nothing and must not inflate the count.
-func alphaCutoffIgnored(cutoff scene.AlphaCutoff) bool {
-	_, ok := cutoff.Value()
-	return ok
 }
 
 // textureResolver rewrites base colour texture sources onto real files.

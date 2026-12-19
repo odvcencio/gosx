@@ -155,7 +155,7 @@ test("Task 3: double-sided PBR normals flip on back faces and WebGPU single-side
 
   {
     const wgslCtx = vm.createContext({ window: {}, Float32Array });
-    const wgslTail = gpuSrc.slice(gpuSrc.indexOf("const WGSL_BRDF ="), gpuSrc.indexOf("  function wgpuShadowSampleDepthWGSL"));
+    const wgslTail = gpuSrc.slice(gpuSrc.indexOf("const WGSL_RELIEF_INPUT ="), gpuSrc.indexOf("  function wgpuShadowSampleDepthWGSL"));
     vm.runInContext(transpileTS(wgslTail) + "\nglobalThis.frag = WGSL_PBR_FRAGMENT;", wgslCtx);
     assert.match(wgslCtx.frag, /if\s*\(!gosxFrontFacing\)\s*\{\s*N\s*=\s*-N;\s*\}/);
     assert.match(wgslCtx.frag, /@fragment\s+fn\s+fragmentMainDoubleSided\(in:\s*VertexOutput,\s*@builtin\(front_facing\)\s+frontFacing:\s*bool\)/);

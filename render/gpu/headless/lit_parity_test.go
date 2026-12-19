@@ -55,7 +55,7 @@ func readLitShader(t *testing.T) string {
 
 // authoredF0ShaderTerm is the litWGSL expression that reads the prepared
 // effective dielectric F0 (specularParams.xyz) out of the material uniform.
-const authoredF0ShaderTerm = "mix(material.specularParams.xyz, baseColor, metalness)"
+const authoredF0ShaderTerm = "mix(specF0, baseColor, metalness)"
 
 // pinnedF0ShaderTerm is the legacy IOR-only mix that must never return as the
 // shading F0. Byte 100 keeps the legacy lane for provenance, but the shader
@@ -68,7 +68,7 @@ const pinnedF0ShaderTerm = "mix(vec3<f32>(material.physicalParams2.y), baseColor
 // dedicated guard replaces the old dielectric-f0 row; the mutation test below
 // proves the guard can fail.
 func checkLitAuthoredF0(shader string) error {
-	if !strings.Contains(shader, authoredF0ShaderTerm) {
+	if !strings.Contains(shader, "var specF0 = material.specularParams.xyz;") || !strings.Contains(shader, authoredF0ShaderTerm) {
 		return fmt.Errorf("litWGSL no longer reads the prepared effective dielectric F0 from material.specularParams")
 	}
 	if strings.Contains(shader, pinnedF0ShaderTerm) {
@@ -265,7 +265,7 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "ambient-scaled-by-base-colour",
 			effect: "Every shadowed face turns grey instead of keeping its colour.",
-			needle: "let ambient = envDiffuse * baseColor;",
+			needle: "let ambient = envDiffuse * baseColor * ao;",
 		},
 		{
 			id:     "hemisphere-normal-blend",

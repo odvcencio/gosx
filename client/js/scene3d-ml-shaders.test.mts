@@ -72,6 +72,13 @@ function makeMockDevice() {
           };
         },
         copyTextureToTexture: noop,
+        copyTextureToBuffer(_src: unknown, dst: any, size: number[]) {
+          assert.equal(dst.bytesPerRow, 64 * 8);
+          assert.equal(dst.rowsPerImage, 64);
+          assert.deepEqual(Array.from(size), [64, 64, 4]);
+          assert.equal(dst.buffer.size, 64 * 64 * 4 * 8);
+        },
+        finish: noop,
       };
     },
   };
@@ -122,6 +129,7 @@ function loadRuntimeModules(files: string[]) {
 
 const RUNTIME = loadRuntimeModules([
   "neural-mll-wgpu.ts",
+  "ml-shader-wgpu.ts",
   "neural-denoise-wgpu.ts",
   "neural-radiance-cache-wgpu.ts",
   "splat-relight-wgsl.ts",
@@ -132,6 +140,7 @@ const RUNTIME = loadRuntimeModules([
 test("naga validates all Scene3D ML WGSL shaders and storage buffer limits <= 8", (t: { skip: (message?: string) => void }) => {
   const wgslShaders: Array<[string, string]> = [
     ["neural-denoise-temporal", RUNTIME.win.__gosx_scene3d_neural_denoise_api.WGSL_NEURAL_DENOISE_TEMPORAL],
+    ["neural-denoise-pathtracer", RUNTIME.win.__gosx_scene3d_neural_denoise_api.WGSL_NEURAL_DENOISE_PT],
     ["neural-upscale-2x", RUNTIME.win.__gosx_scene3d_neural_denoise_api.WGSL_NEURAL_UPSCALE_2X],
     ["nrc-query", RUNTIME.win.__gosx_scene3d_nrc_api.WGSL_NRC_QUERY],
     ["nrc-train", RUNTIME.win.__gosx_scene3d_nrc_api.WGSL_NRC_TRAIN],
@@ -185,6 +194,25 @@ test("parseShaderMLL decodes all 5 RTX 5070 Ti trained Q8 .mll files cleanly", (
     assert.equal(parsed.config.kind, kind);
     assert.deepEqual(Array.from(parsed.config.dims), dims);
     assert.equal(parsed.storageDTypes.w1, "q8");
+    const compact: Uint32Array = parsed.q8Weights;
+    assert.ok(compact.byteLength < parsed.packedWeights.byteLength / 2, file + " must stay compact on GPU");
+    const floats = new Float32Array(compact.buffer);
+    let rowBase = 0, base = 0;
+    for (let layer = 1; layer < 4; layer++) {
+      const cols = dims[layer - 1]!, rows = dims[layer]!;
+      for (let row = 0; row < rows; row++) {
+        assert.equal(floats[rowBase + 1], parsed.packedWeights[base + rows * cols + row]);
+        for (let col = 0; col < cols; col++) {
+          const word = compact[rowBase + 2 + (col >>> 2)]!;
+          const q = (word << (24 - 8 * (col & 3))) >> 24;
+          const ref = parsed.packedWeights[base + row * cols + col]!;
+          assert.ok(Math.abs(q * floats[rowBase]! - ref) <= 0.000001 * Math.max(1, Math.abs(ref)));
+        }
+        rowBase += 2 + Math.ceil(cols / 4);
+      }
+      base += rows * (cols + 1);
+    }
+    assert.equal(rowBase, compact.length);
     for (let i = 0; i < parsed.packedWeights.length; i++) {
       assert.ok(Number.isFinite(parsed.packedWeights[i]), `${file} weight[${i}] not finite`);
     }
@@ -233,6 +261,8 @@ test("ML shader activations clamp extreme inputs and IBL safely handles zero sun
     RUNTIME.win.__gosx_scene3d_neural_ibl_api.WGSL_NEURAL_IBL_RADIANCE,
   ]) {
     assert.match(shader, /clamp\(x, -10\.0, 10\.0\)/);
+    // The splat model reaches 11.51. Only the polynomial inside tanh may saturate.
+    assert.match(shader, /0\.5 \* x \* \(1\.0 \+ tanh/);
   }
   assert.match(RUNTIME.win.__gosx_scene3d_neural_ibl_api.WGSL_NEURAL_IBL_RADIANCE, /sunLen > 0\.000001/);
   const { device } = makeMockDevice();
@@ -302,6 +332,13 @@ test("All 5 WebGPU ML shader controllers load MLL weights, encode compute passes
   assert.equal(brdf.getStats().kind, "brdf_iridescent");
   brdf.dispose();
 
+  const table = RUNTIME.win.__gosx_scene3d_neural_brdf_api.bakeMaterialTable(device,
+    fs.readFileSync(path.join(MODELS_DIR, "scene3d-brdf-velvet-q8.mll")));
+  assert.equal(table.size, 131072);
+  assert.ok(!destroyed.includes("gosx-neural-brdf-table"));
+  table.destroy();
+  assert.ok(destroyed.includes("gosx-neural-brdf-table"));
+
   // 5. Neural Sky IBL
   const ibl = RUNTIME.win.__gosx_scene3d_neural_ibl_api.createNeuralIBLPredictor(device, { radianceSize: 32, irradianceSize: 16, mipLevels: 3 });
   ibl.loadWeights(fs.readFileSync(path.join(MODELS_DIR, "scene3d-sky-ibl-q8.mll")));
@@ -331,4 +368,34 @@ test("pathtracer-wgpu and gi-wgpu preserve opt-in ML shader flags (default false
   assert.equal(giOn.getConfig().nrcEnabled, true);
   gi.dispose();
   giOn.dispose();
+});
+
+test("a physical sky shares IBL cubes and dispatches only when its lighting changes", () => {
+  const { device, dispatches, destroyed } = makeMockDevice();
+  const bytes = fs.readFileSync(path.join(MODELS_DIR, "scene3d-sky-ibl-q8.mll"));
+  const entry = RUNTIME.win.__gosx_scene3d_neural_ibl_api.createSkyLighting(device, bytes);
+  const enc = device.createCommandEncoder();
+  const sky = { sunDirection: { x: 0, y: 1, z: 0 }, intensity: 1, turbidity: 4, clouds: { coverage: 0.4 } };
+  const first = entry.update(enc, sky);
+  assert.equal(first.radiance.levels, 5);
+  assert.equal(first.irradiance.levels, 1);
+  assert.equal(dispatches.length, 6);
+  for (let i = 0; i < 120; i++) assert.equal(entry.update(enc, { ...sky }), first);
+  assert.equal(dispatches.length, 6);
+  sky.sunDirection.y = 0.1;
+  sky.sunDirection.x = 1;
+  const second = entry.update(enc, sky);
+  assert.notEqual(second.radiance, first.radiance, "probe arrays need an updated copy");
+  assert.equal(second.radiance.texture, first.radiance.texture);
+  assert.equal(second.irradiance.texture, first.irradiance.texture);
+  assert.equal(dispatches.length, 12);
+  sky.clouds.coverage = 0.55;
+  entry.update(enc, sky);
+  entry.update(enc, sky, [0.1, 0.2, 0.3]);
+  assert.equal(dispatches.length, 24);
+  entry.dispose();
+  entry.dispose();
+  for (const label of ["neural-ibl-radiance", "neural-ibl-irradiance", "neural-ibl-weights"]) {
+    assert.equal(destroyed.filter(item => item === label).length, 1, label);
+  }
 });

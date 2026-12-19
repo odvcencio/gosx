@@ -1,6 +1,9 @@
 package inspect
 
 import (
+	"errors"
+	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -185,6 +188,134 @@ func isRemoteSource(src string) bool {
 		}
 	}
 	return false
+}
+
+// ProjectAsset is a project-relative, read-only asset listing entry.
+type ProjectAsset struct {
+	Path  string `json:"path"`
+	Kind  string `json:"kind"`
+	Bytes int64  `json:"bytes"`
+	URL   string `json:"url"`
+}
+
+// ErrNoAssetDirectory reports a project with no public or assets directory.
+var ErrNoAssetDirectory = errors.New("not a GoSX project root: public/ or assets/ directory required")
+
+// ErrAssetScanTruncated indicates that the listing was safely capped; the returned slice is partial.
+var ErrAssetScanTruncated = errors.New("project asset scan truncated")
+
+const maxProjectAssetEntries = 10000
+
+// ListProjectAssets lists supported assets beneath the public and assets project directories.
+func ListProjectAssets(rootDir string, limit int) ([]ProjectAsset, error) {
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	var assets []ProjectAsset
+	foundRoot := false
+	visited := 0
+	truncated := false
+	for _, base := range []string{"public", "assets"} {
+		info, err := root.Lstat(base)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return assets, err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		foundRoot = true
+		err = fs.WalkDir(root.FS(), base, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			visited++
+			if visited > maxProjectAssetEntries {
+				truncated = true
+				return fs.SkipAll
+			}
+			name := entry.Name()
+			if entry.IsDir() && path != base && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "dist" || name == "build" || name == "out" || name == "target" || name == "vendor") {
+				return fs.SkipDir
+			}
+			if entry.IsDir() || strings.HasPrefix(name, ".") || entry.Type()&fs.ModeSymlink != 0 {
+				return nil
+			}
+			kind := projectAssetKind(name)
+			if kind == "" {
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			projectPath := filepath.ToSlash(path)
+			asset := ProjectAsset{Path: projectPath, Kind: kind, Bytes: info.Size()}
+			if strings.HasPrefix(projectPath, "public/") {
+				asset.URL = "/" + escapeProjectURL(strings.TrimPrefix(projectPath, "public/"))
+			}
+			assets = append(assets, asset)
+			if limit > 0 && len(assets) > limit {
+				assets = assets[:limit]
+				truncated = true
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, fs.SkipAll) {
+			return assets, err
+		}
+		if truncated {
+			break
+		}
+	}
+	if !foundRoot {
+		return nil, ErrNoAssetDirectory
+	}
+	sort.Slice(assets, func(i, j int) bool {
+		if assets[i].Kind != assets[j].Kind {
+			return assets[i].Kind < assets[j].Kind
+		}
+		return assets[i].Path < assets[j].Path
+	})
+	if truncated {
+		return assets, ErrAssetScanTruncated
+	}
+	return assets, nil
+}
+
+func escapeProjectURL(path string) string {
+	parts := strings.Split(path, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
+func projectAssetKind(name string) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".glb", ".gltf":
+		return "model"
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".ktx2":
+		return "image"
+	case ".splat", ".ply", ".spz":
+		return "splat"
+	case ".mll":
+		return "neural model"
+	case ".anim":
+		return "animation"
+	case ".sel":
+		return "material"
+	}
+	return ""
 }
 
 // appendUnresolvedAssetDiagnostics turns each missing file into a validation

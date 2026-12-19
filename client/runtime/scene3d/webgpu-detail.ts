@@ -1,6 +1,10 @@
 // Opt-in WebGPU detail resources. The base material layout and maps stay intact.
-function sceneWebGPUDetailFragment(source: string, detail: boolean) {
+function sceneWebGPUDetailFragment(source: string, detail: boolean, compact = false) {
   if (!detail) return source;
+  // Free one texture pair for the detail atlas on baseline adapters. The
+  // specular intensity alpha channel now shares the optical texture stack.
+  if (compact) source = source.replace(/^.*var specularIntensityTex:.*$/m, "")
+    .replace("textureSample(specularIntensityTex, specularIntensitySamp, materialUV)", "gosxLobeMap(9, materialUV)");
   return source.replace("@fragment fn fragmentMain(in: VertexOutput)", sceneDetailShaderSource("wgsl") + "\n@fragment fn fragmentMain(in: VertexOutput)")
     .replace("fn gosxPBRColor(in: VertexOutput) -> vec4f {", "fn gosxPBRColor(in: VertexOutput) -> vec4f {\nlet detailDx = dpdx(in.worldPos);\nlet detailDy = dpdy(in.worldPos);")
     .replace("let V = normalize(frame.cameraPos - in.worldPos);", `let detailResult = detailApply(in.worldPos, normalize(in.normal), detailDx, detailDy, frame.cameraPos, albedo, N, roughness);
@@ -8,8 +12,13 @@ albedo = detailResult.albedo; N = detailResult.normal; roughness = detailResult.
 let V = normalize(frame.cameraPos - in.worldPos);`);
 }
 
-function sceneWebGPUEnsureDetailResources(device: any, resources: any, materials: any[], frameLayout: any, materialLayout: any, source: string) {
+function sceneWebGPUEnsureDetailResources(device: any, resources: any, materials: any[], frameLayout: any, materialLayout: any, source: string, gpu?: any) {
   if (resources || !materials.some(function(material: any) { return material && material.detail; })) return resources;
+  const compact = (device.limits?.maxSampledTexturesPerShaderStage ?? 17) < 17;
+  if (compact) {
+    materialLayout = wgpuCreateMaterialBindGroupLayout(device, true, 9, true);
+    if (gpu) gpu.detailPackedLayout = materialLayout;
+  }
   const layout = device.createBindGroupLayout({ label: "detail", entries: [
     { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
     { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
@@ -18,7 +27,7 @@ function sceneWebGPUEnsureDetailResources(device: any, resources: any, materials
   return {
     layout: layout, atlases: new Map(), materials: new Map(), bake: false,
     pipelineLayout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, materialLayout, layout] }),
-    fragment: device.createShaderModule({ label: "pbr-detail-frag", code: sceneWebGPUDetailFragment(source, true) }),
+    fragment: device.createShaderModule({ label: "pbr-detail-frag", code: sceneWebGPUDetailFragment(source, true, compact) }),
     sampler: device.createSampler({ addressModeU: "repeat", addressModeV: "repeat", magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" }),
   };
 }

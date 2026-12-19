@@ -90,8 +90,8 @@ func project(src []byte) ([]byte, []int, error) {
 	if root.HasError() {
 		return nil, nil, gosx.DescribeParseError(root, src, lang)
 	}
-	var out []byte
-	var offsets []int
+	out := make([]byte, 0, len(src))
+	offsets := make([]int, 0, len(src)+1)
 	copySource := func(from, to uint32) {
 		out = append(out, src[from:to]...)
 		for i := from; i < to; i++ {
@@ -129,6 +129,13 @@ func project(src []byte) ([]byte, []int, error) {
 	}
 	emit = func(n *ts.Node) {
 		switch n.Type(lang) {
+		case "expression_statement", "short_var_declaration", "assignment_statement", "return_statement", "var_declaration", "const_declaration", "import_declaration":
+			// Ordinary Go statements keep their exact bytes and source offsets.
+			// Only descend into a statement if it could contain markup.
+			if bytes.IndexByte(src[n.StartByte():n.EndByte()], '<') < 0 {
+				copySource(n.StartByte(), n.EndByte())
+				return
+			}
 		case "gosx_component_declaration":
 			name := n.ChildByFieldName("name", lang)
 			params := n.ChildByFieldName("parameters", lang)

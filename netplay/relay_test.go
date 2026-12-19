@@ -560,3 +560,50 @@ func TestSendResyncsUsesStoredCheckpointSum(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayWindowsKeepOnlyPendingTicks(t *testing.T) {
+	var w relayWindow
+	const delay = 120 * time.Millisecond
+	for i := int64(1); i <= 50000; i++ {
+		now := time.Duration(i) * time.Millisecond
+		w.record(now, 2*i-1)
+		w.record(now, 2*i)
+		want := max(int64(0), 2*(i-120))
+		if got := w.advance(now, delay); got != want {
+			t.Fatalf("tick %d: eligible %d, want %d", i, got, want)
+		}
+		if n := len(w.batches) - w.head; n > 120 || cap(w.batches) > 512 {
+			t.Fatalf("retained stale ticks: %d pending, capacity %d", n, cap(w.batches))
+		}
+	}
+	if w.advance(time.Minute, delay) != 100000 || len(w.batches) != 0 {
+		t.Fatal("window lost its frame number while draining")
+	}
+	w.record(time.Minute, 100001)
+	if w.advance(time.Minute, delay) != 100000 || w.advance(time.Minute+delay, delay) != 100001 {
+		t.Fatal("wrong frame after idle period")
+	}
+}
+
+func TestSpectatorBoundsPendingFramesAndResumesAtAck(t *testing.T) {
+	tr := &queueTransport{}
+	s := NewSpectator(SpectatorConfig[arenaInput]{
+		Game: newArenaGame(2), Codec: arenaCodec{}, Transport: tr, MaxFramesPerPoll: 1,
+	})
+	const per = (MaxPacketSize - specMaxHdr) / 4
+	inputs := make([][2]arenaInput, per)
+	tag := idTag(&[32]byte{})
+	for i := 0; i < 12; i++ {
+		tr.in = append(tr.in, spectatePacket(tag, int64(i*per), inputs))
+	}
+	for i := 0; i < per*2; i++ {
+		if s.Poll(time.Duration(i)*time.Millisecond) != 1 || len(s.buf) > 4*(per-1) {
+			t.Fatalf("poll %d: frame %d, retained %d bytes", i, s.frame, len(s.buf))
+		}
+		_, _, next, ok := parseSmall(tr.out[len(tr.out)-1], ptSpecAck)
+		if !ok || int(next) != per+i {
+			t.Fatalf("poll %d ack %d, want %d", i, next, per+i)
+		}
+		tr.in = append(tr.in, spectatePacket(tag, int64(next), inputs))
+	}
+}

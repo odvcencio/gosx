@@ -41,7 +41,7 @@ func staticShadowScene(casterAt [3]float64, castShadow, staticShadow bool) engin
 
 func renderStaticShadowScene(t *testing.T, b engine.RenderBundle) *image.RGBA {
 	t.Helper()
-	d, surface := New(shadowSceneWidth, shadowSceneHeight)
+	d, surface := newUnfilteredProbeDevice(shadowSceneWidth, shadowSceneHeight)
 	r, err := bundle.New(bundle.Config{Device: d, Surface: surface})
 	if err != nil {
 		t.Fatalf("bundle.New: %v", err)

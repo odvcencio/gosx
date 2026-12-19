@@ -116,6 +116,7 @@ type studioByteMatch struct {
 func (s *Server) StudioHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+StudioCommitPath, s.ServeStudioCommit)
+	s.registerSceneStudio(mux)
 	mux.Handle("/", s.Handler())
 	return mux
 }

@@ -70,11 +70,11 @@ test("the UV1 fragment rewrite switches only the occlusion and emissive reads", 
   const { uv1 } = loadExt();
   const src = rendererConstants(names)("SCENE_PBR_FRAGMENT_SOURCE");
   const out = uv1.fragment(src);
-  assert.match(out, /texture\(u_occlusionMap, u_occlusionUV1 \? v_uv1 : v_uv\)/);
-  assert.match(out, /texture\(u_emissiveMap, u_emissiveUV1 \? v_uv1 : v_uv\)/);
+  assert.match(out, /texture\(u_occlusionMap, u_occlusionUV1 \? v_uv1 : materialUV\)/);
+  assert.match(out, /texture\(u_emissiveMap, u_emissiveUV1 \? v_uv1 : materialUV\)/);
   assert.doesNotMatch(out, /texture\(u_occlusionMap, v_uv\)/);
-  assert.match(out, /texture\(u_albedoMap, v_uv\)/, "base color keeps the primary set");
-  assert.match(out, /texture\(u_normalMap, v_uv \* u_normalUVScale\)/);
+  assert.match(out, /texture\(u_albedoMap, materialUV\)/, "base color keeps the primary set");
+  assert.match(out, /texture\(u_normalMap, materialUV \* u_normalUVScale\)/);
 });
 
 test("every rewritten program compiles under glslang and links its varyings", (t) => {
@@ -216,11 +216,11 @@ test("the WGSL variants add the second UV set to the vertex input and the stage 
   const fragment = uv1.wgslFragment(wgsl("WGSL_PBR_FRAGMENT"), "o");
   assert.equal(fragment.split("@location(6) uv1: vec2f").length, 2);
   assert.match(fragment, /textureSample\(occlusionTex, occlusionSamp, in\.uv1\)/);
-  assert.match(fragment, /textureSample\(emissiveTex, emissiveSamp, in\.uv\)/, "emissive stays on the first set");
-  assert.match(fragment, /textureSample\(albedoTex, albedoSamp, in\.uv\)/, "base color stays on the first set");
+  assert.match(fragment, /textureSample\(emissiveTex, emissiveSamp, materialUV\)/, "emissive stays on the first set");
+  assert.match(fragment, /textureSample\(albedoTex, albedoSamp, materialUV\)/, "base color stays on the first set");
   const both = uv1.wgslFragment(wgsl("WGSL_PBR_FRAGMENT"), "oe");
-  assert.doesNotMatch(both, /emissiveSamp, in\.uv\)/);
-  assert.doesNotMatch(both, /occlusionSamp, in\.uv\)/);
+  assert.doesNotMatch(both, /emissiveSamp, materialUV\)/);
+  assert.doesNotMatch(both, /occlusionSamp, materialUV\)/);
 });
 
 test("gpuWanted names the maps and refuses paths that cannot bind the fifth slot", () => {

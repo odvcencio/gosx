@@ -19,7 +19,7 @@
       },
       "steady": {
         "draws": 11,
-        "programBinds": 8,
+        "programBinds": 5,
         "pipelineBinds": 0,
         "framebufferBinds": 6,
         "renderPasses": 0,
@@ -34,7 +34,7 @@
       },
       "steadyTotal": {
         "draws": 1320,
-        "programBinds": 960,
+        "programBinds": 600,
         "pipelineBinds": 0,
         "framebufferBinds": 720,
         "renderPasses": 0,
@@ -65,7 +65,7 @@
       },
       "steady": {
         "draws": 6,
-        "programBinds": 9,
+        "programBinds": 6,
         "pipelineBinds": 0,
         "framebufferBinds": 8,
         "renderPasses": 0,
@@ -80,7 +80,7 @@
       },
       "steadyTotal": {
         "draws": 720,
-        "programBinds": 1080,
+        "programBinds": 720,
         "pipelineBinds": 0,
         "framebufferBinds": 960,
         "renderPasses": 0,
@@ -110,7 +110,7 @@
         }
       },
       "steady": {
-        "draws": 134,
+        "draws": 3,
         "programBinds": 4,
         "pipelineBinds": 0,
         "framebufferBinds": 1,
@@ -125,7 +125,7 @@
         "domAttributeWrites": 8
       },
       "steadyTotal": {
-        "draws": 16080,
+        "draws": 360,
         "programBinds": 480,
         "pipelineBinds": 0,
         "framebufferBinds": 120,
@@ -313,7 +313,7 @@
       },
       "steady": {
         "draws": 10,
-        "programBinds": 8,
+        "programBinds": 5,
         "pipelineBinds": 0,
         "framebufferBinds": 6,
         "renderPasses": 0,
@@ -328,7 +328,7 @@
       },
       "steadyTotal": {
         "draws": 1200,
-        "programBinds": 960,
+        "programBinds": 600,
         "pipelineBinds": 0,
         "framebufferBinds": 720,
         "renderPasses": 0,
@@ -359,7 +359,7 @@
       },
       "steady": {
         "draws": 6,
-        "programBinds": 9,
+        "programBinds": 6,
         "pipelineBinds": 0,
         "framebufferBinds": 8,
         "renderPasses": 0,
@@ -374,7 +374,7 @@
       },
       "steadyTotal": {
         "draws": 720,
-        "programBinds": 1080,
+        "programBinds": 720,
         "pipelineBinds": 0,
         "framebufferBinds": 960,
         "renderPasses": 0,
@@ -404,7 +404,7 @@
         }
       },
       "steady": {
-        "draws": 134,
+        "draws": 3,
         "programBinds": 4,
         "pipelineBinds": 0,
         "framebufferBinds": 1,
@@ -419,7 +419,7 @@
         "domAttributeWrites": 8
       },
       "steadyTotal": {
-        "draws": 16080,
+        "draws": 360,
         "programBinds": 480,
         "pipelineBinds": 0,
         "framebufferBinds": 120,

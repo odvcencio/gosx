@@ -81,9 +81,11 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	// Copy attributes into mutable DAG-wide vertex pool so coarser LODs can append optimal QEM vertices.
 	dagPositions := append([]float32(nil), mesh.Positions...)
 	vCount := mesh.VertexCount()
-	dagNormals := append([]float32(nil), mesh.Normals...)
-	if len(dagNormals) < vCount*3 {
+	var dagNormals []float32
+	if len(mesh.Normals) < vCount*3 {
 		dagNormals = computeSmoothNormals(dagPositions, mesh.Indices, vCount)
+	} else {
+		dagNormals = append([]float32(nil), mesh.Normals[:vCount*3]...)
 	}
 	dagUVs := make([]float32, vCount*2)
 	if len(mesh.UVs) >= vCount*2 {
@@ -146,26 +148,25 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 			}
 		}
 
-		var nextFrontier []uint32
+		// Reuse the ownership array after marking the boundary. Each group
+		// touches only its own vertices, even in a very large hierarchy.
+		globalToLocal := vertGroupOwner
+		clear(globalToLocal)
+		nextFrontier := make([]uint32, 0, len(frontier))
 		levelTrisBefore := 0
 		levelTrisAfter := 0
 
 		for _, gClusters := range grouped {
+			var maxVertices, indexCount int
 			for _, cid := range gClusters {
-				levelTrisBefore += int(nodes[cid].Meshlet.TriangleCount)
+				m := &nodes[cid].Meshlet
+				maxVertices += len(m.Vertices)
+				indexCount += len(m.Indices)
 			}
-
-			// If a singleton group cannot merge with neighbors, propagate it upward only if needed?
-			// Actually if len(gClusters) == 1 and other groups also exist, simplify if large enough or promote directly.
+			levelTrisBefore += indexCount / 3
 			groupID := int32(len(groups))
-
-			// Collect unique global vertices in deterministic sorted order.
-			globalToLocal := make([]int32, currVertTotal)
-			for i := range globalToLocal {
-				globalToLocal[i] = -1
-			}
-			var localToGlobal []uint32
-			var mergedTris []uint32
+			localToGlobal := make([]uint32, 0, maxVertices)
+			mergedTris := make([]uint32, 0, indexCount)
 			var maxChildErr float32
 
 			for _, cid := range gClusters {
@@ -178,11 +179,11 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 				for t := 0; t < tCount; t++ {
 					for k := 0; k < 3; k++ {
 						gv := m.Vertices[m.Indices[t*3+k]]
-						if globalToLocal[gv] < 0 {
-							globalToLocal[gv] = int32(len(localToGlobal))
+						if globalToLocal[gv] == 0 {
 							localToGlobal = append(localToGlobal, gv)
+							globalToLocal[gv] = int32(len(localToGlobal))
 						}
-						mergedTris = append(mergedTris, uint32(globalToLocal[gv]))
+						mergedTris = append(mergedTris, uint32(globalToLocal[gv]-1))
 					}
 				}
 			}
@@ -190,12 +191,9 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 			subPositions := make([]float32, len(localToGlobal)*3)
 			subLocked := make([]bool, len(localToGlobal))
 			for li, gv := range localToGlobal {
-				subPositions[li*3+0] = dagPositions[gv*3+0]
-				subPositions[li*3+1] = dagPositions[gv*3+1]
-				subPositions[li*3+2] = dagPositions[gv*3+2]
-				if vertSharedAcrossGroups[gv] {
-					subLocked[li] = true
-				}
+				globalToLocal[gv] = 0
+				copy(subPositions[li*3:], dagPositions[gv*3:gv*3+3])
+				subLocked[li] = vertSharedAcrossGroups[gv]
 			}
 
 			targetTris := int(math.Floor(float64(len(mergedTris)/3) * o.SimplifyRatio))
@@ -245,20 +243,10 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 				)
 			}
 
-			// Remap simplified mesh indices to global DAG vertex indices and re-cluster into parent meshlets.
-			globalParentIndices := make([]uint32, len(simpMesh.Indices))
-			for i, li := range simpMesh.Indices {
-				globalParentIndices[i] = baseNewVert + li
-			}
-			parentMesh := Mesh{
-				Positions:  dagPositions,
-				Normals:    dagNormals,
-				UVs:        dagUVs,
-				Tangents:   dagTangents,
-				Indices:    globalParentIndices,
-				MaterialID: mesh.MaterialID,
-			}
-			parentRes, err := Build(parentMesh, o.MeshletOptions)
+			// Build adjacency over the simplified group only. Building over
+			// dagPositions would scan the entire growing vertex pool per group.
+			simpMesh.MaterialID = mesh.MaterialID
+			parentRes, err := Build(simpMesh, o.MeshletOptions)
 			if err != nil {
 				return DAGResult{}, err
 			}
@@ -276,6 +264,9 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 
 			parentIDs := make([]uint32, 0, len(parentRes.Meshlets))
 			for _, pm := range parentRes.Meshlets {
+				for i := range pm.Vertices {
+					pm.Vertices[i] += baseNewVert
+				}
 				pid := uint32(len(nodes))
 				pm.ID = pid
 				pm.Level = uint32(level + 1)
@@ -316,10 +307,14 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 			maxLevel = level + 1
 		}
 
-		if len(nextFrontier) == 0 || (len(nextFrontier) >= len(frontier) && levelTrisAfter >= levelTrisBefore) {
+		if len(nextFrontier) == 0 {
 			break
 		}
+		stalled := len(nextFrontier) >= len(frontier) && levelTrisAfter >= levelTrisBefore
 		frontier = nextFrontier
+		if stalled {
+			break
+		}
 	}
 
 	return DAGResult{
@@ -347,11 +342,11 @@ func ValidateDAG(dag DAGResult) error {
 		if int(n.Meshlet.VertexCount) > MaxVertices || int(n.Meshlet.TriangleCount) > MaxTriangles {
 			return fmt.Errorf("dag: node %d exceeds limits (%d verts, %d tris)", n.ID, n.Meshlet.VertexCount, n.Meshlet.TriangleCount)
 		}
-		if n.LODError >= n.ParentError {
+		if !(n.LODError >= 0 && n.LODError < n.ParentError && n.ParentError <= math.MaxFloat32) {
 			return fmt.Errorf("dag: node %d non-monotonic error lod=%v >= parent=%v", n.ID, n.LODError, n.ParentError)
 		}
 		for _, pid := range n.ParentIDs {
-			if int(pid) >= len(dag.Nodes) {
+			if uint64(pid) >= uint64(len(dag.Nodes)) {
 				return fmt.Errorf("dag: node %d invalid parent %d", n.ID, pid)
 			}
 			p := dag.Nodes[pid]
@@ -367,8 +362,13 @@ func ValidateDAG(dag DAGResult) error {
 		if len(g.ChildClusterIDs) == 0 || len(g.ParentClusterIDs) == 0 {
 			return fmt.Errorf("dag: group %d empty children or parents", g.ID)
 		}
+		for _, pid := range g.ParentClusterIDs {
+			if uint64(pid) >= uint64(len(dag.Nodes)) || dag.Nodes[pid].LODError != g.Error {
+				return fmt.Errorf("dag: group %d invalid parent %d", g.ID, pid)
+			}
+		}
 		for _, cid := range g.ChildClusterIDs {
-			if dag.Nodes[cid].ParentError != g.Error {
+			if uint64(cid) >= uint64(len(dag.Nodes)) || dag.Nodes[cid].ParentError != g.Error {
 				return fmt.Errorf("dag: group %d child %d parentError mismatch", g.ID, cid)
 			}
 		}

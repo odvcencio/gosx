@@ -192,6 +192,7 @@ const (
 	motionBlurWebGPUPath = "../../client/runtime/scene3d/motion-blur-wgpu.ts"
 	motionBlurWebGLPath  = "../../client/runtime/scene3d/motion-blur-gl.ts"
 	taaWebGPUPath        = "../../client/runtime/scene3d/taa-wgpu.ts"
+	taaWebGLPath         = "../../client/runtime/scene3d/taa-motion-gl.ts"
 )
 
 // TestFidelityLabelsMatchRendererSource reads every renderer shader and checks
@@ -291,52 +292,40 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 		full(glSrc.path, gl, "u_dispersion").
 		assertAgrees("Chromatic RGB dispersion split uses u_dispersion in volumeTransmission.")
 
-	// Diffuse transmission and WebGL subsurface: no scene input and no
-	// shader symbol on those backends. Each lowercase stem would appear in a
-	// uniform, a struct field or a function name once a path existed.
-	// WebGPU now carries the material "subsurface" mask for separable SSS
-	// diffusion via the hair-sss post pass (direct lighting remains opaque).
 	for _, c := range []struct {
-		lobe    Lobe
 		backend Backend
 		src     src
-		stems   []string
+		factor  string
 	}{
-		{LobeDiffuseTransmit, BackendWebGPU, gpuSrc, []string{"diffuseTransmission", "DiffuseTransmission"}},
-		{LobeDiffuseTransmit, BackendWebGL, glSrc, []string{"diffuseTransmission", "DiffuseTransmission"}},
-		{LobeSubsurface, BackendWebGL, glSrc, []string{"subsurface", "Subsurface"}},
+		{BackendWebGPU, gpuSrc, "gosxLobeMap(10, uv).a"},
+		{BackendWebGL, glSrc, "gosxLobeMap(8, uv).a"},
 	} {
-		present := ""
-		for _, stem := range c.stems {
-			if strings.Contains(c.src.text, stem) {
-				present = stem
-				break
-			}
-		}
-		symbol := c.stems[0]
-		if present != "" {
-			symbol = present
-		}
-		lobeEvidenceFor(t, c.lobe, c.backend).
-			core(c.src.path, c.src.text, symbol).
-			assertAgrees(fmt.Sprintf("The renderer carries no %q symbol, so no path draws the lobe.", c.stems[0]))
+		lobeEvidenceFor(t, LobeDiffuseTransmit, c.backend).
+			core(c.src.path, c.src.text, "gosxDiffuseTransmission(", "diffuseTransmissionColorMap", c.factor,
+				"frontAlbedo = albedo * (1.0 - thin.a)", "(-NdotL / PI)", "envAlbedo * probeDiffuse").
+			assertAgrees("Direct lighting uses the back hemisphere. Diffuse probes still use the front hemisphere.")
 	}
+	lobeEvidenceFor(t, LobeSubsurface, BackendWebGL).
+		core(glSrc.path, glSrc.text, "subsurface").
+		assertAgrees("The WebGL renderer has no subsurface diffusion path.")
 	lobeEvidenceFor(t, LobeSubsurface, BackendWebGPU).
 		core(gpuSrc.path, gpuSrc.text, "subsurface").
 		assertAgrees("Material subsurface mask drives opt-in screen-space separable SSS diffusion; direct lighting stays opaque without hairSSS.")
 
-	// Object motion blur. WebGPU adds a velocity for each retained or skinned
-	// mesh that moved, but not for instanced batches or crowds. WebGL2 has no
-	// per-object velocity input at all, so only the camera blurs.
+	// Retained and skinned movers supply velocities to both renderers.
 	lobeEvidenceFor(t, LobeObjectMotionBlur, BackendWebGPU).
 		core(motionBlurWebGPUPath, mbGPU, "motion.velocityView").
-		core(taaWebGPUPath, taa, "function taaDrawMovers(").
-		standIn(taaWebGPUPath, taa, "(!obj.retainedGeometry && !skin)").
-		full(taaWebGPUPath, taa, "taaDrawInstanceMovers").
-		assertAgrees("Moving retained and skinned meshes add their own velocity; instanced batches and crowds blur with the camera only.")
+		core(taaWebGPUPath, taa, "function taaDrawMovers(", "function taaDrawInstancedMovers(", "st.trackInstances = effect.trackInstances === true").
+		standIn(taaWebGPUPath, taa, "(!obj.retainedGeometry && !skin)", "if (!st.trackInstances)").
+		full(taaWebGPUPath, taa, "taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid)").
+		assertAgrees("Retained, skinned and tracked opaque instance meshes supply velocities. Untracked instances use camera motion.")
+	taaGL := readRenderer(t, taaWebGLPath)
 	lobeEvidenceFor(t, LobeObjectMotionBlur, BackendWebGL).
-		core(motionBlurWebGLPath, mbGL, "velocityView").
-		assertAgrees("The WebGL2 blur reprojects depth through the previous camera and reads no per-object velocity, so a moving object on a still camera stays sharp.")
+		core(motionBlurWebGLPath, mbGL, "frame.velocityView", "u_movers", "mover.b - surfaceW").
+		core(taaWebGLPath, taaGL, "sceneWebGLMotionDrawOne(", "sceneWebGLMotionDrawInstanced(").
+		standIn(taaWebGLPath, taaGL, "!obj.retainedGeometry && !joints").
+		full(taaWebGLPath, taaGL, "sceneWebGLMotionDrawCrowds(").
+		assertAgrees("Moving retained and skinned meshes supply velocities. Procedural crowds still use camera motion.")
 
 	// Every label in the table must carry a reading above: compare the pairs
 	// assertAgrees recorded with every lobe on both backends.

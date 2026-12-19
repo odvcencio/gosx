@@ -533,7 +533,7 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
   // its alpha channel before the metallic mix; colour channels are never read.
   assert.match(source, /specF0 \*= specTex;/);
   assert.match(source, /specF90 \*= specTex;/);
-  assert.match(source, /texture\(u_specularIntensityMap, v_uv\)\.a/);
+  assert.match(source, /texture\(u_specularIntensityMap, materialUV\)\.a/);
   assert.doesNotMatch(source, /vec3 F0 = mix\(vec3\(0\.04\)/);
   assert.doesNotMatch(source, /gl\.uniform1f\(uniforms\.dielectricF0,/);
   // The live effective specular uniforms are cached and uploaded. Cache
@@ -550,6 +550,7 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
       "var SCENE_TEXTURE_UNIT_MATERIALS", "var SCENE_TEXTURE_UNIT_FIRST_SHARED"),
     sliceBetween(source, "function scenePBRSRGBChannelToLinear", "const SCENE_PBR_VERTEX_SOURCE"),
     sliceBetween(source, "function scenePBRDielectricF0", "function scenePBRCacheBaseUniforms"),
+    sliceBetween(source, "function scenePBRBindMaterialTextures", "function sceneWebGLBindDataTextureSlot"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
     sliceBetween(source, "function scenePBRUploadLegacyMaterial", "function sceneWebGLObjectReflected"),
     sliceBetween(source, "function scenePBRBindMaterialSlot", "function sceneWebGLLoadSelenaTexWithPrev"),

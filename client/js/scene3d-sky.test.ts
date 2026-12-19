@@ -126,3 +126,32 @@ test("WebGL draws sky-only frames and restores the flat background after removal
   assert.equal(enabled.has(gl.CULL_FACE), true, "sky restores culling for world geometry");
   h.renderer.dispose();
 });
+
+test("unconfigured standard materials get a hemisphere without changing authored light or environment values", async () => {
+  const h = await createBoardWebGPUHarness({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const normalize = api.normalizeSceneEnvironment, resolve = api.sceneResolveLightingEnvironment;
+  const empty = normalize(null);
+  const fallback = resolve(empty, false);
+  assert.equal(fallback.lightModel, "physical");
+  assert.ok(fallback.skyIntensity > fallback.groundIntensity && fallback.groundIntensity > 0);
+  assert.equal(empty.skyIntensity, 0);
+  assert.equal(empty.specified, false);
+  assert.notEqual(fallback._envHash, empty._envHash);
+  assert.equal(resolve(normalize({ sky: { mode: "gradient" } }), false).skyIntensity, fallback.skyIntensity);
+  for (const authored of [{ ambientIntensity: 0 }, { skyIntensity: 0 }, { groundIntensity: 0 },
+    { ambientColor: "#000000" }, { exposure: 1 }, { envMap: "studio.hdr" }, { lightModel: "physical" },
+    { sky: { mode: "physical" } }, { ambientIntensity: .23 }, { ambientIntensity: "var(--ambient)" }]) {
+    const norm = normalize(authored);
+    for (const env of [authored, norm]) {
+      const result = resolve(env, false);
+      assert.equal(result.skyIntensity, norm.skyIntensity, JSON.stringify(authored));
+      assert.equal(result.ambientIntensity, norm.ambientIntensity);
+      assert.equal(result.lightModel, norm.lightModel);
+    }
+  }
+  assert.equal(resolve(normalize({}), true).skyIntensity, 0);
+  assert.equal(resolve({}, true).skyIntensity, .12);
+  const black = normalize({ ambientIntensity: 0 });
+  assert.equal(resolve(normalize({ sky: { mode: "gradient" } }, black), false).ambientIntensity, 0);
+});

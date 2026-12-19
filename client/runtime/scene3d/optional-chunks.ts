@@ -88,10 +88,23 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
   if (on("visBuffer")) flags["visbuffer"] = true;
   if (on("vsm")) flags["vsm"] = true;
   if (on("taau") || fx("taau")) { flags["taau"] = true; flags["postfx-webgpu"] = true; }
-  if (nodes("hairSSS", "hair-sss") || src.areaLights?.length > 0) flags["hair-sss"] = true;
+  if (nodes("hairSSS", "hair-sss") || src.areaLights?.length > 0 ||
+      (Array.isArray(src.lights) && src.lights.some((light: any) => light?.kind === "rect-area"))) flags["hair-sss"] = true;
   if (on("gpuBVH") || on("gpu-bvh")) flags["gpu-bvh"] = true;
   if (on("gi")) flags["gi"] = flags["gpu-bvh"] = true;
-  if (on("pathTracer") || on("pathtracer")) flags["pathtracer"] = flags["gpu-bvh"] = true;
+  for (const list of [src.materials, src.objects, src.models, src.instancedMeshes]) {
+    if (Array.isArray(list) && list.some(m => typeof m?.neuralBRDF === "string" && m.neuralBRDF.trim())) {
+      flags["neural-ml"] = true;
+      break;
+    }
+  }
+  if ((Array.isArray(src.splats) && src.splats.some((s: any) => typeof s?.relight?.model === "string" && s.relight.model.trim())) ||
+      (Array.isArray(src.nodes) && src.nodes.some((n: any) => typeof n?.splat?.relight?.model === "string" && n.splat.relight.model.trim()))) flags["neural-ml"] = true;
+  if (on("pathTracer") || on("pathtracer")) {
+    flags["pathtracer"] = flags["gpu-bvh"] = true;
+    const pt = src.pathTracer || src.pathtracer;
+    if (pt.neuralDenoise === true && typeof pt.denoiseModel === "string" && pt.denoiseModel.trim()) flags["neural-ml"] = true;
+  }
   if (on("elioVFX") || on("elio-vfx") || sceneNodesOptIn(src.computeParticles, "elioVFX", "elio-vfx")) flags["elio-vfx"] = true;
   if (nodes("elioSynth", "elio-synth")) flags["elio-synth"] = true;
   if (on("worldStream") || on("world-stream") || on("floatingOrigin") || on("floating-origin")) flags["world-stream"] = true;

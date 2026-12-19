@@ -53,11 +53,11 @@ type FidelityNote struct {
 // Fidelity holds the label for every lobe on each GPU backend.
 var Fidelity = map[Lobe]map[Backend]FidelityNote{
 	LobeClearcoat: {
-		BackendWebGPU: {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatNormal perturbation and clearcoatNormalScale with energy conservation"},
+		BackendWebGPU: {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatRoughnessMap, clearcoatNormalMap perturbation and clearcoatNormalScale with energy conservation"},
 		BackendWebGL:  {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatRoughnessMap, clearcoatNormalMap perturbation and clearcoatNormalScale with energy conservation"},
 	},
 	LobeSheen: {
-		BackendWebGPU: {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor and sheenRoughness"},
+		BackendWebGPU: {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor, sheenRoughness and both maps"},
 		BackendWebGL:  {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor, sheenRoughness and both maps"},
 	},
 	LobeSpecular: {
@@ -65,11 +65,11 @@ var Fidelity = map[Lobe]map[Backend]FidelityNote{
 		BackendWebGL:  {Exact, "KHR specular factor, colour and both textures set the dielectric F0 and F90 that direct and image light share"},
 	},
 	LobeIridescence: {
-		BackendWebGPU: {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR and thickness bounds on conductor and dielectric F0"},
+		BackendWebGPU: {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap"},
 		BackendWebGL:  {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap"},
 	},
 	LobeAnisotropy: {
-		BackendWebGPU: {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation"},
+		BackendWebGPU: {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation and anisotropyMap"},
 		BackendWebGL:  {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation and anisotropyMap"},
 	},
 	LobeTransmission: {
@@ -81,16 +81,16 @@ var Fidelity = map[Lobe]map[Backend]FidelityNote{
 		BackendWebGL:  {Exact, "chromatic RGB refraction split in volumeTransmission shifts R/G/B IOR around u_dispersion"},
 	},
 	LobeDiffuseTransmit: {
-		BackendWebGPU: {Unsupported, "no scene input and no shader path: thin leaves and paper do not glow when lit from behind"},
-		BackendWebGL:  {Unsupported, "no scene input and no shader path: thin leaves and paper do not glow when lit from behind"},
+		BackendWebGPU: {Approximate, "thin surfaces transmit diffuse backlighting with a linear alpha mask and sRGB tint. Indirect light from probes uses the front hemisphere"},
+		BackendWebGL:  {Approximate, "thin surfaces transmit diffuse backlighting with a linear alpha mask and sRGB tint. Indirect light from probes uses the front hemisphere"},
 	},
 	LobeSubsurface: {
 		BackendWebGPU: {Approximate, "material subsurface mask drives opt-in screen-space separable SSS diffusion via the hair-sss post pass; direct lighting shades as opaque without hairSSS enabled"},
 		BackendWebGL:  {Unsupported, "no scene input and no shader path: skin and wax shade as opaque surfaces"},
 	},
 	LobeObjectMotionBlur: {
-		BackendWebGPU: {Approximate, "retained and skinned meshes blur along their own motion; instanced batches and crowds blur with the camera only"},
-		BackendWebGL:  {Unsupported, "only camera motion blurs: an object that moves in front of a still camera stays sharp"},
+		BackendWebGPU: {Approximate, "Retained and skinned meshes supply velocities. TAA.TrackInstances also tracks moving opaque instances with stable IDs. Blended instances mark reactive pixels. Untracked instances use camera motion."},
+		BackendWebGL:  {Approximate, "retained and skinned meshes supply velocities on float targets. Tracked opaque instances can share the TAA velocity pass. Other geometry uses camera motion"},
 	},
 }
 

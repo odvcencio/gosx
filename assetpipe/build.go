@@ -122,6 +122,16 @@ type BuildOptions struct {
 // violation does not stop the build; it appears in Manifest.Violations so the
 // caller can decide, and the files still exist for inspection.
 func BuildModels(opts BuildOptions) (manifest.Manifest, error) {
+	return buildModels(opts, nil)
+}
+
+// BuildModelsWithBlobStore builds models using blobs from store. Metadata and
+// cache entries remain in CacheDir; a nil store uses the local filesystem store.
+func BuildModelsWithBlobStore(opts BuildOptions, store BlobStore) (manifest.Manifest, error) {
+	return buildModels(opts, store)
+}
+
+func buildModels(opts BuildOptions, store BlobStore) (manifest.Manifest, error) {
 	if strings.TrimSpace(opts.OutputDir) == "" {
 		return manifest.Manifest{}, errors.New("assetpipe: build needs an output directory")
 	}
@@ -134,7 +144,7 @@ func BuildModels(opts BuildOptions) (manifest.Manifest, error) {
 		return manifest.Manifest{}, err
 	}
 	result := manifest.Manifest{SchemaVersion: manifest.SchemaVersion, Models: []manifest.Model{}}
-	cache := openBuildCache(opts.CacheDir, opts.NoCache)
+	cache := openBuildCacheWithBlobStore(opts.CacheDir, opts.NoCache, store)
 	seen := map[string]string{}
 	dag := NewBuildDAG()
 	modelNodeIDs := make([]string, 0, len(inputs))
@@ -320,6 +330,8 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 
 	modelKey := computeModelCacheKey(opts, input, source, resolve)
 	if cachedModel, cachedWarnings, hit := cache.loadModel(modelKey, outDir); hit {
+		// The same cache entry can be restored in another checkout.
+		cachedModel.Source = filepath.ToSlash(input.Path)
 		return cachedModel, cachedWarnings, modelKey, nil
 	}
 	writtenFiles := map[string][]byte{}
@@ -553,7 +565,6 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 	}
 	payload := struct {
 		Name                  string          `json:"name"`
-		Source                string          `json:"source"`
 		LODRatios             []float64       `json:"lodRatios"`
 		NoLOD                 bool            `json:"noLod"`
 		NoTextures            bool            `json:"noTextures"`
@@ -568,7 +579,6 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 		LODDistanceScale      float64         `json:"lodDistanceScale"`
 	}{
 		Name:                  input.Name,
-		Source:                filepath.ToSlash(input.Path),
 		LODRatios:             ratios,
 		NoLOD:                 opts.NoLOD,
 		NoTextures:            opts.NoTextures,

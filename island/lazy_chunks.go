@@ -20,6 +20,7 @@ const (
 	LazyChunkGPUBVH           = scenechunks.GPUBVH
 	LazyChunkGI               = scenechunks.GI
 	LazyChunkPathTracer       = scenechunks.PathTracer
+	LazyChunkNeuralML         = scenechunks.NeuralML
 	LazyChunkElioVFX          = scenechunks.ElioVFX
 	LazyChunkElioSynth        = scenechunks.ElioSynth
 	LazyChunkWorldStream      = scenechunks.WorldStream
@@ -37,7 +38,7 @@ type LazyChunkSpec struct {
 }
 
 // LazyChunkSpecs returns the canonical ordered content-gated chunk metadata.
-// The public shape and eleven-feature ordering remain compatible.
+// New features follow the original eleven keys to preserve their order.
 func LazyChunkSpecs() []LazyChunkSpec {
 	var out []LazyChunkSpec
 	for _, spec := range scenechunks.Legacy() {

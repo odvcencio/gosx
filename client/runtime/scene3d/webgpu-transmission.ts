@@ -18,7 +18,8 @@ ${WGSL_TRANSMISSION_SCREEN_BINDINGS}fn transmissionEnvironment(ray: vec3f, rough
 }
 fn volumeThickness(uv: vec2f) -> f32 {
     var thickness = material.volume.x;
-    if (material.hasThicknessMap != 0u) { thickness *= clamp(textureSample(thicknessTex, thicknessSamp, uv).g, 0.0, 1.0); }
+    if (material.hasThicknessMap == 2u) { thickness *= gosxLobeMap(8, uv).g; }
+    else if (material.hasThicknessMap != 0u) { thickness *= clamp(textureSample(thicknessTex, thicknessSamp, uv).g, 0.0, 1.0); }
     return thickness;
 }
 fn volumeThicknessScale(m: mat4x4f) -> f32 {

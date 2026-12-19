@@ -17,6 +17,9 @@ type State struct {
 	NeedHashes     map[string]struct{}
 	PeerNeedHashes map[string]struct{}
 	PeerBloom      *BloomFilter
+	history        *HistoryCache
+	scanned        int
+	firstBloomSkip int // one-based index of the first tentative positive
 }
 
 func NewState() *State {
@@ -104,6 +107,8 @@ func (s *State) MarkPeerNeed(hash [32]byte) {
 	delete(s.KnownHashes, key)
 	delete(s.SentHashes, key)
 	s.PeerNeedHashes[key] = struct{}{}
+	// An explicit repair may refer to any entry in the scanned prefix.
+	s.scanned, s.firstBloomSkip = 0, 0
 }
 
 func (s *State) HasPeerNeed(hash [32]byte) bool {
@@ -125,6 +130,9 @@ func (s *State) MarkPeerBloom(filter *BloomFilter) {
 		copied = NewBloomFilterFromBytes(filter.Bytes(), filter.Size())
 	}
 	s.mu.Lock()
+	if s.firstBloomSkip > 0 && (copied == nil || s.PeerBloom == nil || copied.size != s.PeerBloom.size || !bytes.Equal(copied.bits, s.PeerBloom.bits)) {
+		s.scanned, s.firstBloomSkip = s.firstBloomSkip-1, 0
+	}
 	s.PeerBloom = copied
 	s.mu.Unlock()
 }
@@ -184,6 +192,10 @@ func (s *State) ShouldSend(heads [][32]byte, hasChanges bool) bool {
 	current := normalizeHeads(heads)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.shouldSendLocked(current, hasChanges)
+}
+
+func (s *State) shouldSendLocked(current [][32]byte, hasChanges bool) bool {
 	if !s.Initialized || hasChanges || len(s.NeedHashes) > 0 {
 		return true
 	}
@@ -215,6 +227,9 @@ func hashMapValues(values map[string]struct{}) [][32]byte {
 func normalizeHeads(heads [][32]byte) [][32]byte {
 	out := make([][32]byte, len(heads))
 	copy(out, heads)
+	if len(out) < 2 {
+		return out
+	}
 	sort.Slice(out, func(i, j int) bool {
 		return bytes.Compare(out[i][:], out[j][:]) < 0
 	})

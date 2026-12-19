@@ -36,15 +36,32 @@ func testBodyNormalizer(body []byte) (assetmeasure.Sizes, error) {
 	testBodySizes.Store(key, sizes)
 	return sizes, nil
 }
+
+// Catalog and HTTP fixtures encode thousands of tiny documents. Reuse the
+// encoder state, but keep each pair of output buffers owned by its caller.
+type fixtureEncoders struct {
+	gzip   *gzip.Writer
+	brotli *brotli.Writer
+}
+
+var fixtureEncoderPool = sync.Pool{New: func() any {
+	g, _ := gzip.NewWriterLevel(nil, gzip.BestCompression)
+	return &fixtureEncoders{g, brotli.NewWriterOptions(nil, brotli.WriterOptions{Quality: 11})}
+}}
+
 func testMeasureEncodings(body []byte) ([]byte, []byte) {
 	var gz, br bytes.Buffer
-	g, _ := gzip.NewWriterLevel(&gz, 9)
-	g.Header.OS = 255
-	g.Write(body)
-	g.Close()
-	b := brotli.NewWriterOptions(&br, brotli.WriterOptions{Quality: 11, LGWin: 0})
-	b.Write(body)
-	b.Close()
+	w := fixtureEncoderPool.Get().(*fixtureEncoders)
+	w.gzip.Reset(&gz)
+	w.gzip.Header.OS = 255
+	w.gzip.Write(body)
+	w.gzip.Close()
+	w.brotli.Reset(&br)
+	w.brotli.Write(body)
+	w.brotli.Close()
+	if len(body) <= 64<<10 {
+		fixtureEncoderPool.Put(w)
+	}
 	return gz.Bytes(), br.Bytes()
 }
 

@@ -239,6 +239,7 @@ function createWebGPURendererVM(opts = {}) {
     function sceneDetailVariantKey(k) { return "detail:" + k; }
     function sceneWebGPUSelenaSurfaceVariant() { return null; }
     function sceneShadowLightSpaceMatrix() { return new Float32Array(16); }
+    function sceneShadowMaskKey() { return 0; }
     function renderShadowPass() {}
     function wgpuInstancedPipelineParts(d, layout, detail, fragFn, kind) { return { name: kind || "pbr-instanced", layout, vertex: null, fragment: fragFn(d) }; }
   `;
@@ -385,11 +386,12 @@ test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile
   assert.deepEqual(JSON.parse(JSON.stringify(b6.texture)), { sampleType: "depth", viewDimension: "2d-array" });
   assert.deepEqual(JSON.parse(JSON.stringify(b7.sampler)), { type: "comparison" });
   assert.deepEqual(JSON.parse(JSON.stringify(b19.buffer)), { type: "uniform" });
-  assert.equal(frameLayout.desc.entries.find((e) => e.binding === 20), undefined);
+  const ltc = frameLayout.desc.entries.find((e: {binding:number}) => e.binding === 20);
+  assert.deepEqual(JSON.parse(JSON.stringify(ltc.buffer)), { type: "read-only-storage" });
   assert.equal(frameLayout.desc.entries.find((e) => e.binding === 21), undefined);
 
   assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(19\)\s*var<uniform>\s+shadowAtlas:\s*ShadowAtlasUniforms;/);
-  assert.doesNotMatch(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(20\)/);
+  assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(20\)\s*var<storage,\s*read>\s+rectLTCTable:\s*array<vec4u>;/);
   assert.doesNotMatch(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(21\)/);
   assert.match(ctx.WGSL_PBR_FRAGMENT, /fn shadowAtlasSampleTile\(atlas:\s*texture_depth_2d_array/);
   assert.match(ctx.WGSL_PBR_FRAGMENT, /textureSampleCompareLevel\(atlas,\s*samp,\s*suv,\s*0,\s*receiver\)/);
@@ -464,16 +466,21 @@ test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile
   assert.equal(bg.desc.entries.find((e) => e.binding === 6).resource, rendererState.shadowAtlas.atlasView());
   assert.equal(bg.desc.entries.find((e) => e.binding === 7).resource, gpuRes.comparisonSampler);
   assert.equal(bg.desc.entries.find((e) => e.binding === 19).resource.buffer, rendererState.shadowAtlas.uniformBuffer());
-  assert.equal(bg.desc.entries.find((e) => e.binding === 20), undefined);
+  const inactiveLTC = bg.desc.entries.find((e: {binding:number}) => e.binding === 20).resource;
+  assert.equal(inactiveLTC.buffer, gpuRes.lightStorageBuffer);
+  assert.equal(inactiveLTC.size, 16, "one neutral record when the scene has no rectangles");
   assert.equal(bg.desc.entries.find((e) => e.binding === 21), undefined);
 
   // When shadowAtlas is inactive, binding 6 falls back to legacy shadowView1 and binding 19 gets dummy uniforms.
   uniformState.shadowAtlasView = null;
   uniformState.shadowAtlasUniformBuffer = null;
   const csmSlot1View = texView();
+  const rectLTCBuffer = bufObj(65536);
+  Object.assign(gpuRes, {rectLTCBuffer});
   const bgCSM = ctx.createFrameBindGroup(uniformState, gpuRes, device, null, csmSlot1View, null);
   assert.equal(bgCSM.desc.entries.find((e) => e.binding === 6).resource, csmSlot1View);
   assert.equal(bgCSM.desc.entries.find((e) => e.binding === 19).resource.buffer, gpuRes.dummyShadowAtlasUniformBuffer);
+  assert.equal(bgCSM.desc.entries.find((e: {binding:number}) => e.binding === 20).resource.buffer, rectLTCBuffer);
 });
 
 test("3b. Fragment stage sampled textures and samplers across frame + material layouts stay within WebGPU 16-per-stage limit", () => {

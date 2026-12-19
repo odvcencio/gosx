@@ -603,6 +603,7 @@
         nowMS: nowMS,
         // Declarative scene seconds; telemetry retains the separate wall clock.
         sceneTime: clockSeconds,
+        inspectBuffer: inspectorOverlay?.inspectBuffer,
         oceanTier: sceneLowHardware() ? "low" : "high", warmup: sceneShaderWarmupFrame(mount, props, renderer), textAtlases: sceneRegisterTextAtlases(props, mount),
         clockRevision: clockSubmission.requested,
         displayDeltaMS: displayDeltaMS,
@@ -2597,6 +2598,7 @@
         lastPick: latestScenePickDetail || (pickHandle && typeof pickHandle.getSnapshot === "function" ? pickHandle.getSnapshot() : null),
       };
       if (mode !== "summary") {
+        if (renderer?.getGPUPassTiming) snapshot.gpuPasses = sceneDebugClone(renderer.getGPUPassTiming(), 1);
         snapshot.camera = currentMountedSceneCamera();
         snapshot.gpuResources = sceneDebugGPUResources(mount, canvas, renderer, latestBundle, viewport, labelLayer, rendererDiagnostics);
         snapshot.webgpuStats = sceneDebugClone(mount && mount.__gosxScene3DWebGPUStats, 3);
@@ -2628,9 +2630,9 @@
       props.inspector,
       typeof window !== "undefined" && window.__gosx_scene3d_inspector === true,
     );
-    inspectorOverlay = createSceneInspectorOverlay(mount, inspectorEnabled, function() {
-      return buildSceneDebugSnapshot("full");
-    });
+    inspectorOverlay = inspectorEnabled ? sceneMountInspector(mount, sceneState, () => buildSceneDebugSnapshot("full"),
+      () => renderer, () => latestScenePickDetail, () => scheduleRender("inspector"),
+      () => sceneFrameMeterStats(frameOwner, mount.__gosxScene3DRenderBackendTruth, mount.__gosxScene3DQualityState, viewport)) : null;
     let pendingMotionData: any = null;
     let pendingMotionHandle: any = null;
     // De-dupes the "audio" hub event below by AudioCue.Seq (scene/audio.go),
@@ -3207,7 +3209,7 @@
         sceneStateInstancedMeshesWithMaterials(sceneState),
         qualityScaledComputeParticles,
         sceneState.waterSystems,
-        sceneState.postEffects,
+        inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects,
         sceneState.postFXMaxPixels,
         sceneBool(props && Object.prototype.hasOwnProperty.call(props, "showGrid") ? props.showGrid : (props && props.debugGrid), false),
         {

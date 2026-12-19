@@ -224,6 +224,7 @@
     "uniform bool u_hasSpecularIntensityMap;",
     "uniform bool u_hasSpecularColorMap;",
     "uniform int u_pbrLobeMapMask;",
+    "uniform vec4 u_diffuseTransmission;",
     "",
     // Lights (max 8)
     "uniform int u_lightCount;",
@@ -239,7 +240,7 @@
     "uniform vec3 u_lightGroundColors[8];",
     "",
     // Environment
-    "uniform vec3 u_ambientColor; uniform int u_lightModel;",
+    "uniform vec3 u_ambientColor; uniform int u_lightModel; uniform vec4 u_probeSH[7];",
     "uniform float u_ambientIntensity;",
     "uniform vec3 u_skyColor;",
     "uniform float u_skyIntensity;",
@@ -324,13 +325,13 @@
     // penumbra from the receiver-to-blocker distance, and then PCF with a
     // filter radius scaled to the penumbra. When softness is 0 we skip the
     // search and take the four compared taps below.
-    // The no-softness shadow does by hand what WebGPU's linear comparison sampler does, with no extra sampler (this
-    // program already declares 16, the WebGL2 minimum): each tap compares the 2 by 2 texels around it with the
-    // reference depth (lit when the reference is nearer, WebGPU's "less") and blends the four 0-or-1 results by the
-    // bilinear weights. Four taps are WebGPU's kShadowHard4 (webgpu-shadows.ts) with y turned over (t = ndc.y * 0.5 + 0.5 here).
+    // Match WebGPU's linear comparison filter without a seventeenth sampler.
+    // A receiver clamped to the far plane must pass against a cleared texel (1 <= 1).
+    // Blend the four comparisons in each 2 by 2 footprint. Flip the WebGPU tap
+    // offsets vertically to account for the different texture origin.
     "const vec2 kShadowHard4[4] = vec2[](vec2(0.85, -0.35), vec2(-0.85, 0.35), vec2(-0.35, -0.85), vec2(0.35, 0.85));",
     "float shadowLit(highp sampler2DArray shadowMap, ivec2 texel, int layer, ivec2 last, float reference) {",
-    "    return reference < texelFetch(shadowMap, ivec3(clamp(texel, ivec2(0), last), layer), 0).r ? 1.0 : 0.0;",
+    "    return reference <= texelFetch(shadowMap, ivec3(clamp(texel, ivec2(0), last), layer), 0).r ? 1.0 : 0.0;",
     "}",
     "float shadowTap(highp sampler2DArray shadowMap, vec2 uv, int layer, float reference) {",
     "    ivec2 size = textureSize(shadowMap, 0).xy;",
@@ -494,26 +495,26 @@
     "    if (dot(u_cut[1].xyz, v_worldPosition) + u_cut[1].w > 0.0) discard;",
     "    if (dot(u_cut[0].xyz, v_worldPosition) + u_cut[0].w > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= u_cut[2].x) discard;",
     "    gosxSpecularOutput = vec4(0.0);",
-    // Resolve material properties, sampling textures when available.
+    GLSL_RELIEF_INPUT,
     "    vec3 albedo = u_albedo;",
     "    albedo *= v_instanceColor.rgb;",
     "    float texAlpha = 1.0;",
     "    if (u_hasAlbedoMap) {",
-    "        vec4 texAlbedo = texture(u_albedoMap, v_uv);",
+    "        vec4 texAlbedo = texture(u_albedoMap, materialUV);",
     "        albedo *= texAlbedo.rgb;",
     "        texAlpha = texAlbedo.a;",
     "    }",
     "",
-    "    float roughness = u_roughness;",
+    "    vec3 orm = vec3(1.0); float roughness = u_roughness;",
     "    if (u_hasRoughnessMap) {",
-    "        roughness *= texture(u_roughnessMap, v_uv).g;",
+    "        orm = texture(u_roughnessMap, materialUV).rgb; roughness *= orm.g;",
     "    }",
     "    roughness = clamp(roughness, 0.04, 1.0);",
-    "    float volumePathLength = volumeThickness(v_uv) * volumeThicknessScale(u_modelMatrix);",
+    "    float volumePathLength = volumeThickness(materialUV) * volumeThicknessScale(u_modelMatrix);",
     "",
     "    float metalness = u_metalness;",
-    "    if (u_hasMetalnessMap) {",
-    "        metalness *= texture(u_metalnessMap, v_uv).b;",
+    "    if (packedORM) { metalness *= orm.b; } else if (u_hasMetalnessMap) {",
+    "        metalness *= texture(u_metalnessMap, materialUV).b;",
     "    }",
     "    metalness = clamp(metalness, 0.0, 1.0);",
     "",
@@ -529,13 +530,13 @@
     "        discard;",
     "    }",
     "",
-    "    float ambientOcclusion = 1.0;",
+    "    float ambientOcclusion = packedORM ? mix(1.0, orm.r, clamp(u_occlusionStrength, 0.0, 1.0)) : 1.0;",
     "#if GOSX_HDR_IBL",
     "    if (u_hasOcclusionMap) {",
     // KHR occlusion contract: occludedColor = mix(color, color * sample,
     // strength) — i.e. the sampled AO blends toward full strength rather
     // than always applying at 100%.
-    "        float occlusionSample = clamp(texture(u_occlusionMap, v_uv).r, 0.0, 1.0);",
+    "        float occlusionSample = clamp(texture(u_occlusionMap, materialUV).r, 0.0, 1.0);",
     "        ambientOcclusion = mix(1.0, occlusionSample, clamp(u_occlusionStrength, 0.0, 1.0));",
     "    }",
     "#endif",
@@ -553,10 +554,10 @@
     "    if (u_hasEmissiveColor) {",
     "        emissiveColor = u_emissiveColor;",
     "        if (u_hasEmissiveMap) {",
-    "            emissiveColor *= texture(u_emissiveMap, v_uv).rgb;",
+    "            emissiveColor *= texture(u_emissiveMap, materialUV).rgb;",
     "        }",
     "    } else if (u_hasEmissiveMap) {",
-    "        emissiveColor = texture(u_emissiveMap, v_uv).rgb;",
+    "        emissiveColor = texture(u_emissiveMap, materialUV).rgb;",
     "    } else {",
     "        emissiveColor = albedo;",
     "    }",
@@ -565,7 +566,7 @@
     "    if (u_unlit) {",
     "        vec3 color = albedo + emissiveColor * emissiveStrength;",
     "        float opacity = u_opacity;",
-    "        gosxApplyCustomFragment(color, opacity, normalize(v_normal), v_worldPosition, v_uv);",
+    "        gosxApplyCustomFragment(color, opacity, normalize(v_normal), v_worldPosition, materialUV);",
     "        fragColor = vec4(u_outputLinear == 0 ? gosxEncodeSRGB(color) : color, masked ? 1.0 : opacity * v_instanceColor.a * blendTexAlpha);",
     "        gosxSpecularOutput = vec4(0.0, 0.0, 0.0, fragColor.a);",
     "        return;",
@@ -580,7 +581,7 @@
     "        vec3 T = normalize(v_tangent);",
     "        vec3 B = normalize(v_bitangent) * (gl_FrontFacing ? 1.0 : -1.0);",
     "        mat3 TBN = mat3(T, B, N);",
-    "        vec3 mapNormal = texture(u_normalMap, v_uv * u_normalUVScale).rgb * 2.0 - 1.0;",
+    "        vec3 mapNormal = texture(u_normalMap, materialUV * u_normalUVScale).rgb * 2.0 - 1.0;",
     "        mapNormal.xy *= u_normalScale;",
     "        N = normalize(TBN * mapNormal);",
     "    }",
@@ -604,7 +605,7 @@
     // metallic mix so direct light, the diffuse weight and split-sum IBL all
     // honour it while the fully-metal branch stays independent.
     "    if (u_hasSpecularIntensityMap) {",
-    "        float specTex = texture(u_specularIntensityMap, v_uv).a;",
+    "        float specTex = texture(u_specularIntensityMap, materialUV).a;",
     "        specF0 *= specTex;",
     "        specF90 *= specTex;",
     "    }",
@@ -617,7 +618,7 @@
     // exact-zero texel yields exact-zero F0, and the -1e30 sentinel maps to
     // exact zero. specF90 already carries the intensity-map alpha.
     "    if (u_hasSpecularColorMap) {",
-    "        vec3 texColor = texture(u_specularColorMap, v_uv).rgb;",
+    "        vec3 texColor = texture(u_specularColorMap, materialUV).rgb;",
     "        vec3 texF0 = vec3(0.0);",
     "        if (texColor.r == 1.0) { texF0.r = specF0.r; }",
     "        else if (texColor.r > 0.0 && u_specularColorLog.r > -1e29) { texF0.r = exp2(min(u_specularColorLog.r + log2(texColor.r), 0.0)) * specF90; }",
@@ -638,13 +639,21 @@
     "    vec3 geoN = gl_FrontFacing ? normalize(v_normal) : -normalize(v_normal);",
     "    vec3 baseT = normalize(v_tangent);",
     "    vec3 baseB = normalize(v_bitangent);",
-    "    vec3 gosxLobeResult = gosxSetupLobes(geoN, N, baseT, baseB, v_uv, surfaceClearcoatRoughness, u_clearcoatNormalScale, u_sheenRoughness, u_sheenColor, surfaceSheen, u_iridescenceThicknessMin, u_iridescenceThicknessMax, u_anisotropy, u_anisotropyRotation, surfaceTransmission, u_pbrLobeMapMask);",
+    "    vec3 gosxLobeResult = gosxSetupLobes(geoN, N, baseT, baseB, materialUV, surfaceClearcoatRoughness, u_clearcoatNormalScale, u_sheenRoughness, u_sheenColor, surfaceSheen, u_iridescenceThicknessMin, u_iridescenceThicknessMax, u_anisotropy, u_anisotropyRotation, surfaceTransmission, u_pbrLobeMapMask);",
     "    surfaceClearcoatRoughness = gosxLobeResult.x;",
     "    float transmission = gosxLobeResult.y * (1.0 - metalness);",
+    "    vec4 thin = gosxDiffuseTransmission(materialUV, u_diffuseTransmission, u_pbrLobeMapMask);",
+    "    vec3 frontAlbedo = albedo * (1.0 - thin.a), tint = thin.rgb * thin.a, envAlbedo = frontAlbedo + tint;",
+    "    vec3 back = tint * (1.0 - metalness) * (1.0 - transmission) * (1.0 - max(specF0.x, max(specF0.y, specF0.z)));",
     "    float iridescence = clamp(u_iridescence, 0.0, 1.0);",
     "    if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), u_iridescenceIOR, gosxLobeResult.z, F0, NoV), iridescence); }",
     "    GosxLayer gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);",
     "    vec3 Lo = vec3(0.0); vec3 indirectLight = vec3(0.0);",
+    "    if (u_probeSH[6].w > 0.0) {",
+    "        vec4 linearSH = vec4(N, 1.0); vec4 quadraticSH = N.xyzz * N.yzzx;",
+    "        vec3 probeDiffuse = max(vec3(0.0), vec3(dot(u_probeSH[0], linearSH), dot(u_probeSH[1], linearSH), dot(u_probeSH[2], linearSH)) + vec3(dot(u_probeSH[3], quadraticSH), dot(u_probeSH[4], quadraticSH), dot(u_probeSH[5], quadraticSH)) + u_probeSH[6].rgb * (N.x * N.x - N.y * N.y));",
+    "        if (u_lightModel == 1) { indirectLight += probeDiffuse; } else { Lo += envAlbedo * probeDiffuse; }",
+    "    }",
     "    vec3 specularRadiance = vec3(0.0);",
     "    vec3 specularEnvironment = vec3(0.0);",
     "",
@@ -663,7 +672,8 @@
     "",
     // Ambient light (type 0): add flat contribution, no BRDF.
     "        if (lightType == 0) {",
-    "            if (u_lightModel == 1) { indirectLight += lightColor * intensity; } else { Lo += albedo * lightColor * intensity; }",
+    "            if ((int(u_probeSH[6].w) & (1 << i)) != 0) continue;",
+    "            if (u_lightModel == 1) { indirectLight += lightColor * intensity; } else { Lo += envAlbedo * lightColor * intensity; }",
     "            continue;",
     "        }",
     "",
@@ -671,13 +681,23 @@
     "        if (lightType == 4) {",
     "            float hBlend = N.y * 0.5 + 0.5;",
     "            vec3 hemiColor = mix(u_lightGroundColors[i], lightColor, hBlend);",
-    "            if (u_lightModel == 1) { indirectLight += hemiColor * intensity; } else { Lo += albedo * hemiColor * intensity; }",
+    "            Lo += (mix(lightColor, u_lightGroundColors[i], hBlend) - hemiColor) * intensity * tint * (1.0 - metalness) * (1.0 - transmission);",
+    "            if (u_lightModel == 1) { indirectLight += hemiColor * intensity; } else { Lo += envAlbedo * hemiColor * intensity; }",
     "            continue;",
     "        }",
     "",
     "        vec3 L;",
     "        float attenuation = 1.0;",
     "",
+    "        if (lightType == 5) {",
+    "            vec3 panelSpecular;",
+    "            vec3 panel = gosxRectLight(u_lightPositions[i] - v_worldPosition, u_lightDirections[i],",
+    "                vec2(u_lightAngles[i],u_lightPenumbras[i]), N, V, frontAlbedo * (1.0 - metalness), back,",
+    "                roughness, F0, F90, panelSpecular);",
+    "            Lo += panel * lightColor * intensity;",
+    "            specularRadiance += panelSpecular * lightColor * intensity;",
+    "            continue;",
+    "        }",
     "        if (lightType == 1) {",
     // Directional light.
     "            L = normalize(-u_lightDirections[i]);",
@@ -703,11 +723,8 @@
     "            attenuation = pointLightAttenuation(dist, u_lightRanges[i], u_lightDecays[i]);",
     "        }",
     "",
-    "        float NdotL = max(dot(N, L), 0.0);",
-    // Cook-Torrance GGX with multiscatter energy and the clear-coat layer;
-    // the diffuse weight is (1 - maxRGB(dielectric Fresnel)) * (1 - metalness).
-    "        vec3 specular;",
-    "        vec3 brdf = gosxDirectBRDF(N, V, L, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer, specular);",
+    "        float NdotL = dot(N, L);",
+    "        if (NdotL <= 0.0 && thin.a == 0.0) continue;",
     // Shadow attenuation follows the light associated with each slot.
     "        float shadow = 1.0;",
     "        if (u_receiveShadow && (lightType == 1 || lightType == 3)) {",
@@ -717,8 +734,10 @@
     "                shadow = shadowFactorSlot1(viewDepth);",
     "            }",
     "        }",
-    "",
-    "        vec3 radiance = lightColor * intensity * attenuation;",
+    "        if (NdotL <= 0.0) { Lo += back * lightColor * intensity * attenuation * shadow * (-NdotL / PI); continue; }",
+    "        vec3 specular;",
+    "        vec3 brdf = gosxDirectBRDF(N, V, L, frontAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer, specular);",
+    GLSL_RELIEF_SHADOW, "        vec3 radiance = lightColor * intensity * attenuation;",
     "        Lo += brdf * radiance * NdotL * shadow;",
     "        specularRadiance += specular * radiance * NdotL * shadow;",
     "    }",
@@ -729,7 +748,7 @@
     "    vec3 ambient;",
     "#if GOSX_HDR_IBL",
     "    if (u_hasIBL) {",
-    "        ambient = gosxImageLight(N, V, NoV, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer, specularEnvironment) * u_envIntensity;",
+    "        ambient = gosxImageLight(N, V, NoV, envAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer, specularEnvironment) * u_envIntensity;",
     "        specularEnvironment *= u_envIntensity;",
     "    } else",
     "#endif",
@@ -742,7 +761,8 @@
     // few texels — a cheap substitute for a proper convolved irradiance map,
     // instead of resampling the sharp, unblurred radiance at the normal.
     "        vec3 envIrrad = textureLod(u_envMap, envEquirectUV(Nr), u_envMapMaxLod).rgb;",
-    "        vec3 envDiffuse = envIrrad * albedo;",
+    "        vec3 envDiffuse = envIrrad * frontAlbedo;",
+    "        if (thin.a > 0.0) envDiffuse += textureLod(u_envMap, envEquirectUV(-Nr), u_envMapMaxLod).rgb * tint;",
     // Specular reflection: walk the mip chain by roughness so rough
     // surfaces blur into the environment instead of mirror-sampling it.
     "        vec3 envSpecular = textureLod(u_envMap, envEquirectUV(Rr), roughness * u_envMapMaxLod).rgb;",
@@ -767,7 +787,13 @@
     "        vec3 envDiffuse = u_ambientColor * u_ambientIntensity",
     "                        + u_skyColor * u_skyIntensity * hemi",
     "                        + u_groundColor * u_groundIntensity * (1.0 - hemi);",
-    "        vec3 hemiBase = envDiffuse * albedo * (1.0 - transmission) * (u_lightModel == 1 ? 1.0 - metalness : 1.0);",
+    "        vec3 hemiBase = (envDiffuse * frontAlbedo + (u_ambientColor * u_ambientIntensity + u_skyColor * u_skyIntensity * (1.0 - hemi) + u_groundColor * u_groundIntensity * hemi) * tint) * (1.0 - transmission) * (u_lightModel == 1 ? 1.0 - metalness : 1.0);",
+    "        if (u_lightModel == 1) {",
+    "            float r = clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0);",
+    "            vec3 skyReflection = u_ambientColor * u_ambientIntensity + mix(u_groundColor * u_groundIntensity, u_skyColor * u_skyIntensity, r);",
+    "            specularEnvironment = skyReflection * fresnelSchlickRoughness(NoV, F0, F90, roughness) * (1.0 - roughness * 0.65);",
+    "            hemiBase += specularEnvironment;",
+    "        }",
     "        float hemiSheenPeak = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z));",
     "        if (hemiSheenPeak > 0.0001) {",
     "            float hemiSheenE = gosxSheenAlbedo(NoV, gosxSheenRoughness);",
@@ -789,7 +815,7 @@
     "        }",
     "#endif",
     "    }",
-    "    if (u_lightModel == 1) { ambient += indirectLight * albedo * (1.0 - metalness) * (1.0 - transmission); }",
+    "    if (u_lightModel == 1) { ambient += indirectLight * envAlbedo * (1.0 - metalness) * (1.0 - transmission); }",
     "#if GOSX_HDR_IBL",
     "    ambient *= ambientOcclusion;",
     "    specularEnvironment *= ambientOcclusion;",
@@ -1531,22 +1557,29 @@
   // caller-supplied bind hook.
   var SHADOW_IDENTITY_MODEL_MATRIX = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
+  function sceneShadowLayerKey(state: any, layer: any, matrix: any, objects: any[], instances: any) {
+    // Every cascade uses the same scratch options. The hash mixes absent values as zero.
+    const opts = state.hashOptions ||= {};
+    opts.cascadeIndex = layer.cascadeIndex;
+    opts.splitNear = layer.splitNear;
+    opts.splitFar = layer.splitFar;
+    opts.shadowSize = layer.size;
+    opts.skipStatic = layer.skipStatic === true;
+    opts.instancedMeshes = instances;
+    opts.geometryGeneration = sceneShadowGeometryGeneration(state);
+    const hash = sceneShadowPassHash(matrix, objects, opts);
+    opts.instancedMeshes = null;
+    return (hash ^ state.maskKey) >>> 0;
+  }
+
   function renderSceneShadowPass(gl: any, shadowProgram: any, shadowResources: any, lightMatrix: any, bundle: any, shadowState: any, bindDirectCaster: any, drawInstancedCaster: any) {
     if (!scenePBRPassReady(gl, shadowProgram)) return;
-    var meshObjectsForHash = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
-    // The static layer ignores the camera, so its pass key is the static key (light direction, size and
-    // static casters), not the depth metrics the cascade hash reads. The cascades leave static casters out
-    // while the layer holds a map (shadowResources.skipStatic).
-    var staticLayer = shadowResources && shadowResources.staticLayer === true, skipStatic = shadowResources && shadowResources.skipStatic === true;
-    var passHash = staticLayer ? shadowResources.staticKey : sceneShadowPassHash(lightMatrix, meshObjectsForHash, {
-      cascadeIndex: shadowResources && typeof shadowResources.cascadeIndex === "number" ? shadowResources.cascadeIndex : 0,
-      splitNear: shadowResources && typeof shadowResources.splitNear === "number" ? shadowResources.splitNear : 0,
-      splitFar: shadowResources && typeof shadowResources.splitFar === "number" ? shadowResources.splitFar : 0,
-      shadowSize: shadowResources && typeof shadowResources.size === "number" ? shadowResources.size : 0,
-      instancedMeshes: bundle.instancedMeshes,
-      skipStatic: skipStatic,
-      geometryGeneration: sceneShadowGeometryGeneration(shadowState),
-    });
+    // A static map is camera-independent. The cascades skip its casters.
+    const objects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
+    const staticLayer = shadowResources.staticLayer === true, skipStatic = shadowResources.skipStatic === true;
+    const passHash = staticLayer ? shadowResources.staticKey :
+      sceneShadowLayerKey(shadowState, shadowResources, lightMatrix, objects, bundle.instancedMeshes);
+    shadowState.pendingMask = false;
     if (shadowResources._lastPassHash === passHash) {
       return;
     }
@@ -1570,25 +1603,10 @@
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.BLEND);
 
-    // Cull the LIT face and keep the face that points away from the light.
-    //
-    // The call below discards front-facing triangles, so the map records the far
-    // wall of a caster instead of the near one. The recorded depth then sits a
-    // caster thickness beyond the receiver, which is the standard mitigation for
-    // peter-panning. The earlier comment here said "cull back faces", which
-    // names the opposite operation; the call was always right and the words were
-    // wrong.
-    //
-    // This only works because 12-scene-geometry.ts winds its solids
-    // counter-clockwise as seen from outside, and WebGL treats
-    // counter-clockwise as front-facing by default. This file sets no
-    // frontFace, so that default is load-bearing. render/bundle keeps the
-    // OPPOSITE face; render/bundle/shadow_drift_test.go pins both and states
-    // why they differ.
+    // The depth-only pass records the back wall of outward CCW meshes.
+    // The cutout shader below also handles single, two-sided sheets.
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.FRONT);
-
-    var objects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
 
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
@@ -1598,6 +1616,7 @@
         if (!obj.castShadow) continue;
         if (skipStatic && sceneShadowIsStaticCaster(obj)) continue;
       }
+      if (shadowState.maskKey && sceneDrawShadowCutout(gl, shadowState, obj, bundle, lightMatrix, shadowProgram, bindDirectCaster)) continue;
       if (objectIsSkinned(obj) && drawSceneSkinnedShadowCaster(gl, shadowState, obj, lightMatrix, shadowProgram)) continue;
       if (typeof drawInstancedCaster === "function" && drawInstancedCaster(obj, lightMatrix)) continue;
 
@@ -1654,6 +1673,7 @@
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (staticLayer) shadowResources._lastPassHash = passHash;
+    if (shadowState.pendingMask) shadowResources._lastPassHash = null;
   }
 
   // Skinned casters draw their animated pose: the depth program applies the colour pass's joint palette to the
@@ -1685,10 +1705,13 @@
   }
 
   // The depth program of skinned casters: the shadow vertex shader with the joint palette.
-  function createSceneSkinnedShadowProgram(gl: any) {
+  function sceneSkinnedShadowVertexSource() {
     var skin = "(a_weights.x * gosxJointMatrix(int(a_joints.x)) + a_weights.y * gosxJointMatrix(int(a_joints.y)) + a_weights.z * gosxJointMatrix(int(a_joints.z)) + a_weights.w * gosxJointMatrix(int(a_joints.w)))";
-    var source = SCENE_SHADOW_VERTEX_SOURCE.replace("void main() {", "in vec4 a_joints;\nin vec4 a_weights;\n" + SCENE_GLSL_JOINT_PALETTE + "\nvoid main() {")
+    return SCENE_SHADOW_VERTEX_SOURCE.replace("void main() {", "in vec4 a_joints;\nin vec4 a_weights;\n" + SCENE_GLSL_JOINT_PALETTE + "\nvoid main() {")
       .replace("(u_modelMatrix * vec4", "(u_modelMatrix * " + skin + " * vec4");
+  }
+  function createSceneSkinnedShadowProgram(gl: any) {
+    const source = sceneSkinnedShadowVertexSource();
     return scenePBRCreateShaderProgram(gl, source, SCENE_SHADOW_FRAGMENT_SOURCE, "Skinned shadow shader", function(program: any, vertexShader: any, fragmentShader: any) {
       var uniforms = scenePBRProgramLocations(gl, program, "lightViewProjection modelMatrix jointTexture jointTexCount");
       uniforms.jointMatrices = gl.getUniformLocation(program, "u_jointMatrices[0]");
@@ -4287,6 +4310,7 @@
       scalar(prog, "u_focusDistance", sceneNumber(effect.focusDistance, 8.0));
       scalar(prog, "u_aperture", sceneNumber(effect.aperture, 0.04));
       scalar(prog, "u_maxBlur", sceneNumber(effect.maxBlur, 8.0));
+      scalar(prog, "u_blades", Math.max(0, Math.min(12, sceneNumber(effect.blades, 6))));
       scalar(prog, "u_near", Math.max(0.0001, sceneNumber(camera && camera.near, 0.05)));
       scalar(prog, "u_far", Math.max(0.1, sceneNumber(camera && camera.far, 128)));
       return finishPostPass(targetFBO);
@@ -4357,7 +4381,7 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
         return temporalEnabled;
       },
-      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { temporal.motion(bundle, helpers, sceneFBO); },
+      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { return temporal?.motion(bundle, helpers, sceneFBO); },
       diagnostics: function() {
         var hdrSupported = Boolean(sceneFBO && sceneFBO.hdrSupported);
         return {
@@ -4554,273 +4578,6 @@
     };
   }
 
-  // --- Texture Management ---
-
-  // Load and cache a WebGL2 texture from a URL. Returns a record
-  // { texture, loaded, failed } that updates asynchronously.
-  function scenePBRTextureLooksHDR(url: any) {
-    var key = typeof url === "string" ? url.trim().toLowerCase() : "";
-    return key.endsWith(".hdr") || key.indexOf(".hdr?") >= 0 || key.indexOf(".hdr#") >= 0;
-  }
-
-  // KTX2 block-texture path.
-  //
-  // 19a-scene-ktx2.ts publishes window.__gosx_scene3d_ktx2 and ships in the
-  // lazily fetched glTF chunk, because only a model asset carries a .ktx2
-  // texture. Resolve the reader at call time and fall back to the image path
-  // when the chunk is absent.
-  function scenePBRIsKTX2URL(url: any) {
-    return typeof url === "string" && /\.ktx2(\?|#|$)/.test(url);
-  }
-
-  function scenePBRKTX2API() {
-    return typeof window !== "undefined" && window.__gosx_scene3d_ktx2
-      ? window.__gosx_scene3d_ktx2
-      : null;
-  }
-
-  function scenePBRTextureLive(record: any) {
-    return record && !record.disposed && !(record.generation && record.generation.disposed);
-  }
-
-  function scenePBRNotifyTextureSettled(record: any, key: string | undefined = undefined, error: any = undefined) {
-    if (!scenePBRTextureLive(record)) return;
-    if (key !== undefined) {
-      record.failed = true;
-      record.error = error && error.message || String(error);
-      try { console.warn("[gosx] texture " + key + " failed: " + record.error); } catch (_error) {}
-    }
-    var generation = record.generation;
-    if (generation && typeof generation.onResourceReady === "function") generation.onResourceReady();
-  }
-
-  // Loading a new placeholder and settling an image both happen while another
-  // material may own the active unit. These uploads never change that unit;
-  // restore its target binding even when upload fails.
-  function scenePBRTextureUpload(gl: WebGL2RenderingContext, target: number, upload: () => void) {
-    const binding = gl.getParameter(target === gl.TEXTURE_CUBE_MAP ? gl.TEXTURE_BINDING_CUBE_MAP : gl.TEXTURE_BINDING_2D);
-    try {
-      upload();
-    } finally {
-      gl.bindTexture(target, binding);
-    }
-  }
-
-  // scenePBRUploadKTX2Texture fetches, decodes and uploads one KTX2 container
-  // into an existing texture record.
-  //
-  // Every failure sets record.failed and warns. It never sets record.loaded
-  // with the 1x1 white placeholder still bound, because a blank texture that
-  // reports success hides the fault. Three failures reach here: a fetch that
-  // does not return 200, a context without the compressed-format extension,
-  // and a level whose byte length disagrees with its block arithmetic.
-  // The signature is (context, url, record), the same shape the WebGPU
-  // uploader uses, because both are published on the one gate global. The
-  // texture object rides in record.texture.
-  function scenePBRUploadKTX2Texture(gl: any, url: any, record: any) {
-    var ktx2 = scenePBRKTX2API();
-    if (!ktx2 || typeof ktx2.load !== "function" || typeof ktx2.uploadWebGL2 !== "function") {
-      record.failed = true;
-      return Promise.resolve(record);
-    }
-    return ktx2.load(url).then(function(image: any) {
-      if (!scenePBRTextureLive(record)) {
-        return record;
-      }
-      var target = image.faces === 6 ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
-      scenePBRTextureUpload(gl, target, function() {
-        ktx2.uploadWebGL2(gl, image, { texture: record.texture });
-        // The decoder starts clamped; restore the material sampler and filters.
-        var sampler = target === gl.TEXTURE_2D && record.descriptor || {};
-        scenePBRTextureParameters(gl, image.levels.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
-          sampler.wrapS, target, gl.LINEAR, sampler.wrapT);
-      });
-      if (scenePBRTextureLive(record)) {
-        Object.assign(record, { width: image.width, height: image.height, faces: image.faces,
-          levels: image.levels.length, vkFormat: image.vkFormat, target: target,
-          keyValues: image.keyValues || {}, ktx2: true, loaded: true });
-        scenePBRNotifyTextureSettled(record);
-      }
-      return record;
-    }).catch(function(error: any) {
-      scenePBRNotifyTextureSettled(record, url, error);
-      return record;
-    });
-  }
-
-  function scenePBRLoadHDRTexture(gl: any, key: string, texture: any, record: any): boolean {
-    if (typeof gl.getExtension !== "function" || !gl.getExtension("OES_texture_float_linear")) {
-      scenePBRNotifyTextureSettled(record, key, "this context cannot linearly filter half-float HDR textures");
-      return true;
-    }
-    const win: any = typeof window !== "undefined" ? window : {};
-    win.__gosx_scene3d_api.loadHDR(key)
-      .then(function([buffer, api]: [ArrayBuffer, any]) {
-        if (!scenePBRTextureLive(record)) return;
-        const linear: any = api.linear(api.parse(buffer));
-        if (!scenePBRTextureLive(record)) return;
-        if (!linear || !linear.pixels || !(Number(linear.width) > 0) || !(Number(linear.height) > 0)) {
-          throw new Error("HDR decoder returned invalid linear pixels");
-        }
-        scenePBRTextureUpload(gl, gl.TEXTURE_2D, function() {
-          if (!scenePBRTextureLive(record)) return;
-          gl.bindTexture(gl.TEXTURE_2D, texture);
-          if (gl._gosxCBF === undefined) gl._gosxCBF = typeof gl.getExtension === "function" ? gl.getExtension("EXT_color_buffer_float") : null;
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F || 0x881A, linear.width, linear.height, 0, gl.RGBA, gl.FLOAT, linear.pixels);
-          if (gl._gosxCBF && typeof gl.generateMipmap === "function" && gl.LINEAR_MIPMAP_LINEAR !== undefined) { gl.generateMipmap(gl.TEXTURE_2D); record.levels = Math.floor(Math.log2(Math.max(1, linear.width, linear.height))) + 1; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); } else { gl.texParameteri(gl.TEXTURE_2D, 0x813D, 0); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); }
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); });
-        if (!scenePBRTextureLive(record)) return;
-        Object.assign(record, { loaded: true, width: linear.width, height: linear.height,
-          hdr: true, colorSpace: "linear", format: "rgba16f" });
-        scenePBRNotifyTextureSettled(record);
-      })
-      .catch(function(error: any) { scenePBRNotifyTextureSettled(record, key, error); });
-    return true;
-  }
-
-  function scenePBRUploadImageTexture(gl: any, record: any, image: any) {
-    if (!scenePBRTextureLive(record)) return;
-    var srgb = record.descriptor.colorSpace === "srgb";
-    try {
-      scenePBRTextureUpload(gl, gl.TEXTURE_2D, function() {
-        gl.bindTexture(gl.TEXTURE_2D, record.texture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? (gl.SRGB8_ALPHA8 || 0x8C43) : (gl.RGBA8 || 0x8058), gl.RGBA, gl.UNSIGNED_BYTE, image);
-        // WebGL2 permits repeating and mipmapping NPOT images as well.
-        if (typeof gl.generateMipmap === "function" && gl.LINEAR_MIPMAP_LINEAR !== undefined) {
-          gl.generateMipmap(gl.TEXTURE_2D);
-          record.levels = Math.floor(Math.log2(Math.max(1, image.width, image.height))) + 1;
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-          // The extension is queried once per context; the cache key is an expando on gl.
-          if (gl._gosxAniso === undefined) gl._gosxAniso = typeof gl.getExtension === "function" ? gl.getExtension("EXT_texture_filter_anisotropic") : null;
-          var aniso = gl._gosxAniso;
-          if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1));
-        } else {
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        }
-      });
-      Object.assign(record, { colorSpace: record.descriptor.colorSpace, format: srgb ? "srgb8-alpha8" : "rgba8",
-        width: image.naturalWidth || image.width || 0, height: image.naturalHeight || image.height || 0, loaded: true });
-    } catch (error) {
-      scenePBRNotifyTextureSettled(record, record.src, error);
-      return;
-    }
-    scenePBRNotifyTextureSettled(record);
-  }
-
-  function scenePBRTextureDescriptor(raw: any, url: any, fallbackRole: any, fallbackColorSpace: any) {
-    var descriptor = raw && typeof raw === "object" ? raw : {}; const wrap = (value: any) => [33071, 33648, 10497].indexOf(value) >= 0 ? value : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071);
-    return {
-      uri: (typeof sceneTextAtlasURL === "function" ? sceneTextAtlasURL : String)(typeof descriptor.uri === "string" && descriptor.uri.trim() ? descriptor.uri.trim() : String(url || "").trim()),
-      role: typeof descriptor.role === "string" ? descriptor.role.trim().toLowerCase() : String(fallbackRole || ""),
-      colorSpace: typeof descriptor.colorSpace === "string" && descriptor.colorSpace.trim()
-        ? descriptor.colorSpace.trim().toLowerCase()
-        : String(fallbackColorSpace || "linear"),
-      view: typeof descriptor.view === "string" && descriptor.view.trim() ? descriptor.view.trim().toLowerCase() : "2d",
-      format: typeof descriptor.format === "string" ? descriptor.format.trim().toLowerCase() : "",
-      mipLevels: Math.max(0, Math.floor(sceneNumber(descriptor.mipLevels, 0))),
-      width: Math.max(0, Math.floor(sceneNumber(descriptor.width, 0))),
-      height: Math.max(0, Math.floor(sceneNumber(descriptor.height, 0))),
-      faces: Math.max(0, Math.floor(sceneNumber(descriptor.faces, 0))),
-      wrapS: wrap(descriptor.wrapS),
-      wrapT: wrap(descriptor.wrapT),
-    };
-  }
-
-  function scenePBRTextureCacheKey(descriptor: any) {
-    return [
-      descriptor.uri,
-      descriptor.role,
-      descriptor.colorSpace,
-      descriptor.view,
-      descriptor.format,
-      descriptor.width,
-      descriptor.height,
-      descriptor.faces,
-      descriptor.mipLevels,
-      descriptor.wrapS,
-      descriptor.wrapT,
-    ].join("\u0000");
-  }
-
-  function scenePBRStartTextureLoad(gl: any, record: any) {
-    const key = record.src, target = record.target, texture = record.texture;
-    if (scenePBRTextureLooksHDR(key) && scenePBRLoadHDRTexture(gl, key, texture, record)) return;
-    if (scenePBRIsKTX2URL(key) && scenePBRKTX2API()) {
-      scenePBRUploadKTX2Texture(gl, key, record);
-      return;
-    }
-    if (target === gl.TEXTURE_CUBE_MAP) {
-      Object.assign(record, { failed: true, error: "cube descriptors require a KTX2 upload path" });
-    } else if (typeof Image === "function") {
-      const image = new Image();
-      record.image = image;
-      image.onload = function() {
-        if (record.image === image) scenePBRUploadImageTexture(gl, record, image);
-      };
-      image.onerror = function() {
-        if (record.image !== image || !scenePBRTextureLive(record)) return;
-        record.failed = true;
-        scenePBRNotifyTextureSettled(record);
-      };
-      image.crossOrigin = "anonymous";
-      image.src = key;
-    }
-  }
-
-  function scenePBRLoadTexture(gl: any, url: any, cache: any, rawDescriptor: any, fallbackRole: any = undefined, fallbackColorSpace: any = undefined, retryFailed = false) {
-    if (!cache) return null;
-    const textureMap = cache;
-    var descriptor = scenePBRTextureDescriptor(rawDescriptor, url, fallbackRole, fallbackColorSpace);
-    const key = descriptor.uri;
-    if (!key) {
-      return null;
-    }
-    var cacheKey = scenePBRTextureCacheKey(descriptor);
-    const cached = textureMap.get(cacheKey);
-    if (cached) {
-      if (retryFailed && cached.failed && scenePBRTextureLive(cached)) {
-        cached.failed = false;
-        cached.loaded = false;
-        cached.error = undefined;
-        scenePBRStartTextureLoad(gl, cached);
-      }
-      return cached;
-    }
-
-    const texture = gl.createTexture();
-    var target = descriptor.view === "cube" ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D;
-    const record = {
-      texture: texture,
-      src: key,
-      descriptor: descriptor,
-      target: target,
-      loaded: false,
-      levels: 1,
-      failed: false,
-      generation: textureMap._gosxGeneration || null,
-      disposed: false,
-    };
-    textureMap.set(cacheKey, record);
-
-    // Initialize without replacing any sampler belonging to a live material.
-    scenePBRTextureUpload(gl, target, function() {
-      gl.bindTexture(target, texture);
-      const cube = target === gl.TEXTURE_CUBE_MAP, ph = new Uint8Array([255, 255, 255, 255]);
-      for (var face = 0; face < (cube ? 6 : 1); face++) gl.texImage2D(cube ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + face : gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, ph);
-      scenePBRTextureParameters(gl, gl.LINEAR, cube ? gl.CLAMP_TO_EDGE : descriptor.wrapS, target, gl.LINEAR, cube ? gl.CLAMP_TO_EDGE : descriptor.wrapT);
-      if (cube && gl.TEXTURE_WRAP_R !== undefined) gl.texParameteri(target, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
-    });
-
-    scenePBRStartTextureLoad(gl, record);
-    return record;
-  }
-
-  // Bind a texture record to a specific sampler unit.
-  function scenePBRBindTexture(gl: any, unit: any, texture: any, target?: any) {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(target || gl.TEXTURE_2D, texture);
-  }
-
   // --- Shader Program ---
 
   // Normal-incidence dielectric Fresnel for an authored material IOR:
@@ -4947,7 +4704,7 @@
   function scenePBRCacheBaseUniforms(gl: any, program: any) {
     const sh = (s: number) => "shadowMap shadowLightIndex shadowCascades hasShadow shadowSoftness lightSpaceMatrices shadowCascadeSplits shadowBias staticShadowMatrix staticShadow".replace(/\S+/g, k => k + s);
     const lt = "*lightTypes *lightPositions *lightDirections *lightColors *lightIntensities *lightRanges *lightDecays *lightAngles *lightPenumbras *lightGroundColors";
-    var uniforms: any = scenePBRTagUBOs(gl, program, scenePBRProgramLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor cut alphaCutoff specularF0 specularF90 specularColorLog specularIntensityMap hasSpecularIntensityMap specularColorMap hasSpecularColorMap " + sh(0) + " " + sh(1) + " " + lt));
+    var uniforms: any = scenePBRTagUBOs(gl, program, scenePBRProgramLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition relief diffuseTransmission albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel probeSH ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor cut alphaCutoff specularF0 specularF90 specularColorLog specularIntensityMap hasSpecularIntensityMap specularColorMap hasSpecularColorMap " + sh(0) + " " + sh(1) + " " + lt));
     return uniforms;
   }
 
@@ -6277,7 +6034,7 @@
     h = Math.imul((h ^ count) >>> 0, 16777619) >>> 0;
     for (var i = 0; i < count; i++) {
       var l = lightArray[i];
-      var sub = (l && typeof l._lightHash === "number") ? l._lightHash : hashLightContent(l);
+      var sub = (l && typeof l._lightHash === "number" && l.kind !== "light-probe") ? l._lightHash : hashLightContent(l);
       h = Math.imul((h ^ (sub >>> 0)) >>> 0, 16777619) >>> 0;
     }
     var envSub = (environment && typeof environment._envHash === "number")
@@ -6329,6 +6086,11 @@
 
     if (!uniforms._hasLightsUBO && !uniforms._hasFrameUBO) gl.uniform1i(uniforms.lightCount, count);
     const physical = scenePBRUploadLightModel(gl, uniforms, environment);
+    if (uniforms.probeSH != null) {
+      const sh = scenePackProbeSH(uniforms._probeSH, lightArray, count, physical);
+      if (sh) gl.uniform4fv(uniforms.probeSH, sh);
+      uniforms._probeSH = sh?.[27] ? sh : undefined;
+    }
     if (uniforms._hasLightsUBO) return;
     // Share parsed colors among lights within this upload.
     var colorCache = {};
@@ -6336,7 +6098,7 @@
     scenePBRUploadLegacyAmbient(gl, uniforms, environment, colorCache, physical);
   }
 
-  const scenePBRLegacyLightTypes = new Map([["ambient", 0], ["light-probe", 0], ["directional", 1], ["spot", 3], ["hemisphere", 4]]);
+  const scenePBRLegacyLightTypes = new Map([["ambient", 0], ["light-probe", 0], ["directional", 1], ["spot", 3], ["hemisphere", 4], ["rect-area", 5]]);
   function scenePBRUploadLegacyLight(gl: any, uniforms: any, light: any, i: number, colorCache: any, physical: boolean) {
     var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
     const lightType = light ? scenePBRLegacyLightTypes.get(kind) ?? 2 : 0;
@@ -6348,8 +6110,8 @@
     gl.uniform1f(uniforms.lightIntensities[i], light ? sceneNumber(light.intensity, 1) : 0);
     gl.uniform1f(uniforms.lightRanges[i], light ? sceneNumber(light.range, 0) : 0);
     gl.uniform1f(uniforms.lightDecays[i], light ? sceneNumber(light.decay, 2) : 2);
-    gl.uniform1f(uniforms.lightAngles[i], light ? sceneNumber(light.angle, 0) : 0);
-    gl.uniform1f(uniforms.lightPenumbras[i], light ? sceneNumber(light.penumbra, 0) : 0);
+    gl.uniform1f(uniforms.lightAngles[i], lightType === 5 ? sceneNumber(light.width, 1) : light ? sceneNumber(light.angle, 0) : 0);
+    gl.uniform1f(uniforms.lightPenumbras[i], lightType === 5 ? sceneNumber(light.height, 1) : light ? sceneNumber(light.penumbra, 0) : 0);
     var gc = light ? scenePBRLightColor(colorCache, light.groundColor, [0, 0, 0, 1], physical) : [0, 0, 0];
     gl.uniform3f(uniforms.lightGroundColors[i], gc[0], gc[1], gc[2]);
   }
@@ -7825,8 +7587,9 @@
 
     // Local texture cache for this renderer instance.
     const textureCache: any = Object.assign(new Map(), { _gosxPBRLobeAtlasRes: lobeResources, _gosxSelenaEnvironment: null as { info: number[]; [slot: string]: any } | null, _gosxSelenaLighting: null as any, _gosxSelenaLightingInput: null as any, _sceneTextureEpoch: 0, _gosxGeneration: {
-      disposed: false,
+      disposed: false, shadowRevision: 0,
       onResourceReady: function() {
+        textureCache._gosxGeneration.shadowRevision++;
         textureCache._sceneTextureEpoch++;
         if (canvas && typeof canvas.dispatchEvent === "function") {
           const event = typeof CustomEvent === "function"
@@ -7850,7 +7613,13 @@
 
     // Persistent shadow pass state — reuses one GL buffer and one scratch
     // Float32Array across all objects and lights, grown as needed.
-    var shadowState: any = { buffer: gl.createBuffer(), scratch: null, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer, drawInstancedMeshCasters: drawInstancedShadowCasters, instancedGeometry: getInstancedGeometry };
+    var shadowState: any = {
+      buffer: gl.createBuffer(), scratch: null, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute,
+      indices: bindScenePBRDirectIndexBuffer, drawInstancedMeshCasters: drawInstancedShadowCasters, instancedGeometry: getInstancedGeometry,
+      batches: rigidObjectBatches, textures: textureCache, drawBatch(batch: any, shader: any, allowed: any) {
+        bindAndDrawRigidBatch(batch, shader, allowed); rigidFrameShadowDraws++;
+      },
+    };
 
 	    // Pre-allocated scratch buffers for view/projection matrices (Fix 8).
 	    var scratchViewMatrix = new Float32Array(16);
@@ -7948,43 +7717,7 @@
       uniforms._lastMaterialTextureEpoch = textureEpoch;
       if (!uniforms._hasMaterialUBO) scenePBRUploadLegacyMaterial(gl, uniforms, mat);
 
-      // Bind texture maps. Each map uses a dedicated texture unit.
-      var textureMaps = textureCache && textureCache._pbrTextureMaps;
-      if (!textureMaps) {
-        textureMaps = [
-          ["texture", { unit: 0 }], ["normalMap", { unit: 1 }],
-          ["roughnessMap", { unit: 2 }], ["metalnessMap", { unit: 3 }],
-          ["emissiveMap", { unit: 4 }], ["occlusionMap", { unit: 5, hdrOnly: true }],
-          ["specularIntensityMap", { descriptor: "specularIntensity", role: "specular-intensity", unit: SCENE_TEXTURE_UNIT_MATERIALS.specularIntensity }],
-          ["specularColorMap", { descriptor: "specularColor", role: "specular-color", unit: SCENE_TEXTURE_UNIT_MATERIALS.specularColor }],
-          ["thicknessMap", { descriptor: "thickness", role: "data", colorSpace: "linear", unit: SCENE_TEXTURE_UNIT_MATERIALS.thickness }],
-        ].map(scenePBRTextureMap);
-        if (textureCache) textureCache._pbrTextureMaps = textureMaps;
-      }
-      var loadedMask = 0;
-      for (var ti = 0; ti < textureMaps.length; ti++) {
-        var tm = textureMaps[ti];
-        if (tm.hdrOnly && !scenePBRHDRIBLAvailable(gl)) continue;
-        var descriptor = mat.textureDescriptors && mat.textureDescriptors[tm.descriptor];
-        var url = descriptor && typeof descriptor.uri === "string" && descriptor.uri.trim()
-          ? descriptor.uri.trim()
-          : mat[tm.prop];
-        if (sceneWebGLBindDataTextureSlot(gl, mat, tm, descriptor, url, uniforms, selenaPlaceholderTexture, textureCache)) { if (ti < 8) loadedMask |= 1 << ti; continue; }
-        var rawRec = url ? scenePBRLoadTexture(gl, url, textureCache, descriptor, tm.role, tm.colorSpace) : null;
-        if (rawRec && !rawRec.loaded && !rawRec.failed) {
-          uniforms._lastMaterialTexturesReady = false;
-        }
-        var record = sceneWebGLRetainPrevPBRTex(gl, textureCache, mat, tm, url, rawRec), loaded = Boolean(record && record.texture && record.loaded);
-        if (ti < 8 && loaded) loadedMask |= 1 << ti;
-        if (!uniforms._hasMaterialUBO || ti >= 8) gl.uniform1i(uniforms[tm.has], loaded ? 1 : 0);
-        // Bind pending/placeholder textures on each slot's own unit so Selena
-        // surface shaders never sample aliased unit 0 before images finish loading.
-        scenePBRBindMaterialSlot(gl, uniforms, tm, record, selenaPlaceholderTexture);
-      }
-      uniforms._uboLoadedMask = loadedMask; if (textureCache) textureCache._gosxLoadedMask = loadedMask;
-      const lobeReady = { ready: true };
-      uniforms._uboLobeMapMask = sceneWebGLSafeUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);
-      if (!lobeReady.ready) uniforms._lastMaterialTexturesReady = false;
+      scenePBRBindMaterialTextures(gl, uniforms, mat, textureCache, selenaPlaceholderTexture);
       uploadCustomUniforms(gl, uniforms, mat.customUniforms);
     }
 
@@ -8119,7 +7852,7 @@
       layer.lightMatrix = raw;
       layer.biasScale = sceneShadowCascadeBiasScale(sceneShadowLightSpaceMatrix(candidate.light, sceneBounds), raw);
       layer.staticLayer = true;
-      layer.staticKey = sceneShadowStaticKey(bundle, candidate.light, size);
+      layer.staticKey = (sceneShadowStaticKey(bundle, candidate.light, size) ^ shadowState.maskKey) >>> 0;
       var before = layer._lastPassHash;
       renderSceneShadowPass(gl, shadowProgram, layer, raw, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch);
       slot.staticReady = layer._lastPassHash === layer.staticKey;
@@ -8223,6 +7956,7 @@
           });
         }
 
+        shadowState.maskKey = sceneShadowMaskKey(bundle, textureCache._gosxGeneration.shadowRevision, shadowCandidates.length > 0);
         var negotiatedCounts = shadowCandidates.length > 0
           ? scenePBRNegotiateShadowCascades(
               shadowCandidates.map(function (c) { return c.requestedCascades; }),
@@ -8320,10 +8054,10 @@
         renderW = scaled.width;
         renderH = scaled.height;
         renderTarget = Object.assign({}, scaled, { linear: frameLinear });
-        var requestedPostAA = sceneWebGLRequestedPostAA(postEffects);
+        var requestedPostAA = sceneWebGLRequestedPostAA(postEffects, frameMeta);
         var temporalRequested = requestedPostAA.temporalRequested, spatialRequested = requestedPostAA.spatialRequested;
         var temporalActive = false;
-        if (temporalRequested) {
+        if (temporalRequested || requestedPostAA.motionRequested) {
           temporalActive = postProcessor.prepareTemporal(postEffects, projMatrix, viewMatrix, !hasLineData && (frameMeta?.compositeOverWater !== true), bundle.lights);
           if (temporalActive) sceneMat4MultiplyInto(scratchSelenaViewProjection, projMatrix, viewMatrix);
         } else postProcessor.resetTemporal();
@@ -8410,19 +8144,19 @@
       // Draw opaque pass.
       applyBlendMode(gl, "opaque");
       applyDepthMode(gl, "opaque");
-      drawPBRObjectList(gl, drawList.opaque, bundle, materials, frameMeta?.frameRequest);
+      drawPBRObjectList(drawList.opaque, bundle, materials, frameMeta?.frameRequest, true);
       } // end if (hasPBRData)
       const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
-      const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(gl, list, bundle, materials) }, v, p) });
+      const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLDraw(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
         meta: frameMeta, aspect, linear: frameLinear, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
       // Shared water must be present in the opaque capture sampled by glass.
       scenePBRCompositePass(gl, frameMeta, renderTarget);
-      // The ocean owns a program and texture unit zero. Restore the PBR pass
-      // and invalidate material bindings before drawing glass against it.
-      gl.useProgram(program); window.__gosx_scene3d_crowd_api?.webgl(gl, Object.assign({ proj: projMatrix, time: bundle.timeSeconds }, extraCfg)); // Environment.Crowds (crowd-glsl.ts)
+      // Crowds and translucent meshes select their own programs. Water and
+      // the composite pass may have overwritten the material texture units.
+      window.__gosx_scene3d_crowd_api?.webgl(gl, Object.assign({ proj: projMatrix, time: bundle.timeSeconds }, extraCfg));
       if (bundle.environment && bundle.environment.ocean || scenePBRHasComposite(frameMeta)) textureCache._sceneTextureEpoch++;
 
       if (transmissionSettings.screen) { transmissionResources.capture(renderTarget); sceneWebGLSyncEngineTextures(textureCache, null, transmissionResources); }
@@ -8431,7 +8165,7 @@
       for (const pass of ["alpha", "additive"]) {
         if (drawList && drawList[pass].length > 0) {
           applyBlendMode(gl, pass); applyDepthMode(gl, pass);
-          drawPBRObjectList(gl, drawList[pass], bundle, materials, frameMeta?.frameRequest);
+          drawPBRObjectList(drawList[pass], bundle, materials, frameMeta?.frameRequest);
         }
         drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, pass);
       }
@@ -8462,7 +8196,9 @@
 
       // Apply post-processing chain if active.
       if (usePostProcessing && postProcessor) {
-        if (temporalActive) postProcessor.temporalMotion(bundle, motionHelpers); exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam); var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, meta: frameMeta });
+        var velocityView = postProcessor.temporalMotion(bundle, motionHelpers);
+        exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam);
+        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, meta: frameMeta, velocityView });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {
@@ -8473,9 +8209,7 @@
           webglRenderTruthStats.postDOMRegionBoundedSkips = sceneNumber(postResult.postDOMRegionBoundedSkips, 0);
           webglRenderTruthStats.postDOMRegionBoundedPixels = sceneNumber(postResult.postDOMRegionBoundedPixels, 0);
         }
-        // Re-activate the PBR program for the next frame since post-processing
-        // switches to its own shader programs.
-        gl.useProgram(program);
+        // The next frame selects its program before uploading mesh uniforms.
       } else if (webglRenderTruth().enabled()) {
         // A scene with NO authored post effects publishes an empty chain, not
         // a stale one from a previous bundle. "post-authored=0" and
@@ -9149,37 +8883,51 @@
           rigidShadowProgram = createSceneShadowProgram(gl, true, false);
           if (!rigidShadowProgram || rigidShadowProgram.attributes.instanceMatrix < 0) { rigidShadowProgramFailed = true; continue; }
         }
-        const ip = rigidShadowProgram;
+        const mask = shadowState.maskKey ? sceneShadowCutout(gl, shadowState, bundle.materials?.[mesh.materialIndex || 0], "instanced") : null;
+        if (mask === false) continue;
+        const ip = mask ? mask.shader : rigidShadowProgram;
         if (!scenePBRPassReady(gl, ip)) { complete = false; continue; }
         const prep = prepareInstancedTransformsClamped(mesh, i, instanceCount);
         if (!prep) continue;
         const transformData = prep.transformData;
         instanceCount = prep.instanceCount;
-        gl.useProgram(ip.program); bound = true;
-        gl.uniformMatrix4fv(ip.uniforms.lightViewProjection, false, lightMatrix);
         const allowed: any = { [ip.attributes.position]: true };
         allowMat4(allowed, ip.attributes.instanceMatrix);
         const positionCapacity = bindInstancedVertexAttribute(ip.attributes.position, geom.positions, 3, [0, 0, 0]);
         if (positionCapacity <= 0) continue;
+        const colors = mask && sceneInstancedColorBuffer(mesh, instanceCount, prep.owner);
+        if (mask) {
+          allowed[ip.attributes.uv] = true;
+          bindInstancedVertexAttribute(ip.attributes.uv, geom.uvs, 2, [0, 0]);
+          if (colors) allowed[ip.attributes.instanceColor] = true;
+          else { gl.disableVertexAttribArray(ip.attributes.instanceColor); gl.vertexAttrib4f(ip.attributes.instanceColor, 1, 1, 1, 1); }
+          sceneBindShadowCutout(gl, shadowState, mask, lightMatrix);
+        } else {
+          gl.useProgram(ip.program);
+          gl.uniformMatrix4fv(ip.uniforms.lightViewProjection, false, lightMatrix);
+        }
+        bound = true;
         sceneDisableUnownedVertexAttribArrays(allowed);
         gl.bindBuffer(gl.ARRAY_BUFFER, uploadInstancedStream(mesh, i, "transforms", transformData));
         bindInstanceMatrixAttributes(ip.attributes.instanceMatrix);
+        if (colors) bindInstanceColors(ip, uploadInstancedStream(mesh, i, "colors", colors));
         sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, Math.min(geom.vertexCount, positionCapacity), instanceCount, sceneCachedBuffer);
+        if (colors) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
+        if (mask) gl.enable(gl.CULL_FACE);
       }
       if (bound) gl.useProgram(shadowProgram.program);
       return complete;
     }
 
-    function drawRigidPBRBatch(batch: any, bundle: any, mat: any, uploadFrameUniforms: any, frameRequest: any) {
+    function drawRigidPBRBatch(batch: any, mat: any, switchPBRProgram: any, frameRequest: any) {
       if (batch.motion) prepareCrowdMotionShaders();
       const ip = pbrDetailLobeProgram(mat, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced", function() {
         return batch.motion ? createScenePBRCrowdMotionProgram(gl, Boolean(mat && mat.detail), true) : createScenePBRInstancedProgram(gl, Boolean(batch.atlas), Boolean(mat && mat.detail), true);
       }) || (batch.motion ? crowdMotionProgram : batch.atlas ? (crowdProgram as any) : ensureInstancedProgram());
       if (!scenePBRPassReady(gl, ip) || !batch.motion && ip.attributes.instanceMatrix < 0) return false;
       const obj = batch.objects[0];
-      gl.useProgram(ip.program);
-      uploadFrameUniforms(ip.uniforms); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
+      switchPBRProgram(ip, true);
       uploadPBRMaterial(ip.program, ip.uniforms, mat, obj.materialIndex);
       if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
       gl.uniform1i(ip.uniforms.receiveShadow, obj.receiveShadow ? 1 : 0);
@@ -9208,7 +8956,6 @@
       rigidFrameInstances += batch.count;
       webglRenderTruthStats.meshDrawn += batch.count;
       gl.depthMask(true);
-      gl.useProgram(program);
       return true;
     }
 
@@ -9249,9 +8996,8 @@
       if (a.weights >= 0) { gl.disableVertexAttribArray(a.weights); gl.vertexAttrib4f(a.weights, 0, 0, 0, 0); }
     }
 
-    function drawPBRObjectList(gl: any, objectList: any, bundle: any, materials: any, frameRequest: any = null) {
-
-      gl.useProgram(program);
+    function drawPBRObjectList(objectList: any, bundle: any, materials: any, frameRequest: any = null, staticBound = false) {
+      if (!staticBound) gl.useProgram(program);
       var lastMaterialIndex = -1;
       // Track which program is currently bound so we can switch between
       // the static PBR program and the skinned variant per object.
@@ -9260,6 +9006,15 @@
       var currentUniforms = uniforms;
 
       function uploadFrameUniformsForProgram(targetUniforms: any) { if (!targetUniforms._hasFrameUBO) gl.uniform3f(targetUniforms.cameraPosition, _frameCam.x, _frameCam.y, _frameCam.z); uploadSceneFrameTo(targetUniforms, bundle); }
+
+      // Keep adjacent batches on their instanced program. The next direct
+      // draw switches back through this same state, as does the pass exit.
+      function switchPBRProgram(p: any, syncFrame: any) {
+        if (currentProgram === p.program) return;
+        gl.useProgram(p.program); currentProgram = p.program; currentAttribs = p.attributes; currentUniforms = p.uniforms;
+        if (syncFrame) { uploadFrameUniformsForProgram(currentUniforms); sceneWebGLSafeBindProgramUBOs(gl, currentProgram); }
+        lastMaterialIndex = -1;
+      }
 
       for (var i = 0; i < objectList.length; i++) {
         const obj = objectList[i];
@@ -9273,10 +9028,7 @@
         const rigidProgram = rigidBatch ? (rigidBatch.motion ? crowdMotionProgram : rigidBatch.atlas ? (crowdProgram as any) : rigidBatch.count > 1 ? ensureInstancedProgram() : null) : null;
         if (rigidProgram && (rigidBatch.motion || rigidProgram.attributes.instanceMatrix >= 0)) {
           if (obj !== rigidBatch.objects[0]) continue;
-          if (drawRigidPBRBatch(rigidBatch, bundle, mat, uploadFrameUniformsForProgram, frameRequest)) {
-            currentProgram = program;
-            currentAttribs = attribs;
-            currentUniforms = uniforms;
+          if (drawRigidPBRBatch(rigidBatch, mat, switchPBRProgram, frameRequest)) {
             lastMaterialIndex = -1;
             continue;
           }
@@ -9356,12 +9108,6 @@
           reportWebGLMeshMaterialFallback(mat, isSkinned);
         }
 
-        function switchPBRProgram(p: any, syncFrame: any) {
-          if (currentProgram === p.program) return;
-          gl.useProgram(p.program); currentProgram = p.program; currentAttribs = p.attributes; currentUniforms = p.uniforms;
-          if (syncFrame) { uploadFrameUniformsForProgram(currentUniforms); sceneWebGLSafeBindProgramUBOs(gl, currentProgram); }
-          lastMaterialIndex = -1;
-        }
         // Switch to skinned program if this object has skin data.
         if (customProgram) {
           switchPBRProgram(customProgram, true);
@@ -9372,9 +9118,9 @@
         } else if (isSkinned) {
           var sp = ensureSkinnedProgram();
           if (sp) switchPBRProgram(sp, true);
-          else isSkinned = false;
+          else { isSkinned = false; switchPBRProgram(pbrProgram, false); }
         } else {
-          switchPBRProgram({ program, attributes: attribs, uniforms }, false);
+          switchPBRProgram(pbrProgram, false);
         }
 
         // Upload material uniforms only when the material changes.
@@ -9837,7 +9583,7 @@
         gl.polygonOffset(sceneOverlayBias().slope, sceneOverlayBias().units);
         if (step.mode === "bias") gl.enable(gl.POLYGON_OFFSET_FILL);
         if (step.mesh) { overlayOnly = step.mesh; drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "overlay"); overlayOnly = null; }
-        else drawPBRObjectList(gl, step.objects, bundle, materials, frameMeta?.frameRequest);
+        else drawPBRObjectList(step.objects, bundle, materials, frameMeta?.frameRequest);
         gl.disable(gl.POLYGON_OFFSET_FILL);
       }
       if (steps.length > 0) gl.depthFunc(gl.LEQUAL);
@@ -10012,7 +9758,7 @@
         retireWebGLDirectMeshEntry(pair[0], pair[1]);
       }
       webGLTelemetryAttributeCache = Object.create(null);
-      for (const b of [positionBuffer, normalBuffer, uvBuffer, tangentBuffer, jointsBuffer, weightsBuffer, shadowState.buffer]) if (b) gl.deleteBuffer(b);
+      for (const b of [positionBuffer, normalBuffer, uvBuffer, tangentBuffer, jointsBuffer, weightsBuffer, shadowState.buffer, shadowState.maskUV]) if (b) gl.deleteBuffer(b);
       gl.deleteTexture(selenaPlaceholderTexture);
       for (const buf of pointsEntryBuffers) gl.deleteBuffer(buf);
       for (const c of [pointsEntryBuffers, instancedStreamRecords, rigidBatchRecords, meshColorVisibility, rigidObjectBatches, staticPointEntries, activeStaticPointEntries, staticPointKeyedVBOs, activeStaticPointKeys]) c.clear();
@@ -10027,7 +9773,9 @@
         if (record) { record.disposed = true; if (record.image) record.image.onload = record.image.onerror = null; if (record.texture) gl.deleteTexture(record.texture); }
       }
       textureCache.clear();
-      if (shadowState && shadowState.skinnedProgram) { gl.deleteProgram(shadowState.skinnedProgram); shadowState.skinnedProgram = null; }
+      disposeOwnedProgram(shadowState.skinnedProgram);
+      for (const p of Object.values(shadowState.masks || {})) disposeOwnedProgram(p);
+      shadowState.masks = shadowState.skinnedProgram = null;
       for (var si = 0; si < shadowSlots.length; si++) { disposeShadowSlot(gl, shadowSlots[si]); shadowSlots[si] = null; }
       if (postProcessor) { postProcessor.dispose(); postProcessor = null; }
       for (const p of [rigidShadowProgram, shadowProgram, skinnedProgram, pointsProgram, instancedProgram]) disposeOwnedProgram(p);
@@ -10117,7 +9865,7 @@
       drawnPostEffects: function() { return lastPostEffects; },
       renderSurfaces: renderSurfaces,
       dispose: function() { frameTimer.dispose(); dispose(); },
-      textureReadiness: function() { var pending = 0, failed = 0; textureCache.forEach(function(record: any) { if (record && typeof record === "object") { if (record.failed) failed++; else if (record.loaded === false) pending++; } }); return { pending: pending, failed: failed }; }, diagnostics: diagnostics, iblStatus: function() { return uniforms._gosxIBLDiagnostics || null; }, shaderPrograms: function() { const q = scenePBRCompileContext(gl); return { total: q.total, pending: q.pending.size, failed: q.failed }; },
+      textureReadiness: function() { return scenePBRTextureReadiness(textureCache); }, diagnostics: diagnostics, iblStatus: function() { return uniforms._gosxIBLDiagnostics || null; }, shaderPrograms: function() { const q = scenePBRCompileContext(gl); return { total: q.total, pending: q.pending.size, failed: q.failed }; },
       type: "webgl-pbr",
       textureVariantContext: textureVariantContext,
     };
@@ -10285,7 +10033,6 @@
   function sceneWebGLSyncFrameMeta(tc: any, t: any, b: any) { tc.time = t; tc.exposure = sceneNumber(b && b.environment && b.environment.exposure, 1); }
   function sceneWebGLInitEngineTextures(tc: any) { if (tc) tc._gosxSelenaEngineTextures = { planarReflection: null, opaqueColor: null, opaqueDepth: null }; }
   function sceneWebGLSyncEngineTextures(tc: any, ref: any, tr: any) { var e = tc && tc._gosxSelenaEngineTextures; if (!e) return; if (ref) Object.assign(e, { planarReflection: ref.planar || null, opaqueColor: ref.color || null, opaqueDepth: ref.depth || null }); var tt = tr && tr.texture && tr.texture(); if (tt) e.opaqueColor = tt; }
-  function sceneWebGLBindDataTextureSlot(gl: any, mat: any, tm: any, desc: any, url: any, uniforms: any, ph: any, tc: any) { if (!url || typeof url !== "string") return false; if (url.indexOf("gosx:data:") === 0) { gl.uniform1i(uniforms[tm.has], typeof sceneDataTextureBind === "function" && sceneDataTextureBind(gl, null, tm.unit, uniforms[tm.sampler], mat, Object.assign({ name: tm.descriptor }, desc), ph) ? 1 : 0); return true; } return sceneWebGLBindElioUrl(gl, tm.unit, uniforms[tm.sampler], uniforms[tm.has], url, tc, ph); }
   function sceneWebGLDirectAttrKey(n: any) { return n === "position" ? "positions" : n === "normal" ? "normals" : n === "uv" ? "uvs" : n === "tangent" ? "tangents" : ""; }
   function sceneWebGLBindTangents(n: any, b: any, dv: any, run: any) { if (n !== "tangent" || !b.worldMeshTangents || dv) return false; run(); return true; }
   function sceneWebGLSetDefaultSelenaAttr(gl: any, loc: any, n: any) { if (n === "uv") gl.vertexAttrib2f(loc, 0, 0); else if (n === "tangent") gl.vertexAttrib4f(loc, 1, 0, 0, 1); else gl.vertexAttrib3f(loc, 0, 0, n === "normal" ? 1 : 0); }
@@ -10293,17 +10040,6 @@
   function sceneWebGLWithDoubleSided(gl: WebGL2RenderingContext, mesh: any, mat: any, run: () => void) { var off = Boolean((mesh?.doubleSided || mat?.doubleSided) && gl.isEnabled(gl.CULL_FACE)); if (off) gl.disable(gl.CULL_FACE); try { run(); } finally { if (off) gl.enable(gl.CULL_FACE); } }
   function sceneWebGLDrawPBRMesh(gl: WebGL2RenderingContext, obj: any, mat: any, draw: any) { var ref = draw[0], idx = draw[1], cnt = draw[2]; sceneWebGLWithDoubleSided(gl, obj, mat, () => { sceneWebGLBeginReflectedFrontFace(gl, ref); if (idx > 0) gl.drawElements(gl.TRIANGLES, idx, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, cnt); sceneWebGLEndReflectedFrontFace(gl, ref); }); }
   function sceneWebGLInitPostProcessor(gl: WebGL2RenderingContext, hooks: any, create: any) { hooks.resolveUniform._bindPostTextures = (p: any, layout: any, mat: any) => sceneWebGLBindSelenaTextures(gl, { program: p, layout }, mat, hooks.textureCache, hooks.placeholder); return create(gl, hooks.resolveUniform); }
-  function sceneWebGLUploadCustomPost(gl: WebGL2RenderingContext, p: any, effect: any, resolveSelenaUniform: any) {
-    var material = { customUniforms: effect.uniforms || {} }, layout = effect.shaderLayout;
-    var fields = (layout && layout.uniformBlock && Array.isArray(layout.uniformBlock.fields)) ? layout.uniformBlock.fields : [];
-    for (var fi = 0; fi < fields.length; fi++) {
-      var field = fields[fi]; if (!field || typeof field.name !== "string") continue;
-      var loc = sceneWaterUniformLocation(gl, p.program, field.name); if (!loc) continue;
-      var val = typeof resolveSelenaUniform === "function" ? resolveSelenaUniform(material, layout, field, null) : selenaPostFallbackUniformValue(material, layout, field);
-      if (val == null) continue; sceneSelenaUploadUniform(gl, loc, field.type, val, field.count);
-    }
-    if (typeof resolveSelenaUniform === "function") resolveSelenaUniform._bindPostTextures?.(p, layout, material);
-  }
   function sceneWebGLSelenaDecodeHexColor(value: any): number[] | null { var fn: any = sceneWebGLSelenaDecodeHexColor; var cache: Map<string, number[]> = fn._cache || (fn._cache = new Map<string, number[]>());
     if (typeof value !== "string") return null; var key: string = value.trim(); var cached: number[] | undefined = cache.get(key); if (cached) return cached.slice();
     var m: any = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.exec(key);
@@ -10350,7 +10086,7 @@
   }
   function sceneWebGLCachedUniformLocation(gl: any, p: any, n: any) { var l = p._customUniformLocs || (p._customUniformLocs = Object.create(null)); return n in l ? l[n] : (l[n] = gl.getUniformLocation(p.program, n)); }
   function sceneWebGLSyncElioGraphs(gl: any, owner: any, bundle: any, cam: any, tc: any, time: any, disposeOnly: any) { var bag = tc ? (tc._gosxElioExports = Object.create(null)) : null, api = window.__gosx_elio_graph; if (disposeOnly || !api?.syncSceneGraphs) { if (owner) owner._gosxElioLastTime = null; api?.syncSceneGraphs?.(owner, null, "webgl2", null, null, true); return; } var prev = owner && owner._gosxElioLastTime, clock = typeof prev === "number" ? Math.max(0, time - prev) : 0, dt = Math.min(0.25, clock); if (owner) owner._gosxElioLastTime = time; var nodePose = function(id: any) { var reg = window.__gosx_scene3d_node_poses; return reg && reg[id] ? reg[id] : null; }; if (bag) Object.assign(bag, api.syncSceneGraphs(owner, bundle?.computeGraphs, "webgl2", { gl: gl, caps: typeof sceneWaterGLFloatCaps !== "undefined" ? sceneWaterGLFloatCaps : null, textureCache: tc, nodePose: nodePose }, { time: time, dt: dt, accumulateDt: clock, cameraX: cam ? Number(cam.x) || 0 : 0, cameraY: cam ? Number(cam.y) || 0 : 0, cameraZ: cam ? Number(cam.z) || 0 : 0, nodePose: nodePose }) || {}, owner?.fft?.exports?.() ? { ocean: owner.fft.exports() } : {}); }
-  function sceneWebGLBindElioUrl(gl: any, unit: any, samplerLoc: any, hasLoc: any, url: any, tc: any, ph: any) { var trimmed = typeof url === "string" ? url.trim() : "", parts = trimmed.startsWith("gosx:elio:") ? trimmed.slice(10).split(":") : trimmed.startsWith("elio:") ? trimmed.slice(5).split(":") : null; if (!parts || parts.length < 2) return false; var exp = tc?._gosxElioExports?.[parts[0]]?.[parts.slice(1).join(":")]; if (hasLoc != null) gl.uniform1i(hasLoc, exp && exp.tex ? 1 : 0); scenePBRBindTexture(gl, unit, (exp && exp.tex) || ph, gl.TEXTURE_2D); if (samplerLoc != null) gl.uniform1i(samplerLoc, unit); return true; }
+  function sceneWebGLBindElioUrl(gl: any, unit: any, samplerLoc: any, hasLoc: any, url: any, tc: any, ph: any, status = false) { var trimmed = typeof url === "string" ? url.trim() : "", parts = trimmed.startsWith("gosx:elio:") ? trimmed.slice(10).split(":") : trimmed.startsWith("elio:") ? trimmed.slice(5).split(":") : null; if (!parts || parts.length < 2) return false; var exp = tc?._gosxElioExports?.[parts[0]]?.[parts.slice(1).join(":")]; if (hasLoc != null) gl.uniform1i(hasLoc, exp && exp.tex ? 1 : 0); scenePBRBindTexture(gl, unit, (exp && exp.tex) || ph, gl.TEXTURE_2D); if (samplerLoc != null) gl.uniform1i(samplerLoc, unit); return status ? (exp && exp.tex ? 1 : -1) : true; }
   function sceneWebGLBindElioTexture(gl: any, unit: any, loc: any, mat: any, tex: any, tc: any, ph: any) { var n = tex && tex.name, val = typeof sceneSelenaMaterialValue === "function" ? sceneSelenaMaterialValue(mat, n) : (mat?.customUniforms?.[n] ?? mat?.[n]), raw = typeof val === "string" ? val : val && (val.resource || val.ref || val.sceneResource); return sceneWebGLBindElioUrl(gl, unit, loc, null, raw, tc, ph); }
   function sceneWebGLSafeInvalidateVAOBuffer(gl: WebGL2RenderingContext, buffer: WebGLBuffer | null, byteLength?: number): void {
     //
@@ -10489,13 +10225,18 @@
     const ma = ((a && a.materialIndex) | 0) - ((b && b.materialIndex) | 0);
     return ma !== 0 ? ma : db - da;
   }
-  function sceneWebGLRequestedPostAA(postEffects: any): any {
-    var temporalRequested = false, spatialRequested = false;
+  function sceneWebGLRequestedPostAA(postEffects: any, frameMeta: any): any {
+    var temporalRequested = false, spatialRequested = false, motionRequested = false;
     for (var postIndex = 0; postIndex < postEffects.length; postIndex++) {
       temporalRequested = temporalRequested || postEffects[postIndex].kind === "taa";
       spatialRequested = spatialRequested || postEffects[postIndex].kind === "fxaa";
+      const effect = postEffects[postIndex];
+      if (effect.kind === "motionBlur") {
+        const fx = window.__gosx_scene3d_depthfx_api;
+        motionRequested = !!fx?.motionBlurPlan && !fx.motionBlurPlan(effect, { meta: frameMeta }, 1080).skip;
+      }
     }
-    return { temporalRequested, spatialRequested };
+    return { temporalRequested, spatialRequested, motionRequested };
   }
   function scenePBRBindMaterialSlot(gl: any, uniforms: any, tm: any, record: any, placeholder: any) {
     const tex = (record && record.texture) || (uniforms[tm.sampler] ? placeholder : null);

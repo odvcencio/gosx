@@ -186,10 +186,49 @@ func writeBrotliSidecarIfSmaller(path string, data []byte) error {
 }
 
 func writeCompressedSidecarsIfSmaller(path string, data []byte) error {
-	if err := writeGzipSidecarIfSmaller(path, data); err != nil {
-		return err
+	jobs := []func() error{
+		func() error { return writeGzipSidecarIfSmaller(path, data) },
+		func() error { return writeBrotliSidecarIfSmaller(path, data) },
 	}
-	return writeBrotliSidecarIfSmaller(path, data)
+	// Keep tiny assets synchronous to avoid goroutine overhead. Larger sidecars
+	// share a fixed-size pool: no more than one worker per codec can run here.
+	if len(data) < 32*1024 {
+		for _, job := range jobs {
+			if err := job(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	const workerCount = 2
+	pending := make(chan int, len(jobs))
+	for i := range jobs {
+		pending <- i
+	}
+	close(pending)
+
+	// Each worker owns one error slot. Waiting before reading the slots both
+	// synchronizes those writes and lets us report errors in codec order rather
+	// than whichever goroutine happens to fail first.
+	errs := make([]error, len(jobs))
+	var workers sync.WaitGroup
+	workers.Add(workerCount)
+	for range workerCount {
+		go func() {
+			defer workers.Done()
+			for i := range pending {
+				errs[i] = jobs[i]()
+			}
+		}()
+	}
+	workers.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeCompressedSidecarIfSmaller(path string, data []byte, newWriter func(io.Writer) (io.WriteCloser, error)) error {

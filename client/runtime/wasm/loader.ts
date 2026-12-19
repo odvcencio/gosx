@@ -23,7 +23,9 @@
   if (typeof window === "undefined" || gosxRuntime.loader) return;
 
   let activeLoad: any = null;
-  const aotModuleCache: Map<any, any> = new Map();
+  // Navigation can visit many hashed revisions. Share verified compilation
+  // across mounts, never an instance or its import object.
+  const aotModuleCache = new Map<string, Promise<{ module?: WebAssembly.Module, bytes?: ArrayBuffer }>>();
 
   function reportRuntimeIssue(runtimeRef: any, message: any, error: any) {
     console.error("[gosx] " + message, error || "");
@@ -111,17 +113,7 @@
       if (typeof Go === "undefined") throw new Error("wasm_exec.js must be loaded before bootstrap.js");
 
       const go = new Go();
-      const cacheKey = moduleCacheKey(runtimeRef.path, runtimeRef.hash);
-      const cachedModule = aotModuleCache.get(cacheKey);
-      if (cachedModule) {
-        const instance = await WebAssembly.instantiate(cachedModule, go.importObject);
-        await runUntilVerifiedReady(go, instance, runtimeRef);
-        return;
-      }
-      const response = await fetch(runtimeRef.path);
-      if (!response.ok) throw new Error("runtime fetch failed with status " + response.status);
-      const result = await instantiateVerified(response, go.importObject, runtimeRef.hash);
-      if (result && result.module) aotModuleCache.set(cacheKey, result.module);
+      const result = await instantiateAsset(runtimeRef.path, runtimeRef.hash, go.importObject, "runtime");
       await runUntilVerifiedReady(go, result.instance, runtimeRef);
     } catch (error) {
       reportRuntimeIssue(runtimeRef, "failed to load verified WASM runtime", error);
@@ -140,22 +132,30 @@
   async function loadAOTIsland(programRef: any, importObject?: any, expectedHash?: any): Promise<any> {
     const ref = String(programRef || "").trim();
     if (!ref) throw new Error("AOT island programRef is missing");
-    const expected = String(expectedHash || "").toLowerCase();
-    const key = moduleCacheKey(ref, expected);
-    const cached = aotModuleCache.get(key);
-    if (cached) {
-      const instance = await WebAssembly.instantiate(cached, importObject || {});
-      return { instance: instance, module: cached };
+    return instantiateAsset(ref, expectedHash, importObject || {}, "AOT island");
+  }
+
+  async function instantiateAsset(ref: string, hash: string | undefined, imports: WebAssembly.Imports, label: string) {
+    const key = moduleCacheKey(ref, hash);
+    let pending = aotModuleCache.get(key);
+    if (pending) aotModuleCache.delete(key);
+    else {
+      pending = prepareAsset(ref, hash, label);
+      if (aotModuleCache.size >= 32) aotModuleCache.delete(aotModuleCache.keys().next().value!);
     }
-
-    const response = await fetch(ref);
-    if (!response || !response.ok) {
-      throw new Error("AOT island fetch failed with status " + (response ? response.status : "unknown"));
+    aotModuleCache.set(key, pending);
+    const verified = await pending.catch(error => {
+      if (aotModuleCache.get(key) === pending) aotModuleCache.delete(key);
+      throw error;
+    });
+    if (verified.module) {
+      const instance = await WebAssembly.instantiate(verified.module, imports);
+      return { instance, module: verified.module };
     }
-
-    const result = await instantiateVerified(response, importObject || {}, expected);
-
-    if (result && result.module) aotModuleCache.set(key, result.module);
+    const result = await WebAssembly.instantiate(verified.bytes!, imports);
+    if (result.module && aotModuleCache.get(key) === pending) {
+      aotModuleCache.set(key, Promise.resolve({ module: result.module }));
+    }
     return result;
   }
 
@@ -175,7 +175,9 @@
     if (actual.slice(0, expected.length) !== expected) throw new Error("runtime asset hash mismatch");
   }
 
-  async function instantiateVerified(response: Response, importObject: WebAssembly.Imports, expectedHash?: string): Promise<any> {
+  async function prepareAsset(ref: string, expectedHash: string | undefined, label: string) {
+    const response = await fetch(ref);
+    if (!response || !response.ok) throw new Error(label + " fetch failed with status " + (response ? response.status : "unknown"));
     const stream = typeof WebAssembly.compileStreaming === "function" && typeof response.clone === "function";
     const bytesResponse = stream ? response.clone() : response;
     const verified = bytesResponse.arrayBuffer().then(async function(bytes: any) {
@@ -189,9 +191,7 @@
       ? Promise.resolve().then(function() { return WebAssembly.compileStreaming(response); }).catch(function() { return null; })
       : null;
     const [bytes, module]: any = await Promise.all([verified, compiled]);
-    if (!module) return WebAssembly.instantiate(bytes, importObject);
-    const instance = await WebAssembly.instantiate(module, importObject);
-    return { instance: instance, module: module };
+    return module ? { module } : { bytes };
   }
 
   async function runUntilVerifiedReady(go: any, instance: any, runtimeRef: any) {

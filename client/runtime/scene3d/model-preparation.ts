@@ -5,6 +5,7 @@ interface SceneModelPreparationSpec { id: string; src: string; rigidGeometry?: b
     ['texture', 'baseColor', 'base-color', 'srgb'], ['normalMap', 'normal', 'normal', 'linear'],
     ['roughnessMap', 'roughness', 'roughness', 'linear'], ['metalnessMap', 'metalness', 'metalness', 'linear'],
     ['emissiveMap', 'emissive', 'emissive', 'srgb'], ['occlusionMap', 'occlusion', 'ambient-occlusion', 'linear'],
+    ['ormMap', 'orm', 'data', 'linear'], ['heightMap', 'height', 'data', 'linear'],
     ['specularIntensityMap', 'specularIntensity', 'specular-intensity', 'linear'],
     ['specularColorMap', 'specularColor', 'specular-color', 'srgb'], ['thicknessMap', 'thickness', 'data', 'linear'],
   ];
@@ -21,6 +22,8 @@ interface SceneModelPreparationSpec { id: string; src: string; rigidGeometry?: b
     for (const object of asset.objects) {
       const material = object.material && typeof object.material === 'object' ? object.material : object;
       for (const [prop, slot, role, colorSpace] of SCENE_MODEL_PREPARATION_SLOTS) {
+        if ((material.ormMap || material.textureDescriptors?.orm?.uri) && (slot === "occlusion" || slot === "roughness" || slot === "metalness")) continue;
+        if (slot === "height" && !(material.parallaxScale > 0)) continue;
         const descriptor = material.textureDescriptors?.[slot], uri = descriptor?.uri?.trim() || material[prop];
         if (!uri) continue;
         const record = renderer.texturePreparation.load(uri, descriptor, role, colorSpace, true);

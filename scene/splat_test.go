@@ -49,3 +49,27 @@ func TestCanonicalSplatDiffCreatePatchTransformAndRemove(t *testing.T) {
 		t.Fatalf("remove=%#v", commands)
 	}
 }
+
+func TestSplatRelightModelAndLazyChunk(t *testing.T) {
+	mix := 0.0
+	config := &SplatRelightConfig{Model: "models/relight.mll", IntrinsicMix: &mix}
+	record := SplatIR{ID: "cloud", Src: "cloud.ply", Relight: config}
+	node := splatToIRNode(record)
+	if node.Splat.Relight != config || ValidateSplat(*node.Splat) != nil {
+		t.Fatal("splat lowering lost the relighting model")
+	}
+	props := Props{Splats: []SplatIR{record}}
+	if !DetectLazyFeatures(props.RawPropsJSON()).NeuralML {
+		t.Fatal("relightable cloud did not request neural shaders")
+	}
+	if !DetectLazyFeatures([]byte(`{"scene":{"nodes":[{"splat":{"relight":{"model":"a.mll"}}}]}}`)).NeuralML {
+		t.Fatal("nested splat model not detected")
+	}
+	if DetectLazyFeatures([]byte(`{"splats":[{"src":"cloud.ply"}]}`)).NeuralML {
+		t.Fatal("plain cloud loaded the neural chunk")
+	}
+	mix = 1.2
+	if ValidateSplat(*node.Splat) == nil {
+		t.Fatal("invalid intrinsic mix accepted")
+	}
+}

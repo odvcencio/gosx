@@ -44,8 +44,8 @@ function scene(api, kind, places, lights) {
   return bundle;
 }
 
-// webglShadowDraws is how many casters the WebGL shadow pass draws for the scene: draws made with the
-// light's depth program (mesh casters) or its instanced depth program, one frame.
+// Count casters per shadow pass. Identical primitive meshes can share one
+// instanced draw, even when the scene has no explicit InstancedMesh.
 function webglShadowDraws(kind, places) {
   const h = createWebGLRendererForPost({ fresh: true });
   try {
@@ -56,8 +56,12 @@ function webglShadowDraws(kind, places) {
       const orig = gl[fn];
       gl[fn] = function (...args) {
         const source = this._activeProgram ? this.programShaderSources(this._activeProgram) : "";
-        const instancedProgram = source.includes("a_instanceMatrix");
-        if (source.includes("u_lightViewProjection *") && instancedProgram === (kind === "instanced")) draws += 1;
+        if (source.includes("u_lightViewProjection *")) {
+          const instanced = fn.endsWith("Instanced");
+          assert.equal(source.includes("a_instanceMatrix"), instanced, "shadow shader matches its draw");
+          if (kind === "instanced") assert.ok(instanced, "authored instances use their depth program");
+          draws += instanced ? args.at(-1) : 1;
+        }
         return orig.apply(this, args);
       };
     }

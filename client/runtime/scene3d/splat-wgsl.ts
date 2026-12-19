@@ -18,16 +18,17 @@ fn quatRotate(q: vec4f, v: vec3f) -> vec3f {
 fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   var result = base;
   if (camera.shBands == 0u) { return result; }
+  let baseIndex = splatIndex * (camera.shBands * (camera.shBands + 2u));
   let x = direction.x; let y = direction.y; let z = direction.z;
   let b1 = array<f32, 3>(-0.4886025*y, 0.4886025*z, -0.4886025*x);
-  for (var i = 0u; i < min(camera.shBands, 1u) * 3u; i++) { result += shRest[splatIndex * 15u + i].xyz * b1[i]; }
+  for (var i = 0u; i < min(camera.shBands, 1u) * 3u; i++) { result += shRest[baseIndex + i].xyz * b1[i]; }
   if (camera.shBands >= 2u) {
     let b2 = array<f32, 5>(1.0925484*x*y, -1.0925484*y*z, 0.3153916*(3.0*z*z-1.0), -1.0925484*x*z, 0.5462742*(x*x-y*y));
-    for (var i = 0u; i < 5u; i++) { result += shRest[splatIndex * 15u + 3u + i].xyz * b2[i]; }
+    for (var i = 0u; i < 5u; i++) { result += shRest[baseIndex + 3u + i].xyz * b2[i]; }
   }
   if (camera.shBands >= 3u) {
     let b3 = array<f32, 7>(-0.5900436*y*(3.0*x*x-y*y), 2.8906114*x*y*z, -0.4570458*y*(5.0*z*z-1.0), 0.3731763*z*(5.0*z*z-3.0), -0.4570458*x*(5.0*z*z-1.0), 1.4453057*z*(x*x-y*y), -0.5900436*x*(x*x-3.0*y*y));
-    for (var i = 0u; i < 7u; i++) { result += shRest[splatIndex * 15u + 8u + i].xyz * b3[i]; }
+    for (var i = 0u; i < 7u; i++) { result += shRest[baseIndex + 8u + i].xyz * b3[i]; }
   }
   return max(result, vec3f(0.0));
 }

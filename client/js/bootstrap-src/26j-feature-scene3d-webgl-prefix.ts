@@ -59,6 +59,8 @@
   var scenePrepareInstancedTransforms = sceneApi.scenePrepareInstancedTransforms;
   var scenePrepareInstancedColors = sceneApi.scenePrepareInstancedColors;
   var scenePrepareCrowdColors = sceneApi.scenePrepareCrowdColors;
+  var sceneReliefBindings = sceneApi.sceneReliefBindings;
+  var scenePackProbeSH = sceneApi.scenePackProbeSH;
   var sceneColorRGBA = sceneApi.sceneColorRGBA || function() { return [0, 0, 0, 1]; };
   var sceneMat4Multiply = sceneApi.sceneMat4Multiply;
   var sceneMat4MultiplyInto = sceneApi.sceneMat4MultiplyInto;
@@ -247,6 +249,7 @@
   var sceneShadowComputeBounds = sceneApi.sceneShadowComputeBounds;
   var sceneShadowIsStaticCaster = sceneApi.sceneShadowIsStaticCaster || function() { return false; };
   var sceneShadowStaticLightSpaceMatrix = sceneApi.sceneShadowStaticLightSpaceMatrix || function() { return null; };
+  var sceneShadowMaskKey = sceneApi.sceneShadowMaskKey || function() { return 0; };
   var sceneShadowStaticKey = sceneApi.sceneShadowStaticKey || function() { return 0; };
   var scenePBRObjectRenderPass = sceneApi.scenePBRObjectRenderPass;
   var scenePBRObjectBlendPass = sceneApi.scenePBRObjectBlendPass;

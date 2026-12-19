@@ -43,7 +43,7 @@ func TestBundleLockMatchesCommittedOutputs(t *testing.T) {
 			t.Errorf("%s: lock does not describe committed bytes", entry.Path)
 		}
 	}
-	want, err := bundleLock(filepath.Join(root, "client/js"))
+	want, err := bundleLockWith(filepath.Join(root, "client/js"), "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1", shippedOutputSet(t))
 	if err != nil {
 		t.Fatal(err)
 	}

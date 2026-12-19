@@ -1046,7 +1046,7 @@
     for (const list of [scene.objects, scene.models, scene.instancedMeshes, scene.points, scene.sprites]) {
       for (const node of Array.isArray(list) ? list : []) {
         if (!node) continue;
-        for (const key of ["texture", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "thicknessMap"]) {
+        for (const key of ["texture", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "ormMap", "heightMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "thicknessMap"]) {
           if (isKTX2(node[key])) return true;
         }
         const descriptors: any[] = Object.values(node.textureDescriptors || {});

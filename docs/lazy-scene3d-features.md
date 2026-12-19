@@ -92,7 +92,7 @@ component SlotControl(props: SlotControlProps) {
 
 ## 5. Content-Gated Rendering: VisBuffer, VSM, TAAU, Hair/SSS, GI & Path Tracer (`scene`, `island`, `assetpipe/meshlet`)
 
-Advanced WebGPU pipelines are strictly opt-in and content-gated so standard scenes pay zero extra JS bytes or lazy chunk requests.
+The runtime requests each optional WebGPU feature when the scene uses it.
 
 | Feature key | Go config type (`scene`) | Lazy chunk attribute (`island`) |
 | --- | --- | --- |
@@ -102,6 +102,7 @@ Advanced WebGPU pipelines are strictly opt-in and content-gated so standard scen
 | `hair-sss` | `scene.HairSSSConfig` | `data-gosx-scene3d-hair-sss-url` |
 | `gi` | `scene.GIConfig` | `data-gosx-scene3d-gi-url` (+ `gpu-bvh`) |
 | `pathtracer` | `scene.PathTracerConfig` | `data-gosx-scene3d-pathtracer-url` (+ `gpu-bvh`) |
+| `neural-ml` | `StandardMaterial.NeuralBRDF`, `Sky.NeuralIBL`, `PathTracerConfig.DenoiseModel`, `SplatRelightConfig.Model` | `data-gosx-scene3d-neural-ml-url` |
 | `elio-vfx` | `scene.ElioVFXConfig` | `data-gosx-scene3d-elio-vfx-url` |
 | `elio-synth` | `scene.ElioSynthConfig` | `data-gosx-scene3d-elio-synth-url` |
 | `scene3d-splat` | `[]scene.SplatIR` (`Props.Splats`) | `data-gosx-scene3d-splat-url` (`bootstrap-feature-scene3d-splat.js`) |
@@ -109,8 +110,81 @@ Advanced WebGPU pipelines are strictly opt-in and content-gated so standard scen
 - **Detection & Resolution**: `scene.DetectLazyFeatures(propsJSON)` and `scene.ParseLazyFeatures(propsJSON)` scan `Scene3D` props; `island.Renderer.ResolveLazyChunks` emits `<key>-url` and `<key>-integrity` attributes only for enabled keys (plus `data-gosx-scene3d-gpu-bvh-url` when `gi` or `pathtracer` is active).
 - **Geometry & Acceleration Baking**: `assetpipe/meshlet` (`Build`, `BuildDAG`, `SelectDAGCut`) builds deterministic 64-vertex / 124-triangle meshlets and QEM LOD DAGs; `scene/gpu_bvh_pack.go` builds 16-byte-aligned `"GBVH"` v1 SAH BVH packs.
 
+### Use a trained lighting model
+
+Give each effect a URL for a model trained for that effect. The WebGPU
+runtime loads the shared evaluator on demand. These examples use the
+models served by the GoSX docs app. Copy the models you use into your own
+public directory and point the fields at those URLs.
+
+```go
+const models = "/models/scene3d-ml/"
+fabric := scene.StandardMaterial{
+    Color:      "#824343",
+    Roughness:  0.65,
+    NeuralBRDF: models + "scene3d-brdf-velvet-q8.mll",
+}
+sky := &scene.Sky{
+    Mode:         "physical",
+    SunDirection: scene.SunDirectionFromAngles(38, 20),
+    NeuralIBL:    models + "scene3d-sky-ibl-q8.mll",
+}
+```
+
+A neural BRDF changes the material's reflectance. Each renderer shares
+one lookup table per model URL. Set `Environment.Sky` to `sky` to light
+the scene with the sky model. Moving the camera reuses the irradiance and
+radiance cubes. Changing the sun direction or cloud coverage updates them.
+An explicit baked `Environment.IBL` takes precedence. WebGL2 keeps the
+standard material and physical background.
+
+For a path-traced scene, enable denoising on the tracer. For a Gaussian
+splat, attach the relighting model to its own asset.
+
+```go
+tracer := &scene.PathTracerConfig{
+    Enabled:       true,
+    NeuralDenoise: true,
+    DenoiseModel:  models + "scene3d-neural-denoise-q8.mll",
+}
+cloud := scene.SplatIR{
+    ID: "scan", Src: "/scans/room.ply",
+    Relight: &scene.SplatRelightConfig{
+        Model: models + "scene3d-splat-relight-q8.mll",
+    },
+}
+```
+
+Use `tracer` as `scene.Props.PathTracer` and put `cloud` in
+`scene.Props.Splats` in their respective scenes. The loader checks the
+model type and layer sizes and rejects models larger than 1 MiB. The
+relighting pass writes a separate color buffer so deformation can keep
+reading the original cloud.
+
+### Stream a meshlet hierarchy
+
+Build a hierarchy from a triangle mesh with world-space vertices. The
+asset's material IDs must match the scene's material palette.
+
+```go
+func bakeMeshlets(w io.Writer, mesh meshlet.Mesh) error {
+    dag, err := meshlet.BuildDAG(mesh, meshlet.DAGOptions{})
+    if err != nil {
+        return err
+    }
+    return meshlet.WriteDAG(w, dag)
+}
+```
+
+Serve the resulting binary from the scene's origin. Set `scene.Props.VisBuffer`
+to `&scene.VisBufferConfig{Enabled: true, DAGURL: "/meshes/hall.gsd", LODErrorPixels: 1}`.
+The renderer selects a level using the projected error in pixels. Zero uses
+the finest level. Keep ordinary geometry available while the hierarchy loads
+and for devices that use forward rendering.
+
 ---
 
+## 6. 64-Bit Floating Origin, World Streaming, Physics, Motion & 3D NavMesh
 ## 6. 64-Bit Floating Origin, World Streaming, Physics, Motion & 3D NavMesh
 
 - **64-Bit Floating Origin & World Streaming (`scene/world_stream.go`, `assetpipe/worldstream`, `assetpipe/hlod`, `assetpipe/impostor`)**:

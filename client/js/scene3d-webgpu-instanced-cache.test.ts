@@ -11,14 +11,15 @@ const assert = require("node:assert/strict");
 
 const { createBoardWebGPUHarness, flushAsyncWork, mainRenderPasses } = require("./runtime-test-harness.ts");
 
-function instancedSceneState(api, id, count) {
+function instancedSceneState(api, id, count, perInstanceColor = false) {
   const transforms = [];
   for (let i = 0; i < count; i += 1) {
     transforms.push(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, (i % 20) - 10, 0, -Math.floor(i / 20), 1);
   }
   return api.createSceneState({
     scene: {
-      instancedMeshes: [{ id, count, kind: "box", width: 0.2, height: 0.2, depth: 0.2, transforms, color: "#44aa44" }],
+      instancedMeshes: [{ id, count, kind: "box", width: 0.2, height: 0.2, depth: 0.2, transforms, color: "#44aa44",
+        ...(perInstanceColor ? { colors: new Array(count * 4).fill(1) } : {}) }],
     },
   }, { tier: "full" });
 }
@@ -94,11 +95,29 @@ test("instanced cache: owners of meshes gone for 120 frames are released", async
   const api = harness.env.context.__gosx_scene3d_api;
   harness.canvas.width = 64;
   harness.canvas.height = 64;
-  await renderFrames(harness, api, instancedSceneState(api, "rocks", 8), 3, 0);
+  // Request per-instance colors so the full pipeline owns all three buffers.
+  await renderFrames(harness, api, instancedSceneState(api, "rocks", 8, true), 3, 0);
   const destroyedBefore = harness.fake.state.buffers.filter((buffer) => buffer.destroyed).length;
   await renderFrames(harness, api, null, 122, 3);
   const destroyedAfter = harness.fake.state.buffers.filter((buffer) => buffer.destroyed).length;
   // The transform and colour buffers age out with the mesh. Its shared
   // material uniform also retires when the last mesh stops using it.
   assert.ok(destroyedAfter - destroyedBefore >= 3, `expected the three owner buffers to be destroyed, got ${destroyedAfter - destroyedBefore}`);
+});
+
+test("solid instances retire their transform and material without allocating per-instance colors", async () => {
+  const harness = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions: { renderBundles: true } });
+  const api = harness.env.context.__gosx_scene3d_api;
+  harness.canvas.width = harness.canvas.height = 64;
+  const count = 8;
+  await renderFrames(harness, api, instancedSceneState(api, "solid", count), 3, 0);
+  const owned = harness.fake.state.buffers.filter((buffer: { destroyed?: boolean }) => !buffer.destroyed);
+  const hasColorBuffer = owned.some((buffer: { size: number; usage: number }) =>
+    (buffer.usage & 0x20) !== 0 && buffer.size === count * 4 * Float32Array.BYTES_PER_ELEMENT);
+  assert.equal(hasColorBuffer, false);
+  await renderFrames(harness, api, null, 122, 3);
+  const retired = owned.filter((buffer: { destroyed?: boolean }) => buffer.destroyed);
+  assert.equal(retired.length, 2);
+  assert.ok(retired.some((buffer: { size: number }) => buffer.size === count * 16 * Float32Array.BYTES_PER_ELEMENT));
+  assert.ok(retired.some((buffer: { usage: number }) => buffer.usage & 0x40));
 });

@@ -10,6 +10,8 @@ func MaterialDiagnostics(engine.RenderBundle) []engine.RenderDiagnostic { return
 
 type materialDiagnosticsCache struct{}
 
+func (*materialDiagnosticsCache) bindDevice(any) {}
+
 func (*materialDiagnosticsCache) update(engine.RenderBundle) []engine.RenderDiagnostic { return nil }
 
 // PostEffectDiagnostics reports nothing in the browser build, for the same

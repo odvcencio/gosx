@@ -305,10 +305,10 @@ const SCENE_WEBGPU_CROWD_CULL_WGSL = [
   "            let y0 = clamp((0.5 - maxY * 0.5) * h, 0.0, h);",
   "            let y1 = clamp((0.5 - minY * 0.5) * h, 0.0, h);",
   "            let extent = max(x1 - x0, y1 - y0);",
-  "            let lod = select(0u, select(1u, select(2u, 3u, extent >= 16.0), extent >= 4.0), extent >= 1.0);",
-  "            if (lod == 0u) { keep = false; }",
-  "            if (crowdView.control.z > 0u && lod > 0u) {",
-  "                let level = min(lod - 1u, crowdView.control.z - 1u);",
+  "            if (crowdView.control.z > 0u) {",
+  // A four-corner test only covers the projected rectangle when it spans
+  // at most two cells on each axis. Even a subpixel sphere can hit a sample.
+  "                let level = min(firstLeadingBit(max(2u, u32(ceil(extent))) - 1u), crowdView.control.z - 1u);",
   "                let lv = crowdView.levels[level];",
   "                let texel = exp2(f32(level) + 1.0);",
   "                let tx0 = min(u32(x0 / texel), lv.y - 1u); let tx1 = min(u32(x1 / texel), lv.y - 1u);",
@@ -318,7 +318,7 @@ const SCENE_WEBGPU_CROWD_CULL_WGSL = [
   "                let z01 = crowdHzb[lv.x + ty1 * lv.y + tx0];",
   "                let z11 = crowdHzb[lv.x + ty1 * lv.y + tx1];",
   "                let farthest = max(max(z00, z10), max(z01, z11));",
-  "                if (minZ - 0.00001 > farthest) { keep = false; }",
+  "                if (tx1 - tx0 <= 1u && ty1 - ty0 <= 1u && minZ - 0.00001 > farthest) { keep = false; }",
   "            }",
   "        }",
   "    }",
@@ -532,11 +532,12 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   const atlases = new Map();
   let paletteBytes = 0;
   const batches = new Map();
-  let frameBatches: any[] = [];
+  const frameBatches: any[] = [], records: any[] = [];
+  const planeScratch = new Float32Array(24);
   let layouts: any = null;
   let pipelines: any = {};
   const shaderModules: any = {};
-  let target: any = { format: "", sampleCount: 1, specular: false };
+  const target = { format: "", sampleCount: 1, specular: false, width: 1, height: 1 };
   let config: any = null, visOnes: Uint32Array | null = null;
   let argsBuffer: any = null;
   let argsCapacity = 0;
@@ -559,7 +560,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   const argsTemplate = new Uint32Array(SCENE_WEBGPU_CROWD_ARGS_BYTES / 4);
   let culling = false;
   let occlusion = { on: false, last: false, prepared: false, split: false, resolveTargets: [] as any[], timestamps: null as any };
-  let lightDispatched = [0, 0];
+  const lightDispatched = [0, 0];
   let serial = 0;
   let failed = "";
   let readback: any = { buffer: null, busy: false, pending: false, bytes: 0, batches: 0, early: 0, late: 0, shadow: 0 };
@@ -796,7 +797,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   }
 
   function occlusionReady(): boolean {
-    if (!config.occlusion || failed) return false;
+    if (config.occlusion !== true || failed) return false;
     const l = ensureLayouts();
     computePipeline("downsample", SCENE_WEBGPU_CROWD_HIZ_DOWNSAMPLE_WGSL, "downsample", l.downsample);
     const ms = target.sampleCount > 1;
@@ -847,9 +848,6 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     }
   }
 
-  function gatherRecords(bundle: any): any[] {
-    return wgpuCrowdGatherRecords(bundle, serial, device.limits);
-  }
 
   // Brings one batch's GPU state up to date with its record.
   function syncBatch(record: any, index: number, frame: any, planes: any): any {
@@ -902,7 +900,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       const state = frameBatches[i];
       state.visibilityReset = false;
       state.listed = !state.agent;
-      state.shadowListed = config.shadowLists && !state.agent;
+      state.shadowListed = config.shadowCulling !== false && !state.agent;
       for (let s = 0; s < 4; s++) {
         argsTemplate.fill(0, s * 8, s * 8 + 8);
         argsTemplate[s * 8] = drawCount(state.record);
@@ -977,21 +975,24 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       serial += 1;
       counters.dispatches = counters.uploads = counters.uploadedBytes = counters.draws = counters.shadowDraws = counters.cpuCulled = 0;
       occlusion.prepared = false; occlusion.split = false; occlusion.on = false;
-      occlusion.resolveTargets = []; occlusion.timestamps = null;
-      frameBatches = [];
+      occlusion.resolveTargets.length = 0; occlusion.timestamps = null;
+      frameBatches.length = 0;
       culling = false;
-      lightDispatched = [0, 0];
+      lightDispatched.fill(0);
       if (disposed) return false;
-      const records = gatherRecords(bundle);
+      wgpuCrowdGatherRecords(bundle, serial, device.limits, records);
       if (!records.length) { dropStale(); return false; }
       capability();
-      target = { format: String(frame.targetFormat || ""), sampleCount: Math.max(1, Math.floor(frame.sampleCount || 1)),
-        specular: !!frame.specular, width: Math.max(1, Math.floor(frame.width || 1)), height: Math.max(1, Math.floor(frame.height || 1)) };
-      config = bundle.gpuDriven && typeof bundle.gpuDriven === "object"
-        ? { occlusion: bundle.gpuDriven.occlusion === true, shadowLists: bundle.gpuDriven.shadowCulling !== false } : null;
-      const planes = sceneWebGPUCrowdPlanes(frame.viewProjection, new Float32Array(24), 0);
+      target.format = String(frame.targetFormat || "");
+      target.sampleCount = Math.max(1, Math.floor(frame.sampleCount || 1));
+      target.specular = !!frame.specular;
+      target.width = Math.max(1, Math.floor(frame.width || 1));
+      target.height = Math.max(1, Math.floor(frame.height || 1));
+      config = bundle.gpuDriven && typeof bundle.gpuDriven === "object" ? bundle.gpuDriven : null;
+      const planes = sceneWebGPUCrowdPlanes(frame.viewProjection, planeScratch, 0);
       const grewArgs = ensureArgs(records.length);
       for (let i = 0; i < records.length; i++) frameBatches.push(syncBatch(records[i], i, frame, planes));
+      records.length = 0;
       dropStale();
       if (!config || !encoder || typeof encoder.beginComputePass !== "function") return true;
       startCulling(encoder, frame, grewArgs);
@@ -1000,7 +1001,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
     // lightView builds every batch's survivor list for one shadow light before its pass.
     lightView: function(encoder: any, lightMatrix: any, lightSlot: number): boolean {
-      if (!config || !config.shadowLists || !culling || !lightMatrix) return false;
+      if (!config || config.shadowCulling === false || !culling || !lightMatrix) return false;
       const light = lightSlot === 1 ? 1 : 0;
       writeView(2 + light, { viewProj: lightMatrix, width: target.width, height: target.height, slot: 2 + light, phase: 2, levels: null });
       dispatchCull(encoder, 2 + light);
@@ -1021,7 +1022,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       for (let i = 0; i < frameBatches.length; i++) {
         const state = frameBatches[i];
         if (!state.castShadow) continue;
-        state.shadowListed = lightSlot >= 0 && Boolean(config && config.shadowLists) && culling && !state.agent && lightDispatched[light] === serial;
+        state.shadowListed = lightSlot >= 0 && Boolean(config && config.shadowCulling !== false) && culling && !state.agent && lightDispatched[light] === serial;
         if (drawBatch(pass, state, 2 + light, true)) { drawn += 1; counters.shadowDraws += 1; }
       }
       return drawn;
@@ -1034,8 +1035,12 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     prepareMainPass: function(descriptor: any): boolean {
       if (!culling || !occlusion.on || !descriptor) return false;
       const splitState = wgpuCrowdSplitState(descriptor);
+      occlusion.resolveTargets.length = 0;
       if (splitState) { splitState.hizDone = false; splitState.latePass = null; }
-      occlusion.resolveTargets = (descriptor.colorAttachments || []).map(function(color: any) { const resolve = color && color.resolveTarget; if (color) delete color.resolveTarget; return resolve; });
+      for (const color of descriptor.colorAttachments || []) {
+        occlusion.resolveTargets.push(color && color.resolveTarget);
+        if (color) delete color.resolveTarget;
+      }
       const stamps = descriptor.timestampWrites;
       if (stamps && stamps.endOfPassWriteIndex !== undefined) {
         occlusion.timestamps = { querySet: stamps.querySet, endOfPassWriteIndex: stamps.endOfPassWriteIndex };
@@ -1121,7 +1126,8 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       atlases.forEach(function(record: any) { release(record.texture); }); atlases.clear();
       [argsBuffer, hzb, hzbLevelsBuffer, hzbSeedBuffer, viewsBuffer].forEach(release);
       if (!readback.busy) release(readback.buffer); readback.buffer = null;
-      argsBuffer = hzb = hzbLevelsBuffer = hzbSeedBuffer = viewsBuffer = null; frameBatches = []; pipelines = {};
+      argsBuffer = hzb = hzbLevelsBuffer = hzbSeedBuffer = viewsBuffer = null;
+      frameBatches.length = records.length = occlusion.resolveTargets.length = 0; pipelines = {}; config = null;
     },
   };
 }
@@ -1181,10 +1187,7 @@ function wgpuCrowdSplitState(descriptor: any): any {
   if (!descriptor._gosxSplit) Object.defineProperty(descriptor, "_gosxSplit", { value: { hizDone: false, latePass: null }, configurable: true, writable: true });
   return descriptor._gosxSplit;
 }
-function wgpuCrowdSubmitEncoder(device: any, fallback: any, label: string, encodeFn: (enc: any) => void): void {
-  const enc = typeof device.createCommandEncoder === "function" ? device.createCommandEncoder({ label }) : fallback;
-  encodeFn(enc); if (enc !== fallback && device.queue && typeof device.queue.submit === "function") device.queue.submit([enc.finish()]);
-}
+
 function wgpuCrowdCoalesceGroup(id: string, group: any[], serial: number): any {
   const first = group[0], skin = first._crowdSkin, n = group.length, transforms = new Float32Array(n * 16), poses = new Float32Array(n * 3), colors = new Float32Array(n * 4); let bounds: any = null;
   for (let i = 0; i < n; i++) {
@@ -1196,35 +1199,40 @@ function wgpuCrowdCoalesceGroup(id: string, group: any[], serial: number): any {
     crowdTransforms: transforms, crowdPoses: poses, crowdColors: colors, crowdRevision: serial, crowdShape: n, crowdColorGen: serial, instanceCount: n,
     directVertices: first.directVertices, vertices: first.vertices, vertexCount: first.vertexCount, materialIndex: first.materialIndex, material: first.material, materialId: first.materialId, renderPass: first.renderPass || "opaque", castShadow: first.castShadow === true, bounds };
 }
-function wgpuCrowdChunkBatch(record: any, maxPer: number): any[] {
-  const total = record.instanceCount; if (total <= maxPer) return [record];
-  const out: any[] = [], motion = record.crowdMotion === true;
+function wgpuCrowdChunkBatch(record: any, limits: any, out: any[]): void {
+  const total = record.instanceCount, motion = record.crowdMotion === true;
+  const maxPer = wgpuCrowdMaxBatchInstances(limits, motion);
+  if (!record._crowdBatch || total <= maxPer) { out.push(record); return; }
   for (let off = 0, idx = 0; off < total; off += maxPer, idx++) {
     const len = Math.min(maxPer, total - off), colors = record.crowdColors ? record.crowdColors.subarray(off * 4, (off + len) * 4) : null, chunk: any = Object.assign({}, record, { id: record.id + "#chunk" + idx, instanceCount: len, crowdColors: colors });
     if (motion && Array.isArray(record.crowdMembers)) { chunk.crowdMembers = record.crowdMembers.slice(off, off + len); chunk.crowdDirtyRanges = null; }
     else { chunk.crowdTransforms = record.crowdTransforms.subarray(off * 16, (off + len) * 16); chunk.crowdPoses = record.crowdPoses.subarray(off * 3, (off + len) * 3); }
     out.push(chunk);
   }
-  return out;
 }
-function wgpuCrowdGatherRecords(bundle: any, serial: number, limits: any): any[] {
-  const objects = bundle && bundle.meshObjects; if (!Array.isArray(objects)) return [];
-  const raw: any[] = [], skinGroups = new Map();
+
+function wgpuCrowdGatherRecords(bundle: any, serial: number, limits: any, records: any[]): void {
+  records.length = 0;
+  const objects = bundle && bundle.meshObjects;
+  if (!Array.isArray(objects)) return;
+  let skinGroups: Map<string, any[]> | undefined;
   for (let i = 0; i < objects.length; i++) {
     const o = objects[i]; if (!o || o.viewCulled) continue;
-    if (o._crowdBatch === true) { if (o.instanceCount > 0 && o.crowdAtlas) raw.push(o); }
+    if (o._crowdBatch === true) {
+      if (o.instanceCount > 0 && o.crowdAtlas) wgpuCrowdChunkBatch(o, limits, records);
+    }
     else if (o._crowdSkin && o._crowdSkin.atlas && !o.skin && o.directVertices) {
       const k = (o.materialIndex != null ? o.materialIndex : o.materialId || "") + "|" + (o.renderPass || "opaque") + "|" + (o.castShadow ? 1 : 0) + "|" + (o.vertexCount || 0) + "|" + (o._crowdSkin.batchID || "");
-      let g = skinGroups.get(k); if (!g) { g = []; skinGroups.set(k, g); } g.push(o);
+      skinGroups ||= new Map();
+      let g = skinGroups.get(k);
+      if (!g) { g = []; skinGroups.set(k, g); }
+      g.push(o);
     }
   }
-  skinGroups.forEach(function(g: any[], k: string) { raw.push(g.length >= 2 ? wgpuCrowdCoalesceGroup("__gosx_crowd_" + k, g, serial) : sceneWebGPUCrowdAgentRecord(g[0], serial)); });
-  const records: any[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const r = raw[i], chunks = r._crowdBatch ? wgpuCrowdChunkBatch(r, wgpuCrowdMaxBatchInstances(limits, r.crowdMotion === true)) : [r];
-    for (let c = 0; c < chunks.length; c++) records.push(chunks[c]);
-  }
-  return records;
+  skinGroups?.forEach((group, key) => {
+    const record = group.length > 1 ? wgpuCrowdCoalesceGroup("__gosx_crowd_" + key, group, serial) : sceneWebGPUCrowdAgentRecord(group[0], serial);
+    wgpuCrowdChunkBatch(record, limits, records);
+  });
 }
   return { createSceneWebGPUCrowd };
 }

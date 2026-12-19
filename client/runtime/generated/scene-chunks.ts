@@ -27,4 +27,6 @@ const SCENE_LAZY_CHUNK_SPECS: readonly SceneLazyChunkSpec[] = [
   sceneChunkSpec("pipeline-idb-cache"),
   sceneChunkSpec("postfx-webgpu"),
   sceneChunkSpec("hdr"),
+  sceneChunkSpec("neural-ml", "neural_mll"),
+  sceneChunkSpec("xr"),
 ];

@@ -249,103 +249,55 @@ func TestRectAreaLightWebGPUEvidence(t *testing.T) {
 			"form factor with its edge integral, and the shader branch that runs them")
 }
 
-// TestRectAreaLightWebGLIsFalse records why the WebGL cell is false. The WebGL2
-// renderer folds kind "rect-area" onto light type 2, the point light, so the
-// authored Width and Height never reach a fragment. This test fails if WebGL
-// gains a rect-area path, which is the moment the cell must flip.
-// The test reads the renderer FIRST and then demands the cell match. It used to
-// skip when the cell read true, which is the one case worth catching: a true
-// rect-area cell on WebGL2 would report a point-light image as an exact one.
-func TestRectAreaLightWebGLIsFalse(t *testing.T) {
+func TestRectAreaLightingOnWebGL(t *testing.T) {
 	source := readRenderer(t, webglRendererPath)
-
-	// A rect-area path would need the shape uniforms or the linearly transformed
-	// cosine (LTC) evaluation. Their absence is the evidence for the false cell,
-	// so any of them appearing must flip it.
 	evidenceFor(t, FeatureRectAreaLight, BackendWebGL).
-		refutedBy(webglRendererPath, source, "u_lightWidths", "u_lightHeights", "LTC_Evaluate").
-		assertAgrees("the WebGL2 renderer folds kind \"rect-area\" onto light type 2, the point light, " +
-			"so the authored Width and Height never reach a fragment")
-
-	// And pin WHY it is false. The fold onto the point light is the mechanism,
-	// so a reader does not have to rediscover it.
-	anchor := strings.Index(source, `const scenePBRLegacyLightTypes = new Map(`)
-	if anchor < 0 {
-		t.Fatalf("the WebGL rect-area branch moved; re-check Matrix[rect-area-light][webgl]")
-	}
-	tableEnd := strings.Index(source[anchor:], "\n")
-	if tableEnd < 0 {
-		tableEnd = len(source) - anchor
-	}
-	tableLine := source[anchor : anchor+tableEnd]
-	if strings.Contains(tableLine, `"rect-area"`) {
-		t.Errorf("the WebGL rect-area branch no longer maps to the point light: %q\n"+
-			"If WebGL2 gained a real rect-area shape, flip the cell, fix the manifest and "+
-			"rewrite this test to corroborate the new path.", tableLine)
-	}
-	fnAnchor := strings.Index(source, `function scenePBRUploadLegacyLight(`)
-	if fnAnchor < 0 || !strings.Contains(source[fnAnchor:min(fnAnchor+300, len(source))], `scenePBRLegacyLightTypes.get(kind) ?? 2`) {
-		t.Errorf("the WebGL rect-area fallback no longer maps unmapped kinds to point light (code 2)")
-	}
+		needs(webglRendererPath, source,
+			`["rect-area", 5]`, `k === "rect-area" ? 5`,
+			"tc === 5 ? n(l.width, 1)", "tc === 5 ? n(l.height, 1)",
+			"if (lightType == 5)", "vec3 gosxRectLight(", "vec3 gosxRectEdges(",
+			"vec2(u_lightAngles[i],u_lightPenumbras[i])", "plane >= 0.0").
+		assertAgrees("both upload paths must send the shape to the one-sided polygon integral")
+	evidenceFor(t, FeatureRectAreaSpecular, BackendWebGL).
+		needs(webglRendererPath, source,
+			"gosxRectLTC[961]", "generateLTCLUTData?.(31)",
+			"gl.bufferSubData(gl.UNIFORM_BUFFER, SCENE_WEBGL_LIGHTS_UBO_BYTES, table)",
+			"vec3 gosxRectLTCSpecular(", "gosxRectFit(i+32)", "lm.z != 0u").
+		assertAgrees("the lighting block supplies the fitted GGX matrix and amplitude")
 }
 
-// TestRectAreaSpecularUnimplementedEverywhere corroborates the false cells.
-// three.js shapes a rect-area specular highlight from two fitted lookup
-// tables. Neither renderer uploads them, so neither may claim the feature.
-// The test fails when a table appears, which is the moment a cell can flip.
-func TestRectAreaSpecularUnimplementedEverywhere(t *testing.T) {
-	for backend, path := range map[Backend]string{
-		BackendWebGPU: webgpuRendererPath,
-		BackendWebGL:  webglRendererPath,
-	} {
-		if Matrix[FeatureRectAreaSpecular][backend] {
-			t.Errorf("Matrix[rect-area-specular][%s] is true; add the LTC table evidence to this test", backend)
-			continue
-		}
-		source := readRenderer(t, path)
-		for _, table := range []string{"ltc_1", "ltc_2", "LTC_Uv", "ltcTexture"} {
-			if strings.Contains(source, table) {
-				t.Errorf("%s references %q; an LTC table may exist now, so re-check Matrix[rect-area-specular][%s]",
-					path, table, backend)
-			}
-		}
+// The surface pipeline samples the fitted matrix and amplitude per fragment.
+func TestRectAreaSpecularUsesLTCOnWebGPU(t *testing.T) {
+	if !Matrix[FeatureRectAreaSpecular][BackendWebGPU] {
+		t.Fatal("rect-area specular requires the WebGPU lookup buffer")
 	}
-	// WebGPU substitutes a representative point. Name it, so the gap is a
-	// recorded approximation and not an accident.
 	source := readRenderer(t, webgpuRendererPath)
-	if !strings.Contains(source, "fn rectAreaRepresentativePoint(") {
-		t.Error("the WebGPU rect-area specular stand-in disappeared; re-check what it does now")
+	for _, marker := range []string{"fn rectLTCSpecular(", "rectLTCTable: array<vec4u>", "api.generateLTCLUTData(64)", "wgpuEnsureRectLTC(uniformState, gpuRes, device)", "arrayLength(&rectLTCTable) == 4096u"} {
+		if !strings.Contains(source, marker) {
+			t.Errorf("missing rect-area LTC integration %q", marker)
+		}
 	}
 	if !strings.Contains(source, `code: "rect-area-specular"`) {
-		t.Errorf("the renderer must report the rect-area specular gap to the author; "+
-			"see sceneWebGPULightIssues in %s", webgpuRendererPath)
+		t.Error("the renderer must report when the optional table is unavailable")
 	}
 }
 
-// TestLightProbeSHUnimplementedEverywhere corroborates the false cells. Neither
-// renderer reads LightIR.Coefficients. Both fold a probe into the ambient term,
-// which is defensible and equal across backends, but it is not an SH
-// evaluation.
-func TestLightProbeSHUnimplementedEverywhere(t *testing.T) {
+func TestLightProbeSHOnBothGPUBackends(t *testing.T) {
 	for backend, path := range map[Backend]string{
 		BackendWebGPU: webgpuRendererPath,
 		BackendWebGL:  webglRendererPath,
 	} {
-		if Matrix[FeatureLightProbeSH][backend] {
-			t.Errorf("Matrix[light-probe-sh][%s] is true; add the SH evaluation evidence to this test", backend)
-			continue
+		if !Matrix[FeatureLightProbeSH][backend] {
+			t.Errorf("missing SH capability on %s", backend)
 		}
 		source := readRenderer(t, path)
-		// Reading the coefficients to COUNT them is fine; the WebGPU renderer
-		// does that to warn the author. Shading with them would need a
-		// spherical-harmonic basis, so look for that instead.
-		for _, symbol := range []string{"shBasis", "sphericalHarmonic", "shCoefficients"} {
-			if strings.Contains(source, symbol) {
-				t.Errorf("%s references %q; SH probe shading may exist now, so re-check Matrix[light-probe-sh][%s]",
-					path, symbol, backend)
+		for _, symbol := range []string{"scenePackProbeSH(", "N.xyzz * N.yzzx", "N.x * N.x - N.y * N.y", "indirectLight += probeDiffuse", "envAlbedo * probeDiffuse"} {
+			if !strings.Contains(source, symbol) {
+				t.Errorf("%s lacks %q", path, symbol)
 			}
 		}
 	}
+	// Without coefficients a probe still contributes a flat ambient term.
 	// Both backends must fold a probe into ambient, never into point. Point
 	// invents a distance falloff a positionless probe cannot have.
 	webgpu := readRenderer(t, webgpuRendererPath)
@@ -365,9 +317,9 @@ func TestLightProbeSHUnimplementedEverywhere(t *testing.T) {
 	if !strings.Contains(webgl[probeAnchor:probeAnchor+probeLineEnd], `["light-probe", 0]`) {
 		t.Error("the WebGL probe no longer folds into ambient; the two backends have diverged")
 	}
-	if !strings.Contains(webgpu, `code: "light-probe-sh"`) {
-		t.Errorf("the renderer must report the ignored coefficients to the author; "+
-			"see sceneWebGPULightIssues in %s", webgpuRendererPath)
+	if !strings.Contains(webgpu, "light.areaHalfWidth.w != 0.0") ||
+		!strings.Contains(webgl, "int(u_probeSH[6].w) & (1 << i)") {
+		t.Error("a probe with coefficients must not contribute a second flat term")
 	}
 }
 
@@ -401,13 +353,11 @@ func TestLightFeaturesNeverExcludeWebGPU(t *testing.T) {
 			t.Errorf("no light feature may exclude a backend; got %+v", reason)
 		}
 	}
-	// WebGPU degrades on the two gaps it shares with WebGL, and on nothing
-	// else. WebGL degrades on all three, because it has no rect-area shape.
-	if got := len(caps.Degraded[BackendWebGPU]); got != 2 {
-		t.Errorf("WebGPU must degrade on exactly the two shared gaps; got %v", caps.Degraded[BackendWebGPU])
+	if got := caps.Degraded[BackendWebGPU]; len(got) != 0 {
+		t.Errorf("unexpected WebGPU lighting degradation: %v", got)
 	}
-	if got := len(caps.Degraded[BackendWebGL]); got != 3 {
-		t.Errorf("WebGL must degrade on all three light features; got %v", caps.Degraded[BackendWebGL])
+	if got := caps.Degraded[BackendWebGL]; len(got) != 0 {
+		t.Errorf("unexpected WebGL lighting degradation: %v", got)
 	}
 }
 
