@@ -620,7 +620,13 @@ func (r *RenderPassEncoder) SetVertexBuffer(slot int, b gpu.Buffer) {
 }
 
 func (r *RenderPassEncoder) SetIndexBuffer(b gpu.Buffer, format gpu.IndexFormat) {
-	r.indexBuffer, _ = b.(*Buffer)
+	buf, ok := b.(*Buffer)
+	if !ok || buf == nil || (format != gpu.IndexFormatUint16 && format != gpu.IndexFormatUint32) {
+		r.indexBuffer = nil
+		r.indexFormat = format
+		return
+	}
+	r.indexBuffer = buf
 	r.indexFormat = format
 }
 
@@ -678,11 +684,12 @@ func (r *RenderPassEncoder) DrawIndexed(indexCount, instanceCount, firstIndex, b
 		return
 	}
 	data := r.indexBuffer.data
-	if firstIndex > len(data)/stride || indexCount > len(data)/stride-firstIndex {
+	if len(data)%stride != 0 || firstIndex > len(data)/stride || indexCount > len(data)/stride-firstIndex {
 		return
 	}
-	data = data[firstIndex*stride : (firstIndex+indexCount)*stride]
-	r.rasterizeDraw(indexCount, instanceCount, baseVertex, firstInstance, data, stride)
+	byteOffset := firstIndex * stride
+	byteEnd := byteOffset + indexCount*stride
+	r.rasterizeDraw(indexCount, instanceCount, baseVertex, firstInstance, data[byteOffset:byteEnd], stride)
 }
 func (r *RenderPassEncoder) DrawIndirect(b gpu.Buffer, offset int) {
 	buf, ok := b.(*Buffer)
@@ -1580,6 +1587,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 						index = uint32(binary.LittleEndian.Uint16(indices[offset:]))
 					} else {
 						index = binary.LittleEndian.Uint32(indices[offset:])
+					}
+					if int64(firstVertex) > math.MaxInt64-int64(index) {
+						valid = false
+						break
 					}
 					resolved := int64(firstVertex) + int64(index)
 					if resolved < 0 || resolved >= int64(len(posBuf.data)/12) {
