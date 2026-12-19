@@ -14,6 +14,7 @@ import { specFor, workloads, makeFixture } from './fixture.mts';
 import { temporalQuality } from './quality.mts';
 import { compareFrames, temporalError } from './measure.mts';
 import { compareTrials } from './report.mts';
+import { keepBrowserConnected } from './control.mts';
 import { hardwareMatrix } from './check-device.mts';
 import { auditProfile } from './hardware-profile.mts';
 import { compareSequence } from './temporal.mts';
@@ -198,7 +199,18 @@ async function run(engine, spec, mode, round, fixtureHash) {
   }
 }
 
+let stopControl: (() => void) | undefined;
 try {
+  if (seconds > 0) {
+    stopControl = await keepBrowserConnected(browser, error => {
+      // A disconnected relay also prevents context.close() from completing.
+      // Keep completed trials and fail the run before any more are started.
+      console.error('Browser connection lost during soak:', error.message);
+      Object.assign(report, { interrupted: true });
+      save();
+      process.exit(1);
+    });
+  }
   for (const backend of backends) for (const id of cases) {
     if (!supported.has(id)) {
       for (const mode of modes) for (let round=0;round<repeats;round++) for (const engine of engines) {
@@ -242,6 +254,7 @@ try {
     }
   }
 } finally {
+  stopControl?.();
   await browser.close();
 }
 if (trials.some(t=>t.status==='error')) process.exitCode=1;

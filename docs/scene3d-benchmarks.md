@@ -74,6 +74,8 @@ The runner defaults to five engines including Bevy, four fixtures, two modes, We
 
 Normal trials retain every measured CPU and frame-time observation. `--soak-seconds=N` extends the trial to at least N seconds while retaining a bounded, paired reservoir of up to 8192 CPU/frame samples. Soak monitor records are separately bounded. Use identical soak lengths when comparing sustained runs.
 
+During a soak the runner queries the browser version every 12 seconds over the existing debugging connection. This keeps long trials connected through idle relays without running code on the page. If a query fails or remains unanswered for 36 seconds, the runner saves completed trials, marks the report with `interrupted: true` and exits with an error. Rerun the interrupted workload before comparing results.
+
 `uncapped` replays frames without waiting for presentation and drains submitted work every eight frames. `presented` follows the browser presentation path. Deterministic replay timestamps are not measured display timestamps. A separately replayed GPU timestamp metric is available on WebGPU when timestamp queries are supported. `--no-gpu-timer` disables it. GPU timestamps measure submitted command-buffer work, including device copies, and exclude presentation, so they are not whole-frame latency.
 
 First-frame times include script loading, import, initialization and visibility checks. The runner counts requested local resources and estimates compressed sizes at Brotli quality 4. These sizes exclude the shared driver. The offline runner cannot measure network latency, caching or server compression.
