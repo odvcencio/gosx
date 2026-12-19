@@ -88,16 +88,22 @@ func pairRowKey(cell Cell) string {
 // A configured memory budget caps each observed head value, even when the
 // base was larger. requiredPairTiming has already checked provenance, units,
 // sample domains and uniqueness. A zero cap still requires a measured zero.
-func checkMemory(pair *PairReport, key string, limits Memory, gpuInitialExtra int64, fail func(string)) {
-	if pair == nil || pair.Status != "complete" {
-		fail("memory-incomplete")
+func checkMemory(pair *PairReport, samples []Memory, key string, limits Memory, gpuInitialExtra int64, fail func(string)) {
+	limits.GPUInitialBytes += gpuInitialExtra
+	if slices.ContainsFunc(samples, func(sample Memory) bool { return sample.exceeds(limits) }) {
+		fail("allocation")
+	}
+	if pair == nil {
+		if len(samples) == 0 {
+			fail("memory-incomplete")
+		}
 		return
 	}
 	remaining := map[string]int64{
 		"js_heap_settled":       limits.JSSettledBytes,
 		"js_heap_peak":          limits.JSPeakBytes,
 		"wasm_memory_peak":      limits.WASMPeakBytes,
-		"gpu_estimated_initial": limits.GPUInitialBytes + gpuInitialExtra,
+		"gpu_estimated_initial": limits.GPUInitialBytes,
 		"gpu_tracked_peak":      limits.GPUPeakBytes,
 		// The components can peak at different times. Require a direct sample.
 		"combined_tracked_peak": limits.CombinedPeakBytes,
@@ -107,16 +113,17 @@ func checkMemory(pair *PairReport, key string, limits Memory, gpuInitialExtra in
 		if !tracked || pairRowKey(row.Cell) != key {
 			continue
 		}
-		if row.Decision == "inconclusive-environment" || len(row.HeadSamples) == 0 ||
-			row.Pairs != row.StoppingLook || !slices.Contains(pair.Looks, row.StoppingLook) {
-			continue
-		}
-		delete(remaining, row.Cell.Metric)
-		if int64(slices.Max(row.HeadSamples)) > limit {
+		// A sidecar can supply missing coverage, but cannot mask a high
+		// observation from the paired run, even if that run was incomplete.
+		if len(row.HeadSamples) != 0 && int64(slices.Max(row.HeadSamples)) > limit {
 			fail("allocation")
 		}
+		if pair.Status == "complete" && row.Decision != "inconclusive-environment" && len(row.HeadSamples) != 0 &&
+			row.Pairs == row.StoppingLook && slices.Contains(pair.Looks, row.StoppingLook) {
+			delete(remaining, row.Cell.Metric)
+		}
 	}
-	if len(remaining) != 0 {
+	if len(samples) == 0 && len(remaining) != 0 {
 		fail("memory-incomplete")
 	}
 }

@@ -265,7 +265,7 @@ func TestPerfAssetStartupHintAllowlistOnlyShrinks(t *testing.T) {
 		t.Skip("base comparison runs in js-tests with PERF_STARTUP_BASE_REF")
 	}
 	path := "perf/budgets/startup-assets-allowlist.json"
-	tree, err := exec.Command("git", "ls-tree", ref, "--", path).CombinedOutput()
+	tree, err := exec.Command("git", "ls-tree", "--full-tree", ref, "--", path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("verify base tree: %s: %v", tree, err)
 	}

@@ -18,6 +18,7 @@ import (
 
 const (
 	browserJobName = "browser-tests"
+	wireJobName    = "wire-gates"
 	goTestsJobName = "go-tests"
 	stableJobName  = "scene3d-v1-browser-renderer-proof"
 	adapterJobName = "scene3d-v1-adapter-proof"
@@ -67,7 +68,7 @@ const (
 	identityRun = `sh scripts/verify-perf-browser-identity.sh \
   "$PERF_CHROME_PATH" \
   "$PERF_CHROME_VERSION" \
-  build/perf-browser-identity.txt
+  %s
 `
 	encoderRun = `test -x "$GOSX_CHROME_BIN"
 make test-wasmgen
@@ -266,6 +267,13 @@ func Validate(source []byte) error {
 		return errors.New("workflow.jobs: browser-tests job is missing")
 	}
 	if err := validateBrowserJob(browserJob); err != nil {
+		return err
+	}
+	wireJob, ok := jobs[wireJobName]
+	if !ok {
+		return errors.New("workflow.jobs: wire-gates job is missing")
+	}
+	if err := validateMemoryBrowser(wireJob); err != nil {
 		return err
 	}
 	for index, name := range browserShardJobs[1:] {
@@ -779,14 +787,18 @@ func validateDriver(node *yaml.Node) error {
 }
 
 func validatePinnedSetup(node *yaml.Node) error {
-	const label = "pinned perf browser setup"
+	return validateChromiumSetup(node, "perf", pinnedSetupName)
+}
+
+func validateChromiumSetup(node *yaml.Node, lane, name string) error {
+	label := "pinned " + lane + " browser setup"
 	step, err := exactMapping(node, label, "name", "id", "uses", "with")
 	if err != nil {
 		return err
 	}
 	if err := exactStrings(step, label, map[string]string{
-		"name": pinnedSetupName,
-		"id":   "perf-chrome",
+		"name": name,
+		"id":   lane + "-chrome",
 		"uses": "browser-actions/setup-chrome@v2",
 	}); err != nil {
 		return err
@@ -797,20 +809,76 @@ func validatePinnedSetup(node *yaml.Node) error {
 }
 
 func validateIdentity(node *yaml.Node) error {
-	const label = "pinned perf browser identity"
+	return validateChromiumIdentity(node, "perf", identityName, "build/perf-browser-identity.txt")
+}
+
+func validateChromiumIdentity(node *yaml.Node, lane, name, receipt string) error {
+	label := "pinned " + lane + " browser identity"
 	step, err := exactMapping(node, label, "name", "env", "run")
 	if err != nil {
 		return err
 	}
 	if err := exactStrings(step, label, map[string]string{
-		"name": identityName,
-		"run":  identityRun,
+		"name": name,
+		"run":  fmt.Sprintf(identityRun, receipt),
 	}); err != nil {
 		return err
 	}
 	return exactStringMap(step["env"], label+".env", map[string]string{
-		"PERF_CHROME_PATH":    pinnedChromePath,
-		"PERF_CHROME_VERSION": pinnedVersion,
+		"PERF_CHROME_PATH":    "${{ steps." + lane + "-chrome.outputs.chrome-path }}",
+		"PERF_CHROME_VERSION": "${{ steps." + lane + "-chrome.outputs.chrome-version }}",
+	})
+}
+
+// Memory and transfer measurements share a Chromium snapshot. Check both
+// the action's configuration and the executable that the memory probe uses.
+func validateMemoryBrowser(node *yaml.Node) error {
+	const (
+		label              = "wire-gates job"
+		memorySetupName    = "Install pinned Chromium for memory measurements"
+		memoryIdentityName = "Verify pinned memory browser identity"
+		memoryGateName     = "Check repeated mounts against page memory limits"
+	)
+	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
+	if err != nil {
+		return err
+	}
+	steps, err := namedSteps(job["steps"], label+".steps")
+	if err != nil {
+		return err
+	}
+	setup, err := requiredStep(steps, memorySetupName, "pinned memory browser setup")
+	if err != nil {
+		return err
+	}
+	if err := validateChromiumSetup(setup.node, "memory", memorySetupName); err != nil {
+		return err
+	}
+	identity, err := requiredStep(steps, memoryIdentityName, "pinned memory browser identity")
+	if err != nil {
+		return err
+	}
+	if err := validateChromiumIdentity(identity.node, "memory", memoryIdentityName, "build/wire-gate/memory-browser-identity.txt"); err != nil {
+		return err
+	}
+	const gateLabel = "memory budget gate"
+	gate, err := requiredStep(steps, memoryGateName, gateLabel)
+	if err != nil {
+		return err
+	}
+	if identity.index != setup.index+1 || gate.index != identity.index+1 {
+		return errors.New("memory browser setup, identity and gate must be consecutive")
+	}
+	fields, err := exactMapping(gate.node, gateLabel, "name", "env", "run")
+	if err != nil {
+		return err
+	}
+	if err := exactString(fields["run"], gateLabel+".run", "node perf/memory/run.mts --software --output build/wire-gate/memory.json"); err != nil {
+		return err
+	}
+	return exactStringMap(fields["env"], gateLabel+".env", map[string]string{
+		"GOSX_CHROME_BIN":      "${{ steps.memory-chrome.outputs.chrome-path }}",
+		"GOSX_PLAYWRIGHT_CORE": "${{ github.workspace }}/client/runtime/node_modules/playwright-core",
 	})
 }
 

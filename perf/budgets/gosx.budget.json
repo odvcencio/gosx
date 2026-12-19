@@ -119,7 +119,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 18747040,
+        "jsPeakBytes": 18747040,
+        "wasmPeakBytes": 0,
+        "gpuInitialBytes": 61692928,
+        "gpuPeakBytes": 61692928,
+        "combinedPeakBytes": 78969792
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -313,7 +320,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 2582304,
+        "jsPeakBytes": 3220368,
+        "wasmPeakBytes": 8847360,
+        "gpuInitialBytes": 0,
+        "gpuPeakBytes": 0,
+        "combinedPeakBytes": 12002192
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -507,7 +521,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 2969872,
+        "jsPeakBytes": 3399588,
+        "wasmPeakBytes": 0,
+        "gpuInitialBytes": 0,
+        "gpuPeakBytes": 0,
+        "combinedPeakBytes": 3399588
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -701,7 +722,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 39007204,
+        "jsPeakBytes": 39007204,
+        "wasmPeakBytes": 0,
+        "gpuInitialBytes": 82852,
+        "gpuPeakBytes": 174052,
+        "combinedPeakBytes": 39007204
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -895,7 +923,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 37959864,
+        "jsPeakBytes": 37959864,
+        "wasmPeakBytes": 0,
+        "gpuInitialBytes": 8893376,
+        "gpuPeakBytes": 9282672,
+        "combinedPeakBytes": 42065192
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -1089,7 +1124,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 39906260,
+        "jsPeakBytes": 39906260,
+        "wasmPeakBytes": 2228224,
+        "gpuInitialBytes": 82852,
+        "gpuPeakBytes": 174052,
+        "combinedPeakBytes": 39906260
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -1283,7 +1325,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 34771844,
+        "jsPeakBytes": 34771844,
+        "wasmPeakBytes": 2228224,
+        "gpuInitialBytes": 8893376,
+        "gpuPeakBytes": 9282672,
+        "combinedPeakBytes": 43988980
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -1477,7 +1526,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 2896552,
+        "jsPeakBytes": 3518968,
+        "wasmPeakBytes": 12058624,
+        "gpuInitialBytes": 0,
+        "gpuPeakBytes": 0,
+        "combinedPeakBytes": 15577592
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -1671,7 +1727,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 5984992,
+        "jsPeakBytes": 5984992,
+        "wasmPeakBytes": 262144,
+        "gpuInitialBytes": 0,
+        "gpuPeakBytes": 0,
+        "combinedPeakBytes": 6181600
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -1865,7 +1928,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 5093244,
+        "jsPeakBytes": 5093244,
+        "wasmPeakBytes": 7602176,
+        "gpuInitialBytes": 0,
+        "gpuPeakBytes": 0,
+        "combinedPeakBytes": 12695420
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -2059,7 +2129,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 18747040,
+        "jsPeakBytes": 18747040,
+        "wasmPeakBytes": 0,
+        "gpuInitialBytes": 15829804,
+        "gpuPeakBytes": 15829804,
+        "combinedPeakBytes": 29412608
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -2253,7 +2330,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 17713516,
+        "jsPeakBytes": 17713516,
+        "wasmPeakBytes": 0,
+        "gpuInitialBytes": 61692928,
+        "gpuPeakBytes": 61692928,
+        "combinedPeakBytes": 78969792
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -2447,7 +2531,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 11746348,
+        "jsPeakBytes": 11746348,
+        "wasmPeakBytes": 2228224,
+        "gpuInitialBytes": 82852,
+        "gpuPeakBytes": 104932,
+        "combinedPeakBytes": 14013968
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -2641,7 +2732,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 13050388,
+        "jsPeakBytes": 13050388,
+        "wasmPeakBytes": 2228224,
+        "gpuInitialBytes": 8893376,
+        "gpuPeakBytes": 8971760,
+        "combinedPeakBytes": 24184836
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -2835,7 +2933,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 2230784,
+        "jsPeakBytes": 2230784,
+        "wasmPeakBytes": 0,
+        "gpuInitialBytes": 0,
+        "gpuPeakBytes": 0,
+        "combinedPeakBytes": 2230784
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",
@@ -3029,7 +3134,14 @@
           }
         ]
       },
-      "memory": null,
+      "memory": {
+        "jsSettledBytes": 5784804,
+        "jsPeakBytes": 5784804,
+        "wasmPeakBytes": 35258368,
+        "gpuInitialBytes": 0,
+        "gpuPeakBytes": 0,
+        "combinedPeakBytes": 41043172
+      },
       "requiredPolicies": [
         "html-compressed",
         "assets-compressed",

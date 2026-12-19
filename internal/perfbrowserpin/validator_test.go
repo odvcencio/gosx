@@ -35,11 +35,43 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		},
 		{
 			name: "numeric pin drift",
-			mutate: replace(
+			mutate: replaceBrowserOnce(
 				"          chrome-version: '1688711'",
 				"          chrome-version: latest",
 			),
 			want: "pinned perf browser setup.with.chrome-version",
+		},
+		{
+			name: "memory browser drifts from perf snapshot",
+			mutate: replaceJobOnce(wireJobName,
+				"          chrome-version: '1688711'",
+				"          chrome-version: latest",
+			),
+			want: "pinned memory browser setup.with.chrome-version",
+		},
+		{
+			name: "memory browser identity reads a different executable",
+			mutate: replaceJobOnce(wireJobName,
+				"          PERF_CHROME_PATH: ${{ steps.memory-chrome.outputs.chrome-path }}",
+				"          PERF_CHROME_PATH: /usr/bin/google-chrome",
+			),
+			want: "pinned memory browser identity.env.PERF_CHROME_PATH",
+		},
+		{
+			name: "memory measurement ignores the verified executable",
+			mutate: replaceJobOnce(wireJobName,
+				"          GOSX_CHROME_BIN: ${{ steps.memory-chrome.outputs.chrome-path }}",
+				"          GOSX_CHROME_BIN: /usr/bin/google-chrome",
+			),
+			want: "memory budget gate.env.GOSX_CHROME_BIN",
+		},
+		{
+			name: "memory measurement only calibrates",
+			mutate: replaceJobOnce(wireJobName,
+				"node perf/memory/run.mts --software",
+				"node perf/memory/run.mts --software --calibrate",
+			),
+			want: "memory budget gate.run",
 		},
 		{
 			name: "browser checkout redirects to main",

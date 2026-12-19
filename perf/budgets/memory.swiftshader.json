@@ -1,0 +1,130 @@
+{
+  "engine/js": {
+    "jsSettledBytes": 9701708,
+    "jsPeakBytes": 11321364,
+    "wasmPeakBytes": 0,
+    "gpuInitialBytes": 82852,
+    "gpuPeakBytes": 104932,
+    "combinedPeakBytes": 11321368
+  },
+  "engine/shared": {
+    "jsSettledBytes": 2587540,
+    "jsPeakBytes": 3226284,
+    "wasmPeakBytes": 8847360,
+    "gpuInitialBytes": 0,
+    "gpuPeakBytes": 0,
+    "combinedPeakBytes": 12008108
+  },
+  "enhanced": {
+    "jsSettledBytes": 2973100,
+    "jsPeakBytes": 3405948,
+    "wasmPeakBytes": 0,
+    "gpuInitialBytes": 0,
+    "gpuPeakBytes": 0,
+    "combinedPeakBytes": 3405948
+  },
+  "game/js-webgl2": {
+    "jsSettledBytes": 39382908,
+    "jsPeakBytes": 39382908,
+    "wasmPeakBytes": 0,
+    "gpuInitialBytes": 82852,
+    "gpuPeakBytes": 174052,
+    "combinedPeakBytes": 39382908
+  },
+  "game/js-webgpu": {
+    "jsSettledBytes": 43095060,
+    "jsPeakBytes": 43095060,
+    "wasmPeakBytes": 0,
+    "gpuInitialBytes": 1131456,
+    "gpuPeakBytes": 1520752,
+    "combinedPeakBytes": 43632772
+  },
+  "game/shared-webgl2": {
+    "jsSettledBytes": 38327936,
+    "jsPeakBytes": 38327936,
+    "wasmPeakBytes": 2228224,
+    "gpuInitialBytes": 82852,
+    "gpuPeakBytes": 174052,
+    "combinedPeakBytes": 38327936
+  },
+  "game/shared-webgpu": {
+    "jsSettledBytes": 49448156,
+    "jsPeakBytes": 49448156,
+    "wasmPeakBytes": 2228224,
+    "gpuInitialBytes": 1131456,
+    "gpuPeakBytes": 1520752,
+    "combinedPeakBytes": 49920332
+  },
+  "go-wasm": {
+    "jsSettledBytes": 2998308,
+    "jsPeakBytes": 3522292,
+    "wasmPeakBytes": 12058624,
+    "gpuInitialBytes": 0,
+    "gpuPeakBytes": 0,
+    "combinedPeakBytes": 15580916
+  },
+  "island": {
+    "jsSettledBytes": 5852368,
+    "jsPeakBytes": 5852368,
+    "wasmPeakBytes": 262144,
+    "gpuInitialBytes": 0,
+    "gpuPeakBytes": 0,
+    "combinedPeakBytes": 6114512
+  },
+  "preview": {
+    "jsSettledBytes": 5092724,
+    "jsPeakBytes": 5092724,
+    "wasmPeakBytes": 7602176,
+    "gpuInitialBytes": 0,
+    "gpuPeakBytes": 0,
+    "combinedPeakBytes": 12694900
+  },
+  "scene3d/js-webgl2": {
+    "jsSettledBytes": 9663404,
+    "jsPeakBytes": 11267644,
+    "wasmPeakBytes": 0,
+    "gpuInitialBytes": 82852,
+    "gpuPeakBytes": 104932,
+    "combinedPeakBytes": 11267648
+  },
+  "scene3d/js-webgpu": {
+    "jsSettledBytes": 14739004,
+    "jsPeakBytes": 14739004,
+    "wasmPeakBytes": 0,
+    "gpuInitialBytes": 1131456,
+    "gpuPeakBytes": 1275376,
+    "combinedPeakBytes": 15948844
+  },
+  "scene3d/shared-webgl2": {
+    "jsSettledBytes": 12703496,
+    "jsPeakBytes": 13745456,
+    "wasmPeakBytes": 2228224,
+    "gpuInitialBytes": 82852,
+    "gpuPeakBytes": 104932,
+    "combinedPeakBytes": 15908148
+  },
+  "scene3d/shared-webgpu": {
+    "jsSettledBytes": 15093488,
+    "jsPeakBytes": 15093488,
+    "wasmPeakBytes": 2228224,
+    "gpuInitialBytes": 1131456,
+    "gpuPeakBytes": 1275376,
+    "combinedPeakBytes": 18466016
+  },
+  "static": {
+    "jsSettledBytes": 2237468,
+    "jsPeakBytes": 2237468,
+    "wasmPeakBytes": 0,
+    "gpuInitialBytes": 0,
+    "gpuPeakBytes": 0,
+    "combinedPeakBytes": 2237468
+  },
+  "video": {
+    "jsSettledBytes": 5793064,
+    "jsPeakBytes": 5793064,
+    "wasmPeakBytes": 35258368,
+    "gpuInitialBytes": 0,
+    "gpuPeakBytes": 0,
+    "combinedPeakBytes": 41051432
+  }
+}

@@ -29,6 +29,16 @@ func TestCanonicalDefaultsDerivationAndAppPromise(t *testing.T) {
 		t.Fatal("incomplete or mislabeled defaults")
 	}
 	for name, page := range inputs.File.PageTypes {
+		m := page.Memory
+		if m == nil || m.JSSettledBytes <= 0 || m.JSPeakBytes < m.JSSettledBytes || m.CombinedPeakBytes < m.JSPeakBytes {
+			t.Fatalf("%s has missing or inconsistent memory limits: %+v", name, m)
+		}
+		if page.Workload.WASMModules > 0 && m.WASMPeakBytes <= 0 {
+			t.Fatal("missing WASM allowance", name)
+		}
+		if page.Backend != "none" && (m.GPUInitialBytes <= 0 || m.GPUPeakBytes < m.GPUInitialBytes) {
+			t.Fatal("missing or inconsistent GPU allowance", name)
+		}
 		if page.Allocation.Status != "illustrative" || page.AfterReadyAllocation.Status != "illustrative" || page.MinAppPPM != 500000 {
 			t.Fatal("uncertified allocation or app promise changed", name)
 		}
