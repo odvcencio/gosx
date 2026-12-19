@@ -15,8 +15,11 @@
 //	    then Read { branch: "deep", score: 10 - self.y / 5 }
 //	}
 //
-// A fact whose subject is missing reads as null, so a comparison with it is
-// false.
+// Missing numeric facts keep teamai's NaN, so ordered comparisons are false.
+// Earlier versions supplied null, which Arbiter treated as zero in numeric
+// comparisons. To check for a missing subject, use nearest_opponent.exists == 0
+// or the corresponding subject's .exists fact. An "is null" test no longer
+// matches a valid numeric fact whose value is missing.
 //
 // # Bundles
 //
@@ -262,11 +265,7 @@ func (c *dataContext) value(e factEntry) vm.Value {
 	if e.state != 1 {
 		return vm.NullVal()
 	}
-	v := c.q.Fact(e.f)
-	if v != v {
-		return vm.NullVal()
-	}
-	return vm.NumVal(v)
+	return vm.NumVal(c.q.Fact(e.f))
 }
 
 // test evaluates rule header i for q. An evaluation error, or a rule with

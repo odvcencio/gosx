@@ -67,6 +67,11 @@ func compile(t testing.TB) (*teamai.Book, *Rules) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return compileRules(t, r), r
+}
+
+func compileRules(t testing.TB, r *Rules) *teamai.Book {
+	t.Helper()
 	reg := teamai.NewRegistry()
 	if err := r.Register(reg, ""); err != nil {
 		t.Fatal(err)
@@ -92,7 +97,7 @@ func compile(t testing.TB) (*teamai.Book, *Rules) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b, r
+	return b
 }
 
 func run(t testing.TB, b *teamai.Book, assignment string, w *teamai.World) int {
@@ -115,6 +120,30 @@ func TestRulesDriveDecisions(t *testing.T) {
 	}
 	if got := run(t, b, "read", world(8)); got != 2 {
 		t.Fatalf("crowded: step %d, want 2 (short)", got)
+	}
+}
+
+// Run the bundled rules on js/wasm too. A missing fact must stay distinct
+// from a measured zero through the VM's indexed fact cache.
+func TestMissingAndZeroFacts(t *testing.T) {
+	b, _ := compile(t)
+	w := world(5)
+	w.Agents[1].Flags |= teamai.FlagInactive
+	if got := run(t, b, "read", w); got != 0 {
+		t.Fatalf("missing opponent: step %d, want to wait", got)
+	}
+	w.Agents[1].Flags &^= teamai.FlagInactive
+	if got := run(t, b, "read", w); got != 2 {
+		t.Fatalf("zero distance: step %d, want short", got)
+	}
+	w = world(20)
+	w.Signals = nil
+	if got := run(t, b, "pick", w); got != 1 {
+		t.Fatalf("missing clock: step %d, want deep", got)
+	}
+	w.Signals = []float64{0}
+	if got := run(t, b, "pick", w); got != 2 {
+		t.Fatalf("zero clock: step %d, want short", got)
 	}
 }
 

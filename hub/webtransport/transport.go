@@ -541,9 +541,8 @@ type FallbackWebSocket struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	// recvMu guards recvBuffered, the total unread stream bytes retained
-	// across all streams of this session. maxRecvBuffered overrides the
-	// default session budget when > 0.
+	// recvMu guards the total unread stream bytes retained across all streams
+	// of this session and the optional session budget override.
 	recvMu          sync.Mutex
 	recvBuffered    int
 	maxRecvBuffered int
@@ -594,12 +593,12 @@ func (f *FallbackWebSocket) Mode() Mode { return ModeWebSocket }
 // tryReserveRecv accounts n newly buffered stream bytes against the
 // session budget, reporting false when the budget would be exceeded.
 func (f *FallbackWebSocket) tryReserveRecv(n int) bool {
+	f.recvMu.Lock()
+	defer f.recvMu.Unlock()
 	limit := f.maxRecvBuffered
 	if limit <= 0 {
 		limit = fallbackMaxSessionBuffer
 	}
-	f.recvMu.Lock()
-	defer f.recvMu.Unlock()
 	if f.recvBuffered+n > limit {
 		return false
 	}
