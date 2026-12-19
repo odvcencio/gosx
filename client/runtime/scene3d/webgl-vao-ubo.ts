@@ -526,7 +526,8 @@ function sceneWebGLDisposeUBOPool(gl: any, pool: SceneWebGLUBOPool): void {
 
 function sceneWebGLPackSingleLight(f32: Float32Array, idx: number, light: any, physical: boolean): void {
   const o = idx * 4, n = sceneWebGLTurboNum, s = sceneWebGLTurboSRGBToLinear, l = light || {}, k = typeof l.kind === "string" ? l.kind.toLowerCase() : "";
-  const tc = k === "ambient" || k === "light-probe" ? 0 : k === "directional" ? 1 : k === "spot" ? 3 : k === "hemisphere" ? 4 : k === "rect-area" ? 5 : 2;
+  const localType = k === "spot" ? 3 : k === "rect-area" ? 5 : 2;
+  const tc = k === "ambient" || k === "light-probe" ? 0 : k === "directional" ? 1 : k === "hemisphere" ? 4 : localType;
   const col = (raw: any, def: number[], w: number) => {
     const c = light ? sceneWebGLTurboColorRGBA(raw, def) : [0, 0, 0, 0];
     return [physical ? s(c[0]) : c[0], physical ? s(c[1]) : c[1], physical ? s(c[2]) : c[2], w];

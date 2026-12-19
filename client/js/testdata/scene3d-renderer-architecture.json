@@ -4,8 +4,8 @@
   "canopyVersion": "v0.18.0-19-g01a5f95-dirty",
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
-    "revisedGovernanceLineBudget": 3509,
-    "actualGovernanceLinesAtReview": 3509,
+    "revisedGovernanceLineBudget": 3524,
+    "actualGovernanceLinesAtReview": 3524,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row."
   },
   "rendererSourceNamingContract": [
@@ -549,9 +549,9 @@
     }
   },
   "files": {
-    "../runtime/scene3d/webgl-vao-ubo.ts": 1456,
-    "../runtime/scene3d/webgl.ts": 10224,
-    "../runtime/scene3d/webgpu.ts": 5011,
+    "../runtime/scene3d/webgl-vao-ubo.ts": 749,
+    "../runtime/scene3d/webgl.ts": 10239,
+    "../runtime/scene3d/webgpu.ts": 5010,
     "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts": 207,
     "../runtime/scene3d/hydrate-input.ts": 89,
     "../runtime/scene3d/mount-webgl.ts": 4436,
@@ -599,9 +599,9 @@
     "../runtime/scene3d/model-pose-data.ts": 43,
     "../runtime/scene3d/model-looks.ts": 223,
     "../runtime/scene3d/webgpu-cutaway.ts": 74,
-    "../runtime/scene3d/webgpu-helpers.ts": 2024,
+    "../runtime/scene3d/webgpu-helpers.ts": 2039,
     "../runtime/scene3d/webgpu-water.ts": 4444,
-    "../runtime/scene3d/webgpu-passes.ts": 3595,
+    "../runtime/scene3d/webgpu-passes.ts": 3621,
     "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": 155,
     "../runtime/scene3d/webgl-points.ts": 161,
     "../runtime/scene3d/dof-gl.ts": 53,
@@ -620,7 +620,7 @@
     "../runtime/scene3d/wboit-wgpu.ts": 406,
     "../runtime/scene3d/rendergraph-wgpu.ts": 930,
     "../runtime/scene3d/volumetrics-wgpu.ts": 719,
-    "../runtime/scene3d/webgl-brdf.ts": 353,
+    "../runtime/scene3d/webgl-brdf.ts": 429,
     "../runtime/scene3d/webgl-selena-surface.ts": 423,
     "../runtime/scene3d/webgpu-brdf.ts": 516,
     "../runtime/scene3d/webgpu-selena-surface.ts": 597,
@@ -729,7 +729,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createSceneWaterSimWebGL@2267:3",
+      "name": "createSceneWaterSimWebGL@2282:3",
       "lines": 252,
       "cyclomatic": 76,
       "cognitive": 82,
@@ -738,7 +738,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createSceneWaterRendererWebGL@2917:3",
+      "name": "createSceneWaterRendererWebGL@2932:3",
       "lines": 1186,
       "cyclomatic": 313,
       "cognitive": 388,
@@ -747,7 +747,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "waterShadowSignature@3074:5",
+      "name": "waterShadowSignature@3089:5",
       "lines": 11,
       "cyclomatic": 4,
       "cognitive": 4,
@@ -756,7 +756,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "applyWaterQualityProfile@3382:5",
+      "name": "applyWaterQualityProfile@3397:5",
       "lines": 100,
       "cyclomatic": 58,
       "cognitive": 68,
@@ -765,7 +765,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderMeshTextureTarget@3495:5",
+      "name": "renderMeshTextureTarget@3510:5",
       "lines": 32,
       "cyclomatic": 7,
       "cognitive": 6,
@@ -774,7 +774,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawFrame@3525:5",
+      "name": "drawFrame@3540:5",
       "lines": 408,
       "cyclomatic": 109,
       "cognitive": 141,
@@ -783,7 +783,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createScenePostProcessor@4000:3",
+      "name": "createScenePostProcessor@4015:3",
       "lines": 574,
       "cyclomatic": 159,
       "cognitive": 224,
@@ -792,7 +792,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "anonymous@4384:14",
+      "name": "anonymous@4399:14",
       "lines": 153,
       "cyclomatic": 40,
       "cognitive": 87,
@@ -801,7 +801,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "scenePBRUploadEnvironmentMap@6363:3",
+      "name": "scenePBRUploadEnvironmentMap@6378:3",
       "lines": 125,
       "cyclomatic": 52,
       "cognitive": 98,
@@ -810,7 +810,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createScenePBRRenderer@6697:3",
+      "name": "createScenePBRRenderer@6712:3",
       "lines": 3308,
       "cyclomatic": 1101,
       "cognitive": 1673,
@@ -819,7 +819,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "uploadCustomUniforms@7660:5",
+      "name": "uploadCustomUniforms@7675:5",
       "lines": 24,
       "cyclomatic": 21,
       "cognitive": 31,
@@ -828,7 +828,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderFrame@7846:5",
+      "name": "renderFrame@7861:5",
       "lines": 346,
       "cyclomatic": 119,
       "cognitive": 170,
@@ -837,7 +837,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "prepareRigidMeshBatches@8640:5",
+      "name": "prepareRigidMeshBatches@8655:5",
       "lines": 148,
       "cyclomatic": 86,
       "cognitive": 198,
@@ -846,7 +846,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPBRObjectList@8983:5",
+      "name": "drawPBRObjectList@8998:5",
       "lines": 258,
       "cyclomatic": 88,
       "cognitive": 207,
@@ -855,7 +855,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPointsEntries@9410:5",
+      "name": "drawPointsEntries@9425:5",
       "lines": 187,
       "cyclomatic": 59,
       "cognitive": 120,
@@ -864,7 +864,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawInstancedMeshes@9576:5",
+      "name": "drawInstancedMeshes@9591:5",
       "lines": 171,
       "cyclomatic": 55,
       "cognitive": 109,
@@ -930,7 +930,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@4420:3",
+      "name": "createSceneWebGPURenderer@4409:3",
       "lines": 622,
       "cyclomatic": 64,
       "cognitive": 73,
@@ -949,7 +949,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "updateInstancedCullSystems@1433:3",
+      "name": "updateInstancedCullSystems@1458:3",
       "lines": 164,
       "cyclomatic": 69,
       "cognitive": 114,
@@ -958,7 +958,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "syncEnvironmentIBL@827:3",
+      "name": "syncEnvironmentIBL@829:3",
       "lines": 60,
       "cyclomatic": 31,
       "cognitive": 63,
@@ -967,7 +967,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPBRObjects@1757:3",
+      "name": "drawPBRObjects@1780:3",
       "lines": 193,
       "cyclomatic": 96,
       "cognitive": 178,
@@ -976,7 +976,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@2505:3",
+      "name": "drawPointsEntries@2528:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -985,7 +985,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@2879:3",
+      "name": "drawBoardLabels@2886:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,
@@ -994,7 +994,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "render@3738:3",
+      "name": "render@3732:3",
       "lines": 731,
       "cyclomatic": 267,
       "cognitive": 327,
@@ -1134,7 +1134,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderSceneShadowPass@1560:3",
+      "name": "renderSceneShadowPass@1575:3",
       "lines": 109,
       "cyclomatic": 50,
       "cognitive": 80,
@@ -1308,7 +1308,7 @@
       ],
       "raw": 1211081,
       "gzip": 350717,
-      "brotli": 300441
+      "brotli": 300726
     },
     "base+webgpu+gltf+animation": {
       "chunks": [
@@ -1329,7 +1329,7 @@
       ],
       "raw": 1104725,
       "gzip": 316936,
-      "brotli": 270555
+      "brotli": 271074
     },
     "base+webgpu+postfx-webgpu": {
       "chunks": [
