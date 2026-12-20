@@ -414,6 +414,114 @@ test("Scene3D WebGPU render watchdog preserves pending initial pipeline compilat
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-fallbacks"), "1");
 });
 
+test("Scene3D WebGPU render watchdog gives completed shader pipelines a fresh grace window", async () => {
+  const mount = new FakeElement("div", null);
+  mount.id = "scene-webgpu-pipeline-progress";
+  let now = 1000;
+  let createCount = 0;
+  let pipelineTotal = 9;
+  let pendingPipelines = 7;
+  const env = createContext({
+    elements: [mount],
+    enableWebGPU: true,
+    enableWebGL2: true,
+    performanceNow: () => now,
+    navigatorGPU: {
+      requestAdapter: async () => ({
+        requestDevice: async () => ({
+          lost: new Promise(() => {}),
+          features: new Set(),
+          limits: {},
+        }),
+      }),
+      getPreferredCanvasFormat: () => "rgba8unorm",
+    },
+    fetchRoutes: {
+      "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
+      "/gosx/bootstrap-feature-scene3d-webgpu.js": {
+        text: `
+          window.__gosx_scene3d_webgpu_api = {
+            createRenderer: function() {
+              createCount += 1;
+              return {
+                kind: "webgpu",
+                diagnostics: function() { return { ready: true, pipelinePending: pendingPipelines }; },
+                shaderPrograms: function() { return { total: pipelineTotal, pending: pendingPipelines, failed: 0 }; },
+                render: function() { return "pending"; },
+                dispose: function() {}
+              };
+            }
+          };
+        `,
+      },
+    },
+    manifest: {
+      runtime: { path: "/gosx/runtime.wasm" },
+      engines: [
+        {
+          id: "gosx-engine-webgpu-pipeline-progress",
+          component: "GoSXScene3D",
+          kind: "surface",
+          mountId: "scene-webgpu-pipeline-progress",
+          jsExport: "GoSXScene3D",
+          props: {
+            width: 320,
+            height: 180,
+            preferWebGPU: true,
+            autoRotate: true,
+            scene: { objects: [{ kind: "box", width: 1, height: 1, depth: 1, color: "#8de1ff" }] },
+          },
+        },
+      ],
+    },
+  });
+  Object.defineProperty(env.context, "createCount", { configurable: true, get: () => createCount, set: (value) => { createCount = value; } });
+  Object.defineProperty(env.context, "pipelineTotal", { configurable: true, get: () => pipelineTotal, set: (value) => { pipelineTotal = value; } });
+  Object.defineProperty(env.context, "pendingPipelines", { configurable: true, get: () => pendingPipelines, set: (value) => { pendingPipelines = value; } });
+  const timers = installManualTimers(env.context);
+  const raf = installManualRAF(env.context);
+
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
+  timers.runDelay(0);
+  await flushAsyncWork();
+  await flushSceneInitialFrameBoundary(raf);
+  raf.flush(48);
+  await flushAsyncWork();
+
+  assert.equal(createCount, 1);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgpu");
+  now = 3000;
+  assert.equal(timers.runInterval(2000), 1, "observe the seven pending pipelines before any finish");
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-recoveries"), null);
+  now = 19000;
+  pendingPipelines = 4;
+  timers.runInterval(2000);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgpu");
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-recoveries"), null);
+
+  now = 22000;
+  timers.runInterval(2000);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgpu");
+  assert.equal(createCount, 1);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-recoveries"), null);
+
+  // More queued work without completed pipelines is not forward progress.
+  now = 38000;
+  pipelineTotal = 12;
+  pendingPipelines = 7;
+  timers.runInterval(2000);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgpu");
+  assert.equal(createCount, 1);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-recoveries"), null);
+
+  now = 41000;
+  timers.runInterval(2000);
+  assert.equal(createCount, 1, "stalled compilation escalates instead of recreating the same WebGPU compile");
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-recoveries"), "1");
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-fallbacks"), "1");
+});
+
 test("Scene3D WebGPU render watchdog ignores hidden-tab time", async () => {
   // A hidden tab stalls requestAnimationFrame by design. Before the
   // visibility guard, the watchdog counted that time as a render stall, so

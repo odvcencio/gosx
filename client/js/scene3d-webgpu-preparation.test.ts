@@ -51,6 +51,59 @@ function loadSection(start: string, end: string, globals: Record<string, unknown
   return context;
 }
 
+function loadFunctions(names: string[], globals: Record<string, unknown> = {}) {
+  const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+  const source = readSceneRendererBackendSrc("webgpu");
+  const functions = names.map((name) => {
+    const start = source.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `${name} source is present`);
+    const open = source.indexOf("{", start);
+    assert.ok(open > start, `${name} has a body`);
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === "{") depth++;
+      else if (source[i] === "}" && --depth === 0) return source.slice(start, i + 1);
+    }
+    assert.fail(`${name} function body is incomplete`);
+  }).join("\n");
+  const code = ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = vm.createContext({ window: { __gosx_scene3d_asset_ext: { uv1: { gpuWanted: () => "" } } }, ...globals });
+  vm.runInContext(code, context);
+  return context;
+}
+
+test("prepared material residency invalidates on in-place material mutations", () => {
+  const api: any = loadFunctions(["wgpuPreparedMaterialUsable", "wgpuMaterialPrepSignature"]);
+  const residency = [{}];
+  const material = { roughness: 0.5, textureDescriptors: { baseColor: { uri: "base.png" } } };
+  const key: any = {
+    device: {}, owner: {}, material, layout: {}, receiveShadow: true, modelBuffer: {},
+    textureRevision: 1, uniformRevision: 2, mutation: api.wgpuMaterialPrepSignature(material), count: 1, cache: {},
+  };
+  const prepared = { ...key, residency: residency.slice() };
+  assert.equal(api.wgpuMaterialPrepSignature(material), key.mutation, "identical material snapshot has a stable signature");
+  assert.equal(api.wgpuPreparedMaterialUsable(prepared, residency, key), true, "matching key and residency hit");
+
+  material.roughness = 0.75;
+  key.mutation = api.wgpuMaterialPrepSignature(material);
+  assert.notEqual(key.mutation, prepared.mutation, "in-place roughness changes the real material signature");
+  assert.equal(api.wgpuPreparedMaterialUsable(prepared, residency, key), false, "roughness mutation misses prepared material");
+
+  material.roughness = 0.5;
+  key.mutation = api.wgpuMaterialPrepSignature(material);
+  material.textureDescriptors.baseColor.uri = "updated.png";
+  key.mutation = api.wgpuMaterialPrepSignature(material);
+  assert.notEqual(key.mutation, prepared.mutation, "in-place nested descriptor URI changes the real signature");
+  assert.equal(api.wgpuPreparedMaterialUsable(prepared, residency, key), false, "descriptor mutation misses prepared material");
+
+  key.mutation = prepared.mutation;
+  residency[0] = {};
+  assert.equal(api.wgpuPreparedMaterialUsable(prepared, residency, key), false, "replaced texture view misses residency");
+  residency[0] = prepared.residency[0];
+  key.receiveShadow = false;
+  assert.equal(api.wgpuPreparedMaterialUsable(prepared, residency, key), false, "receiveShadow variant misses prepared material");
+});
+
 function encoderFixture() {
   const calls: unknown[][] = [];
   const pass = { setPipeline(...args: unknown[]) { calls.push(["pipeline", ...args]); }, draw(...args: unknown[]) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };

@@ -69,13 +69,21 @@ function sceneShaderWarmupBundle(spec: any, sceneObjectMaterialProfile: any): an
 
 function sceneShaderWarmupPublish(mount: any, state: any, counts: any) {
   const done = Math.max(0, counts.total - counts.pending);
-  const key = state.phase + ":" + done + ":" + counts.total + ":" + counts.failed;
+  const pendingLabel = counts.pendingLabel || "";
+  const key = state.phase + ":" + done + ":" + counts.total + ":" + counts.failed + ":" + pendingLabel;
   if (key === state.published) return;
   state.published = key;
   if (typeof mount.setAttribute === "function") {
     mount.setAttribute("data-gosx-scene3d-shaders", state.phase);
     mount.setAttribute("data-gosx-scene3d-shaders-done", String(done));
     mount.setAttribute("data-gosx-scene3d-shaders-total", String(counts.total));
+    if (counts.pending > 0 && state.phase !== "ready" && pendingLabel) {
+      mount.setAttribute("data-gosx-scene3d-shaders-pending", pendingLabel);
+    } else if (typeof mount.removeAttribute === "function") {
+      mount.removeAttribute("data-gosx-scene3d-shaders-pending");
+    }
+  } else if (typeof mount.removeAttribute === "function" && (counts.pending <= 0 || state.phase === "ready" || !pendingLabel)) {
+    mount.removeAttribute("data-gosx-scene3d-shaders-pending");
   }
   if (typeof mount.dispatchEvent === "function" && typeof CustomEvent === "function") {
     mount.dispatchEvent(new CustomEvent("gosx:scene3d:shader-progress", { bubbles: true, detail: {
@@ -86,7 +94,7 @@ function sceneShaderWarmupPublish(mount: any, state: any, counts: any) {
 
 function sceneShaderWarmupCounts(renderer: any): any {
   const counts = typeof renderer.shaderPrograms === "function" && renderer.shaderPrograms() || {};
-  return { total: counts.total | 0, pending: counts.pending | 0, failed: counts.failed | 0 };
+  return { total: counts.total | 0, pending: counts.pending | 0, failed: counts.failed | 0, pendingLabel: typeof counts.pendingLabel === "string" ? counts.pendingLabel.slice(0, 88) : "" };
 }
 
 // sceneShaderWarmupStep returns the warm-up bundle for this frame, or null.

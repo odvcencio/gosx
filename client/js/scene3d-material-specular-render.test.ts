@@ -1393,6 +1393,39 @@ function lastBoundResource(calls, binding) {
   return entry.resource;
 }
 
+test("WebGPU warm material binding reuses prepared texture arrays", () => {
+  const { context } = setupWebGPUMaterialBinding();
+  const calls = makeGPUHarness(context, {});
+  context.owner = {};
+  context.material = { roughness: 0.35 };
+  const bind = () => callIn(context, "createMaterialBindGroup(uniformState, gpuRes, meshState, device, material, false, owner)");
+  bind();
+  const prepared = context.owner._gosxWGPUPreparedMaterial;
+  const texViews = prepared.texViews;
+  const texSamplers = prepared.texSamplers;
+  const hits = context.owner._gosxWGPUPreparedMaterialHits || 0;
+  const count = calls.bindGroups.length;
+  const sentinel = {};
+  context.gpuRes._materialViews.push(sentinel);
+  context.gpuRes._materialSamplers.push(sentinel);
+
+  for (let i = 0; i < 64; i++) bind();
+
+  assert.strictEqual(context.owner._gosxWGPUPreparedMaterial, prepared);
+  assert.strictEqual(prepared.texViews, texViews);
+  assert.strictEqual(prepared.texSamplers, texSamplers);
+  assert.strictEqual(context.gpuRes._materialViews[context.gpuRes._materialViews.length - 1], sentinel);
+  assert.strictEqual(context.gpuRes._materialSamplers[context.gpuRes._materialSamplers.length - 1], sentinel);
+  assert.strictEqual(prepared.texViews.includes(sentinel), false);
+  assert.strictEqual(prepared.texSamplers.includes(sentinel), false);
+  assert.strictEqual(calls.bindGroups.length, count);
+  assert.strictEqual(context.owner._gosxWGPUPreparedMaterialHits - hits, 64);
+
+  context.material.roughness = 0.6;
+  bind();
+  assert.notStrictEqual(context.owner._gosxWGPUPreparedMaterial, prepared);
+});
+
 test("WebGPU specular-intensity map stays neutral while missing, pending or failed", () => {
   const { context } = setupWebGPUMaterialBinding();
   const calls = makeGPUHarness(context, {

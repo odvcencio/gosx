@@ -1080,7 +1080,7 @@
       var map = maps[i]; if (!map) { parts.push(null); continue; }
       var desc = mat.textureDescriptors && mat.textureDescriptors[map.descriptor];
       var url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : mat[map.prop];
-      var rec = url && typeof url === "string" && url.indexOf("gosx:data:") !== 0 && cache && typeof cache.get === "function" ? cache.get(wgpuTextureCacheKey(wgpuTextureDescriptor(desc, url, map.role, map.colorSpace), device)) : null; if (url && typeof url === "string" && url.indexOf("gosx:data:") !== 0 && !rec) return null;
+      var rec = url && typeof url === "string" && url.indexOf("gosx:data:") !== 0 && cache && typeof cache.get === "function" ? cache.get(wgpuTextureCacheKey(wgpuTextureDescriptor(desc, url, map.role, map.colorSpace), device, cache._gosxGeneration)) : null; if (url && typeof url === "string" && url.indexOf("gosx:data:") !== 0 && !rec) return null;
       parts.push(map.descriptor, url || "", rec || null, !!(rec && rec.loaded), !!(rec && rec.failed), rec && rec.view || null, rec && rec.levels || 0, desc && desc.sampler || null);
     }
     return parts;
@@ -1107,19 +1107,22 @@
     for (var i = 0; i < r.length; i++) if (p.residency[i] !== r[i]) return false;
     return p.device === k.device && p.owner === k.owner && p.material === k.material && p.layout === k.layout && p.receiveShadow === k.receiveShadow && p.modelBuffer === k.modelBuffer && p.textureRevision === k.textureRevision && p.uniformRevision === k.uniformRevision && p.mutation === k.mutation && p.count === k.count && p.cache === k.cache;
   }
+  function wgpuMaterialRelief(mat: any) {
+    return (mat.ormMap || mat.heightMap || mat.textureDescriptors?.orm || mat.textureDescriptors?.height) ? sceneReliefBindings(mat, WGPU_SURFACE_SLOTS, true) : null;
+  }
   function createMaterialBindGroup(uniformState: any, gpuRes: any, meshState: any, device: any, material: any, receiveShadow: any, cacheOwner: any, layout = gpuRes.materialBindGroupLayout) {
     var mat = material || {}, owner = (cacheOwner && typeof cacheOwner === "object") ? cacheOwner : ((material && typeof material === "object") ? material : gpuRes.defaultMaterialOwner);
-    var relief = (mat.ormMap || mat.heightMap || mat.textureDescriptors?.orm || mat.textureDescriptors?.height) ? sceneReliefBindings(mat, WGPU_SURFACE_SLOTS, true) : null;
+    var relief = wgpuMaterialRelief(mat);
     var textureMaps = relief ? relief.maps : WGPU_SURFACE_SLOTS, mapCount = layout === gpuRes._lmb ? 6 : textureMaps.length, compact = !!layout && layout === gpuRes.detailPackedLayout, modelBuffer = uniformState.materialFrame.buffer;
     var shadowSlot = receiveShadow ? "_gosxWGPUMaterialShadowUniform" : "_gosxWGPUMaterialUniform", residency = wgpuMaterialTextureGeneration(device, gpuRes, mat, textureMaps, mapCount);
     var prepKey = { device, owner, material, layout, receiveShadow: !!receiveShadow, modelBuffer, textureRevision: uniformState.materialFrame.textureRevision || 0, uniformRevision: mat.revision || mat.materialRevision || mat.version || 0, mutation: wgpuMaterialPrepSignature(mat), count: mapCount, cache: gpuRes.textureCache };
     var prepared = owner._gosxWGPUPreparedMaterial, preparedUsable = wgpuPreparedMaterialUsable(prepared, residency, prepKey);
-    var uniform = preparedUsable ? prepared.uniform : materialUniformData(uniformState, mat, receiveShadow), u = uniform.u, texViews = gpuRes._materialViews ??= [], texSamplers = gpuRes._materialSamplers ??= [];
-    if (preparedUsable) { texViews.length = texSamplers.length = 0; texViews.push.apply(texViews, prepared.texViews); texSamplers.push.apply(texSamplers, prepared.texSamplers); owner._gosxWGPUPreparedMaterialHits = (owner._gosxWGPUPreparedMaterialHits || 0) + 1; }
+    var uniform = preparedUsable ? prepared.uniform : materialUniformData(uniformState, mat, receiveShadow), u = uniform.u, texViews = preparedUsable ? prepared.texViews : (gpuRes._materialViews ??= []), texSamplers = preparedUsable ? prepared.texSamplers : (gpuRes._materialSamplers ??= []);
+    if (preparedUsable) owner._gosxWGPUPreparedMaterialHits = (owner._gosxWGPUPreparedMaterialHits || 0) + 1;
     else { owner._gosxWGPUPreparedMaterialMisses = (owner._gosxWGPUPreparedMaterialMisses || 0) + 1; wgpuFillMaterialTextures(device, gpuRes, mat, u, textureMaps, mapCount, texViews, texSamplers); const intensity = compact && !!u[41]; if (mapCount === 9 && (intensity || relief?.source === 7 || wgpuHasLobeMaps(mat))) wgpuResolvePBRLobeAtlas(device, gpuRes, mat, relief?.source === 7, u, texViews, texSamplers, intensity); if (relief) wgpuFinishRelief(u, relief); }
     var neuralTable = preparedUsable ? prepared.neuralTable : (mat.neuralBRDF ? wgpuNeuralBRDFBuffer(gpuRes, device, mat.neuralBRDF) : null); if (neuralTable) u[19] |= 32; if (!preparedUsable) { var ou = owner._gosxWGPUPreparedUniform; if (!ou || ou.data.length !== uniform.data.length) { var od = new Float32Array(uniform.data.length); ou = owner._gosxWGPUPreparedUniform = { data: od, u: new Uint32Array(od.buffer) }; } ou.u.set(uniform.u); uniform = ou; u = ou.u; }
     var materialBuffer = wgpuCachedTrackedBuffer(meshState, device, owner, shadowSlot, uniform.data, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE, wgpuMaterialUniformChanged(meshState, owner, shadowSlot, u));
-    var bgCacheSlot = receiveShadow ? "_gosxWGPUMatBGCacheS" : "_gosxWGPUMatBGCache", bgCache = owner[bgCacheSlot], record = Object.assign({ residency, uniform, texViews: texViews.slice(), texSamplers: texSamplers.slice(), neuralTable }, prepKey);
+    var bgCacheSlot = receiveShadow ? "_gosxWGPUMatBGCacheS" : "_gosxWGPUMatBGCache", bgCache = owner[bgCacheSlot], record = preparedUsable ? prepared : Object.assign({ residency, uniform, texViews: texViews.slice(), texSamplers: texSamplers.slice(), neuralTable }, prepKey);
     if (bgCache && wgpuMaterialGroupMatches(bgCache, device, layout, materialBuffer, modelBuffer, neuralTable, texViews, texSamplers)) { if (!preparedUsable) owner._gosxWGPUPreparedMaterial = record; return bgCache.bg; }
     var matBG = device.createBindGroup({ layout, entries: wgpuBuildMaterialEntries(materialBuffer, modelBuffer, texViews, texSamplers, neuralTable, compact) });
     owner[bgCacheSlot] = { device, layout, materialBuffer, texViews: texViews.slice(), texSamplers: texSamplers.slice(), modelBuffer, neuralTable, bg: matBG }; owner._gosxWGPUPreparedMaterial = record; return matBG;

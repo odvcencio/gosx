@@ -18,9 +18,13 @@ interface Touched {
   pointsBlends: string[];
   postSamples?: number;
 }
+interface WarmupBundle { postEffects: unknown[]; warmupParticles: unknown[]; warmupState?: { phase: string } }
 interface WarmupWindow {
   __gosx_scene3d_api: Record<string, unknown>;
-  __gosx_scene3d_warmup_api?: { frame(mount: object, props: object, renderer: object, map: (m: unknown) => unknown): { postEffects: unknown[]; warmupParticles: unknown[] } };
+  __gosx_scene3d_warmup_api?: {
+    frame(mount: object, props: object, renderer: object, map: (m: unknown) => unknown): WarmupBundle;
+    settle(meta: object, outcome: string): string;
+  };
 }
 const ROOT = path.join(__dirname, "../..");
 const ts = require("../runtime/node_modules/typescript");
@@ -257,4 +261,60 @@ test("ShaderWarmup PostEffects and Particles pre-warm post-dof, post-depth-resol
   assert.equal(diag.frameShadersCreated, 3);
   assert.equal(diag.framePipelinesCreated, 2);
   assert.ok(counts().shaderCount >= 0);
+});
+
+test("shader warmup publishes changing pending labels without changing readiness", () => {
+  const warmupSrc = transpileTS(fs.readFileSync(path.join(ROOT, "client/runtime/scene3d/pipeline-warmup.ts"), "utf8"));
+  const wgpuSrc = transpileTS(readSceneRendererBackendSrc("webgpu"));
+  const fakeWindow: WarmupWindow = { __gosx_scene3d_api: { sceneWorldObjectRenderPass: () => "opaque", scenePBRObjectRenderPass: () => "opaque" } };
+  const polls: Array<() => void> = [];
+  const ctx = vm.createContext({
+    console, Math, Object, Array, Float32Array, Uint32Array, Uint16Array, WeakMap, Map, Set, Promise,
+    setTimeout, clearTimeout,
+    requestAnimationFrame(callback: () => void) { polls.push(callback); return polls.length; },
+    performance: { now: () => 123 },
+    GPUBufferUsage: { STORAGE: 1, VERTEX: 2, UNIFORM: 4, COPY_DST: 8, INDEX: 16, COPY_SRC: 32 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+    GPUTextureUsage: { TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16, COPY_DST: 2, STORAGE_BINDING: 8 },
+    window: fakeWindow, globalThis: {},
+    sceneNumber: (v: unknown, d: number) => typeof v === "number" && Number.isFinite(v) ? v : d,
+    sceneReportPipelineFailure() {},
+    sceneWebGPUPostPrecisionMode: () => "rgba16float",
+    scenePBRDepthSort: () => {},
+    scenePBRObjectRenderPass: () => "opaque",
+    sceneWebGPUObjectReflected: () => false,
+    sceneTransmissionDepthWrite: () => true,
+    renderTruth: () => ({ enabled: () => false, implementation: () => "mock", shaderCounts: () => ({ messages: 0, errors: 0 }), events: () => [] }),
+  });
+  ctx.globalThis = ctx;
+  vm.runInContext(warmupSrc, ctx);
+  vm.runInContext(wgpuSrc, ctx);
+
+  const attributes = new Map<string, string>();
+  const fakeMount = {
+    setAttribute(name: string, value: string) { attributes.set(name, value); },
+    removeAttribute(name: string) { attributes.delete(name); },
+  };
+  const count = { total: 27, pending: 1, failed: 0 };
+  let pendingLabel = "27:gosx-post:fragmentMain";
+  const fakeRenderer = { kind: "webgpu", shaderPrograms: () => ({ ...count, pendingLabel }) };
+  const warmupAPI = fakeWindow.__gosx_scene3d_warmup_api!;
+  const bundle = warmupAPI.frame(fakeMount, { shaderWarmup: { postEffects: [{ kind: "dof" }], particles: [] } }, fakeRenderer, (m: unknown) => m);
+  warmupAPI.settle({ warmup: bundle }, "pending");
+  const pendingAttribute = "data-gosx-scene3d-shaders-pending";
+  assert.equal(attributes.get(pendingAttribute), "27:gosx-post:fragmentMain");
+  assert.equal(count.total, 27);
+  assert.equal(count.pending, 1);
+
+  pendingLabel = "27:gosx-post:fragmentMain-updated";
+  polls.shift()!();
+  assert.equal(attributes.get(pendingAttribute), "27:gosx-post:fragmentMain-updated");
+  assert.equal(count.total, 27);
+  assert.equal(count.pending, 1);
+  assert.equal(bundle.warmupState?.phase, "compiling");
+
+  warmupAPI.settle({ warmup: bundle }, "submitted");
+  assert.equal(attributes.has(pendingAttribute), false);
+  assert.equal(attributes.get("data-gosx-scene3d-shaders"), "ready");
+  assert.equal(bundle.warmupState?.phase, "ready");
 });

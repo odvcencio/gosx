@@ -719,6 +719,7 @@
     const SCENE_RENDER_WATCHDOG_INTERVAL_MS = 2000;
     const SCENE_RENDER_STALL_MS = 6500, SCENE_RENDER_PENDING_PIPELINE_STALL_MS = 20000;
     const SCENE_RENDER_FALLBACK_STALL_MS = 12000;
+    const SCENE_RENDER_PIPELINE_PROGRESS_WINDOW_MS = 30000;
     // SCENE_WEBGPU_FRAME_ERROR_STREAK_THRESHOLD: consecutive erroring WebGPU
     // frames (see 16a-scene-webgpu.js's reportWebGPUFrameError /
     // diagnostics().frameErrorStreak) before checkSceneWebGPUFrameErrorResilience
@@ -757,6 +758,48 @@
     let renderWatchdogRecoveries = 0;
     let renderWatchdogFallbacks = 0, renderWatchdogStallRetries = 0;
     let renderWatchdogSawHidden = false;
+    let renderWatchdogPipelineProgressOwner: any = null;
+    let renderWatchdogPipelineProgressHighWater = -1;
+    let renderWatchdogPipelineProgressStartedAt = 0;
+    function resetSceneRenderWatchdogPipelineProgress() {
+      renderWatchdogPipelineProgressOwner = null;
+      renderWatchdogPipelineProgressHighWater = -1;
+      renderWatchdogPipelineProgressStartedAt = 0;
+    }
+
+    function beginSceneRenderWatchdogPipelineProgress(owner: any, now: number) {
+      renderWatchdogPipelineProgressOwner = owner;
+      renderWatchdogPipelineProgressHighWater = -1;
+      renderWatchdogPipelineProgressStartedAt = now;
+    }
+
+    function observeSceneRenderWatchdogPipelineProgress(owner: any, now: number) {
+      if (renderWatchdogPipelineProgressOwner !== owner) {
+        beginSceneRenderWatchdogPipelineProgress(owner, now);
+      }
+      if (typeof owner.shaderPrograms !== "function") return false;
+      let programs: any;
+      try {
+        programs = owner.shaderPrograms();
+      } catch (_) {
+        return false;
+      }
+      const total = programs?.total, pending = programs?.pending, failed = programs?.failed;
+      if (!Number.isFinite(total) || !Number.isInteger(total) || total < 0 ||
+          !Number.isFinite(pending) || !Number.isInteger(pending) || pending < 0 ||
+          !Number.isFinite(failed) || !Number.isInteger(failed) || failed < 0) return false;
+      const completed = total - pending - failed;
+      if (!Number.isFinite(completed) || !Number.isInteger(completed) || completed < 0) return false;
+      if (renderWatchdogPipelineProgressHighWater < 0) {
+        renderWatchdogPipelineProgressHighWater = completed;
+        return false;
+      }
+      if (completed <= renderWatchdogPipelineProgressHighWater) return false;
+      renderWatchdogPipelineProgressHighWater = completed;
+      if (now > renderWatchdogPipelineProgressStartedAt + SCENE_RENDER_PIPELINE_PROGRESS_WINDOW_MS) return false;
+      renderWatchdogLastAdvanceAt = now;
+      return true;
+    }
     // renderWatchdogDeviceLostInfo: { reason, message, adapterInfo } read off
     // the OLD renderer's diagnostics().deviceLostInfo (see 16a-scene-webgpu.js's
     // lastDeviceLostInfo) the moment recoverSceneWebGPURenderer decides to
@@ -1104,6 +1147,7 @@
         renderWatchdogLastSeq = -1;
         renderWatchdogLastAt = 0;
         renderWatchdogLastAdvanceAt = 0;
+        resetSceneRenderWatchdogPipelineProgress();
         publishSceneRenderWatchdogState("", 0);
         return;
       }
@@ -1123,6 +1167,8 @@
         renderWatchdogLastSeq = hiddenProgress.seq;
         renderWatchdogLastAt = hiddenProgress.at;
         renderWatchdogLastAdvanceAt = now; renderWatchdogStallRetries = 0;
+        resetSceneRenderWatchdogPipelineProgress();
+        if (!watchdogHidden) beginSceneRenderWatchdogPipelineProgress(renderer, now);
         publishSceneRenderWatchdogState("", 0);
         return;
       }
@@ -1136,6 +1182,7 @@
       if (checkSceneWebGPUFrameErrorResilience(diagnostics)) {
         return;
       }
+      if (progress.seq === 0 && progress.at === 0 && observeSceneRenderWatchdogPipelineProgress(renderer, now)) return;
       if (progress.seq > renderWatchdogLastSeq || progress.at > renderWatchdogLastAt) {
         renderWatchdogLastSeq = progress.seq;
         renderWatchdogLastAt = progress.at;
@@ -1168,6 +1215,7 @@
       renderWatchdogLastSeq = progress.seq;
       renderWatchdogLastAt = progress.at;
       renderWatchdogLastAdvanceAt = now;
+      beginSceneRenderWatchdogPipelineProgress(renderer, now);
       publishSceneRenderWatchdogState("", 0);
       renderWatchdogTimer = setInterval(checkSceneRenderWatchdog, SCENE_RENDER_WATCHDOG_INTERVAL_MS);
     }
@@ -1177,6 +1225,7 @@
         clearInterval(renderWatchdogTimer);
         renderWatchdogTimer = null;
       }
+      resetSceneRenderWatchdogPipelineProgress();
     }
 
     function scheduleIdleContextRelease() {
@@ -1480,6 +1529,7 @@
         if (scheduledRender && !passiveScheduled && animation.reason === "frame-hook" && sceneWebGPUInFlightBusy(renderer)) { renderHandle = -1; scheduleNextAnimationFrame(); return; } // Coalesce the eager hook's pending refresh at the same two-frame bound as ordinary ticks.
         if (scheduledRender && !passiveScheduled) { if (typeof now === "number") lastAnimationFrameAt = now; renderFrame(now, lastRenderReason || "refresh"); return; }
         if (sceneWebGPUInFlightBusy(renderer)) {
+          if (typeof renderer?.onFrameCapacity !== "function") { scheduleNextAnimationFrame(); return; }
           const busyDeltaMS = typeof now === "number" ? now - lastAnimationFrameAt : NaN;
           const capacityBudgetMS = sceneCapacityBudgetMS(busyDeltaMS);
           if (capacityBudgetMS > 0 && !scheduledRender && animation.reason === "frame-hook" && !framePacingEnabled &&
@@ -1579,6 +1629,7 @@
       renderWatchdogLastSeq = -1;
       renderWatchdogLastAt = 0;
       renderWatchdogLastAdvanceAt = sceneFrameNowMS();
+      beginSceneRenderWatchdogPipelineProgress(renderer, renderWatchdogLastAdvanceAt);
       sceneGraphicsRecoverySwap(mount, adaptiveQuality, graphicsRecovery, nextRenderer.kind, fallbackReason || "");
       if (previous && previous !== renderer && typeof previous.dispose === "function") {
         previous.dispose();

@@ -12,8 +12,21 @@
     }
   }
 
+  function wgpuPipelinePendingLabel(ordinal: number, kind: string, descriptor: any): string {
+    var entry = kind === "compute" ? descriptor?.compute?.entryPoint : descriptor?.fragment?.entryPoint;
+    if (typeof entry !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(entry)) entry = kind === "compute" ? "compute" : "render";
+    var label = descriptor?.label;
+    var token = typeof label === "string" && /^gosx[-.][A-Za-z0-9_.-]{1,42}$/.test(label) ? label : (kind === "compute" ? "compute" : "render");
+    return ("#" + ordinal + ":" + token + ":" + entry).slice(0, 88);
+  }
+
+  function wgpuPendingPipelineLabel(guard: any): string {
+    var labels = guard.pendingLabels;
+    return labels?.size ? labels.values().next().value || "" : "";
+  }
+
   function wgpuCreatePipelineGuard(canvas: any): any {
-    var guard: any = { frameAbort: null, pending: 0, created: 0, shadersCreated: 0, pipelinesCreated: 0, frameShadersStart: 0, framePipelinesStart: 0, disposed: false, frameEncoder: null, framePass: null, frameCleanup: null, coreError: "", failures: [], disabled: new Set(), fail: fail, uncaptured: uncaptured, wrapFrame: wrapFrame, release: release, snapshot: snapshot, changed: changed };
+    var guard: any = { frameAbort: null, pending: 0, created: 0, shadersCreated: 0, pipelinesCreated: 0, frameShadersStart: 0, framePipelinesStart: 0, disposed: false, frameEncoder: null, framePass: null, frameCleanup: null, coreError: "", failures: [], disabled: new Set(), pendingLabels: new Map(), fail: fail, uncaptured: uncaptured, wrapFrame: wrapFrame, release: release, snapshot: snapshot, changed: changed };
     var notificationPending = false;
     function changed() {
       if (guard.disposed || notificationPending) return;
@@ -45,6 +58,7 @@
     }
     function release(raw: any) {
       guard.disposed = true;
+      guard.pendingLabels.clear();
       if (raw.removeEventListener) raw.removeEventListener("uncapturederror", uncaptured);
       else if (raw.onuncapturederror === uncaptured) raw.onuncapturederror = null;
     }
@@ -72,11 +86,12 @@
     var pipeline: any;
     var scoped = false;
     var error: any = null;
-    if (guard) { guard.pending++; guard.created++; }
+    if (guard) { guard.pending++; guard.created++; guard.pendingLabels?.set(state, wgpuPipelinePendingLabel(guard.created, kind, descriptor)); }
     function finish(failure: any) {
       state.ready = !failure;
       if (guard) {
         guard.pending--;
+        guard.pendingLabels?.delete(state);
         if (failure && !guard.disposed) guard.fail(descriptor.label || kind, failure.message || String(failure));
         if (!guard.pending) guard.changed();
       }
@@ -4749,7 +4764,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       recordBackpressure: function() { wgpuRecordBackpressure(telemetryState); },
       getFrameTiming: function() { return getFrameTiming(timingState, s.device, s.lastDeviceLostInfo); },
       diagnostics: function() { return diagnostics(s); }, iblStatus: function() { return wgpuIBLStatus(s); },
-      textureReadiness: function() { return wgpuSceneTextureReadiness(gpuRes); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length, shaders: pipelineGuard.shadersCreated, pipelines: pipelineGuard.pipelinesCreated }; },
+      textureReadiness: function() { return wgpuSceneTextureReadiness(gpuRes); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length, shaders: pipelineGuard.shadersCreated, pipelines: pipelineGuard.pipelinesCreated, pendingLabel: wgpuPendingPipelineLabel(pipelineGuard) }; },
       startTextureRefinements: function() { wgpuStartTextureRefinements(gpuRes.textureCache._gosxGeneration); },
       render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { wgpuFinishWrappedFrame(s); }),
       getFailureReason: function() { return sceneWebGPUFailureReason(s); },
