@@ -33,16 +33,19 @@ const webView2BootstrapperURL = "https://go.microsoft.com/fwlink/p/?LinkId=21247
 var installerHostSource embed.FS
 
 type desktopPackageFlags struct {
-	input            string
-	config           string
-	output           string
-	signCommand      string
-	manifestSignCmd  string
-	manifestKeyFile  string
-	signProvider     string
-	signing          installerhost.SigningConfig
-	verifySignatures bool
-	expectSubject    string
+	input              string
+	config             string
+	output             string
+	signCommand        string
+	manifestSignCmd    string
+	manifestKeyFile    string
+	signProvider       string
+	signing            installerhost.SigningConfig
+	verifySignatures   bool
+	expectSubject      string
+	macOSSignIdentity  string
+	macOSNotaryProfile string
+	macOSDryRun        bool
 }
 
 func cmdDesktopPackage() {
@@ -60,6 +63,9 @@ func cmdDesktopPackage() {
 	desktopSigningFlags(fs, &options)
 	fs.StringVar(&options.manifestSignCmd, "manifest-sign-cmd", "", "shell command template that writes a detached signature to {output}")
 	fs.StringVar(&options.manifestKeyFile, "manifest-key", "", "Ed25519 private key file for signing latest.json")
+	fs.StringVar(&options.macOSSignIdentity, "macos-sign-identity", "", "macOS codesign identity for the staged app")
+	fs.StringVar(&options.macOSNotaryProfile, "macos-notary-profile", "", "stored notarytool keychain profile; enables notarization")
+	fs.BoolVar(&options.macOSDryRun, "macos-dry-run", false, "validate and print macOS signing/notarization plan without requiring tools")
 	if err := fs.Parse(os.Args[3:]); err != nil {
 		os.Exit(2)
 	}
@@ -96,6 +102,9 @@ Flags:
   --expect-subject text    Required verified signer subject substring
   --manifest-key file      Ed25519 private key file for latest.json
   --manifest-sign-cmd cmd  Sign latest.json to {output}; conflicts with --manifest-key
+  --macos-sign-identity id Sign the staged app with this macOS codesign identity
+  --macos-notary-profile p Submit the signed app with this notarytool profile
+  --macos-dry-run          Validate and print macOS hooks without requiring macOS tools
 
 The config names the app, host executable, icon, player data directory, update
 public key, release notes and download page. If webview2_bootstrapper is omitted,
@@ -105,6 +114,15 @@ the Microsoft Evergreen bootstrapper is downloaded while packaging.
 }
 
 func packageDesktopRelease(options desktopPackageFlags) error {
+	if options.macOSDryRun {
+		return writeMacOSPackageDryRun(os.Stdout, options, exec.LookPath)
+	}
+	if options.macOSNotaryProfile != "" && options.macOSSignIdentity == "" {
+		return fmt.Errorf("--macos-notary-profile requires --macos-sign-identity")
+	}
+	if !options.macOSDryRun && (options.macOSSignIdentity != "" || options.macOSNotaryProfile != "") && runtime.GOOS != "darwin" {
+		return fmt.Errorf("macOS signing and notarization require a macOS host; use --macos-dry-run to validate on this host")
+	}
 	if options.signProvider != "" && options.signCommand != "" {
 		return fmt.Errorf("choose either --sign-cmd or --sign-provider")
 	}
@@ -245,6 +263,9 @@ func packageDesktopRelease(options desktopPackageFlags) error {
 	defer os.RemoveAll(workDir)
 	stage, err := copyStage(input, filepath.Join(workDir, "stage"))
 	if err != nil {
+		return err
+	}
+	if err := runMacOSPackageHooks(options, stage, exec.LookPath); err != nil {
 		return err
 	}
 	installerSigned := "unsigned"
@@ -908,4 +929,90 @@ func decodePrivateKey(data []byte) (ed25519.PrivateKey, error) {
 		return nil, fmt.Errorf("manifest private key must be raw, base64, hex, or PKCS#8 Ed25519")
 	}
 	return ed25519.PrivateKey(append([]byte(nil), data...)), nil
+}
+
+// writeMacOSPackageDryRun reports the requested macOS hooks without executing
+// signing tools. Missing identities or Apple tools are diagnostic, not errors.
+func writeMacOSPackageDryRun(out io.Writer, options desktopPackageFlags, lookPath func(string) (string, error)) error {
+	if options.macOSNotaryProfile != "" && options.macOSSignIdentity == "" {
+		return fmt.Errorf("--macos-notary-profile requires --macos-sign-identity")
+	}
+	if _, err := fmt.Fprintln(out, "macOS signing dry-run (no files modified):"); err != nil {
+		return err
+	}
+	if strings.TrimSpace(options.macOSSignIdentity) == "" {
+		if _, err := fmt.Fprintln(out, "codesign: skipped; no signing identity configured"); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(out, "codesign identity: %s\n", options.macOSSignIdentity); err != nil {
+		return err
+	}
+	if options.macOSNotaryProfile == "" {
+		if _, err := fmt.Fprintln(out, "notarization: skipped; no notary profile configured"); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(out, "notary profile: %s\n", options.macOSNotaryProfile); err != nil {
+		return err
+	}
+	for _, tool := range []string{"codesign", "xcrun"} {
+		path, err := lookPath(tool)
+		if err != nil {
+			path = "unavailable"
+		}
+		if _, err := fmt.Fprintf(out, "%s: %s\n", tool, path); err != nil {
+			return err
+		}
+	}
+	if runtime.GOOS != "darwin" {
+		_, err := fmt.Fprintln(out, "execution: unavailable on this host; signing not attempted")
+		return err
+	}
+	_, err := fmt.Fprintln(out, "execution: validation only; signing not attempted")
+	return err
+}
+
+func runMacOSPackageHooks(options desktopPackageFlags, stage string, lookPath func(string) (string, error)) error {
+	identity := strings.TrimSpace(options.macOSSignIdentity)
+	profile := strings.TrimSpace(options.macOSNotaryProfile)
+	if identity == "" && profile == "" {
+		return nil
+	}
+	if runtime.GOOS != "darwin" {
+		return fmt.Errorf("macOS signing requires macOS; use --macos-dry-run on this host")
+	}
+	codesign, err := lookPath("codesign")
+	if err != nil {
+		return fmt.Errorf("macOS codesign tool is unavailable: %w", err)
+	}
+	if identity == "" {
+		return fmt.Errorf("--macos-notary-profile requires --macos-sign-identity")
+	}
+	if err := exec.Command(codesign, "--force", "--deep", "--options", "runtime", "--timestamp", "--sign", identity, stage).Run(); err != nil {
+		return fmt.Errorf("codesign staged app: %w", err)
+	}
+	if err := exec.Command(codesign, "--verify", "--deep", "--strict", stage).Run(); err != nil {
+		return fmt.Errorf("verify codesigned app: %w", err)
+	}
+	if profile == "" {
+		return nil
+	}
+	xcrun, err := lookPath("xcrun")
+	if err != nil {
+		return fmt.Errorf("macOS xcrun tool is unavailable: %w", err)
+	}
+	ditto, err := lookPath("ditto")
+	if err != nil {
+		return fmt.Errorf("macOS ditto tool is unavailable: %w", err)
+	}
+	archive := filepath.Join(filepath.Dir(stage), "notarization.zip")
+	if err := exec.Command(ditto, "-c", "-k", "--keepParent", stage, archive).Run(); err != nil {
+		return fmt.Errorf("archive app for notarization: %w", err)
+	}
+	if err := exec.Command(xcrun, "notarytool", "submit", archive, "--keychain-profile", profile, "--wait").Run(); err != nil {
+		return fmt.Errorf("submit app for notarization: %w", err)
+	}
+	if err := exec.Command(xcrun, "stapler", "staple", stage).Run(); err != nil {
+		return fmt.Errorf("staple notarization ticket: %w", err)
+	}
+	return nil
 }

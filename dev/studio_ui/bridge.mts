@@ -26,6 +26,27 @@ export function openScene(win, id = '') {
     return mounts.find(m => m.id === selected) || (surfaces.length === 1 && mounts.length === 1 ? mounts[0] : null);
   };
   let tail = Promise.resolve();
+  const undoStack = [], redoStack = [];
+  const cloneCommand = command => ({ ...command, ...(command.data ? { data: { ...command.data } } : {}) });
+  function dispatch(commands) {
+    const mount = mountFor(snapshot());
+    if (!mount) throw new Error('Scene mount unavailable');
+    const send = win.__gosx?.scene3d?.dispatchCommands;
+    if (typeof send !== 'function') throw new Error('Scene command API unavailable');
+    return Promise.resolve(send.call(win.__gosx.scene3d, mount, commands)).then(response => {
+      if (response && (response.ok === false || response.applied === false)) throw new Error('Scene command rejected');
+      return true;
+    });
+  }
+  function action(forward, inverse) {
+    const task = tail.then(() => dispatch([forward]).then(() => {
+      undoStack.push({ forward: cloneCommand(forward), inverse: cloneCommand(inverse) });
+      redoStack.length = 0;
+      return true;
+    }));
+    tail = task.catch(() => {});
+    return task;
+  }
   function rows() {
     const snap = snapshot(), mount = mountFor(snap), state = mount && mount.__gosxScene3DState;
     if (!state) return [];
@@ -58,30 +79,54 @@ export function openScene(win, id = '') {
     return result;
   }
   function edit(nodeId, field, value) {
-    const task = tail.then(async () => {
-      const mount = mountFor(snapshot()), state = mount && mount.__gosxScene3DState;
-      if (!mount || !state) throw new Error('Scene mount unavailable');
-      const row = rows().find(r => r.id === String(nodeId));
-      if (!row || !Object.hasOwn(row.fields, field)) throw new Error(`Unsupported scene field: ${field}`);
-      if (!(finite(value) || typeof value === 'boolean' || typeof value === 'string' || vector(value))) throw new Error('Invalid field value');
-      const prior = row.fields[field];
-      if (Array.isArray(prior) ? !vector(value) : typeof prior !== typeof value) throw new Error('Invalid scene field type');
-      const data = {[field]: copy(value)};
-      let command;
-      if (row.group === 'objects') command = {kind: /^(x|y|z|position|rotation[XYZ]?|scale[XYZ]?)$/.test(field) ? 2 : 3, objectId: row.id, data};
-      else if (row.group === 'lights') command = {kind: 4, objectId: row.id, data};
-      else if (row.group === 'models') {
-        const models = (state.models || []).map((m,i) => m && String(m.id ?? `models-${i}`) === row.id ? {...m, ...data} : m);
-        command = {kind: 16, data: {models}};
-      } else if (row.group === 'instancedMeshes') {
-        const meshes = (state.instancedMeshes || []).map((m, i) => m && String(m.id || `instancedMeshes-${i}`) === row.id ? {...m, ...data} : m);
-        command = {kind: 8, data: {instancedMeshes: meshes}};
-      } else throw new Error(`Unsupported scene group: ${row.group}`);
-      const dispatch = win.__gosx?.scene3d?.dispatchCommands;
-      if (typeof dispatch !== 'function') throw new Error('Scene command API unavailable');
-      const response = await dispatch.call(win.__gosx.scene3d, mount, [command]);
-      if (response && (response.ok === false || response.applied === false)) throw new Error('Scene command rejected');
-      return true;
+    return Promise.resolve().then(() => editNow(nodeId, field, value));
+  }
+  function editNow(nodeId, field, value) {
+    const mount = mountFor(snapshot()), state = mount && mount.__gosxScene3DState;
+    if (!mount || !state) throw new Error('Scene mount unavailable');
+    const row = rows().find(r => r.id === String(nodeId));
+    if (!row || !Object.hasOwn(row.fields, field)) throw new Error(`Unsupported scene field: ${field}`);
+    if (!(finite(value) || typeof value === 'boolean' || typeof value === 'string' || vector(value))) throw new Error('Invalid field value');
+    const prior = row.fields[field];
+    if (Array.isArray(prior) ? !vector(value) : typeof prior !== typeof value) throw new Error('Invalid scene field type');
+    const data = {[field]: copy(value)};
+    const command = row.group === 'objects'
+      ? {kind: /^(x|y|z|position|rotation[XYZ]?|scale[XYZ]?)$/.test(field) ? 2 : 3, objectId: row.id, data}
+      : row.group === 'lights' ? {kind: 4, objectId: row.id, data}
+        : row.group === 'models' ? {kind: 16, data: {models: (state.models || []).map((m, i) => m && String(m.id ?? `models-${i}`) === row.id ? {...m, ...data} : m)}}
+          : row.group === 'instancedMeshes' ? {kind: 8, data: {instancedMeshes: (state.instancedMeshes || []).map((m, i) => m && String(m.id || `instancedMeshes-${i}`) === row.id ? {...m, ...data} : m)}}
+            : null;
+    if (!command) throw new Error(`Unsupported scene group: ${row.group}`);
+    const inverse = row.group === 'objects' || row.group === 'lights'
+      ? {...command, data: {[field]: copy(prior)}}
+      : {...command, data: row.group === 'models'
+        ? {models: copy(state.models || [])} : {instancedMeshes: copy(state.instancedMeshes || [])}};
+    return action(command, inverse);
+  }
+  function hierarchyAction(operation, node, parentId) {
+    if (typeof node === 'string') node = { id: node };
+    if (!node || typeof node !== 'object' || typeof node.id !== 'string' || !node.id) throw new TypeError('invalid hierarchy node');
+    const source = node.source ?? node.sourcePosition ?? node.sourceCoordinates;
+    const sourceInfo = source && typeof source.file === 'string'
+      ? { file: source.file, line: source.line, column: source.column } : undefined;
+    const data = { operation, node: { ...node }, ...(parentId !== undefined ? { parentId } : {}), ...(sourceInfo ? { source: sourceInfo } : {}) };
+    const command = { kind: 1, objectId: node.id, data };
+    const inverse = { kind: 1, objectId: node.id, data: { ...data, operation: operation === 'add' ? 'remove' : operation === 'remove' ? 'add' : 'reparent', ...(operation === 'reparent' ? { parentId: node.parentId ?? null } : {}) } };
+    return action(command, inverse);
+  }
+  function materialEdit(nodeId, material) {
+    if (typeof nodeId !== 'string' || !nodeId || !material || typeof material !== 'object' || Array.isArray(material)) throw new TypeError('invalid material edit');
+    const row = rows().find(item => item.id === nodeId);
+    const prior = row ? Object.fromEntries(Object.keys(material).filter(key => Object.hasOwn(row.fields, key)).map(key => [key, copy(row.fields[key])])) : {};
+    if (Object.keys(prior).length !== Object.keys(material).length) throw new Error(`Unsupported material field for ${nodeId}`);
+    const source = row.source ? { source: { ...row.source } } : {};
+    return action({ kind: 3, objectId: nodeId, data: { ...material, ...source } }, { kind: 3, objectId: nodeId, data: { ...prior, ...source } });
+  }
+  function historyStep(from, to) {
+    const task = tail.then(() => {
+      const entry = from[from.length - 1];
+      if (!entry) return false;
+      return dispatch([cloneCommand(entry.inverse)]).then(() => { from.pop(); to.push(entry); return true; });
     });
     tail = task.catch(() => {});
     return task;
@@ -94,6 +139,20 @@ export function openScene(win, id = '') {
       return {snapshot: snap, telemetry: tel, stats: mount?.__gosxScene3DWebGPUStats || null};
     },
     edit,
+    add: node => hierarchyAction('add', node),
+    remove: node => hierarchyAction('remove', node),
+    reparent(node, parentId) { return hierarchyAction('reparent', typeof node === 'string' ? { id: node } : node, parentId); },
+    editMaterial: materialEdit,
+    undo() { return historyStep(undoStack, redoStack); },
+    redo() {
+      const task = tail.then(() => {
+        const entry = redoStack[redoStack.length - 1];
+        if (!entry) return false;
+        return dispatch([cloneCommand(entry.forward)]).then(() => { redoStack.pop(); undoStack.push(entry); return true; });
+      });
+      tail = task.catch(() => {});
+      return task;
+    },
     canSeek() { return typeof mountFor(snapshot())?.__gosxScene3DHandle?.setAnimationClock === 'function'; },
     seek(seconds) {
       if (!finite(seconds) || seconds<0) throw new RangeError('Invalid animation time');

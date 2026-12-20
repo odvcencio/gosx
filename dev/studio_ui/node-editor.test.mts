@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultGraph } from './shader.mts';
-import { addGraphNode, removeGraphNode, wireGraphNode, layoutGraph } from './node-editor.mts';
+import { addGraphNode, removeGraphNode, wireGraphNode, layoutGraph, serializeMaterialGraph, deserializeMaterialGraph } from './node-editor.mts';
 
 test('add uses shader operation identifiers, stable collision-free IDs, and ordered inputs', () => {
   const g = defaultGraph();
@@ -24,6 +24,21 @@ test('remove rejects missing and used nodes, and removes disconnected nodes', ()
   assert.equal(clean.output, g.output);
   assert.throws(() => removeGraphNode(g, 'absent'), /missing/);
 });
+test('serializes typed Selena material graphs and validates round-trip types and cycles', () => {
+  const graph = defaultGraph();
+  const encoded = serializeMaterialGraph(graph);
+  assert.equal(encoded.format, 'selena-material');
+  assert.equal(encoded.nodes.find(node => node.id === 'time').type, 'scalar');
+  assert.equal(encoded.nodes.find(node => node.id === graph.output).type, 'vec3');
+  assert.deepEqual(deserializeMaterialGraph(encoded), graph);
+  const invalidType = { ...encoded, nodes: encoded.nodes.map(node => node.id === 'time' ? { ...node, type: 'vec3' } : node) };
+  assert.throws(() => deserializeMaterialGraph(invalidType), /type mismatch/);
+  const invalidInputs = { ...graph, nodes: graph.nodes.map(node => node.id === 'flow' ? { ...node, op: 'dot', inputs: ['uv', 'time'] } : node) };
+  assert.throws(() => serializeMaterialGraph(invalidInputs), /requires matching vector/);
+  const cyclic = { ...graph, nodes: graph.nodes.map(node => node.id === 'flow' ? { ...node, inputs: ['marble', 'time'] } : node) };
+  assert.throws(() => serializeMaterialGraph(cyclic), /cycle/);
+});
+
 test('layered layout is deterministic, follows dependencies, and fits the default graph', () => {
   const graph = defaultGraph(), first = layoutGraph(graph, 930, 510);
   assert.deepEqual(layoutGraph(graph, 930, 510), first);

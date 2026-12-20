@@ -1,9 +1,10 @@
-// Opt-in WebXR stereo session for an existing WebGL2 context.
+// Opt-in backend-neutral WebXR stereo session adapter for WebGL2 and WebGPU.
 // XR interfaces are structural so this module works with DOM libs that omit WebXR.
 
 type XRLike = any;
 
 export interface SceneXRView {
+  backend: SceneXRBackend;
   eye: string;
   viewport: { x: number; y: number; width: number; height: number };
   viewMatrix: Float32Array;
@@ -12,10 +13,17 @@ export interface SceneXRView {
   frame: unknown;
   time: number;
   framebuffer: unknown;
+  subImage?: unknown;
+  colorTexture?: unknown;
+  depthStencilTexture?: unknown;
 }
 
+export type SceneXRBackend = "webgl2" | "webgpu";
+
 export interface SceneXROptions {
-  gl: WebGL2RenderingContext;
+  gl?: WebGL2RenderingContext;
+  device?: unknown;
+  backend?: SceneXRBackend;
   renderView(view: SceneXRView): void;
   xr?: XRLike;
   mode?: "immersive-vr" | "immersive-ar";
@@ -23,17 +31,19 @@ export interface SceneXROptions {
   onEnd?: () => void;
   onError?: (error: unknown) => void;
   layerFactory?: (session: XRLike, gl: any) => XRLike;
+  gpuBindingFactory?: (session: XRLike, device: unknown) => XRLike;
 }
 
 export async function startSceneXR(options: SceneXROptions): Promise<{ session: XRLike; space: XRLike; end: () => Promise<void> }> {
-  if (!options?.gl) throw new TypeError("startSceneXR requires gl");
+  const backend = options?.backend ?? (options?.gl ? "webgl2" : "webgpu");
+  if (backend === "webgl2" && !options?.gl) throw new TypeError("startSceneXR requires gl for WebGL2");
+  if (backend === "webgpu" && !options?.device) throw new TypeError("startSceneXR requires device for WebGPU");
   if (typeof options.renderView !== "function") throw new TypeError("startSceneXR requires renderView");
-  const gl: WebGL2RenderingContext & { makeXRCompatible?: () => Promise<void> } = options.gl;
+  const gl = options.gl as (WebGL2RenderingContext & { makeXRCompatible?: () => Promise<void> }) | undefined;
   let session: XRLike;
   let space: XRLike;
   let ended = false;
   let frameHandle: number | null = null;
-
   let ending: Promise<void> | null = null;
   const cleanup = () => {
     if (ended) return;
@@ -57,14 +67,23 @@ export async function startSceneXR(options: SceneXROptions): Promise<{ session: 
   try {
     const xr = options.xr ?? (globalThis.navigator as any)?.xr;
     if (!xr?.requestSession) throw new Error("WebXR is unavailable");
-    // Keep requestSession directly in this async call: callers can invoke from a user gesture.
     const requested = options.referenceSpaceType ?? "local-floor";
     const feature = requested === "local" || requested === "viewer" ? [] : [requested];
     session = await xr.requestSession(options.mode ?? "immersive-vr", { optionalFeatures: feature });
     session.addEventListener?.("end", onSessionEnd);
-    if (typeof gl.makeXRCompatible === "function") await gl.makeXRCompatible();
-    const layer = options.layerFactory ? options.layerFactory(session, gl) : new (globalThis as any).XRWebGLLayer(session, gl);
-    session.updateRenderState({ baseLayer: layer });
+    let layer: XRLike;
+    let binding: XRLike = null;
+    if (backend === "webgl2") {
+      if (typeof gl!.makeXRCompatible === "function") await gl!.makeXRCompatible();
+      layer = options.layerFactory ? options.layerFactory(session, gl) : new (globalThis as any).XRWebGLLayer(session, gl);
+      session.updateRenderState({ baseLayer: layer });
+    } else {
+      binding = options.gpuBindingFactory
+        ? options.gpuBindingFactory(session, options.device)
+        : new (globalThis as any).XRGPUBinding(session, options.device);
+      layer = binding.createProjectionLayer();
+      session.updateRenderState({ layers: [layer] });
+    }
     try { space = await session.requestReferenceSpace(requested); }
     catch (error) {
       if (requested !== "local-floor") throw error;
@@ -77,25 +96,35 @@ export async function startSceneXR(options: SceneXROptions): Promise<{ session: 
       try {
         const pose = frame.getViewerPose(space);
         if (pose) {
-          const oldFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-          const oldViewport = gl.getParameter(gl.VIEWPORT);
-          const oldScissorBox = gl.getParameter(gl.SCISSOR_BOX);
-          const scissorEnabled = gl.isEnabled(gl.SCISSOR_TEST);
+          const oldFramebuffer = backend === "webgl2" ? gl!.getParameter(gl!.FRAMEBUFFER_BINDING) : null;
+          const oldViewport = backend === "webgl2" ? gl!.getParameter(gl!.VIEWPORT) : null;
+          const oldScissorBox = backend === "webgl2" ? gl!.getParameter(gl!.SCISSOR_BOX) : null;
+          const scissorEnabled = backend === "webgl2" && gl!.isEnabled(gl!.SCISSOR_TEST);
           try {
             for (const view of pose.views) {
-              const viewport = layer.getViewport(view);
+              const subImage = backend === "webgpu" ? binding.getViewSubImage(layer, view) : undefined;
+              const viewport = backend === "webgl2" ? layer.getViewport(view) : subImage?.viewport;
               if (!viewport) continue;
-              gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
-              gl.enable(gl.SCISSOR_TEST);
-              gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
-              gl.scissor(viewport.x, viewport.y, viewport.width, viewport.height);
-              options.renderView({ eye: view.eye, viewport, viewMatrix: view.transform.inverse.matrix, projectionMatrix: view.projectionMatrix, transform: view.transform, frame, time, framebuffer: layer.framebuffer });
+              if (backend === "webgl2") {
+                gl!.bindFramebuffer(gl!.FRAMEBUFFER, layer.framebuffer);
+                gl!.enable(gl!.SCISSOR_TEST);
+                gl!.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+                gl!.scissor(viewport.x, viewport.y, viewport.width, viewport.height);
+              }
+              options.renderView({
+                backend, eye: view.eye, viewport, viewMatrix: view.transform.inverse.matrix,
+                projectionMatrix: view.projectionMatrix, transform: view.transform, frame, time,
+                framebuffer: backend === "webgl2" ? layer.framebuffer : null,
+                subImage, colorTexture: subImage?.colorTexture, depthStencilTexture: subImage?.depthStencilTexture,
+              });
             }
           } finally {
-            gl.bindFramebuffer(gl.FRAMEBUFFER, oldFramebuffer);
-            gl.viewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
-            gl.scissor(oldScissorBox[0], oldScissorBox[1], oldScissorBox[2], oldScissorBox[3]);
-            if (scissorEnabled) gl.enable(gl.SCISSOR_TEST); else gl.disable(gl.SCISSOR_TEST);
+            if (backend === "webgl2") {
+              gl!.bindFramebuffer(gl!.FRAMEBUFFER, oldFramebuffer);
+              gl!.viewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
+              gl!.scissor(oldScissorBox[0], oldScissorBox[1], oldScissorBox[2], oldScissorBox[3]);
+              if (scissorEnabled) gl!.enable(gl!.SCISSOR_TEST); else gl!.disable(gl!.SCISSOR_TEST);
+            }
           }
         }
       } catch (error) { report(error); void end(); return; }

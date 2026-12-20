@@ -41,6 +41,27 @@ export function connect(graph, to, index, from) {
   return { ...graph, nodes: updated };
 }
 
+export function normalizeCompiledArtifact(artifact) {
+  if (!artifact || typeof artifact !== 'object' || Array.isArray(artifact)) throw new TypeError('invalid compiled shader artifact');
+  const wgsl = typeof artifact.wgsl === 'string' ? artifact.wgsl
+    : typeof artifact.compiledWGSL === 'string' ? artifact.compiledWGSL
+      : typeof artifact.code?.wgsl === 'string' ? artifact.code.wgsl : null;
+  if (wgsl === null || !wgsl.trim()) throw new TypeError('compiled artifact is missing WGSL');
+  const descriptor = Object.hasOwn(artifact, 'descriptor') ? artifact.descriptor
+    : Object.hasOwn(artifact, 'pipeline') ? artifact.pipeline : {};
+  const metadata = Object.hasOwn(artifact, 'metadata') ? artifact.metadata : {};
+  if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) throw new TypeError('invalid shader descriptor metadata');
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) throw new TypeError('invalid shader metadata');
+  const fallback = artifact.fallback ?? artifact.glslFallback ?? null;
+  if (fallback !== null && typeof fallback !== 'string') throw new TypeError('invalid GLSL preview fallback');
+  return {
+    wgsl,
+    descriptor: { ...descriptor },
+    metadata: { ...metadata },
+    fallback,
+  };
+}
+
 const vertexSource = `#version 300 es
 in vec2 position;
 out vec2 vUv;
@@ -71,7 +92,7 @@ void main(){
 export function createPreview(canvas) {
   const gl = canvas?.getContext?.('webgl2', { antialias: true, alpha: false });
   if (!gl) throw new Error('WebGL2 is unavailable');
-  let program = null, buffer = null, resolutionLoc = null, timeLoc = null, disposed = false;
+  let program = null, buffer = null, resolutionLoc = null, timeLoc = null, disposed = false, artifact = null;
   const diagnostics = [];
   function shader(type, source) {
     const s = gl.createShader(type);
@@ -101,6 +122,17 @@ export function createPreview(canvas) {
       if (vs) gl.deleteShader(vs); if (fs) gl.deleteShader(fs);
     }
   }
+  function compileArtifact(value) {
+    diagnostics.length = 0;
+    try {
+      const accepted = normalizeCompiledArtifact(value);
+      artifact = accepted;
+      return accepted.fallback === null ? true : compile(accepted.fallback);
+    } catch (error) {
+      diagnostics.push(String(error?.message ?? error));
+      return false;
+    }
+  }
   function render(seconds) {
     if (disposed || !program) return;
     const clientWidth = Number(canvas.clientWidth), clientHeight = Number(canvas.clientHeight);
@@ -126,6 +158,6 @@ export function createPreview(canvas) {
     if (program) gl.deleteProgram(program); if (buffer) gl.deleteBuffer(buffer);
     program = buffer = null; resolutionLoc = timeLoc = null;
   }
-  return { compile, render, dispose, diagnostics };
+  return { compile, compileArtifact, get artifact() { return artifact; }, render, dispose, diagnostics };
 }
 export default createPreview;

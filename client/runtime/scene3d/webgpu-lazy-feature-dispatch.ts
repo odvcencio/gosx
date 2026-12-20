@@ -7,8 +7,22 @@ function wgpuLazyWarmIDB(s: any, env: any): void {
   if (!api || typeof api.warmFromCache !== "function") return;
   s._gosxLazyIDBWarmed = true;
   const key = (typeof env.pipelineIDBCache === "object" && env.pipelineIDBCache.cacheKey) || "gosx-scene3d-default";
-  // cache warming returns a Promise so it must never block first-frame dispatch.
-  try { api.warmFromCache(s.device, key, { owner: s })?.catch?.((): null => null); } catch (_err) {}
+  try {
+    const warming = api.warmFromCache(s.device, key, { owner: s });
+    warming?.then?.((result: any) => {
+      const telemetry = {
+        key, hit: result?.manifestHit === true || result?.cacheHit === true,
+        miss: result?.manifestMiss === true || result?.found === false,
+        warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
+      };
+      s._gosxPipelineIDBCacheTelemetry = telemetry;
+      if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+        window.dispatchEvent(new CustomEvent("gosx:scene3d:pipeline-cache", { detail: telemetry }));
+      }
+    }).catch?.(() => { s._gosxPipelineIDBCacheTelemetry = { key, hit: false, miss: true, warmed: 0, backend: "error" }; });
+  } catch (_err) {
+    s._gosxPipelineIDBCacheTelemetry = { key, hit: false, miss: true, warmed: 0, backend: "error" };
+  }
 }
 function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
   if (!wgpuLazyFlag(env.floatingOrigin) && !wgpuLazyFlag(env.worldStream)) return;

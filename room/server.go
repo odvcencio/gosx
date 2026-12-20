@@ -126,6 +126,15 @@ type Config struct {
 	AOI AOIConfig
 	// Rewind configures the per-room server-side hitbox rewind ring buffer.
 	Rewind RewindConfig
+	// OwnershipStore coordinates room leases across server processes. Nil uses
+	// an in-memory store local to this Server.
+	OwnershipStore OwnershipStore
+	// OwnerID identifies this server to a shared OwnershipStore. Empty generates
+	// a unique process identifier.
+	OwnerID string
+	// OwnershipLeaseTTL bounds how long a room can go without renewing ownership.
+	// Defaults to 30 seconds.
+	OwnershipLeaseTTL time.Duration
 }
 
 // Panic describes a panic recovered from a room's game code: the
@@ -200,6 +209,13 @@ func (c Config) normalized() (Config, error) {
 	if c.NewSeed == nil {
 		c.NewSeed = randomUint64
 	}
+	if c.OwnershipStore == nil {
+		c.OwnershipStore = NewInMemoryOwnershipStore()
+	}
+	if c.OwnerID == "" {
+		c.OwnerID = newToken()
+	}
+	defDur(&c.OwnershipLeaseTTL, 30*time.Second)
 	return c, nil
 }
 
@@ -225,13 +241,15 @@ var (
 
 // Server is a registry of rooms and the HTTP handler clients connect through.
 type Server struct {
-	cfg      Config
-	modes    map[string]mode.Mode
-	origins  *hub.OriginAllowlist
-	limiter  *ratelimit.Keyed
-	reject   websocket.Upgrader
-	wg       sync.WaitGroup
-	localIDs atomic.Uint64
+	cfg       Config
+	modes     map[string]mode.Mode
+	origins   *hub.OriginAllowlist
+	limiter   *ratelimit.Keyed
+	ownership OwnershipStore
+	ownerID   string
+	reject    websocket.Upgrader
+	wg        sync.WaitGroup
+	localIDs  atomic.Uint64
 
 	groups *group.Registry
 
@@ -253,8 +271,11 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, modes: make(map[string]mode.Mode, len(cfg.Modes)), origins: origins,
-		limiter: ratelimit.NewKeyed(1<<14, nil),
-		rooms:   make(map[string]*Room), tokens: make(map[string]*Room),
+		limiter:   ratelimit.NewKeyed(1<<14, nil),
+		ownership: cfg.OwnershipStore,
+		ownerID:   cfg.OwnerID,
+		rooms:     make(map[string]*Room),
+		tokens:    make(map[string]*Room),
 	}
 	for _, m := range cfg.Modes {
 		s.modes[m.Name] = m
@@ -366,7 +387,11 @@ func (s *Server) join(req JoinRequest, key string) (*Room, ticket, error) {
 		return nil, ticket{}, ErrServerFull
 	}
 	req.Spectate = false
-	return s.claimLocked(s.createLocked(m, !req.Private, now), req, now)
+	r, err := s.createLocked(m, !req.Private, now)
+	if err != nil {
+		return nil, ticket{}, err
+	}
+	return s.claimLocked(r, req, now)
 }
 
 func (s *Server) claimLocked(r *Room, req JoinRequest, now time.Duration) (*Room, ticket, error) {
@@ -430,18 +455,23 @@ func (s *Server) Create(modeName string, public bool) (*Room, error) {
 	if len(s.rooms) >= s.cfg.MaxRooms {
 		return nil, ErrServerFull
 	}
-	return s.createLocked(m, public, s.now()), nil
+	return s.createLocked(m, public, s.now())
 }
 
-func (s *Server) createLocked(m mode.Mode, public bool, now time.Duration) *Room {
+func (s *Server) createLocked(m mode.Mode, public bool, now time.Duration) (*Room, error) {
 	code := s.newCodeLocked()
 	r := newRoom(s, m, code, public, s.cfg.NewSeed(), now)
+	lease, ok := s.ownership.Acquire(code, s.ownerID, time.Now(), s.cfg.OwnershipLeaseTTL)
+	if !ok {
+		return nil, ErrOwnershipUnavailable
+	}
+	r.ownerLease = lease
 	s.rooms[code] = r
 	if !s.cfg.Manual {
 		s.wg.Add(1)
 		go r.run()
 	}
-	return r
+	return r, nil
 }
 
 // Room returns the live room with code.

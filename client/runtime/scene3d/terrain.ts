@@ -17,6 +17,8 @@ const SCENE_TERRAIN_NODE_QUADS = 32;
 const SCENE_TERRAIN_PATCH_QUADS = 16;
 const SCENE_TERRAIN_MORPH = 0.3;
 const SCENE_TERRAIN_MAX_PATCHES = 4096;
+// 65,536 vec4 patch records are 1 MiB; keep authored/runtime budgets bounded.
+const SCENE_TERRAIN_PATCH_MEMORY_CAP = 65536;
 const SCENE_TERRAIN_MAX_LEVELS = 12;
 const SCENE_TERRAIN_VEC4S = 36;
 
@@ -39,6 +41,12 @@ function sceneTerrainSamples(bytes: Uint8Array, count: number): Uint16Array | nu
 function sceneTerrainNumber(value: any, fallback: number): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function sceneTerrainPatchBudget(model: any): number {
+  const ir = model && model.ir;
+  const configured = sceneTerrainNumber(ir && ir.patchBudget, SCENE_TERRAIN_MAX_PATCHES);
+  return Math.max(1, Math.min(SCENE_TERRAIN_PATCH_MEMORY_CAP, Math.floor(configured)));
 }
 
 function sceneTerrainLinear(channel: number): number {
@@ -396,8 +404,10 @@ function sceneTerrainModelFor(res: any, ir: any): any {
 // sceneTerrainFrame runs the per-frame CPU work shared by both backends: the
 // level ranges for this viewport, frustum planes and the patch selection.
 function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLike<number>, viewportHeight: number, pixelScale: number): number {
-  if (!res.patches) {
-    res.patches = new Float32Array(SCENE_TERRAIN_MAX_PATCHES * 4);
+  const patchBudget = sceneTerrainPatchBudget(model);
+  if (!res.patches || res.patchCapacity !== patchBudget) {
+    res.patches = new Float32Array(patchBudget * 4);
+    res.patchCapacity = patchBudget;
     res.ranges = new Float64Array(SCENE_TERRAIN_MAX_LEVELS);
     res.planes = new Float64Array(24);
   }
@@ -428,6 +438,13 @@ function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLik
     }
   }
   res.selectMS = typeof performance !== "undefined" ? performance.now() - started : 0;
+  res.patchBudget = patchBudget;
+  const telemetry = res.patchTelemetry || (res.patchTelemetry = {});
+  telemetry.budget = patchBudget;
+  telemetry.capacity = res.patchCapacity;
+  telemetry.selected = res.count;
+  telemetry.bytes = res.patches.byteLength;
+  telemetry.overflow = Boolean(res.overflow);
   return res.count;
 }
 

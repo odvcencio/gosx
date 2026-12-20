@@ -1,6 +1,7 @@
 package assetpipe
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"m31labs.dev/gosx/assetpipe/audiobake"
 	"m31labs.dev/gosx/assetpipe/gltfedit"
+	"m31labs.dev/gosx/assetpipe/meshlet"
+	"m31labs.dev/gosx/assetpipe/splatstream"
 	"m31labs.dev/gosx/assetpipe/texture"
 )
 
@@ -68,6 +72,8 @@ type ExecuteOptions struct {
 	Optimize OptimizeOptions
 	// Texture controls the raster texture and KTX2 transcoding stage.
 	Texture TextureOptions
+	// Audio controls the optional Opus encoding parameters for build-audiobake.
+	Audio audiobake.Opus
 	// CacheDir stores content+options SHA-256 build artifacts across runs.
 	// Empty uses the user cache directory (os.UserCacheDir) unless NoCache is set.
 	CacheDir string
@@ -243,14 +249,21 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 		byAction := map[string]string{}
 		var steps []actionStep
 		for i, action := range updated.Actions {
-			exec, ok := executorFor(action.Name, updated.Kind)
-			if !ok {
-				continue
-			}
 			if len(allowed) > 0 && !allowed[action.Name] {
 				continue
 			}
 			if action.Status == StatusExecuted {
+				continue
+			}
+			exec, ok := executorFor(action.Name, updated.Kind)
+			if !ok {
+				if actionIsRegistered(action.Name) {
+					reason := fmt.Sprintf("action %q does not support asset kind %q", action.Name, updated.Kind)
+					updated.Actions[i].Status = StatusFailed
+					updated.Actions[i].Reason = reason
+					execReport.Results = append(execReport.Results, ActionResult{Path: updated.Path, Action: action.Name, Status: StatusFailed, Reason: reason})
+					execReport.Totals.Failed++
+				}
 				continue
 			}
 			nodeID := updated.Path + "#" + action.Name
@@ -405,8 +418,10 @@ func executorFor(action, kind string) (executor, bool) {
 	return executor{}, false
 }
 
-// executors lists every action the build step can materialize today.
 var executors = []executor{
+	{action: DAGActionBuildMeshlets, kinds: []string{"glb", "gltf"}, run: runBuildMeshlets},
+	{action: DAGActionBuildSplatstream, kinds: []string{"splat", "gaussian-splat"}, run: runBuildSplatstream},
+	{action: DAGActionBuildAudiobake, kinds: []string{"audio"}, run: runBuildAudiobake},
 	{action: "prefilter-ibl-ggx", kinds: []string{"environment"}, run: runPrefilterIBL},
 	{action: "generate-split-sum-lut", kinds: []string{"environment"}, run: runSplitSumLUT},
 	{action: "build-lod-stack", kinds: []string{"glb", "gltf"}, run: runBuildLODStack},
@@ -414,6 +429,15 @@ var executors = []executor{
 	{action: "meshopt-compress", kinds: []string{"glb", "gltf"}, run: runMeshoptCompress},
 	{action: "texture-transcode-ktx2", kinds: []string{"texture"}, run: runTextureKTX2},
 	{action: "generate-mips", kinds: []string{"texture"}, run: runGenerateMips},
+}
+
+func actionIsRegistered(action string) bool {
+	for _, candidate := range executors {
+		if candidate.action == action {
+			return true
+		}
+	}
+	return false
 }
 
 // SupportedActions lists the action names Execute can materialize.
@@ -599,6 +623,28 @@ func computeActionCacheKey(ctx *executeContext, asset Asset, action string) (str
 			return "", err
 		}
 		extra = append(extra, digest...)
+	case DAGActionBuildMeshlets:
+		optsPayload = struct {
+			Path string `json:"path"`
+			URI  string `json:"uri"`
+		}{Path: asset.Path, URI: plannedVariantURI(asset, DAGActionBuildMeshlets, ".meshlets", ".bin")}
+		digest, err := gltfExternalDigest(ctx, asset, src)
+		if err != nil {
+			return "", err
+		}
+		extra = append(extra, digest...)
+	case DAGActionBuildSplatstream:
+		optsPayload = struct {
+			Path     string `json:"path"`
+			URI      string `json:"uri"`
+			PageSize int    `json:"pageSize"`
+		}{Path: asset.Path, URI: plannedVariantURI(asset, DAGActionBuildSplatstream, ".splatstream", ".bin"), PageSize: 256}
+	case DAGActionBuildAudiobake:
+		optsPayload = struct {
+			Path string         `json:"path"`
+			URI  string         `json:"uri"`
+			Opts audiobake.Opus `json:"opts"`
+		}{Path: asset.Path, URI: plannedVariantURI(asset, DAGActionBuildAudiobake, "", ".opus"), Opts: ctx.opts.Audio}
 	default:
 		return "", nil
 	}
@@ -722,6 +768,148 @@ func runMeshoptCompress(ctx *executeContext, asset Asset) (actionOutcome, error)
 		}},
 		metrics: metrics,
 	}, nil
+}
+
+// runBuildMeshlets extracts triangle primitives from glTF and serializes packed GPU meshlet buffers.
+func runBuildMeshlets(ctx *executeContext, asset Asset) (actionOutcome, error) {
+	src, err := ctx.readSource(asset.Path)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	doc, err := gltfedit.Parse(src, gltfBufferResolver(ctx, asset.Path))
+	if err != nil {
+		return actionOutcome{}, fmt.Errorf("parse %s: %w", asset.Path, err)
+	}
+	var totalMeshlets, totalTriangles uint32
+	var payload bytes.Buffer
+	for mi, gltfMesh := range doc.Meshes {
+		for pi, primitive := range gltfMesh.Primitives {
+			positionIndex, ok := primitive.Attributes["POSITION"]
+			if !ok {
+				continue
+			}
+			positions, components, err := doc.ReadAccessor(positionIndex)
+			if err != nil {
+				return actionOutcome{}, fmt.Errorf("mesh %d primitive %d positions: %w", mi, pi, err)
+			}
+			if components != 3 {
+				return actionOutcome{}, fmt.Errorf("mesh %d primitive %d POSITION is not VEC3", mi, pi)
+			}
+			mesh := meshlet.Mesh{Positions: make([]float32, len(positions))}
+			for i, v := range positions {
+				mesh.Positions[i] = float32(v)
+			}
+			if normalIndex, ok := primitive.Attributes["NORMAL"]; ok {
+				values, _, err := doc.ReadAccessor(normalIndex)
+				if err != nil {
+					return actionOutcome{}, fmt.Errorf("mesh %d primitive %d normals: %w", mi, pi, err)
+				}
+				mesh.Normals = make([]float32, len(values))
+				for i, v := range values {
+					mesh.Normals[i] = float32(v)
+				}
+			}
+			if index := primitive.Indices; index != nil {
+				mesh.Indices, err = doc.ReadIndices(*index)
+				if err != nil {
+					return actionOutcome{}, fmt.Errorf("mesh %d primitive %d indices: %w", mi, pi, err)
+				}
+			} else {
+				mesh.Indices = make([]uint32, len(mesh.Positions)/3)
+				for i := range mesh.Indices {
+					mesh.Indices[i] = uint32(i)
+				}
+			}
+			built, err := meshlet.Build(mesh, meshlet.Options{})
+			if err != nil {
+				return actionOutcome{}, fmt.Errorf("mesh %d primitive %d: %w", mi, pi, err)
+			}
+			packed := meshlet.PackGPUBuffers(mesh, built.Meshlets)
+			var header [16]byte
+			copy(header[:4], "MSH1")
+			binary.LittleEndian.PutUint32(header[4:8], packed.VertexCount)
+			binary.LittleEndian.PutUint32(header[8:12], packed.IndexCount)
+			binary.LittleEndian.PutUint32(header[12:16], packed.MeshletCount)
+			payload.Write(header[:])
+			payload.Write(packed.VertexPool)
+			payload.Write(packed.IndexPool)
+			payload.Write(packed.MeshletDescs)
+			totalMeshlets += packed.MeshletCount
+			totalTriangles += packed.TriangleCount
+		}
+	}
+	uri := plannedVariantURI(asset, DAGActionBuildMeshlets, ".meshlets", ".bin")
+	size, err := ctx.writeOutput(uri, payload.Bytes())
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	return actionOutcome{outputs: []Variant{{URI: uri, Kind: "model", SourceAction: DAGActionBuildMeshlets, State: VariantBuilt, Bytes: size}}, metrics: map[string]string{"meshlets": strconv.FormatUint(uint64(totalMeshlets), 10), "triangles": strconv.FormatUint(uint64(totalTriangles), 10)}}, nil
+}
+
+// runBuildSplatstream reads a deterministic JSON point array and writes its stream and manifest.
+func runBuildSplatstream(ctx *executeContext, asset Asset) (actionOutcome, error) {
+	src, err := ctx.readSource(asset.Path)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	var points []splatstream.Point
+	if err := json.Unmarshal(src, &points); err != nil {
+		return actionOutcome{}, fmt.Errorf("decode splat points %s: %w", asset.Path, err)
+	}
+	var stream bytes.Buffer
+	manifest, err := splatstream.Write(&stream, points, 256)
+	if err != nil {
+		return actionOutcome{}, fmt.Errorf("build splat stream %s: %w", asset.Path, err)
+	}
+	uri := plannedVariantURI(asset, DAGActionBuildSplatstream, ".splatstream", ".bin")
+	size, err := ctx.writeOutput(uri, stream.Bytes())
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	manifestURI := uri + ".json"
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		return actionOutcome{}, fmt.Errorf("encode splat manifest: %w", err)
+	}
+	manifestSize, err := ctx.writeOutput(manifestURI, manifestBytes)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	return actionOutcome{outputs: []Variant{
+		{URI: uri, Kind: "splatstream", SourceAction: DAGActionBuildSplatstream, State: VariantBuilt, Bytes: size},
+		{URI: manifestURI, Kind: "manifest", SourceAction: DAGActionBuildSplatstream, State: VariantBuilt, Bytes: manifestSize},
+	}, metrics: map[string]string{"points": strconv.Itoa(len(points)), "pages": strconv.Itoa(len(manifest.Pages))}}, nil
+}
+
+// runBuildAudiobake encodes one WAV to Opus through audiobake.
+func runBuildAudiobake(ctx *executeContext, asset Asset) (actionOutcome, error) {
+	src, err := ctx.readSource(asset.Path)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	tmp, err := os.MkdirTemp("", "assetpipe-audiobake-")
+	if err != nil {
+		return actionOutcome{}, fmt.Errorf("create audio temp directory: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	sourcePath := filepath.Join(tmp, "source.wav")
+	encodedPath := filepath.Join(tmp, "encoded.ogg")
+	if err := os.WriteFile(sourcePath, src, 0o600); err != nil {
+		return actionOutcome{}, fmt.Errorf("stage audio source: %w", err)
+	}
+	if _, err := audiobake.EncodeOpus(sourcePath, encodedPath, ctx.opts.Audio); err != nil {
+		return actionOutcome{}, fmt.Errorf("bake audio %s: %w", asset.Path, err)
+	}
+	encoded, err := os.ReadFile(encodedPath)
+	if err != nil {
+		return actionOutcome{}, fmt.Errorf("read encoded audio: %w", err)
+	}
+	uri := plannedVariantURI(asset, DAGActionBuildAudiobake, "", ".opus")
+	size, err := ctx.writeOutput(uri, encoded)
+	if err != nil {
+		return actionOutcome{}, err
+	}
+	return actionOutcome{outputs: []Variant{{URI: uri, Kind: "audio", Compression: "opus", SourceAction: DAGActionBuildAudiobake, State: VariantBuilt, Bytes: size}}}, nil
 }
 
 func (c *executeContext) warn(format string, args ...any) {

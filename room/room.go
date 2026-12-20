@@ -38,13 +38,15 @@ const (
 // Room is one match: its seats, its lifecycle, and the authoritative
 // simulation. A Room runs on its own goroutine unless Config.Manual is set.
 type Room struct {
-	srv    *Server
-	code   string
-	mode   mode.Mode
-	public bool
-	period time.Duration
-	seed   uint64
-	hub    *hub.Hub
+	srv           *Server
+	code          string
+	mode          mode.Mode
+	public        bool
+	period        time.Duration
+	seed          uint64
+	ownerLease    OwnershipLease
+	ownershipLost bool
+	hub           *hub.Hub
 	// keyEvery is the snapshots per keyframe.
 	keyEvery int
 
@@ -328,7 +330,11 @@ func (r *Room) run() {
 }
 
 func (r *Room) advanceLocked(now time.Duration) {
-	if r.closed {
+	if r.closed || r.ownershipLost {
+		return
+	}
+	if !r.renewOwnershipLocked(time.Now()) {
+		r.closeLocked(wire.CloseInternalError, "room ownership lease lost")
 		return
 	}
 	switch r.phase {
@@ -566,6 +572,12 @@ func (r *Room) RecordPose(tick uint64, poses ...EntityPose) {
 // RewindRaycast validates a lag-compensated raycast against the room's rewind buffer.
 func (r *Room) RewindRaycast(compensatedTick float64, origin, dir [3]float64, maxDist float64, ignoreEntity uint32) (RewindHit, bool) {
 	return r.rewind.RewindRaycast(compensatedTick, origin, dir, maxDist, ignoreEntity)
+}
+
+// ExplainRewindRaycast exposes the historical frame selection and outcome for
+// diagnostics while retaining the buffer's validation semantics.
+func (r *Room) ExplainRewindRaycast(compensatedTick float64, origin, dir [3]float64, maxDist float64, ignoreEntity uint32) (RewindExplanation, bool) {
+	return r.rewind.ExplainRewindRaycast(compensatedTick, origin, dir, maxDist, ignoreEntity)
 }
 
 func (r *Room) replicateSpatialLocked(delta []byte) bool {
@@ -923,6 +935,12 @@ func (r *Room) closeLocked(code int, reason string) {
 		}
 	}
 	close(r.done)
+	lease := r.ownerLease
+	srvOwnership := r.srv.ownership
+	if lease.Epoch != 0 {
+		r.ownerLease = OwnershipLease{}
+		r.after = append(r.after, func() { srvOwnership.Release(lease) })
+	}
 	h := r.hub
 	srv := r.srv
 	srv.wg.Add(1)

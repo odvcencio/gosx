@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arity, connect, createPreview, defaultGraph } from './shader.mts';
+import { arity, connect, createPreview, defaultGraph, normalizeCompiledArtifact } from './shader.mts';
 
 test('default material graph is linked, dynamic and uses expected operations', () => {
   const graph = defaultGraph();
@@ -43,6 +43,27 @@ function mockGL() {
   };
   return { gl, deleted };
 }
+
+test('compiled Selena artifacts preserve WGSL descriptors and optional legacy preview fallback', () => {
+  const artifact = normalizeCompiledArtifact({
+    compiledWGSL: '@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }',
+    descriptor: { entryPoint: 'main', targets: ['rgba8unorm'] },
+    metadata: { compiler: 'selena', version: 1 },
+    fallback: 'vec3 gosxSurface(vec2 uv,float time){return vec3(uv,time);}',
+  });
+  assert.equal(artifact.wgsl.includes('@fragment'), true);
+  assert.deepEqual(artifact.descriptor, { entryPoint: 'main', targets: ['rgba8unorm'] });
+  assert.deepEqual(artifact.metadata, { compiler: 'selena', version: 1 });
+  assert.throws(() => normalizeCompiledArtifact({ descriptor: {} }), /WGSL/);
+  assert.throws(() => normalizeCompiledArtifact({ wgsl: 'shader', descriptor: null }), /descriptor/);
+  const { gl } = mockGL();
+  const preview = createPreview({ width: 320, height: 200, getContext: name => name === 'webgl2' ? gl : null });
+  assert.equal(preview.compileArtifact({ wgsl: 'compiled shader', descriptor: { entryPoint: 'main' } }), true);
+  assert.equal(preview.artifact.wgsl, 'compiled shader');
+  assert.equal(preview.compileArtifact({ wgsl: 'compiled shader', fallback: 'bad' }), false);
+  assert.equal(preview.artifact.fallback, 'bad');
+  preview.dispose();
+});
 
 test('render sizes backing store from client dimensions and caps density without redundant writes', () => {
   const { gl } = mockGL();

@@ -95,6 +95,7 @@ type Measured struct {
 	HyphenWidth   float64         `json:"hyphenWidth"`
 	EllipsisWidth float64         `json:"ellipsisWidth"`
 	Font          string          `json:"font,omitempty"`
+	Shaping       *ShapedText     `json:"shaping,omitempty"`
 	Tokens        []MeasuredToken `json:"tokens"`
 }
 

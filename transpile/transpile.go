@@ -9,8 +9,6 @@
 package transpile
 
 import (
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -20,7 +18,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -78,84 +75,6 @@ func Transpile(source []byte, opts Options) (string, error) {
 		transpileOutputCache.put(key, generated)
 	}
 	return generated, err
-}
-
-type transpileCacheOptions struct {
-	SourceFile       string
-	Debug            bool
-	StudioOrigins    bool
-	StrictProjection bool
-	ImportNames      map[string]string
-	SharedImports    map[string]SharedImport
-}
-
-func transpileCacheKey(source []byte, opts Options) ([32]byte, bool) {
-	if opts.SourceFile != "" {
-		// Sibling Go files may contribute companion schemas; skip the
-		// source-only cache when transpiling from a file on disk.
-		return [32]byte{}, false
-	}
-	options, err := json.Marshal(transpileCacheOptions{
-		SourceFile:       opts.SourceFile,
-		Debug:            opts.Debug,
-		StudioOrigins:    opts.StudioOrigins,
-		StrictProjection: opts.strictProjection,
-		ImportNames:      opts.importNames,
-		SharedImports:    opts.SharedImports,
-	})
-	if err != nil {
-		return [32]byte{}, false
-	}
-	// The source digest fingerprints declarations, including embedded schema
-	// and struct tags; the option digest covers every setting that can change
-	// the emitted projection. Never key by path/stat metadata alone: editors
-	// frequently rewrite a file without changing its size or timestamp granularity.
-	h := sha256.New()
-	_, _ = h.Write(source)
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write(options)
-	var key [32]byte
-	copy(key[:], h.Sum(nil))
-	return key, true
-}
-
-type transpileOutputCacheType struct {
-	mu      sync.RWMutex
-	outputs map[[32]byte]string
-	order   [][32]byte
-	bytes   int
-}
-
-var transpileOutputCache = transpileOutputCacheType{outputs: make(map[[32]byte]string)}
-
-func (c *transpileOutputCacheType) get(key [32]byte) (string, bool) {
-	c.mu.RLock()
-	generated, ok := c.outputs[key]
-	c.mu.RUnlock()
-	return generated, ok
-}
-
-func (c *transpileOutputCacheType) put(key [32]byte, generated string) {
-	const maxEntries = 128
-	const maxBytes = 8 << 20
-	if len(generated) > maxBytes {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, exists := c.outputs[key]; exists {
-		return
-	}
-	for len(c.order) > 0 && (len(c.order) >= maxEntries || c.bytes+len(generated) > maxBytes) {
-		oldest := c.order[0]
-		c.bytes -= len(c.outputs[oldest])
-		delete(c.outputs, oldest)
-		copy(c.order, c.order[1:])
-		c.order = c.order[:len(c.order)-1]
-	}
-	c.outputs[key] = generated
-	c.bytes += len(generated)
-	c.order = append(c.order, key)
 }
 
 func transpileCompiled(source []byte, opts Options, root *gotreesitter.Node, lang *gotreesitter.Language, compiled *ir.Program) (string, error) {

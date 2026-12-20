@@ -20,9 +20,27 @@
 const sceneShaderWarmups = new WeakMap<any, any>();
 const SCENE_WARMUP_IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
-// sceneShaderWarmupBundle lowers the authored list into the bundle shape both
-// prepare passes read. Records have three vertices so backend predicates that
-// require geometry (skinning, direct attributes) accept them; nothing draws them.
+// sceneShaderWarmupPlan prioritizes visible materials while preserving authored
+// order for other declared variants, making large manifests progressive.
+function sceneShaderWarmupPlan(spec: any): any {
+  const materials = Array.isArray(spec && spec.materials)
+    ? spec.materials.filter(function(entry: any) { return entry && typeof entry === "object"; })
+    : [];
+  return materials.map(function(entry: any, index: number) {
+    const item = entry && typeof entry === "object" ? entry : {};
+    return { entry: item, index, visible: item.visible === true || item.visibility === "visible", declared: item.declared !== false };
+  }).sort(function(a: any, b: any) {
+    return Number(b.visible) - Number(a.visible) || Number(b.declared) - Number(a.declared) || a.index - b.index;
+  }).map(function(item: any) { return item.entry; });
+}
+
+function sceneShaderWarmupBudget(spec: any): number {
+  const value = Number(spec && (spec.perFrameBudget || spec.materialsPerFrame));
+  return Number.isFinite(value) && value > 0 ? Math.max(1, Math.min(32, Math.floor(value))) : 2;
+}
+
+// sceneShaderWarmupBundle lowers one authored batch into the bundle shape both
+// prepare passes read. Records use minimal geometry; nothing draws them.
 function sceneShaderWarmupBundle(spec: any, sceneObjectMaterialProfile: any): any {
   const sceneApi: any = (window as any).__gosx_scene3d_api || {};
   const sceneWorldObjectRenderPass = sceneApi.sceneWorldObjectRenderPass;
@@ -97,13 +115,28 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
   if (!spec || !mount || !renderer) return null;
   let state = sceneShaderWarmups.get(mount);
   if (!state || state.renderer !== renderer) {
-    state = { renderer, phase: "compiling", published: "", backend: String(renderer.kind || ""), bundle: sceneShaderWarmupBundle(spec, profile), mount, started: Date.now() };
-    state.bundle.warmupState = state;
+    state = {
+      renderer, phase: "compiling", published: "", backend: String(renderer.kind || ""),
+      source: spec, plan: sceneShaderWarmupPlan(spec), cursor: 0, budget: sceneShaderWarmupBudget(spec),
+      currentBundle: null, currentBatchSize: 0, mount, started: Date.now(),
+    };
     sceneShaderWarmups.set(mount, state);
   }
   if (state.phase === "ready") return null;
+  if (!state.currentBundle) {
+    const end = Math.min(state.plan.length, state.cursor + state.budget);
+    const isFinal = end >= state.plan.length;
+    const batchSpec = Object.assign({}, state.source, {
+      materials: state.plan.slice(state.cursor, end),
+      postEffects: isFinal ? state.source.postEffects : [],
+      particles: isFinal ? state.source.particles : [],
+    });
+    state.currentBatchSize = end - state.cursor;
+    state.currentBundle = sceneShaderWarmupBundle(batchSpec, profile);
+    state.currentBundle.warmupState = state;
+  }
   sceneShaderWarmupPublish(mount, state, sceneShaderWarmupCounts(renderer));
-  return state.bundle;
+  return state.currentBundle;
 }
 
 // sceneShaderWarmupFinish runs after render. A submitted frame that carried the
@@ -116,8 +149,13 @@ function sceneShaderWarmupFinish(meta: any, outcome: any): any {
   if (!state || state.phase === "ready") return outcome;
   const counts = sceneShaderWarmupCounts(state.renderer);
   if (outcome === "submitted") {
-    state.phase = "ready";
-    counts.pending = 0;
+    state.cursor += state.currentBatchSize;
+    state.currentBatchSize = 0;
+    state.currentBundle = null;
+    if (state.cursor >= state.plan.length) {
+      state.phase = "ready";
+      counts.pending = 0;
+    }
   } else if (!state.poll) {
     sceneShaderWarmupPoll(state);
   }

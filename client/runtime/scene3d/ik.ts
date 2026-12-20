@@ -7,8 +7,8 @@
   // the moved subtree's world matrices are recomputed. A world-space rotation
   // R applied to node n with parent world rotation P becomes the local change
   // L' = P^-1 R P L. That identity assumes uniform scale on the parent chain,
-  // which holds for exported skeletons (Mixamo's 0.01 armature scale is
-  // uniform).
+  // which is exact for uniform scale; non-uniform parent scale is handled by
+  // transforming the world rotation axis through the parent's linear matrix.
 
   const IK_EPS = 1e-6;
   // Foot and pelvis offsets ease toward their targets with this time
@@ -31,6 +31,32 @@
     out[0] = x + qw * tx + (qy * tz - qz * ty);
     out[1] = y + qw * ty + (qz * tx - qx * tz);
     out[2] = z + qw * tz + (qx * ty - qy * tx);
+  }
+
+  function ikWorldVectorToLocal(mat: ArrayLike<number>, base: number, x: number, y: number, z: number, out: Float64Array, o: number): boolean {
+    const a00 = mat[base], a10 = mat[base + 1], a20 = mat[base + 2];
+    const a01 = mat[base + 4], a11 = mat[base + 5], a21 = mat[base + 6];
+    const a02 = mat[base + 8], a12 = mat[base + 9], a22 = mat[base + 10];
+    const det = a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20);
+    const scaleProduct = ikLen3(a00, a10, a20) * ikLen3(a01, a11, a21) * ikLen3(a02, a12, a22);
+    if (!(scaleProduct > 0) || !Number.isFinite(scaleProduct) || !Number.isFinite(det) || Math.abs(det) <= IK_EPS * scaleProduct) return false;
+    out[o] = ((a11 * a22 - a12 * a21) * x + (a02 * a21 - a01 * a22) * y + (a01 * a12 - a02 * a11) * z) / det;
+    out[o + 1] = ((a12 * a20 - a10 * a22) * x + (a00 * a22 - a02 * a20) * y + (a02 * a10 - a00 * a12) * z) / det;
+    out[o + 2] = ((a10 * a21 - a11 * a20) * x + (a01 * a20 - a00 * a21) * y + (a00 * a11 - a01 * a10) * z) / det;
+    return true;
+  }
+
+  function ikWorldAxisToLocal(mat: ArrayLike<number>, base: number, x: number, y: number, z: number, out: Float64Array, o: number): boolean {
+    const a00 = mat[base], a10 = mat[base + 1], a20 = mat[base + 2];
+    const a01 = mat[base + 4], a11 = mat[base + 5], a21 = mat[base + 6];
+    const a02 = mat[base + 8], a12 = mat[base + 9], a22 = mat[base + 10];
+    const det = a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20);
+    const scaleProduct = ikLen3(a00, a10, a20) * ikLen3(a01, a11, a21) * ikLen3(a02, a12, a22);
+    if (!(scaleProduct > 0) || !Number.isFinite(scaleProduct) || !Number.isFinite(det) || Math.abs(det) <= IK_EPS * scaleProduct) return false;
+    out[o] = ((a11 * a22 - a12 * a21) * x + (a12 * a20 - a10 * a22) * y + (a10 * a21 - a11 * a20) * z) / det;
+    out[o + 1] = ((a02 * a21 - a01 * a22) * x + (a00 * a22 - a02 * a20) * y + (a01 * a20 - a00 * a21) * z) / det;
+    out[o + 2] = ((a01 * a12 - a02 * a11) * x + (a02 * a10 - a00 * a12) * y + (a00 * a11 - a01 * a10) * z) / det;
+    return true;
   }
 
   // World position of a node (translation column of its world matrix).
@@ -88,16 +114,25 @@
     out[o] = x * k; out[o + 1] = y * k; out[o + 2] = z * k; out[o + 3] = Math.cos(half);
   }
 
-  // Apply world rotation R (ikQ[0..4)) to node: L' = P^-1 R P L.
+  // Apply world rotation R (ikQ[0..4)) to node. The inverse-transpose maps
+  // its world axis into the parent's local covector basis. Singular parents skip.
   function ikRotateNode(m: any, node: number, R: Float64Array, ro: number) {
     const p = m.parent[node];
-    if (p >= 0 && m.reached[p]) ikWorldRot(m.world, p * 16, ikP, 0);
-    else if (m.root) ikWorldRot(m.root, 0, ikP, 0);
-    else { ikP[0] = 0; ikP[1] = 0; ikP[2] = 0; ikP[3] = 1; }
-    // tmp = R * P
-    agQuatMul(ikQ, 4, R, ro, ikP, 0);
-    // tmp = P^-1 * tmp
-    agQuatDelta(ikQ, 4, ikP, 0, ikQ, 4);
+    const matrix = p >= 0 && m.reached[p] ? m.world : m.root;
+    let x = R[ro], y = R[ro + 1], z = R[ro + 2], w = R[ro + 3];
+    const sinHalf = ikLen3(x, y, z);
+    if (!(sinHalf > IK_EPS) || !Number.isFinite(w)) return;
+    x /= sinHalf; y /= sinHalf; z /= sinHalf;
+    if (matrix) {
+      const base = p >= 0 && m.reached[p] ? p * 16 : 0;
+      if (!ikWorldAxisToLocal(matrix, base, x, y, z, ikV, 0)) return;
+      const length = ikLen3(ikV[0], ikV[1], ikV[2]);
+      if (!(length > IK_EPS)) return;
+      x = ikV[0] / length; y = ikV[1] / length; z = ikV[2] / length;
+    }
+    const half = Math.atan2(sinHalf, w);
+    const local = Math.sin(half);
+    ikQ[4] = x * local; ikQ[5] = y * local; ikQ[6] = z * local; ikQ[7] = Math.cos(half);
     // L' = tmp * L
     agQuatMul(m.r, node * 4, ikQ, 4, m.r, node * 4);
     agNormalizeQuat(m.r, node * 4);
@@ -345,13 +380,11 @@
         const pm = p >= 0 && m.reached[p] ? m.world : m.root;
         const base = p >= 0 && m.reached[p] ? p * 16 : 0;
         if (pm) {
-          // Inverse of the parent's linear part applied to (0, d, 0): for a
-          // rotation-and-uniform-scale matrix that is R^T (0, d, 0) / s^2.
-          const s2 = pm[base + 4] * pm[base + 4] + pm[base + 5] * pm[base + 5] + pm[base + 6] * pm[base + 6] || 1;
-          const d = rig.pelvis / s2;
-          m.t[rig.hips * 3] += pm[base + 1] * d;
-          m.t[rig.hips * 3 + 1] += pm[base + 5] * d;
-          m.t[rig.hips * 3 + 2] += pm[base + 9] * d;
+          if (ikWorldVectorToLocal(pm, base, 0, rig.pelvis, 0, ikV, 0)) {
+            m.t[rig.hips * 3] += ikV[0];
+            m.t[rig.hips * 3 + 1] += ikV[1];
+            m.t[rig.hips * 3 + 2] += ikV[2];
+          }
         } else {
           m.t[rig.hips * 3 + 1] += rig.pelvis;
         }

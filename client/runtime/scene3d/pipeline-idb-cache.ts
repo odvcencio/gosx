@@ -53,6 +53,8 @@ interface PipelineCacheStats {
   maxBytes: number;
   hits: number;
   misses: number;
+  manifestHits: number;
+  manifestMisses: number;
   writes: number;
   evictions: number;
 }
@@ -123,6 +125,8 @@ interface PipelineWarmFromCacheResult {
   key: string;
   found: boolean;
   cacheHit: boolean;
+  manifestHit: boolean;
+  manifestMiss: boolean;
   warmed: number;
   pipelines: unknown[];
   modules: unknown[];
@@ -149,7 +153,8 @@ interface PipelineIDBCache {
 }
 
 (function () {
-  const PIPELINE_IDB_SCHEMA_VERSION = 1;
+  const PIPELINE_IDB_SCHEMA_VERSION = 2;
+  const PIPELINE_MANIFEST_VERSION = 1;
   const DEFAULT_DB_NAME = "gosx-scene3d-pipeline-cache";
   const DEFAULT_STORE_NAME = "pipelines";
   const DEFAULT_MAX_ENTRIES = 256;
@@ -511,6 +516,8 @@ interface PipelineIDBCache {
 
     let hits = 0;
     let misses = 0;
+    let manifestHits = 0;
+    let manifestMisses = 0;
     let writes = 0;
     let evictions = 0;
 
@@ -875,6 +882,8 @@ interface PipelineIDBCache {
         maxBytes,
         hits,
         misses,
+        manifestHits,
+        manifestMisses,
         writes,
         evictions,
       };
@@ -1059,7 +1068,7 @@ interface PipelineIDBCache {
         kind: "wgsl",
         label: normalizedKey,
         wgsl: "",
-        descriptor: { kind: "warmup-manifest", key: normalizedKey, entries: entriesList },
+        descriptor: { kind: "warmup-manifest", key: normalizedKey, manifestVersion: PIPELINE_MANIFEST_VERSION, entries: entriesList },
         adapterTag: manifestOpts?.adapterTag || "",
       });
       return {
@@ -1082,19 +1091,25 @@ interface PipelineIDBCache {
       const isCurrent = ownerIsCurrent(ownerObj);
       const backendName = (await ensureDB()) ? "indexeddb" : "memory";
       if (!device || !normalizedKey || !isCurrent()) {
-        return { key: normalizedKey, found: false, cacheHit: false, warmed: 0, pipelines: [], modules: [], backend: backendName, errors: [] };
+        return { key: normalizedKey, found: false, cacheHit: false, manifestHit: false, manifestMiss: false, warmed: 0, pipelines: [], modules: [], backend: backendName, errors: [] };
       }
       const manifestRec = await get("manifest:" + normalizedKey);
       if (!manifestRec || !isCurrent()) {
-        return { key: normalizedKey, found: false, cacheHit: false, warmed: 0, pipelines: [], modules: [], backend: backendName, errors: [] };
+        manifestMisses += 1;
+        return { key: normalizedKey, found: false, cacheHit: false, manifestHit: false, manifestMiss: true, warmed: 0, pipelines: [], modules: [], backend: backendName, errors: [] };
       }
-      let parsed: { entries?: PipelineWarmupManifestEntry[] } | null = null;
+      let parsed: { manifestVersion?: number; entries?: PipelineWarmupManifestEntry[] } | null = null;
       try {
         parsed = JSON.parse(manifestRec.descriptorJson);
       } catch (_err) {
         parsed = null;
       }
-      const entriesList = parsed && Array.isArray(parsed.entries) ? parsed.entries : [];
+      if (!parsed || parsed.manifestVersion !== PIPELINE_MANIFEST_VERSION) {
+        manifestMisses += 1;
+        return { key: normalizedKey, found: false, cacheHit: false, manifestHit: false, manifestMiss: true, warmed: 0, pipelines: [], modules: [], backend: backendName, errors: [] };
+      }
+      manifestHits += 1;
+      const entriesList = Array.isArray(parsed.entries) ? parsed.entries : [];
       const pipelines: unknown[] = [];
       const modules: unknown[] = [];
       const errors: string[] = [];
@@ -1163,6 +1178,8 @@ interface PipelineIDBCache {
         key: normalizedKey,
         found: true,
         cacheHit: true,
+        manifestHit: true,
+        manifestMiss: false,
         warmed: pipelines.length + modules.length,
         pipelines,
         modules,
@@ -1222,25 +1239,19 @@ interface PipelineIDBCache {
     return defaultCache;
   }
 
-  function hasIndexedDBSupport(opts?: PipelineManifestCallOptions): boolean {
-    if (opts && opts.cache) return true;
-    if (opts && opts.indexedDBFactory && typeof opts.indexedDBFactory.open === "function") return true;
-    return typeof indexedDB !== "undefined" && Boolean(indexedDB) && typeof indexedDB.open === "function";
-  }
-
   async function recordPipelines(
     key: string,
     descriptors: any[],
     opts?: PipelineManifestCallOptions
   ): Promise<PipelineRecordManifestResult> {
     const normalizedKey = typeof key === "string" ? key.trim() : "";
-    if (!hasIndexedDBSupport(opts)) {
+    if (!normalizedKey) {
       return {
         key: normalizedKey,
         manifestKey: "manifest:" + normalizedKey,
         recorded: 0,
         persisted: false,
-        backend: "noop",
+        backend: "memory",
         entryKeys: [],
       };
     }
@@ -1254,11 +1265,13 @@ interface PipelineIDBCache {
     opts?: PipelineManifestCallOptions
   ): Promise<PipelineWarmFromCacheResult> {
     const normalizedKey = typeof key === "string" ? key.trim() : "";
-    if (!hasIndexedDBSupport(opts) || !device) {
+    if (!device) {
       return {
         key: normalizedKey,
         found: false,
         cacheHit: false,
+        manifestHit: false,
+        manifestMiss: false,
         warmed: 0,
         pipelines: [],
         modules: [],
@@ -1278,6 +1291,7 @@ interface PipelineIDBCache {
 
   (window as any).__gosx_scene3d_pipeline_idb_cache_api = {
     schemaVersion: PIPELINE_IDB_SCHEMA_VERSION,
+    manifestVersion: PIPELINE_MANIFEST_VERSION,
     DEFAULT_DB_NAME,
     DEFAULT_STORE_NAME,
     canonicalizeDescriptor,

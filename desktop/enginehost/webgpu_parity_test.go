@@ -137,12 +137,16 @@ func TestWebGPUParityCapabilitySourcesAndMetalProbe(t *testing.T) {
 	}
 
 	probe := fakeMetalProbe{caps: caps}
+	probe.caps.Source = ""
 	probed, err := MetalBackendCapabilities(probe)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if probed.Source != CapabilitySourceProbed || probed.AdapterName != caps.AdapterName {
 		t.Fatalf("probed Metal capabilities = %+v", probed)
+	}
+	if _, err := MetalBackendCapabilities(fakeMetalProbe{caps: caps}); err == nil {
+		t.Fatal("synthetic expected capabilities were labeled as hardware-probed")
 	}
 	spec, err := DefaultWebGPUParitySpec(ParityOSDarwin)
 	if err != nil {
@@ -160,6 +164,36 @@ type fakeMetalProbe struct {
 
 func (p fakeMetalProbe) ProbeMetalBackend() (WebGPUDeviceCapabilities, error) {
 	return p.caps, nil
+}
+
+func TestMetalCapabilityLimitMapping(t *testing.T) {
+	values := map[string]uint64{
+		"maxTextureDimension2D": 8192, "maxTextureDimension3D": 256, "maxTextureArrayLayers": 2048,
+		"maxBindGroups": 8, "maxBindingsPerBindGroup": 1000, "maxStorageBuffersPerShaderStage": 16,
+		"maxStorageBuffersInVertexStage": 16, "maxStorageTexturesPerShaderStage": 8,
+		"maxSampledTexturesPerShaderStage": 32, "maxSamplersPerShaderStage": 16,
+		"maxComputeWorkgroupSizeX": 1024, "maxComputeWorkgroupSizeY": 1024, "maxComputeWorkgroupSizeZ": 64,
+		"maxComputeInvocationsPerWorkgroup": 1024, "maxComputeWorkgroupsPerDimension": 65535,
+		"maxColorAttachments": 8, "minUniformBufferOffsetAlignment": 256, "minStorageBufferOffsetAlignment": 256,
+		"maxUniformBufferBindingSize": 65536, "maxStorageBufferBindingSize": 1 << 30, "maxBufferSize": 1 << 30,
+	}
+	got, err := metalAdapterLimits(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxTextureDimension2D != 8192 || got.MaxTextureDimension3D != 256 ||
+		got.MaxStorageBufferBindingSize != 1<<30 || got.MaxBufferSize != 1<<30 {
+		t.Fatalf("mapped limits = %+v", got)
+	}
+	delete(values, "maxBufferSize")
+	if _, err := metalAdapterLimits(values); err == nil {
+		t.Fatal("missing measured limit was accepted")
+	}
+	values["maxBufferSize"] = 1 << 32
+	values["maxTextureDimension2D"] = 1 << 32
+	if _, err := metalAdapterLimits(values); err == nil {
+		t.Fatal("overflowing uint32 limit was accepted")
+	}
 }
 
 func TestWebGPUParityBridgeHandler(t *testing.T) {

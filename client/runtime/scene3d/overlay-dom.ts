@@ -1,3 +1,18 @@
+function sceneOverlayHDRPolicy(settings?: any): any {
+  const config = settings || (typeof window !== "undefined" ? (window as any).__gosx_scene3d_overlay_hdr : null);
+  const enabled = config === true || Boolean(config && (config.enabled === true || config.hdr === true || config.edr === true));
+  const paperWhiteNits = Math.max(40, Math.min(1000, Number(config && config.paperWhiteNits) || 80));
+  const brightness = enabled ? Math.max(0.5, Math.min(4, paperWhiteNits / 80)) : 1;
+  return {
+    enabled,
+    paperWhiteNits,
+    brightness,
+    filter: enabled ? "brightness(" + brightness + ")" : "",
+    blendMode: "normal",
+    isolation: enabled ? "isolate" : "",
+  };
+}
+
 function createSceneOverlayDom(host: any) {
   const {
     applyTextLayoutPresentation, clamp01, clearChildren, gosxTextLayoutRevision,
@@ -457,6 +472,7 @@ function createSceneOverlayDom(host: any) {
     if (!layer) {
       return;
     }
+    applySceneOverlayHDRPolicy(layer);
 
     const labels = prepareSceneLabelEntries(bundle, layoutCache, width, height);
     const active = new Set();
@@ -523,6 +539,7 @@ function createSceneOverlayDom(host: any) {
     if (!layer) {
       return;
     }
+    applySceneOverlayHDRPolicy(layer);
 
     const sprites = prepareSceneSpriteEntries(bundle, width, height);
     const active = new Set();
@@ -1482,6 +1499,7 @@ function createSceneOverlayDom(host: any) {
     if (!layer) {
       return;
     }
+    applySceneOverlayHDRPolicy(layer);
     const entries = prepareSceneHTMLEntries(bundle, width, height);
     const textureLifecycle = syncSceneHTMLTextureState(textureState, entries);
     const textureStats = sceneHTMLTextureStats(entries, textureLifecycle);
@@ -1516,6 +1534,13 @@ function createSceneOverlayDom(host: any) {
       const nextLifecycle = syncSceneHTMLTextureState(textureState, entries);
       setSceneHTMLTextureLayerAttrs(layer, sceneHTMLTextureStats(entries, nextLifecycle), entries.length);
     }
+  }
+
+  function applySceneOverlayHDRPolicy(layer: any) {
+    const policy = sceneOverlayHDRPolicy();
+    setStyleValue(layer.style, "filter", policy.filter);
+    setStyleValue(layer.style, "mix-blend-mode", policy.blendMode);
+    setStyleValue(layer.style, "isolation", policy.isolation);
   }
 
   // arguments[0] is the overlay host (its measured size is cached on it) and
@@ -1558,7 +1583,7 @@ function createSceneOverlayDom(host: any) {
     const h = equations.map(function(row) { return row[8]; });
     return "matrix3d(" + [h[0], h[3], 0, h[6], h[1], h[4], 0, h[7], 0, 0, 1, 0, h[2], h[5], 0, 1].join(",") + ")";
   }
-  return { renderSceneLabels, renderSceneSprites, renderSceneHTML, createSceneHTMLTextureState, disposeSceneHTMLTextureState, settleSceneHTMLTextureUpload, dispatchSceneHTMLTexturePointer, applySceneHTMLTextureRecordsToState };
+  return { renderSceneLabels, renderSceneSprites, renderSceneHTML, createSceneHTMLTextureState, disposeSceneHTMLTextureState, settleSceneHTMLTextureUpload, dispatchSceneHTMLTexturePointer, applySceneHTMLTextureRecordsToState, sceneOverlayHDRPolicy };
 }
 
 if (typeof window !== "undefined") {

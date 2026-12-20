@@ -27,6 +27,63 @@ export function removeGraphNode(graph, id) {
 }
 export function wireGraphNode(graph, to, index, from) { validate(graph); return connect(graph, to, index, from); }
 
+function typedGraph(graph) {
+  validate(graph);
+  const byId = new Map(graph.nodes.map(node => [node.id, node]));
+  const types = new Map(), visiting = new Set();
+  function infer(id) {
+    if (types.has(id)) return types.get(id);
+    if (visiting.has(id)) throw new RangeError('material graph contains a cycle');
+    const node = byId.get(id);
+    if (!node) throw new RangeError(`missing dependency: ${id}`);
+    visiting.add(id);
+    const inputs = node.inputs.map(infer);
+    const sameOrScalar = (a, b) => a === b || a === 'scalar' || b === 'scalar';
+    let type;
+    if (node.op === 'constant' || node.op === 'uv') type = 'vec3';
+    else if (node.op === 'time') type = 'scalar';
+    else if (['add', 'sub', 'mul', 'min', 'max'].includes(node.op)) {
+      if (!sameOrScalar(inputs[0], inputs[1])) throw new TypeError(`incompatible input types for ${node.op}`);
+      type = inputs[0] === 'scalar' ? inputs[1] : inputs[0];
+    } else if (['sin', 'abs', 'normalize', 'clamp01'].includes(node.op)) {
+      if (node.op === 'normalize' && inputs[0] === 'scalar') throw new TypeError('normalize requires a vector input');
+      type = inputs[0];
+    } else if (node.op === 'dot') {
+      if (inputs[0] === 'scalar' || inputs[0] !== inputs[1]) throw new TypeError('dot requires matching vector inputs');
+      type = 'scalar';
+    } else if (node.op === 'mix') {
+      if (!sameOrScalar(inputs[0], inputs[1]) || (inputs[2] !== 'scalar' && inputs[2] !== inputs[0] && inputs[2] !== inputs[1])) throw new TypeError('incompatible input types for mix');
+      type = inputs[0] === 'scalar' ? inputs[1] : inputs[0];
+    } else throw new TypeError(`unknown material operation: ${node.op}`);
+    visiting.delete(id);
+    types.set(id, type);
+    return type;
+  }
+  for (const node of graph.nodes) infer(node.id);
+  return types;
+}
+
+export function serializeMaterialGraph(graph) {
+  const types = typedGraph(graph);
+  return {
+    format: 'selena-material', version: 1, output: graph.output,
+    nodes: graph.nodes.map(node => ({
+      id: node.id, op: node.op, inputs: [...node.inputs], value: [...node.value], type: types.get(node.id),
+    })),
+  };
+}
+
+export function deserializeMaterialGraph(serialized) {
+  if (!serialized || serialized.format !== 'selena-material' || serialized.version !== 1 || !Array.isArray(serialized.nodes)) throw new TypeError('invalid Selena material graph');
+  const graph = {
+    output: serialized.output,
+    nodes: serialized.nodes.map(node => ({ id: node?.id, op: node?.op, inputs: Array.isArray(node?.inputs) ? [...node.inputs] : node?.inputs, value: Array.isArray(node?.value) ? [...node.value] : node?.value })),
+  };
+  const inferred = typedGraph(graph);
+  for (const node of serialized.nodes) if (node.type !== inferred.get(node.id)) throw new TypeError(`material node type mismatch: ${node.id}`);
+  return graph;
+}
+
 export function layoutGraph(graph, width = 930, height = 510, sizes = {}) {
   const byId = new Map(graph.nodes.map(n => [n.id, n])), depth = new Map();
   function layer(id, visiting = new Set()) {

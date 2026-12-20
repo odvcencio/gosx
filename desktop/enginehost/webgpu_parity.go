@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/desktop/bridge"
+	"m31labs.dev/gosx/render/gpu/metal"
 )
 
 // MethodWebGPUParity is the desktop bridge method that validates reported
@@ -347,6 +348,9 @@ func MetalBackendCapabilities(probe MetalBackendProbe) (WebGPUDeviceCapabilities
 		if err != nil {
 			return WebGPUDeviceCapabilities{}, err
 		}
+		if caps.Source != "" && caps.Source != CapabilitySourceProbed {
+			return WebGPUDeviceCapabilities{}, fmt.Errorf("enginehost: Metal probe returned non-hardware capability source %q", caps.Source)
+		}
 		caps.Source = CapabilitySourceProbed
 		return caps, nil
 	}
@@ -534,6 +538,79 @@ func ValidateWebGPUParity(spec WebGPUParitySpec, caps WebGPUDeviceCapabilities, 
 	hasErrors := slices.ContainsFunc(findings, func(f WebGPUParityFinding) bool { return f.Severity == "error" })
 	report.OK = !hasErrors
 	return report
+}
+
+// MetalDeviceProbe adapts the native Metal capability hook for desktop parity.
+// Values returned by this adapter are measured by the registered native host.
+type MetalDeviceProbe struct{}
+
+// ProbeMetalBackend returns hardware-measured Metal capabilities.
+func (MetalDeviceProbe) ProbeMetalBackend() (WebGPUDeviceCapabilities, error) {
+	caps, err := metal.ProbeCapabilities()
+	if err != nil {
+		return WebGPUDeviceCapabilities{}, err
+	}
+	limits, err := metalAdapterLimits(caps.Limits)
+	if err != nil {
+		return WebGPUDeviceCapabilities{}, err
+	}
+	return WebGPUDeviceCapabilities{
+		Source:                 CapabilitySourceProbed,
+		OS:                     caps.OS,
+		GraphicsBackend:        caps.GraphicsBackend,
+		AdapterName:            caps.AdapterName,
+		IsFallbackAdapter:      caps.IsFallbackAdapter,
+		PreferredSurfaceFormat: caps.PreferredSurfaceFormat,
+		Limits:                 limits,
+		Features:               append([]string(nil), caps.Features...),
+		Formats:                append([]string(nil), caps.Formats...),
+	}, nil
+}
+
+func metalAdapterLimits(values map[string]uint64) (WebGPUAdapterLimits, error) {
+	read := func(name string) (uint64, error) {
+		v, ok := values[name]
+		if !ok {
+			return 0, fmt.Errorf("enginehost: Metal probe omitted limit %q", name)
+		}
+		return v, nil
+	}
+	var out WebGPUAdapterLimits
+	fields := []struct {
+		name string
+		dest *uint32
+	}{
+		{"maxTextureDimension2D", &out.MaxTextureDimension2D}, {"maxTextureDimension3D", &out.MaxTextureDimension3D},
+		{"maxTextureArrayLayers", &out.MaxTextureArrayLayers}, {"maxBindGroups", &out.MaxBindGroups},
+		{"maxBindingsPerBindGroup", &out.MaxBindingsPerBindGroup}, {"maxStorageBuffersPerShaderStage", &out.MaxStorageBuffersPerShaderStage},
+		{"maxStorageBuffersInVertexStage", &out.MaxStorageBuffersInVertexStage}, {"maxStorageTexturesPerShaderStage", &out.MaxStorageTexturesPerShaderStage},
+		{"maxSampledTexturesPerShaderStage", &out.MaxSampledTexturesPerShaderStage}, {"maxSamplersPerShaderStage", &out.MaxSamplersPerShaderStage},
+		{"maxComputeWorkgroupSizeX", &out.MaxComputeWorkgroupSizeX}, {"maxComputeWorkgroupSizeY", &out.MaxComputeWorkgroupSizeY},
+		{"maxComputeWorkgroupSizeZ", &out.MaxComputeWorkgroupSizeZ}, {"maxComputeInvocationsPerWorkgroup", &out.MaxComputeInvocationsPerWorkgroup},
+		{"maxComputeWorkgroupsPerDimension", &out.MaxComputeWorkgroupsPerDimension}, {"maxColorAttachments", &out.MaxColorAttachments},
+		{"minUniformBufferOffsetAlignment", &out.MinUniformBufferOffsetAlignment}, {"minStorageBufferOffsetAlignment", &out.MinStorageBufferOffsetAlignment},
+	}
+	for _, field := range fields {
+		value, err := read(field.name)
+		if err != nil {
+			return WebGPUAdapterLimits{}, err
+		}
+		if value > uint64(^uint32(0)) {
+			return WebGPUAdapterLimits{}, fmt.Errorf("enginehost: Metal limit %q overflows uint32", field.name)
+		}
+		*field.dest = uint32(value)
+	}
+	for _, field := range []struct {
+		name string
+		dest *uint64
+	}{{"maxUniformBufferBindingSize", &out.MaxUniformBufferBindingSize}, {"maxStorageBufferBindingSize", &out.MaxStorageBufferBindingSize}, {"maxBufferSize", &out.MaxBufferSize}} {
+		value, err := read(field.name)
+		if err != nil {
+			return WebGPUAdapterLimits{}, err
+		}
+		*field.dest = value
+	}
+	return out, nil
 }
 
 // RegisterWebGPUParityHandler exposes MethodWebGPUParity over a desktop bridge.

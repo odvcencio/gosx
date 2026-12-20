@@ -61,9 +61,8 @@ type Options struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
-// MetalSurfaceContract reports what the pinned Selena Metal emitter can emit
-// for surface materials. The Metal target exists, but its surface hook is not
-// implemented by the linked compiler.
+// MetalSurfaceContract reports Selena's native Metal surface-material support.
+// The pinned compiler emits surface materials for the Metal target.
 type MetalSurfaceContract struct {
 	Target result.Target `json:"target"`
 	Status string        `json:"status"`
@@ -79,20 +78,19 @@ type MetalTargetCapability struct {
 	SurfaceMaterialsReason string        `json:"surfaceMaterialsReason"`
 }
 
-const MetalSurfaceUnsupported = "unsupported"
+const MetalSurfaceSupported = "supported"
 
-// SelenaMetalSurfaceContract documents the surface-material limitation of the
-// pinned Selena compiler used by this package.
+// SelenaMetalSurfaceContract documents native surface-material support in the
+// pinned Selena Metal emitter.
 func SelenaMetalSurfaceContract() MetalSurfaceContract {
 	return MetalSurfaceContract{
 		Target: result.TargetMetal,
-		Status: MetalSurfaceUnsupported,
-		Reason: `pinned Selena emitter error: surface material %q: the metal target has no surface hook; emit wgsl or gles`,
+		Status: MetalSurfaceSupported,
+		Reason: "pinned Selena emitter supports native Metal surface materials",
 	}
 }
 
-// SelenaMetalTargetCapability reports that Metal is a recognized emitter target
-// while surface materials are unsupported by the pinned compiler.
+// SelenaMetalTargetCapability reports Metal target and surface-material support.
 func SelenaMetalTargetCapability() MetalTargetCapability {
 	contract := SelenaMetalSurfaceContract()
 	return MetalTargetCapability{

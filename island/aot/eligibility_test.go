@@ -597,3 +597,16 @@ func TestEligibilityFloatFallsBackToESModule(t *testing.T) {
 		t.Fatalf("ES module float output = %q, want %q", got, "1.25")
 	}
 }
+
+func TestClassifySharedSignalsAndConditionals(t *testing.T) {
+	u := stateCounterUnit(t)
+	condition := addExpression(&u, program.OpLitBool, program.TypeBool, Bool, "true")
+	choice := addExpression(&u, program.OpCond, program.TypeInt, Int, "", condition, 0, 1)
+	slot := uint32(len(u.Program.Signals))
+	u.Program.Signals = append(u.Program.Signals, program.SignalDef{Name: "choice", Type: program.TypeInt, Init: choice})
+	u.Contract.Signals = append(u.Contract.Signals, StateContract{Slot: slot, Name: "choice", Kind: Int})
+	u = refreshUnit(t, u)
+	if got := Classify(u, ScalarDOMV1); !got.Eligible {
+		t.Fatalf("shared scalar state and conditional initializer rejected: %+v", got)
+	}
+}

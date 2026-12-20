@@ -16,6 +16,14 @@ import (
 
 const dagCacheVersion = 1
 
+// DAG action names materialized by Execute. Keep their build- prefix so the
+// sorted supported-action list retains its historical leading build action.
+const (
+	DAGActionBuildMeshlets    = "build-meshlets"
+	DAGActionBuildSplatstream = "build-splatstream"
+	DAGActionBuildAudiobake   = "build-audiobake"
+)
+
 // DAGNode defines one incremental unit of work in a BuildDAG.
 type DAGNode struct {
 	ID          string

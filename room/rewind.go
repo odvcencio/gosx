@@ -53,6 +53,17 @@ type RewindHit struct {
 	Tick     float64
 }
 
+// RewindExplanation describes the exact historical frames and outcome used by
+// an explainable lag-compensated raycast.
+type RewindExplanation struct {
+	RequestedTick float64
+	ClampedTick   float64
+	LowerTick     uint64
+	UpperTick     uint64
+	Alpha         float64
+	Hit           RewindHit
+	Reason        string
+}
 type rewindFrame struct {
 	tick  uint64
 	poses map[uint32]EntityPose
@@ -277,17 +288,29 @@ func (b *HitboxRewindBuffer) PoseAt(compensatedTick float64, entityID uint32) (E
 	return lerpEntityPose(pa, pb, alpha), true
 }
 
-// RewindRaycast rewinds all recorded entity hitboxes to compensatedTick
-// (clamped to MaxRewindTicks and buffered history), linearly interpolating
-// capsule endpoints between bracketing ticks, and tests a ray from origin in
-// direction dir up to maxDist against every capsule except ignoreEntity.
+// RewindRaycast rewinds all recorded entity hitboxes to compensatedTick and
+// returns the closest capsule hit, if any. Use ExplainRewindRaycast when the
+// clamping and frame-selection diagnostics are also needed.
 func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir [3]float64, maxDist float64, ignoreEntity uint32) (RewindHit, bool) {
+	explanation, ok := b.ExplainRewindRaycast(compensatedTick, origin, dir, maxDist, ignoreEntity)
+	return explanation.Hit, ok && explanation.Hit.Hit
+}
+
+// ExplainRewindRaycast runs a rewind raycast and explains its tick selection
+// and outcome. Its bool reports whether a historical query could be evaluated;
+// a valid miss has a true bool and Reason == "miss".
+func (b *HitboxRewindBuffer) ExplainRewindRaycast(compensatedTick float64, origin, dir [3]float64, maxDist float64, ignoreEntity uint32) (RewindExplanation, bool) {
+	explanation := RewindExplanation{RequestedTick: compensatedTick, Reason: "invalid_ray"}
 	if b == nil || !finite3(origin) || !finite3(dir) || math.IsNaN(maxDist) || math.IsInf(maxDist, 0) || maxDist <= 0 {
-		return RewindHit{}, false
+		return explanation, false
+	}
+	if math.IsNaN(compensatedTick) || math.IsInf(compensatedTick, 0) {
+		explanation.Reason = "invalid_tick"
+		return explanation, false
 	}
 	dirLen := math.Sqrt(dir[0]*dir[0] + dir[1]*dir[1] + dir[2]*dir[2])
 	if dirLen < 1e-12 {
-		return RewindHit{}, false
+		return explanation, false
 	}
 	unitDir := [3]float64{dir[0] / dirLen, dir[1] / dirLen, dir[2] / dirLen}
 
@@ -295,12 +318,20 @@ func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir 
 	// lock so concurrent queries do not allocate per-call ID slices.
 	b.mu.Lock()
 	defer b.mu.Unlock()
-
+	if b.size == 0 {
+		explanation.Reason = "no_history"
+		return explanation, false
+	}
 	tComp, ok := b.clampTickLocked(compensatedTick)
 	if !ok {
-		return RewindHit{}, false
+		explanation.Reason = "out_of_history"
+		return explanation, false
 	}
 	lo, hi, alpha := b.bracketLocked(tComp)
+	explanation.ClampedTick = tComp
+	explanation.LowerTick = lo.tick
+	explanation.UpperTick = hi.tick
+	explanation.Alpha = alpha
 
 	ids := b.rayIDs[:0]
 	for id := range lo.poses {
@@ -308,7 +339,6 @@ func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir 
 			ids = append(ids, id)
 		}
 	}
-	// Insertion sort avoids the closure and temporary state used by sort.Slice.
 	for i := 1; i < len(ids); i++ {
 		id := ids[i]
 		j := i
@@ -327,8 +357,6 @@ func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir 
 		interpolate := hasB && lo != hi && alpha > 0
 		for _, cap := range pa.Capsules {
 			if interpolate {
-				// Match the corresponding part without materializing an
-				// interpolated pose or capsule slice.
 				for _, next := range pb.Capsules {
 					if next.PartID == cap.PartID {
 						cap.A = lerp3(cap.A, next.A, alpha)
@@ -342,26 +370,18 @@ func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir 
 				continue
 			}
 			dist, pt, nrm, hit := rayIntersectCapsule(origin, unitDir, maxDist, cap.A, cap.B, cap.Radius)
-			if !hit {
-				continue
-			}
-			if !best.Hit || dist < best.Distance {
-				best = RewindHit{
-					Hit:      true,
-					EntityID: id,
-					PartID:   cap.PartID,
-					Distance: dist,
-					Point:    pt,
-					Normal:   nrm,
-					Tick:     tComp,
-				}
+			if hit && (!best.Hit || dist < best.Distance) {
+				best = RewindHit{Hit: true, EntityID: id, PartID: cap.PartID, Distance: dist, Point: pt, Normal: nrm, Tick: tComp}
 			}
 		}
 	}
-	if !best.Hit {
-		return RewindHit{}, false
+	if best.Hit {
+		explanation.Hit = best
+		explanation.Reason = "hit"
+	} else {
+		explanation.Reason = "miss"
 	}
-	return best, true
+	return explanation, true
 }
 
 func rayMayHitCapsuleAABB(origin, dir [3]float64, maxDist float64, a, b [3]float64, radius float64) bool {

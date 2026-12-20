@@ -4,6 +4,7 @@ package strictcheck
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/internal/checkpath"
 	"m31labs.dev/gosx/internal/strictcomponent"
@@ -384,6 +386,10 @@ func goCheck(ctx context.Context, pkg *transpile.ParsedPackage, importNames map[
 	if err := validatePackageDeclCollisions(files, generated); err != nil {
 		return err
 	}
+	cacheKey, cacheable := strictGoCheckCacheKey(files, generated, sharedOverlay, opts)
+	if cacheable && ctx.Err() == nil && strictGoCheckCache.get(cacheKey) {
+		return nil
+	}
 	sourcePaths := make([]string, 0, len(generated))
 	for sourcePath := range generated {
 		sourcePaths = append(sourcePaths, sourcePath)
@@ -446,7 +452,100 @@ func goCheck(ctx context.Context, pkg *transpile.ParsedPackage, importNames map[
 		}
 		return fmt.Errorf("strict Go type check: %s", message)
 	}
-	return nil
+	if err == nil && cacheable {
+		strictGoCheckCache.put(cacheKey)
+	}
+	return err
+}
+
+// strictGoCheckCache stores only successful checks. Failures are always rerun
+// so their compiler diagnostics remain authoritative and are never stale.
+type strictGoCheckCacheType struct {
+	mu      sync.RWMutex
+	entries map[[32]byte]struct{}
+	order   [][32]byte
+}
+
+var strictGoCheckCache = strictGoCheckCacheType{entries: make(map[[32]byte]struct{})}
+
+func (c *strictGoCheckCacheType) get(key [32]byte) bool {
+	c.mu.RLock()
+	_, ok := c.entries[key]
+	c.mu.RUnlock()
+	return ok
+}
+
+func (c *strictGoCheckCacheType) put(key [32]byte) {
+	const maxEntries = 128
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; exists {
+		return
+	}
+	if len(c.order) >= maxEntries {
+		delete(c.entries, c.order[0])
+		copy(c.order, c.order[1:])
+		c.order = c.order[:len(c.order)-1]
+	}
+	c.entries[key] = struct{}{}
+	c.order = append(c.order, key)
+}
+
+func strictGoCheckCacheKey(files []transpile.PackageFile, generated, sharedOverlay map[string]string, opts Options) ([32]byte, bool) {
+	type sourceFile struct {
+		Path   string
+		Source []byte
+	}
+	inputs := struct {
+		Files       []sourceFile
+		Generated   map[string]string
+		Shared      map[string]string
+		Environment []string
+		GOWORK      string
+		GOFLAGS     string
+		GoSources   map[string][]byte
+	}{
+		Generated:   generated,
+		Shared:      sharedOverlay,
+		Environment: commandEnv(opts),
+		GOWORK:      opts.GOWORK,
+		GOFLAGS:     opts.GOFLAGS,
+		GoSources:   make(map[string][]byte),
+	}
+	for _, file := range files {
+		inputs.Files = append(inputs.Files, sourceFile{Path: file.Path, Source: file.Source})
+	}
+	if len(files) > 0 {
+		dir := filepath.Dir(files[0].Path)
+		for _, name := range []string{"go.mod", "go.sum"} {
+			path := filepath.Join(dir, name)
+			data, err := os.ReadFile(path)
+			if err == nil {
+				inputs.GoSources[name] = data
+			} else if !os.IsNotExist(err) {
+				return [32]byte{}, false
+			}
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return [32]byte{}, false
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || filepath.Ext(entry.Name()) != ".go" {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				return [32]byte{}, false
+			}
+			inputs.GoSources[entry.Name()] = data
+		}
+	}
+	data, err := json.Marshal(inputs)
+	if err != nil {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256(data), true
 }
 
 func uniqueVirtualGoPath(dir string, index int, used map[string]struct{}) string {

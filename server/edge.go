@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +17,12 @@ const (
 // Edge middleware runtime identifiers.
 const (
 	EdgeRuntimeWorker = "worker"
+)
+
+// Edge adapter identifiers used by EdgeManifest.
+const (
+	EdgeAdapterWorker = "worker"
+	EdgeAdapterWASI   = "wasi"
 )
 
 // EdgeMiddlewareOptions annotates middleware that is intended to run at the
@@ -35,6 +43,20 @@ type EdgeMiddleware struct {
 	Order   int    `json:"order"`
 }
 
+// EdgeManifest describes middleware registrations and adapter compatibility.
+type EdgeManifest struct {
+	Version    int                 `json:"version"`
+	Adapter    string              `json:"adapter"`
+	Middleware []EdgeManifestEntry `json:"middleware"`
+}
+
+// EdgeManifestEntry records portability verdict alongside middleware info.
+type EdgeManifestEntry struct {
+	EdgeMiddleware
+	Supported bool   `json:"supported"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 // UseEdge registers middleware and records a first-class edge deployment
 // annotation for adapters that can execute it before origin fallback.
 func (a *App) UseEdge(mw Middleware, opts EdgeMiddlewareOptions) {
@@ -53,6 +75,32 @@ func (a *App) EdgeMiddleware() []EdgeMiddleware {
 	out := make([]EdgeMiddleware, len(a.edgeMiddleware))
 	copy(out, a.edgeMiddleware)
 	return out
+}
+
+// EdgeManifest builds a deterministic, JSON-serializable deployment manifest.
+// Unsupported runtime registrations are retained with an explanatory reason.
+func (a *App) EdgeManifest(adapter string) EdgeManifest {
+	adapter = normalizeEdgeAdapter(adapter)
+	manifest := EdgeManifest{Version: 1, Adapter: adapter}
+	for _, middleware := range a.EdgeMiddleware() {
+		entry := EdgeManifestEntry{EdgeMiddleware: middleware}
+		if middleware.Runtime == EdgeRuntimeWorker {
+			entry.Supported = adapter == EdgeAdapterWorker || adapter == EdgeAdapterWASI
+			if !entry.Supported {
+				entry.Reason = "middleware runtime is worker; adapter is " + adapter
+			}
+		} else {
+			entry.Reason = fmt.Sprintf("unsupported middleware runtime %q", middleware.Runtime)
+		}
+		manifest.Middleware = append(manifest.Middleware, entry)
+	}
+	return manifest
+}
+
+// MarshalJSON keeps manifests portable without adapter SDK dependencies.
+func (m EdgeManifest) MarshalJSON() ([]byte, error) {
+	type plain EdgeManifest
+	return json.Marshal(plain(m))
 }
 
 // WithEdgeRequest marks a request as having passed through GoSX edge handling.
@@ -93,10 +141,18 @@ func normalizeEdgeMiddleware(opts EdgeMiddlewareOptions, index int) EdgeMiddlewa
 		runtime = EdgeRuntimeWorker
 	}
 	return EdgeMiddleware{
-		Name:    name,
-		Pattern: pattern,
-		Runtime: runtime,
-		Source:  strings.TrimSpace(opts.Source),
-		Order:   index,
+		Name: name, Pattern: pattern, Runtime: runtime,
+		Source: strings.TrimSpace(opts.Source), Order: index,
+	}
+}
+
+func normalizeEdgeAdapter(adapter string) string {
+	switch strings.ToLower(strings.TrimSpace(adapter)) {
+	case "", EdgeAdapterWorker:
+		return EdgeAdapterWorker
+	case EdgeAdapterWASI:
+		return EdgeAdapterWASI
+	default:
+		return strings.ToLower(strings.TrimSpace(adapter))
 	}
 }
