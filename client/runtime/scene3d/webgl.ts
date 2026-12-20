@@ -4925,20 +4925,96 @@
     return raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0"));
   }
 
+  function sceneWebGLClusteredPBRFragment(source: any) {
+    if (typeof gosxWebGLClusteredLightingGLSL !== "function") return "";
+    var fragment = gosxWebGLClusteredLightingGLSL(String(source || ""));
+    const loop = "for (int i = 0; i < 8; i++) {\n        if (i >= u_lightCount) break;";
+    const clusteredLoop = "int clusterId = sceneClusterId(ivec3(0));\n    for (int clusterOrdinal = 0; clusterOrdinal < sceneClusterLightCount(clusterId); clusterOrdinal++) {\n        int i = sceneClusterLightIndex(clusterId, clusterOrdinal);\n        if (i < 0) continue;";
+    if (!fragment.includes(loop)) return "";
+    fragment = fragment.replace(loop, clusteredLoop)
+      .replaceAll("u_lightTypes[i]", "int(sceneLightDirectionType(i).w + 0.5)")
+      .replaceAll("u_lightColors[i]", "sceneLightColorIntensity(i).rgb")
+      .replaceAll("u_lightIntensities[i]", "sceneLightColorIntensity(i).a")
+      .replaceAll("u_lightPositions[i]", "sceneLightPositionRange(i).xyz")
+      .replaceAll("u_lightDirections[i]", "sceneLightDirectionType(i).xyz")
+      .replaceAll("u_lightRanges[i]", "sceneLightPositionRange(i).w")
+      .replaceAll("u_lightDecays[i]", "2.0")
+      .replaceAll("u_lightAngles[i]", "sceneLightShadowParams(i).x")
+      .replaceAll("u_lightPenumbras[i]", "sceneLightShadowParams(i).y");
+    return fragment;
+  }
+
+  function sceneWebGLSelectClusterLights(gl: any, lights: any) {
+    if (!Array.isArray(lights) || lights.length <= 8 || typeof gosxSelectWebGLLightingMode !== "function") return null;
+    if (lights.some(function(light: any) { const kind = String(light && light.kind || "point").toLowerCase(); return !["point", "spot", "directional"].includes(kind) || !!(light && light.castsShadow); })) return null;
+    const selection = gosxSelectWebGLLightingMode(lights, { gl });
+    if (selection.mode !== "clustered") return null;
+    const maxTextureSize = gl && typeof gl.getParameter === "function" ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 0;
+    const maxFragmentUnits = gl && typeof gl.getParameter === "function" ? gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) : 0;
+    return selection.lights.length <= maxTextureSize && maxFragmentUnits >= 16 ? selection : null;
+  }
+
+  function sceneWebGLPackClusterLights(lights: any, physical: boolean) {
+    const count = lights.length, lightData = new Float32Array(count * 16);
+    const colorCache: any = {};
+    for (let i = 0; i < count; i++) {
+      const light = lights[i] || {}, base = i * 16, kind = String(light.kind || "point").toLowerCase();
+      const type = kind === "directional" ? 1 : kind === "spot" ? 3 : 2;
+      const color = scenePBRLightColor(colorCache, light && light.color, [1, 1, 1, 1], physical);
+      lightData.set([sceneNumber(light.x, 0), sceneNumber(light.y, 0), sceneNumber(light.z, 0), sceneNumber(light.range, 0)], base);
+      lightData.set([color[0], color[1], color[2], sceneNumber(light.intensity, 1)], base + 4);
+      lightData.set([sceneNumber(light.directionX, 0), sceneNumber(light.directionY, -1), sceneNumber(light.directionZ, 0), type], base + 8);
+      lightData.set([sceneNumber(light.angle, 0), sceneNumber(light.penumbra, 0), 0, i], base + 12);
+    }
+    const clusterData = new Float32Array((1 + Math.ceil(count / 4)) * 4);
+    clusterData[1] = count;
+    for (let i = 0; i < count; i++) clusterData[4 + i] = i;
+    return { lightData, clusterData, lightCount: count, clusterHeight: 1 + Math.ceil(count / 4) };
+  }
+
+  function sceneWebGLBindClusterLights(gl: any, uniforms: any, resources: any, lights: any, environment: any) {
+    const physical = String(environment && environment.lightModel || "").trim().toLowerCase() === "physical";
+    const packed = sceneWebGLPackClusterLights(lights, physical);
+    const lightTexture = resources.clusterLightTexture || (resources.clusterLightTexture = gl.createTexture());
+    const clusterTexture = resources.clusterDataTexture || (resources.clusterDataTexture = gl.createTexture());
+    const units = [scenePBRMaxTextureUnits(gl) - 2, scenePBRMaxTextureUnits(gl) - 1];
+    gl.activeTexture(gl.TEXTURE0 + units[0]);
+    gl.bindTexture(gl.TEXTURE_2D, lightTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, packed.lightCount, 0, gl.RGBA, gl.FLOAT, packed.lightData);
+    gl.activeTexture(gl.TEXTURE0 + units[1]);
+    gl.bindTexture(gl.TEXTURE_2D, clusterTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, packed.clusterHeight, 0, gl.RGBA, gl.FLOAT, packed.clusterData);
+    gl.uniform1i(uniforms.clusterLightData, units[0]);
+    gl.uniform1i(uniforms.clusterData, units[1]);
+    gl.uniform3i(uniforms.clusterGrid, 1, 1, 1);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
   // Compile PBR vertex + fragment shaders and return a program object with
   // cached uniform locations. Returns null on compile/link failure so the
   // caller can fall back to the legacy renderer.
-  function createScenePBRProgram(gl: any, detail = false, variant: any = null, lobeMaps = false) {
-    const warmed = detail || variant || lobeMaps ? null : scenePBRTakeInitialProgram(gl, "base");
+  function createScenePBRProgram(gl: any, detail = false, variant: any = null, lobeMaps = false, lightingMode: any = null) {
+    const warmed = detail || variant || lobeMaps || lightingMode ? null : scenePBRTakeInitialProgram(gl, "base");
     if (warmed === false) return null;
     if (warmed) return scenePBRFinalizeBaseProgram(gl, warmed);
     const baseFrag = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE;
-    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(baseFrag, lobeMaps) : baseFrag), "PBR shader");
+    const contextFragment = scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(baseFrag, lobeMaps) : baseFrag);
+    const fragment = lightingMode === "clustered" ? sceneWebGLClusteredPBRFragment(contextFragment) : contextFragment;
+    if (!fragment) return null;
+    const compiled = scenePBRBuildProgram(gl, variant ? variant.vertex(SCENE_PBR_VERTEX_SOURCE) : SCENE_PBR_VERTEX_SOURCE, fragment, "PBR shader");
     if (!compiled) return null;
-    return scenePBRFinalizeBaseProgram(gl, compiled);
+    return scenePBRFinalizeBaseProgram(gl, compiled, lightingMode === "clustered");
   }
 
-  function scenePBRFinalizeBaseProgram(gl: any, linked: any) {
+  function scenePBRFinalizeBaseProgram(gl: any, linked: any, clustered = false) {
     return scenePBRDeferredProgramInfo(gl, linked.program, function() {
       // Cache locations only after KHR_parallel_shader_compile reports the
       // program complete. Location queries are allowed to synchronize an
@@ -4948,6 +5024,12 @@
 
       // Cache uniform locations.
       const uniforms = scenePBRCacheBaseUniforms(gl, linked.program);
+      if (clustered) {
+        uniforms.clusterLightData = gl.getUniformLocation(linked.program, "u_sceneLightData");
+        uniforms.clusterData = gl.getUniformLocation(linked.program, "u_sceneClusterData");
+        uniforms.clusterGrid = gl.getUniformLocation(linked.program, "u_sceneClusterGrid");
+        uniforms._clusteredLighting = true;
+      }
 
       return {
         program: linked.program,
@@ -6231,7 +6313,7 @@
   function scenePBRUploadShadowUniforms(gl: any, uniforms: any, shadowSlots: any, shadowLightIndices: any, lights: any, environment: any, textureCache: any) {
     var lightArray = Array.isArray(lights) ? lights : [];
     var layout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, environment,
-      scenePBRMaxTextureUnits(gl));
+      scenePBRMaxTextureUnits(gl) - (uniforms._clusteredLighting ? 2 : 0));
     var placeholder = scenePBRPlaceholderShadow(gl, textureCache);
     for (var i = 0; i < 2; i++) {
       var slot = shadowSlots[i];
@@ -6381,7 +6463,7 @@
     var ibl = env.ibl && typeof env.ibl === "object" ? env.ibl : null;
     var envMap = typeof env.envMap === "string" ? env.envMap.trim() : "";
     var hdrIBLAvailable = scenePBRHDRIBLAvailable(gl, Boolean(uniforms.detail));
-    var maxUnits = scenePBRMaxTextureUnits(gl);
+    var maxUnits = scenePBRMaxTextureUnits(gl) - (uniforms._clusteredLighting ? 2 : 0);
     var layout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, env, maxUnits);
     var unit = layout && layout.ibl ? layout.ibl.brdfLUT : null;
     if (hdrIBLAvailable) scenePBRBindPlaceholderIBL(gl, uniforms, textureCache, shadowSlots, shadowLightIndices, maxUnits);
@@ -6730,6 +6812,8 @@
 	    var skinnedProgram: any = null;
 	    var skinnedProgramFailed = false;
     var detailResources: any = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null }, lobeResources = sceneWebGLSafeCreatePBRLobeResources();
+    var clusteredPBRProgram: any = null, clusteredPBRProgramFailed = false;
+    var clusterLightingResources: any = { clusterLightTexture: null, clusterDataTexture: null };
     var detailEnabled = true;
     var customProgramCache = new Map(), selenaSurfacePrograms = new Map();
     var selenaProgramCache = new Map();
@@ -8982,16 +9066,42 @@
       if (a.weights >= 0) { gl.disableVertexAttribArray(a.weights); gl.vertexAttrib4f(a.weights, 0, 0, 0, 0); }
     }
 
+    function resolveClusteredDrawState(bundle: any, staticBound: boolean) {
+      const clusteredSelection = sceneWebGLSelectClusterLights(gl, bundle && bundle.lights);
+      const clusteredInfo = clusteredSelection ? ensureClusteredPBRProgram() : null;
+      const drawInfo = clusteredInfo || pbrProgram;
+      if (!staticBound || clusteredInfo) gl.useProgram(drawInfo.program);
+      return { clusteredSelection, clusteredInfo, drawInfo };
+    }
+
+    function disposeClusteredLightingResources() {
+      if (clusterLightingResources.clusterLightTexture) gl.deleteTexture(clusterLightingResources.clusterLightTexture);
+      if (clusterLightingResources.clusterDataTexture) gl.deleteTexture(clusterLightingResources.clusterDataTexture);
+      if (clusteredPBRProgram) {
+        if (clusteredPBRProgram.program) gl.deleteProgram(clusteredPBRProgram.program);
+        if (clusteredPBRProgram.vertexShader) gl.deleteShader(clusteredPBRProgram.vertexShader);
+        if (clusteredPBRProgram.fragmentShader) gl.deleteShader(clusteredPBRProgram.fragmentShader);
+      }
+    }
+
     function drawPBRObjectList(objectList: any, bundle: any, materials: any, frameRequest: any = null, staticBound = false) {
-      if (!staticBound) gl.useProgram(program);
+      const { clusteredSelection, clusteredInfo, drawInfo } = resolveClusteredDrawState(bundle, staticBound);
       var lastMaterialIndex = -1;
       // Track which program is currently bound so we can switch between
       // the static PBR program and the skinned variant per object.
-      var currentProgram = program;       // the static PBR gl program
-      var currentAttribs = attribs;
-      var currentUniforms = uniforms;
+      var currentProgram = drawInfo.program;
+      var currentAttribs = drawInfo.attributes;
+      var currentUniforms = drawInfo.uniforms;
 
-      function uploadFrameUniformsForProgram(targetUniforms: any) { if (!targetUniforms._hasFrameUBO) gl.uniform3f(targetUniforms.cameraPosition, _frameCam.x, _frameCam.y, _frameCam.z); uploadSceneFrameTo(targetUniforms, bundle); }
+      function uploadFrameUniformsForProgram(targetUniforms: any) {
+        if (!targetUniforms._hasFrameUBO) gl.uniform3f(targetUniforms.cameraPosition, _frameCam.x, _frameCam.y, _frameCam.z);
+        uploadSceneFrameTo(targetUniforms, bundle);
+        if (targetUniforms._clusteredLighting) sceneWebGLBindClusterLights(gl, targetUniforms, clusterLightingResources, clusteredSelection.lights, bundle.environment);
+      }
+      if (clusteredInfo) {
+        uploadFrameUniformsForProgram(currentUniforms);
+        sceneWebGLSafeBindProgramUBOs(gl, currentProgram);
+      }
 
       // Keep adjacent batches on their instanced program. The next direct
       // draw switches back through this same state, as does the pass exit.
@@ -9530,7 +9640,14 @@
       gl.useProgram(program);
     }
 
-	    // Ensure the instanced PBR program is compiled (lazy init).
+    function ensureClusteredPBRProgram() {
+      if (clusteredPBRProgramFailed) return null;
+      if (!clusteredPBRProgram) clusteredPBRProgram = createScenePBRProgram(gl, false, null, false, "clustered");
+      if (!clusteredPBRProgram) { clusteredPBRProgramFailed = true; return null; }
+      return scenePBRUsableProgramInfo(clusteredPBRProgram);
+    }
+
+    // Ensure the instanced PBR program is compiled (lazy init).
 	    function ensureInstancedProgram() {
 	      if (instancedProgram) return scenePBRUsableProgramInfo(instancedProgram);
 	      if (instancedProgramFailed) return null;
@@ -9702,6 +9819,7 @@
       webGLTelemetryAttributeCache = Object.create(null);
       for (const b of [positionBuffer, normalBuffer, uvBuffer, tangentBuffer, jointsBuffer, weightsBuffer, shadowState.buffer, shadowState.maskUV]) if (b) gl.deleteBuffer(b);
       gl.deleteTexture(selenaPlaceholderTexture);
+      disposeClusteredLightingResources();
       for (const buf of pointsEntryBuffers) gl.deleteBuffer(buf);
       for (const c of [pointsEntryBuffers, instancedStreamRecords, rigidBatchRecords, meshColorVisibility, rigidObjectBatches, staticPointEntries, activeStaticPointEntries, staticPointKeyedVBOs, activeStaticPointKeys]) c.clear();
       sceneWebGLSafeDisposeTurbo(gl); disposeCrowdResources(); sceneDisposeJointPalette(gl);

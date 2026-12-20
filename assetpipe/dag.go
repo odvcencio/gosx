@@ -32,6 +32,10 @@ type DAGNode struct {
 	CacheKey    string
 	BypassCache bool
 	OutDir      string
+	// OutputPaths lists relative files or directory prefixes written below OutDir.
+	// Nodes without declarations are conservatively serialized against nodes in
+	// overlapping output directories.
+	OutputPaths []string
 	Run         func(ctx *DAGRunContext) (DAGOutput, error)
 }
 
@@ -134,8 +138,66 @@ func (d *BuildDAG) Add(node DAGNode) error {
 	}
 	node.ID = id
 	node.Deps = append([]string(nil), node.Deps...)
+	node.OutputPaths = append([]string(nil), node.OutputPaths...)
 	d.nodes[id] = node
 	return nil
+}
+
+func dagNodesConflict(a, b DAGNode) bool {
+	if a.OutDir == "" || b.OutDir == "" {
+		return false
+	}
+	aDir, err := filepath.Abs(a.OutDir)
+	if err != nil {
+		aDir = filepath.Clean(a.OutDir)
+	}
+	bDir, err := filepath.Abs(b.OutDir)
+	if err != nil {
+		bDir = filepath.Clean(b.OutDir)
+	}
+	if !dagPathsOverlap(aDir, bDir) {
+		return false
+	}
+	if len(a.OutputPaths) == 0 || len(b.OutputPaths) == 0 {
+		return true
+	}
+	for _, aPath := range a.OutputPaths {
+		aTarget, ok := dagOutputTarget(aDir, aPath)
+		if !ok {
+			return true
+		}
+		for _, bPath := range b.OutputPaths {
+			bTarget, ok := dagOutputTarget(bDir, bPath)
+			if !ok || dagPathsOverlap(aTarget, bTarget) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func dagOutputTarget(dir, rel string) (string, bool) {
+	if rel == "" || filepath.IsAbs(filepath.FromSlash(rel)) {
+		return "", false
+	}
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	target, err := filepath.Abs(filepath.Join(dir, clean))
+	if err != nil {
+		return "", false
+	}
+	return target, true
+}
+
+func dagPathsOverlap(a, b string) bool {
+	rel, err := filepath.Rel(a, b)
+	if err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))) {
+		return true
+	}
+	rel, err = filepath.Rel(b, a)
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
 // Order computes a deterministic topological order using Kahn's algorithm,
@@ -249,42 +311,23 @@ func (d *BuildDAG) executeWithCache(cache *buildCache) (DAGReport, error) {
 	}
 
 	for len(ready) > 0 {
-		// Do not put nodes targeting the same output directory in one batch.
-		// This makes their filesystem effects deterministic as well as race-free.
 		batch := make([]string, 0, len(ready))
 		deferred := make([]string, 0, len(ready))
-		outDirs := make([]string, 0, len(ready))
+		used := make([]DAGNode, 0, len(ready))
 		for _, id := range ready {
-			dir := d.nodes[id].OutDir
-			if dir != "" {
-				if absDir, err := filepath.Abs(dir); err == nil {
-					dir = absDir
-				} else {
-					dir = filepath.Clean(dir)
-				}
-			}
+			node := d.nodes[id]
 			conflicts := false
-			if dir != "" {
-				for _, used := range outDirs {
-					rel, err := filepath.Rel(used, dir)
-					if err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))) {
-						conflicts = true
-						break
-					}
-					rel, err = filepath.Rel(dir, used)
-					if err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))) {
-						conflicts = true
-						break
-					}
+			for _, prior := range used {
+				if dagNodesConflict(prior, node) {
+					conflicts = true
+					break
 				}
 			}
 			if conflicts {
 				deferred = append(deferred, id)
 				continue
 			}
-			if dir != "" {
-				outDirs = append(outDirs, dir)
-			}
+			used = append(used, node)
 			batch = append(batch, id)
 		}
 		tasks := make([]nodeTask, len(batch))

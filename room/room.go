@@ -9,6 +9,7 @@ import (
 
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/room/mode"
+	roomtransport "m31labs.dev/gosx/room/transport"
 	"m31labs.dev/gosx/room/wire"
 	"m31labs.dev/gosx/sim"
 )
@@ -92,8 +93,9 @@ type Room struct {
 }
 
 type attachment struct {
-	link link
-	seat int // -1 for a spectator
+	link     link
+	seat     int // -1 for a spectator
+	aoiDelta bool
 }
 
 // Stats counts a room's traffic and input health since it was created.
@@ -526,6 +528,8 @@ func (r *Room) snapshotLocked() {
 	for _, a := range r.links {
 		if c := a.link.local(); c != nil {
 			c.offerSnapshot(r.epoch, r.keyframe, delta)
+		} else if direct, ok := a.link.(directRoomLink); ok {
+			direct.roomDirectOfferSnapshot(r.epoch, r.keyframe, delta)
 		}
 	}
 	r.replicateSpatialLocked(delta)
@@ -549,6 +553,50 @@ func (r *Room) SetAOIConfig(cfg AOIConfig) {
 	} else {
 		r.aoi.SetConfig(cfg)
 	}
+}
+
+// SetAOIDelta opts one connected client into Enter/Update/Leave AOI frames.
+// The default remains a full legacy AOI snapshot for existing clients.
+func (r *Room) SetAOIDelta(clientID string, enabled bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a, ok := r.links[clientID]; ok {
+		a.aoiDelta = enabled
+		r.links[clientID] = a
+		if !enabled && r.aoi != nil {
+			r.aoi.ForgetClient(clientID)
+		}
+	}
+}
+
+// AttachRoomLink attaches an opt-in transport-neutral WebTransport room link.
+// clientID must be unique; seat and token are the same reservation credentials
+// used by the room's regular join flow (-1 selects a privileged spectator).
+// The caller may fall back to an existing Hub or LocalConn link if this returns
+// an error. Reliable frames are sent one per ordered stream; snapshots use
+// latest-wins datagrams.
+func (r *Room) AttachRoomLink(clientID string, transportLink *roomtransport.RoomLink, seat int, token string) error {
+	if clientID == "" || transportLink == nil {
+		return ErrInvalidRoomLink
+	}
+	r.mu.Lock()
+	_, exists := r.links[clientID]
+	closed := r.closed
+	r.mu.Unlock()
+	if exists || closed {
+		return ErrInvalidRoomLink
+	}
+	adapter := newTransportRoomLink(r, clientID, transportLink)
+	r.attach(adapter, seat, token)
+	r.mu.Lock()
+	attached := r.links[clientID].link == adapter
+	r.mu.Unlock()
+	if !attached {
+		adapter.abort()
+		return ErrInvalidRoomLink
+	}
+	adapter.start()
+	return nil
 }
 
 // AOIStats returns spatial AOI replication counters for the room.
@@ -601,9 +649,14 @@ func (r *Room) replicateSpatialLocked(delta []byte) bool {
 			continue
 		}
 		var selected []AOIEntity
-		selected, _, _, _ = r.aoi.SelectForObserver(id, obs, r.aoiBuf[:0])
-		r.aoiBuf = selected
-		r.aoiFrame = EncodeAOISnapshot(r.tick, selected, r.aoiFrame[:0])
+		if a.aoiDelta || r.aoi.Config().DeltaEnabled {
+			changes := r.aoi.SelectDeltaForObserver(id, obs, nil)
+			r.aoiFrame = EncodeAOIDeltaSnapshot(r.tick, changes, r.aoiFrame[:0])
+		} else {
+			selected, _, _, _ = r.aoi.SelectForObserver(id, obs, r.aoiBuf[:0])
+			r.aoiBuf = selected
+			r.aoiFrame = EncodeAOISnapshot(r.tick, selected, r.aoiFrame[:0])
+		}
 		frame := make([]byte, len(r.aoiFrame))
 		copy(frame, r.aoiFrame)
 		a.link.offerSupplemental(frame)
@@ -905,6 +958,8 @@ func (r *Room) broadcastRoomLocked(now time.Duration) {
 	for _, a := range r.links {
 		if c := a.link.local(); c != nil {
 			c.sendReliable(frame)
+		} else if direct, ok := a.link.(directRoomLink); ok {
+			direct.roomDirectSendReliable(frame)
 		}
 	}
 }
@@ -923,6 +978,8 @@ func (r *Room) closeLocked(code int, reason string) {
 	for _, a := range r.links {
 		if c := a.link.local(); c != nil {
 			c.sendReliable(frame)
+		} else if direct, ok := a.link.(directRoomLink); ok {
+			direct.roomDirectSendReliable(frame)
 		}
 		links = append(links, a.link)
 	}

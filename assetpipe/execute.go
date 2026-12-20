@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"m31labs.dev/gosx/assetpipe/audiobake"
@@ -212,15 +214,7 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxExecuteBytes
 	}
-
-	ctx := &executeContext{
-		root:        absRoot,
-		outputDir:   absOutput,
-		maxBytes:    maxBytes,
-		opts:        opts,
-		cache:       openBuildCache(opts.CacheDir, opts.NoCache),
-		sourceCache: map[string][]byte{},
-	}
+	cache := openBuildCache(opts.CacheDir, opts.NoCache)
 	allowed := map[string]bool{}
 	for _, name := range opts.Only {
 		allowed[strings.TrimSpace(name)] = true
@@ -235,130 +229,288 @@ func Execute(report Report, opts ExecuteOptions) (Report, ExecutionReport, error
 		SkinManifest:  report.SkinManifest,
 	}
 	execReport := ExecutionReport{SchemaVersion: ExecuteSchemaVersion, Root: filepath.ToSlash(absRoot), OutputDir: filepath.ToSlash(absOutput)}
-
-	for _, asset := range report.Assets {
-		updated := cloneAsset(asset)
-		executedActions := map[string]bool{}
-		var built []Variant
-
-		dag := NewBuildDAG()
-		type actionStep struct {
-			idx  int
-			exec executor
-		}
-		byAction := map[string]string{}
-		var steps []actionStep
-		for i, action := range updated.Actions {
-			if len(allowed) > 0 && !allowed[action.Name] {
-				continue
-			}
-			if action.Status == StatusExecuted {
-				continue
-			}
-			exec, ok := executorFor(action.Name, updated.Kind)
-			if !ok {
-				if actionIsRegistered(action.Name) {
-					reason := fmt.Sprintf("action %q does not support asset kind %q", action.Name, updated.Kind)
-					updated.Actions[i].Status = StatusFailed
-					updated.Actions[i].Reason = reason
-					execReport.Results = append(execReport.Results, ActionResult{Path: updated.Path, Action: action.Name, Status: StatusFailed, Reason: reason})
-					execReport.Totals.Failed++
-				}
-				continue
-			}
-			nodeID := updated.Path + "#" + action.Name
-			byAction[action.Name] = nodeID
-			steps = append(steps, actionStep{idx: i, exec: exec})
-		}
-		for _, st := range steps {
-			step := st
-			nodeID := byAction[step.exec.action]
-			var deps []string
-			for _, depAction := range actionDAGDependencies(step.exec.action) {
-				if depID, ok := byAction[depAction]; ok {
-					deps = append(deps, depID)
+	results := make([]assetExecutionResult, len(report.Assets))
+	pending := make([]int, len(report.Assets))
+	for i := range pending {
+		pending[i] = i
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	for len(pending) > 0 {
+		batch := make([]int, 0, workers)
+		deferred := make([]int, 0, len(pending))
+		used := make([]DAGNode, 0, workers)
+		for _, index := range pending {
+			asset := report.Assets[index]
+			node := DAGNode{OutDir: absOutput, OutputPaths: assetOutputPaths(asset, opts, allowed)}
+			conflict := len(batch) >= workers
+			for _, prior := range used {
+				if dagNodesConflict(prior, node) {
+					conflict = true
+					break
 				}
 			}
-			if err := dag.Add(DAGNode{
-				ID:     nodeID,
-				Kind:   "action:" + step.exec.action,
-				Deps:   deps,
-				OutDir: ctx.outputDir,
-				Run: func(_ *DAGRunContext) (DAGOutput, error) {
-					actionStart := time.Now()
-					outcome, err, cacheHit := runCachedAction(ctx, updated, step.exec)
-					elapsed := time.Since(actionStart)
-					result := ActionResult{
-						Path:       updated.Path,
-						Action:     step.exec.action,
-						DurationMS: elapsed.Milliseconds(),
-						Metrics:    outcome.metrics,
+			if conflict {
+				deferred = append(deferred, index)
+				continue
+			}
+			used = append(used, node)
+			batch = append(batch, index)
+		}
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		workerCount := workers
+		if workerCount > len(batch) {
+			workerCount = len(batch)
+		}
+		for w := 0; w < workerCount; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for index := range jobs {
+					ctx := &executeContext{
+						root: absRoot, outputDir: absOutput, maxBytes: maxBytes,
+						opts: opts, cache: cache, sourceCache: map[string][]byte{},
 					}
-					switch {
-					case err != nil:
-						result.Status = StatusFailed
-						result.Reason = err.Error()
-						updated.Actions[step.idx].Status = StatusFailed
-						updated.Actions[step.idx].Reason = err.Error()
-						execReport.Totals.Failed++
-					case outcome.skipReason != "":
-						result.Status = StatusSkipped
-						result.Reason = outcome.skipReason
-						execReport.Totals.Skipped++
-					default:
-						result.Status = StatusExecuted
-						result.Outputs = outcome.outputs
-						updated.Actions[step.idx].Status = StatusExecuted
-						executedActions[step.exec.action] = true
-						built = append(built, outcome.outputs...)
-						execReport.Totals.Executed++
-						if cacheHit {
-							execReport.Totals.Cached++
-						}
-						for _, output := range outcome.outputs {
-							result.OutputBytes += output.Bytes
-							execReport.Totals.OutputBytes += output.Bytes
-							execReport.Totals.OutputFiles++
-						}
-					}
-					execReport.Results = append(execReport.Results, result)
-					return DAGOutput{Outputs: outcome.outputs, Metrics: outcome.metrics, SkipReason: outcome.skipReason}, nil
-				},
-			}); err != nil {
-				return out, execReport, err
+					results[index] = executeOneAsset(report.Assets[index], opts, allowed, ctx)
+				}
+			}()
+		}
+		for _, index := range batch {
+			jobs <- index
+		}
+		close(jobs)
+		wg.Wait()
+		pending = deferred
+	}
+
+	for i := range results {
+		item := results[i]
+		execReport.Results = append(execReport.Results, item.actionResults...)
+		execReport.Totals.Failed += item.totals.Failed
+		execReport.Totals.Skipped += item.totals.Skipped
+		execReport.Totals.Executed += item.totals.Executed
+		execReport.Totals.Cached += item.totals.Cached
+		execReport.Totals.OutputBytes += item.totals.OutputBytes
+		execReport.Totals.OutputFiles += item.totals.OutputFiles
+		if item.ctx != nil {
+			execReport.Warnings = append(execReport.Warnings, item.ctx.warnings...)
+			execReport.Totals.SourceBytes += item.ctx.sourceBytes
+			if item.ctx.peakReadBytes > execReport.Totals.PeakReadBytes {
+				execReport.Totals.PeakReadBytes = item.ctx.peakReadBytes
 			}
 		}
-		dagRep, err := dag.executeWithCache(nil)
-		if err != nil {
-			return out, execReport, err
-		}
-		if len(dagRep.Order) > 0 {
+		if item.dag != nil && len(item.dag.Order) > 0 {
 			if execReport.DAG == nil {
 				execReport.DAG = &DAGReport{Results: map[string]DAGNodeResult{}}
 			}
-			execReport.DAG.Order = append(execReport.DAG.Order, dagRep.Order...)
-			for k, v := range dagRep.Results {
+			execReport.DAG.Order = append(execReport.DAG.Order, item.dag.Order...)
+			for k, v := range item.dag.Results {
 				execReport.DAG.Results[k] = v
 			}
-			execReport.DAG.Executed += dagRep.Executed
-			execReport.DAG.Cached += dagRep.Cached
-			execReport.DAG.Skipped += dagRep.Skipped
+			execReport.DAG.Executed += item.dag.Executed
+			execReport.DAG.Cached += item.dag.Cached
+			execReport.DAG.Skipped += item.dag.Skipped
 		}
-		if len(executedActions) > 0 {
-			updated.Variants = mergeVariants(updated.Variants, built, executedActions)
+		if item.err != nil {
+			return out, execReport, item.err
 		}
-		out.Assets = append(out.Assets, updated)
+		out.Assets = append(out.Assets, item.updated)
 	}
 
 	out.Totals = reportTotals(out.Assets)
 	out.Budget = reportBudget(out.Assets)
 	out.Totals.ExpectedGPUBytes = out.Budget.ExpectedGPUBytes
 	out.Totals.FirstFrameUploadBytes = out.Budget.FirstFrameUploadBytes
-	execReport.Warnings = ctx.warnings
 	execReport.Totals.DurationMS = time.Since(start).Milliseconds()
-	execReport.Totals.SourceBytes = ctx.sourceBytes
-	execReport.Totals.PeakReadBytes = ctx.peakReadBytes
 	return out, execReport, nil
+}
+
+type assetExecutionResult struct {
+	updated       Asset
+	actionResults []ActionResult
+	totals        ExecuteTotals
+	dag           *DAGReport
+	ctx           *executeContext
+	err           error
+}
+
+func executeOneAsset(asset Asset, opts ExecuteOptions, allowed map[string]bool, ctx *executeContext) assetExecutionResult {
+	result := assetExecutionResult{updated: cloneAsset(asset), ctx: ctx}
+	updated := &result.updated
+	executedActions := map[string]bool{}
+	var built []Variant
+	dag := NewBuildDAG()
+	type actionStep struct {
+		idx  int
+		exec executor
+	}
+	byAction := map[string]string{}
+	var steps []actionStep
+	for i, action := range updated.Actions {
+		if len(allowed) > 0 && !allowed[action.Name] {
+			continue
+		}
+		if action.Status == StatusExecuted {
+			continue
+		}
+		exec, ok := executorFor(action.Name, updated.Kind)
+		if !ok {
+			if actionIsRegistered(action.Name) {
+				reason := fmt.Sprintf("action %q does not support asset kind %q", action.Name, updated.Kind)
+				updated.Actions[i].Status = StatusFailed
+				updated.Actions[i].Reason = reason
+				result.actionResults = append(result.actionResults, ActionResult{Path: updated.Path, Action: action.Name, Status: StatusFailed, Reason: reason})
+				result.totals.Failed++
+			}
+			continue
+		}
+		nodeID := updated.Path + "#" + action.Name
+		byAction[action.Name] = nodeID
+		steps = append(steps, actionStep{idx: i, exec: exec})
+	}
+	for _, st := range steps {
+		step := st
+		nodeID := byAction[step.exec.action]
+		var deps []string
+		for _, depAction := range actionDAGDependencies(step.exec.action) {
+			if depID, ok := byAction[depAction]; ok {
+				deps = append(deps, depID)
+			}
+		}
+		if err := dag.Add(DAGNode{
+			ID: nodeID, Kind: "action:" + step.exec.action, Deps: deps, OutDir: ctx.outputDir,
+			Run: func(_ *DAGRunContext) (DAGOutput, error) {
+				actionStart := time.Now()
+				outcome, err, cacheHit := runCachedAction(ctx, *updated, step.exec)
+				elapsed := time.Since(actionStart)
+				actionResult := ActionResult{
+					Path: updated.Path, Action: step.exec.action,
+					DurationMS: elapsed.Milliseconds(), Metrics: outcome.metrics,
+				}
+				switch {
+				case err != nil:
+					actionResult.Status = StatusFailed
+					actionResult.Reason = err.Error()
+					updated.Actions[step.idx].Status = StatusFailed
+					updated.Actions[step.idx].Reason = err.Error()
+					result.totals.Failed++
+				case outcome.skipReason != "":
+					actionResult.Status = StatusSkipped
+					actionResult.Reason = outcome.skipReason
+					result.totals.Skipped++
+				default:
+					actionResult.Status = StatusExecuted
+					actionResult.Outputs = outcome.outputs
+					updated.Actions[step.idx].Status = StatusExecuted
+					executedActions[step.exec.action] = true
+					built = append(built, outcome.outputs...)
+					result.totals.Executed++
+					if cacheHit {
+						result.totals.Cached++
+					}
+					for _, output := range outcome.outputs {
+						actionResult.OutputBytes += output.Bytes
+						result.totals.OutputBytes += output.Bytes
+						result.totals.OutputFiles++
+					}
+				}
+				result.actionResults = append(result.actionResults, actionResult)
+				return DAGOutput{Outputs: outcome.outputs, Metrics: outcome.metrics, SkipReason: outcome.skipReason}, nil
+			},
+		}); err != nil {
+			result.err = err
+			return result
+		}
+	}
+	dagRep, err := dag.executeWithCache(nil)
+	if err != nil {
+		result.err = err
+		return result
+	}
+	if len(dagRep.Order) > 0 {
+		result.dag = &dagRep
+	}
+	if len(executedActions) > 0 {
+		updated.Variants = mergeVariants(updated.Variants, built, executedActions)
+	}
+	return result
+}
+
+func assetOutputPaths(asset Asset, opts ExecuteOptions, allowed map[string]bool) []string {
+	paths := make([]string, 0, len(asset.Variants)+8)
+	add := func(uri string) {
+		if uri != "" {
+			paths = append(paths, filepath.ToSlash(uri))
+		}
+	}
+	for _, variant := range asset.Variants {
+		add(variant.URI)
+	}
+	for _, action := range asset.Actions {
+		if len(allowed) > 0 && !allowed[action.Name] {
+			continue
+		}
+		if action.Status == StatusExecuted {
+			continue
+		}
+		if _, ok := executorFor(action.Name, asset.Kind); !ok {
+			continue
+		}
+		switch action.Name {
+		case "optimize-mesh":
+			add(plannedVariantURI(asset, action.Name, ".opt", ".glb"))
+		case "build-lod-stack":
+			ratios := opts.LOD.Ratios
+			if len(ratios) == 0 {
+				ratios = DefaultLODRatios
+			}
+			for level := range ratios {
+				add(lodVariantURI(asset, level))
+			}
+			add(siblingVariant(asset.Path, ".lod", ".json"))
+		case "meshopt-compress":
+			add(plannedVariantURI(asset, action.Name, ".meshopt", ".glb"))
+		case DAGActionBuildMeshlets:
+			add(plannedVariantURI(asset, action.Name, ".meshlets", ".bin"))
+		case DAGActionBuildSplatstream:
+			uri := plannedVariantURI(asset, action.Name, ".splatstream", ".bin")
+			add(uri)
+			add(uri + ".json")
+		case DAGActionBuildAudiobake:
+			add(plannedVariantURI(asset, action.Name, "", ".opus"))
+		case "texture-transcode-ktx2":
+			base := strings.TrimSuffix(asset.Path, filepath.Ext(asset.Path))
+			add(filepath.ToSlash(base + ".textures.json"))
+			if effectiveTextureOptions(opts.Texture).MipStream {
+				add(filepath.ToSlash(base + ".mipstream-preview.ktx2"))
+				add(filepath.ToSlash(base + ".mipstream-refinement.ktx2"))
+			}
+			if len(asset.Variants) == 0 {
+				paths = append(paths, filepath.ToSlash(filepath.Dir(filepath.FromSlash(asset.Path))))
+			}
+		case "prefilter-ibl-ggx":
+			add(plannedVariantURI(asset, action.Name, ".ibl", ".ktx2"))
+			add(siblingVariant(asset.Path, ".irradiance", ".ktx2"))
+			add(siblingVariant(asset.Path, ".ibl", ".json"))
+		case "generate-split-sum-lut":
+			uri := strings.TrimSpace(opts.IBL.BRDFLUTPath)
+			if uri == "" {
+				uri = plannedVariantURI(asset, action.Name, ".brdf-lut", ".ktx2")
+			}
+			add(uri)
+		}
+	}
+	sort.Strings(paths)
+	out := paths[:0]
+	for _, item := range paths {
+		if len(out) == 0 || out[len(out)-1] != item {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // mergeVariants drops the planned variants of every executed action and keeps

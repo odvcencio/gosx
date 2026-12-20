@@ -3628,9 +3628,9 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (usePostProcessing && pp) {
       wgpuResolveFrameDepth(s, encoder, f);
       wgpuRenderNormalRoughnessPass(s, encoder, f);
-      wgpuLazyPostFrame(s, encoder, f);
+      var lazyColor = wgpuLazyPostFrame(s, encoder, f) || f.postTarget.colorView;
       var rdv = f.resolvedDepthView, dr = f.samples === 1 || rdv !== f.depthView;
-      var hdrColor = wgpuCompositeFrameTransparency(pp, encoder, f.postTarget.colorView, f);
+      var hdrColor = wgpuCompositeFrameTransparency(pp, encoder, lazyColor, f);
       screenView = wgpuDeferredCanvasView(s.pipelineGuard, s.gpuCtx);
       var effects = f.postEffects.filter((e: any) => e.kind !== "wboit");
       var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });

@@ -1,8 +1,10 @@
 package markup
 
 import (
+	"errors"
 	"fmt"
 	"html"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -218,6 +220,53 @@ func RenderHTML(n Node) string {
 	return b.String()
 }
 
+// RenderHTMLTo renders n to w without first building the complete HTML string.
+// It returns the first writer error and stops writing after that error.
+func RenderHTMLTo(w io.Writer, n Node) error {
+	if w == nil {
+		return errors.New("markup: nil HTML writer")
+	}
+	out := htmlStreamWriter{w: w}
+	renderNodeHTML(&out, n)
+	return out.err
+}
+
+type htmlOutput interface {
+	WriteString(string) (int, error)
+	WriteByte(byte) error
+}
+
+type htmlStreamWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (w *htmlStreamWriter) WriteString(s string) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := io.WriteString(w.w, s)
+	if err == nil && n != len(s) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
+}
+
+func (w *htmlStreamWriter) WriteByte(b byte) error {
+	if w.err != nil {
+		return w.err
+	}
+	var one [1]byte
+	one[0] = b
+	n, err := w.w.Write(one[:])
+	if err == nil && n != 1 {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return err
+}
+
 // estimateRenderSize walks the node tree and returns a rough byte count
 // for the HTML output. This is a best-effort heuristic, not an exact size:
 // it doesn't account for escape expansion (e.g., `<` → `&lt;`) and it
@@ -262,7 +311,7 @@ func PlainText(n Node) string {
 	return b.String()
 }
 
-func renderNodeHTML(b *strings.Builder, n Node) {
+func renderNodeHTML(b htmlOutput, n Node) {
 	switch n.kind {
 	case kindElement:
 		if !htmlattr.ValidTag(n.tag) {
@@ -381,7 +430,7 @@ func attributeLookup(attrs []Attribute, name string) string {
 	return ""
 }
 
-func appendHTMLEscaped(b *strings.Builder, value string) {
+func appendHTMLEscaped(b htmlOutput, value string) {
 	// The overwhelmingly common clean-text case needs no span scan.
 	if !strings.ContainsAny(value, "&'<>\"") {
 		b.WriteString(value)
@@ -411,7 +460,7 @@ func appendHTMLEscaped(b *strings.Builder, value string) {
 	b.WriteString(value[start:])
 }
 
-func renderAttrHTML(b *strings.Builder, attr Attribute) {
+func renderAttrHTML(b htmlOutput, attr Attribute) {
 	if !attr.dispatch && !htmlattr.SafeAuthoredName(attr.name) {
 		return
 	}
@@ -451,7 +500,7 @@ func renderAttrHTML(b *strings.Builder, attr Attribute) {
 	}
 }
 
-func writeEscapedAttrValue(b *strings.Builder, name, value string) {
+func writeEscapedAttrValue(b htmlOutput, name, value string) {
 	b.WriteByte(' ')
 	appendHTMLEscaped(b, name)
 	b.WriteString(`="`)

@@ -47,16 +47,26 @@ type responseError struct {
 }
 
 type server struct {
-	docs       map[string]string
-	schemaDirs map[string]*goSchemaDir
-	goBuffers  map[string]strictcomponent.GoSchemaFile
-	watcher    *fsnotify.Watcher
+	docs              map[string]string
+	docVersions       map[string]int
+	semanticSnapshots map[string]semanticSnapshot
+	schemaDirs        map[string]*goSchemaDir
+	goBuffers         map[string]strictcomponent.GoSchemaFile
+	watcher           *fsnotify.Watcher
 	// selena serves .sel documents: Selena compiler diagnostics, hover,
 	// completion and definition (m31labs.dev/selena/lsp).
 	selena            *sellsp.Session
 	writer            io.Writer
 	shutdownRequested bool
 	exited            bool
+}
+
+type semanticSnapshot struct {
+	version     int
+	source      string
+	index       sourceIndex
+	diagnostics []Diagnostic
+	schemaState string
 }
 
 type textDocumentItem struct {
@@ -154,12 +164,14 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 		events, watchErrors = watcher.Events, watcher.Errors
 	}
 	s := &server{
-		docs:       make(map[string]string),
-		schemaDirs: make(map[string]*goSchemaDir),
-		goBuffers:  make(map[string]strictcomponent.GoSchemaFile),
-		watcher:    watcher,
-		selena:     sellsp.NewSession(sellsp.Options{}),
-		writer:     stdout,
+		docs:              make(map[string]string),
+		docVersions:       make(map[string]int),
+		semanticSnapshots: make(map[string]semanticSnapshot),
+		schemaDirs:        make(map[string]*goSchemaDir),
+		goBuffers:         make(map[string]strictcomponent.GoSchemaFile),
+		watcher:           watcher,
+		selena:            sellsp.NewSession(sellsp.Options{}),
+		writer:            stdout,
 	}
 
 	type message struct {
@@ -284,6 +296,7 @@ func (s *server) handle(req request) error {
 			return s.respondError(req.ID, -32602, err.Error())
 		}
 		uri := params.TextDocument.URI
+		s.setDocumentVersion(uri, params.TextDocument.Version)
 		if sellsp.IsSelena(uri) {
 			s.docs[uri] = params.TextDocument.Text
 			return s.publishSelena(uri, params.TextDocument.Text)
@@ -312,6 +325,7 @@ func (s *server) handle(req request) error {
 		if !ok {
 			return nil
 		}
+		s.setDocumentVersion(uri, params.TextDocument.Version)
 		if sellsp.IsSelena(uri) {
 			s.docs[uri] = text
 			return s.publishSelena(uri, text)
@@ -350,9 +364,13 @@ func (s *server) handle(req request) error {
 				return err
 			}
 			delete(s.docs, params.TextDocument.URI)
+			s.clearDocumentSnapshot(params.TextDocument.URI)
+			delete(s.docVersions, params.TextDocument.URI)
 			return nil
 		}
 		delete(s.docs, params.TextDocument.URI)
+		s.clearDocumentSnapshot(params.TextDocument.URI)
+		delete(s.docVersions, params.TextDocument.URI)
 		s.closeSchemaDir(params.TextDocument.URI)
 		s.selena.Close(params.TextDocument.URI)
 		return s.notify("textDocument/publishDiagnostics", map[string]any{
@@ -432,7 +450,7 @@ func (s *server) handle(req request) error {
 			return s.respond(req.ID, []CompletionItem{})
 		}
 		uri := params.TextDocument.URI
-		return s.respond(req.ID, s.completeDocument(uri, source, params.Position))
+		return s.respond(req.ID, s.completeDocumentWithSnapshot(uri, source, params.Position))
 	default:
 		return s.respondError(req.ID, -32601, "method not found: "+req.Method)
 	}
@@ -448,7 +466,70 @@ func (s *server) publishSelena(uri, text string) error {
 }
 
 func (s *server) indexDocument(uri, source string) (sourceIndex, []Diagnostic) {
-	return indexSourceWithSchemas(URIToPath(uri), []byte(source), s.schemaLookup(uri))
+	version := s.docVersions[uri]
+	schemaState := s.documentSchemaState(uri)
+	if snapshot, ok := s.semanticSnapshots[uri]; ok && snapshot.version == version && snapshot.source == source && snapshot.schemaState == schemaState {
+		return snapshot.index, snapshot.diagnostics
+	}
+	idx, diags := indexSourceWithSchemas(URIToPath(uri), []byte(source), s.schemaLookup(uri))
+	if s.semanticSnapshots == nil {
+		s.semanticSnapshots = make(map[string]semanticSnapshot)
+	}
+	s.semanticSnapshots[uri] = semanticSnapshot{version: version, source: source, index: idx, diagnostics: diags, schemaState: schemaState}
+	return idx, diags
+}
+
+func (s *server) documentSchemaState(uri string) string {
+	dir, ok := gsxDocumentDir(uri)
+	if !ok {
+		return ""
+	}
+	cache := s.schemaDirs[dir]
+	if cache == nil {
+		return ""
+	}
+	return fmt.Sprintf("%#v|%v", cache.packages, cache.err)
+}
+
+func (s *server) setDocumentVersion(uri string, version int) {
+	if s.docVersions == nil {
+		s.docVersions = make(map[string]int)
+	}
+	if s.docVersions[uri] != version {
+		s.clearDocumentSnapshot(uri)
+	}
+	s.docVersions[uri] = version
+}
+
+func (s *server) clearDocumentSnapshot(uri string) {
+	delete(s.semanticSnapshots, uri)
+}
+
+func (s *server) completeDocumentWithSnapshot(uri, source string, pos Position) []CompletionItem {
+	dir, _ := gsxDocumentDir(uri)
+	var cache *siblingCache
+	if d := s.schemaDirs[dir]; d != nil {
+		cache = d.siblings
+	}
+	var open map[string]string
+	for otherURI, text := range s.docs {
+		if otherURI == uri {
+			continue
+		}
+		if otherDir, ok := gsxDocumentDir(otherURI); ok && otherDir == dir {
+			if open == nil {
+				open = make(map[string]string)
+			}
+			open[URIToPath(otherURI)] = text
+		}
+	}
+	idx, _ := s.indexDocument(uri, source)
+	if snapshot, ok := s.semanticSnapshots[uri]; ok && snapshot.index.completionStructs == nil {
+		snapshot.index.completionStructs = structsFromMap(source)
+		s.semanticSnapshots[uri] = snapshot
+		idx = snapshot.index
+	}
+	return completeWithIndexAndSiblings(URIToPath(uri), []byte(source), pos, s.schemaLookup(uri), cache, open, idx)
 }
 
 func (s *server) publishDiagnostics(uri string) error {

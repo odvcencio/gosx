@@ -33,7 +33,7 @@ func DecodeDocument(data []byte) ([]byte, error) {
 
 func encodeChunk(chunkType byte, body []byte) []byte {
 	length := AppendULEB128(nil, uint64(len(body)))
-	checksum := sha256.Sum256(hashInput(chunkType, length, body))
+	checksum := chunkHash(chunkType, length, body)
 
 	out := make([]byte, 0, len(magicBytes)+1+len(length)+4+len(body))
 	out = append(out, magicBytes...)
@@ -74,17 +74,20 @@ func decodeChunk(data []byte) (byte, []byte, error) {
 	}
 	body := data[offset:]
 
-	expected := sha256.Sum256(hashInput(chunkType, lengthBytes, body))
+	expected := chunkHash(chunkType, lengthBytes, body)
 	if !bytes.Equal(checksum, expected[:4]) {
 		return 0, nil, fmt.Errorf("chunk checksum mismatch")
 	}
 	return chunkType, append([]byte(nil), body...), nil
 }
 
-func hashInput(chunkType byte, length []byte, body []byte) []byte {
-	out := make([]byte, 0, 1+len(length)+len(body))
-	out = append(out, chunkType)
-	out = append(out, length...)
-	out = append(out, body...)
-	return out
+func chunkHash(chunkType byte, length []byte, body []byte) [32]byte {
+	h := sha256.New()
+	chunkTypeBytes := [1]byte{chunkType}
+	_, _ = h.Write(chunkTypeBytes[:])
+	_, _ = h.Write(length)
+	_, _ = h.Write(body)
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum
 }

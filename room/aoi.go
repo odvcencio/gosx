@@ -1,8 +1,11 @@
 package room
 
 import (
+	"bytes"
 	"container/heap"
+	"encoding/binary"
 	"math"
+	"sort"
 
 	"m31labs.dev/gosx/room/wire"
 )
@@ -26,6 +29,9 @@ type AOIConfig struct {
 	Radius      float64
 	ByteBudget  int
 	MaxEntities int
+	// DeltaEnabled opts observer snapshots into Enter/Update/Leave deltas.
+	// Room.SetAOIDelta can enable the same mode for individual clients.
+	DeltaEnabled bool
 }
 
 func (c AOIConfig) normalized() AOIConfig {
@@ -100,6 +106,7 @@ func (h *aoiCandidates) Pop() any {
 type aoiScratch struct {
 	candidates []aoiCandidate
 	relevant   map[uint32]struct{}
+	previous   map[uint32]AOIEntity
 }
 
 type SpatialAOI struct {
@@ -353,6 +360,208 @@ func EncodeAOISnapshot(tick uint64, entities []AOIEntity, dst []byte) []byte {
 // DecodeAOISnapshot decodes a frame encoded by EncodeAOISnapshot.
 func DecodeAOISnapshot(frame []byte) (uint64, []AOIEntity, error) {
 	return wire.DecodeAOISnapshot(frame)
+}
+
+// EncodeAOISnapshotQuantized encodes an AOI snapshot using millimeter-quantized
+// positions. The legacy EncodeAOISnapshot format remains the default.
+func EncodeAOISnapshotQuantized(tick uint64, entities []AOIEntity, dst []byte) []byte {
+	return wire.AppendAOISnapshotQuantized(dst, tick, entities)
+}
+
+// DecodeAOISnapshotQuantized decodes a quantized AOI snapshot.
+func DecodeAOISnapshotQuantized(frame []byte) (uint64, []AOIEntity, error) {
+	return wire.DecodeAOISnapshotQuantized(frame)
+}
+
+// AOIDeltaKind identifies a change in one observer's replicated entity set.
+type AOIDeltaKind byte
+
+const (
+	AOIEnter AOIDeltaKind = iota + 1
+	AOIUpdate
+	AOILeave
+	aoiDeltaVersion = 2
+)
+
+// AOIDelta describes one entity entering, changing within, or leaving an
+// observer's AOI. Enter and Update carry Entity; Leave carries only ID.
+type AOIDelta struct {
+	Kind   AOIDeltaKind
+	ID     uint32
+	Entity AOIEntity
+}
+
+// SelectDeltaForObserver selects relevant entities and returns only changes
+// since this observer's previous selection. Positions in the changes are
+// quantized to millimeters using the wire AOI quantized encoder. Entities that
+// are relevant but deferred by the byte budget retain their previous state.
+func (a *SpatialAOI) SelectDeltaForObserver(clientID string, observerPos [3]float64, dst []AOIDelta) []AOIDelta {
+	dst = dst[:0]
+	forceClear := len(a.entities) == 0 || !finite3(observerPos)
+	selected, _, _, _ := a.SelectForObserver(clientID, observerPos, nil)
+	scratch := a.scratch[clientID]
+	if scratch == nil {
+		scratch = &aoiScratch{relevant: make(map[uint32]struct{})}
+		a.scratch[clientID] = scratch
+	}
+	if scratch.previous == nil {
+		scratch.previous = make(map[uint32]AOIEntity)
+	}
+	previous := scratch.previous
+	selectedNow := make(map[uint32]struct{}, len(selected))
+	for _, e := range selected {
+		quantized, ok := quantizedAOIEntity(e)
+		if !ok {
+			continue
+		}
+		selectedNow[quantized.ID] = struct{}{}
+		old, exists := previous[quantized.ID]
+		if !exists {
+			dst = append(dst, AOIDelta{Kind: AOIEnter, ID: quantized.ID, Entity: quantized})
+		} else if !sameAOIState(old, quantized) {
+			dst = append(dst, AOIDelta{Kind: AOIUpdate, ID: quantized.ID, Entity: quantized})
+		} else {
+			continue
+		}
+		previous[quantized.ID] = cloneAOIEntity(quantized)
+	}
+	for id := range previous {
+		if _, ok := selectedNow[id]; ok {
+			continue
+		}
+		if !forceClear {
+			if _, stillRelevant := scratch.relevant[id]; stillRelevant {
+				continue
+			}
+		}
+		dst = append(dst, AOIDelta{Kind: AOILeave, ID: id})
+		delete(previous, id)
+	}
+	sort.Slice(dst, func(i, j int) bool {
+		if dst[i].ID != dst[j].ID {
+			return dst[i].ID < dst[j].ID
+		}
+		return dst[i].Kind < dst[j].Kind
+	})
+	return dst
+}
+
+// EncodeAOIDeltaSnapshot encodes Enter/Update/Leave changes. Enter and Update
+// records embed a one-entity frame from the wire quantized AOI encoder.
+func EncodeAOIDeltaSnapshot(tick uint64, changes []AOIDelta, dst []byte) []byte {
+	start := len(dst)
+	body := make([]byte, 0, min(len(changes)*16, wire.MaxStateSize))
+	count := 0
+	for _, change := range changes {
+		if count >= wire.MaxAOIEntities {
+			break
+		}
+		if change.Kind != AOIEnter && change.Kind != AOIUpdate && change.Kind != AOILeave {
+			continue
+		}
+		id := change.ID
+		record := []byte{byte(change.Kind)}
+		record = binary.AppendUvarint(record, uint64(id))
+		if change.Kind != AOILeave {
+			entity := change.Entity
+			entity.ID = id
+			encoded := wire.AppendAOISnapshotQuantized(nil, tick, []AOIEntity{entity})
+			_, quantized, err := wire.DecodeAOISnapshotQuantized(encoded)
+			if err != nil || len(quantized) != 1 {
+				continue
+			}
+			record = binary.AppendUvarint(record, uint64(len(encoded)))
+			record = append(record, encoded...)
+		}
+		if start+3+uvarintSize(tick)+uvarintSize(uint64(count+1))+len(body)+len(record) > wire.MaxStateSize {
+			break
+		}
+		body = append(body, record...)
+		count++
+	}
+	dst = append(dst, wire.Prefix, byte(wire.KindAOISnapshot), byte(aoiDeltaVersion))
+	dst = binary.AppendUvarint(dst, tick)
+	dst = binary.AppendUvarint(dst, uint64(count))
+	return append(dst, body...)
+}
+
+// DecodeAOIDeltaSnapshot decodes a frame encoded by EncodeAOIDeltaSnapshot.
+func DecodeAOIDeltaSnapshot(frame []byte) (uint64, []AOIDelta, error) {
+	if len(frame) < 3 || len(frame) > wire.MaxStateSize || frame[0] != wire.Prefix || wire.Kind(frame[1]) != wire.KindAOISnapshot || frame[2] != byte(aoiDeltaVersion) {
+		return 0, nil, wire.ErrMalformed
+	}
+	off := 3
+	tick, ok := readAOIUint(frame, &off)
+	if !ok {
+		return 0, nil, wire.ErrMalformed
+	}
+	count, ok := readAOIUint(frame, &off)
+	if !ok || count > wire.MaxAOIEntities {
+		return 0, nil, wire.ErrMalformed
+	}
+	changes := make([]AOIDelta, 0, count)
+	for i := uint64(0); i < count; i++ {
+		if off >= len(frame) {
+			return 0, nil, wire.ErrMalformed
+		}
+		kind := AOIDeltaKind(frame[off])
+		off++
+		if kind != AOIEnter && kind != AOIUpdate && kind != AOILeave {
+			return 0, nil, wire.ErrMalformed
+		}
+		id, ok := readAOIUint(frame, &off)
+		if !ok || id > math.MaxUint32 {
+			return 0, nil, wire.ErrMalformed
+		}
+		change := AOIDelta{Kind: kind, ID: uint32(id)}
+		if kind != AOILeave {
+			n, ok := readAOIUint(frame, &off)
+			if !ok || n > uint64(len(frame)-off) {
+				return 0, nil, wire.ErrMalformed
+			}
+			entityTick, entities, err := wire.DecodeAOISnapshotQuantized(frame[off : off+int(n)])
+			if err != nil || entityTick != tick || len(entities) != 1 || entities[0].ID != change.ID {
+				return 0, nil, wire.ErrMalformed
+			}
+			change.Entity = entities[0]
+			off += int(n)
+		}
+		changes = append(changes, change)
+	}
+	if off != len(frame) {
+		return 0, nil, wire.ErrMalformed
+	}
+	return tick, changes, nil
+}
+
+func readAOIUint(frame []byte, off *int) (uint64, bool) {
+	if *off >= len(frame) {
+		return 0, false
+	}
+	v, n := binary.Uvarint(frame[*off:])
+	if n <= 0 {
+		return 0, false
+	}
+	*off += n
+	return v, true
+}
+
+func quantizedAOIEntity(entity AOIEntity) (AOIEntity, bool) {
+	frame := wire.AppendAOISnapshotQuantized(nil, 0, []AOIEntity{entity})
+	_, entities, err := wire.DecodeAOISnapshotQuantized(frame)
+	if err != nil || len(entities) != 1 {
+		return AOIEntity{}, false
+	}
+	return entities[0], true
+}
+
+func sameAOIState(a, b AOIEntity) bool {
+	return a.Pos == b.Pos && bytes.Equal(a.Payload, b.Payload)
+}
+
+func cloneAOIEntity(entity AOIEntity) AOIEntity {
+	entity.Payload = append([]byte(nil), entity.Payload...)
+	return entity
 }
 
 func clampGridCoord(v float64) int32 {

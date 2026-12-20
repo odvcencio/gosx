@@ -63,6 +63,11 @@ func completeWithSchemas(path string, source []byte, pos Position, schemas schem
 }
 
 func completeWithSchemasAndSiblings(path string, source []byte, pos Position, schemas schemaLookup, cache *siblingCache, open map[string]string) []CompletionItem {
+	idx, _ := indexSourceWithSchemas(path, source, schemas)
+	return completeWithIndexAndSiblings(path, source, pos, schemas, cache, open, idx)
+}
+
+func completeWithIndexAndSiblings(path string, source []byte, pos Position, schemas schemaLookup, cache *siblingCache, open map[string]string, idx sourceIndex) []CompletionItem {
 	text := string(source)
 	offset := positionOffset(text, pos)
 	if offset < 0 {
@@ -72,14 +77,13 @@ func completeWithSchemasAndSiblings(path string, source []byte, pos Position, sc
 		offset = len(text)
 	}
 
-	idx, _ := indexSourceWithSchemas(path, source, schemas)
 	if ident, prefix, ok := detectExprDotContext(text, offset); ok && schemas != nil {
-		comps, structs := collectWorkspaceSymbolsEx("", text, idx, cache, open)
+		comps, structs := collectWorkspaceSymbolsExWithCurrentStructs("", text, idx, cache, open, idx.completionStructs)
 		if items := completePropFields(ident, prefix, offset, text, comps, structs); len(items) > 0 {
 			return items
 		}
 	}
-	comps, structs := collectWorkspaceSymbolsEx(path, text, idx, cache, open)
+	comps, structs := collectWorkspaceSymbolsExWithCurrentStructs(path, text, idx, cache, open, idx.completionStructs)
 
 	// 1. Typeoracle-powered dot completion (`props.`, `props.User.`, `count.`, `signal.`, etc.).
 	if items, ok := oracleDotCompletions(path, source, offset, idx, comps, structs); ok {
@@ -112,11 +116,20 @@ func collectWorkspaceSymbols(path, currentText string, idx sourceIndex) (map[str
 }
 
 func collectWorkspaceSymbolsEx(path, currentText string, idx sourceIndex, cache *siblingCache, open map[string]string) (map[string]discoveredComponent, map[string][]propField) {
+	return collectWorkspaceSymbolsExWithCurrentStructs(path, currentText, idx, cache, open, nil)
+}
+
+func collectWorkspaceSymbolsExWithCurrentStructs(path, currentText string, idx sourceIndex, cache *siblingCache, open map[string]string, currentStructs map[string][]propField) (map[string]discoveredComponent, map[string][]propField) {
 	comps := make(map[string]discoveredComponent)
 	structs := make(map[string][]propField)
+	for name, fields := range currentStructs {
+		structs[name] = append([]propField(nil), fields...)
+	}
 
-	addFromSource := func(src string, prog *ir.Program) {
-		extractStructsInto(src, structs)
+	addFromSource := func(src string, prog *ir.Program, parseStructs bool) {
+		if parseStructs {
+			extractStructsInto(src, structs)
+		}
 		if prog != nil {
 			for _, c := range prog.Components {
 				comps[c.Name] = discoveredComponent{
@@ -139,7 +152,7 @@ func collectWorkspaceSymbolsEx(path, currentText string, idx sourceIndex, cache 
 		}
 	}
 
-	addFromSource(currentText, idx.program)
+	addFromSource(currentText, idx.program, currentStructs == nil)
 	if idx.goSchemas != nil {
 		var packageName string
 		if idx.program != nil {

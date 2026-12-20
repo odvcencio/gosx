@@ -9,6 +9,7 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/internal/basepath"
+	"m31labs.dev/gosx/markup"
 	"m31labs.dev/gosx/session"
 )
 
@@ -217,15 +218,33 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	bpPrefix := basepath.FromRequest(res.Request)
 	flusher, _ := w.(http.Flusher)
 
-	renderPart := func(node gosx.Node) string {
+	renderPart := func(node gosx.Node) (string, error) {
 		if node.IsZero() {
-			return ""
+			return "", nil
 		}
-		out := basepath.HTML(bpPrefix, gosx.RenderHTML(node))
+		var rendered strings.Builder
+		if err := markup.RenderHTMLTo(&rendered, node); err != nil {
+			return "", err
+		}
+		out := basepath.HTML(bpPrefix, rendered.String())
 		if sharedCacheable {
 			out = stripResponseNonceAttribute(out, stripNonce)
 		}
-		return out
+		return out, nil
+	}
+	writePart := func(node gosx.Node) error {
+		if node.IsZero() {
+			return nil
+		}
+		if bpPrefix == "" && !sharedCacheable {
+			return markup.RenderHTMLTo(w, node)
+		}
+		out, err := renderPart(node)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(w, out)
+		return err
 	}
 
 	// Structured Head/Shell/BodyFunc streaming: flush <head> + shell first so
@@ -235,13 +254,15 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 		shellChunks := startDeferredBlocks(ctx, shellBlocks)
 
 		w.WriteHeader(status)
-		headHTML := renderPart(res.Head)
-		shellHTML := renderPart(res.Shell)
 
 		io.WriteString(w, "<!DOCTYPE html>\n<html>\n<head>\n")
-		io.WriteString(w, headHTML)
+		if err := writePart(res.Head); err != nil {
+			return
+		}
 		io.WriteString(w, "\n</head>\n<body>\n")
-		io.WriteString(w, shellHTML)
+		if err := writePart(res.Shell); err != nil {
+			return
+		}
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -254,18 +275,18 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 			if ctx.Err() != nil {
 				return
 			}
-			if bodyHTML := renderPart(bodyNode); bodyHTML != "" {
-				io.WriteString(w, bodyHTML)
-				if flusher != nil {
-					flusher.Flush()
-				}
+			if err := writePart(bodyNode); err != nil {
+				return
+			}
+			if !bodyNode.IsZero() && flusher != nil {
+				flusher.Flush()
 			}
 		} else if !res.Node.IsZero() {
-			if bodyHTML := renderPart(res.Node); bodyHTML != "" {
-				io.WriteString(w, bodyHTML)
-				if flusher != nil {
-					flusher.Flush()
-				}
+			if err := writePart(res.Node); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
 			}
 		}
 
@@ -294,7 +315,10 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	blocks := res.Deferred.snapshot()
 	chunks := startDeferredBlocks(ctx, blocks)
 
-	html := renderPart(res.Node)
+	html, err := renderPart(res.Node)
+	if err != nil {
+		return
+	}
 	prefix, suffix, marked := splitStreamTail(html)
 
 	w.WriteHeader(status)
@@ -355,24 +379,51 @@ func splitStreamTail(html string) (string, string, bool) {
 	return before, after, true
 }
 
+const maxDeferredWorkers = 8
+
 func startDeferredBlocks(ctx context.Context, blocks []deferredBlock) <-chan deferredChunk {
 	if len(blocks) == 0 || ctx.Err() != nil {
 		return nil
 	}
 	chunks := make(chan deferredChunk, len(blocks))
-	for _, block := range blocks {
-		go func(b deferredBlock) {
-			if ctx.Err() != nil {
+	workerCount := len(blocks)
+	if workerCount > maxDeferredWorkers {
+		workerCount = maxDeferredWorkers
+	}
+	jobs := make(chan deferredBlock)
+	for worker := 0; worker < workerCount; worker++ {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case block, ok := <-jobs:
+					if !ok {
+						return
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					chunk := deferredChunk{slotID: block.id, html: resolveDeferredHTML(block)}
+					select {
+					case chunks <- chunk:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for _, block := range blocks {
+			select {
+			case jobs <- block:
+			case <-ctx.Done():
 				return
 			}
-			// Each resolver owns one buffered slot, so a late result cannot
-			// block after the request has stopped draining.
-			chunks <- deferredChunk{
-				slotID: b.id,
-				html:   resolveDeferredHTML(b),
-			}
-		}(block)
-	}
+		}
+	}()
 	return chunks
 }
 
@@ -429,7 +480,11 @@ func resolveDeferredHTML(block deferredBlock) string {
 		node = resolved
 	}()
 
-	return gosx.RenderHTML(node)
+	var html strings.Builder
+	if err := markup.RenderHTMLTo(&html, node); err != nil {
+		return ""
+	}
+	return html.String()
 }
 
 // jsString encodes s as a JSON string literal safe to embed in an inline

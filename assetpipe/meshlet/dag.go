@@ -4,7 +4,9 @@ import (
 	"container/heap"
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
+	"sync"
 )
 
 // DAGOptions controls hierarchical LOD cluster DAG construction.
@@ -156,6 +158,23 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 		levelTrisBefore := 0
 		levelTrisAfter := 0
 
+		type preparedGroup struct {
+			clusters      []uint32
+			groupID       int32
+			localToGlobal []uint32
+			mergedTris    []uint32
+			maxChildErr   float32
+			groupBounds   Bounds
+			subPositions  []float32
+			subLocked     []bool
+			targetTris    int
+		}
+		type simplifiedGroup struct {
+			mesh   Mesh
+			err    float64
+			blends []qemVertBlend
+		}
+		prepared := make([]preparedGroup, 0, len(grouped))
 		for _, gClusters := range grouped {
 			var maxVertices, indexCount int
 			for _, cid := range gClusters {
@@ -164,7 +183,6 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 				indexCount += len(m.Indices)
 			}
 			levelTrisBefore += indexCount / 3
-			groupID := int32(len(groups))
 			localToGlobal := make([]uint32, 0, maxVertices)
 			mergedTris := make([]uint32, 0, indexCount)
 			var maxChildErr float32
@@ -195,14 +213,59 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 				copy(subPositions[li*3:], dagPositions[gv*3:gv*3+3])
 				subLocked[li] = vertSharedAcrossGroups[gv]
 			}
-
 			targetTris := int(math.Floor(float64(len(mergedTris)/3) * o.SimplifyRatio))
 			if targetTris < 1 {
 				targetTris = 1
 			}
+			prepared = append(prepared, preparedGroup{
+				clusters:      append([]uint32(nil), gClusters...),
+				groupID:       int32(len(groups) + len(prepared)),
+				localToGlobal: localToGlobal,
+				mergedTris:    mergedTris,
+				maxChildErr:   maxChildErr,
+				groupBounds:   computeMeshletBounds(dagPositions, localToGlobal),
+				subPositions:  subPositions,
+				subLocked:     subLocked,
+				targetTris:    targetTris,
+			})
+		}
 
-			simpMesh, simpErr, vertBlends := simplifyDeterministicQEM(subPositions, mergedTris, subLocked, targetTris)
-			groupBounds := computeMeshletBounds(dagPositions, localToGlobal)
+		simplified := make([]simplifiedGroup, len(prepared))
+		jobs := make(chan int)
+		workers := runtime.GOMAXPROCS(0)
+		if workers < 1 {
+			workers = 1
+		}
+		if workers > len(prepared) {
+			workers = len(prepared)
+		}
+		var wg sync.WaitGroup
+		for worker := 0; worker < workers; worker++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					group := prepared[i]
+					simplified[i].mesh, simplified[i].err, simplified[i].blends = simplifyDeterministicQEM(group.subPositions, group.mergedTris, group.subLocked, group.targetTris)
+				}
+			}()
+		}
+		for i := range prepared {
+			jobs <- i
+		}
+		close(jobs)
+		wg.Wait()
+
+		for groupIndex, group := range prepared {
+			gClusters := group.clusters
+			groupID := group.groupID
+			localToGlobal := group.localToGlobal
+			mergedTris := group.mergedTris
+			maxChildErr := group.maxChildErr
+			groupBounds := group.groupBounds
+			simpMesh := simplified[groupIndex].mesh
+			simpErr := simplified[groupIndex].err
+			vertBlends := simplified[groupIndex].blends
 
 			// If simplification could not reduce any triangles and group has only 1 cluster, keep frontier leaf as-is.
 			if len(gClusters) == 1 && simpMesh.TriangleCount() >= len(mergedTris)/3 {

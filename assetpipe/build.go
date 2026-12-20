@@ -165,6 +165,7 @@ func buildModels(opts BuildOptions, store BlobStore) (manifest.Manifest, error) 
 			Kind:        "model",
 			BypassCache: true,
 			OutDir:      outDir,
+			OutputPaths: buildModelOutputPaths(opts, in),
 			Run: func(_ *DAGRunContext) (DAGOutput, error) {
 				model, warnings, key, err := buildModelWithKey(opts, in, outDir, cache)
 				if err != nil {
@@ -247,6 +248,59 @@ func buildModels(opts BuildOptions, store BlobStore) (manifest.Manifest, error) 
 		return result, err
 	}
 	return result, nil
+}
+
+func buildModelOutputPaths(opts BuildOptions, input BuildInput) []string {
+	paths := []string{input.Name + ".glb"}
+	if !opts.NoLOD {
+		ratios := input.LODRatios
+		if ratios == nil {
+			ratios = opts.LODRatios
+		}
+		if ratios == nil {
+			ratios = DefaultLODRatios
+		}
+		for level := range ratios {
+			paths = append(paths, fmt.Sprintf("%s.lod%d.glb", input.Name, level+1))
+		}
+	}
+	if !opts.NoTextures {
+		paths = append(paths, input.Name+".textures")
+	}
+
+	// External images are copied to their source-relative URI. Include those
+	// paths too; if their set cannot be established, an empty declaration keeps
+	// the DAG's conservative directory-level serialization.
+	source, err := os.ReadFile(input.Path)
+	if err != nil {
+		return nil
+	}
+	root, err := os.OpenRoot(filepath.Dir(input.Path))
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	resolve := func(uri string) ([]byte, error) {
+		if strings.Contains(uri, "..") || filepath.IsAbs(uri) {
+			return nil, fmt.Errorf("URI %q leaves the asset directory", uri)
+		}
+		file, err := root.Open(filepath.FromSlash(uri))
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		return io.ReadAll(file)
+	}
+	analysis, err := analyzeGLB(source, resolve)
+	if err != nil {
+		return nil
+	}
+	for _, image := range analysis.images {
+		if image.external != "" {
+			paths = append(paths, path.Join(path.Dir(input.Name), image.external))
+		}
+	}
+	return paths
 }
 
 func collectBuildInputs(opts BuildOptions, outDir string) ([]BuildInput, error) {

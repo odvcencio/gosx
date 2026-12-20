@@ -75,6 +75,8 @@ function wgpuLazyCtx(s: any, encoder: any, env: any, f: any, colorView: any, ext
     lights: f.bundle?.lights, width: f.scaledW || f.width, height: f.scaledH || f.height,
     depthView: f.resolvedDepthView || f.depthView, normalRoughnessView: f.normalRoughnessView, sssMaskView: f.sssMaskView, albedoView: f.diffuseAlbedoView || null,
     viewProj: f.viewProj, invViewProj: f.invViewProj, viewProjInv: f.invViewProj, cameraPos: f.cameraPos, colorView,
+    hdrOutputView: f.hdrOutputView || f.outputView || f.postTarget?.colorView || colorView,
+    outputView: f.outputView || f.postTarget?.colorView || colorView,
   }, extra);
 }
 function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {

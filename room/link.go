@@ -1,10 +1,15 @@
 package room
 
 import (
+	"bytes"
+	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"sync"
 
 	"m31labs.dev/gosx/hub"
+	roomtransport "m31labs.dev/gosx/room/transport"
 	"m31labs.dev/gosx/room/wire"
 )
 
@@ -45,6 +50,269 @@ func (l hubLink) offerSupplemental(frame []byte) {
 
 // ErrConnClosed is returned by LocalConn.Send after the connection closed.
 var ErrConnClosed = errors.New("room: connection closed")
+
+// ErrInvalidRoomLink reports a nil, duplicate, or rejected room transport link.
+var ErrInvalidRoomLink = errors.New("room: invalid or already attached transport link")
+
+type directRoomLink interface {
+	roomDirectSendReliable(frame []byte)
+	roomDirectOfferSnapshot(epoch uint64, baseline, delta []byte)
+	roomDirectOfferSupplemental(frame []byte)
+}
+
+// RoomTransportSnapshot bundles the room's latest authoritative snapshot pair
+// and supplemental AOI view into one latest-wins datagram.
+type RoomTransportSnapshot struct {
+	Epoch    uint64
+	Baseline []byte
+	Delta    []byte
+	AOI      []byte
+}
+
+const roomTransportSnapshotVersion = 1
+
+// DecodeRoomTransportSnapshot decodes one datagram emitted by a RoomLink room
+// adapter. Returned frame slices alias datagram.
+func DecodeRoomTransportSnapshot(datagram []byte) (RoomTransportSnapshot, error) {
+	var snapshot RoomTransportSnapshot
+	if len(datagram) < 3 || datagram[0] != wire.Prefix || datagram[1] != 's' || datagram[2] != roomTransportSnapshotVersion {
+		return snapshot, wire.ErrMalformed
+	}
+	off := 3
+	var ok bool
+	if snapshot.Epoch, ok = readTransportUint(datagram, &off); !ok {
+		return RoomTransportSnapshot{}, wire.ErrMalformed
+	}
+	frames := []*[]byte{&snapshot.Baseline, &snapshot.Delta, &snapshot.AOI}
+	for _, dst := range frames {
+		n, valid := readTransportUint(datagram, &off)
+		if !valid || n > uint64(len(datagram)-off) {
+			return RoomTransportSnapshot{}, wire.ErrMalformed
+		}
+		*dst = datagram[off : off+int(n)]
+		off += int(n)
+	}
+	if off != len(datagram) {
+		return RoomTransportSnapshot{}, wire.ErrMalformed
+	}
+	return snapshot, nil
+}
+
+func readTransportUint(frame []byte, off *int) (uint64, bool) {
+	if *off >= len(frame) {
+		return 0, false
+	}
+	v, n := binary.Uvarint(frame[*off:])
+	if n <= 0 {
+		return 0, false
+	}
+	*off += n
+	return v, true
+}
+
+// transportRoomLink adapts the transport-neutral RoomLink to Room's private
+// link contract. Each reliable frame uses one ordered stream; snapshots and
+// supplemental AOI state share a coalesced datagram envelope.
+type transportRoomLink struct {
+	room      *Room
+	clientID  string
+	transport *roomtransport.RoomLink
+	ctx       context.Context
+	cancel    context.CancelFunc
+
+	mu       sync.Mutex
+	queue    [][]byte
+	closed   bool
+	closing  bool
+	wake     chan struct{}
+	closeOne sync.Once
+
+	snapshotMu sync.Mutex
+	epoch      uint64
+	baseline   []byte
+	delta      []byte
+	aoi        []byte
+}
+
+func newTransportRoomLink(r *Room, clientID string, transport *roomtransport.RoomLink) *transportRoomLink {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &transportRoomLink{
+		room: r, clientID: clientID, transport: transport, ctx: ctx, cancel: cancel,
+		wake: make(chan struct{}, 1),
+	}
+}
+
+func (l *transportRoomLink) start() {
+	go l.sendLoop()
+	go l.recvLoop()
+	go func() {
+		select {
+		case <-l.transport.Closed():
+			l.fail()
+		case <-l.ctx.Done():
+		}
+	}()
+}
+
+func (l *transportRoomLink) id() string        { return l.clientID }
+func (l *transportRoomLink) local() *LocalConn { return nil }
+
+func (l *transportRoomLink) sendReliable(frame []byte) {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
+	if len(l.queue) >= 256 {
+		l.mu.Unlock()
+		go l.fail()
+		return
+	}
+	l.queue = append(l.queue, append([]byte(nil), frame...))
+	l.mu.Unlock()
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (l *transportRoomLink) roomDirectSendReliable(frame []byte) { l.sendReliable(frame) }
+
+func (l *transportRoomLink) offerSnapshot(epoch uint64, baseline, delta []byte) {
+	l.snapshotMu.Lock()
+	if epoch < l.epoch {
+		l.snapshotMu.Unlock()
+		return
+	}
+	if epoch > l.epoch {
+		l.epoch, l.baseline = epoch, baseline
+		l.delta = nil
+	}
+	if delta != nil {
+		l.delta = delta
+	}
+	l.snapshotMu.Unlock()
+	l.sendDatagram()
+}
+
+func (l *transportRoomLink) roomDirectOfferSnapshot(epoch uint64, baseline, delta []byte) {
+	l.offerSnapshot(epoch, baseline, delta)
+}
+
+func (l *transportRoomLink) offerSupplemental(frame []byte) {
+	l.snapshotMu.Lock()
+	l.aoi = frame
+	l.snapshotMu.Unlock()
+	l.sendDatagram()
+}
+
+func (l *transportRoomLink) roomDirectOfferSupplemental(frame []byte) { l.offerSupplemental(frame) }
+
+func (l *transportRoomLink) sendDatagram() {
+	l.snapshotMu.Lock()
+	packet := appendRoomTransportSnapshot(nil, l.epoch, l.baseline, l.delta, l.aoi)
+	l.snapshotMu.Unlock()
+	if err := l.transport.SendSnapshot(context.Background(), packet); err != nil {
+		go l.fail()
+	}
+}
+
+func appendRoomTransportSnapshot(dst []byte, epoch uint64, baseline, delta, aoi []byte) []byte {
+	dst = append(dst, wire.Prefix, 's', roomTransportSnapshotVersion)
+	dst = binary.AppendUvarint(dst, epoch)
+	for _, frame := range [][]byte{baseline, delta, aoi} {
+		dst = binary.AppendUvarint(dst, uint64(len(frame)))
+		dst = append(dst, frame...)
+	}
+	return dst
+}
+
+func (l *transportRoomLink) close(int, string) {
+	l.mu.Lock()
+	l.closed = true
+	l.closing = true
+	l.mu.Unlock()
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (l *transportRoomLink) abort() {
+	l.closeOne.Do(func() {
+		l.mu.Lock()
+		l.closed = true
+		l.closing = true
+		l.mu.Unlock()
+		l.cancel()
+		_ = l.transport.Close()
+	})
+}
+
+func (l *transportRoomLink) fail() {
+	l.abort()
+	l.room.detach(l.clientID)
+}
+
+func (l *transportRoomLink) sendLoop() {
+	for {
+		select {
+		case <-l.ctx.Done():
+			return
+		case <-l.wake:
+		}
+		for {
+			l.mu.Lock()
+			if len(l.queue) == 0 {
+				closing := l.closing
+				l.mu.Unlock()
+				if closing {
+					l.abort()
+					return
+				}
+				break
+			}
+			frame := l.queue[0]
+			copy(l.queue, l.queue[1:])
+			l.queue[len(l.queue)-1] = nil
+			l.queue = l.queue[:len(l.queue)-1]
+			l.mu.Unlock()
+			stream, err := l.transport.OpenStream(l.ctx)
+			if err == nil {
+				_, err = io.Copy(stream, bytes.NewReader(frame))
+				if err == nil {
+					err = stream.CloseWrite()
+				}
+				closeErr := stream.Close()
+				if err == nil {
+					err = closeErr
+				}
+			}
+			if err != nil {
+				l.fail()
+				return
+			}
+		}
+	}
+}
+
+func (l *transportRoomLink) recvLoop() {
+	for {
+		stream, err := l.transport.AcceptStream(l.ctx)
+		if err != nil {
+			if l.ctx.Err() == nil {
+				l.fail()
+			}
+			return
+		}
+		frame, readErr := io.ReadAll(io.LimitReader(stream, wire.MaxClientFrame+1))
+		_ = stream.Close()
+		if readErr != nil || len(frame) > wire.MaxClientFrame {
+			continue
+		}
+		l.room.onFrame(l.clientID, frame)
+	}
+}
 
 // LocalConn is an in-process client connection to a room, with the same frames
 // and delivery rules as a WebSocket client: lifecycle frames arrive in order,

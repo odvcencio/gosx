@@ -1001,12 +1001,80 @@
     return entries;
   }
 
-  function wgpuMaterialPrepSignature(mat: any) {
-    var f = ["color","roughness","metalness","emissive","opacity","clearcoat","clearcoatRoughness","clearcoatNormalScale","sheen","sheenColor","sheenColorMap","sheenRoughness","sheenRoughnessMap","transmission","iridescence","iridescenceIOR","iridescenceThicknessMin","iridescenceThicknessMax","anisotropy","anisotropyRotation","dispersion","unlit","kind","materialKind","wind","subsurface","diffuseTransmissionColor","normalUVScale","ior","specularIntensity","specularColor","alphaCutoff","normalScale","occlusionStrength","emissiveColor","rimPower","rimStrength","rimColor","specularAA","diffuseTransmission","revision","materialRevision","version","alphaMap","aoMap","baseColorMap","colorMap","emissiveMap","metallicRoughnessMap","normalMap","ormMap","heightMap","occlusionMap","specularColorMap","specularIntensityMap","thicknessMap","clearcoatRoughnessMap","clearcoatNormalMap","iridescenceThicknessMap","anisotropyMap","transmissionMap","diffuseTransmissionMap","diffuseTransmissionColorMap","detail","neuralBRDF"];
-    var v: any[] = []; for (var i = 0; i < f.length; i++) v.push(mat && mat[f[i]]);
-    var ds = mat && mat.textureDescriptors || {}, ks = Object.keys(ds).sort();
-    for (var j = 0; j < ks.length; j++) { var d = ds[ks[j]] || {}; v.push(ks[j],d.uri,d.role,d.colorSpace,d.view,d.format,d.width,d.height,d.faces,d.mipLevels,d.previewURI,d.refinementURI,d.wrapS,d.wrapT,d.sampler,d.minFilter,d.magFilter); }
-    try { return JSON.stringify(v); } catch (_err) { return mat; }
+  var WGPU_MATERIAL_PREP_FIELDS = ["color","roughness","metalness","emissive","opacity","clearcoat","clearcoatRoughness","clearcoatNormalScale","sheen","sheenColor","sheenColorMap","sheenRoughness","sheenRoughnessMap","transmission","iridescence","iridescenceIOR","iridescenceThicknessMin","iridescenceThicknessMax","anisotropy","anisotropyRotation","dispersion","unlit","kind","materialKind","wind","subsurface","diffuseTransmissionColor","normalUVScale","ior","specularIntensity","specularColor","alphaCutoff","normalScale","occlusionStrength","emissiveColor","rimPower","rimStrength","rimColor","specularAA","diffuseTransmission","revision","materialRevision","version","alphaMap","aoMap","baseColorMap","colorMap","emissiveMap","metallicRoughnessMap","normalMap","ormMap","heightMap","occlusionMap","specularColorMap","specularIntensityMap","thicknessMap","clearcoatRoughnessMap","clearcoatNormalMap","iridescenceThicknessMap","anisotropyMap","transmissionMap","diffuseTransmissionMap","diffuseTransmissionColorMap","detail","neuralBRDF"];
+  var WGPU_MATERIAL_PREP_DESCRIPTOR_FIELDS = ["uri","role","colorSpace","view","format","width","height","faces","mipLevels","previewURI","refinementURI","wrapS","wrapT","sampler","minFilter","magFilter"];
+  var WGPU_MATERIAL_PREP_OMIT = {};
+  var WGPU_MATERIAL_PREP_CACHE = new WeakMap(), WGPU_MATERIAL_PREP_STAMP = 0;
+  function wgpuMaterialPrepJSONValue(value: any, inArray: boolean): any {
+    if (value === undefined || typeof value === "function" || typeof value === "symbol") return inArray ? null : WGPU_MATERIAL_PREP_OMIT;
+    if (typeof value === "number" && !Number.isFinite(value)) return null;
+    return value === 0 ? 0 : value;
+  }
+  function wgpuMaterialPrepClone(value: any, inArray: boolean, state: any): any {
+    value = wgpuMaterialPrepJSONValue(value, inArray);
+    if (value === WGPU_MATERIAL_PREP_OMIT || value === null || typeof value !== "object") return value;
+    var toJSON = value.toJSON; if (typeof toJSON === "function") { var json = toJSON.call(value); if (json !== value) return wgpuMaterialPrepClone(json, inArray, state); }
+    for (var i = state.walkA.length - 1; i >= 0; i--) if (state.walkA[i] === value) return state.walkB[i];
+    var copy: any = Array.isArray(value) ? new Array(value.length) : Object.create(null);
+    state.walkA.push(value); state.walkB.push(copy);
+    if (Array.isArray(value)) { for (var ai = 0; ai < value.length; ai++) copy[ai] = wgpuMaterialPrepClone(value[ai], true, state); }
+    else for (var key in value) if (Object.prototype.hasOwnProperty.call(value, key)) {
+      var child = wgpuMaterialPrepClone(value[key], false, state); if (child !== WGPU_MATERIAL_PREP_OMIT) copy[key] = child;
+    }
+    state.walkA.pop(); state.walkB.pop(); return copy;
+  }
+  function wgpuMaterialPrepEqual(a: any, b: any, inArray: boolean, state: any): boolean {
+    a = wgpuMaterialPrepJSONValue(a, inArray);
+    if (a === WGPU_MATERIAL_PREP_OMIT) return b === WGPU_MATERIAL_PREP_OMIT;
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    var toJSON = a.toJSON; if (typeof toJSON === "function") { var json = toJSON.call(a); if (json !== a) return wgpuMaterialPrepEqual(json, b, inArray, state); }
+    var aa = Array.isArray(a), ba = Array.isArray(b);
+    if (aa !== ba) return false;
+    for (var wi = state.walkA.length - 1; wi >= 0; wi--) if (state.walkA[wi] === a && state.walkB[wi] === b) return true;
+    state.walkA.push(a); state.walkB.push(b);
+    var same = true;
+    if (aa) {
+      same = a.length === b.length;
+      for (var ai = 0; same && ai < a.length; ai++) same = wgpuMaterialPrepEqual(a[ai], b[ai], true, state);
+    } else {
+      var count = 0;
+      for (var key in a) if (Object.prototype.hasOwnProperty.call(a, key)) {
+        var value = a[key], child = wgpuMaterialPrepJSONValue(value, false); if (child === WGPU_MATERIAL_PREP_OMIT) continue;
+        count++; if (!Object.prototype.hasOwnProperty.call(b, key) || !wgpuMaterialPrepEqual(value, b[key], false, state)) { same = false; break; }
+      }
+      var savedCount = 0; for (var saved in b) if (Object.prototype.hasOwnProperty.call(b, saved)) savedCount++;
+      same = same && count === savedCount;
+    }
+    state.walkA.pop(); state.walkB.pop(); return same;
+  }
+  function wgpuMaterialPrepSnapshot(mat: any, state: any): any {
+    var values: any[] = new Array(WGPU_MATERIAL_PREP_FIELDS.length), descriptors: any = Object.create(null), descriptorCount = 0;
+    for (var i = 0; i < WGPU_MATERIAL_PREP_FIELDS.length; i++) values[i] = wgpuMaterialPrepClone(mat[WGPU_MATERIAL_PREP_FIELDS[i]], true, state);
+    var ds = mat.textureDescriptors || {};
+    for (var key in ds) if (Object.prototype.hasOwnProperty.call(ds, key)) {
+      var desc = ds[key] || {}, slots: any[] = new Array(WGPU_MATERIAL_PREP_DESCRIPTOR_FIELDS.length); descriptorCount++;
+      for (var j = 0; j < WGPU_MATERIAL_PREP_DESCRIPTOR_FIELDS.length; j++) slots[j] = wgpuMaterialPrepClone(desc[WGPU_MATERIAL_PREP_DESCRIPTOR_FIELDS[j]], true, state);
+      descriptors[key] = slots;
+    }
+    return { values, descriptors, descriptorCount };
+  }
+  function wgpuMaterialPrepMatches(mat: any, state: any): boolean {
+    var snap = state.snapshot, ds = mat.textureDescriptors || {}, count = 0;
+    for (var i = 0; i < WGPU_MATERIAL_PREP_FIELDS.length; i++) if (!wgpuMaterialPrepEqual(mat[WGPU_MATERIAL_PREP_FIELDS[i]], snap.values[i], true, state)) return false;
+    for (var key in ds) if (Object.prototype.hasOwnProperty.call(ds, key)) {
+      count++; if (!Object.prototype.hasOwnProperty.call(snap.descriptors, key)) return false;
+      var desc = ds[key] || {}, slots = snap.descriptors[key];
+      for (var j = 0; j < WGPU_MATERIAL_PREP_DESCRIPTOR_FIELDS.length; j++) if (!wgpuMaterialPrepEqual(desc[WGPU_MATERIAL_PREP_DESCRIPTOR_FIELDS[j]], slots[j], true, state)) return false;
+    }
+    return count === snap.descriptorCount;
+  }
+  function wgpuMaterialPrepSignature(mat: any): number {
+    if (!mat || typeof mat !== "object") return 0;
+    var state = WGPU_MATERIAL_PREP_CACHE.get(mat) || { snapshot: null, stamp: 0, walkA: [], walkB: [] };
+    if (state.snapshot && wgpuMaterialPrepMatches(mat, state)) return state.stamp;
+    state.snapshot = wgpuMaterialPrepSnapshot(mat, state); state.stamp = ++WGPU_MATERIAL_PREP_STAMP; WGPU_MATERIAL_PREP_CACHE.set(mat, state);
+    return state.stamp;
   }
   function wgpuMaterialTextureGeneration(device: any, gpuRes: any, mat: any, maps: any[], count: number) {
     var cache = gpuRes.textureCache, parts: any[] = [cache && cache._gosxGeneration || null, gpuRes.placeholderView, gpuRes.linearSampler];

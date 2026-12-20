@@ -153,12 +153,122 @@ func esmExprIsPure(e program.Expr) bool {
 	}
 }
 
+type esmReachability struct {
+	nodes     []bool
+	exprs     []bool
+	signals   []bool
+	computeds []bool
+	handlers  []bool
+	props     map[string]bool
+}
+
+// esmReachabilityFor follows everything the rendered root can execute. IDs are
+// kept stable in emitted switches; unreachable entries are simply omitted.
+func esmReachabilityFor(p *program.Program) esmReachability {
+	r := esmReachability{
+		nodes: make([]bool, len(p.Nodes)), exprs: make([]bool, len(p.Exprs)),
+		signals: make([]bool, len(p.Signals)), computeds: make([]bool, len(p.Computeds)),
+		handlers: make([]bool, len(p.Handlers)), props: make(map[string]bool),
+	}
+	signals := make(map[string]int, len(p.Signals))
+	for i, s := range p.Signals {
+		signals[s.Name] = i
+	}
+	computeds := make(map[string]int, len(p.Computeds))
+	for i, c := range p.Computeds {
+		computeds[c.Name] = i
+	}
+	handlers := make(map[string]int, len(p.Handlers))
+	for i, h := range p.Handlers {
+		handlers[h.Name] = i
+	}
+	var markExpr func(program.ExprID)
+	var markSignal func(int)
+	var markComputed func(int)
+	markSignal = func(i int) {
+		if i < 0 || i >= len(p.Signals) || r.signals[i] {
+			return
+		}
+		r.signals[i] = true
+		markExpr(p.Signals[i].Init)
+	}
+	markComputed = func(i int) {
+		if i < 0 || i >= len(p.Computeds) || r.computeds[i] {
+			return
+		}
+		r.computeds[i] = true
+		markExpr(p.Computeds[i].Expr)
+	}
+	markExpr = func(id program.ExprID) {
+		if int(id) >= len(p.Exprs) || r.exprs[id] {
+			return
+		}
+		r.exprs[id] = true
+		e := p.Exprs[id]
+		for _, operand := range e.Operands {
+			markExpr(operand)
+		}
+		switch e.Op {
+		case program.OpPropGet:
+			if e.Value == "props" {
+				for _, prop := range p.Props {
+					r.props[prop.Name] = true
+				}
+			} else if e.Value != "" {
+				r.props[strings.SplitN(e.Value, ".", 2)[0]] = true
+			}
+		case program.OpSignalGet:
+			if i, ok := computeds[e.Value]; ok {
+				markComputed(i)
+			} else if i, ok := signals[e.Value]; ok {
+				markSignal(i)
+			}
+		case program.OpSignalSet:
+			if i, ok := signals[e.Value]; ok {
+				markSignal(i)
+			}
+		}
+	}
+	var markNode func(program.NodeID)
+	markNode = func(id program.NodeID) {
+		if int(id) >= len(p.Nodes) || r.nodes[id] {
+			return
+		}
+		r.nodes[id] = true
+		n := p.Nodes[id]
+		switch n.Kind {
+		case program.NodeExpr, program.NodeConditional, program.NodeForEach:
+			markExpr(n.Expr)
+		}
+		for _, a := range n.Attrs {
+			if a.Kind == program.AttrExpr {
+				markExpr(a.Expr)
+			} else if a.Kind == program.AttrEvent {
+				if i, ok := handlers[a.Event]; ok && !r.handlers[i] {
+					r.handlers[i] = true
+					for _, expr := range p.Handlers[i].Body {
+						markExpr(expr)
+					}
+				}
+			}
+		}
+		for _, child := range n.Children {
+			markNode(child)
+		}
+	}
+	if len(p.Nodes) != 0 && int(p.Root) < len(p.Nodes) {
+		markNode(p.Root)
+	}
+	return r
+}
+
 // EmitUnitESModule compiles an ESModuleV1-eligible Unit to a tiny standalone ES module.
 func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	if r := Classify(u, ESModuleV1); !r.Eligible {
 		return ESModuleArtifact{}, fmt.Errorf("aot esm profile: %s[%d]: %s", r.Table, r.Index, r.Reason)
 	}
 	p := u.Program
+	reach := esmReachabilityFor(p)
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "export const component=%s;\n", jsJSON(u.Component))
@@ -186,12 +296,18 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 
 	// Collect shared signals referenced anywhere in expressions for subscriptions + init.
 	sharedSet := map[string]bool{}
-	for _, s := range p.Signals {
+	for i, s := range p.Signals {
+		if !reach.signals[i] {
+			continue
+		}
 		if strings.HasPrefix(s.Name, "$") {
 			sharedSet[s.Name] = true
 		}
 	}
-	for _, e := range p.Exprs {
+	for i, e := range p.Exprs {
+		if !reach.exprs[i] {
+			continue
+		}
 		if (e.Op == program.OpSignalGet || e.Op == program.OpSignalSet) && strings.HasPrefix(e.Value, "$") {
 			sharedSet[e.Value] = true
 		}
@@ -209,6 +325,9 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	b.WriteString("function E(id,ev,sc,ct){\n")
 	b.WriteString("switch(id){\n")
 	for i, expr := range p.Exprs {
+		if !reach.exprs[i] {
+			continue
+		}
 		jsExpr := emitESMExpr(p, expr)
 		fmt.Fprintf(&b, "case %d:return %s;\n", i, jsExpr)
 	}
@@ -216,13 +335,19 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 
 	// Emit computeds
 	b.WriteString("function C(k,ev,sc,ct){\nswitch(k){\n")
-	for _, comp := range p.Computeds {
+	for i, comp := range p.Computeds {
+		if !reach.computeds[i] {
+			continue
+		}
 		fmt.Fprintf(&b, "case %s:return E(%d,ev,sc,ct);\n", jsJSON(comp.Name), comp.Expr)
 	}
 	b.WriteString("default:return get(k);\n}\n}\n")
 
 	// Initialize signals (local and shared defaults if absent)
-	for _, s := range p.Signals {
+	for i, s := range p.Signals {
+		if !reach.signals[i] {
+			continue
+		}
 		if strings.HasPrefix(s.Name, "$") {
 			fmt.Fprintf(&b, "if(!(%s in _G.v))_G.v[%s]=E(%d,null,null);\n", jsJSON(s.Name), jsJSON(s.Name), s.Init)
 		} else {
@@ -232,7 +357,10 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 
 	// Emit handlers
 	b.WriteString("const H={\n")
-	for _, h := range p.Handlers {
+	for i, h := range p.Handlers {
+		if !reach.handlers[i] {
+			continue
+		}
 		fmt.Fprintf(&b, "%s:(ev,sc,ct)=>{", jsJSON(h.Name))
 		for _, exprID := range h.Body {
 			fmt.Fprintf(&b, "E(%d,ev,sc,ct);", exprID)
@@ -246,6 +374,9 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	b.WriteString("const doc=root.ownerDocument||document;\n")
 	b.WriteString("switch(id){\n")
 	for id, node := range p.Nodes {
+		if !reach.nodes[id] {
+			continue
+		}
 		fmt.Fprintf(&b, "case %d:{\n", id)
 		emitESMNodeCase(&b, p, node)
 		b.WriteString("}\n")

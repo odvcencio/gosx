@@ -41,11 +41,12 @@ type Location struct {
 }
 
 type sourceIndex struct {
-	source     string
-	program    *ir.Program
-	components map[string]componentSymbol
-	refs       []componentRef
-	goSchemas  schemaLookup
+	source            string
+	program           *ir.Program
+	components        map[string]componentSymbol
+	refs              []componentRef
+	goSchemas         schemaLookup
+	completionStructs map[string][]propField
 }
 
 type componentSymbol struct {

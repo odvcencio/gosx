@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // BakeResult summarizes a directory bake run.
@@ -117,45 +119,123 @@ func BakeDir(srcDir, dstDir string, opts Opus) (BakeResult, error) {
 	}
 	sort.Strings(wavFiles)
 
-	var res BakeResult
-	optTag := []byte("\x00" + opts.Bitrate + "\x00" + opts.Filter + "\x00" + opts.Application)
-	for _, srcPath := range wavFiles {
+	type bakeJob struct {
+		srcPath   string
+		relOut    string
+		outPath   string
+		stampPath string
+	}
+	type bakeDone struct {
+		encoded bool
+		skipped bool
+		bytes   int64
+		err     error
+	}
+	jobs := make([]bakeJob, len(wavFiles))
+	for i, srcPath := range wavFiles {
 		rel, err := filepath.Rel(srcDir, srcPath)
 		if err != nil {
-			return res, err
+			return BakeResult{}, err
 		}
 		relSlash := filepath.ToSlash(rel)
 		relOut := strings.TrimSuffix(relSlash, filepath.Ext(relSlash)) + ".ogg"
 		outPath := filepath.Join(dstDir, filepath.FromSlash(relOut))
-		stampPath := outPath + ".sha256"
+		jobs[i] = bakeJob{srcPath: srcPath, relOut: relOut, outPath: outPath, stampPath: outPath + ".sha256"}
+	}
 
-		raw, err := os.ReadFile(srcPath)
-		if err != nil {
-			return res, err
-		}
-		sum := Sum(raw, optTag)
-		if Fresh(stampPath, sum, outPath) {
-			info, err := os.Stat(outPath)
-			if err == nil {
-				res.Skipped++
-				res.Bytes += info.Size()
-				res.Files = append(res.Files, relOut)
+	optTag := []byte("\x00" + opts.Bitrate + "\x00" + opts.Filter + "\x00" + opts.Application)
+	done := make([]bakeDone, len(jobs))
+	processed := make([]bool, len(jobs))
+	remaining := len(jobs)
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	for remaining > 0 {
+		// Select a sorted group with unique output files. Case folding also
+		// prevents colliding outputs on case-insensitive filesystems.
+		batch := make([]int, 0, workers)
+		used := make(map[string]bool, workers)
+		for i, job := range jobs {
+			if processed[i] {
 				continue
 			}
+			abs, err := filepath.Abs(job.outPath)
+			if err != nil {
+				abs = filepath.Clean(job.outPath)
+			}
+			key := strings.ToLower(abs)
+			if len(batch) >= workers || used[key] {
+				continue
+			}
+			used[key] = true
+			batch = append(batch, i)
 		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			return res, err
+		work := make(chan int)
+		var wg sync.WaitGroup
+		workerCount := workers
+		if workerCount > len(batch) {
+			workerCount = len(batch)
 		}
-		n, err := EncodeOpus(srcPath, outPath, opts)
-		if err != nil {
-			return res, err
+		for w := 0; w < workerCount; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range work {
+					job := jobs[i]
+					raw, err := os.ReadFile(job.srcPath)
+					if err != nil {
+						done[i].err = err
+						continue
+					}
+					sum := Sum(raw, optTag)
+					if Fresh(job.stampPath, sum, job.outPath) {
+						if info, err := os.Stat(job.outPath); err == nil {
+							done[i] = bakeDone{skipped: true, bytes: info.Size()}
+							continue
+						}
+					}
+					if err := os.MkdirAll(filepath.Dir(job.outPath), 0o755); err != nil {
+						done[i].err = err
+						continue
+					}
+					n, err := EncodeOpus(job.srcPath, job.outPath, opts)
+					if err != nil {
+						done[i].err = err
+						continue
+					}
+					if err := WriteStamp(job.stampPath, sum); err != nil {
+						done[i].err = err
+						continue
+					}
+					done[i] = bakeDone{encoded: true, bytes: n}
+				}
+			}()
 		}
-		if err := WriteStamp(stampPath, sum); err != nil {
-			return res, err
+		for _, i := range batch {
+			work <- i
 		}
-		res.Encoded++
-		res.Bytes += n
-		res.Files = append(res.Files, relOut)
+		close(work)
+		wg.Wait()
+		for _, i := range batch {
+			processed[i] = true
+			remaining--
+		}
+	}
+
+	var res BakeResult
+	for i, item := range done {
+		if item.err != nil {
+			return res, fmt.Errorf("audiobake: encode %s: %w", jobs[i].srcPath, item.err)
+		}
+		if item.encoded {
+			res.Encoded++
+		}
+		if item.skipped {
+			res.Skipped++
+		}
+		res.Bytes += item.bytes
+		res.Files = append(res.Files, jobs[i].relOut)
 	}
 	return res, nil
 }
