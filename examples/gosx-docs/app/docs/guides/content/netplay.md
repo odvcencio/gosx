@@ -211,6 +211,12 @@ versioned binary format. `VerifyReplay` re-simulates it and compares every
 recorded checksum. It returns `ErrIdentityMismatch` before running any frame if
 the replay was recorded under a different identity.
 
+For long-running sessions, `NewRelayWithHistory(cfg, RelayHistoryOptions{...})`
+bounds the in-memory hot frame window while optionally spilling evicted frames
+to a `ReplayArchive` (such as `MemoryReplayArchive` or a disk-backed archive),
+and `(*Replay).WriteReplay` streams the binary replay format without buffering
+the full serialized blob in memory.
+
 The identity covers the sources, the data tables, the Go version and the det
 version. Generate it with `go generate`:
 
