@@ -620,12 +620,12 @@
     var base = typeof value === "string" ? value.trim() : "";
     if (!base) return null;
     if (base.indexOf("{face}") >= 0) {
-      return ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"].map(function(face) {
+      return ["xpos", "xneg", "ypos", "ypos", "zpos", "zneg"].map(function(face) {
         return base.replace("{face}", face);
       });
     }
     if (base.charAt(base.length - 1) !== "/") base += "/";
-    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "yneg.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
+    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "ypos.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
       return base + face;
     });
   }

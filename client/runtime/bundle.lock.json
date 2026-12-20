@@ -747,7 +747,7 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu.js",
-      "sha256": "e2fe7c8c5937b95e9535c374e02ef5bec6968eccb3aeaf37daeb1426e42d90b6",
+      "sha256": "0f0d4553e062a41585e3c4aad812c5812e7556a6b1e5241e1b5f8e6fe8dd2ab6",
       "size": 522544,
       "gzipSize": 0,
       "brotliSize": 0,
@@ -858,7 +858,7 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "8e8ce9e1732c48719ff26fafc7dff0f15bed7444571003b4784b9da3c70d96f7",
+      "sha256": "9006e7c7baf90c390c88c7a905153ce24a3777e43066793da52d3b1cef5a865a",
       "size": 2535720,
       "gzipSize": 0,
       "brotliSize": 0,
@@ -1377,7 +1377,7 @@
     "client/runtime/scene3d/webgpu-shadows.ts": "d131d17eee291c1777b05f5012dbec9bdb859b86392d350f96541385b5f8a614",
     "client/runtime/scene3d/webgpu-soft-particles.ts": "9ba44255da779f8eb95c4d76f8f9b8cf637cfd3fbbefa7ea40c672b1ef337d0e",
     "client/runtime/scene3d/webgpu-specular-bloom.ts": "9ea38b16b93fd57f3e3540326ebff66c6c8a627e1c21e19ae940c0dba6d53175",
-    "client/runtime/scene3d/webgpu-textures.ts": "ec3908948b2b4f5dc968a5f55228336aec8347a62fcded868f89e02f073b255f",
+    "client/runtime/scene3d/webgpu-textures.ts": "28da4905482659b05a600a9a5dadb1361f88eb3f8f4aaec198d5533018564a75",
     "client/runtime/scene3d/webgpu-timing.ts": "445ef0ef00f5e23854a20f650b579f2fffb49e6e71b6215e221cd8329bfe9d24",
     "client/runtime/scene3d/webgpu-transmission.ts": "a97307c7a0867029ad1e2e5292f2b79a5e97fdc8c6c18ff6cab0131cdfc1d929",
     "client/runtime/scene3d/webgpu-water.ts": "4339e01272026e7820fd92ca5214b887cba100d3ce89ff6c72a3ff7761ddb75b",
