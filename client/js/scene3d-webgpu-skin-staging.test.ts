@@ -490,13 +490,25 @@ test("webGPUObjectIsSkinned reflects skin and attribute changes within one seria
     sceneNumber: (value: any, fallback: any) => Number.isFinite(Number(value)) ? Number(value) : fallback,
     webGPUReflectSerial: 1,
   });
-  const object: any = { vertexCount: 3, vertices: { count: 3, positions: new Float32Array(9), joints: new Float32Array(12), weights: new Float32Array(12) } };
+  const vertexData = { count: 3, positions: new Float32Array(9), joints: new Float32Array(12), weights: new Float32Array(12) };
+  const object: any = { vertexCount: 3, vertices: vertexData };
+  const originalKeys = Reflect.ownKeys(object);
   assert.equal(api.webGPUObjectIsSkinned(object), false, "a static mesh without a skin is not skinned");
-  const skin = { jointMatrices: new Float32Array(16) };
+  assert.deepEqual(Reflect.ownKeys(object), originalKeys, "the first static check adds no private own properties");
+  const skin: { jointMatrices?: Float32Array } = { jointMatrices: new Float32Array(16) };
+  const jointMatrices = skin.jointMatrices;
   object.skin = skin;
   assert.equal(api.webGPUObjectIsSkinned(object), true, "adding a valid skin is observed in the same serial");
+  const stampedKeys = Object.keys(object).filter((key) => key.startsWith("_gosx"));
   delete object.skin;
   assert.equal(api.webGPUObjectIsSkinned(object), false, "removing the skin invalidates the cached positive answer");
+  const assertDetached = () => {
+    assert.equal(object._gosxWGPUSkinnedVertices, null);
+    assert.equal(object._gosxWGPUSkinnedSkin, null);
+    assert.equal(object._gosxWGPUSkinnedJoints, null);
+    assert.deepEqual(Object.keys(object).filter((key) => key.startsWith("_gosx")), stampedKeys);
+  };
+  assertDetached();
   object.skin = skin;
   object.vertices.positions = new Float32Array(9);
   object.vertices.joints = new Float32Array(12);
@@ -509,6 +521,12 @@ test("webGPUObjectIsSkinned reflects skin and attribute changes within one seria
   object.vertices.weights = new Float32Array(12);
   object.skin = skin;
   assert.equal(api.webGPUObjectIsSkinned(object), true, "repairing weights and reattaching the same skin restores the positive answer in the same serial");
+  api.webGPUReflectSerial++;
+  delete skin.jointMatrices;
+  assert.equal(api.webGPUObjectIsSkinned(object), false, "a later serial without joint matrices is negative");
+  assertDetached();
+  skin.jointMatrices = jointMatrices;
+  assert.equal(api.webGPUObjectIsSkinned(object), true, "the original skin and joint data remain restorable after the serial change");
 });
 
 test("the skin input packer matches the byte layout of the per-field DataView packer it replaced", () => {

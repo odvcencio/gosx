@@ -550,7 +550,10 @@
     if (!obj) return false;
     var memoVertices = obj.vertices, memoSkin = obj.skin, memoJoints = memoSkin && memoSkin.jointMatrices;
     if (!memoVertices || !memoSkin || !memoJoints) {
-      if (obj._gosxWGPUSkinnedSerial === webGPUReflectSerial) delete obj._gosxWGPUSkinnedSerial;
+      if (obj._gosxWGPUSkinnedSkin != null) {
+        obj._gosxWGPUSkinnedVertices = null; obj._gosxWGPUSkinnedSkin = null; obj._gosxWGPUSkinnedJoints = null;
+        obj._gosxWGPUSkinnedSerial = -1; obj._gosxWGPUSkinnedValue = false;
+      }
       return false;
     }
     if (obj._gosxWGPUSkinnedSerial === webGPUReflectSerial && obj._gosxWGPUSkinnedVertices === memoVertices && obj._gosxWGPUSkinnedSkin === memoSkin &&
