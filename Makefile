@@ -418,7 +418,7 @@ test-wasm:
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./scene -run '^Test(InstanceStream|StreamWriter|CameraWriter|StartParticleBurst|Surface|FrameRejection|DecalPoolPublish|BakeShorelineTexels)'
 
 test-wasm-islands:
-	GOOS=js GOARCH=wasm $(GO) test -tags='gosx_tiny_runtime gosx_tiny_islands_only' -exec="$(GO_WASM_EXEC)" ./client/wasm
+	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -tags='gosx_tiny_runtime gosx_tiny_islands_only' -exec="$(GO_WASM_EXEC)" ./client/wasm
 
 # test-motion-parity: native↔WASM↔JavaScript parity gate for motion values.
 # The native-generated golden corpus proves evaluator parity across targets;

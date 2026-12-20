@@ -64,6 +64,7 @@ interface FloatingOriginShiftResult {
   originOffset: [number, number, number];
   cameraLocal: [number, number, number];
   shiftCount: number;
+  rebaseEpoch: number;
 }
 
 interface FloatingOriginSnapshot {
@@ -74,6 +75,7 @@ interface FloatingOriginSnapshot {
   cameraWorld: [number, number, number];
   cameraLocal: [number, number, number];
   shiftCount: number;
+  rebaseEpoch: number;
   lastShiftDelta: [number, number, number];
 }
 
@@ -81,6 +83,8 @@ interface FloatingOriginController {
   update: (cameraWorld: readonly [number, number, number]) => FloatingOriginShiftResult;
   setOrigin: (origin: readonly [number, number, number]) => void;
   getState: () => FloatingOriginSnapshot;
+  getRebaseEpoch: () => number;
+  getRebaseSignal: () => AbortSignal | undefined;
   rebasePoint: (worldPos: readonly [number, number, number], out?: Float32Array) => Float32Array;
   rebasePoint64: (worldPos: readonly [number, number, number]) => [number, number, number];
   rebaseCellPosition: (pos: CellRelativePosition, out?: Float32Array) => Float32Array;
@@ -168,6 +172,7 @@ interface FloatingOriginRebaseFrameResult {
   cameraWorld: [number, number, number];
   cameraLocal: [number, number, number];
   shiftCount: number;
+  rebaseEpoch: number;
   localViewMatrix: Float32Array;
   cameraRelativeViewMatrix: Float32Array;
   rebasedObjects: FloatingOriginRebasedObjectResult[];
@@ -493,10 +498,21 @@ interface FloatingOriginRebaseFrameResult {
     let cameraWorld: [number, number, number] = [0, 0, 0];
     let cameraLocal: [number, number, number] = [0, 0, 0];
     let shiftCount = 0;
+    let rebaseEpoch = 0;
+    let rebaseAbort: AbortController | null = typeof AbortController === "function" ? new AbortController() : null;
     let lastShiftDelta: [number, number, number] = [0, 0, 0];
     let initialized = false;
 
-    function setOrigin(next: readonly [number, number, number]): void {
+    function advanceRebaseEpoch(): void {
+      rebaseEpoch++;
+      const prev = rebaseAbort;
+      rebaseAbort = typeof AbortController === "function" ? new AbortController() : null;
+      if (prev && !prev.signal.aborted) {
+        prev.abort();
+      }
+    }
+
+    function setOriginInternal(next: readonly [number, number, number]): void {
       origin = [
         finiteNum(next[0], 0),
         finiteNum(next[1], 0),
@@ -511,6 +527,19 @@ interface FloatingOriginRebaseFrameResult {
         cameraWorld[2] - origin[2],
       ];
       initialized = true;
+    }
+
+    function setOrigin(next: readonly [number, number, number]): void {
+      const nx = finiteNum(next[0], 0);
+      const ny = finiteNum(next[1], 0);
+      const nz = finiteNum(next[2], 0);
+      const changed = initialized
+        ? (nx !== origin[0] || ny !== origin[1] || nz !== origin[2])
+        : (nx !== 0 || ny !== 0 || nz !== 0);
+      setOriginInternal([nx, ny, nz]);
+      if (changed) {
+        advanceRebaseEpoch();
+      }
     }
 
     function computeRebasedOrigin(cam: readonly [number, number, number]): [number, number, number] {
@@ -556,11 +585,12 @@ interface FloatingOriginRebaseFrameResult {
           nextOrigin[2] - origin[2],
         ];
         const wasInit = initialized;
-        setOrigin(nextOrigin);
+        setOriginInternal(nextOrigin);
         if (wasInit || delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0) {
           shiftCount++;
           lastShiftDelta = delta;
           shifted = true;
+          advanceRebaseEpoch();
         }
       }
 
@@ -578,6 +608,7 @@ interface FloatingOriginRebaseFrameResult {
         originOffset: [originOffset[0], originOffset[1], originOffset[2]],
         cameraLocal: [cameraLocal[0], cameraLocal[1], cameraLocal[2]],
         shiftCount,
+        rebaseEpoch,
       };
     }
 
@@ -815,14 +846,25 @@ interface FloatingOriginRebaseFrameResult {
         cameraWorld: [cameraWorld[0], cameraWorld[1], cameraWorld[2]],
         cameraLocal: [cameraLocal[0], cameraLocal[1], cameraLocal[2]],
         shiftCount,
+        rebaseEpoch,
         lastShiftDelta: [lastShiftDelta[0], lastShiftDelta[1], lastShiftDelta[2]],
       };
+    }
+
+    function getRebaseEpoch(): number {
+      return rebaseEpoch;
+    }
+
+    function getRebaseSignal(): AbortSignal | undefined {
+      return rebaseAbort ? rebaseAbort.signal : undefined;
     }
 
     return {
       update,
       setOrigin,
       getState,
+      getRebaseEpoch,
+      getRebaseSignal,
       rebasePoint,
       rebasePoint64,
       rebaseCellPosition,
@@ -904,6 +946,7 @@ interface FloatingOriginRebaseFrameResult {
         cameraWorld: [0, 0, 0],
         cameraLocal: [0, 0, 0],
         shiftCount: 0,
+        rebaseEpoch: 0,
         localViewMatrix: new Float32Array(16),
         cameraRelativeViewMatrix: new Float32Array(16),
         rebasedObjects: [],
@@ -977,6 +1020,7 @@ interface FloatingOriginRebaseFrameResult {
       cameraWorld: camWorld,
       cameraLocal: shiftRes.cameraLocal,
       shiftCount: shiftRes.shiftCount,
+      rebaseEpoch: shiftRes.rebaseEpoch,
       localViewMatrix,
       cameraRelativeViewMatrix,
       rebasedObjects,

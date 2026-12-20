@@ -22,6 +22,90 @@
     return "";
   }
 
+  function sceneWebGPUNormalizeGamutMode(value: unknown): number {
+    if (value === 1 || value === true) return 1;
+    var normalized = String(value || "").trim().toLowerCase();
+    return normalized === "p3" || normalized === "display-p3" ? 1 : 0;
+  }
+
+  function sceneWebGPUNormalizeEDRHeadroom(value: unknown): number {
+    var headroom = Number(value);
+    return Number.isFinite(headroom) ? Math.max(1, Math.min(16, headroom)) : 1;
+  }
+
+  // Returns presentParams.w: 0 preserves the exact SDR [0,1] clamp; >1 enables extended linear range.
+  function sceneWebGPUCanvasEDRHeadroom(toneMappingMode: unknown, explicitHeadroom?: unknown): number {
+    if (sceneWebGPUCanvasToneMappingMode(toneMappingMode) !== "extended") return 0;
+    if (explicitHeadroom !== undefined && explicitHeadroom !== null) {
+      var parsed = Number(explicitHeadroom);
+      if (Number.isFinite(parsed)) {
+        return parsed > 1 ? Math.min(16, parsed) : 0;
+      }
+    }
+    return 4;
+  }
+
+  function sceneWebGPULinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number] {
+    var r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
+    var g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
+    var b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
+    return [
+      (0.82259287 * r + 0.17753395 * g) / 1.00012682,
+      (0.03319951 * r + 0.96678350 * g) / 0.99998301,
+      (0.01708535 * r + 0.07239572 * g + 0.91030148 * b) / 0.99978255,
+    ];
+  }
+
+  function sceneWebGPULinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, number] {
+    var p3r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
+    var p3g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
+    var p3b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
+    var a = 0.82259287 / 1.00012682, b = 0.17753395 / 1.00012682;
+    var c = 0.03319951 / 0.99998301, d = 0.96678350 / 0.99998301;
+    var e = 0.01708535 / 0.99978255, f = 0.07239572 / 0.99978255, g = 0.91030148 / 0.99978255;
+    var determinant = a * d - b * c;
+    var r = (d * p3r - b * p3g) / determinant;
+    var green = (a * p3g - c * p3r) / determinant;
+    return [r, green, (p3b - e * r - f * green) / g];
+  }
+
+  function sceneWebGPUMapLinearDisplayP3Gamut(rgb: ArrayLike<number>, edrHeadroom: number = 1): [number, number, number] {
+    var r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
+    var g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
+    var b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
+    var headroom = sceneWebGPUNormalizeEDRHeadroom(edrHeadroom);
+    if (r >= 0 && g >= 0 && b >= 0 && r <= headroom && g <= headroom && b <= headroom) return [r, g, b];
+    var weightSum = 0.22897456 + 0.69173852 + 0.07928691;
+    var luminance = Math.max(0, Math.min(headroom,
+      (0.22897456 * r + 0.69173852 * g + 0.07928691 * b) / weightSum));
+    var dr = r - luminance, dg = g - luminance, db = b - luminance;
+    var low = 0, high = 1;
+    for (var step = 0; step < 24; step++) {
+      var chroma = (low + high) * 0.5;
+      var cr = luminance + chroma * dr;
+      var cg = luminance + chroma * dg;
+      var cb = luminance + chroma * db;
+      if (cr >= 0 && cg >= 0 && cb >= 0 && cr <= headroom && cg <= headroom && cb <= headroom) low = chroma;
+      else high = chroma;
+    }
+    return [
+      Math.max(0, Math.min(headroom, luminance + low * dr)),
+      Math.max(0, Math.min(headroom, luminance + low * dg)),
+      Math.max(0, Math.min(headroom, luminance + low * db)),
+    ];
+  }
+
+  function sceneWebGPUPostfxColorVector(rgb: ArrayLike<number>, gamutMode: unknown = 0, edrHeadroom: number = 1): [number, number, number] {
+    if (sceneWebGPUNormalizeGamutMode(gamutMode) === 0) {
+      return [
+        Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0,
+        Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0,
+        Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0,
+      ];
+    }
+    return sceneWebGPUMapLinearDisplayP3Gamut(sceneWebGPULinearSRGBToDisplayP3(rgb), edrHeadroom);
+  }
+
   function sceneWebGPUCanvasPowerPreference(value: any) {
     var normalized = String(value || "").trim().toLowerCase();
     if (normalized === "high-performance" || normalized === "low-power") {

@@ -5,6 +5,13 @@ These are the guides, by topic. The [package map](packages.md) shows where each 
 islands, the CLI). The [package table](../README.md#packages) lists the main packages.
 The hosted docs site is gosx.m31labs.dev.
 
+## First hour: Go to a playable Scene3D game
+
+1. Start with the [Game kit](game-kit.md) guide to create a Go game and connect its input, update, and draw loop.
+2. Add a Scene3D scene and camera, then follow [Start a WebXR session](scene3d-xr.md) only if you want headset controls; a playable desktop build needs no XR setup.
+3. Use [Compare renderers](scene3d-renderers.md) to choose WebGPU with WebGL2 fallback, and [Readiness](scene3d-readiness.md) to handle loading before enabling play.
+4. Run the app locally, make one input change affect the scene, and verify it in the browser before adding assets or effects. Keep [game performance](game-performance.md) and [graphics recovery](scene3d-graphics-recovery.md) handy when tuning.
+
 - [OpenGame adapter](opengame.md): run a Go WebAssembly game on OpenGame (ready, pause, mute, player, fullscreen, events) with no JavaScript.
 - [Package map](packages.md): every importable package, with its layer, stability tier and whether it has Go files for js/wasm. Generated from the tree.
 - [v0.62+ capabilities developer guide](lazy-scene3d-features.md): AOT islands, streaming SSR, typed RPC, GSXR signals, HTMLSurface v2, `@scene3d` v2, Selena ABI v3 / Elio Synth, content-gated WebGPU pipelines, 64-bit floating origin, Worklet HRTF audio, motion studio, and rollback/edge deployment.

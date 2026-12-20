@@ -29,9 +29,12 @@ import (
 )
 
 const (
-	defaultPollInterval  = 500 * time.Millisecond
-	defaultWatchDebounce = 75 * time.Millisecond
-	defaultListenAddr    = ":3000"
+	defaultPollInterval     = 150 * time.Millisecond
+	defaultMaxPollInterval  = 600 * time.Millisecond
+	defaultWatchDebounce    = 25 * time.Millisecond
+	defaultMaxWatchDebounce = 150 * time.Millisecond
+	defaultIdleBackoffAfter = 2
+	defaultListenAddr       = ":3000"
 )
 
 const inspectorMotionPath = "/gosx/dev/devtools-inspector-motion.js"
@@ -113,9 +116,17 @@ type Server struct {
 	// ElioChange rebuilds the artifacts of changed .elio sources and returns
 	// the updated compute modules/kernels. When set, a change that touches
 	// only .elio files is hot-swapped into the page instead of reloading it.
-	ElioChange     func([]string) ([]ElioUpdate, error)
-	PollInterval   time.Duration
-	SceneInspector bool
+	ElioChange      func([]string) ([]ElioUpdate, error)
+	PollInterval    time.Duration
+	MaxPollInterval time.Duration
+	// WatchDebounce sets the quiet window used by the fsnotify watcher to
+	// coalesce rapid edit bursts before running preflight/hot-swap. Defaults to
+	// 25ms when unset.
+	WatchDebounce time.Duration
+	// MaxWatchDebounce bounds how long a continuous burst of fsnotify events
+	// can defer flushing. Defaults to 6x WatchDebounce (150ms when unset).
+	MaxWatchDebounce time.Duration
+	SceneInspector   bool
 	// DisableInspector opts out of auto-injecting the dev inspector
 	// overlay script into dev HTML responses.
 	DisableInspector bool
@@ -772,20 +783,17 @@ func (s *Server) watchWithPolling(stop <-chan struct{}) {
 		return
 	}
 
-	interval := s.PollInterval
-	if interval <= 0 {
-		interval = defaultPollInterval
-	}
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	baseInterval, maxInterval := s.pollIntervals()
+	backoff := newPollBackoff(baseInterval, maxInterval, defaultIdleBackoffAfter)
+	timer := time.NewTimer(backoff.currentInterval())
+	defer stopWatchTimer(timer)
 	refreshFailed := false
 
 	for {
 		select {
 		case <-stop:
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			nextTargets, refreshErr := s.refreshDependencyWatchTargetsWithError(targets)
 			refreshTransition := (refreshErr != nil) != refreshFailed
 			refreshFailed = refreshErr != nil
@@ -793,6 +801,7 @@ func (s *Server) watchWithPolling(stop <-chan struct{}) {
 			next, err := watchedSourceSnapshotForTargets(s.Dir, targets)
 			if err != nil {
 				s.logf("snapshot failed: %v", err)
+				timer.Reset(backoff.next(false))
 				continue
 			}
 			changed := changedWatchedPaths(snapshot, next)
@@ -800,6 +809,7 @@ func (s *Server) watchWithPolling(stop <-chan struct{}) {
 				changed = sortedStringUnion(changed, []string{dependencyRefreshMarker(s.Dir, targets)})
 			}
 			if len(changed) == 0 {
+				timer.Reset(backoff.next(false))
 				continue
 			}
 			// Acknowledge exactly the filesystem state that produced this
@@ -809,6 +819,7 @@ func (s *Server) watchWithPolling(stop <-chan struct{}) {
 			// post-handler snapshot.
 			snapshot = next
 			s.handleProjectChange(changed)
+			timer.Reset(backoff.next(true))
 		}
 	}
 }
@@ -837,6 +848,7 @@ func (s *Server) watchWithFSNotify(stop <-chan struct{}) error {
 		return fmt.Errorf("initial dependency snapshot: %w", err)
 	}
 
+	coalescer := newDebounceCoalescer(s.debounceIntervals())
 	var (
 		timer         *time.Timer
 		timerC        <-chan time.Time
@@ -847,18 +859,13 @@ func (s *Server) watchWithFSNotify(stop <-chan struct{}) error {
 		if timer == nil {
 			return
 		}
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
+		stopWatchTimer(timer)
 		timer = nil
 		timerC = nil
 	}
-	resetTimer := func() {
+	resetTimer := func(delay time.Duration) {
 		stopTimer()
-		timer = time.NewTimer(defaultWatchDebounce)
+		timer = time.NewTimer(delay)
 		timerC = timer.C
 	}
 	addPending := func(paths []string) bool {
@@ -877,23 +884,28 @@ func (s *Server) watchWithFSNotify(stop <-chan struct{}) error {
 		return added
 	}
 	queuePending := func(paths []string) {
-		if addPending(paths) {
-			resetTimer()
+		if len(paths) == 0 {
+			return
+		}
+		added := addPending(paths)
+		if len(pending) == 0 {
+			return
+		}
+		if delay, shouldReset := coalescer.schedule(time.Now(), added); shouldReset {
+			resetTimer(delay)
 		}
 	}
 	defer stopTimer()
-	repairInterval := s.PollInterval
-	if repairInterval <= 0 {
-		repairInterval = defaultPollInterval
-	}
-	repairTicker := time.NewTicker(repairInterval)
-	defer repairTicker.Stop()
+	repairBase, repairMax := s.pollIntervals()
+	repairBackoff := newPollBackoff(repairBase, repairMax, defaultIdleBackoffAfter)
+	repairTimer := time.NewTimer(repairBackoff.currentInterval())
+	defer stopWatchTimer(repairTimer)
 
 	for {
 		select {
 		case <-stop:
 			return nil
-		case <-repairTicker.C:
+		case <-repairTimer.C:
 			previousRefreshFailed := refreshFailed
 			nextTargets, refreshErr := s.reconcileDependencyWatchTargetsWithError(watcher, targets)
 			targets = nextTargets
@@ -902,6 +914,7 @@ func (s *Server) watchWithFSNotify(stop <-chan struct{}) error {
 			nextSnapshot, snapshotErr := dependencySourceSnapshotForTargets(targets)
 			if snapshotErr != nil {
 				s.logf("dependency catch-up snapshot failed: %v", snapshotErr)
+				repairTimer.Reset(repairBackoff.next(false))
 				continue
 			}
 			changed := changedWatchedPaths(dependencySnapshot, nextSnapshot)
@@ -910,6 +923,7 @@ func (s *Server) watchWithFSNotify(stop <-chan struct{}) error {
 			}
 			dependencySnapshot = nextSnapshot
 			queuePending(changed)
+			repairTimer.Reset(repairBackoff.next(len(changed) > 0))
 		case err, ok := <-watcher.Errors:
 			if !ok {
 				return nil
@@ -952,6 +966,7 @@ func (s *Server) watchWithFSNotify(stop <-chan struct{}) error {
 		case <-timerC:
 			timer = nil
 			timerC = nil
+			coalescer.flushed()
 			if len(pending) == 0 {
 				continue
 			}

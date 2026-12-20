@@ -14,6 +14,10 @@ const (
 	// MaxReflectionRays is the fixed number of early-reflection probe directions
 	// traced from the sound source.
 	MaxReflectionRays = 10
+
+	// DefaultMaxOcclusionRaysPerTick is the default ray/probe budget applied
+	// by OcclusionScheduler when MaxRaysPerTick is unspecified.
+	DefaultMaxOcclusionRaysPerTick = 64
 )
 
 // RaycastHit describes a geometry intersection along an acoustic probe ray.
@@ -168,8 +172,29 @@ func (s *OcclusionSolver) Solve(listener, source game.Vec3, raycast RaycastFunc)
 // SolveInto populates out with direct multi-ray occlusion and early reflections
 // without allocating.
 func (s *OcclusionSolver) SolveInto(listener, source game.Vec3, raycast RaycastFunc, out *OcclusionResult) {
+	s.solveIntoBudgeted(listener, source, raycast, out, -1, true, false)
+}
+
+func (s *OcclusionSolver) solveIntoBudgeted(
+	listener, source game.Vec3,
+	raycast RaycastFunc,
+	out *OcclusionResult,
+	rayBudget int,
+	allowReflections bool,
+	keepExistingReflections bool,
+) int {
 	if out == nil {
-		return
+		return 0
+	}
+	var prevReflGain float64
+	var prevReflDelay float64
+	var prevReflCount int
+	var prevRefls [MaxReflectionRays]EarlyReflection
+	if keepExistingReflections {
+		prevReflGain = out.EarlyReflectionGain
+		prevReflDelay = out.EarlyReflectionDelay
+		prevReflCount = out.ReflectionCount
+		prevRefls = out.Reflections
 	}
 	*out = OcclusionResult{}
 	cfg := s.Config.withDefaults()
@@ -183,8 +208,18 @@ func (s *OcclusionSolver) SolveInto(listener, source game.Vec3, raycast RaycastF
 		out.Occlusion = 0
 		out.CutoffHz = OcclusionCutoffHz(0)
 		out.DirectGain = 1
-		return
+		if keepExistingReflections {
+			out.EarlyReflectionGain = prevReflGain
+			out.EarlyReflectionDelay = prevReflDelay
+			out.ReflectionCount = prevReflCount
+			out.Reflections = prevRefls
+		}
+		return 0
 	}
+
+	raysUsed := 0
+	raysRemaining := rayBudget
+	hasBudget := rayBudget >= 0
 
 	// Build orthonormal aperture basis perpendicular to listener -> source.
 	ref := game.Vec3{Y: 1}
@@ -196,15 +231,30 @@ func (s *OcclusionSolver) SolveInto(listener, source game.Vec3, raycast RaycastF
 
 	// Center ray carries weight 2.0; peripheral aperture rays carry weight 1.0.
 	const centerWeight = 2.0
-	weightedTrans := centerWeight * evalDirectRay(listener, source, cfg, raycast)
-	totalWeight := centerWeight
+	var weightedTrans float64
+	var totalWeight float64
+	if !hasBudget || raysRemaining >= 1 {
+		weightedTrans = centerWeight * evalDirectRay(listener, source, cfg, raycast)
+		totalWeight = centerWeight
+		raysUsed++
+		if hasBudget {
+			raysRemaining--
+		}
+	}
 
 	periphCount := cfg.ProbeRayCount - 1
 	for i := 0; i < periphCount; i++ {
+		if hasBudget && raysRemaining < 1 {
+			break
+		}
 		angle := 2.0 * math.Pi * float64(i) / float64(periphCount)
 		offset := vecAddScale(vecAddScale(source, right, math.Cos(angle)*cfg.SourceRadius), up, math.Sin(angle)*cfg.SourceRadius)
 		weightedTrans += evalDirectRay(listener, offset, cfg, raycast)
 		totalWeight += 1.0
+		raysUsed++
+		if hasBudget {
+			raysRemaining--
+		}
 	}
 
 	if totalWeight > 0 {
@@ -216,14 +266,33 @@ func (s *OcclusionSolver) SolveInto(listener, source game.Vec3, raycast RaycastF
 	out.CutoffHz = OcclusionCutoffHz(out.Occlusion)
 	out.DirectGain = cfg.MinDirectGain + (1.0-cfg.MinDirectGain)*out.Transmittance
 
+	if !allowReflections {
+		if keepExistingReflections {
+			out.EarlyReflectionGain = prevReflGain
+			out.EarlyReflectionDelay = prevReflDelay
+			out.ReflectionCount = prevReflCount
+			out.Reflections = prevRefls
+		}
+		return raysUsed
+	}
+
 	// First-order early reflections traced from source -> wall -> listener.
 	var sumG2 float64
 	var weightedDelay float64
 	var sumG float64
 
 	for k := 0; k < MaxReflectionRays; k++ {
+		// Reserve up to 2 rays per probe (probe + optional visibility check) so
+		// we never exceed the budget or treat an unchecked visibility ray as clear.
+		if hasBudget && raysRemaining < 2 {
+			break
+		}
 		dir := reflectionProbeDirs[k]
 		hit, ok := raycast(source, dir, cfg.MaxReflectionDistance)
+		raysUsed++
+		if hasBudget {
+			raysRemaining--
+		}
 		if !ok || hit.Distance <= cfg.HitEpsilon || hit.Distance >= cfg.MaxReflectionDistance {
 			continue
 		}
@@ -248,7 +317,12 @@ func (s *OcclusionSolver) SolveInto(listener, source game.Vec3, raycast RaycastF
 		visMax := dPL - cfg.HitEpsilon
 		visScale := 1.0
 		if visMax > cfg.HitEpsilon {
-			if visHit, blocked := raycast(originBounce, toListener, visMax); blocked && visHit.Distance > cfg.HitEpsilon && visHit.Distance < visMax {
+			visHit, blocked := raycast(originBounce, toListener, visMax)
+			raysUsed++
+			if hasBudget {
+				raysRemaining--
+			}
+			if blocked && visHit.Distance > cfg.HitEpsilon && visHit.Distance < visMax {
 				visScale = clamp01(visHit.Transmittance)
 				if visScale <= 0 {
 					continue
@@ -304,6 +378,7 @@ func (s *OcclusionSolver) SolveInto(listener, source game.Vec3, raycast RaycastF
 		out.EarlyReflectionGain = clamp01(math.Sqrt(sumG2))
 		out.EarlyReflectionDelay = weightedDelay / sumG
 	}
+	return raysUsed
 }
 
 func evalDirectRay(listener, target game.Vec3, cfg OcclusionConfig, raycast RaycastFunc) float64 {
@@ -346,4 +421,306 @@ func ApplyOcclusion(v *SFXVoice, res OcclusionResult) error {
 		return nil
 	}
 	return v.ApplyOcclusionResult(res)
+}
+
+// OcclusionScheduleConfig bounds per-tick acoustic occlusion raycast work
+// across large scenes while providing priority and round-robin fairness.
+type OcclusionScheduleConfig struct {
+	MaxRaysPerTick           int     // Hard cap on raycast calls executed per Step (<= 0 uses DefaultMaxOcclusionRaysPerTick).
+	MaxSourcesPerTick        int     // Optional cap on sources refreshed per Step (<= 0 unlimited beyond MaxRaysPerTick).
+	DisableReflections       bool    // Trace direct occlusion rays only when true.
+	SmoothingHalfLifeSeconds float64 // Exponential smoothing half-life applied every Step (<= 0 snaps immediately).
+}
+
+func (c OcclusionScheduleConfig) withDefaults() OcclusionScheduleConfig {
+	if c.MaxRaysPerTick <= 0 {
+		c.MaxRaysPerTick = DefaultMaxOcclusionRaysPerTick
+	}
+	if c.MaxSourcesPerTick < 0 {
+		c.MaxSourcesPerTick = 0
+	}
+	if c.SmoothingHalfLifeSeconds < 0 || math.IsNaN(c.SmoothingHalfLifeSeconds) || math.IsInf(c.SmoothingHalfLifeSeconds, 0) {
+		c.SmoothingHalfLifeSeconds = 0
+	}
+	return c
+}
+
+// OcclusionScheduleStats reports work performed during a scheduler Step.
+type OcclusionScheduleStats struct {
+	Tick           uint64
+	ActiveSources  int
+	SourcesChecked int
+	RaysUsed       int
+	RayBudget      int
+	PendingSources int
+}
+
+type scheduledOcclusionSource struct {
+	id              uint64
+	pos             game.Vec3
+	priority        float64
+	hasSolved       bool
+	lastUpdatedTick uint64
+	target          OcclusionResult
+	current         OcclusionResult
+	pickedTick      uint64
+}
+
+// OcclusionScheduler schedules multi-source acoustic occlusion solves under a
+// fixed per-tick ray/probe budget using priority weighting with aging and
+// round-robin tie breaking so high-priority sources stay responsive and no
+// source starves.
+type OcclusionScheduler struct {
+	solver    *OcclusionSolver
+	Config    OcclusionScheduleConfig
+	sources   []scheduledOcclusionSource
+	indexByID map[uint64]int
+	tick      uint64
+	stats     OcclusionScheduleStats
+}
+
+// NewOcclusionScheduler constructs a budgeted occlusion scheduler around solver.
+// If solver is nil, a default OcclusionSolver is created.
+func NewOcclusionScheduler(solver *OcclusionSolver, cfg OcclusionScheduleConfig) *OcclusionScheduler {
+	if solver == nil {
+		solver = NewOcclusionSolver(OcclusionConfig{})
+	}
+	return &OcclusionScheduler{
+		solver:    solver,
+		Config:    cfg.withDefaults(),
+		indexByID: make(map[uint64]int),
+	}
+}
+
+func normalizeSourcePriority(priority float64) float64 {
+	if priority <= 0 || math.IsNaN(priority) || math.IsInf(priority, 0) {
+		return 1.0
+	}
+	return priority
+}
+
+// SetSource registers or updates a tracked acoustic source position and
+// scheduling priority weight (<= 0 defaults to 1.0).
+func (s *OcclusionScheduler) SetSource(id uint64, pos game.Vec3, priority float64) {
+	if s == nil {
+		return
+	}
+	p := normalizeSourcePriority(priority)
+	if idx, ok := s.indexByID[id]; ok {
+		s.sources[idx].pos = pos
+		s.sources[idx].priority = p
+		return
+	}
+	s.indexByID[id] = len(s.sources)
+	s.sources = append(s.sources, scheduledOcclusionSource{
+		id:       id,
+		pos:      pos,
+		priority: p,
+	})
+}
+
+// Remove stops tracking the source with the given ID.
+func (s *OcclusionScheduler) Remove(id uint64) bool {
+	if s == nil {
+		return false
+	}
+	idx, ok := s.indexByID[id]
+	if !ok {
+		return false
+	}
+	last := len(s.sources) - 1
+	if idx != last {
+		moved := s.sources[last]
+		s.sources[idx] = moved
+		s.indexByID[moved.id] = idx
+	}
+	s.sources[last] = scheduledOcclusionSource{}
+	s.sources = s.sources[:last]
+	delete(s.indexByID, id)
+	return true
+}
+
+// Clear removes all tracked sources and resets the tick counter.
+func (s *OcclusionScheduler) Clear() {
+	if s == nil {
+		return
+	}
+	s.sources = s.sources[:0]
+	for k := range s.indexByID {
+		delete(s.indexByID, k)
+	}
+	s.tick = 0
+	s.stats = OcclusionScheduleStats{}
+}
+
+// Count returns the number of currently tracked sources.
+func (s *OcclusionScheduler) Count() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.sources)
+}
+
+// Stats returns metrics from the most recent Step.
+func (s *OcclusionScheduler) Stats() OcclusionScheduleStats {
+	if s == nil {
+		return OcclusionScheduleStats{}
+	}
+	return s.stats
+}
+
+// Result returns the latest smoothed OcclusionResult for id. The boolean is
+// false if id is not registered or has not yet been solved.
+func (s *OcclusionScheduler) Result(id uint64) (OcclusionResult, bool) {
+	if s == nil {
+		return OcclusionResult{}, false
+	}
+	idx, ok := s.indexByID[id]
+	if !ok || !s.sources[idx].hasSolved {
+		return OcclusionResult{}, false
+	}
+	return s.sources[idx].current, true
+}
+
+func distSq3(a, b game.Vec3) float64 {
+	dx := a.X - b.X
+	dy := a.Y - b.Y
+	dz := a.Z - b.Z
+	return dx*dx + dy*dy + dz*dz
+}
+
+func betterCandidate(a, b *scheduledOcclusionSource, tick uint64, listener game.Vec3) bool {
+	// Always solve never-solved sources first so new sounds start accurate.
+	if a.hasSolved != b.hasSolved {
+		return !a.hasSolved
+	}
+	if !a.hasSolved {
+		if a.priority != b.priority {
+			return a.priority > b.priority
+		}
+		da := distSq3(a.pos, listener)
+		db := distSq3(b.pos, listener)
+		if da != db {
+			return da < db
+		}
+		return a.id < b.id
+	}
+	waitA := tick - a.lastUpdatedTick
+	waitB := tick - b.lastUpdatedTick
+	scoreA := float64(waitA) * a.priority
+	scoreB := float64(waitB) * b.priority
+	if scoreA != scoreB {
+		return scoreA > scoreB
+	}
+	// Exact round-robin tie break: whichever source waited more ticks goes first.
+	if waitA != waitB {
+		return waitA > waitB
+	}
+	da := distSq3(a.pos, listener)
+	db := distSq3(b.pos, listener)
+	if da != db {
+		return da < db
+	}
+	return a.id < b.id
+}
+
+// Step refreshes the highest-ranked tracked sources within MaxRaysPerTick (and
+// optional MaxSourcesPerTick), advances exponential smoothing for all solved
+// sources, and performs zero heap allocations.
+func (s *OcclusionScheduler) Step(listener game.Vec3, dtSeconds float64, raycast RaycastFunc) OcclusionScheduleStats {
+	if s == nil {
+		return OcclusionScheduleStats{}
+	}
+	cfg := s.Config.withDefaults()
+	s.Config = cfg
+	s.tick++
+	tick := s.tick
+
+	if s.solver == nil {
+		s.solver = NewOcclusionSolver(OcclusionConfig{})
+	}
+	solverCfg := s.solver.Config.withDefaults()
+	directCost := solverCfg.ProbeRayCount
+	raysRemaining := cfg.MaxRaysPerTick
+	maxSources := len(s.sources)
+	if cfg.MaxSourcesPerTick > 0 && cfg.MaxSourcesPerTick < maxSources {
+		maxSources = cfg.MaxSourcesPerTick
+	}
+	// Minimum rays required before starting another source solve. If the total
+	// per-tick budget is smaller than ProbeRayCount, still allow a single
+	// truncated direct solve so the scheduler never deadlocks.
+	minRaysToStart := directCost
+	if minRaysToStart > cfg.MaxRaysPerTick {
+		minRaysToStart = cfg.MaxRaysPerTick
+	}
+
+	sourcesChecked := 0
+	raysUsed := 0
+	for sourcesChecked < maxSources {
+		if raycast != nil && raysRemaining < minRaysToStart {
+			break
+		}
+		bestIdx := -1
+		for i := range s.sources {
+			cand := &s.sources[i]
+			if cand.pickedTick == tick {
+				continue
+			}
+			if bestIdx < 0 || betterCandidate(cand, &s.sources[bestIdx], tick, listener) {
+				bestIdx = i
+			}
+		}
+		if bestIdx < 0 {
+			break
+		}
+
+		src := &s.sources[bestIdx]
+		src.pickedTick = tick
+
+		allowRefl := !cfg.DisableReflections
+		keepPrevRefl := false
+		if raycast != nil && allowRefl && src.hasSolved && raysRemaining < directCost+2 {
+			// Tight remaining budget on a previously solved source: refresh
+			// direct occlusion cleanly without clearing existing reflections.
+			allowRefl = false
+			keepPrevRefl = true
+		}
+
+		used := s.solver.solveIntoBudgeted(listener, src.pos, raycast, &src.target, raysRemaining, allowRefl, keepPrevRefl)
+		raysUsed += used
+		raysRemaining -= used
+		if raysRemaining < 0 {
+			raysRemaining = 0
+		}
+
+		if !src.hasSolved {
+			src.current = src.target
+			src.hasSolved = true
+		}
+		src.lastUpdatedTick = tick
+		sourcesChecked++
+	}
+
+	// Smooth all solved sources each tick so transitions stay fluid even between refreshes.
+	for i := range s.sources {
+		src := &s.sources[i]
+		if !src.hasSolved {
+			continue
+		}
+		if cfg.SmoothingHalfLifeSeconds > 0 && dtSeconds > 0 {
+			src.current = SmoothOcclusion(src.current, src.target, dtSeconds, cfg.SmoothingHalfLifeSeconds)
+		} else {
+			src.current = src.target
+		}
+	}
+
+	s.stats = OcclusionScheduleStats{
+		Tick:           tick,
+		ActiveSources:  len(s.sources),
+		SourcesChecked: sourcesChecked,
+		RaysUsed:       raysUsed,
+		RayBudget:      cfg.MaxRaysPerTick,
+		PendingSources: len(s.sources) - sourcesChecked,
+	}
+	return s.stats
 }

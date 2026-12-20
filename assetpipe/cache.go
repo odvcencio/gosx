@@ -36,13 +36,14 @@ type cachedBlobRef struct {
 }
 
 type cachedActionEntry struct {
-	Version  int               `json:"version"`
-	Key      string            `json:"key"`
-	Action   string            `json:"action"`
-	Outputs  []Variant         `json:"outputs,omitempty"`
-	Metrics  map[string]string `json:"metrics,omitempty"`
-	Warnings []string          `json:"warnings,omitempty"`
-	Blobs    []cachedBlobRef   `json:"blobs,omitempty"`
+	Version    int               `json:"version"`
+	Key        string            `json:"key"`
+	Action     string            `json:"action"`
+	Outputs    []Variant         `json:"outputs,omitempty"`
+	Metrics    map[string]string `json:"metrics,omitempty"`
+	Warnings   []string          `json:"warnings,omitempty"`
+	Blobs      []cachedBlobRef   `json:"blobs,omitempty"`
+	SkipReason string            `json:"skipReason,omitempty"`
 }
 
 type cachedModelEntry struct {
@@ -236,11 +237,11 @@ func (c *buildCache) loadAction(key, outDir string) (actionOutcome, []string, bo
 	}
 	metrics["cache"] = "hit"
 	outputs := append([]Variant(nil), entry.Outputs...)
-	return actionOutcome{outputs: outputs, metrics: metrics}, entry.Warnings, true
+	return actionOutcome{outputs: outputs, metrics: metrics, skipReason: entry.SkipReason}, entry.Warnings, true
 }
 
 func (c *buildCache) storeAction(key, action string, outcome actionOutcome, files map[string][]byte, warnings []string) error {
-	if c == nil || key == "" || outcome.skipReason != "" {
+	if c == nil || key == "" {
 		return nil
 	}
 	uris := make([]string, 0, len(files))
@@ -265,13 +266,14 @@ func (c *buildCache) storeAction(key, action string, outcome actionOutcome, file
 		metricsCopy[k] = v
 	}
 	entry := cachedActionEntry{
-		Version:  buildCacheVersion,
-		Key:      key,
-		Action:   action,
-		Outputs:  outcome.outputs,
-		Metrics:  metricsCopy,
-		Warnings: warnings,
-		Blobs:    blobs,
+		Version:    buildCacheVersion,
+		Key:        key,
+		Action:     action,
+		Outputs:    outcome.outputs,
+		Metrics:    metricsCopy,
+		Warnings:   warnings,
+		Blobs:      blobs,
+		SkipReason: outcome.skipReason,
 	}
 	raw, err := json.Marshal(entry)
 	if err != nil {

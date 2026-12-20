@@ -68,6 +68,21 @@ interface GPUBVHBufferSet {
   materials: any;
 }
 
+interface GPUBVHDirtyEpochs {
+  topologyEpoch: number;
+  instanceEpoch: number;
+  dirtyEpoch: number;
+  dirtyInstanceMask: number;
+  fullReset: boolean;
+}
+
+interface GPUBVHUpdateMeta {
+  topology?: boolean;
+  instance?: boolean;
+  dirtyInstanceMask?: number;
+  fullReset?: boolean;
+}
+
 interface GPUBVHStats {
   nodeCount: number;
   triIndexCount: number;
@@ -77,16 +92,27 @@ interface GPUBVHStats {
   digestHex: string;
   worldMin: [number, number, number];
   worldMax: [number, number, number];
+  topologyEpoch: number;
+  instanceEpoch: number;
+  dirtyEpoch: number;
 }
 
 interface GPUBVHResourceHandle {
-  update: (packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array) => void;
+  update: (packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array, meta?: GPUBVHUpdateMeta) => void;
   getBuffers: () => GPUBVHBufferSet;
   getBindGroupLayout: (device?: any, visibility?: number) => any;
   createBindGroup: (device?: any, layout?: any) => any;
   getPack: () => GPUBVHPackData;
   /** After editing getPack().triangles, refit bounds and upload changed rows. */
   refitDirty: (ids: readonly number[] | Uint32Array) => number;
+  /** Monotonic counter incremented on BVH topology/rebuild/full-pack updates. */
+  getTopologyEpoch: () => number;
+  /** Monotonic counter incremented on instance/refit updates. */
+  getInstanceEpoch: () => number;
+  /** Monotonic counter incremented on any topology or instance mutation. */
+  getDirtyEpoch: () => number;
+  /** Snapshot of monotonic dirty epochs and last dirty instance bitmask. */
+  getDirtyEpochs: () => GPUBVHDirtyEpochs;
   stats: () => GPUBVHStats;
   dispose: () => void;
   isDisposed: () => boolean;
@@ -895,26 +921,20 @@ interface GPUBVHResourceHandle {
     let currentPack = normalizePackInput(packOrBytes);
     const dirty: GPUBVHDirtyIndex = {};
     let disposed = false;
-    let cachedLayout: any = null;
+    const bglCache: { layout: any } = { layout: null };
     let cachedBindGroup: any = null;
+    let topologyEpoch = 1;
+    let instanceEpoch = 0;
+    let dirtyEpoch = 1;
+    let lastDirtyInstanceMask = 0;
+    let lastFullReset = false;
 
     const allocBuffer = (label: string, byteSize: number, usage: number): any => {
       const size = Math.max(16, align16(byteSize));
       return device.createBuffer({ label: prefix + label, size, usage });
     };
 
-    const writeHeaderFull = (buf: any, pack: GPUBVHPackData): void => {
-      const hdr = new ArrayBuffer(48);
-      const u32 = new Uint32Array(hdr);
-      const f32 = new Float32Array(hdr);
-      u32[0] = pack.nodeCount >>> 0;
-      u32[1] = pack.triCount >>> 0;
-      u32[2] = pack.materialCount >>> 0;
-      u32[3] = 0;
-      f32[4] = pack.worldMin[0]; f32[5] = pack.worldMin[1]; f32[6] = pack.worldMin[2]; f32[7] = 0;
-      f32[8] = pack.worldMax[0]; f32[9] = pack.worldMax[1]; f32[10] = pack.worldMax[2]; f32[11] = 0;
-      device.queue.writeBuffer(buf, 0, hdr);
-    };
+    const writeHeaderFull = (buf: any, pack: GPUBVHPackData): void => gpuBvhWriteHeaderFull(device, buf, pack);
 
     const buffers: GPUBVHBufferSet = {
       header: allocBuffer("header", 48, uniformUsage),
@@ -950,24 +970,8 @@ interface GPUBVHResourceHandle {
 
     uploadAll(currentPack);
 
-    const getBindGroupLayout = (dev?: any, visibility?: number): any => {
-      const targetDev = dev || device;
-      if (cachedLayout && targetDev === device && visibility == null) return cachedLayout;
-      const vis = visibility != null ? visibility : GPUShaderStage.COMPUTE | GPUShaderStage.FRAGMENT;
-      const layout = targetDev.createBindGroupLayout({
-        label: prefix + "bgl",
-        entries: [
-          { binding: 0, visibility: vis, buffer: { type: "uniform" } },
-          { binding: 1, visibility: vis, buffer: { type: "read-only-storage" } },
-          { binding: 2, visibility: vis, buffer: { type: "read-only-storage" } },
-          { binding: 3, visibility: vis, buffer: { type: "read-only-storage" } },
-          { binding: 4, visibility: vis, buffer: { type: "read-only-storage" } },
-          { binding: 5, visibility: vis, buffer: { type: "read-only-storage" } },
-        ],
-      });
-      if (targetDev === device && visibility == null) cachedLayout = layout;
-      return layout;
-    };
+    const getBindGroupLayout = (dev?: any, visibility?: number): any =>
+      gpuBvhResolveBindGroupLayout(device, bglCache, prefix, dev, visibility);
 
     const createBindGroup = (dev?: any, layout?: any): any => {
       const targetDev = dev || device;
@@ -989,18 +993,46 @@ interface GPUBVHResourceHandle {
       return bg;
     };
 
+    const getDirtyEpochs = (): GPUBVHDirtyEpochs => ({
+      topologyEpoch,
+      instanceEpoch,
+      dirtyEpoch,
+      dirtyInstanceMask: lastDirtyInstanceMask,
+      fullReset: lastFullReset,
+    });
+
     return {
-      update: (next: GPUBVHPackData | ArrayBuffer | Uint8Array) => {
+      update: (next: GPUBVHPackData | ArrayBuffer | Uint8Array, meta?: GPUBVHUpdateMeta) => {
         if (disposed) return;
         currentPack = normalizePackInput(next);
         dirty.refitter = undefined;
         uploadAll(currentPack);
+        const resolvedMeta = gpuBvhResolveUpdateMeta(meta);
+        if (resolvedMeta.topo) topologyEpoch++;
+        if (resolvedMeta.inst) instanceEpoch++;
+        if (resolvedMeta.topo || resolvedMeta.inst) dirtyEpoch++;
+        lastDirtyInstanceMask = resolvedMeta.dirtyInstanceMask;
+        lastFullReset = resolvedMeta.fullReset;
       },
       getBuffers: () => buffers,
       getBindGroupLayout,
       createBindGroup,
       getPack: () => currentPack,
-      refitDirty: ids => disposed ? 0 : gpuBvhUploadDirty(device, buffers, currentPack, dirty, ids, writeHeaderFull),
+      refitDirty: (ids: readonly number[] | Uint32Array) => {
+        if (disposed) return 0;
+        const written = gpuBvhUploadDirty(device, buffers, currentPack, dirty, ids, writeHeaderFull);
+        if (written > 0) {
+          instanceEpoch++;
+          dirtyEpoch++;
+          lastDirtyInstanceMask = gpuBvhComputeDirtyInstanceMask(currentPack, ids);
+          lastFullReset = false;
+        }
+        return written;
+      },
+      getTopologyEpoch: () => topologyEpoch,
+      getInstanceEpoch: () => instanceEpoch,
+      getDirtyEpoch: () => dirtyEpoch,
+      getDirtyEpochs,
       stats: () => ({
         nodeCount: currentPack.nodeCount,
         triIndexCount: currentPack.triIndexCount,
@@ -1016,6 +1048,9 @@ interface GPUBVHResourceHandle {
         digestHex: currentPack.digestHex,
         worldMin: currentPack.worldMin,
         worldMax: currentPack.worldMax,
+        topologyEpoch,
+        instanceEpoch,
+        dirtyEpoch,
       }),
       dispose: () => {
         if (disposed) return;
@@ -1024,7 +1059,7 @@ interface GPUBVHResourceHandle {
           if (buf && typeof buf.destroy === "function") buf.destroy();
         }
         cachedBindGroup = null;
-        cachedLayout = null;
+        bglCache.layout = null;
       },
       isDisposed: () => disposed,
     };
@@ -1051,6 +1086,58 @@ interface GPUBVHResourceHandle {
     upload,
   };
 })();
+
+function gpuBvhResolveBindGroupLayout(device: any, cache: { layout: any }, prefix: string, dev?: any, visibility?: number): any {
+  const targetDev = dev || device;
+  if (cache.layout && targetDev === device && visibility == null) return cache.layout;
+  const vis = visibility != null ? visibility : GPUShaderStage.COMPUTE | GPUShaderStage.FRAGMENT;
+  const layout = targetDev.createBindGroupLayout({
+    label: prefix + "bgl",
+    entries: [
+      { binding: 0, visibility: vis, buffer: { type: "uniform" } },
+      { binding: 1, visibility: vis, buffer: { type: "read-only-storage" } },
+      { binding: 2, visibility: vis, buffer: { type: "read-only-storage" } },
+      { binding: 3, visibility: vis, buffer: { type: "read-only-storage" } },
+      { binding: 4, visibility: vis, buffer: { type: "read-only-storage" } },
+      { binding: 5, visibility: vis, buffer: { type: "read-only-storage" } },
+    ],
+  });
+  if (targetDev === device && visibility == null) cache.layout = layout;
+  return layout;
+}
+
+function gpuBvhWriteHeaderFull(device: any, buf: any, pack: GPUBVHPackData): void {
+  const hdr = new ArrayBuffer(48);
+  const u32 = new Uint32Array(hdr);
+  const f32 = new Float32Array(hdr);
+  u32[0] = pack.nodeCount >>> 0;
+  u32[1] = pack.triCount >>> 0;
+  u32[2] = pack.materialCount >>> 0;
+  u32[3] = 0;
+  f32[4] = pack.worldMin[0]; f32[5] = pack.worldMin[1]; f32[6] = pack.worldMin[2]; f32[7] = 0;
+  f32[8] = pack.worldMax[0]; f32[9] = pack.worldMax[1]; f32[10] = pack.worldMax[2]; f32[11] = 0;
+  device.queue.writeBuffer(buf, 0, hdr);
+}
+
+function gpuBvhResolveUpdateMeta(meta?: GPUBVHUpdateMeta): { topo: boolean; inst: boolean; fullReset: boolean; dirtyInstanceMask: number } {
+  const topo = meta ? Boolean(meta.topology) : true;
+  const inst = meta ? Boolean(meta.instance) : false;
+  const fullReset = meta?.fullReset != null ? Boolean(meta.fullReset) : topo;
+  const dirtyInstanceMask = (meta?.dirtyInstanceMask != null ? meta.dirtyInstanceMask : (topo ? 0xffffffff : 0)) >>> 0;
+  return { topo, inst, fullReset, dirtyInstanceMask };
+}
+
+function gpuBvhComputeDirtyInstanceMask(pack: GPUBVHPackData, ids: readonly number[] | Uint32Array): number {
+  const triU32 = new Uint32Array(pack.triangles.buffer, pack.triangles.byteOffset, pack.triangles.length);
+  let mask = 0;
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i]!;
+    if (Number.isInteger(id) && id >= 0 && id < pack.triCount) {
+      mask = (mask | (1 << ((triU32[id * 12 + 7] ?? 0) & 31))) >>> 0;
+    }
+  }
+  return mask;
+}
 
 interface GPUBVHMeshInput {
   id?: string;
@@ -1094,6 +1181,11 @@ interface GPUBVHSceneSyncResult {
   updated: boolean;
   dirty: boolean;
   dirtyInstances: number;
+  dirtyInstanceMask: number;
+  topologyEpoch: number;
+  instanceEpoch: number;
+  dirtyEpoch: number;
+  fullReset: boolean;
   blasRebuilt: number;
   tlasRebuilt: number;
   incrementalSkips: number;
@@ -1109,6 +1201,10 @@ interface GPUBVHSceneSync {
   sync: (sceneInput: GPUBVHSceneInput) => GPUBVHSceneSyncResult;
   getHandle: () => GPUBVHResourceHandle;
   getTLASBuffers: () => { nodes: any; instances: any; nodeCount: number; instanceCount: number };
+  getTopologyEpoch: () => number;
+  getInstanceEpoch: () => number;
+  getDirtyEpoch: () => number;
+  getDirtyEpochs: () => GPUBVHDirtyEpochs;
   stats: () => Record<string, unknown>;
   dispose: () => void;
   isDisposed: () => boolean;
@@ -1880,13 +1976,21 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
   let tlasNodeBuffer = device.createBuffer({ label: prefix + "tlas-nodes", size: 32, usage: storageUsage });
   let tlasInstBuffer = device.createBuffer({ label: prefix + "tlas-instances", size: 144, usage: storageUsage });
 
-  const cleanResult = (updated: boolean, dirty: boolean, dirtyInstances: number, blasRebuilt: number, tlasRebuilt: number, instCount: number, triCount: number): GPUBVHSceneSyncResult => ({
-    updated, dirty, dirtyInstances, blasRebuilt, tlasRebuilt, incrementalSkips: st.incrementalSkips,
-    geometryHash: st.prevGeometryHash, instanceCount: instCount, triCount, blasCount: blasCache.size, tlasNodeCount: st.lastTlasNodeCount, handle,
+  const cleanResult = (info: {
+    updated: boolean; dirty: boolean; dirtyInstances: number; dirtyInstanceMask: number;
+    fullReset: boolean; blasRebuilt: number; tlasRebuilt: number; instCount: number; triCount: number;
+  }): GPUBVHSceneSyncResult => ({
+    updated: info.updated, dirty: info.dirty, dirtyInstances: info.dirtyInstances, dirtyInstanceMask: info.dirtyInstanceMask,
+    topologyEpoch: handle.getTopologyEpoch(),
+    instanceEpoch: handle.getInstanceEpoch(),
+    dirtyEpoch: handle.getDirtyEpoch(),
+    fullReset: info.fullReset,
+    blasRebuilt: info.blasRebuilt, tlasRebuilt: info.tlasRebuilt, incrementalSkips: st.incrementalSkips,
+    geometryHash: st.prevGeometryHash, instanceCount: info.instCount, triCount: info.triCount, blasCount: blasCache.size, tlasNodeCount: st.lastTlasNodeCount, handle,
   });
 
   const sync = (sceneInput: GPUBVHSceneInput): GPUBVHSceneSyncResult => {
-    if (st.disposed) return cleanResult(false, false, 0, 0, 0, st.lastInstanceCount, handle.getPack().triCount);
+    if (st.disposed) return cleanResult({ updated: false, dirty: false, dirtyInstances: 0, dirtyInstanceMask: 0, fullReset: false, blasRebuilt: 0, tlasRebuilt: 0, instCount: st.lastInstanceCount, triCount: handle.getPack().triCount });
     st.totalSyncs++;
     const extracted = gpuBvhExtractSceneGeometry(sceneInput || {});
     const matHash = api.buildFromTriangles([], extracted.materials).digestHex as string;
@@ -1896,6 +2000,8 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     nextInstanceHashes.clear();
     const resolved: Array<{ id: string; objectIndex: number; materialIndex: number; blas: GPUBVHBLASRecord; modelMatrix: ArrayLike<number> }> = [];
     let dirtyInstances = 0;
+    let dirtyInstanceMask = 0;
+    let membershipChanged = false;
     for (let i = 0; i < extracted.instances.length; i++) {
       const inst = extracted.instances[i]!, blas = activeBlas.get(inst.meshId!);
       if (!blas || blas.triangles.length === 0) continue;
@@ -1903,14 +2009,27 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
       const instId = inst.id || `inst-${i}`, matIdx = inst.materialIndex ?? 0, objIdx = inst.objectIndex ?? i;
       const ih = gpuBvhHashInstance(instId, blas.hash, mm, matIdx, objIdx);
       nextInstanceHashes.set(instId, ih);
-      if (inst.dirty || prevInstanceHashes.get(instId) !== ih) dirtyInstances++;
+      const prevH = prevInstanceHashes.get(instId);
+      if (prevH === undefined) membershipChanged = true;
+      if (inst.dirty || prevH !== ih) {
+        dirtyInstances++;
+        dirtyInstanceMask = (dirtyInstanceMask | (1 << (objIdx & 31))) >>> 0;
+      }
       resolved.push({ id: instId, objectIndex: objIdx, materialIndex: matIdx, blas, modelMatrix: mm });
     }
-    dirtyInstances += Math.abs(prevInstanceHashes.size - nextInstanceHashes.size);
-    const dirty = Boolean(sceneInput?.forceRebuild) || blasRebuilt > 0 || dirtyInstances > 0 || matDirty || st.totalSyncs === 1;
+    if (prevInstanceHashes.size !== nextInstanceHashes.size) membershipChanged = true;
+    for (const prevId of prevInstanceHashes.keys()) {
+      if (!nextInstanceHashes.has(prevId)) {
+        membershipChanged = true;
+        dirtyInstances++;
+      }
+    }
+    const topologyDirty = Boolean(sceneInput?.forceRebuild) || blasRebuilt > 0 || membershipChanged || st.totalSyncs === 1;
+    const instanceDirty = dirtyInstances > 0 || matDirty;
+    const dirty = topologyDirty || instanceDirty;
     if (!dirty) {
       st.incrementalSkips++; st.lastBlasRebuilt = 0; st.lastTlasRebuilt = 0; st.lastDirtyInstances = 0;
-      return cleanResult(false, false, 0, 0, 0, resolved.length, handle.getPack().triCount);
+      return cleanResult({ updated: false, dirty: false, dirtyInstances: 0, dirtyInstanceMask: 0, fullReset: false, blasRebuilt: 0, tlasRebuilt: 0, instCount: resolved.length, triCount: handle.getPack().triCount });
     }
 
     const tlas = gpuBvhBuildTLAS(resolved);
@@ -1919,21 +2038,27 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     if (tlas.nodes.byteLength > 0) device.queue.writeBuffer(tlasNodeBuffer, 0, tlas.nodes);
     if (tlas.instancesData.byteLength > 0) device.queue.writeBuffer(tlasInstBuffer, 0, tlas.instancesData);
 
+    const fullReset = topologyDirty || matDirty;
+    const effectiveMask = fullReset ? 0xffffffff : (dirtyInstanceMask >>> 0);
     const worldPack = gpuBvhBuildLBVH(gpuBvhBuildWorldTriangles(resolved), extracted.materials);
-    handle.update(worldPack);
+    handle.update(worldPack, { topology: topologyDirty, instance: instanceDirty, dirtyInstanceMask: effectiveMask, fullReset });
     const tmpHashes = prevInstanceHashes;
     prevInstanceHashes = nextInstanceHashes;
     nextInstanceHashes = tmpHashes;
     st.prevMatHash = matHash; st.prevGeometryHash = worldPack.digestHex; st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 1;
     st.lastDirtyInstances = dirtyInstances; st.lastTlasNodeCount = tlas.nodeCount; st.lastInstanceCount = resolved.length;
-    return cleanResult(true, true, dirtyInstances, blasRebuilt, 1, resolved.length, worldPack.triCount);
+    return cleanResult({ updated: true, dirty: true, dirtyInstances, dirtyInstanceMask: effectiveMask, fullReset, blasRebuilt, tlasRebuilt: 1, instCount: resolved.length, triCount: worldPack.triCount });
   };
 
   return {
     sync,
     getHandle: () => handle,
     getTLASBuffers: () => ({ nodes: tlasNodeBuffer, instances: tlasInstBuffer, nodeCount: st.lastTlasNodeCount, instanceCount: st.lastInstanceCount }),
-    stats: () => ({ ...st, blasCount: blasCache.size, bvh: handle.stats() }),
+    getTopologyEpoch: () => handle.getTopologyEpoch(),
+    getInstanceEpoch: () => handle.getInstanceEpoch(),
+    getDirtyEpoch: () => handle.getDirtyEpoch(),
+    getDirtyEpochs: () => handle.getDirtyEpochs(),
+    stats: () => ({ ...st, topologyEpoch: handle.getTopologyEpoch(), instanceEpoch: handle.getInstanceEpoch(), dirtyEpoch: handle.getDirtyEpoch(), blasCount: blasCache.size, bvh: handle.stats() }),
     dispose: () => { if (st.disposed) return; st.disposed = true; handle.dispose(); tlasNodeBuffer?.destroy?.(); tlasInstBuffer?.destroy?.(); blasCache.clear(); prevInstanceHashes.clear(); nextInstanceHashes.clear(); },
     isDisposed: () => st.disposed,
   };

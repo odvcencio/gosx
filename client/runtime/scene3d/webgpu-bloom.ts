@@ -5,11 +5,13 @@ const WGSL_BLOOM_PREFILTER = [
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "  let h = 0.5 / vec2f(textureDimensions(inputTex)); var cs = vec3f(0.0); var ws = 0.0;",
   "  for (var i = 0u; i < 4u; i++) { let o = vec2f(select(-h.x, h.x, (i & 1u) != 0u), select(-h.y, h.y, i >= 2u));",
-  "    let raw = textureSample(inputTex, inputSamp, uv + o).rgb; let safe = vec3f(select(0.0, raw.r, raw.r == raw.r && abs(raw.r) < 65504.0), select(0.0, raw.g, raw.g == raw.g && abs(raw.g) < 65504.0), select(0.0, raw.b, raw.b == raw.b && abs(raw.b) < 65504.0)); let t = clamp(safe, vec3f(0.0), vec3f(64.0)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
+  "    let raw = textureSample(inputTex, inputSamp, uv + o).rgb; let safe = vec3f(select(0.0, raw.r, raw.r == raw.r && abs(raw.r) < 65504.0), select(0.0, raw.g, raw.g == raw.g && abs(raw.g) < 65504.0), select(0.0, raw.b, raw.b == raw.b && abs(raw.b) < 65504.0)); let peakCap = select(64.0, params._pad0, params._pad0 > 0.0 && params._pad0 < 65504.0); let t = clamp(safe, vec3f(0.0), vec3f(peakCap)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
   "  let br = max(color.r, max(color.g, color.b)); let knee = params.value * 0.5;",
   "  let soft = clamp(br - params.value + knee, 0.0, 2.0 * knee); let curved = soft * soft / (4.0 * knee + 1e-4);",
   "  let contribution = max(curved, br - params.value) / max(br, 1e-4);",
-  "  let damp = 1.0 / (1.0 + max(br - 4.0, 0.0) * 0.125); return vec4f(color * contribution * damp, 1.0);",
+  "  let dampStart = select(4.0, params._pad1, params._pad1 > 0.0 && params._pad1 < 65504.0);",
+  "  let dampStrength = select(0.125, params._pad2, params._pad2 >= 0.0 && params._pad2 <= 1.0);",
+  "  let bounded = min(color, vec3f(peakCap)); let damp = 1.0 / (1.0 + max(br - dampStart, 0.0) * dampStrength); return vec4f(bounded * contribution * damp, 1.0);",
   "}",
 ].join("\n");
 const WGSL_BLOOM_DOWNSAMPLE = [
@@ -42,6 +44,18 @@ function createSceneWebGPUMipBloom(host: any) {
     return typeof value === "number" && isFinite(value) ? value : fallback;
   }
 
+  function bloomCalibration(paperWhite: any, edrHeadroom: any) {
+    var white = Number(paperWhite), headroom = Number(edrHeadroom);
+    white = isFinite(white) && white > 0 ? Math.min(65504, Math.max(0.0001, white)) : 1;
+    headroom = isFinite(headroom) && headroom > 0 ? Math.min(1024, Math.max(1, headroom)) : 1;
+    return {
+      paperWhite: white,
+      peakCap: Math.min(65503, 64 * white * headroom),
+      dampStart: Math.min(65503, 4 * white),
+      dampStrength: Math.min(1, 0.125 / headroom),
+    };
+  }
+
   function disposeLevels() { bgs = {};
     for (var i = 0; i < levels.length; i++) { levels[i].base.texture.destroy(); if (levels[i].scratch) levels[i].scratch.texture.destroy(); }
     levels = [];
@@ -69,10 +83,13 @@ function createSceneWebGPUMipBloom(host: any) {
   }
 
   var curEnc: any = null;
-  function pass(name: string, source: string, input: any, output: any, val: number, bloom?: any, bufName?: string, passKey?: string) {
+  function pass(name: string, source: string, input: any, output: any, val: number, bloom?: any, { bufName, passKey, calibration }: { bufName?: string; passKey?: string; calibration?: any } = {}) {
     var dual = !!bloom, layout = dual ? host.compositeLayout() : host.paramsLayout(), pipeline = host.getPipeline(name, source, layout);
     var bk = bufName || name, buffer = host.getParamBuffer(bk, 16);
-    if (!Number.isNaN(val) && lastParams[bk] !== val) { paramData[0] = val; device.queue.writeBuffer(buffer, 0, paramData); lastParams[bk] = val; }
+    var signature = Number.isNaN(val) ? "" : [val, calibration ? calibration.peakCap : 0, calibration ? calibration.dampStart : 0, calibration ? calibration.dampStrength : 0].join(":");
+    if (!Number.isNaN(val) && lastParams[bk] !== signature) { paramData[0] = val;
+      paramData[1] = calibration ? calibration.peakCap : 0; paramData[2] = calibration ? calibration.dampStart : 0; paramData[3] = calibration ? calibration.dampStrength : 0;
+      device.queue.writeBuffer(buffer, 0, paramData); lastParams[bk] = signature; }
     var entries = [{ binding: 0, resource: input }, { binding: 1, resource: host.sampler }];
     if (dual) entries.push({ binding: 2, resource: bloom }, { binding: 3, resource: host.sampler });
     entries.push({ binding: dual ? 4 : 2, resource: { buffer } });
@@ -93,15 +110,18 @@ function createSceneWebGPUMipBloom(host: any) {
       ensureLevels(Math.max(1, Math.floor(args.width * scale)), Math.max(1, Math.floor(args.height * scale)), idx);
       var radius = Math.min(2, Math.max(0.25, (effect.radius > 0 ? number(effect.radius, 5) : 5) / 5));
       curEnc = args.encoder;
-      pass("bloomMipPrefilter", prefilterSource, args.source || args.input, levels[0].base.view, Math.max(0, number(effect.threshold, 0.8)), null, "bloomMipPrefilter-" + idx);
-      for (var i = 1; i < levels.length; i++) pass("bloomMipDownsample", downsampleSource, levels[i - 1].base.view, levels[i].base.view, NaN, null, "", "ds-" + idx + ":" + i);
+      var calibration = bloomCalibration(effect.paperWhite !== undefined ? effect.paperWhite : args.paperWhite,
+        effect.edrHeadroom !== undefined ? effect.edrHeadroom : args.edrHeadroom);
+      var threshold = Math.min(65504, Math.max(0, number(effect.threshold, 0.8)) * calibration.paperWhite);
+      pass("bloomMipPrefilter", prefilterSource, args.source || args.input, levels[0].base.view, threshold, null, { bufName: "bloomMipPrefilter-" + idx, calibration: calibration });
+      for (var i = 1; i < levels.length; i++) pass("bloomMipDownsample", downsampleSource, levels[i - 1].base.view, levels[i].base.view, NaN, null, { bufName: "", passKey: "ds-" + idx + ":" + i });
       var smaller = levels[levels.length - 1].base;
       for (var j = levels.length - 2; j >= 0; j--) {
         var level = levels[j];
-        pass("bloomMipUpsample", upsampleSource, level.base.view, level.scratch.view, radius, smaller.view, "bloomMipUpsample-" + idx, "us-" + idx + ":" + j);
+        pass("bloomMipUpsample", upsampleSource, level.base.view, level.scratch.view, radius, smaller.view, { bufName: "bloomMipUpsample-" + idx, passKey: "us-" + idx + ":" + j });
         smaller = level.scratch;
       }
-      pass("bloomComposite", host.compositeSource, args.input, args.output, number(effect.intensity, 0.5), smaller.view, "bloomMipComposite-" + idx);
+      pass("bloomComposite", host.compositeSource, args.input, args.output, number(effect.intensity, 0.5), smaller.view, { bufName: "bloomMipComposite-" + idx });
       curEnc = null;
       return args.output;
     },

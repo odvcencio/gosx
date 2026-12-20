@@ -48,6 +48,8 @@ func runAssetBuildCommand(args []string, stdout io.Writer) error {
 	maxTextureMB := fs.Float64("max-texture-mb", 0, "budget: GPU texture MiB per model, RGBA8 with mips (0 = unlimited)")
 	maxJoints := fs.Int("max-joints", 0, "budget: joints in the largest skin (0 = unlimited)")
 	maxDrawCalls := fs.Int("max-draw-calls", 0, "budget: draw calls per model (0 = unlimited)")
+	cacheDir := fs.String("cache-dir", "", "directory for the incremental asset build cache")
+	noCache := fs.Bool("no-cache", false, "disable reading and writing the incremental build cache")
 	jsonOut := fs.Bool("json", false, "print the manifest as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -65,6 +67,8 @@ func runAssetBuildCommand(args []string, stdout io.Writer) error {
 			MaxJoints:       *maxJoints,
 			MaxDrawCalls:    *maxDrawCalls,
 		},
+		CacheDir: *cacheDir,
+		NoCache:  *noCache,
 	}
 	if *lods != "" {
 		ratios, err := parseLODRatios(*lods)
@@ -203,6 +207,8 @@ Flags:
   --lod-distance-scale n  scale for switch distances (default %g)
   --max-triangles n       --max-texture-mb n
   --max-joints n          --max-draw-calls n
+  --cache-dir dir         incremental build cache directory
+  --no-cache              disable the incremental build cache
   --json                  print the manifest as JSON
 
 Example:

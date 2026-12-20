@@ -2092,3 +2092,169 @@ func TestListenAndServeBindFailureLeavesNoWatcher(t *testing.T) {
 		t.Fatal("failed ListenAndServe left a registered watcher")
 	}
 }
+
+func TestServerWatchTimingDefaultsAndOverrides(t *testing.T) {
+	var defaults Server
+	base, maxPoll := defaults.pollIntervals()
+	if base != 150*time.Millisecond || maxPoll != 600*time.Millisecond {
+		t.Fatalf("default pollIntervals = (%v, %v), want (150ms, 600ms)", base, maxPoll)
+	}
+	quiet, maxWait := defaults.debounceIntervals()
+	if quiet != 25*time.Millisecond || maxWait != 150*time.Millisecond {
+		t.Fatalf("default debounceIntervals = (%v, %v), want (25ms, 150ms)", quiet, maxWait)
+	}
+
+	explicit := Server{
+		PollInterval:  10 * time.Millisecond,
+		WatchDebounce: 10 * time.Millisecond,
+	}
+	base, maxPoll = explicit.pollIntervals()
+	if base != 10*time.Millisecond || maxPoll != 40*time.Millisecond {
+		t.Fatalf("explicit pollIntervals = (%v, %v), want (10ms, 40ms)", base, maxPoll)
+	}
+	quiet, maxWait = explicit.debounceIntervals()
+	if quiet != 10*time.Millisecond || maxWait != 60*time.Millisecond {
+		t.Fatalf("explicit debounceIntervals = (%v, %v), want (10ms, 60ms)", quiet, maxWait)
+	}
+
+	clamped := Server{
+		PollInterval:     20 * time.Millisecond,
+		MaxPollInterval:  10 * time.Millisecond,
+		WatchDebounce:    30 * time.Millisecond,
+		MaxWatchDebounce: 15 * time.Millisecond,
+	}
+	base, maxPoll = clamped.pollIntervals()
+	if base != 20*time.Millisecond || maxPoll != 20*time.Millisecond {
+		t.Fatalf("clamped pollIntervals = (%v, %v), want (20ms, 20ms)", base, maxPoll)
+	}
+	quiet, maxWait = clamped.debounceIntervals()
+	if quiet != 30*time.Millisecond || maxWait != 30*time.Millisecond {
+		t.Fatalf("clamped debounceIntervals = (%v, %v), want (30ms, 30ms)", quiet, maxWait)
+	}
+}
+
+func TestPollBackoffAdaptiveStepAndReset(t *testing.T) {
+	b := newPollBackoff(10*time.Millisecond, 40*time.Millisecond, 2)
+	if got := b.currentInterval(); got != 10*time.Millisecond {
+		t.Fatalf("initial interval = %v, want 10ms", got)
+	}
+	wantIdle := []time.Duration{
+		10 * time.Millisecond,
+		20 * time.Millisecond,
+		40 * time.Millisecond,
+		40 * time.Millisecond,
+	}
+	for i, want := range wantIdle {
+		if got := b.next(false); got != want {
+			t.Fatalf("idle step %d = %v, want %v", i+1, got, want)
+		}
+	}
+	if got := b.next(true); got != 10*time.Millisecond {
+		t.Fatalf("after change = %v, want 10ms", got)
+	}
+	if got := b.next(false); got != 10*time.Millisecond {
+		t.Fatalf("first idle after reset = %v, want 10ms", got)
+	}
+	if got := b.next(false); got != 20*time.Millisecond {
+		t.Fatalf("second idle after reset = %v, want 20ms", got)
+	}
+}
+
+func TestDebounceCoalescerCrispAndBounded(t *testing.T) {
+	c := newDebounceCoalescer(25*time.Millisecond, 100*time.Millisecond)
+	t0 := time.Unix(100, 0)
+
+	delay, reset := c.schedule(t0, true)
+	if !reset || delay != 25*time.Millisecond {
+		t.Fatalf("initial schedule = (%v, %v), want (25ms, true)", delay, reset)
+	}
+	delay, reset = c.schedule(t0.Add(15*time.Millisecond), true)
+	if !reset || delay != 25*time.Millisecond {
+		t.Fatalf("coalesced schedule = (%v, %v), want (25ms, true)", delay, reset)
+	}
+	delay, reset = c.schedule(t0.Add(85*time.Millisecond), false)
+	if !reset || delay != 15*time.Millisecond {
+		t.Fatalf("bounded schedule = (%v, %v), want (15ms, true)", delay, reset)
+	}
+	delay, reset = c.schedule(t0.Add(100*time.Millisecond), true)
+	if reset || delay != 0 {
+		t.Fatalf("past maxWait schedule = (%v, %v), want (0, false)", delay, reset)
+	}
+	c.flushed()
+	delay, reset = c.schedule(t0.Add(120*time.Millisecond), true)
+	if !reset || delay != 25*time.Millisecond {
+		t.Fatalf("post-flush schedule = (%v, %v), want (25ms, true)", delay, reset)
+	}
+}
+
+func TestFSNotifyCoalescesRapidEditsWithinMaxDebounce(t *testing.T) {
+	root := t.TempDir()
+	fileA := filepath.Join(root, "a.go")
+	fileB := filepath.Join(root, "b.go")
+	writeTestFile(t, fileA, []byte("package main\n"))
+	writeTestFile(t, fileB, []byte("package main\n"))
+
+	batches := make(chan []string, 8)
+	s := &Server{
+		Dir:              root,
+		PollInterval:     10 * time.Millisecond,
+		WatchDebounce:    25 * time.Millisecond,
+		MaxWatchDebounce: 80 * time.Millisecond,
+		Logf:             func(string, ...any) {},
+		PreflightChange: func(paths []string) error {
+			batches <- append([]string(nil), paths...)
+			return nil
+		},
+		OnChange: func() error { return nil },
+	}
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- s.watchWithFSNotify(stop)
+	}()
+	defer func() {
+		close(stop)
+		if err := <-done; err != nil {
+			t.Errorf("watchWithFSNotify: %v", err)
+		}
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	writeTestFile(t, fileA, []byte("package main\n// edit 1\n"))
+	time.Sleep(5 * time.Millisecond)
+	writeTestFile(t, fileB, []byte("package main\n// edit 1\n"))
+
+	select {
+	case got := <-batches:
+		if !containsString(got, fileA) || !containsString(got, fileB) {
+			t.Fatalf("coalesced batch = %v, want both %s and %s", got, fileA, fileB)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("fsnotify watcher did not emit coalesced batch")
+	}
+
+	// Continuous edits spaced below WatchDebounce must still flush once
+	// MaxWatchDebounce elapses instead of starving indefinitely.
+	firstFlush := make(chan time.Time, 1)
+	streamStart := time.Now()
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for i := 0; i < 20; i++ {
+			writeTestFile(t, fileA, []byte(fmt.Sprintf("package main\n// burst %d\n", i)))
+			time.Sleep(15 * time.Millisecond)
+		}
+	}()
+	select {
+	case <-batches:
+		firstFlush <- time.Now()
+	case <-time.After(2 * time.Second):
+		<-writerDone
+		t.Fatal("fsnotify watcher starved during continuous edit burst")
+	}
+	elapsed := (<-firstFlush).Sub(streamStart)
+	if elapsed >= 300*time.Millisecond {
+		t.Fatalf("continuous burst took %v to flush, expected bounded flush near MaxWatchDebounce", elapsed)
+	}
+	<-writerDone
+}

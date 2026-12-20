@@ -63,6 +63,54 @@ type Wave struct {
 	Cascade, IX, IZ                        int
 }
 
+// Point is a water-frame position in metres.
+type Point struct{ X, Z float64 }
+
+// Sample is the spectral surface at a point. Height is in metres, SlopeX and
+// SlopeZ are dimensionless height derivatives, and Velocity is vertical metres
+// per second.
+type Sample struct {
+	Height, SlopeX, SlopeZ, Velocity float64
+}
+
+// SampleSparse evaluates the complete wave sum at each point without building
+// a spatial grid. The result uses the same cosine phase, travel direction,
+// quantized frequency, and analytic spatial derivatives as the grid spectrum.
+// Its velocity is the analytic time derivative of height.
+func SampleSparse(waves []Wave, points []Point, t float64) []Sample {
+	out := make([]Sample, len(points))
+	SampleSparseInto(waves, points, t, out)
+	return out
+}
+
+// SampleSparseInto evaluates the complete wave sum at each point without
+// building a spatial grid or allocating. dst must have at least len(points)
+// entries; entries past len(points) are left unchanged. Products and sums are
+// deliberately kept in separate rounded operations for deterministic, FMA-free
+// evaluation.
+func SampleSparseInto(waves []Wave, points []Point, t float64, dst []Sample) {
+	if len(dst) < len(points) {
+		panic("oceanspec: short sparse sample destination")
+	}
+	for i, point := range points {
+		dst[i] = Sample{}
+		for _, w := range waves {
+			position := float64(float64(w.DirX*point.X) + float64(w.DirZ*point.Z))
+			arg := float64(float64(w.K*position) - float64(w.Omega*t))
+			arg = float64(arg + w.Phase)
+			sn, cs := det.Sin(arg), det.Cos(arg)
+			height := float64(w.Amplitude * cs)
+			dst[i].Height = float64(dst[i].Height + height)
+			slopeX := float64(float64(float64(w.Amplitude*w.K)*w.DirX) * sn)
+			dst[i].SlopeX = float64(dst[i].SlopeX - slopeX)
+			slopeZ := float64(float64(float64(w.Amplitude*w.K)*w.DirZ) * sn)
+			dst[i].SlopeZ = float64(dst[i].SlopeZ - slopeZ)
+			velocity := float64(float64(w.Amplitude*w.Omega) * sn)
+			dst[i].Velocity = float64(dst[i].Velocity + velocity)
+		}
+	}
+}
+
 // pcg is one step of the PCG output hash (Jarzynski and Olano 2020).
 func pcg(v uint32) uint32 {
 	state := v*747796405 + 2891336453

@@ -33,11 +33,30 @@ type Obstacle struct {
 
 // CarveStats reports incremental carving work done on the latest update.
 type CarveStats struct {
-	DirtyBasePolys  int
-	RebuiltPolys    int
-	TotalCarves     int
-	ActiveObstacles int
+	DirtyBasePolys   int
+	RebuiltPolys     int
+	TotalCarves      int
+	ActiveObstacles  int
+	DirtyRegionCount int
 }
+
+// DirtyRegion describes an axis-aligned world-space region whose obstacle
+// boundaries changed on a DynamicNavMesh.
+type DirtyRegion struct {
+	Min Vec3
+	Max Vec3
+}
+
+type dirtyHistoryEntry struct {
+	rev         uint64
+	regions     []DirtyRegion
+	activePolys []int
+}
+
+const (
+	maxDirtyRegions = 64
+	maxDirtyHistory = 128
+)
 
 type basePolyState struct {
 	poly        Poly
@@ -98,6 +117,16 @@ type DynamicNavMesh struct {
 	vertGridCell  []xzCellKey
 	vertStamp     []int
 	vertStampGen  int
+
+	// Dirty-region and active-polygon revision tracking for incremental consumers.
+	obsRev             uint64
+	historyStartRev    uint64
+	dirtyRegions       []DirtyRegion
+	dirtyHistory       []dirtyHistoryEntry
+	recordingDirtyPoly bool
+	dirtyPolyStamp     []int
+	dirtyPolyGen       int
+	dirtyPolyList      []int
 }
 
 // NewDynamicNavMesh constructs an incremental carving navmesh around base.
@@ -183,6 +212,11 @@ func NewDynamicNavMesh(base *NavMesh) *DynamicNavMesh {
 		allDirty[i] = i
 	}
 	d.rebuildDirtyIDs(allDirty)
+	d.obsRev = 1
+	d.historyStartRev = 1
+	d.dirtyRegions = nil
+	d.dirtyHistory = nil
+	d.stats.DirtyRegionCount = 0
 	return d
 }
 
@@ -200,6 +234,47 @@ func (d *DynamicNavMesh) Stats() CarveStats {
 		return CarveStats{}
 	}
 	return d.stats
+}
+
+// Revision returns the monotonically increasing obstacle/boundary revision.
+func (d *DynamicNavMesh) Revision() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.obsRev
+}
+
+// DirtyRegions returns a defensive copy of pending dirty obstacle regions
+// accumulated since the last TakeDirtyRegions or ClearDirtyRegions call.
+func (d *DynamicNavMesh) DirtyRegions() []DirtyRegion {
+	if d == nil || len(d.dirtyRegions) == 0 {
+		return nil
+	}
+	out := make([]DirtyRegion, len(d.dirtyRegions))
+	copy(out, d.dirtyRegions)
+	return out
+}
+
+// TakeDirtyRegions returns all pending dirty obstacle regions and clears the
+// pending list.
+func (d *DynamicNavMesh) TakeDirtyRegions() []DirtyRegion {
+	if d == nil || len(d.dirtyRegions) == 0 {
+		return nil
+	}
+	out := d.dirtyRegions
+	d.dirtyRegions = nil
+	d.stats.DirtyRegionCount = 0
+	return out
+}
+
+// ClearDirtyRegions clears all pending dirty obstacle regions without
+// changing the obstacle revision history used by incremental crowd sync.
+func (d *DynamicNavMesh) ClearDirtyRegions() {
+	if d == nil {
+		return
+	}
+	d.dirtyRegions = nil
+	d.stats.DirtyRegionCount = 0
 }
 
 // AddObstacle registers a runtime box or cylinder obstacle and incrementally
@@ -220,7 +295,7 @@ func (d *DynamicNavMesh) AddObstacle(obs Obstacle) uint64 {
 		return d.obstacles[i].obs.ID < d.obstacles[j].obs.ID
 	})
 	dirty := d.collectOverlappingBaseIDs(entry.bmin, entry.bmax, nil)
-	d.rebuildDirtyIDs(dirty)
+	d.rebuildDirtyIDs(dirty, DirtyRegion{Min: entry.bmin, Max: entry.bmax})
 	return obs.ID
 }
 
@@ -246,7 +321,10 @@ func (d *DynamicNavMesh) UpdateObstacle(id uint64, obs Obstacle) bool {
 	d.obstacles[idx] = entry
 	dirty := d.collectOverlappingBaseIDs(oldMin, oldMax, nil)
 	dirty = d.collectOverlappingBaseIDs(entry.bmin, entry.bmax, dirty)
-	d.rebuildDirtyIDs(dirty)
+	d.rebuildDirtyIDs(dirty,
+		DirtyRegion{Min: oldMin, Max: oldMax},
+		DirtyRegion{Min: entry.bmin, Max: entry.bmax},
+	)
 	return true
 }
 
@@ -269,7 +347,7 @@ func (d *DynamicNavMesh) RemoveObstacle(id uint64) bool {
 	oldMin, oldMax := d.obstacles[idx].bmin, d.obstacles[idx].bmax
 	d.obstacles = append(d.obstacles[:idx], d.obstacles[idx+1:]...)
 	dirty := d.collectOverlappingBaseIDs(oldMin, oldMax, nil)
-	d.rebuildDirtyIDs(dirty)
+	d.rebuildDirtyIDs(dirty, DirtyRegion{Min: oldMin, Max: oldMax})
 	return true
 }
 
@@ -281,25 +359,213 @@ func (d *DynamicNavMesh) BoundarySegments(filter QueryFilter) [][2]Vec3 {
 	}
 	var segs [][2]Vec3
 	for i := range d.active.Polys {
-		p := &d.active.Polys[i]
-		if !filter.allows(p) {
-			continue
-		}
-		nv := len(p.Verts)
-		for ei := 0; ei < nv; ei++ {
-			nb := -1
-			if ei < len(p.Neighbors) {
-				nb = int(p.Neighbors[ei])
-			}
-			if nb >= 0 && nb < len(d.active.Polys) && filter.allows(&d.active.Polys[nb]) {
-				continue
-			}
-			a := d.active.Verts[p.Verts[ei]]
-			b := d.active.Verts[p.Verts[(ei+1)%nv]]
-			segs = append(segs, [2]Vec3{a, b})
-		}
+		segs = d.appendPolyBoundarySegments(i, filter, segs)
 	}
 	return segs
+}
+
+// BoundarySegmentsInRegion returns solid boundary edges of active navmesh
+// polygons overlapping region.
+func (d *DynamicNavMesh) BoundarySegmentsInRegion(region DirtyRegion, filter QueryFilter) [][2]Vec3 {
+	if d == nil || d.active == nil {
+		return nil
+	}
+	const eps = 1e-4
+	qmin := Vec3{X: region.Min.X - eps, Y: region.Min.Y - eps, Z: region.Min.Z - eps}
+	qmax := Vec3{X: region.Max.X + eps, Y: region.Max.Y + eps, Z: region.Max.Z + eps}
+	var polys []int
+	if len(d.active.bvhNodes) > 0 {
+		var stackBuf [64]int32
+		stack := stackBuf[:1]
+		stack[0] = 0
+		for len(stack) > 0 {
+			ni := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			node := &d.active.bvhNodes[ni]
+			if !aabbOverlap(node.bmin, node.bmax, qmin, qmax) {
+				continue
+			}
+			if node.count > 0 {
+				end := node.start + node.count
+				for k := node.start; k < end; k++ {
+					pi := int(d.active.bvhPolys[k])
+					p := &d.active.Polys[pi]
+					if aabbOverlap(p.BoundsMin, p.BoundsMax, qmin, qmax) {
+						polys = append(polys, pi)
+					}
+				}
+				continue
+			}
+			stack = append(stack, node.left, node.right)
+		}
+		sort.Ints(polys)
+	} else {
+		for i := range d.active.Polys {
+			p := &d.active.Polys[i]
+			if len(p.Verts) == 0 {
+				continue
+			}
+			if aabbOverlap(p.BoundsMin, p.BoundsMax, qmin, qmax) {
+				polys = append(polys, i)
+			}
+		}
+	}
+	var segs [][2]Vec3
+	for _, pi := range polys {
+		segs = d.appendPolyBoundarySegments(pi, filter, segs)
+	}
+	return segs
+}
+
+func (d *DynamicNavMesh) appendPolyBoundarySegments(pIdx int, filter QueryFilter, dst [][2]Vec3) [][2]Vec3 {
+	if pIdx < 0 || pIdx >= len(d.active.Polys) {
+		return dst
+	}
+	p := &d.active.Polys[pIdx]
+	if !filter.allows(p) {
+		return dst
+	}
+	nv := len(p.Verts)
+	for ei := 0; ei < nv; ei++ {
+		nb := -1
+		if ei < len(p.Neighbors) {
+			nb = int(p.Neighbors[ei])
+		}
+		if nb >= 0 && nb < len(d.active.Polys) && filter.allows(&d.active.Polys[nb]) {
+			continue
+		}
+		a := d.active.Verts[p.Verts[ei]]
+		b := d.active.Verts[p.Verts[(ei+1)%nv]]
+		dst = append(dst, [2]Vec3{a, b})
+	}
+	return dst
+}
+
+func mergeRegion(a, b DirtyRegion) DirtyRegion {
+	return DirtyRegion{
+		Min: Vec3{
+			X: math.Min(a.Min.X, b.Min.X),
+			Y: math.Min(a.Min.Y, b.Min.Y),
+			Z: math.Min(a.Min.Z, b.Min.Z),
+		},
+		Max: Vec3{
+			X: math.Max(a.Max.X, b.Max.X),
+			Y: math.Max(a.Max.Y, b.Max.Y),
+			Z: math.Max(a.Max.Z, b.Max.Z),
+		},
+	}
+}
+
+func (d *DynamicNavMesh) recordDirtyRegions(regions []DirtyRegion) {
+	for _, r := range regions {
+		merged := false
+		for i := range d.dirtyRegions {
+			if aabbOverlap(d.dirtyRegions[i].Min, d.dirtyRegions[i].Max, r.Min, r.Max) {
+				d.dirtyRegions[i] = mergeRegion(d.dirtyRegions[i], r)
+				merged = true
+				break
+			}
+		}
+		if merged {
+			continue
+		}
+		if len(d.dirtyRegions) >= maxDirtyRegions {
+			d.dirtyRegions[len(d.dirtyRegions)-1] = mergeRegion(d.dirtyRegions[len(d.dirtyRegions)-1], r)
+		} else {
+			d.dirtyRegions = append(d.dirtyRegions, r)
+		}
+	}
+}
+
+func (d *DynamicNavMesh) beginDirtyPolyTracking() {
+	d.recordingDirtyPoly = true
+	d.dirtyPolyList = d.dirtyPolyList[:0]
+	d.dirtyPolyGen++
+	if d.dirtyPolyGen == 0 {
+		for i := range d.dirtyPolyStamp {
+			d.dirtyPolyStamp[i] = 0
+		}
+		d.dirtyPolyGen = 1
+	}
+}
+
+func (d *DynamicNavMesh) markDirtyActivePoly(pIdx int) {
+	if !d.recordingDirtyPoly || pIdx < 0 {
+		return
+	}
+	if pIdx >= len(d.dirtyPolyStamp) {
+		grow := make([]int, pIdx+1-len(d.dirtyPolyStamp))
+		d.dirtyPolyStamp = append(d.dirtyPolyStamp, grow...)
+	}
+	if d.dirtyPolyStamp[pIdx] == d.dirtyPolyGen {
+		return
+	}
+	d.dirtyPolyStamp[pIdx] = d.dirtyPolyGen
+	d.dirtyPolyList = append(d.dirtyPolyList, pIdx)
+}
+
+func (d *DynamicNavMesh) endDirtyPolyTracking(regions []DirtyRegion) {
+	d.recordingDirtyPoly = false
+	d.obsRev++
+	polys := make([]int, len(d.dirtyPolyList))
+	copy(polys, d.dirtyPolyList)
+	sort.Ints(polys)
+	regCopy := make([]DirtyRegion, len(regions))
+	copy(regCopy, regions)
+
+	d.dirtyHistory = append(d.dirtyHistory, dirtyHistoryEntry{
+		rev:         d.obsRev,
+		regions:     regCopy,
+		activePolys: polys,
+	})
+	if len(d.dirtyHistory) > maxDirtyHistory {
+		drop := len(d.dirtyHistory) - maxDirtyHistory
+		d.dirtyHistory = append(d.dirtyHistory[:0], d.dirtyHistory[drop:]...)
+		d.historyStartRev = d.dirtyHistory[0].rev - 1
+	}
+	d.recordDirtyRegions(regions)
+}
+
+// collectDirtyPolysSince gathers deduplicated, sorted active polygon IDs and
+// dirty region count changed in revisions (sinceRev, d.obsRev]. Returns ok=false
+// when the caller must fall back to a full boundary rebuild.
+func (d *DynamicNavMesh) collectDirtyPolysSince(sinceRev uint64) (polys []int, regionCount int, ok bool) {
+	if d == nil || sinceRev < d.historyStartRev || sinceRev > d.obsRev {
+		return nil, 0, false
+	}
+	if sinceRev == d.obsRev {
+		return nil, 0, true
+	}
+	d.dirtyPolyGen++
+	if d.dirtyPolyGen == 0 {
+		for i := range d.dirtyPolyStamp {
+			d.dirtyPolyStamp[i] = 0
+		}
+		d.dirtyPolyGen = 1
+	}
+	for i := range d.dirtyHistory {
+		entry := &d.dirtyHistory[i]
+		if entry.rev <= sinceRev {
+			continue
+		}
+		regionCount += len(entry.regions)
+		for _, pIdx := range entry.activePolys {
+			if pIdx < 0 {
+				continue
+			}
+			if pIdx >= len(d.dirtyPolyStamp) {
+				grow := make([]int, pIdx+1-len(d.dirtyPolyStamp))
+				d.dirtyPolyStamp = append(d.dirtyPolyStamp, grow...)
+			}
+			if d.dirtyPolyStamp[pIdx] == d.dirtyPolyGen {
+				continue
+			}
+			d.dirtyPolyStamp[pIdx] = d.dirtyPolyGen
+			polys = append(polys, pIdx)
+		}
+	}
+	sort.Ints(polys)
+	return polys, regionCount, true
 }
 
 func (d *DynamicNavMesh) buildObstacleEntry(obs Obstacle) obstacleEntry {
@@ -465,14 +731,20 @@ func (d *DynamicNavMesh) collectOverlappingBaseIDs(bmin, bmax Vec3, existing []i
 	return merged
 }
 
-func (d *DynamicNavMesh) rebuildDirtyIDs(dirtyIDs []int) {
+func (d *DynamicNavMesh) rebuildDirtyIDs(dirtyIDs []int, regions ...DirtyRegion) {
 	dirtyCount := len(dirtyIDs)
 	if dirtyCount == 0 {
 		d.refreshActiveOffMeshLinks()
 		d.stats.DirtyBasePolys = 0
 		d.stats.RebuiltPolys = 0
 		d.stats.ActiveObstacles = len(d.obstacles)
+		d.stats.DirtyRegionCount = len(d.dirtyRegions)
 		return
+	}
+
+	trackDirty := d.obsRev > 0
+	if trackDirty {
+		d.beginDirtyPolyTracking()
 	}
 
 	// Re-carve only dirty base polygons, and collect the local affected set
@@ -557,10 +829,15 @@ func (d *DynamicNavMesh) rebuildDirtyIDs(dirtyIDs []int) {
 	d.active.BuildBVH()
 	d.refreshActiveOffMeshLinks()
 
+	if trackDirty {
+		d.endDirtyPolyTracking(regions)
+	}
+
 	d.stats.DirtyBasePolys = dirtyCount
 	d.stats.RebuiltPolys = rebuiltCount
 	d.stats.TotalCarves++
 	d.stats.ActiveObstacles = len(d.obstacles)
+	d.stats.DirtyRegionCount = len(d.dirtyRegions)
 }
 
 func (d *DynamicNavMesh) refreshActiveOffMeshLinks() {
@@ -771,6 +1048,7 @@ func makeUndirectedEdgeKey(a, b int32) edgeKey {
 }
 
 func (d *DynamicNavMesh) registerPolyEdges(pIdx int) {
+	d.markDirtyActivePoly(pIdx)
 	p := &d.active.Polys[pIdx]
 	nv := len(p.Verts)
 	if len(p.Neighbors) != nv {
@@ -798,18 +1076,21 @@ func (d *DynamicNavMesh) registerPolyEdges(pIdx int) {
 			if pair.b.poly >= 0 && int(pair.b.poly) != pIdx {
 				p.Neighbors[ei] = pair.b.poly
 				d.active.Polys[pair.b.poly].Neighbors[pair.b.edge] = int32(pIdx)
+				d.markDirtyActivePoly(int(pair.b.poly))
 			}
 			d.edgePairs[key] = pair
 		} else if pair.b.poly < 0 && int(pair.a.poly) != pIdx {
 			pair.b = activeEdgeSlot{poly: int32(pIdx), edge: int32(ei)}
 			p.Neighbors[ei] = pair.a.poly
 			d.active.Polys[pair.a.poly].Neighbors[pair.a.edge] = int32(pIdx)
+			d.markDirtyActivePoly(int(pair.a.poly))
 			d.edgePairs[key] = pair
 		}
 	}
 }
 
 func (d *DynamicNavMesh) unregisterPolyEdges(pIdx int) {
+	d.markDirtyActivePoly(pIdx)
 	p := &d.active.Polys[pIdx]
 	nv := len(p.Verts)
 	for ei := 0; ei < nv; ei++ {
@@ -827,11 +1108,13 @@ func (d *DynamicNavMesh) unregisterPolyEdges(pIdx int) {
 			pair.a = activeEdgeSlot{poly: -1, edge: -1}
 			if pair.b.poly >= 0 {
 				d.active.Polys[pair.b.poly].Neighbors[pair.b.edge] = -1
+				d.markDirtyActivePoly(int(pair.b.poly))
 			}
 		} else if pair.b.poly == int32(pIdx) && pair.b.edge == int32(ei) {
 			pair.b = activeEdgeSlot{poly: -1, edge: -1}
 			if pair.a.poly >= 0 {
 				d.active.Polys[pair.a.poly].Neighbors[pair.a.edge] = -1
+				d.markDirtyActivePoly(int(pair.a.poly))
 			}
 		}
 		if pair.a.poly < 0 && pair.b.poly < 0 {

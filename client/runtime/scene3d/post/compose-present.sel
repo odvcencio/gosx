@@ -5,8 +5,8 @@
 material ComposePresent kind post {
     param bloom : texture2d
     param bloomParams : vec4       // threshold, intensity, scale, reserved
-    param presentParams : vec4     // mode, exposure, contrast, reserved
-    param displayParams : vec4     // encode sRGB, clamp negative input, force alpha one, reserved
+    param presentParams : vec4     // mode, exposure, contrast, edrHeadroom (<=1.0 SDR, >1.0 extended linear [0, edrHeadroom])
+    param displayParams : vec4     // encode sRGB, clamp negative input, force alpha one, gamutMode (0=sRGB, 1=display-p3)
 
     surface(post) -> color {
         let inputColor = sceneColor(post.uv)
@@ -20,23 +20,32 @@ material ComposePresent kind post {
         let mode = int(presentParams.x)
         let zero = vec3f(0.0, 0.0, 0.0)
         let one = vec3f(1.0, 1.0, 1.0)
-        var mapped = color
+        let edrHeadroom = presentParams.w > 1.0 ? min(presentParams.w, 16.0) : 1.0
+        let isEDR = edrHeadroom > 1.0
+        let curveInput = isEDR && mode != toneMapCode_linear() ? color / edrHeadroom : color
+        var mapped = curveInput
         if (mode == toneMapCode_linear()) {
-            mapped = color
+            mapped = curveInput
         } else if (mode == toneMapCode_reinhard()) {
-            mapped = color / (color + 1.0)
+            mapped = curveInput / (curveInput + 1.0)
         } else if (mode == toneMapCode_filmic()) {
-            mapped = filmicCurve(color)
+            mapped = filmicCurve(curveInput)
         } else if (mode == toneMapCode_gt()) {
-            mapped = gtCurve(color, max(presentParams.z, 0.01))
+            mapped = gtCurve(curveInput, max(presentParams.z, 0.01))
         } else if (mode == toneMapCode_agx()) {
-            mapped = agxCurve(color)
+            mapped = agxCurve(curveInput)
         } else if (mode == toneMapCode_pbr_neutral()) {
-            mapped = pbrNeutralCurve(color)
+            mapped = pbrNeutralCurve(curveInput)
         } else {
-            mapped = acesCurve(color)
+            mapped = acesCurve(curveInput)
         }
-        mapped = clamp(mapped, zero, one)
+        if (isEDR && mode != toneMapCode_linear()) {
+            mapped = mapped * edrHeadroom
+        }
+        mapped = clamp(mapped, zero, isEDR ? splat3(edrHeadroom) : one)
+        if (displayParams.w > 0.5) {
+            mapped = mapDisplayP3Gamut(linearSRGBToDisplayP3(mapped), edrHeadroom)
+        }
         var encoded = mapped
         if (displayParams.x > 0.0 && mode != toneMapCode_filmic()) {
             encoded = encodeSRGB(mapped)
@@ -49,6 +58,33 @@ material ComposePresent kind post {
         let alpha = displayParams.z > 0.0 ? 1.0 : inputColor.a
         return vec4f(encoded + splat3(noise), alpha)
     }
+}
+
+// Normalized linear sRGB -> linear Display-P3 matrix; row sums keep neutrals exact.
+fn linearSRGBToDisplayP3(c: vec3) -> vec3 {
+    return vec3f(
+        dot(c, vec3f(0.82259287, 0.17753395, 0.0)) / 1.00012682,
+        dot(c, vec3f(0.03319951, 0.96678350, 0.0)) / 0.99998301,
+        dot(c, vec3f(0.01708535, 0.07239572, 0.91030148)) / 0.99978255)
+}
+
+fn mapDisplayP3Gamut(raw: vec3, headroom: float) -> vec3 {
+    let c = vec3f(
+        raw.r == raw.r && abs(raw.r) < 1e30 ? raw.r : 0.0,
+        raw.g == raw.g && abs(raw.g) < 1e30 ? raw.g : 0.0,
+        raw.b == raw.b && abs(raw.b) < 1e30 ? raw.b : 0.0)
+    if (c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0 && c.r <= headroom && c.g <= headroom && c.b <= headroom) {
+        return c
+    }
+    let weights = vec3f(0.22897456, 0.69173852, 0.07928691)
+    let weightSum = 0.22897456 + 0.69173852 + 0.07928691
+    let y = clamp(dot(c, weights) / weightSum, 0.0, headroom)
+    let delta = c - splat3(y)
+    let tr = delta.r > 0.0 ? (headroom - y) / delta.r : (delta.r < 0.0 ? -y / delta.r : 1.0)
+    let tg = delta.g > 0.0 ? (headroom - y) / delta.g : (delta.g < 0.0 ? -y / delta.g : 1.0)
+    let tb = delta.b > 0.0 ? (headroom - y) / delta.b : (delta.b < 0.0 ? -y / delta.b : 1.0)
+    let chroma = clamp(min(tr, min(tg, tb)), 0.0, 1.0)
+    return clamp(splat3(y) + delta * chroma, splat3(0.0), splat3(headroom))
 }
 
 // This table also generates the native and browser name-to-mode lookups.

@@ -27,6 +27,9 @@ interface GIDDGIConfig {
   normalBias: number;
   chebyshevBias: number;
   multiBounce: number;
+  scrolling: boolean;
+  rayBudget: number;
+  scrollUpdateDivisor: number;
 }
 
 interface GIConfig {
@@ -94,6 +97,8 @@ interface GIFrameInput {
   sunDirection?: [number, number, number];
   sunColor?: [number, number, number];
   sunIntensity?: number;
+  geometryHash?: string | number;
+  invalidateDDGI?: boolean;
   timestampWrites?: Record<string, unknown>;
 }
 
@@ -111,11 +116,21 @@ interface GIStats {
   ssrPasses: number;
   compositePasses: number;
   albedoSource: string;
+  ddgiScrolling: boolean;
+  ddgiOrigin: [number, number, number];
+  ddgiScrollOffset: [number, number, number];
+  ddgiDirtyProbes: number;
+  ddgiUpdatedProbes: number;
+  ddgiRayBudget: number;
+  ddgiFullFrameRays: number;
+  ddgiDispatchedRays: number;
+  ddgiInvalidationCount: number;
 }
 
 interface GIController {
   prepare: () => void;
   setBVH: (bvhHandle: any) => void;
+  invalidateDDGI: () => void;
   update: (encoder: any, frame?: GIFrameInput) => boolean;
   resolve: (encoder: any, frame?: GIFrameInput) => boolean;
   traceSSR: (encoder: any, frame?: GIFrameInput) => boolean;
@@ -225,12 +240,73 @@ interface GIController {
     "}",
   ].join("\n");
 
+  function ddgiWrapCoord(c: number, dim: number): number {
+    const d = Math.max(1, dim | 0);
+    const r = (c | 0) % d;
+    const w = r < 0 ? r + d : r;
+    return w === 0 ? 0 : w;
+  }
+
+  function ddgiLogicalToRingCoord(
+    lx: number,
+    ly: number,
+    lz: number,
+    scroll: [number, number, number],
+    grid: [number, number, number],
+  ): [number, number, number] {
+    return [
+      ddgiWrapCoord((lx | 0) + (scroll[0] | 0), grid[0]),
+      ddgiWrapCoord((ly | 0) + (scroll[1] | 0), grid[1]),
+      ddgiWrapCoord((lz | 0) + (scroll[2] | 0), grid[2]),
+    ];
+  }
+
+  function ddgiRingToLogicalCoord(
+    rx: number,
+    ry: number,
+    rz: number,
+    scroll: [number, number, number],
+    grid: [number, number, number],
+  ): [number, number, number] {
+    return [
+      ddgiWrapCoord((rx | 0) - (scroll[0] | 0), grid[0]),
+      ddgiWrapCoord((ry | 0) - (scroll[1] | 0), grid[1]),
+      ddgiWrapCoord((rz | 0) - (scroll[2] | 0), grid[2]),
+    ];
+  }
+
+  function ddgiSnapOrigin(
+    cameraPos: [number, number, number],
+    grid: [number, number, number],
+    spacing: [number, number, number],
+  ): { scroll: [number, number, number]; origin: [number, number, number] } {
+    const sx = Math.max(0.25, spacing[0]);
+    const sy = Math.max(0.25, spacing[1]);
+    const sz = Math.max(0.25, spacing[2]);
+    const cx = Math.floor((cameraPos[0] ?? 0) / sx) - Math.floor(grid[0] * 0.5);
+    const cy = Math.floor((cameraPos[1] ?? 0) / sy) - Math.floor(grid[1] * 0.5);
+    const cz = Math.floor((cameraPos[2] ?? 0) / sz) - Math.floor(grid[2] * 0.5);
+    return {
+      scroll: [cx, cy, cz],
+      origin: [cx * sx, cy * sy, cz * sz],
+    };
+  }
+
   // The first vector belongs to the current atlases, the second to the next trace.
   // Negative w excludes an inside probe. Positive w resets temporal blending.
   const WGSL_DDGI_PROBE = `
 struct DDGIProbe { baked: vec4f, nextOffset: vec4f, };
+struct DDGIScrollParams { scroll: vec4i, budget: vec4u, };
 fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     return p.baked.w >= 0.0 || any(p.baked.xyz != p.nextOffset.xyz) || ((index + frame) & 7u) == 0u;
+}
+fn ddgiLogicalToRing(logicalCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3u {
+    let r = (logicalCoord + scroll) % grid;
+    return vec3u(select(r, r + grid, r < vec3i(0)));
+}
+fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
+    let l = (ringCoord - scroll) % grid;
+    return select(l, l + grid, l < vec3i(0));
 }
 `;
 
@@ -240,16 +316,28 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
 @group(0) @binding(0) var<uniform> giParams: GIParams;
 @group(0) @binding(1) var<storage, read> rays: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> probes: array<DDGIProbe>;
+@group(0) @binding(3) var<uniform> ddgiScroll: DDGIScrollParams;
+@group(0) @binding(4) var<storage, read> ddgiUpdateList: array<u32>;
 @compute @workgroup_size(64) fn ddgiClassify(@builtin(global_invocation_id) gid: vec3u) {
-    let idx = gid.x;
     let dims = giParams.ddgiGrid;
-    if (idx >= dims.x * dims.y * dims.z) { return; }
+    let totalProbes = dims.x * dims.y * dims.z;
+    let scrolling = ddgiScroll.scroll.w != 0;
+    let activeProbes = select(totalProbes, ddgiScroll.budget.x, scrolling);
+    if (gid.x >= activeProbes) { return; }
+    var idx = gid.x;
+    var isDirty = false;
+    if (scrolling) {
+        let packed = ddgiUpdateList[gid.x];
+        idx = packed & 0x7fffffffu;
+        isDirty = (packed & 0x80000000u) != 0u;
+    }
+    if (idx >= totalProbes) { return; }
     let prev = probes[idx];
     let frame = u32(giParams.cameraPos.w);
-    if (!ddgiDue(prev, idx, frame)) { return; }
+    if (!isDirty && !ddgiDue(prev, idx, frame)) { return; }
     let spacing = giParams.ddgiSpacing.xyz;
     let pitch = min(spacing.x, min(spacing.y, spacing.z));
-    let offset = prev.nextOffset.xyz;
+    let offset = select(prev.nextOffset.xyz, vec3f(0.0), isDirty);
     var closestFront = giParams.sunColor.w;
     var closestBack = giParams.sunColor.w;
     var front = 0u;
@@ -279,7 +367,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     // Keep trilinear neighbors in their own cells, including anisotropic grids.
     candidate *= 0.45 / max(length(candidate), 0.45);
     if (distance(offset, candidate) < 0.005) { candidate = offset; }
-    let reset = prev.baked.w < 0.0 || any(prev.baked.xyz != offset);
+    let reset = isDirty || prev.baked.w < 0.0 || any(prev.baked.xyz != offset);
     let state = select(select(0.0, 1.0, reset), -1.0, inside);
     probes[idx] = DDGIProbe(vec4f(offset, state), vec4f(candidate, 0.0));
 }
@@ -301,7 +389,8 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "fn ddgiSampleVolume(",
     "    worldPos: vec3f, normal: vec3f, viewDir: vec3f,",
     "    irrAtlas: texture_2d<f32>, distAtlas: texture_2d<f32>, linearSamp: sampler,",
-    "    origin: vec3f, spacing: vec3f, grid: vec3u, normalBias: f32, chebBias: f32, irrSize: u32, distSize: u32",
+    "    origin: vec3f, spacing: vec3f, grid: vec3u, normalBias: f32, chebBias: f32, irrSize: u32, distSize: u32,",
+    "    scrollOffset: vec3i",
     ") -> vec4f {",
     "    let n = normalize(normal);",
     "    let v = normalize(viewDir);",
@@ -322,7 +411,8 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "    for (var i = 0; i < 8; i = i + 1) {",
     "        let offset = vec3i(i & 1, (i >> 1) & 1, (i >> 2) & 1);",
     "        let probeCoord = clamp(baseCoord + offset, vec3i(0), maxCoord);",
-    "        let ix = u32(probeCoord.x) + grid.x * (u32(probeCoord.y) + grid.y * u32(probeCoord.z));",
+    "        let ringCoord = ddgiLogicalToRing(probeCoord, scrollOffset, vec3i(grid));",
+    "        let ix = ringCoord.x + grid.x * (ringCoord.y + grid.y * ringCoord.z);",
     "        let state = ddgiProbes[ix].baked;",
     "        if (state.w < 0.0) { continue; }",
     "        let probePos = origin + (vec3f(probeCoord) + state.xyz) * spacing;",
@@ -334,7 +424,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "        let dirToProbe = toProbe / max(distToProbe, 1e-5);",
     "        let backface = pow(max(0.0001, (dot(dirToProbe, normal) + 1.0) * 0.5), 2.0) + 0.2;",
     "        let distOct = giOctEncode(-dirToProbe);",
-    "        let distUV = ddgiProbeCoordToAtlasUV(vec3u(probeCoord), distOct, grid, distSize);",
+    "        let distUV = ddgiProbeCoordToAtlasUV(ringCoord, distOct, grid, distSize);",
     "        let moments = textureSampleLevel(distAtlas, linearSamp, distUV, 0.0).rg;",
     "        var chebWeight = 1.0;",
     "        if (distToProbe > moments.x) {",
@@ -345,7 +435,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "        }",
     "        let wrap = 0.15 + 0.85 * clamp(trilinear, 0.0, 1.0);",
     "        let w = max(0.00001, wrap * backface * chebWeight);",
-    "        let irrUV = ddgiProbeCoordToAtlasUV(vec3u(probeCoord), irrOct, grid, irrSize);",
+    "        let irrUV = ddgiProbeCoordToAtlasUV(ringCoord, irrOct, grid, irrSize);",
     "        let irr = textureSampleLevel(irrAtlas, linearSamp, irrUV, 0.0).rgb;",
     "        sumIrr += irr * w;",
     "        sumWeight += w;",
@@ -390,20 +480,35 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "@group(1) @binding(3) var prevDistanceAtlas: texture_2d<f32>;",
       "@group(1) @binding(4) var atlasSampler: sampler;",
       "@group(1) @binding(5) var<storage, read> ddgiProbes: array<DDGIProbe>;",
+      "@group(1) @binding(6) var<uniform> ddgiScroll: DDGIScrollParams;",
+      "@group(1) @binding(7) var<storage, read> ddgiUpdateList: array<u32>;",
       "@compute @workgroup_size(64, 1, 1) fn ddgiTrace(@builtin(global_invocation_id) gid: vec3u) {",
       "    let raysPerProbe = max(giParams.ddgiGrid.w, 1u);",
       "    let totalProbes = giParams.ddgiGrid.x * giParams.ddgiGrid.y * giParams.ddgiGrid.z;",
+      "    let scrolling = ddgiScroll.scroll.w != 0;",
+      "    let activeProbes = select(totalProbes, ddgiScroll.budget.x, scrolling);",
       "    let rayIdx = gid.x;",
-      "    let probeIdx = gid.y;",
-      "    if (rayIdx >= raysPerProbe || probeIdx >= totalProbes) { return; }",
+      "    let slotIdx = gid.y;",
+      "    if (rayIdx >= raysPerProbe || slotIdx >= activeProbes) { return; }",
+      "    var probeIdx = slotIdx;",
+      "    var isDirty = false;",
+      "    if (scrolling) {",
+      "        let packed = ddgiUpdateList[slotIdx];",
+      "        probeIdx = packed & 0x7fffffffu;",
+      "        isDirty = (packed & 0x80000000u) != 0u;",
+      "    }",
+      "    if (probeIdx >= totalProbes) { return; }",
       "    let probe = ddgiProbes[probeIdx];",
-      "    if (!ddgiDue(probe, probeIdx, u32(giParams.cameraPos.w))) { return; }",
+      "    if (!isDirty && !ddgiDue(probe, probeIdx, u32(giParams.cameraPos.w))) { return; }",
       "    let nx = giParams.ddgiGrid.x;",
       "    let ny = giParams.ddgiGrid.y;",
       "    let px = probeIdx % nx;",
       "    let py = (probeIdx / nx) % ny;",
       "    let pz = probeIdx / (nx * ny);",
-      "    let probePos = giParams.ddgiOrigin.xyz + (vec3f(f32(px), f32(py), f32(pz)) + probe.nextOffset.xyz) * giParams.ddgiSpacing.xyz;",
+      "    let ringCoord = vec3i(i32(px), i32(py), i32(pz));",
+      "    let logicalCoord = select(ringCoord, ddgiRingToLogical(ringCoord, ddgiScroll.scroll.xyz, vec3i(giParams.ddgiGrid.xyz)), scrolling);",
+      "    let probeOffset = select(probe.nextOffset.xyz, vec3f(0.0), isDirty);",
+      "    let probePos = giParams.ddgiOrigin.xyz + (vec3f(logicalCoord) + probeOffset) * giParams.ddgiSpacing.xyz;",
       "    let rayDir = giFibonacciSphere(rayIdx, raysPerProbe, u32(giParams.cameraPos.w));",
       "    let hit = bvhTraceStacklessClosest(probePos, rayDir, 0.01, giParams.sunColor.w);",
       "    var radiance = vec3f(0.0);",
@@ -424,7 +529,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "            }",
       "            let direct = mat.baseColorOpacity.rgb * (giParams.sunColor.rgb * giParams.skyColor.w * ndl * vis / GI_PI);",
       "            let emissive = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
-      "            let multiBounceIrr = ddgiSampleVolume(hitPos, surf.normal, -rayDir, prevIrradianceAtlas, prevDistanceAtlas, atlasSampler, giParams.ddgiOrigin.xyz, giParams.ddgiSpacing.xyz, giParams.ddgiGrid.xyz, giParams.ddgiSpacing.w, 0.05, giParams.atlasParams.x, giParams.atlasParams.y);",
+      "            let multiBounceIrr = ddgiSampleVolume(hitPos, surf.normal, -rayDir, prevIrradianceAtlas, prevDistanceAtlas, atlasSampler, giParams.ddgiOrigin.xyz, giParams.ddgiSpacing.xyz, giParams.ddgiGrid.xyz, giParams.ddgiSpacing.w, 0.05, giParams.atlasParams.x, giParams.atlasParams.y, ddgiScroll.scroll.xyz);",
       "            let safeBounce = min(max(multiBounceIrr.rgb * multiBounceIrr.w, vec3f(0.0)), vec3f(1.0));",
       "            radiance = direct + emissive + mat.baseColorOpacity.rgb * safeBounce * 0.65;",
       "        }",
@@ -443,6 +548,8 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "@group(0) @binding(1) var<storage, read> ddgiRayResults: array<vec4f>;",
       WGSL_DDGI_PROBE,
       "@group(0) @binding(4) var<storage, read> ddgiProbes: array<DDGIProbe>;",
+      "@group(0) @binding(5) var<uniform> ddgiScroll: DDGIScrollParams;",
+      "@group(0) @binding(6) var<storage, read> ddgiScrollFlags: array<u32>;",
       "@group(0) @binding(2) var prevIrrAtlas: texture_2d<f32>;",
       "@group(0) @binding(3) var outIrrAtlas: texture_storage_2d<rgba16float, write>;",
       "var<workgroup> giRayDirections: array<vec3f, 256>;",
@@ -464,6 +571,14 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "    let localY = gid.y % tileSize;",
       "    let probeIdx = tileX + tileY * cols;",
       "    if (probeIdx >= nx * ny * nz) { return; }",
+      "    var scrollFlag = 1u;",
+      "    if (ddgiScroll.scroll.w != 0) {",
+      "        scrollFlag = ddgiScrollFlags[probeIdx];",
+      "        if (scrollFlag == 0u) {",
+      "            textureStore(outIrrAtlas, vec2i(gid.xy), textureLoad(prevIrrAtlas, vec2i(gid.xy), 0));",
+      "            return;",
+      "        }",
+      "    }",
       "    let state = ddgiProbes[probeIdx].baked.w;",
       "    if (state < 0.0) { return; }",
       "    var innerX = i32(localX) - 1;",
@@ -488,7 +603,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "    }",
       "    let newIrr = sumIrr / max(sumW, 1e-4);",
       "    let prevIrr = textureLoad(prevIrrAtlas, vec2i(gid.xy), 0).rgb;",
-      "    let hyst = select(giParams.ddgiOrigin.w, 0.0, giParams.cameraPos.w < 0.5 || state > 0.0);",
+      "    let hyst = select(giParams.ddgiOrigin.w, 0.0, giParams.cameraPos.w < 0.5 || state > 0.0 || scrollFlag == 2u);",
       "    let luminanceDelta = abs(dot(newIrr - prevIrr, vec3f(0.2126, 0.7152, 0.0722)));",
       "    let luminanceScale = max(dot(max(newIrr, vec3f(0.0)), vec3f(0.2126, 0.7152, 0.0722)), 0.05);",
       "    let shift = smoothstep(0.08, 0.45, luminanceDelta / luminanceScale);",
@@ -507,6 +622,8 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "@group(0) @binding(1) var<storage, read> ddgiRayResults: array<vec4f>;",
       WGSL_DDGI_PROBE,
       "@group(0) @binding(4) var<storage, read> ddgiProbes: array<DDGIProbe>;",
+      "@group(0) @binding(5) var<uniform> ddgiScroll: DDGIScrollParams;",
+      "@group(0) @binding(6) var<storage, read> ddgiScrollFlags: array<u32>;",
       "@group(0) @binding(2) var prevDistAtlas: texture_2d<f32>;",
       "@group(0) @binding(3) var outDistAtlas: texture_storage_2d<rgba16float, write>;",
       "var<workgroup> giRayDirections: array<vec3f, 256>;",
@@ -528,6 +645,14 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "    let localY = gid.y % tileSize;",
       "    let probeIdx = tileX + tileY * cols;",
       "    if (probeIdx >= nx * ny * nz) { return; }",
+      "    var scrollFlag = 1u;",
+      "    if (ddgiScroll.scroll.w != 0) {",
+      "        scrollFlag = ddgiScrollFlags[probeIdx];",
+      "        if (scrollFlag == 0u) {",
+      "            textureStore(outDistAtlas, vec2i(gid.xy), textureLoad(prevDistAtlas, vec2i(gid.xy), 0));",
+      "            return;",
+      "        }",
+      "    }",
       "    let state = ddgiProbes[probeIdx].baked.w;",
       "    if (state < 0.0) { return; }",
       "    var innerX = i32(localX) - 1;",
@@ -553,7 +678,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       "    }",
       "    let newMoments = vec2f(sumD, sumD2) / max(sumW, 1e-4);",
       "    let prevMoments = textureLoad(prevDistAtlas, vec2i(gid.xy), 0).rg;",
-      "    let hyst = select(giParams.ddgiOrigin.w, 0.0, giParams.cameraPos.w < 0.5 || state > 0.0);",
+      "    let hyst = select(giParams.ddgiOrigin.w, 0.0, giParams.cameraPos.w < 0.5 || state > 0.0 || scrollFlag == 2u);",
       "    let blended = mix(newMoments, prevMoments, hyst);",
       "    textureStore(outDistAtlas, vec2i(gid.xy), vec4f(blended, 0.0, 1.0));",
       "}",
@@ -735,6 +860,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "@group(0) @binding(6) var linearSamp: sampler;",
     "@group(0) @binding(7) var giOut: texture_storage_2d<rgba16float, write>;",
     "@group(0) @binding(8) var<storage, read> ddgiProbes: array<DDGIProbe>;",
+    "@group(0) @binding(9) var<uniform> ddgiScroll: DDGIScrollParams;",
     "@compute @workgroup_size(8, 8, 1) fn giCombine(@builtin(global_invocation_id) gid: vec3u) {",
     "    let dims = textureDimensions(giOut);",
     "    if (gid.x >= dims.x || gid.y >= dims.y) { return; }",
@@ -753,7 +879,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "    if (wRC > 0.0) { rcIrr = textureLoad(rcResolvedTex, vec2i(gid.xy), 0).rgb; }",
     "    var ddgiIrr = vec3f(0.0);",
     "    if (wDDGI > 0.0) {",
-    "        let sampleIrr = ddgiSampleVolume(worldPos, normal, viewDir, irrAtlas, distAtlas, linearSamp, giParams.ddgiOrigin.xyz, giParams.ddgiSpacing.xyz, giParams.ddgiGrid.xyz, giParams.ddgiSpacing.w, 0.05, giParams.atlasParams.x, giParams.atlasParams.y);",
+    "        let sampleIrr = ddgiSampleVolume(worldPos, normal, viewDir, irrAtlas, distAtlas, linearSamp, giParams.ddgiOrigin.xyz, giParams.ddgiSpacing.xyz, giParams.ddgiGrid.xyz, giParams.ddgiSpacing.w, 0.05, giParams.atlasParams.x, giParams.atlasParams.y, ddgiScroll.scroll.xyz);",
     "        ddgiIrr = sampleIrr.rgb;",
     "        if (sampleIrr.w < 1.0) { ddgiIrr = mix(giSkyRadiance(normal, giParams), ddgiIrr, sampleIrr.w); }",
     "    }",
@@ -825,6 +951,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "@group(0) @binding(7) var linearSamp: sampler;",
     "@group(0) @binding(8) var ssrOut: texture_storage_2d<rgba16float, write>;",
     "@group(0) @binding(9) var<storage, read> ddgiProbes: array<DDGIProbe>;",
+    "@group(0) @binding(10) var<uniform> ddgiScroll: DDGIScrollParams;",
     "fn giSSRSky(dir: vec3f) -> vec3f {",
     "    let up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);",
     "    let sky = mix(ssrParams.skySun.rgb * 0.25, ssrParams.skySun.rgb, pow(up, 0.65));",
@@ -863,7 +990,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     "    let iblFallback = giSSRSky(R);",
     "    var glossyFallback = iblFallback;",
     "    if (ssrParams.ddgiGrid.w > 0u) {",
-    "        let ddgiFallback = ddgiSampleVolume(worldPos, R, V, irrAtlas, distAtlas, linearSamp, ssrParams.ddgiOrigin.xyz, ssrParams.ddgiSpacing.xyz, ssrParams.ddgiGrid.xyz, ssrParams.ddgiSpacing.w, 0.05, ssrParams.atlasParams.x, ssrParams.atlasParams.y);",
+    "        let ddgiFallback = ddgiSampleVolume(worldPos, R, V, irrAtlas, distAtlas, linearSamp, ssrParams.ddgiOrigin.xyz, ssrParams.ddgiSpacing.xyz, ssrParams.ddgiGrid.xyz, ssrParams.ddgiSpacing.w, 0.05, ssrParams.atlasParams.x, ssrParams.atlasParams.y, ddgiScroll.scroll.xyz);",
     "        glossyFallback = mix(iblFallback, ddgiFallback.rgb, 0.7 * ddgiFallback.w);",
     "    }",
     "    let roughLimit = max(ssrParams.ssrSettings.z, 0.05);",
@@ -996,6 +1123,14 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     const gd = src.gridDims || [8, 4, 8];
     const orig = src.origin || [-12, -2, -12];
     const sp = src.probeSpacing || [3, 2, 3];
+    const scrolling = Boolean(src.scrolling);
+    const defaultDivisor = scrolling ? 3 : 1;
+    const rawDivisor = src.scrollUpdateDivisor != null ? Number(src.scrollUpdateDivisor) : defaultDivisor;
+    const scrollUpdateDivisor = Number.isFinite(rawDivisor)
+      ? Math.max(1, Math.min(16, Math.round(rawDivisor)))
+      : defaultDivisor;
+    const rawBudget = src.rayBudget != null ? Number(src.rayBudget) : 0;
+    const rayBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? Math.max(1, Math.floor(rawBudget)) : 0;
     return {
       enabled: src.enabled !== false,
       gridDims: [
@@ -1012,6 +1147,9 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       normalBias: Math.max(0.0, Math.min(1.0, src.normalBias ?? 0.15)),
       chebyshevBias: Math.max(0.001, Math.min(1.0, src.chebyshevBias ?? 0.05)),
       multiBounce: Math.max(0.0, Math.min(1.0, src.multiBounce ?? 0.65)),
+      scrolling,
+      rayBudget,
+      scrollUpdateDivisor,
     };
   }
 
@@ -1092,6 +1230,16 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     }
 
     const totalProbes = cfg.ddgi.enabled ? cfg.ddgi.gridDims[0] * cfg.ddgi.gridDims[1] * cfg.ddgi.gridDims[2] : 0;
+    const fullFrameRays = totalProbes * cfg.ddgi.raysPerProbe;
+    const scrollMaxProbesPerFrame = !cfg.ddgi.enabled
+      ? 0
+      : !cfg.ddgi.scrolling
+        ? totalProbes
+        : cfg.ddgi.rayBudget > 0
+          ? Math.max(1, Math.min(totalProbes, Math.floor(Math.max(cfg.ddgi.raysPerProbe, Math.min(fullFrameRays, cfg.ddgi.rayBudget)) / cfg.ddgi.raysPerProbe)))
+          : Math.max(1, Math.min(totalProbes, Math.ceil(totalProbes / Math.max(1, cfg.ddgi.scrollUpdateDivisor))));
+    const effectiveRayBudget = cfg.ddgi.scrolling ? scrollMaxProbesPerFrame * cfg.ddgi.raysPerProbe : 0;
+
     const probeBuffer = device.createBuffer({
       label: prefix + "ddgi-probes", size: Math.max(1, totalProbes) * 32, usage: GPUBufferUsage.STORAGE,
     });
@@ -1101,6 +1249,202 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       size: Math.max(64, totalProbes * cfg.ddgi.raysPerProbe * 16),
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
+    const ddgiScrollData = new ArrayBuffer(32);
+    const ddgiScrollI32 = new Int32Array(ddgiScrollData);
+    const ddgiScrollU32 = new Uint32Array(ddgiScrollData);
+    const ddgiScrollBuffer = device.createBuffer({
+      label: prefix + "ddgi-scroll-state",
+      size: 32,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const ddgiUpdateListArray = new Uint32Array(Math.max(1, totalProbes));
+    const ddgiUpdateListBuffer = device.createBuffer({
+      label: prefix + "ddgi-update-list",
+      size: Math.max(1, totalProbes) * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const ddgiScrollFlagsArray = new Uint32Array(Math.max(1, totalProbes));
+    const ddgiScrollFlagsBuffer = device.createBuffer({
+      label: prefix + "ddgi-scroll-flags",
+      size: Math.max(1, totalProbes) * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const ddgiScrollRes = { buffer: ddgiScrollBuffer };
+    const ddgiUpdateListRes = { buffer: ddgiUpdateListBuffer };
+    const ddgiScrollFlagsRes = { buffer: ddgiScrollFlagsBuffer };
+
+    let ddgiScrollInitialized = false;
+    let ddgiScroll: [number, number, number] = [0, 0, 0];
+    let ddgiOrigin: [number, number, number] = [cfg.ddgi.origin[0], cfg.ddgi.origin[1], cfg.ddgi.origin[2]];
+    const ddgiDirtyFlags = new Uint8Array(Math.max(1, totalProbes));
+    let ddgiDirtyCount = 0;
+    let ddgiInvalidationCount = 0;
+    let ddgiGeometryVersion = 0;
+    let ddgiLastGeometryHash: string | number | null = null;
+    let ddgiLastBVH: any = null;
+    let ddgiScheduleCursor = 0;
+    let ddgiActiveProbes = totalProbes;
+    let ddgiLastUpdatedProbes = 0;
+    let ddgiLastDispatchedRays = 0;
+
+    const ringIndex = (lx: number, ly: number, lz: number): number => {
+      const [rx, ry, rz] = ddgiLogicalToRingCoord(lx, ly, lz, ddgiScroll, cfg.ddgi.gridDims);
+      return rx + cfg.ddgi.gridDims[0] * (ry + cfg.ddgi.gridDims[1] * rz);
+    };
+
+    const markAllDDGIDirty = (): void => {
+      if (!totalProbes) return;
+      for (let i = 0; i < totalProbes; i++) {
+        if (ddgiDirtyFlags[i] === 0) {
+          ddgiDirtyFlags[i] = 1;
+          ddgiDirtyCount++;
+        }
+        ddgiInvalidationCount++;
+      }
+      ddgiGeometryVersion = (ddgiGeometryVersion + 1) >>> 0;
+    };
+
+    const invalidateDDGI = (): void => {
+      if (!cfg.ddgi.enabled || !cfg.ddgi.scrolling) return;
+      markAllDDGIDirty();
+    };
+
+    const advanceDDGIScrollAndSchedule = (frame: GIFrameInput | undefined, activeBVH: any): void => {
+      if (!cfg.ddgi.enabled || !cfg.ddgi.scrolling || totalProbes <= 0) {
+        ddgiActiveProbes = totalProbes;
+        ddgiLastUpdatedProbes = totalProbes;
+        ddgiLastDispatchedRays = fullFrameRays;
+        return;
+      }
+
+      const [nx, ny, nz] = cfg.ddgi.gridDims;
+      const cam = frame && frame.cameraPos;
+      if (!ddgiScrollInitialized) {
+        const initCam: [number, number, number] = cam ? [cam[0] ?? 0, cam[1] ?? 1.5, cam[2] ?? 4] : [0, 1.5, 4];
+        const snapped = ddgiSnapOrigin(initCam, cfg.ddgi.gridDims, cfg.ddgi.probeSpacing);
+        ddgiScroll = snapped.scroll;
+        ddgiOrigin = snapped.origin;
+        ddgiScrollInitialized = true;
+        markAllDDGIDirty();
+      } else if (cam) {
+        const snapped = ddgiSnapOrigin([cam[0] ?? 0, cam[1] ?? 1.5, cam[2] ?? 4], cfg.ddgi.gridDims, cfg.ddgi.probeSpacing);
+        const dx = snapped.scroll[0] - ddgiScroll[0];
+        const dy = snapped.scroll[1] - ddgiScroll[1];
+        const dz = snapped.scroll[2] - ddgiScroll[2];
+        if (dx !== 0 || dy !== 0 || dz !== 0) {
+          ddgiScroll = snapped.scroll;
+          ddgiOrigin = snapped.origin;
+          if (Math.abs(dx) >= nx || Math.abs(dy) >= ny || Math.abs(dz) >= nz) {
+            markAllDDGIDirty();
+          } else {
+            const markDirtyRing = (lx: number, ly: number, lz: number): void => {
+              const rIdx = ringIndex(lx, ly, lz);
+              if (ddgiDirtyFlags[rIdx] === 0) {
+                ddgiDirtyFlags[rIdx] = 1;
+                ddgiDirtyCount++;
+                ddgiInvalidationCount++;
+              }
+            };
+            if (dx > 0) {
+              for (let lx = nx - dx; lx < nx; lx++) {
+                for (let lz = 0; lz < nz; lz++) {
+                  for (let ly = 0; ly < ny; ly++) markDirtyRing(lx, ly, lz);
+                }
+              }
+            } else if (dx < 0) {
+              for (let lx = 0; lx < -dx; lx++) {
+                for (let lz = 0; lz < nz; lz++) {
+                  for (let ly = 0; ly < ny; ly++) markDirtyRing(lx, ly, lz);
+                }
+              }
+            }
+            if (dy > 0) {
+              for (let ly = ny - dy; ly < ny; ly++) {
+                for (let lz = 0; lz < nz; lz++) {
+                  for (let lx = 0; lx < nx; lx++) markDirtyRing(lx, ly, lz);
+                }
+              }
+            } else if (dy < 0) {
+              for (let ly = 0; ly < -dy; ly++) {
+                for (let lz = 0; lz < nz; lz++) {
+                  for (let lx = 0; lx < nx; lx++) markDirtyRing(lx, ly, lz);
+                }
+              }
+            }
+            if (dz > 0) {
+              for (let lz = nz - dz; lz < nz; lz++) {
+                for (let ly = 0; ly < ny; ly++) {
+                  for (let lx = 0; lx < nx; lx++) markDirtyRing(lx, ly, lz);
+                }
+              }
+            } else if (dz < 0) {
+              for (let lz = 0; lz < -dz; lz++) {
+                for (let ly = 0; ly < ny; ly++) {
+                  for (let lx = 0; lx < nx; lx++) markDirtyRing(lx, ly, lz);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const hasHash = Boolean(frame && frame.geometryHash !== undefined && frame.geometryHash !== null);
+      if (hasHash) {
+        const h = frame!.geometryHash!;
+        if (ddgiLastGeometryHash !== null && ddgiLastGeometryHash !== h) {
+          markAllDDGIDirty();
+        }
+        ddgiLastGeometryHash = h;
+      } else if (ddgiLastBVH !== null && activeBVH && activeBVH !== ddgiLastBVH) {
+        markAllDDGIDirty();
+      }
+      if (frame && frame.invalidateDDGI) {
+        markAllDDGIDirty();
+      }
+      if (activeBVH) ddgiLastBVH = activeBVH;
+
+      ddgiScrollFlagsArray.fill(0);
+      let count = 0;
+
+      // Priority 1: Dirty probes (newly scrolled-in or geometry-invalidated)
+      if (ddgiDirtyCount > 0) {
+        for (let step = 0; step < totalProbes && count < scrollMaxProbesPerFrame && ddgiDirtyCount > 0; step++) {
+          const idx = (ddgiScheduleCursor + step) % totalProbes;
+          if (ddgiDirtyFlags[idx] !== 0) {
+            ddgiDirtyFlags[idx] = 0;
+            ddgiDirtyCount--;
+            ddgiUpdateListArray[count++] = (idx | 0x80000000) >>> 0;
+            ddgiScrollFlagsArray[idx] = 2;
+          }
+        }
+      }
+
+      // Priority 2: Amortized round-robin clean probes to fill remaining frame budget
+      for (let step = 0; step < totalProbes && count < scrollMaxProbesPerFrame; step++) {
+        const idx = (ddgiScheduleCursor + step) % totalProbes;
+        if (ddgiScrollFlagsArray[idx] === 0) {
+          ddgiUpdateListArray[count++] = idx >>> 0;
+          ddgiScrollFlagsArray[idx] = 1;
+        }
+      }
+      ddgiScheduleCursor = (ddgiScheduleCursor + Math.max(1, count)) % totalProbes;
+
+      ddgiActiveProbes = count;
+      ddgiLastUpdatedProbes = count;
+      ddgiLastDispatchedRays = count * cfg.ddgi.raysPerProbe;
+
+      ddgiScrollI32[0] = ddgiScroll[0] | 0;
+      ddgiScrollI32[1] = ddgiScroll[1] | 0;
+      ddgiScrollI32[2] = ddgiScroll[2] | 0;
+      ddgiScrollI32[3] = 1;
+      ddgiScrollU32[4] = count >>> 0;
+      ddgiScrollU32[5] = cfg.ddgi.raysPerProbe >>> 0;
+      ddgiScrollU32[6] = ddgiDirtyCount >>> 0;
+      ddgiScrollU32[7] = ddgiGeometryVersion >>> 0;
+      device.queue.writeBuffer(ddgiScrollBuffer, 0, ddgiScrollData);
+      device.queue.writeBuffer(ddgiUpdateListBuffer, 0, ddgiUpdateListArray.buffer, 0, Math.max(1, count) * 4);
+      device.queue.writeBuffer(ddgiScrollFlagsBuffer, 0, ddgiScrollFlagsArray.buffer, 0, totalProbes * 4);
+    };
 
     const linearSampler = device.createSampler({
       label: prefix + "sampler",
@@ -1291,6 +1635,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
             { binding: 7, visibility: GPUShaderStage.COMPUTE, sampler: {} },
             { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
             { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+            { binding: 10, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
           ],
         });
       }
@@ -1336,7 +1681,8 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       uniformF32[32] = sunC[0] ?? 1.0; uniformF32[33] = sunC[1] ?? 0.96; uniformF32[34] = sunC[2] ?? 0.9;
       uniformF32[35] = cfg.cascades.maxRayDistance;
 
-      uniformF32[36] = cfg.ddgi.origin[0]; uniformF32[37] = cfg.ddgi.origin[1]; uniformF32[38] = cfg.ddgi.origin[2];
+      const activeDDGIOrigin = cfg.ddgi.scrolling ? ddgiOrigin : cfg.ddgi.origin;
+      uniformF32[36] = activeDDGIOrigin[0]; uniformF32[37] = activeDDGIOrigin[1]; uniformF32[38] = activeDDGIOrigin[2];
       uniformF32[39] = cfg.ddgi.hysteresis;
 
       uniformF32[40] = cfg.ddgi.probeSpacing[0]; uniformF32[41] = cfg.ddgi.probeSpacing[1]; uniformF32[42] = cfg.ddgi.probeSpacing[2];
@@ -1395,9 +1741,11 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       if (disposed || !cfg.enabled || !encoder) return false;
       if (frame && frame.bvh) bvhHandle = frame.bvh;
       prepare();
-      writeFullParams(frame, 0, mainUniformBuffer);
-
       const activeBVH = ensureBVHHandle();
+      if (cfg.ddgi.enabled && activeBVH) {
+        advanceDDGIScrollAndSchedule(frame, activeBVH);
+      }
+      writeFullParams(frame, 0, mainUniformBuffer);
 
       // 1. DDGI Probe Ray Trace + Irradiance/Distance Octahedral Update
       if (cfg.ddgi.enabled && activeBVH) {
@@ -1405,23 +1753,26 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
         const tracePipe = pipelines.ddgiTrace;
         const bvhBG = getBVHBindGroup(activeBVH, getLayout(tracePipe, 0));
         const ddgiParity = irrA === irrInitA ? "0" : "1";
-        const ddgiBG = getCachedBG("ddgi-trace:" + ddgiParity, getLayout(tracePipe, 1), [mainUBufRes, ddgiRayRes, irrA.view, distA.view, linearSampler, probeRes]);
+        const ddgiBG = getCachedBG("ddgi-trace:" + ddgiParity, getLayout(tracePipe, 1), [mainUBufRes, ddgiRayRes, irrA.view, distA.view, linearSampler, probeRes, ddgiScrollRes, ddgiUpdateListRes]);
         tracePass.setPipeline(tracePipe);
         tracePass.setBindGroup(0, bvhBG);
         tracePass.setBindGroup(1, ddgiBG);
-        tracePass.dispatchWorkgroups(Math.ceil(cfg.ddgi.raysPerProbe / 64), totalProbes, 1);
-        // The classification dispatch consumes the completed ray writes.
-        const classify = pipelines.classify;
-        tracePass.setPipeline(classify);
-        tracePass.setBindGroup(0, getCachedBG("ddgi-classify", getLayout(classify, 0), [mainUBufRes, ddgiRayRes, probeRes]));
-        tracePass.dispatchWorkgroups(Math.ceil(totalProbes / 64), 1, 1);
+        const dispatchProbes = cfg.ddgi.scrolling ? ddgiActiveProbes : totalProbes;
+        if (dispatchProbes > 0) {
+          tracePass.dispatchWorkgroups(Math.ceil(cfg.ddgi.raysPerProbe / 64), dispatchProbes, 1);
+          // The classification dispatch consumes the completed ray writes.
+          const classify = pipelines.classify;
+          tracePass.setPipeline(classify);
+          tracePass.setBindGroup(0, getCachedBG("ddgi-classify", getLayout(classify, 0), [mainUBufRes, ddgiRayRes, probeRes, ddgiScrollRes, ddgiUpdateListRes]));
+          tracePass.dispatchWorkgroups(Math.ceil(dispatchProbes / 64), 1, 1);
+        }
         tracePass.end();
 
         // Update irradiance atlas (irrA -> irrB)
         const irrPass = beginCompute(encoder, "ddgi-irr", frame);
         const irrPipe = pipelines.ddgiIrr;
         irrPass.setPipeline(irrPipe);
-        irrPass.setBindGroup(0, getCachedBG("ddgi-irr:" + ddgiParity, getLayout(irrPipe, 0), [mainUBufRes, ddgiRayRes, irrA.view, irrB.view, probeRes]));
+        irrPass.setBindGroup(0, getCachedBG("ddgi-irr:" + ddgiParity, getLayout(irrPipe, 0), [mainUBufRes, ddgiRayRes, irrA.view, irrB.view, probeRes, ddgiScrollRes, ddgiScrollFlagsRes]));
         irrPass.dispatchWorkgroups(Math.ceil(irrW / 8), Math.ceil(irrH / 8), 1);
         irrPass.end();
 
@@ -1429,7 +1780,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
         const distPass = beginCompute(encoder, "ddgi-dist", frame);
         const distPipe = pipelines.ddgiDist;
         distPass.setPipeline(distPipe);
-        distPass.setBindGroup(0, getCachedBG("ddgi-dist:" + ddgiParity, getLayout(distPipe, 0), [mainUBufRes, ddgiRayRes, distA.view, distB.view, probeRes]));
+        distPass.setBindGroup(0, getCachedBG("ddgi-dist:" + ddgiParity, getLayout(distPipe, 0), [mainUBufRes, ddgiRayRes, distA.view, distB.view, probeRes, ddgiScrollRes, ddgiScrollFlagsRes]));
         distPass.dispatchWorkgroups(Math.ceil(distW / 8), Math.ceil(distH / 8), 1);
         distPass.end();
 
@@ -1533,9 +1884,10 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       ssrF32[54] = sunC[2] ?? 0.9;
       ssrF32[55] = 0;
 
-      ssrF32[56] = cfg.ddgi.origin[0];
-      ssrF32[57] = cfg.ddgi.origin[1];
-      ssrF32[58] = cfg.ddgi.origin[2];
+      const activeDDGIOrigin = cfg.ddgi.scrolling ? ddgiOrigin : cfg.ddgi.origin;
+      ssrF32[56] = activeDDGIOrigin[0];
+      ssrF32[57] = activeDDGIOrigin[1];
+      ssrF32[58] = activeDDGIOrigin[2];
       ssrF32[59] = cfg.ddgi.hysteresis;
 
       ssrF32[60] = cfg.ddgi.probeSpacing[0];
@@ -1571,7 +1923,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       const pass = beginCompute(encoder, "gi-combine", frame);
       const pipe = pipelines.combine;
       pass.setPipeline(pipe);
-      pass.setBindGroup(0, getCachedBG("gi-combine:" + (irrA === irrInitA ? "0" : "1"), getLayout(pipe, 0), [mainUBufRes, rcResolved!.view, irrA.view, distA.view, depthView, normalView, linearSampler, giOutput!.view, probeRes]));
+      pass.setBindGroup(0, getCachedBG("gi-combine:" + (irrA === irrInitA ? "0" : "1"), getLayout(pipe, 0), [mainUBufRes, rcResolved!.view, irrA.view, distA.view, depthView, normalView, linearSampler, giOutput!.view, probeRes, ddgiScrollRes]));
       pass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       pass.end();
       return true;
@@ -1608,7 +1960,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       const traceHiZView = sharedHiZ || hizAllView;
       const ssrPass = beginCompute(encoder, "gi-ssr-trace", frame);
       ssrPass.setPipeline(pipelines.ssrTrace);
-      ssrPass.setBindGroup(0, getCachedBG("gi-ssr-trace:" + (irrA === irrInitA ? "0" : "1"), ssrTraceLayout || getLayout(pipelines.ssrTrace, 0), [ssrFullUBufRes, depthView, normalView, traceHiZView, hdrView, irrA.view, distA.view, linearSampler, ssrOutput!.view, probeRes]));
+      ssrPass.setBindGroup(0, getCachedBG("gi-ssr-trace:" + (irrA === irrInitA ? "0" : "1"), ssrTraceLayout || getLayout(pipelines.ssrTrace, 0), [ssrFullUBufRes, depthView, normalView, traceHiZView, hdrView, irrA.view, distA.view, linearSampler, ssrOutput!.view, probeRes, ddgiScrollRes]));
       ssrPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       ssrPass.end();
       ssrPasses++;
@@ -1651,6 +2003,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
     return {
       prepare,
       setBVH: (handle: any) => { bvhHandle = handle; },
+      invalidateDDGI,
       update,
       resolve,
       traceSSR,
@@ -1672,21 +2025,33 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       irradianceAtlasView: () => irrA.view,
       distanceAtlasView: () => distA.view,
       getConfig: () => cfg,
-      getStats: () => ({
-        width: cfg.width,
-        height: cfg.height,
-        cascadeCount: cfg.cascades.cascadeCount,
-        probeCount: totalProbes,
-        raysPerProbe: cfg.ddgi.raysPerProbe,
-        indirectStrength: cfg.indirectStrength,
-        frameIndex,
-        rcEnabled: cfg.cascades.enabled,
-        ddgiEnabled: cfg.ddgi.enabled,
-        ssrEnabled: cfg.ssrEnabled,
-        ssrPasses,
-        compositePasses,
-        albedoSource: lastAlbedoSource,
-      }),
+      getStats: () => {
+        const activeOrigin = cfg.ddgi.scrolling ? ddgiOrigin : cfg.ddgi.origin;
+        return {
+          width: cfg.width,
+          height: cfg.height,
+          cascadeCount: cfg.cascades.cascadeCount,
+          probeCount: totalProbes,
+          raysPerProbe: cfg.ddgi.raysPerProbe,
+          indirectStrength: cfg.indirectStrength,
+          frameIndex,
+          rcEnabled: cfg.cascades.enabled,
+          ddgiEnabled: cfg.ddgi.enabled,
+          ssrEnabled: cfg.ssrEnabled,
+          ssrPasses,
+          compositePasses,
+          albedoSource: lastAlbedoSource,
+          ddgiScrolling: cfg.ddgi.scrolling,
+          ddgiOrigin: [activeOrigin[0], activeOrigin[1], activeOrigin[2]],
+          ddgiScrollOffset: [ddgiScroll[0], ddgiScroll[1], ddgiScroll[2]],
+          ddgiDirtyProbes: ddgiDirtyCount,
+          ddgiUpdatedProbes: ddgiLastUpdatedProbes,
+          ddgiRayBudget: effectiveRayBudget,
+          ddgiFullFrameRays: fullFrameRays,
+          ddgiDispatchedRays: ddgiLastDispatchedRays,
+          ddgiInvalidationCount,
+        };
+      },
       dispose: () => {
         if (disposed) return;
         disposed = true;
@@ -1694,6 +2059,9 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
         ssrFullUniformBuffer.destroy?.();
         for (const b of cascadeUniformBuffers) b.destroy?.();
         ddgiRayBuffer.destroy?.();
+        ddgiScrollBuffer.destroy?.();
+        ddgiUpdateListBuffer.destroy?.();
+        ddgiScrollFlagsBuffer.destroy?.();
         probeBuffer.destroy?.();
         irrA.tex.destroy?.(); irrB.tex.destroy?.();
         distA.tex.destroy?.(); distB.tex.destroy?.();
@@ -1771,6 +2139,7 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       normCfg.ddgi.enabled, normCfg.ddgi.origin.join(","), normCfg.ddgi.gridDims.join(","),
       normCfg.ddgi.probeSpacing.join(","), normCfg.ddgi.raysPerProbe,
       normCfg.ddgi.irradianceProbeSize, normCfg.ddgi.distanceProbeSize,
+      normCfg.ddgi.scrolling, normCfg.ddgi.rayBudget, normCfg.ddgi.scrollUpdateDivisor,
     ].join("|");
 
     const ownerKey = resolveGIOwnerKey(ctx, device) || device;
@@ -1854,6 +2223,8 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
       sunDirection: mergedCfg.sunDirection,
       sunColor: mergedCfg.sunColor,
       sunIntensity: mergedCfg.sunIntensity,
+      geometryHash: bvhSyncStats ? bvhSyncStats.geometryHash : ctx.geometryHash,
+      invalidateDDGI: Boolean(ctx.invalidateDDGI || (bvhSyncStats && bvhSyncStats.updated)),
       timestampWrites: ctx.timestampWrites,
     };
 
@@ -1880,6 +2251,10 @@ fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
   (window as any).__gosx_scene3d_gi_wgpu_api = {
     octahedralEncode,
     octahedralDecode,
+    ddgiWrapCoord,
+    ddgiLogicalToRingCoord,
+    ddgiRingToLogicalCoord,
+    ddgiSnapOrigin,
     buildCascadeConfig,
     buildDDGIConfig,
     createController,

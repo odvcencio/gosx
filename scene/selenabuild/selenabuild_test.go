@@ -2,6 +2,7 @@ package selenabuild
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -181,6 +182,36 @@ func TestOptionsValidateTargets(t *testing.T) {
 	}
 	if _, err := Build(root, Options{Targets: []string{"hlsl"}}); err == nil {
 		t.Fatal("Build accepted an unknown target")
+	}
+}
+
+func TestSelenaMetalSurfaceContract(t *testing.T) {
+	contract := SelenaMetalSurfaceContract()
+	if contract.Target != result.TargetMetal || contract.Status != MetalSurfaceUnsupported ||
+		!strings.Contains(contract.Reason, "the metal target has no surface hook") {
+		t.Fatalf("Metal surface contract = %+v", contract)
+	}
+	capability := SelenaMetalTargetCapability()
+	if !capability.Available || capability.Target != result.TargetMetal ||
+		capability.SurfaceMaterialsStatus != MetalSurfaceUnsupported ||
+		capability.SurfaceMaterialsReason != contract.Reason {
+		t.Fatalf("Metal target capability = %+v", capability)
+	}
+
+	// The pinned compiler emits Metal for mesh materials (surface -> color),
+	// while typed surface materials (surface -> Surface) fail with the same
+	// limitation exposed by the contract rather than being silently omitted.
+	const surfaceSource = `material SurfaceOnly {
+    surface(geo) -> Surface {
+        return pbr(rgb(0.5, 0.2, 0.3), 0.4, 0.1)
+    }
+}
+`
+	root := writeTree(t, map[string]string{"surface.sel": surfaceSource})
+	_, err := Build(root, Options{Targets: []string{"metal"}})
+	wantReason := fmt.Sprintf(strings.TrimPrefix(contract.Reason, "pinned Selena emitter error: "), "SurfaceOnly")
+	if err == nil || !strings.Contains(err.Error(), wantReason) {
+		t.Fatalf("Metal surface build error = %v, want contract reason %q", err, wantReason)
 	}
 }
 

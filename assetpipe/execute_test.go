@@ -649,3 +649,85 @@ func TestActionCacheKeyIncludesGLBExternalBuffers(t *testing.T) {
 		t.Fatal("cache key unchanged after external buffer edit")
 	}
 }
+
+func TestExecuteCachesGenerateMips(t *testing.T) {
+	dir := t.TempDir()
+	cacheDir := t.TempDir()
+	outDir := t.TempDir()
+
+	pngBytes := writeTestPNG(t, 16, 16, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: uint8(x * 16), G: uint8(y * 16), B: 90, A: 255}
+	})
+	texPath := filepath.Join(dir, "tex", "albedo.png")
+	mustWriteBytes(t, texPath, pngBytes)
+
+	report, err := Plan([]string{dir}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(opts ExecuteOptions) ActionResult {
+		t.Helper()
+		opts.Root = dir
+		opts.OutputDir = outDir
+		opts.Only = []string{"generate-mips"}
+		_, execReport, err := Execute(report, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(execReport.Results) != 1 || execReport.Results[0].Action != "generate-mips" {
+			t.Fatalf("unexpected results: %+v", execReport.Results)
+		}
+		return execReport.Results[0]
+	}
+
+	first := run(ExecuteOptions{CacheDir: cacheDir})
+	if first.Status != StatusSkipped || first.Reason == "" || first.Metrics["cache"] != "miss" {
+		t.Fatalf("first generate-mips result = %+v, want skipped cache miss", first)
+	}
+
+	entries, err := filepath.Glob(filepath.Join(cacheDir, "actions", "*.json"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("cached action entries = %v (err=%v), want 1", entries, err)
+	}
+	raw, err := os.ReadFile(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry cachedActionEntry
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Action != "generate-mips" || entry.SkipReason != first.Reason {
+		t.Fatalf("cached entry = %+v, want action=generate-mips skipReason=%q", entry, first.Reason)
+	}
+
+	second := run(ExecuteOptions{CacheDir: cacheDir})
+	if second.Status != StatusSkipped || second.Reason != first.Reason || second.Metrics["cache"] != "hit" {
+		t.Fatalf("second generate-mips result = %+v, want skipped cache hit with reason %q", second, first.Reason)
+	}
+
+	changedFilter := run(ExecuteOptions{CacheDir: cacheDir, Texture: TextureOptions{Filter: "box"}})
+	if changedFilter.Status != StatusSkipped || changedFilter.Metrics["cache"] != "miss" {
+		t.Fatalf("changed filter result = %+v, want cache miss", changedFilter)
+	}
+
+	changedMipStream := run(ExecuteOptions{CacheDir: cacheDir, Texture: TextureOptions{Filter: "box", MipStream: true, MipStreamSplit: 3}})
+	if changedMipStream.Status != StatusSkipped || changedMipStream.Metrics["cache"] != "miss" {
+		t.Fatalf("changed mipStream result = %+v, want cache miss", changedMipStream)
+	}
+
+	pngChanged := writeTestPNG(t, 16, 16, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: uint8(x * 8), G: uint8(y * 8), B: 200, A: 255}
+	})
+	mustWriteBytes(t, texPath, pngChanged)
+	changedInput := run(ExecuteOptions{CacheDir: cacheDir, Texture: TextureOptions{Filter: "box", MipStream: true, MipStreamSplit: 3}})
+	if changedInput.Status != StatusSkipped || changedInput.Metrics["cache"] != "miss" {
+		t.Fatalf("changed input result = %+v, want cache miss", changedInput)
+	}
+
+	noCache := run(ExecuteOptions{CacheDir: cacheDir, NoCache: true})
+	if noCache.Status != StatusSkipped || noCache.Metrics["cache"] != "" {
+		t.Fatalf("no-cache result = %+v, want empty cache metric", noCache)
+	}
+}

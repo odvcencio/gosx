@@ -73,7 +73,17 @@ class NativeCleanupPolicyTests(unittest.TestCase):
         # Real PowerShell executes the policy with process/taskkill stubs. No
         # browser or user process is created, terminated or otherwise changed.
         temp_root = os.environ.get("GOSX_WCDP_TEST_TMPDIR", "/mnt/c/Temp")
-        with tempfile.TemporaryDirectory(prefix="gosx-wcdp-test-", dir=temp_root) as temporary:
+        try:
+            accessible = os.path.isdir(temp_root) and os.access(temp_root, os.W_OK | os.X_OK)
+        except OSError as exc:
+            self.skipTest(f"temp root not accessible ({temp_root}): {exc}")
+        if not accessible:
+            self.skipTest(f"temp root not accessible/writable: {temp_root}")
+        try:
+            temp_dir = tempfile.TemporaryDirectory(prefix="gosx-wcdp-test-", dir=temp_root)
+        except OSError as exc:
+            self.skipTest(f"temp root not writable ({temp_root}): {exc}")
+        with temp_dir as temporary:
             native_root = subprocess.check_output(["wslpath", "-w", temporary], text=True).strip()
             subprocess.run(["bash", "-c", 'source "$1"; WCDP_DIR_WSL="$2"; wcdp_init',
                             "test", str(HELPER), temporary], check=True)

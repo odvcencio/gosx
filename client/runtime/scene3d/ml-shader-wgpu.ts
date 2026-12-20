@@ -1,11 +1,20 @@
 // A single three-layer evaluator for trained Scene3D material, lighting and
 // reconstruction models. The Q8 path reads four signed bytes per word. It
 // needs neither shader-f16 nor the packed integer dot product extension.
-function mlShaderWGSL(dims: readonly number[]): string {
+function mlShaderWGSL(
+  dims: readonly number[],
+  features: { shaderF16?: boolean; subgroups?: boolean } = {},
+  includeDirectives = true,
+): string {
   if (dims.length !== 4 || dims.some(d => !Number.isSafeInteger(d) || d < 1 || d > 64) || dims[3]! > 4) {
     throw new Error("neural-ml: invalid shader dimensions");
   }
-  const code = [WGSL_GELU_TANH,
+  const f16 = features.shaderF16 === true;
+  const subgroups = features.subgroups === true;
+  const code = [
+    ...(includeDirectives && f16 ? ["enable f16;"] : []),
+    ...(includeDirectives && subgroups ? ["enable subgroups;"] : []),
+    WGSL_GELU_TANH,
     "fn mlUnpack(word: u32) -> vec4f {",
     "    return vec4f(bitcast<vec4i>(vec4u(word) << vec4u(24, 16, 8, 0)) >> vec4u(24));",
     "}",
@@ -21,26 +30,41 @@ function mlShaderWGSL(dims: readonly number[]): string {
     if (layer < 3) code.push("    var " + output + ": array<f32, " + rows + ">;");
     code.push(
       "    for (var o = 0u; o < " + rows + "u; o++) {",
-      "        var acc = 0.0;",
+      "        " + (f16 ? "var acc: f16 = f16(0.0);" : "var acc = 0.0;"),
       "        if (q8) {",
       "            let row = " + packedBase + "u + o * " + stride + "u;",
     );
-    // Constant component indices let the compiler keep each input in registers.
-    // Zero-pad the last dot product (e.g. six BRDF inputs) without reading past x.
     for (let c = 0; c < cols; c += 4) {
-      const v = [c, c+1, c+2, c+3].map(i => i < cols ? input + "[" + i + "]" : "0.0");
-      code.push("            acc += dot(mlUnpack(mlpWeights[row + " + (2 + c / 4) + "u]), vec4f(" + v.join(", ") + "));");
+      if (f16) {
+        code.push("            let q" + c + " = mlUnpack(mlpWeights[row + " + (2 + c / 4) + "u]);");
+        for (let i = c; i < Math.min(c + 4, cols); i++) {
+          const component = ["x", "y", "z", "w"][i - c]!;
+          code.push("            acc += f16(q" + c + "." + component + ") * f16(" + input + "[" + i + "]); ");
+        }
+      } else {
+        const v = [c, c + 1, c + 2, c + 3].map(i => i < cols ? input + "[" + i + "]" : "0.0");
+        code.push("            acc += dot(mlUnpack(mlpWeights[row + " + (2 + c / 4) + "u]), vec4f(" + v.join(", ") + "));" );
+      }
     }
     code.push(
-      "            acc = acc * bitcast<f32>(mlpWeights[row]) + bitcast<f32>(mlpWeights[row + 1u]);",
+      f16
+        ? "            acc = acc * f16(bitcast<f32>(mlpWeights[row])) + f16(bitcast<f32>(mlpWeights[row + 1u]));"
+        : "            acc = acc * bitcast<f32>(mlpWeights[row]) + bitcast<f32>(mlpWeights[row + 1u]);",
       "        } else {",
-      "            acc = bitcast<f32>(mlpWeights[" + (denseBase + rows * cols) + "u + o]);",
+      f16
+        ? "            acc = f16(bitcast<f32>(mlpWeights[" + (denseBase + rows * cols) + "u + o]));"
+        : "            acc = bitcast<f32>(mlpWeights[" + (denseBase + rows * cols) + "u + o]);",
       "            let row = " + denseBase + "u + o * " + cols + "u;",
-      "            for (var i = 0u; i < " + cols + "u; i++) { acc += bitcast<f32>(mlpWeights[row + i]) * " + input + "[i]; }",
+      f16
+        ? "            for (var i = 0u; i < " + cols + "u; i++) { acc += f16(bitcast<f32>(mlpWeights[row + i])) * f16(" + input + "[i]); }"
+        : "            for (var i = 0u; i < " + cols + "u; i++) { acc += bitcast<f32>(mlpWeights[row + i]) * " + input + "[i]; }",
       "        }",
-      "        " + output + "[o] = " + (layer === 3 ? "acc" : "gosxGeluTanh(acc)") + ";",
-      "    }",
     );
+    if (subgroups) code.push("        let subgroupZero = subgroupAdd(0.0);");
+    const activation = f16
+      ? (layer === 3 ? "f32(acc)" : "gosxGeluTanh(f32(acc))")
+      : (layer === 3 ? "acc" : "gosxGeluTanh(acc)");
+    code.push("        " + output + "[o] = " + activation + (subgroups ? " + subgroupZero" : "") + ";", "    }");
     denseBase += rows * (cols + 1);
     packedBase += rows * stride;
   }

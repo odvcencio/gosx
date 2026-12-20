@@ -2,6 +2,7 @@ package crdt
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -87,6 +88,12 @@ type snapshot struct {
 	Changes []Change         `json:"changes"`
 }
 
+// ErrCursorExpired indicates that a peer's absolute history cursor predates
+// the retained log and therefore cannot be repaired by replaying changes.
+var ErrCursorExpired = errors.New("crdt: history cursor expired")
+
+// defaultMaxCompactedTombstones bounds the FIFO window of compacted change
+// hashes retained in changeIndex to recognize duplicate remote changes.
 const defaultMaxCompactedTombstones = 4096
 
 type Doc struct {
@@ -330,6 +337,39 @@ func (d *Doc) HistoryCursor() (minRetainedSeq, cursor uint64) {
 	defer d.mu.RUnlock()
 	minRetainedSeq = d.minRetainedSeq
 	return minRetainedSeq, minRetainedSeq + uint64(len(d.changes))
+}
+
+// CheckHistoryCursor reports ErrCursorExpired when cursor is older than the
+// first history position still available for delta replay.
+func (d *Doc) CheckHistoryCursor(cursor uint64) error {
+	d.mu.RLock()
+	minRetained := d.minRetainedSeq
+	d.mu.RUnlock()
+	if crdtsync.CursorExpired(cursor, minRetained) {
+		return fmt.Errorf("%w: cursor %d is before retained position %d", ErrCursorExpired, cursor, minRetained)
+	}
+	return nil
+}
+
+// SnapshotRepair returns a complete checkpoint only when cursor has expired.
+// The stale-cursor check and checkpoint encoding are protected by the same
+// lock, so a concurrent compaction cannot turn a valid cursor into a missed
+// repair. Pending edits are committed just as they are by Save.
+func (d *Doc) SnapshotRepair(cursor uint64) (checkpoint []byte, repair bool, err error) {
+	d.mu.Lock()
+	if !crdtsync.CursorExpired(cursor, d.minRetainedSeq) {
+		d.mu.Unlock()
+		return nil, false, nil
+	}
+	hooks, patches, _, err := d.commitPendingLocked("", "")
+	if err != nil {
+		d.mu.Unlock()
+		return nil, true, err
+	}
+	checkpoint = enc.EncodeDocument(d.encodeSnapshotV2())
+	d.mu.Unlock()
+	fireHooks(hooks, patches)
+	return checkpoint, true, nil
 }
 
 func (d *Doc) Put(obj ObjID, prop Prop, val Value) error {

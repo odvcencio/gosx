@@ -17,7 +17,26 @@ interface VSMVirtualLight {
   splitFar?: number;
 }
 
-interface VSMPageRequest {
+interface VSMResidencyPolicy {
+  recencyWeight?: number;
+  screenWeight?: number;
+  distanceWeight?: number;
+  clipmapWeight?: number;
+  directionalBonus?: number;
+  recencyHalfLifeFrames?: number;
+  minResidencyFrames?: number;
+  churnWindowFrames?: number;
+}
+
+interface VSMPageRequestMeta {
+  screenCoverage?: number;
+  distance?: number;
+  priority?: number;
+  isDirectional?: boolean;
+  clipmapLevel?: number;
+}
+
+interface VSMPageRequest extends VSMPageRequestMeta {
   lightId: number;
   mip?: number;
   vx: number;
@@ -37,6 +56,13 @@ interface VSMPhysicalSlot {
   lastUsedFrame: number;
   dirty: boolean;
   staticCached: boolean;
+  screenCoverage: number;
+  distance: number;
+  clipmapLevel: number;
+  isDirectional: boolean;
+  explicitPriority: number;
+  hasPriorityMeta: boolean;
+  evictionCount: number;
 }
 
 interface VSMCreateOptions {
@@ -46,6 +72,7 @@ interface VSMCreateOptions {
   pageSize?: number;
   maxLights?: number;
   labelPrefix?: string;
+  residencyPolicy?: VSMResidencyPolicy;
 }
 
 interface VSMBindings {
@@ -70,6 +97,9 @@ interface VSMController {
     cacheHits: number;
     allocations: number;
     evictions: number;
+    priorityEvictions: number;
+    churnEvictions: number;
+    reallocations: number;
     invalidatedCount: number;
   };
   renderDirtyPages: (
@@ -142,11 +172,87 @@ interface VSMController {
     return [cx, cy, cz, cw];
   }
 
-  function createVSMPageAllocator(poolSize = VSM_DEFAULT_POOL_SIZE, virtualPagesPerAxis = VSM_VIRTUAL_PAGES_PER_AXIS) {
+  const DEFAULT_VSM_RESIDENCY_POLICY: Required<VSMResidencyPolicy> = {
+    recencyWeight: 2.0,
+    screenWeight: 2.5,
+    distanceWeight: 1.5,
+    clipmapWeight: 1.2,
+    directionalBonus: 0.75,
+    recencyHalfLifeFrames: 8,
+    minResidencyFrames: 0,
+    churnWindowFrames: 4,
+  };
+
+  function resolveResidencyPolicy(policy?: VSMResidencyPolicy): Required<VSMResidencyPolicy> {
+    const num = (v: unknown, fb: number, min = 0): number =>
+      typeof v === "number" && Number.isFinite(v) ? Math.max(min, v) : fb;
+    return {
+      recencyWeight: num(policy?.recencyWeight, DEFAULT_VSM_RESIDENCY_POLICY.recencyWeight),
+      screenWeight: num(policy?.screenWeight, DEFAULT_VSM_RESIDENCY_POLICY.screenWeight),
+      distanceWeight: num(policy?.distanceWeight, DEFAULT_VSM_RESIDENCY_POLICY.distanceWeight),
+      clipmapWeight: num(policy?.clipmapWeight, DEFAULT_VSM_RESIDENCY_POLICY.clipmapWeight),
+      directionalBonus: num(policy?.directionalBonus, DEFAULT_VSM_RESIDENCY_POLICY.directionalBonus),
+      recencyHalfLifeFrames: num(policy?.recencyHalfLifeFrames, DEFAULT_VSM_RESIDENCY_POLICY.recencyHalfLifeFrames, 0.25),
+      minResidencyFrames: num(policy?.minResidencyFrames, DEFAULT_VSM_RESIDENCY_POLICY.minResidencyFrames),
+      churnWindowFrames: num(policy?.churnWindowFrames, DEFAULT_VSM_RESIDENCY_POLICY.churnWindowFrames),
+    };
+  }
+
+  function hasExplicitPriorityMeta(meta?: VSMPageRequestMeta): boolean {
+    if (!meta) return false;
+    return (
+      typeof meta.screenCoverage === "number" ||
+      typeof meta.distance === "number" ||
+      typeof meta.priority === "number" ||
+      typeof meta.isDirectional === "boolean" ||
+      typeof meta.clipmapLevel === "number"
+    );
+  }
+
+  function computeVSMPagePriority(
+    input: {
+      screenCoverage?: number;
+      distance?: number;
+      clipmapLevel?: number;
+      isDirectional?: boolean;
+      explicitPriority?: number;
+      lastUsedFrame: number;
+      currentFrame: number;
+    },
+    policy?: VSMResidencyPolicy
+  ): number {
+    const p = resolveResidencyPolicy(policy);
+    const cov = typeof input.screenCoverage === "number" && Number.isFinite(input.screenCoverage)
+      ? Math.max(0, Math.min(1, input.screenCoverage))
+      : 0;
+    const dist = typeof input.distance === "number" && Number.isFinite(input.distance)
+      ? Math.max(0, input.distance)
+      : 1;
+    const clip = typeof input.clipmapLevel === "number" && Number.isFinite(input.clipmapLevel)
+      ? Math.max(0, input.clipmapLevel)
+      : 0;
+    const age = Math.max(0, input.currentFrame - input.lastUsedFrame);
+    const explicit = typeof input.explicitPriority === "number" && Number.isFinite(input.explicitPriority)
+      ? Math.max(0, input.explicitPriority)
+      : 0;
+    const screenTerm = cov * p.screenWeight;
+    const distTerm = (1 / (1 + dist)) * p.distanceWeight;
+    const clipTerm = (1 / (1 + clip)) * p.clipmapWeight;
+    const dirTerm = input.isDirectional ? p.directionalBonus : 0;
+    const recencyTerm = (1 / (1 + age / p.recencyHalfLifeFrames)) * p.recencyWeight;
+    return screenTerm + distTerm + clipTerm + dirTerm + recencyTerm + explicit;
+  }
+
+  function createVSMPageAllocator(
+    poolSize = VSM_DEFAULT_POOL_SIZE,
+    virtualPagesPerAxis = VSM_VIRTUAL_PAGES_PER_AXIS,
+    policy?: VSMResidencyPolicy
+  ) {
     const normPool = normalizePoolSize(poolSize);
     const poolPagesPerAxis = Math.max(1, Math.floor(normPool / VSM_PAGE_SIZE));
     const totalPhysicalPages = poolPagesPerAxis * poolPagesPerAxis;
     const vPagesAxis = clampVSMVirtualAxis(virtualPagesPerAxis, 1, undefined);
+    const residencyPolicy = resolveResidencyPolicy(policy);
 
     const slots: VSMPhysicalSlot[] = [];
     for (let i = 0; i < totalPhysicalPages; i++) {
@@ -163,6 +269,13 @@ interface VSMController {
         lastUsedFrame: -1,
         dirty: false,
         staticCached: false,
+        screenCoverage: 0,
+        distance: 1,
+        clipmapLevel: 0,
+        isDirectional: false,
+        explicitPriority: 0,
+        hasPriorityMeta: false,
+        evictionCount: 0,
       });
     }
 
@@ -180,7 +293,49 @@ interface VSMController {
     let totalHits = 0;
     let totalAllocations = 0;
     let totalEvictions = 0;
+    let totalPriorityEvictions = 0;
+    let totalChurnEvictions = 0;
+    let totalReallocations = 0;
+    let totalEvictedAgeFrames = 0;
+    let totalEvictedPriority = 0;
+    let lastFrameEvictions = 0;
+    let lastFrameNumber = -1;
     let totalInvalidations = 0;
+    let priorityMetaSlotCount = 0;
+    const evictionsByClipmap: Record<number, number> = {};
+    const recentlyEvictedAt = new Map<number, number>();
+    const maxRecentEvictions = Math.max(64, totalPhysicalPages * 4);
+
+    function recordEvictionKey(key: number, frameNumber: number): void {
+      if (recentlyEvictedAt.has(key)) recentlyEvictedAt.delete(key);
+      recentlyEvictedAt.set(key, frameNumber);
+      if (recentlyEvictedAt.size > maxRecentEvictions) {
+        const oldest = recentlyEvictedAt.keys().next().value;
+        if (oldest !== undefined) recentlyEvictedAt.delete(oldest);
+      }
+    }
+
+    function applySlotMeta(slot: VSMPhysicalSlot, mip: number, meta?: VSMPageRequestMeta): void {
+      const hadMeta = slot.hasPriorityMeta;
+      const explicitMeta = hasExplicitPriorityMeta(meta);
+      slot.screenCoverage = typeof meta?.screenCoverage === "number" && Number.isFinite(meta.screenCoverage)
+        ? Math.max(0, Math.min(1, meta.screenCoverage))
+        : 0;
+      slot.distance = typeof meta?.distance === "number" && Number.isFinite(meta.distance)
+        ? Math.max(0, meta.distance)
+        : 1;
+      slot.clipmapLevel = typeof meta?.clipmapLevel === "number" && Number.isFinite(meta.clipmapLevel)
+        ? Math.max(0, meta.clipmapLevel | 0)
+        : Math.max(0, mip | 0);
+      slot.isDirectional = Boolean(meta?.isDirectional);
+      slot.explicitPriority = typeof meta?.priority === "number" && Number.isFinite(meta.priority)
+        ? Math.max(0, meta.priority)
+        : 0;
+      const nextHasMeta = explicitMeta || slot.clipmapLevel > 0 || slot.isDirectional;
+      slot.hasPriorityMeta = nextHasMeta;
+      if (!hadMeta && nextHasMeta) priorityMetaSlotCount++;
+      else if (hadMeta && !nextHasMeta && priorityMetaSlotCount > 0) priorityMetaSlotCount--;
+    }
 
     function removeFromLRU(index: number): void {
       const prev = lruPrev[index]!;
@@ -207,13 +362,62 @@ interface VSMController {
       appendToLRU(index);
     }
 
-    function findVictimSlot(): VSMPhysicalSlot {
-      const freeIndex = freeSlots.pop();
-      if (freeIndex !== undefined) return slots[freeIndex]!;
-      return slots[lruHead]!;
+    function slotResidencyScore(slot: VSMPhysicalSlot, frameNumber: number): number {
+      return computeVSMPagePriority({
+        screenCoverage: slot.screenCoverage,
+        distance: slot.distance,
+        clipmapLevel: slot.clipmapLevel,
+        isDirectional: slot.isDirectional,
+        explicitPriority: slot.explicitPriority,
+        lastUsedFrame: slot.lastUsedFrame,
+        currentFrame: frameNumber,
+      }, residencyPolicy);
     }
 
-    function requestPage(lightId: number, mip: number, vx: number, vy: number, frameNumber: number): { slot: VSMPhysicalSlot; hit: boolean; evicted: boolean } {
+    function findVictimSlot(frameNumber: number): { slot: VSMPhysicalSlot; usedPriority: boolean; score: number } {
+      const freeIndex = freeSlots.pop();
+      if (freeIndex !== undefined) return { slot: slots[freeIndex]!, usedPriority: false, score: 0 };
+      if (priorityMetaSlotCount <= 0 && residencyPolicy.minResidencyFrames <= 0) {
+        const lruSlot = slots[lruHead]!;
+        return { slot: lruSlot, usedPriority: false, score: slotResidencyScore(lruSlot, frameNumber) };
+      }
+      // Walk LRU order (oldest first) so priority ties deterministically evict the least-recently-used page.
+      let bestUnprotected: VSMPhysicalSlot | null = null;
+      let bestUnprotectedScore = Infinity;
+      let bestAny: VSMPhysicalSlot | null = null;
+      let bestAnyScore = Infinity;
+      let idx = lruHead;
+      while (idx >= 0) {
+        const candidate = slots[idx]!;
+        const score = slotResidencyScore(candidate, frameNumber);
+        const age = Math.max(0, frameNumber - candidate.lastUsedFrame);
+        if (score < bestAnyScore - 1e-9) {
+          bestAnyScore = score;
+          bestAny = candidate;
+        }
+        if (age >= residencyPolicy.minResidencyFrames && score < bestUnprotectedScore - 1e-9) {
+          bestUnprotectedScore = score;
+          bestUnprotected = candidate;
+        }
+        idx = lruNext[idx]!;
+      }
+      if (bestUnprotected) return { slot: bestUnprotected, usedPriority: true, score: bestUnprotectedScore };
+      const chosen = bestAny || slots[lruHead]!;
+      return { slot: chosen, usedPriority: true, score: bestAny ? bestAnyScore : slotResidencyScore(chosen, frameNumber) };
+    }
+
+    function requestPage(
+      lightId: number,
+      mip: number,
+      vx: number,
+      vy: number,
+      frameNumber: number,
+      meta?: VSMPageRequestMeta
+    ): { slot: VSMPhysicalSlot; hit: boolean; evicted: boolean; churnEvicted: boolean; reallocated: boolean; evictedKey?: number; evictedPriority?: number } {
+      if (frameNumber !== lastFrameNumber) {
+        lastFrameNumber = frameNumber;
+        lastFrameEvictions = 0;
+      }
       const cx = Math.max(0, Math.min(vPagesAxis - 1, vx | 0));
       const cy = Math.max(0, Math.min(vPagesAxis - 1, vy | 0));
       const key = pageKey(lightId, mip, cx, cy);
@@ -221,19 +425,48 @@ interface VSMController {
       if (existingIdx !== undefined) {
         const slot = slots[existingIdx]!;
         slot.lastUsedFrame = frameNumber;
+        if (meta) applySlotMeta(slot, mip, meta);
         touchLRU(slot.physIndex);
         const hit = !slot.dirty && slot.staticCached;
         if (hit) totalHits++;
-        return { slot, hit, evicted: false };
+        return { slot, hit, evicted: false, churnEvicted: false, reallocated: false };
       }
 
-      const victim = findVictimSlot();
+      const victimPick = findVictimSlot(frameNumber);
+      const victim = victimPick.slot;
       const evicted = victim.allocated;
+      let churnEvicted = false;
+      let evictedKey: number | undefined;
+      let evictedPriority: number | undefined;
       if (evicted) {
+        const evictedAge = Math.max(0, frameNumber - victim.lastUsedFrame);
+        evictedKey = victim.key;
+        evictedPriority = victimPick.score;
+        totalEvictions++;
+        lastFrameEvictions++;
+        totalEvictedAgeFrames += evictedAge;
+        totalEvictedPriority += evictedPriority;
+        victim.evictionCount++;
+        evictionsByClipmap[victim.clipmapLevel] = (evictionsByClipmap[victim.clipmapLevel] || 0) + 1;
+        if (victimPick.usedPriority) totalPriorityEvictions++;
+        if (evictedAge <= residencyPolicy.churnWindowFrames) {
+          totalChurnEvictions++;
+          churnEvicted = true;
+        }
+        recordEvictionKey(victim.key, frameNumber);
+        if (victim.hasPriorityMeta && priorityMetaSlotCount > 0) priorityMetaSlotCount--;
+        victim.hasPriorityMeta = false;
         removeFromLRU(victim.physIndex);
         virtualMap.delete(victim.key);
-        totalEvictions++;
       }
+
+      let reallocated = false;
+      const prevEvictedFrame = recentlyEvictedAt.get(key);
+      if (prevEvictedFrame !== undefined && Math.max(0, frameNumber - prevEvictedFrame) <= residencyPolicy.churnWindowFrames) {
+        totalReallocations++;
+        reallocated = true;
+      }
+
       victim.allocated = true;
       victim.key = key;
       victim.lightId = lightId;
@@ -243,10 +476,12 @@ interface VSMController {
       victim.lastUsedFrame = frameNumber;
       victim.dirty = true;
       victim.staticCached = false;
+      victim.hasPriorityMeta = false;
+      applySlotMeta(victim, mip, meta);
       virtualMap.set(key, victim.physIndex);
       appendToLRU(victim.physIndex);
       totalAllocations++;
-      return { slot: victim, hit: false, evicted };
+      return { slot: victim, hit: false, evicted, churnEvicted, reallocated, evictedKey, evictedPriority };
     }
 
     function invalidateAABB(aabb: VSMAABB, lights: VSMVirtualLight[]): number {
@@ -412,6 +647,15 @@ interface VSMController {
         totalHits,
         totalAllocations,
         totalEvictions,
+        priorityEvictions: totalPriorityEvictions,
+        churnEvictions: totalChurnEvictions,
+        reallocations: totalReallocations,
+        churnRate: totalAllocations > 0 ? totalEvictions / totalAllocations : 0,
+        reallocationRate: totalEvictions > 0 ? totalReallocations / totalEvictions : 0,
+        avgEvictedAgeFrames: totalEvictions > 0 ? totalEvictedAgeFrames / totalEvictions : 0,
+        avgEvictedPriority: totalEvictions > 0 ? totalEvictedPriority / totalEvictions : 0,
+        lastFrameEvictions,
+        evictionsByClipmap: { ...evictionsByClipmap },
         totalInvalidations,
         cacheHitRate: lookups > 0 ? totalHits / lookups : 0,
       };
@@ -428,11 +672,13 @@ interface VSMController {
       stats,
       clear: () => {
         virtualMap.clear();
+        recentlyEvictedAt.clear();
         freeSlots.length = 0;
         lruHead = -1;
         lruTail = -1;
         lruPrev.fill(-1);
         lruNext.fill(-1);
+        priorityMetaSlotCount = 0;
         for (let i = 0; i < slots.length; i++) {
           const s = slots[i]!;
           freeSlots.push(i);
@@ -441,6 +687,13 @@ interface VSMController {
           s.dirty = false;
           s.staticCached = false;
           s.lastUsedFrame = -1;
+          s.screenCoverage = 0;
+          s.distance = 1;
+          s.clipmapLevel = 0;
+          s.isDirectional = false;
+          s.explicitPriority = 0;
+          s.hasPriorityMeta = false;
+          s.evictionCount = 0;
         }
       },
     };
@@ -612,7 +865,7 @@ interface VSMController {
     const depthFormat = opts?.depthFormat || "depth32float";
     const maxLights = Math.max(1, vsmLightCount(opts?.maxLights || VSM_MAX_LIGHTS));
     const virtualPagesPerAxis = clampVSMVirtualAxis((opts && opts.virtualPagesPerAxis) || VSM_VIRTUAL_PAGES_PER_AXIS, maxLights, resolveDevice());
-    const alloc = createVSMPageAllocator(poolSize, virtualPagesPerAxis);
+    const alloc = createVSMPageAllocator(poolSize, virtualPagesPerAxis, opts?.residencyPolicy);
 
     let disposed = false;
     let poolTex: any = null;
@@ -828,23 +1081,47 @@ interface VSMController {
       for (let i = 0; i < movedAABBs.length; i++) {
         invalidatedCount += alloc.invalidateAABB(movedAABBs[i]!, lights);
       }
+      const lightById = lightByIdScratch;
+      lightById.clear();
+      for (let i = 0; i < lights.length; i++) {
+        const l = lights[i]!;
+        lightById.set(l.lightId, l);
+      }
       let cacheHits = 0;
       let allocations = 0;
       let evictions = 0;
+      let priorityEvictions = 0;
+      let churnEvictions = 0;
+      let reallocations = 0;
+      const beforePriorityEvictions = alloc.stats().priorityEvictions;
       for (let i = 0; i < requests.length; i++) {
         const req = requests[i]!;
-        const res = alloc.requestPage(req.lightId, req.mip || 0, req.vx, req.vy, frameNumber);
+        const light = lightById.get(req.lightId);
+        const mip = req.mip || 0;
+        const meta: VSMPageRequestMeta | undefined = hasExplicitPriorityMeta(req) || light
+          ? {
+            screenCoverage: req.screenCoverage,
+            distance: req.distance,
+            priority: req.priority,
+            clipmapLevel: req.clipmapLevel ?? req.mip ?? light?.mipLevel ?? 0,
+            isDirectional: req.isDirectional ?? (light ? light.kind === "directional" : undefined),
+          }
+          : undefined;
+        const res = alloc.requestPage(req.lightId, mip, req.vx, req.vy, frameNumber, meta);
         if (res.hit) cacheHits++;
         else allocations++;
         if (res.evicted) evictions++;
+        if (res.churnEvicted) churnEvictions++;
+        if (res.reallocated) reallocations++;
       }
+      priorityEvictions = alloc.stats().priorityEvictions - beforePriorityEvictions;
       const dirtyPages = alloc.getDirtySlots();
       const device = resolveDevice();
       if (!deferPageTableUpload && device && pageTableBuf) {
         const packed = alloc.packPageTable(maxLights);
         device.queue.writeBuffer(pageTableBuf, 0, packed);
       }
-      return { dirtyPages, cacheHits, allocations, evictions, invalidatedCount };
+      return { dirtyPages, cacheHits, allocations, evictions, priorityEvictions, churnEvictions, reallocations, invalidatedCount };
     }
 
     function renderDirtyPages(
@@ -1187,7 +1464,7 @@ interface VSMController {
       receivers.push([bounds[i & 1 ? "max" : "min"][0], bounds[i & 2 ? "max" : "min"][1], bounds[i & 4 ? "max" : "min"][2]]);
     }
     const axis = stats.virtualPagesPerAxis;
-    const requests: (VSMPageRequest & { distance: number })[] = [];
+    const requests: (VSMPageRequest & { distance: number; priority: number })[] = [];
     for (const light of lights) {
       const view = vsmProjectedRect(light.viewProj, corners), scene = vsmProjectedRect(light.viewProj, receivers);
       let minX = Math.max(0, Math.floor(Math.max(view[0]!, scene[0]!) * axis));
@@ -1207,14 +1484,28 @@ interface VSMController {
         minX = Math.max(0, Math.round(cx - newW / 2)); maxX = Math.min(axis - 1, minX + newW - 1);
         minY = Math.max(0, Math.round(cy - newH / 2)); maxY = Math.min(axis - 1, minY + newH - 1);
       }
+      const isDirectional = light.kind !== "spot" && light.kind !== "point";
+      const clipmapLevel = light.mipLevel || 0;
+      const spanX = Math.max(1, maxX - minX + 1);
+      const spanY = Math.max(1, maxY - minY + 1);
+      const pageCoverage = Math.min(1, 1 / Math.max(1, Math.sqrt(spanX * spanY)));
       for (let vy = minY; vy <= maxY; vy++) {
         for (let vx = minX; vx <= maxX; vx++) {
-          const distance = Math.hypot((vx - (minX + maxX) / 2) / (maxX - minX + 1), (vy - (minY + maxY) / 2) / (maxY - minY + 1));
-          requests.push({ lightId: light.lightId, mip: light.mipLevel, vx, vy, distance });
+          const distance = Math.hypot((vx - (minX + maxX) / 2) / spanX, (vy - (minY + maxY) / 2) / spanY);
+          const screenCoverage = Math.max(0.05, Math.min(1, pageCoverage * (1 - Math.min(0.85, distance))));
+          const priority = computeVSMPagePriority({
+            screenCoverage,
+            distance,
+            clipmapLevel,
+            isDirectional,
+            lastUsedFrame: 0,
+            currentFrame: 0,
+          });
+          requests.push({ lightId: light.lightId, mip: light.mipLevel, vx, vy, distance, screenCoverage, clipmapLevel, isDirectional, priority });
         }
       }
     }
-    return requests.sort((a, b) => a.distance - b.distance).slice(0, stats.totalPhysicalPages);
+    return requests.sort((a, b) => (b.priority - a.priority) || (a.distance - b.distance)).slice(0, stats.totalPhysicalPages);
   }
 
   function computeStaticGeoHash(ctx: any): string {
@@ -1369,6 +1660,9 @@ interface VSMController {
       cacheHits: allocRes.cacheHits,
       allocations: allocRes.allocations,
       evictions: allocRes.evictions,
+      priorityEvictions: allocRes.priorityEvictions,
+      churnEvictions: allocRes.churnEvictions,
+      reallocations: allocRes.reallocations,
       invalidatedCount: allocRes.invalidatedCount + hashInvalidatedCount,
       bindings: ctrl.getBindings(),
       stats: ctrl.stats(),
@@ -1383,6 +1677,8 @@ interface VSMController {
     PAGE_VALID_BIT,
     PAGE_DIRTY_BIT,
     PAGE_STATIC_CACHED_BIT,
+    DEFAULT_VSM_RESIDENCY_POLICY,
+    computeVSMPagePriority,
     WGSL_VSM_TRANSLATE_WGSL,
     WGSL_VSM_SAMPLE_SNIPPET: WGSL_VSM_TRANSLATE_WGSL,
     WGSL_VSM_MARK_PAGES_CS,

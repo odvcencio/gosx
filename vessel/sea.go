@@ -82,11 +82,12 @@ type SwellWave struct {
 // spectrum, the heave over a hull-sized footprint is wrong by 57% (storm) to 93%
 // (calm) of its signal, and the slope at a point by 97% to 99%.
 type Sea struct {
-	level    float64
-	waves    [6]seaWave
-	count    int
-	swell    []SwellWave
-	spectral *spectralSea
+	level       float64
+	waves       [6]seaWave
+	count       int
+	swell       []SwellWave
+	sparseWaves []oceanspec.Wave
+	spectral    *spectralSea
 }
 
 // NewSpectralSea builds an opt-in full-spectrum [Sea] from every bin of the
@@ -108,6 +109,7 @@ func NewSpectralSea(level float64, p oceanspec.Params, cascades []oceanspec.Casc
 	sp.cascades = make([]spectralCascade, len(cascades))
 	for ci, c := range cascades {
 		waves := oceanspec.Bins(p, c, ci)
+		sp.waves = append(sp.waves, waves...)
 		sp.cascades[ci] = spectralCascade{tile: c.Size, waves: waves,
 			height: make([]float64, spectralGridSize*spectralGridSize),
 			slopeX: make([]float64, spectralGridSize*spectralGridSize),
@@ -143,10 +145,51 @@ func (s *Sea) Surface(x, z, t float64) (height, slopeX, slopeZ float64) {
 	return height, slopeX, slopeZ
 }
 
+// SampleSparse evaluates a batch of water-frame points directly from the sea's
+// wave components. Unlike Height and Surface on a spectral sea, it does not
+// build or refresh the 512x512 FFT grids. The returned height includes the sea
+// level; slopes are dh/dx and dh/dz, and velocity is dh/dt in metres/second.
+// The sea's immutable wave data makes sparse queries safe to call concurrently.
+func (s *Sea) SampleSparse(points []oceanspec.Point, t float64) []oceanspec.Sample {
+	out := make([]oceanspec.Sample, len(points))
+	s.SampleSparseInto(points, t, out)
+	return out
+}
+
+// SampleSparseInto evaluates a batch directly from immutable wave components.
+// dst must be at least as long as points. This is useful for per-frame callers
+// that want to reuse result storage; it never builds or reads the spectral grid.
+func (s *Sea) SampleSparseInto(points []oceanspec.Point, t float64, dst []oceanspec.Sample) {
+	if len(dst) < len(points) {
+		panic("vessel: short sparse sample destination")
+	}
+	var waves []oceanspec.Wave
+	if s.spectral != nil {
+		waves = s.spectral.waves
+	} else {
+		waves = s.sparseWaves
+	}
+	oceanspec.SampleSparseInto(waves, points, t, dst)
+	for i := range points {
+		dst[i].Height = float64(dst[i].Height + s.level)
+	}
+}
+
+// QuerySparse is an alias for [Sea.SampleSparse], for callers that think of
+// the batched operation as a query rather than a sample.
+func (s *Sea) QuerySparse(points []oceanspec.Point, t float64) []oceanspec.Sample {
+	return s.SampleSparse(points, t)
+}
+
 // NewSea builds a [Sea] from c.
 func NewSea(c SeaConfig) *Sea {
 	if len(c.Swell) > 0 {
-		return &Sea{level: c.Level, swell: append([]SwellWave(nil), c.Swell...)}
+		swell := append([]SwellWave(nil), c.Swell...)
+		waves := make([]oceanspec.Wave, len(swell))
+		for i, w := range swell {
+			waves[i] = oceanspec.Wave{DirX: w.DirX, DirZ: w.DirZ, K: w.K, Omega: w.Omega, Amplitude: w.Amplitude, Phase: w.Phase}
+		}
+		return &Sea{level: c.Level, swell: swell, sparseWaves: waves}
 	}
 	h, l, sp := c.WaveHeight, c.WaveLength, c.Speed
 	if h == 0 {
@@ -162,7 +205,7 @@ func NewSea(c SeaConfig) *Sea {
 	if n <= 0 || n > 6 {
 		n = 6
 	}
-	s := &Sea{level: c.Level, count: n}
+	s := &Sea{level: c.Level, count: n, sparseWaves: make([]oceanspec.Wave, n)}
 	var weights float64
 	for i := 0; i < n; i++ {
 		weights += float64(seaWeight[i] * seaWeight[i])
@@ -178,6 +221,10 @@ func NewSea(c SeaConfig) *Sea {
 			amp:   float64(seaWeight[i]*h) / det.Sqrt(float64(8*weights)),
 			phase: float64(phase * twoPi),
 		}
+		w := s.waves[i]
+		// The table-based sea uses sine while sparse spectral components use cosine.
+		s.sparseWaves[i] = oceanspec.Wave{DirX: w.wx, DirZ: w.wz, K: w.k, Omega: w.omega,
+			Amplitude: w.amp, Phase: float64(w.phase - 1.5707963267948966)}
 	}
 	return s
 }
@@ -217,6 +264,7 @@ type spectralSea struct {
 	scratch   []complex128
 	workspace []complex128
 	cascades  []spectralCascade
+	waves     []oceanspec.Wave
 	cached    bool
 	cachedT   float64
 }

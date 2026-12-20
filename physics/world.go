@@ -735,13 +735,16 @@ func (w *World) solveContactsAndConstraints(dt float64) {
 	w.solveContactPositions(dt)
 	if w.constraintSubsteps > 1 && dt > 0 {
 		// Keep constraints without an XPBD position solver on their legacy
-		// position-iteration path. DistanceConstraint opts into the substepped
-		// projection; do not also apply its full-step NGS correction first.
+		// position-iteration path. XPBD constraints (distance, hinge, fixed,
+		// prismatic, and cone-twist) opt into substepped projection; do not
+		// also apply their full-step NGS correction first.
 		for _, c := range w.constraints {
 			if c == nil {
 				continue
 			}
-			if _, ok := c.(interface{ solveXPBDPosition(float64) }); !ok {
+			if xpbd, ok := c.(xpbdConstraint); ok {
+				xpbd.resetXPBD()
+			} else {
 				for iter := 0; iter < positionIterations; iter++ {
 					c.SolvePosition()
 				}
@@ -750,7 +753,7 @@ func (w *World) solveContactsAndConstraints(dt float64) {
 		dtSub := dt / float64(w.constraintSubsteps)
 		for step := 0; step < w.constraintSubsteps; step++ {
 			for _, c := range w.constraints {
-				if xpbd, ok := c.(interface{ solveXPBDPosition(float64) }); ok {
+				if xpbd, ok := c.(xpbdConstraint); ok {
 					xpbd.solveXPBDPosition(dtSub)
 				}
 			}

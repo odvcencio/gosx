@@ -998,7 +998,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-helpers.ts",
-      "name": "sceneSelenaPipelineAttributes@238:3",
+      "name": "sceneSelenaPipelineAttributes@322:3",
       "lines": 57,
       "cyclomatic": 28,
       "cognitive": 59,
@@ -1092,7 +1092,7 @@
     },
     {
       "source": "../runtime/scene3d/volumetrics-wgpu.ts",
-      "name": "anonymous@33:2",
+      "name": "anonymous@39:2",
       "lines": 568,
       "cyclomatic": 85,
       "cognitive": 88,
@@ -1142,7 +1142,7 @@
     },
     {
       "source": "../runtime/scene3d/visbuffer-wgpu.ts",
-      "name": "anonymous@62:2",
+      "name": "anonymous@107:2",
       "lines": 628,
       "cyclomatic": 65,
       "cognitive": 68,
@@ -1152,7 +1152,7 @@
     },
     {
       "source": "../runtime/scene3d/gpu-bvh-wgpu.ts",
-      "name": "anonymous@95:2",
+      "name": "anonymous@121:2",
       "lines": 914,
       "cyclomatic": 173,
       "cognitive": 288,
@@ -1162,7 +1162,7 @@
     },
     {
       "source": "../runtime/scene3d/gpu-bvh-wgpu.ts",
-      "name": "buildFromTriangles@584:3",
+      "name": "buildFromTriangles@610:3",
       "lines": 270,
       "cyclomatic": 78,
       "cognitive": 176,
@@ -1172,7 +1172,7 @@
     },
     {
       "source": "../runtime/scene3d/gpu-bvh-wgpu.ts",
-      "name": "buildNode@683:23",
+      "name": "buildNode@709:23",
       "lines": 200,
       "cyclomatic": 58,
       "cognitive": 153,
@@ -1182,7 +1182,7 @@
     },
     {
       "source": "../runtime/scene3d/gpu-bvh-wgpu.ts",
-      "name": "upload@886:3",
+      "name": "upload@912:3",
       "lines": 200,
       "cyclomatic": 48,
       "cognitive": 60,

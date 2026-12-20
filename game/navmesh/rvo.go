@@ -42,6 +42,17 @@ type ObstacleSegment struct {
 	B Vec3
 }
 
+// CrowdObstacleSyncStats reports work performed by SyncObstaclesFromDynamicNavMesh.
+type CrowdObstacleSyncStats struct {
+	FullRebuilds     int
+	IncrementalSyncs int
+	SkippedSyncs     int
+	LastDirtyPolys   int
+	LastDirtyRegions int
+	LastUpdatedSegs  int
+	ActiveSegments   int
+}
+
 type vec2 struct {
 	x float64
 	z float64
@@ -83,19 +94,29 @@ type Crowd struct {
 	nextID    int
 
 	// Deterministic flat-array spatial hash (no Go map iteration).
-	cellHeads     []int
-	nextInCell    []int
-	visitedStamp  []int
-	stampGen      int
-	obstacleHeads []int
-	obstacleCells []obstacleGridEntry
-	obstacleSeen  []int
-	obstacleGen   int
-	obstacleQuery []int
-	newVels       []vec2
-	orcaScratch   []orcaLine
-	nbrScratch    []agentNeighbor
-	projScratch   []orcaLine
+	cellHeads        []int
+	nextInCell       []int
+	visitedStamp     []int
+	stampGen         int
+	obstacleHeads    []int
+	obstacleCells    []obstacleGridEntry
+	obstacleCellFree []int
+	obstacleSeen     []int
+	obstacleGen      int
+	obstacleQuery    []int
+	segActive        []bool
+	freeObstacles    []int
+	activeSegCount   int
+	polySegs         [][]int
+	syncedNav        *DynamicNavMesh
+	syncedRev        uint64
+	syncedFilter     QueryFilter
+	syncStats        CrowdObstacleSyncStats
+	segScratch       [][2]Vec3
+	newVels          []vec2
+	orcaScratch      []orcaLine
+	nbrScratch       []agentNeighbor
+	projScratch      []orcaLine
 }
 
 // NewCrowd creates an RVO2 crowd steering simulator.
@@ -141,16 +162,50 @@ func (c *Crowd) SetObstacleSegments(segs [][2]Vec3) {
 	if c == nil {
 		return
 	}
+	c.syncedNav = nil
+	c.syncedRev = 0
+	c.polySegs = c.polySegs[:0]
+	c.freeObstacles = c.freeObstacles[:0]
 	c.obstacles = c.obstacles[:0]
+	c.segActive = c.segActive[:0]
 	for _, s := range segs {
 		c.obstacles = append(c.obstacles, ObstacleSegment{A: s[0], B: s[1]})
+		c.segActive = append(c.segActive, true)
 	}
+	c.activeSegCount = len(c.obstacles)
 	c.rebuildObstacleGrid()
+}
+
+// SyncStats returns metrics from SyncObstaclesFromDynamicNavMesh calls.
+func (c *Crowd) SyncStats() CrowdObstacleSyncStats {
+	if c == nil {
+		return CrowdObstacleSyncStats{}
+	}
+	st := c.syncStats
+	st.ActiveSegments = c.activeSegCount
+	return st
+}
+
+// ActiveObstacleSegments returns a copy of all currently active obstacle
+// wall segments tracked by the crowd.
+func (c *Crowd) ActiveObstacleSegments() [][2]Vec3 {
+	if c == nil || c.activeSegCount == 0 {
+		return nil
+	}
+	out := make([][2]Vec3, 0, c.activeSegCount)
+	for i, seg := range c.obstacles {
+		if len(c.segActive) == len(c.obstacles) && !c.segActive[i] {
+			continue
+		}
+		out = append(out, [2]Vec3{seg.A, seg.B})
+	}
+	return out
 }
 
 func (c *Crowd) rebuildObstacleGrid() {
 	n := len(c.obstacles)
-	if n == 0 {
+	c.obstacleCellFree = c.obstacleCellFree[:0]
+	if c.activeSegCount == 0 || n == 0 {
 		c.obstacleHeads = c.obstacleHeads[:0]
 		c.obstacleCells = c.obstacleCells[:0]
 		c.obstacleSeen = c.obstacleSeen[:0]
@@ -159,7 +214,7 @@ func (c *Crowd) rebuildObstacleGrid() {
 		return
 	}
 	tableSize := 64
-	for tableSize < n*2 {
+	for tableSize < c.activeSegCount*2 {
 		tableSize <<= 1
 	}
 	if cap(c.obstacleHeads) < tableSize {
@@ -182,6 +237,9 @@ func (c *Crowd) rebuildObstacleGrid() {
 	c.obstacleCells = c.obstacleCells[:0]
 	c.obstacleQuery = c.obstacleQuery[:0]
 	for i, seg := range c.obstacles {
+		if len(c.segActive) == n && !c.segActive[i] {
+			continue
+		}
 		c.indexObstacle(i, seg)
 	}
 }
@@ -193,15 +251,45 @@ func (c *Crowd) addObstacleBucket(i, bucket int) {
 	if head >= 0 && c.obstacleCells[head].segment == i {
 		return
 	}
-	c.obstacleCells = append(c.obstacleCells, obstacleGridEntry{segment: i, next: head})
+	entry := obstacleGridEntry{segment: i, next: head}
+	if n := len(c.obstacleCellFree); n > 0 {
+		idx := c.obstacleCellFree[n-1]
+		c.obstacleCellFree = c.obstacleCellFree[:n-1]
+		c.obstacleCells[idx] = entry
+		c.obstacleHeads[bucket] = idx
+		return
+	}
+	c.obstacleCells = append(c.obstacleCells, entry)
 	c.obstacleHeads[bucket] = len(c.obstacleCells) - 1
 }
 
-// indexObstacle visits the cells crossed by the segment in XZ. At a
-// corner include both side cells as well as the diagonal. Queries still
-// test the exact distance after the hash lookup.
-func (c *Crowd) indexObstacle(i int, s ObstacleSegment) {
+func (c *Crowd) removeObstacleBucket(i, bucket int) {
+	prev := -1
+	for cur := c.obstacleHeads[bucket]; cur >= 0; {
+		nxt := c.obstacleCells[cur].next
+		if c.obstacleCells[cur].segment == i {
+			if prev < 0 {
+				c.obstacleHeads[bucket] = nxt
+			} else {
+				c.obstacleCells[prev].next = nxt
+			}
+			c.obstacleCells[cur] = obstacleGridEntry{segment: -1, next: -1}
+			c.obstacleCellFree = append(c.obstacleCellFree, cur)
+		} else {
+			prev = cur
+		}
+		cur = nxt
+	}
+}
+
+// visitObstacleBuckets visits the hash buckets crossed by the segment in XZ.
+// At a corner it includes both side cells as well as the diagonal. Queries
+// still test exact distance after the hash lookup.
+func (c *Crowd) visitObstacleBuckets(s ObstacleSegment, fn func(bucket int)) {
 	n := len(c.obstacleHeads)
+	if n == 0 {
+		return
+	}
 	x, z := c.cellCoords(s.A)
 	ex, ez := c.cellCoords(s.B)
 	dx, dz := math.Abs(s.B.X-s.A.X), math.Abs(s.B.Z-s.A.Z)
@@ -210,11 +298,11 @@ func (c *Crowd) indexObstacle(i int, s ObstacleSegment) {
 	limit := float64(4 * n)
 	if (dx+dz)/c.cellSize > limit || math.Abs(float64(ex)-float64(x))+math.Abs(float64(ez)-float64(z)) > limit+2 {
 		for b := range c.obstacleHeads {
-			c.addObstacleBucket(i, b)
+			fn(b)
 		}
 		return
 	}
-	add := func(x, z int) { c.addObstacleBucket(i, cellBucket(x, z, n)) }
+	add := func(x, z int) { fn(cellBucket(x, z, n)) }
 	add(x, z)
 	stepX, stepZ := 1, 1
 	if ex < x {
@@ -251,6 +339,18 @@ func (c *Crowd) indexObstacle(i int, s ObstacleSegment) {
 	}
 }
 
+func (c *Crowd) indexObstacle(i int, s ObstacleSegment) {
+	c.visitObstacleBuckets(s, func(bucket int) {
+		c.addObstacleBucket(i, bucket)
+	})
+}
+
+func (c *Crowd) unindexObstacle(i int, s ObstacleSegment) {
+	c.visitObstacleBuckets(s, func(bucket int) {
+		c.removeObstacleBucket(i, bucket)
+	})
+}
+
 func (c *Crowd) obstacleSegmentsNear(pos vec2, rangeDist float64) []int {
 	c.obstacleQuery = c.obstacleQuery[:0]
 	if len(c.obstacles) == 0 || len(c.obstacleHeads) == 0 {
@@ -270,6 +370,12 @@ func (c *Crowd) obstacleSegmentsNear(pos vec2, rangeDist float64) []int {
 			bucket := cellBucket(gx, gz, len(c.obstacleHeads))
 			for entryIdx := c.obstacleHeads[bucket]; entryIdx >= 0; entryIdx = c.obstacleCells[entryIdx].next {
 				segment := c.obstacleCells[entryIdx].segment
+				if segment < 0 || segment >= len(c.obstacles) {
+					continue
+				}
+				if len(c.segActive) == len(c.obstacles) && !c.segActive[segment] {
+					continue
+				}
 				if c.obstacleSeen[segment] != c.obstacleGen {
 					c.obstacleSeen[segment] = c.obstacleGen
 					c.obstacleQuery = append(c.obstacleQuery, segment)
@@ -282,13 +388,151 @@ func (c *Crowd) obstacleSegmentsNear(pos vec2, rangeDist float64) []int {
 }
 
 // SyncObstaclesFromDynamicNavMesh updates the crowd's navmesh pointer and
-// static boundary segments from a DynamicNavMesh.
+// boundary segments from a DynamicNavMesh. When the crowd is already synced to
+// d within its dirty-region revision history, only the dirty polygons'
+// boundary segments and spatial hash entries are updated incrementally.
 func (c *Crowd) SyncObstaclesFromDynamicNavMesh(d *DynamicNavMesh) {
 	if c == nil || d == nil {
 		return
 	}
 	c.mesh = d.Mesh()
-	c.SetObstacleSegments(d.BoundarySegments(c.filter))
+	if c.mesh == nil {
+		c.SetObstacleSegments(nil)
+		c.syncedNav = d
+		c.syncedRev = d.obsRev
+		c.syncedFilter = c.filter
+		c.syncStats.FullRebuilds++
+		c.syncStats.LastDirtyPolys = 0
+		c.syncStats.LastDirtyRegions = 0
+		c.syncStats.LastUpdatedSegs = 0
+		return
+	}
+
+	if c.syncedNav == d && c.syncedFilter == c.filter {
+		if c.syncedRev == d.obsRev {
+			c.syncStats.SkippedSyncs++
+			c.syncStats.LastDirtyPolys = 0
+			c.syncStats.LastDirtyRegions = 0
+			c.syncStats.LastUpdatedSegs = 0
+			return
+		}
+		if dirtyPolys, regionCount, ok := d.collectDirtyPolysSince(c.syncedRev); ok {
+			c.syncDirtyPolys(d, dirtyPolys, regionCount)
+			c.syncedRev = d.obsRev
+			return
+		}
+	}
+
+	// Full sync (initial sync, different DynamicNavMesh/filter, or history overflow).
+	c.fullSyncFromDynamicNavMesh(d)
+}
+
+func (c *Crowd) ensurePolySegsLen(n int) {
+	if len(c.polySegs) >= n {
+		return
+	}
+	grow := make([][]int, n-len(c.polySegs))
+	c.polySegs = append(c.polySegs, grow...)
+}
+
+func (c *Crowd) fullSyncFromDynamicNavMesh(d *DynamicNavMesh) {
+	numPolys := len(d.active.Polys)
+	c.ensurePolySegsLen(numPolys)
+	for i := range c.polySegs {
+		c.polySegs[i] = c.polySegs[i][:0]
+	}
+	c.obstacles = c.obstacles[:0]
+	c.segActive = c.segActive[:0]
+	c.freeObstacles = c.freeObstacles[:0]
+
+	for pIdx := 0; pIdx < numPolys; pIdx++ {
+		c.segScratch = d.appendPolyBoundarySegments(pIdx, c.filter, c.segScratch[:0])
+		for _, s := range c.segScratch {
+			segIdx := len(c.obstacles)
+			c.obstacles = append(c.obstacles, ObstacleSegment{A: s[0], B: s[1]})
+			c.segActive = append(c.segActive, true)
+			c.polySegs[pIdx] = append(c.polySegs[pIdx], segIdx)
+		}
+	}
+	c.activeSegCount = len(c.obstacles)
+	c.rebuildObstacleGrid()
+
+	c.syncedNav = d
+	c.syncedRev = d.obsRev
+	c.syncedFilter = c.filter
+	c.syncStats.FullRebuilds++
+	c.syncStats.LastDirtyPolys = numPolys
+	c.syncStats.LastDirtyRegions = 0
+	c.syncStats.LastUpdatedSegs = len(c.obstacles)
+}
+
+func (c *Crowd) syncDirtyPolys(d *DynamicNavMesh, dirtyPolys []int, regionCount int) {
+	if len(dirtyPolys) == 0 {
+		c.syncStats.IncrementalSyncs++
+		c.syncStats.LastDirtyPolys = 0
+		c.syncStats.LastDirtyRegions = regionCount
+		c.syncStats.LastUpdatedSegs = 0
+		return
+	}
+	maxPoly := dirtyPolys[len(dirtyPolys)-1] + 1
+	c.ensurePolySegsLen(maxPoly)
+
+	needGridRebuild := len(c.obstacleHeads) == 0
+	updatedSegs := 0
+	for _, pIdx := range dirtyPolys {
+		// Remove previous segments owned by pIdx.
+		oldSegs := c.polySegs[pIdx]
+		for _, segIdx := range oldSegs {
+			if segIdx < 0 || segIdx >= len(c.obstacles) || !c.segActive[segIdx] {
+				continue
+			}
+			if !needGridRebuild {
+				c.unindexObstacle(segIdx, c.obstacles[segIdx])
+			}
+			c.segActive[segIdx] = false
+			c.activeSegCount--
+			c.freeObstacles = append(c.freeObstacles, segIdx)
+			updatedSegs++
+		}
+		c.polySegs[pIdx] = oldSegs[:0]
+
+		// Insert current boundary segments for pIdx.
+		c.segScratch = d.appendPolyBoundarySegments(pIdx, c.filter, c.segScratch[:0])
+		for _, s := range c.segScratch {
+			seg := ObstacleSegment{A: s[0], B: s[1]}
+			var segIdx int
+			if n := len(c.freeObstacles); n > 0 {
+				segIdx = c.freeObstacles[n-1]
+				c.freeObstacles = c.freeObstacles[:n-1]
+				c.obstacles[segIdx] = seg
+				c.segActive[segIdx] = true
+			} else {
+				segIdx = len(c.obstacles)
+				c.obstacles = append(c.obstacles, seg)
+				c.segActive = append(c.segActive, true)
+				c.obstacleSeen = append(c.obstacleSeen, 0)
+			}
+			c.activeSegCount++
+			c.polySegs[pIdx] = append(c.polySegs[pIdx], segIdx)
+			updatedSegs++
+			if !needGridRebuild {
+				if c.activeSegCount*2 > len(c.obstacleHeads) {
+					needGridRebuild = true
+				} else {
+					c.indexObstacle(segIdx, seg)
+				}
+			}
+		}
+	}
+
+	if needGridRebuild {
+		c.rebuildObstacleGrid()
+	}
+
+	c.syncStats.IncrementalSyncs++
+	c.syncStats.LastDirtyPolys = len(dirtyPolys)
+	c.syncStats.LastDirtyRegions = regionCount
+	c.syncStats.LastUpdatedSegs = updatedSegs
 }
 
 // AddAgent registers a new crowd agent with sensible defaults and returns its ID.

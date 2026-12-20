@@ -118,6 +118,50 @@ func TestWebGPUParityVisBufferFallbackVsRequired(t *testing.T) {
 	}
 }
 
+func TestWebGPUParityCapabilitySourcesAndMetalProbe(t *testing.T) {
+	caps, err := DefaultDesktopCapabilities(ParityOSDarwin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caps.Source != CapabilitySourceSyntheticExpected {
+		t.Fatalf("default capabilities source = %q, want synthetic expected", caps.Source)
+	}
+
+	unprobed, err := MetalBackendCapabilities(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unprobed.Source != CapabilitySourceSyntheticUnprobed || unprobed.OS != ParityOSDarwin ||
+		unprobed.GraphicsBackend != GraphicsBackendMetal || !strings.Contains(unprobed.AdapterName, "synthetic-unprobed") {
+		t.Fatalf("unprobed Metal capabilities = %+v", unprobed)
+	}
+
+	probe := fakeMetalProbe{caps: caps}
+	probed, err := MetalBackendCapabilities(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed.Source != CapabilitySourceProbed || probed.AdapterName != caps.AdapterName {
+		t.Fatalf("probed Metal capabilities = %+v", probed)
+	}
+	spec, err := DefaultWebGPUParitySpec(ParityOSDarwin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := ValidateWebGPUParity(spec, probed, ParityProfileTier1)
+	if report.CapabilitySource != CapabilitySourceProbed {
+		t.Fatalf("report capability source = %q, want probed", report.CapabilitySource)
+	}
+}
+
+type fakeMetalProbe struct {
+	caps WebGPUDeviceCapabilities
+}
+
+func (p fakeMetalProbe) ProbeMetalBackend() (WebGPUDeviceCapabilities, error) {
+	return p.caps, nil
+}
+
 func TestWebGPUParityBridgeHandler(t *testing.T) {
 	p := newFakePage(t)
 	spec, err := DefaultWebGPUParitySpec(ParityOSDarwin)

@@ -2,6 +2,7 @@ package enginehost
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -103,9 +104,26 @@ type WebGPUParitySpec struct {
 	VSM                    VSMParityContract       `json:"vsm"`
 }
 
-// WebGPUDeviceCapabilities reports the actual WebGPU adapter/device
-// capabilities observed inside a desktop WebView or native GPU host.
+// CapabilitySource distinguishes expected test/baseline data from measurements.
+type CapabilitySource string
+
+const (
+	CapabilitySourceSyntheticExpected CapabilitySource = "synthetic-expected"
+	CapabilitySourceSyntheticUnprobed CapabilitySource = "synthetic-unprobed"
+	CapabilitySourceProbed            CapabilitySource = "probed"
+)
+
+// MetalBackendProbe obtains actual Metal adapter capabilities from a native
+// host. Implementations should return observed device values, not baseline
+// defaults.
+type MetalBackendProbe interface {
+	ProbeMetalBackend() (WebGPUDeviceCapabilities, error)
+}
+
+// WebGPUDeviceCapabilities reports adapter/device capabilities. Source makes
+// explicit whether these are observed or synthetic expectations.
 type WebGPUDeviceCapabilities struct {
+	Source                 CapabilitySource    `json:"capabilitySource"`
 	OS                     string              `json:"os"`
 	GraphicsBackend        string              `json:"graphicsBackend"`
 	AdapterName            string              `json:"adapterName,omitempty"`
@@ -129,6 +147,7 @@ type WebGPUParityFinding struct {
 // WebGPUParityReport summarizes desktop-vs-browser WebGPU capability parity.
 type WebGPUParityReport struct {
 	Version            int                   `json:"version"`
+	CapabilitySource   CapabilitySource      `json:"capabilitySource,omitempty"`
 	OS                 string                `json:"os"`
 	Profile            WebGPUParityProfile   `json:"profile"`
 	GraphicsBackend    string                `json:"graphicsBackend"`
@@ -307,6 +326,7 @@ func DefaultDesktopCapabilities(goos string) (WebGPUDeviceCapabilities, error) {
 	formats = append(formats, spec.OptionalFormats...)
 
 	return WebGPUDeviceCapabilities{
+		Source:                 CapabilitySourceSyntheticExpected,
 		OS:                     spec.OS,
 		GraphicsBackend:        spec.GraphicsBackend,
 		AdapterName:            "desktop-native-" + spec.GraphicsBackend,
@@ -315,6 +335,31 @@ func DefaultDesktopCapabilities(goos string) (WebGPUDeviceCapabilities, error) {
 		Features:               features,
 		Formats:                formats,
 	}, nil
+}
+
+// MetalBackendCapabilities uses an injected native probe when available. With
+// no probe it returns explicitly synthetic, unprobed Darwin/Metal expectations;
+// it does not claim that this process has a Metal device (including on hosts
+// that cannot run Metal).
+func MetalBackendCapabilities(probe MetalBackendProbe) (WebGPUDeviceCapabilities, error) {
+	if probe != nil {
+		caps, err := probe.ProbeMetalBackend()
+		if err != nil {
+			return WebGPUDeviceCapabilities{}, err
+		}
+		caps.Source = CapabilitySourceProbed
+		return caps, nil
+	}
+	caps, err := DefaultDesktopCapabilities(ParityOSDarwin)
+	if err != nil {
+		return WebGPUDeviceCapabilities{}, err
+	}
+	caps.Source = CapabilitySourceSyntheticUnprobed
+	caps.AdapterName = "synthetic-unprobed-metal-baseline"
+	if runtime.GOOS != ParityOSDarwin {
+		caps.AdapterName += " (host " + runtime.GOOS + " has no Metal probe)"
+	}
+	return caps, nil
 }
 
 // ValidateWebGPUParity validates reported adapter capabilities against spec
@@ -326,11 +371,12 @@ func ValidateWebGPUParity(spec WebGPUParitySpec, caps WebGPUDeviceCapabilities, 
 	}
 
 	report := WebGPUParityReport{
-		Version:         WebGPUParityVersion,
-		OS:              spec.OS,
-		Profile:         activeProfile,
-		GraphicsBackend: caps.GraphicsBackend,
-		VisBufferMode:   "forward-fallback",
+		Version:          WebGPUParityVersion,
+		CapabilitySource: caps.Source,
+		OS:               spec.OS,
+		Profile:          activeProfile,
+		GraphicsBackend:  caps.GraphicsBackend,
+		VisBufferMode:    "forward-fallback",
 	}
 
 	var findings []WebGPUParityFinding

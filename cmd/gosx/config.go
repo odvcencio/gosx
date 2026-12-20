@@ -41,6 +41,8 @@ type projectBuildAssets struct {
 	MipStreamSplit          int      `json:"mipStreamSplit"`
 	DisableBlockCompression bool     `json:"disableBlockCompression"`
 	BlockQuality            string   `json:"blockQuality"`
+	CacheDir                string   `json:"cacheDir"`
+	NoCache                 bool     `json:"noCache"`
 }
 
 func (a projectBuildAssets) variantManifestEnabled() bool {

@@ -96,3 +96,142 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
 export const SPLAT_RENDER_SPECULAR_WGSL = SPLAT_RENDER_WGSL
   .replace('@fragment fn fs(input: VertexOut) -> @location(0) vec4f {', 'struct FragOut { @location(0) color: vec4f, @location(1) specular: vec4f }\n@fragment fn fs(input: VertexOut) -> FragOut {')
   .replace('return vec4f(input.color.rgb * alpha, alpha);', 'var out: FragOut; out.color = vec4f(input.color.rgb * alpha, alpha); out.specular = vec4f(0.0); return out;');
+
+export type SplatShadowMode = 'off' | 'cast' | 'receive' | 'cast-receive';
+
+export interface SplatShadowOptions {
+  mode?: SplatShadowMode;
+  /** Depth bias applied in shadow receive mode. Default: 0.002. */
+  bias?: number;
+  /** Minimum lit multiplier when shadowed in [0, 1]. Default: 0.35. */
+  strength?: number;
+  /** Alpha cutoff threshold used in shadow cast mode in [0, 1]. Default: 0.25. */
+  alphaCutoff?: number;
+}
+
+/**
+ * Depth-only Gaussian splat shadow-casting shader. Reuses @group(0) bindings
+ * so it can render from a light camera without allocating a separate layout.
+ */
+export const SPLAT_SHADOW_CAST_WGSL = `
+override shadowAlphaCutoff: f32 = 0.25;
+struct Splat { positionOpacity: vec4f, scale: vec4f, rotation: vec4f, color: vec4f };
+struct Camera { viewProj: mat4x4f, view: mat4x4f, focal: vec2f, viewport: vec2f, camPos: vec4f, shBands: u32 };
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(0) @binding(1) var<storage, read> splats: array<Splat>;
+@group(0) @binding(2) var<storage, read> order: array<u32>;
+@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;
+struct ShadowVertexOut {
+  @builtin(position) position: vec4f,
+  @location(0) opacity: f32,
+  @location(1) offset: vec2f,
+  @location(2) conic: vec3f,
+};
+fn quatRotate(q: vec4f, v: vec3f) -> vec3f {
+  let u = q.yzw;
+  return v + 2.0 * cross(u, cross(u, v) + q.x * v);
+}
+@vertex fn vs_shadow(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> ShadowVertexOut {
+  let splatIndex = order[instance];
+  let splat = splats[splatIndex];
+  let center = splat.positionOpacity.xyz;
+  let viewCenter = (camera.view * vec4f(center, 1.0)).xyz;
+  let clip = camera.viewProj * vec4f(center, 1.0);
+  if (viewCenter.z >= -0.05 || clip.w <= 0.0001) {
+    var culled: ShadowVertexOut;
+    culled.position = vec4f(0.0, 0.0, 2.0, 1.0);
+    return culled;
+  }
+  let safeZ = max(-viewCenter.z, 0.0001);
+  let sx = splat.scale.x * splat.scale.x;
+  let sy = splat.scale.y * splat.scale.y;
+  let sz = splat.scale.z * splat.scale.z;
+  let q = normalize(splat.rotation);
+  let rx = quatRotate(q, vec3f(1.0, 0.0, 0.0));
+  let ry = quatRotate(q, vec3f(0.0, 1.0, 0.0));
+  let rz = quatRotate(q, vec3f(0.0, 0.0, 1.0));
+  let sigma3 = mat3x3f(rx.x * rx * sx + ry.x * ry * sy + rz.x * rz * sz, rx.y * rx * sx + ry.y * ry * sy + rz.y * rz * sz, rx.z * rx * sx + ry.z * ry * sy + rz.z * rz * sz);
+  let w = mat3x3f(camera.view[0].xyz, camera.view[1].xyz, camera.view[2].xyz);
+  let sigmaView = w * sigma3 * transpose(w);
+  let limx = 1.3 * (0.5 * camera.viewport.x / max(camera.focal.x, 1e-4));
+  let limy = 1.3 * (0.5 * camera.viewport.y / max(camera.focal.y, 1e-4));
+  let tx = clamp(viewCenter.x, -limx * safeZ, limx * safeZ);
+  let ty = clamp(viewCenter.y, -limy * safeZ, limy * safeZ);
+  let j = mat3x3f(vec3f(camera.focal.x / safeZ, 0.0, 0.0), vec3f(0.0, camera.focal.y / safeZ, 0.0), vec3f(camera.focal.x * tx / (safeZ * safeZ), camera.focal.y * ty / (safeZ * safeZ), 0.0));
+  let covariance = j * sigmaView * transpose(j);
+  let a0 = covariance[0][0]; let b = covariance[1][0]; let c0 = covariance[1][1];
+  let originalDeterminant = max(a0 * c0 - b * b, 0.000001);
+  let a = a0 + 0.3; let c = c0 + 0.3;
+  let determinant = max(a * c - b * b, 0.000001);
+  let opacityCompensation = clamp(sqrt(originalDeterminant / determinant), 0.0, 1.0);
+  let trace = a + c;
+  let root = sqrt(max(0.0, 0.25 * (a - c) * (a - c) + b * b));
+  let lambda1 = max(0.3, 0.5 * trace + root); let lambda2 = max(0.3, 0.5 * trace - root);
+  let rawAxis = vec2f(b, lambda1 - a);
+  let axis1 = select(vec2f(1.0, 0.0), normalize(rawAxis), dot(rawAxis, rawAxis) > 1e-12);
+  let axis2 = vec2f(-axis1.y, axis1.x);
+  let corners = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
+  let corner = corners[vertex];
+  let offsetPx = 3.0 * (axis1 * sqrt(lambda1) * corner.x + axis2 * sqrt(lambda2) * corner.y);
+  var out: ShadowVertexOut;
+  let ndcOffset = 2.0 * offsetPx / camera.viewport * clip.w;
+  out.position = vec4f(clip.x + ndcOffset.x, clip.y + ndcOffset.y, clip.z, clip.w);
+  out.opacity = splat.positionOpacity.w * splat.color.a * opacityCompensation;
+  out.offset = offsetPx;
+  out.conic = vec3f(c / determinant, -b / determinant, a / determinant);
+  return out;
+}
+@fragment fn fs_shadow(input: ShadowVertexOut) {
+  let q = input.conic.x * input.offset.x * input.offset.x + 2.0 * input.conic.y * input.offset.x * input.offset.y + input.conic.z * input.offset.y * input.offset.y;
+  if (!(q == q) || abs(q) >= 1e20) { discard; }
+  let alpha = input.opacity * exp(-0.5 * q);
+  if (!(alpha == alpha) || abs(alpha) >= 1e20 || alpha < shadowAlphaCutoff) { discard; }
+}
+`;
+
+const SHADOW_RECEIVE_DECLS = `
+struct ShadowParams {
+  lightViewProj: mat4x4f,
+  bias: f32,
+  strength: f32,
+  alphaCutoff: f32,
+  invMapSize: f32,
+};
+@group(1) @binding(0) var<uniform> shadowParams: ShadowParams;
+@group(1) @binding(1) var shadowMap: texture_depth_2d;
+@group(1) @binding(2) var shadowSampler: sampler_comparison;
+fn sampleSplatShadow(worldPos: vec3f) -> f32 {
+  let lightClip = shadowParams.lightViewProj * vec4f(worldPos, 1.0);
+  if (lightClip.w <= 0.0001) { return 1.0; }
+  let ndc = lightClip.xyz / lightClip.w;
+  let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }
+  let lit = textureSampleCompareLevel(shadowMap, shadowSampler, uv, ndc.z - shadowParams.bias);
+  return mix(shadowParams.strength, 1.0, lit);
+}
+`;
+
+/** Optional shadow-receiving Gaussian splat shader (uses @group(1) shadow map bindings). */
+export const SPLAT_RENDER_SHADOW_RECEIVE_WGSL = SPLAT_RENDER_WGSL
+  .replace('@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;', `@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;\n${SHADOW_RECEIVE_DECLS}`)
+  .replace('@location(2) conic: vec3f,\n};', '@location(2) conic: vec3f,\n  @location(3) worldPos: vec3f,\n};')
+  .replace('culled.position = vec4f(0.0, 0.0, 2.0, 1.0);\n    return culled;', 'culled.position = vec4f(0.0, 0.0, 2.0, 1.0);\n    culled.worldPos = vec3f(0.0);\n    return culled;')
+  .replace('out.conic = vec3f(c / determinant, -b / determinant, a / determinant);', 'out.conic = vec3f(c / determinant, -b / determinant, a / determinant);\n  out.worldPos = center;')
+  .replace('return vec4f(input.color.rgb * alpha, alpha);', 'let shadowVis = sampleSplatShadow(input.worldPos);\n  return vec4f(input.color.rgb * shadowVis * alpha, alpha);');
+
+export const SPLAT_RENDER_SHADOW_RECEIVE_SPECULAR_WGSL = SPLAT_RENDER_SHADOW_RECEIVE_WGSL
+  .replace('@fragment fn fs(input: VertexOut) -> @location(0) vec4f {', 'struct FragOut { @location(0) color: vec4f, @location(1) specular: vec4f }\n@fragment fn fs(input: VertexOut) -> FragOut {')
+  .replace('return vec4f(input.color.rgb * shadowVis * alpha, alpha);', 'var out: FragOut; out.color = vec4f(input.color.rgb * shadowVis * alpha, alpha); out.specular = vec4f(0.0); return out;');
+
+/**
+ * Select the WGSL shader module for a Gaussian splat pass.
+ * Shadow mode defaults to 'off', returning the exact unmodified base shader source.
+ */
+export function selectSplatWGSL(options: { specular?: boolean; shadowMode?: SplatShadowMode } = {}): string {
+  const mode = options.shadowMode ?? 'off';
+  if (mode === 'cast') return SPLAT_SHADOW_CAST_WGSL;
+  if (mode === 'receive' || mode === 'cast-receive') {
+    return options.specular ? SPLAT_RENDER_SHADOW_RECEIVE_SPECULAR_WGSL : SPLAT_RENDER_SHADOW_RECEIVE_WGSL;
+  }
+  return options.specular ? SPLAT_RENDER_SPECULAR_WGSL : SPLAT_RENDER_WGSL;
+}

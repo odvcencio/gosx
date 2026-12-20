@@ -229,6 +229,32 @@ Limits today:
 - Remaining limits: early `return` is unsupported, and the WebGL 1 and Metal
   targets report compile-time errors.
 
+### Metal target contract and probe status
+
+The pinned Selena compiler version used by GoSX recognizes `metal` as a target,
+but does **not** emit surface materials for it. A surface material build returns
+`surface material %q: the metal target has no surface hook; emit wgsl or gles`;
+`selenabuild.SelenaMetalTargetCapability` exposes this explicitly as target
+available with surface-material status `unsupported`. This is a compiler
+contract, not an adapter probe result, and the target must not be described as
+supporting surface shaders just because Metal is listed in `targets`.
+
+For a future Metal backend, preserve the Selena surface ABI: surface parameters
+are read from material params buffer 2. Surface ABI v1 contains 11 fields and
+v2 contains 19 fields. Metal clip-space depth uses the `[0,1]` range (unlike
+OpenGL's `[-1,1]` convention). These are backend integration requirements;
+they do not imply the pinned Selena Metal surface emitter exists today.
+
+The desktop WebGPU parity API distinguishes synthetic expected baselines
+(`synthetic-expected`), a Metal-shaped baseline with no device measurement
+(`synthetic-unprobed`), and actual probe output (`probed`).
+`enginehost.MetalBackendCapabilities(nil)` intentionally returns the
+`synthetic-unprobed` status, including on non-Metal hosts, and does not prove
+Metal availability. A native implementation can provide `MetalBackendProbe`;
+only that measurement should be reported as probed. Headless repeatability runs
+record GOOS/GOARCH, but re-executing the same test binary is not evidence of
+cross-architecture determinism.
+
 ### GPU-driven instances on WebGPU
 
 Set `GPUDriven: &scene.GPUDriven{Occlusion: true}` on `scene.Props` to enable

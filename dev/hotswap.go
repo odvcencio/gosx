@@ -679,3 +679,140 @@ func findGSXBodyOpen(b []byte, start int) int {
 	}
 	return -1
 }
+
+// pollIntervals resolves the active base and idle-backoff cap for polling loops.
+// When PollInterval is set explicitly without MaxPollInterval, backoff is
+// bounded to 4x PollInterval so explicit low-latency callers stay responsive.
+func (s *Server) pollIntervals() (base, max time.Duration) {
+	base = s.PollInterval
+	if base <= 0 {
+		base = defaultPollInterval
+	}
+	max = s.MaxPollInterval
+	if max <= 0 {
+		if s.PollInterval > 0 {
+			max = base * 4
+		} else {
+			max = defaultMaxPollInterval
+		}
+	}
+	if max < base {
+		max = base
+	}
+	return base, max
+}
+
+// debounceIntervals resolves the quiet coalescing window and maximum burst wait
+// for fsnotify events.
+func (s *Server) debounceIntervals() (quiet, maxWait time.Duration) {
+	quiet = s.WatchDebounce
+	if quiet <= 0 {
+		quiet = defaultWatchDebounce
+	}
+	maxWait = s.MaxWatchDebounce
+	if maxWait <= 0 {
+		if s.WatchDebounce > 0 {
+			maxWait = quiet * 6
+		} else {
+			maxWait = defaultMaxWatchDebounce
+		}
+	}
+	if maxWait < quiet {
+		maxWait = quiet
+	}
+	return quiet, maxWait
+}
+
+type pollBackoff struct {
+	base      time.Duration
+	max       time.Duration
+	current   time.Duration
+	idleAfter int
+	idleTicks int
+}
+
+func newPollBackoff(base, max time.Duration, idleAfter int) *pollBackoff {
+	if max < base {
+		max = base
+	}
+	return &pollBackoff{
+		base:      base,
+		max:       max,
+		current:   base,
+		idleAfter: idleAfter,
+	}
+}
+
+func (b *pollBackoff) currentInterval() time.Duration {
+	return b.current
+}
+
+// next snaps immediately back to base on a change and doubles the interval up
+// to max after idleAfter consecutive idle polls.
+func (b *pollBackoff) next(changed bool) time.Duration {
+	if changed {
+		b.idleTicks = 0
+		b.current = b.base
+		return b.current
+	}
+	b.idleTicks++
+	if b.idleTicks >= b.idleAfter && b.current < b.max {
+		next := b.current * 2
+		if next > b.max || next < b.current {
+			next = b.max
+		}
+		b.current = next
+	}
+	return b.current
+}
+
+type debounceCoalescer struct {
+	quiet   time.Duration
+	maxWait time.Duration
+	firstAt time.Time
+}
+
+func newDebounceCoalescer(quiet, maxWait time.Duration) *debounceCoalescer {
+	if maxWait < quiet {
+		maxWait = quiet
+	}
+	return &debounceCoalescer{
+		quiet:   quiet,
+		maxWait: maxWait,
+	}
+}
+
+// schedule returns the next timer delay and whether to reset the timer. A burst
+// of edits extends the quiet window up to maxWait from the first pending event,
+// keeping single edits crisp while preventing continuous writes from starving.
+func (c *debounceCoalescer) schedule(now time.Time, _ bool) (time.Duration, bool) {
+	if c.firstAt.IsZero() {
+		c.firstAt = now
+		return c.quiet, true
+	}
+	remaining := c.maxWait - now.Sub(c.firstAt)
+	if remaining <= 0 {
+		return 0, false
+	}
+	delay := c.quiet
+	if delay > remaining {
+		delay = remaining
+	}
+	return delay, true
+}
+
+func (c *debounceCoalescer) flushed() {
+	c.firstAt = time.Time{}
+}
+
+func stopWatchTimer(timer *time.Timer) {
+	if timer == nil {
+		return
+	}
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+}

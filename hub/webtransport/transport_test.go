@@ -521,3 +521,101 @@ func TestConcurrentFallbackDatagramDeadlinesAndClose(t *testing.T) {
 	_ = clientTr.Close()
 	wg.Wait()
 }
+
+// Verify Transport matches the room/transport.Adapter callback contract
+// without importing the root module.
+func TestTransportMatchesRoomAdapterContract(t *testing.T) {
+	type roomStream interface {
+		io.ReadWriteCloser
+		CloseWrite() error
+	}
+	type roomAdapter struct {
+		OpenStream   func(context.Context) (roomStream, error)
+		AcceptStream func(context.Context) (roomStream, error)
+		SendDatagram func(context.Context, []byte) error
+		RecvDatagram func(context.Context) ([]byte, error)
+		Close        func() error
+		Closed       <-chan struct{}
+	}
+	adapt := func(tr Transport) roomAdapter {
+		return roomAdapter{
+			OpenStream:   func(ctx context.Context) (roomStream, error) { return tr.OpenStream(ctx) },
+			AcceptStream: func(ctx context.Context) (roomStream, error) { return tr.AcceptStream(ctx) },
+			SendDatagram: tr.SendDatagram,
+			RecvDatagram: func(ctx context.Context) ([]byte, error) {
+				d, err := tr.RecvDatagram(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return d.Data, nil
+			},
+			Close:  tr.Close,
+			Closed: tr.Closed(),
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		pair func(t *testing.T) (Transport, Transport)
+	}{
+		{
+			name: "memory",
+			pair: func(t *testing.T) (Transport, Transport) { return NewMemoryPair(SessionConfig{}) },
+		},
+		{
+			name: "fallback_ws",
+			pair: func(t *testing.T) (Transport, Transport) { return fallbackTestPair(t, SessionConfig{}) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			cTr, sTr := tc.pair(t)
+			c := adapt(cTr)
+			s := adapt(sTr)
+			defer s.Close()
+			defer c.Close()
+
+			if err := c.SendDatagram(ctx, []byte("snap")); err != nil {
+				t.Fatal(err)
+			}
+			gotDgram, err := s.RecvDatagram(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(gotDgram) != "snap" {
+				t.Fatalf("datagram = %q, want snap", gotDgram)
+			}
+
+			cs, err := c.OpenStream(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss, err := s.AcceptStream(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cs.Write([]byte("ctrl")); err != nil {
+				t.Fatal(err)
+			}
+			if err := cs.CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+			gotStream, err := io.ReadAll(ss)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(gotStream) != "ctrl" {
+				t.Fatalf("stream = %q, want ctrl", gotStream)
+			}
+			_ = ss.Close()
+			_ = cs.Close()
+			_ = c.Close()
+			select {
+			case <-c.Closed:
+			case <-time.After(time.Second):
+				t.Fatal("adapter Closed channel did not close")
+			}
+		})
+	}
+}

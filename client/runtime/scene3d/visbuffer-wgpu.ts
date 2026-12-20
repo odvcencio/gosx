@@ -3,12 +3,47 @@
 // (vertexPool, indexPool, meshlets, instancesMaterials).
 // Exposed via window.__gosx_scene3d_visbuffer_wgpu_api.
 
+type VisBufferTextureTableMode = "none" | "array" | "bindless";
+type VisBufferMDIMode = "multi-draw-indirect" | "indexed-indirect-loop" | "compact-indirect";
+
+interface VisBufferShadeOptions {
+  textureTable?: boolean;
+  bindlessTextures?: boolean;
+  textureTableMode?: VisBufferTextureTableMode;
+  textureTableSize?: number;
+}
+
+interface VisBufferMDIBatch {
+  byteOffset: number;
+  drawCount: number;
+  stride: number;
+  firstDraw: number;
+}
+
+interface VisBufferMDIBatchPlan {
+  mode: VisBufferMDIMode;
+  totalDraws: number;
+  batchCount: number;
+  expectedDrawCalls: number;
+  batches: VisBufferMDIBatch[];
+}
+
+interface VisBufferMDISubmitResult {
+  mode: VisBufferMDIMode;
+  batchesSubmitted: number;
+  drawCallsSubmitted: number;
+  indirectDrawsCovered: number;
+}
+
 interface VisBufferNegotiation {
   supported: boolean;
   mode: "visbuffer" | "forward-fallback";
   reason: string;
   usePrimitiveIndex: boolean;
   indirectFirstInstance: boolean;
+  bindlessTextures: boolean;
+  textureTableMode: VisBufferTextureTableMode;
+  multiDrawIndirect: boolean;
   maxStorageBuffersPerShaderStage: number;
   maxStorageBuffersInVertexStage: number;
   storageBufferSlotsUsed: number;
@@ -18,6 +53,14 @@ interface VisBufferCreateOptions {
   forceFallback?: boolean;
   requirePrimitiveIndex?: boolean;
   compactRaster?: boolean;
+  enableTextureTable?: boolean;
+  textureTableMode?: Exclude<VisBufferTextureTableMode, "none">;
+  textureTableSize?: number;
+  textureTableView?: any;
+  textureTableSampler?: any;
+  enableMDI?: boolean;
+  forceDisableMDI?: boolean;
+  maxDrawsPerMDIBatch?: number;
   gpuScene?: any;
   onForwardFallback?: (encoder: any, frame: any) => boolean;
   labelPrefix?: string;
@@ -39,6 +82,8 @@ interface VisBufferFrameInput {
   sunColor?: [number, number, number];
   ambientColor?: [number, number, number];
   skyColor?: [number, number, number]; groundColor?: [number, number, number]; iblStrength?: number; envIntensity?: number; vsm?: any;
+  textureTableView?: any;
+  textureTableSampler?: any;
   halfResShadow?: boolean;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
@@ -62,6 +107,9 @@ interface VisBufferController {
 (function () {
   const MAX_STORAGE_BUFFERS_PER_STAGE = 4;
   const STORAGE_BUFFER_NAMES = ["vertexPool", "indexPool", "meshlets", "instancesMaterials"] as const;
+  const VB_TEX_INVALID = 0xffffffff;
+  const VB_DRAW_INDIRECT_RECORD_BYTES = 20;
+  const VB_DEFAULT_MAX_DRAWS_PER_MDI_BATCH = 4096;
 
   function getGPUSceneAPI(): any {
     return typeof window !== "undefined" ? (window as any).__gosx_scene3d_gpu_scene_wgpu_api : null;
@@ -76,6 +124,9 @@ interface VisBufferController {
         reason: "forced-forward-fallback",
         usePrimitiveIndex: false,
         indirectFirstInstance: false,
+        bindlessTextures: false,
+        textureTableMode: "none",
+        multiDrawIndirect: false,
         maxStorageBuffersPerShaderStage: 0,
         maxStorageBuffersInVertexStage: 0,
         storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
@@ -88,6 +139,9 @@ interface VisBufferController {
         reason: "missing-gpu-scene-api",
         usePrimitiveIndex: false,
         indirectFirstInstance: false,
+        bindlessTextures: false,
+        textureTableMode: "none",
+        multiDrawIndirect: false,
         maxStorageBuffersPerShaderStage: 0,
         maxStorageBuffersInVertexStage: 0,
         storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
@@ -99,6 +153,23 @@ interface VisBufferController {
       Boolean(features && typeof features.has === "function" && features.has(name));
     const usePrimitiveIndex = hasFeature("primitive-index") || hasFeature("chromium-experimental-primitive-index");
     const indirectFirstInstance = hasFeature("indirect-first-instance");
+    const bindlessTextures =
+      hasFeature("chromium-experimental-bindless") ||
+      hasFeature("binding-array") ||
+      hasFeature("sampled-texture-and-storage-buffer-array-non-uniform-indexing");
+    const wantsTextureTable = Boolean(
+      opts?.enableTextureTable || opts?.textureTableMode || opts?.textureTableView
+    );
+    const textureTableMode: VisBufferTextureTableMode = !wantsTextureTable
+      ? "none"
+      : opts?.textureTableMode === "bindless" && bindlessTextures
+        ? "bindless"
+        : "array";
+    const mdiFeature =
+      hasFeature("multi-draw-indirect") || hasFeature("chromium-experimental-multi-draw-indirect");
+    const multiDrawIndirect = Boolean(
+      mdiFeature && !opts?.forceDisableMDI && opts?.enableMDI !== false
+    );
     // The indexed fast path needs both optional features. Devices missing
     // either feature can use vertex pulling with a per-corner triangle ID.
     if (!base.supported) {
@@ -108,6 +179,9 @@ interface VisBufferController {
         reason: base.reason,
         usePrimitiveIndex,
         indirectFirstInstance,
+        bindlessTextures,
+        textureTableMode: "none",
+        multiDrawIndirect: false,
         maxStorageBuffersPerShaderStage: base.maxStorageBuffersPerShaderStage,
         maxStorageBuffersInVertexStage: base.maxStorageBuffersInVertexStage,
         storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
@@ -122,6 +196,9 @@ interface VisBufferController {
           : !usePrimitiveIndex ? "missing-primitive-index" : "missing-indirect-first-instance",
         usePrimitiveIndex,
         indirectFirstInstance,
+        bindlessTextures,
+        textureTableMode,
+        multiDrawIndirect,
         maxStorageBuffersPerShaderStage: base.maxStorageBuffersPerShaderStage,
         maxStorageBuffersInVertexStage: base.maxStorageBuffersInVertexStage,
         storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
@@ -134,6 +211,9 @@ interface VisBufferController {
       reason: "ok",
       usePrimitiveIndex,
       indirectFirstInstance,
+      bindlessTextures,
+      textureTableMode,
+      multiDrawIndirect,
       maxStorageBuffersPerShaderStage: base.maxStorageBuffersPerShaderStage,
       maxStorageBuffersInVertexStage: base.maxStorageBuffersInVertexStage,
       storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
@@ -267,8 +347,10 @@ interface VisBufferController {
     ].join("\n");
   }
 
-  // Deferred Compute PBR Resolve Shader (EXACTLY 4 mega-packed storage buffers).
-  function wgpuVisBufferShadeCS(): string {
+  function wgpuVisBufferShadeCS(opts?: VisBufferShadeOptions): string {
+    const texMode = visBufferResolveShadeTextureTableMode(opts);
+    const bindlessCount = Math.max(1, Math.floor(opts?.textureTableSize || 64));
+    const tex = visBufferShadeTextureSnippets(texMode, bindlessCount);
     return [
       buildStructsWGSL(),
       "@group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;",
@@ -281,7 +363,9 @@ interface VisBufferController {
       "@group(0) @binding(7) var outColor: texture_storage_2d<rgba16float, write>;",
       "@group(0) @binding(8) var outNormalRoughness: texture_storage_2d<rgba16float, write>;",
       "@group(0) @binding(9) var shadowMaskTex: texture_2d<f32>;",
+      ...tex.texBindings,
       "const VB_PI : f32 = 3.14159265359;",
+      ...tex.texHelpers,
       shadeHelpersWGSL(),
       "@compute @workgroup_size(8, 8, 1)",
       "fn shadeVisBuffer(@builtin(global_invocation_id) gid: vec3u) {",
@@ -320,11 +404,10 @@ interface VisBufferController {
       "    let n0 = normalize(normalMatrix * decodeOctNormal(v0.octNormal));",
       "    let n1 = normalize(normalMatrix * decodeOctNormal(v1.octNormal));",
       "    let n2 = normalize(normalMatrix * decodeOctNormal(v2.octNormal));",
-      "    let N = normalize(n0 * bary.lambda.x + n1 * bary.lambda.y + n2 * bary.lambda.z);",
+      tex.normalLine,
       "    let t0 = decodeTangent(v0.tangentSnorm); let t1 = decodeTangent(v1.tangentSnorm); let t2 = decodeTangent(v2.tangentSnorm);",
       "    let tRaw = (model * vec4f(t0.xyz * bary.lambda.x + t1.xyz * bary.lambda.y + t2.xyz * bary.lambda.z, 0.0)).xyz;",
-      "    let T = normalize(tRaw - N * dot(N, tRaw) + vec3f(1e-5, 0.0, 0.0));",
-      "    let B = cross(N, T) * select(-1.0, 1.0, t0.w >= 0.0);",
+      ...tex.tbnLines,
       "    let dNdx = n0 * bary.ddx.x + n1 * bary.ddx.y + n2 * bary.ddx.z;",
       "    let dNdy = n0 * bary.ddy.x + n1 * bary.ddy.y + n2 * bary.ddy.z;",
       "    let normalVariance = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.25);",
@@ -336,9 +419,7 @@ interface VisBufferController {
       "    let mat0 = bitcast<vec4f>(instancesMaterials[matBase + 0u]);",
       "    let mat1 = bitcast<vec4f>(instancesMaterials[matBase + 1u]);",
       "    let mat2 = bitcast<vec4f>(instancesMaterials[matBase + 2u]);",
-      "    let baseColor = mat0.rgb; let emissive = mat1.rgb;",
-      "    let roughness = clamp(sqrt(mat1.w * mat1.w + normalVariance * 0.5), 0.04, 1.0);",
-      "    let metallic = clamp(mat2.x, 0.0, 1.0); let ior = max(mat2.y, 1.0);",
+      ...tex.materialLines,
       "    let clearcoat = clamp(mat2.z, 0.0, 1.0); let clearcoatRoughness = clamp(mat2.w, 0.06, 1.0);",
       "    let iorR = (ior - 1.0) / (ior + 1.0); let dielectricF0 = iorR * iorR;",
       "    let F0 = mix(vec3f(dielectricF0), baseColor, metallic);",
@@ -400,12 +481,19 @@ interface VisBufferController {
       gpuScene: (opts && opts.gpuScene) || (gpuSceneApi ? gpuSceneApi.createGPUSceneHost(resources) : null),
       negotiation: null as VisBufferNegotiation | null,
       rasterLayout: null, rasterPipeline: null, shadeLayout: null, shadePipeline: null,
+      shadeTexLayout: null, shadeTexPipeline: null, shadeTexMode: "none" as VisBufferTextureTableMode,
+      shadeTexTableSize: 0, materialTexSampler: null, cachedShadeTexBG: null,
       vsmEvalLayout: null, vsmEvalPipeline: null, vsmCompSampler: null, fallbackShadowTex: null, fallbackShadowView: null,
       visTex: null, visViewObj: null, depthTex: null, depthViewObj: null,
       colorTex: null, colorViewObj: null, normalRoughTex: null, normalRoughViewObj: null,
       shadowMaskTex: null, shadowMaskViewObj: null,
       halfResShadow: Boolean(opts && opts.halfResShadow), curShadowW: 0, curShadowH: 0,
       curW: 0, curH: 0, renderedFrames: 0, fallbackFrames: 0, indirectCalls: 0, vsmShadowPasses: 0,
+      mdiMode: "none" as VisBufferMDIMode | "none", mdiBatches: 0, mdiDrawCalls: 0,
+      mdiFallbackCalls: 0, mdiFallbackPasses: 0, mdiCoveredDraws: 0,
+      lastBatchPlan: null as VisBufferMDIBatchPlan | null,
+      textureTableMode: "none" as VisBufferTextureTableMode, textureTableActive: false,
+      textureTableFallbackFrames: 0,
     };
   }
   // Anchor note: createVisBufferController starts at line 373.
@@ -448,12 +536,251 @@ interface VisBufferController {
   (window as any).__gosx_scene3d_visbuffer_wgpu_api = {
     MAX_STORAGE_BUFFERS_PER_STAGE,
     STORAGE_BUFFER_NAMES,
+    VB_TEX_INVALID,
+    VB_DRAW_INDIRECT_RECORD_BYTES,
     negotiateSupport,
     wgpuVisBufferRasterWGSL,
     wgpuVisBufferShadeCS,
+    planMDIBatches: (opts: { baseByteOffset: number; drawCount: number; stride?: number; maxDrawsPerBatch?: number; multiDrawIndirect?: boolean; compactRaster?: boolean }) => planVisBufferMDIBatches(opts),
+    submitMDIBatches: (pass: any, buffer: any, plan: VisBufferMDIBatchPlan, opts?: { compactCountByteOffset?: number; countBuffer?: any; countByteOffset?: number }) => submitVisBufferMDIBatches(pass, buffer, plan, opts),
     createVisBufferController,
   };
 })();
+
+const VISBUFFER_DRAW_INDIRECT_RECORD_BYTES = 20;
+const VISBUFFER_DEFAULT_MAX_DRAWS_PER_MDI_BATCH = 4096;
+
+function visBufferResolveShadeTextureTableMode(opts?: VisBufferShadeOptions): VisBufferTextureTableMode {
+  if (!opts) return "none";
+  if (opts.textureTableMode === "bindless" || (opts.bindlessTextures && opts.textureTableMode !== "array")) {
+    return "bindless";
+  }
+  if (opts.textureTableMode === "array" || opts.textureTable) {
+    return "array";
+  }
+  return "none";
+}
+
+function visBufferShadeTextureSnippets(texMode: VisBufferTextureTableMode, bindlessCount: number): {
+  texBindings: string[];
+  texHelpers: string[];
+  normalLine: string;
+  tbnLines: string[];
+  materialLines: string[];
+} {
+  const hasTexTable = texMode !== "none";
+  const texBindings = texMode === "bindless"
+    ? [
+        `@group(0) @binding(10) var materialTexTable: binding_array<texture_2d<f32>, ${bindlessCount}>;`,
+        "@group(0) @binding(11) var materialTexSampler: sampler;",
+        `const VB_TEX_TABLE_SIZE : u32 = ${bindlessCount}u;`,
+      ]
+    : texMode === "array"
+      ? [
+          "@group(0) @binding(10) var materialTexTable: texture_2d_array<f32>;",
+          "@group(0) @binding(11) var materialTexSampler: sampler;",
+        ]
+      : [];
+  const texHelpers = hasTexTable
+    ? [
+        "const VB_TEX_INVALID : u32 = 0xffffffffu;",
+        "fn vbTexLayerValid(texId: u32, layerCount: u32) -> bool {",
+        "    return texId != 0u && texId != VB_TEX_INVALID && (texId - 1u) < layerCount;",
+        "}",
+        "fn vbDecodeEmissiveTexId(packedFlags: u32) -> u32 {",
+        "    let hi = (packedFlags >> 16u) & 0xffffu;",
+        "    return select(hi, 0u, packedFlags == VB_TEX_INVALID || hi == 0xffffu);",
+        "}",
+      ]
+    : [];
+  const sampleExpr = (idExpr: string): string =>
+    texMode === "bindless"
+      ? `textureSampleGrad(materialTexTable[${idExpr} - 1u], materialTexSampler, uv, duvdx, duvdy)`
+      : `textureSampleGrad(materialTexTable, materialTexSampler, uv, i32(${idExpr} - 1u), duvdx, duvdy)`;
+  const normalLine = hasTexTable
+    ? "    let geomN = normalize(n0 * bary.lambda.x + n1 * bary.lambda.y + n2 * bary.lambda.z);"
+    : "    let N = normalize(n0 * bary.lambda.x + n1 * bary.lambda.y + n2 * bary.lambda.z);";
+  const tbnLines = hasTexTable
+    ? [
+        "    let T = normalize(tRaw - geomN * dot(geomN, tRaw) + vec3f(1e-5, 0.0, 0.0));",
+        "    let B = cross(geomN, T) * select(-1.0, 1.0, t0.w >= 0.0);",
+      ]
+    : [
+        "    let T = normalize(tRaw - N * dot(N, tRaw) + vec3f(1e-5, 0.0, 0.0));",
+        "    let B = cross(N, T) * select(-1.0, 1.0, t0.w >= 0.0);",
+      ];
+  const materialLines = hasTexTable
+    ? [
+        "    let matTex = instancesMaterials[matBase + 3u];",
+        texMode === "bindless"
+          ? "    let texLayerCount = VB_TEX_TABLE_SIZE;"
+          : "    let texLayerCount = textureNumLayers(materialTexTable);",
+        "    var baseColor = mat0.rgb;",
+        "    if (vbTexLayerValid(matTex.x, texLayerCount)) {",
+        `        baseColor = baseColor * ${sampleExpr("matTex.x")}.rgb;`,
+        "    }",
+        "    var N = geomN;",
+        "    if (vbTexLayerValid(matTex.y, texLayerCount)) {",
+        `        let mapN = ${sampleExpr("matTex.y")}.xyz * 2.0 - 1.0;`,
+        "        let worldMapN = T * mapN.x + B * mapN.y + geomN * mapN.z;",
+        "        let nLen = length(worldMapN);",
+        "        N = select(geomN, worldMapN / max(nLen, 1e-5), nLen > 1e-5);",
+        "    }",
+        "    var rawRoughness = mat1.w;",
+        "    var metallic = clamp(mat2.x, 0.0, 1.0);",
+        "    if (vbTexLayerValid(matTex.z, texLayerCount)) {",
+        `        let mrSample = ${sampleExpr("matTex.z")};`,
+        "        rawRoughness = rawRoughness * mrSample.g;",
+        "        metallic = clamp(metallic * mrSample.b, 0.0, 1.0);",
+        "    }",
+        "    var emissive = mat1.rgb;",
+        "    let emissiveTexId = vbDecodeEmissiveTexId(matTex.w);",
+        "    if (vbTexLayerValid(emissiveTexId, texLayerCount)) {",
+        `        emissive = emissive * ${sampleExpr("emissiveTexId")}.rgb;`,
+        "    }",
+        "    let roughness = clamp(sqrt(rawRoughness * rawRoughness + normalVariance * 0.5), 0.04, 1.0);",
+        "    let ior = max(mat2.y, 1.0);",
+      ]
+    : [
+        "    let baseColor = mat0.rgb; let emissive = mat1.rgb;",
+        "    let roughness = clamp(sqrt(mat1.w * mat1.w + normalVariance * 0.5), 0.04, 1.0);",
+        "    let metallic = clamp(mat2.x, 0.0, 1.0); let ior = max(mat2.y, 1.0);",
+      ];
+  return { texBindings, texHelpers, normalLine, tbnLines, materialLines };
+}
+
+function planVisBufferMDIBatches(opts: {
+  baseByteOffset: number;
+  drawCount: number;
+  stride?: number;
+  maxDrawsPerBatch?: number;
+  multiDrawIndirect?: boolean;
+  compactRaster?: boolean;
+}): VisBufferMDIBatchPlan {
+  const stride = opts.stride && opts.stride > 0 ? Math.floor(opts.stride) : VISBUFFER_DRAW_INDIRECT_RECORD_BYTES;
+  const totalDraws = Math.max(0, Math.floor(opts.drawCount));
+  const mode: VisBufferMDIMode = opts.compactRaster
+    ? "compact-indirect"
+    : opts.multiDrawIndirect
+      ? "multi-draw-indirect"
+      : "indexed-indirect-loop";
+  if (totalDraws === 0) {
+    return { mode, totalDraws: 0, batchCount: 0, expectedDrawCalls: 0, batches: [] };
+  }
+  if (mode === "compact-indirect") {
+    return {
+      mode,
+      totalDraws,
+      batchCount: 1,
+      expectedDrawCalls: 1,
+      batches: [{ byteOffset: opts.baseByteOffset, drawCount: totalDraws, stride, firstDraw: 0 }],
+    };
+  }
+  if (mode === "indexed-indirect-loop") {
+    return {
+      mode,
+      totalDraws,
+      batchCount: 1,
+      expectedDrawCalls: totalDraws,
+      batches: [{ byteOffset: opts.baseByteOffset, drawCount: totalDraws, stride, firstDraw: 0 }],
+    };
+  }
+  const batchLimit = Math.max(
+    1,
+    Math.floor(opts.maxDrawsPerBatch ?? VISBUFFER_DEFAULT_MAX_DRAWS_PER_MDI_BATCH)
+  );
+  const batches: VisBufferMDIBatch[] = [];
+  for (let firstDraw = 0; firstDraw < totalDraws; firstDraw += batchLimit) {
+    const count = Math.min(batchLimit, totalDraws - firstDraw);
+    batches.push({
+      byteOffset: opts.baseByteOffset + firstDraw * stride,
+      drawCount: count,
+      stride,
+      firstDraw,
+    });
+  }
+  return {
+    mode,
+    totalDraws,
+    batchCount: batches.length,
+    expectedDrawCalls: batches.length,
+    batches,
+  };
+}
+
+function submitVisBufferMDIBatches(
+  pass: any,
+  buffer: any,
+  plan: VisBufferMDIBatchPlan,
+  opts?: { compactCountByteOffset?: number; countBuffer?: any; countByteOffset?: number }
+): VisBufferMDISubmitResult {
+  if (!plan || plan.totalDraws === 0 || plan.batches.length === 0) {
+    return {
+      mode: plan ? plan.mode : "indexed-indirect-loop",
+      batchesSubmitted: 0,
+      drawCallsSubmitted: 0,
+      indirectDrawsCovered: 0,
+    };
+  }
+  if (plan.mode === "compact-indirect") {
+    pass.drawIndirect(buffer, opts?.compactCountByteOffset ?? 0);
+    return {
+      mode: "compact-indirect",
+      batchesSubmitted: 1,
+      drawCallsSubmitted: 1,
+      indirectDrawsCovered: plan.totalDraws,
+    };
+  }
+  const canMDI =
+    plan.mode === "multi-draw-indirect" &&
+    pass &&
+    typeof pass.multiDrawIndexedIndirect === "function";
+  if (canMDI) {
+    let drawCallsSubmitted = 0;
+    let indirectDrawsCovered = 0;
+    const useCountBuffer = Boolean(
+      plan.batches.length === 1 && opts?.countBuffer !== undefined && opts?.countByteOffset !== undefined
+    );
+    for (let i = 0; i < plan.batches.length; i++) {
+      const batch = plan.batches[i]!;
+      if (useCountBuffer) {
+        pass.multiDrawIndexedIndirect(
+          buffer,
+          batch.byteOffset,
+          batch.drawCount,
+          opts!.countBuffer,
+          opts!.countByteOffset
+        );
+      } else {
+        pass.multiDrawIndexedIndirect(buffer, batch.byteOffset, batch.drawCount);
+      }
+      drawCallsSubmitted++;
+      indirectDrawsCovered += batch.drawCount;
+    }
+    return {
+      mode: "multi-draw-indirect",
+      batchesSubmitted: plan.batches.length,
+      drawCallsSubmitted,
+      indirectDrawsCovered,
+    };
+  }
+  let drawCallsSubmitted = 0;
+  let indirectDrawsCovered = 0;
+  for (let i = 0; i < plan.batches.length; i++) {
+    const batch = plan.batches[i]!;
+    for (let d = 0; d < batch.drawCount; d++) {
+      pass.drawIndexedIndirect(buffer, batch.byteOffset + d * batch.stride);
+      drawCallsSubmitted++;
+      indirectDrawsCovered++;
+    }
+  }
+  return {
+    mode: "indexed-indirect-loop",
+    batchesSubmitted: plan.batches.length,
+    drawCallsSubmitted,
+    indirectDrawsCovered,
+  };
+}
 
 const visActiveControllersByOwner = new WeakMap<object, VisBufferController>();
 const visAllControllers = new Set<VisBufferController>();
@@ -741,6 +1068,76 @@ function visBufferSyncScene(st: any, input: any): any {
   return { ok, geometryUploaded: ok, instancesUploaded: ok, materialsUploaded: ok, bytesUploaded: 0 };
 }
 
+function visBufferEnsureShadeTexPipeline(
+  st: any,
+  device: any,
+  api: any,
+  texMode: Exclude<VisBufferTextureTableMode, "none">,
+  tableSize: number
+): boolean {
+  const normalizedSize = Math.max(1, Math.floor(tableSize || 64));
+  if (
+    st.shadeTexLayout &&
+    st.shadeTexPipeline &&
+    st.shadeTexMode === texMode &&
+    st.shadeTexTableSize === normalizedSize
+  ) {
+    return true;
+  }
+  if (!st.materialTexSampler && typeof device.createSampler === "function") {
+    st.materialTexSampler = device.createSampler({
+      label: st.labelPrefix + "material-tex-sampler",
+      magFilter: "linear",
+      minFilter: "linear",
+      mipmapFilter: "linear",
+      addressModeU: "repeat",
+      addressModeV: "repeat",
+    });
+  }
+  if (!st.materialTexSampler) return false;
+  const entries: any[] = [
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "uint" } },
+    { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+    { binding: 7, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+    { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+    { binding: 9, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+    {
+      binding: 10,
+      visibility: GPUShaderStage.COMPUTE,
+      texture: texMode === "array"
+        ? { sampleType: "float", viewDimension: "2d-array" }
+        : { sampleType: "float", viewDimension: "2d" },
+    },
+    { binding: 11, visibility: GPUShaderStage.COMPUTE, sampler: { type: "filtering" } },
+  ];
+  st.shadeTexLayout = device.createBindGroupLayout({
+    label: st.labelPrefix + "shade-tex-bgl",
+    entries,
+  });
+  const mod = device.createShaderModule({
+    label: st.labelPrefix + "shade-tex-wgsl",
+    code: api.wgpuVisBufferShadeCS({
+      textureTable: true,
+      textureTableMode: texMode,
+      textureTableSize: normalizedSize,
+    }),
+  });
+  st.shadeTexPipeline = device.createComputePipeline({
+    label: st.labelPrefix + "shade-tex-pipe",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [st.shadeTexLayout] }),
+    compute: { module: mod, entryPoint: "shadeVisBuffer" },
+  });
+  st.shadeTexMode = texMode;
+  st.shadeTexTableSize = normalizedSize;
+  st.cachedShadeTexBG = null;
+  return true;
+}
+
 function visBufferEncodeRasterPhase(opts: {
   st: any;
   encoder: any;
@@ -749,8 +1146,9 @@ function visBufferEncodeRasterPhase(opts: {
   byteOffset: number;
   maxDraws: number;
   late: boolean;
+  multiDrawIndirect?: boolean;
 }): void {
-  const { st, encoder, bufs, rasterBG, byteOffset, maxDraws, late } = opts;
+  const { st, encoder, bufs, rasterBG, byteOffset, maxDraws, late, multiDrawIndirect } = opts;
   const loadOp = late ? "load" : "clear";
   const colorAttach: Record<string, any> = { view: st.visViewObj, loadOp, storeOp: "store" };
   if (!late) colorAttach.clearValue = { r: 0xffffffff, g: 0xffffffff, b: 0, a: 1 };
@@ -764,16 +1162,35 @@ function visBufferEncodeRasterPhase(opts: {
   });
   pass.setPipeline(st.rasterPipeline);
   pass.setBindGroup(0, rasterBG);
+  const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
+  const plan: VisBufferMDIBatchPlan = api.planMDIBatches({
+    baseByteOffset: byteOffset,
+    drawCount: maxDraws,
+    maxDrawsPerBatch: st.opts?.maxDrawsPerMDIBatch,
+    multiDrawIndirect: Boolean(multiDrawIndirect),
+    compactRaster: Boolean(st.compactRaster),
+  });
   if (st.compactRaster) {
     pass.setVertexBuffer(0, bufs.drawArgsAndVis, byteOffset, maxDraws * 20);
-    pass.drawIndirect(bufs.drawArgsAndVis, late ? 32 : 16);
-    st.indirectCalls++;
   } else {
     pass.setIndexBuffer(bufs.indexPool, "uint32");
-    for (let d = 0; d < maxDraws; d++) {
-      pass.drawIndexedIndirect(bufs.drawArgsAndVis, byteOffset + d * 20);
-      st.indirectCalls++;
-    }
+  }
+  const submitted: VisBufferMDISubmitResult = api.submitMDIBatches(
+    pass,
+    bufs.drawArgsAndVis,
+    plan,
+    { compactCountByteOffset: late ? 32 : 16 }
+  );
+  st.indirectCalls += submitted.drawCallsSubmitted;
+  st.mdiBatches += submitted.batchesSubmitted;
+  st.mdiCoveredDraws += submitted.indirectDrawsCovered;
+  st.mdiMode = submitted.mode;
+  st.lastBatchPlan = plan;
+  if (submitted.mode === "multi-draw-indirect") {
+    st.mdiDrawCalls += submitted.drawCallsSubmitted;
+  } else if (submitted.mode === "indexed-indirect-loop") {
+    st.mdiFallbackCalls += submitted.drawCallsSubmitted;
+    if (multiDrawIndirect) st.mdiFallbackPasses++;
   }
   pass.end();
 }
@@ -840,32 +1257,81 @@ function visBufferEncodeShadePass(opts: {
   bufs: any;
   activeShadowView: any;
   frame: VisBufferFrameInput;
+  textureTableMode: VisBufferTextureTableMode;
+  api: any;
 }): void {
-  const { st, device, encoder, bufs, activeShadowView, frame } = opts;
-  let shadeBG = st.cachedShadeBG;
-  if (!shadeBG || st.cachedShadeLayout !== st.shadeLayout || st.cachedShadeViewU !== bufs.viewUniforms || st.cachedShadeVP !== bufs.vertexPool || st.cachedShadeIP !== bufs.indexPool || st.cachedShadeM !== bufs.meshlets || st.cachedShadeIM !== bufs.instancesMaterials || st.cachedShadeVis !== st.visViewObj || st.cachedShadeDepth !== st.depthViewObj || st.cachedShadeColor !== st.colorViewObj || st.cachedShadeNR !== st.normalRoughViewObj || st.cachedShadeShadow !== activeShadowView) {
-    shadeBG = device.createBindGroup({
-      label: st.labelPrefix + "shade-bg",
-      layout: st.shadeLayout,
-      entries: [
-        { binding: 0, resource: { buffer: bufs.viewUniforms } },
-        { binding: 1, resource: { buffer: bufs.vertexPool } },
-        { binding: 2, resource: { buffer: bufs.indexPool } },
-        { binding: 3, resource: { buffer: bufs.meshlets } },
-        { binding: 4, resource: { buffer: bufs.instancesMaterials } },
-        { binding: 5, resource: st.visViewObj },
-        { binding: 6, resource: st.depthViewObj },
-        { binding: 7, resource: st.colorViewObj },
-        { binding: 8, resource: st.normalRoughViewObj },
-        { binding: 9, resource: activeShadowView },
-      ],
-    });
-    st.cachedShadeBG = shadeBG; st.cachedShadeLayout = st.shadeLayout; st.cachedShadeViewU = bufs.viewUniforms; st.cachedShadeVP = bufs.vertexPool; st.cachedShadeIP = bufs.indexPool; st.cachedShadeM = bufs.meshlets; st.cachedShadeIM = bufs.instancesMaterials; st.cachedShadeVis = st.visViewObj; st.cachedShadeDepth = st.depthViewObj; st.cachedShadeColor = st.colorViewObj; st.cachedShadeNR = st.normalRoughViewObj; st.cachedShadeShadow = activeShadowView;
+  const { st, device, encoder, bufs, activeShadowView, frame, textureTableMode, api } = opts;
+  const activeTexView = frame.textureTableView ?? st.opts?.textureTableView ?? null;
+  const activeTexSampler = frame.textureTableSampler ?? st.opts?.textureTableSampler ?? null;
+  const useTexTable = Boolean(
+    textureTableMode !== "none" &&
+    activeTexView &&
+    visBufferEnsureShadeTexPipeline(
+      st,
+      device,
+      api,
+      textureTableMode,
+      st.opts?.textureTableSize || 64
+    )
+  );
+  let shadePipeline = st.shadePipeline;
+  let shadeBG: any;
+  if (useTexTable) {
+    const resolvedSampler = activeTexSampler || st.materialTexSampler;
+    shadePipeline = st.shadeTexPipeline;
+    shadeBG = st.cachedShadeTexBG;
+    if (!shadeBG || st.cachedShadeTexLayout !== st.shadeTexLayout || st.cachedShadeTexViewU !== bufs.viewUniforms || st.cachedShadeTexVP !== bufs.vertexPool || st.cachedShadeTexIP !== bufs.indexPool || st.cachedShadeTexM !== bufs.meshlets || st.cachedShadeTexIM !== bufs.instancesMaterials || st.cachedShadeTexVis !== st.visViewObj || st.cachedShadeTexDepth !== st.depthViewObj || st.cachedShadeTexColor !== st.colorViewObj || st.cachedShadeTexNR !== st.normalRoughViewObj || st.cachedShadeTexShadow !== activeShadowView || st.cachedShadeTexTable !== activeTexView || st.cachedShadeTexSampler !== resolvedSampler) {
+      shadeBG = device.createBindGroup({
+        label: st.labelPrefix + "shade-tex-bg",
+        layout: st.shadeTexLayout,
+        entries: [
+          { binding: 0, resource: { buffer: bufs.viewUniforms } },
+          { binding: 1, resource: { buffer: bufs.vertexPool } },
+          { binding: 2, resource: { buffer: bufs.indexPool } },
+          { binding: 3, resource: { buffer: bufs.meshlets } },
+          { binding: 4, resource: { buffer: bufs.instancesMaterials } },
+          { binding: 5, resource: st.visViewObj },
+          { binding: 6, resource: st.depthViewObj },
+          { binding: 7, resource: st.colorViewObj },
+          { binding: 8, resource: st.normalRoughViewObj },
+          { binding: 9, resource: activeShadowView },
+          { binding: 10, resource: activeTexView },
+          { binding: 11, resource: resolvedSampler },
+        ],
+      });
+      st.cachedShadeTexBG = shadeBG; st.cachedShadeTexLayout = st.shadeTexLayout; st.cachedShadeTexViewU = bufs.viewUniforms; st.cachedShadeTexVP = bufs.vertexPool; st.cachedShadeTexIP = bufs.indexPool; st.cachedShadeTexM = bufs.meshlets; st.cachedShadeTexIM = bufs.instancesMaterials; st.cachedShadeTexVis = st.visViewObj; st.cachedShadeTexDepth = st.depthViewObj; st.cachedShadeTexColor = st.colorViewObj; st.cachedShadeTexNR = st.normalRoughViewObj; st.cachedShadeTexShadow = activeShadowView; st.cachedShadeTexTable = activeTexView; st.cachedShadeTexSampler = resolvedSampler;
+    }
+    st.textureTableActive = true;
+    st.textureTableMode = textureTableMode;
+  } else {
+    shadeBG = st.cachedShadeBG;
+    if (!shadeBG || st.cachedShadeLayout !== st.shadeLayout || st.cachedShadeViewU !== bufs.viewUniforms || st.cachedShadeVP !== bufs.vertexPool || st.cachedShadeIP !== bufs.indexPool || st.cachedShadeM !== bufs.meshlets || st.cachedShadeIM !== bufs.instancesMaterials || st.cachedShadeVis !== st.visViewObj || st.cachedShadeDepth !== st.depthViewObj || st.cachedShadeColor !== st.colorViewObj || st.cachedShadeNR !== st.normalRoughViewObj || st.cachedShadeShadow !== activeShadowView) {
+      shadeBG = device.createBindGroup({
+        label: st.labelPrefix + "shade-bg",
+        layout: st.shadeLayout,
+        entries: [
+          { binding: 0, resource: { buffer: bufs.viewUniforms } },
+          { binding: 1, resource: { buffer: bufs.vertexPool } },
+          { binding: 2, resource: { buffer: bufs.indexPool } },
+          { binding: 3, resource: { buffer: bufs.meshlets } },
+          { binding: 4, resource: { buffer: bufs.instancesMaterials } },
+          { binding: 5, resource: st.visViewObj },
+          { binding: 6, resource: st.depthViewObj },
+          { binding: 7, resource: st.colorViewObj },
+          { binding: 8, resource: st.normalRoughViewObj },
+          { binding: 9, resource: activeShadowView },
+        ],
+      });
+      st.cachedShadeBG = shadeBG; st.cachedShadeLayout = st.shadeLayout; st.cachedShadeViewU = bufs.viewUniforms; st.cachedShadeVP = bufs.vertexPool; st.cachedShadeIP = bufs.indexPool; st.cachedShadeM = bufs.meshlets; st.cachedShadeIM = bufs.instancesMaterials; st.cachedShadeVis = st.visViewObj; st.cachedShadeDepth = st.depthViewObj; st.cachedShadeColor = st.colorViewObj; st.cachedShadeNR = st.normalRoughViewObj; st.cachedShadeShadow = activeShadowView;
+    }
+    st.textureTableActive = false;
+    st.textureTableMode = "none";
+    if (textureTableMode !== "none") st.textureTableFallbackFrames++;
   }
   const shadeDesc: Record<string, unknown> = { label: st.labelPrefix + "deferred-pbr" };
   if (frame.timestampWrites && !frame.inlineTiming) shadeDesc.timestampWrites = frame.timestampWrites;
   const shadePass = encoder.beginComputePass(shadeDesc);
-  shadePass.setPipeline(st.shadePipeline);
+  shadePass.setPipeline(shadePipeline);
   shadePass.setBindGroup(0, shadeBG);
   shadePass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
   shadePass.end();
@@ -918,14 +1384,18 @@ function visBufferRenderFrameInternal(
   const strideDraws = counts.maxDrawArgs || Math.max(64, counts.totalClusterDraws);
   const maxDraws = Math.min(counts.totalClusterDraws, strideDraws);
 
+  const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
   st.gpuScene.dispatchEarlyCull(encoder, cullArgs);
-  visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset, maxDraws, late: false });
+  visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset, maxDraws, late: false, multiDrawIndirect: neg.multiDrawIndirect });
   st.gpuScene.buildHiZ(encoder, st.depthViewObj, frame.width, frame.height, Boolean(frame.inlineTiming));
   st.gpuScene.dispatchLateCull(encoder, cullArgs);
-  visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true });
+  visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true, multiDrawIndirect: neg.multiDrawIndirect });
 
   const activeShadowView = hasVSM ? visBufferEncodeVSMPass(st, device, encoder, vsmBindings) : st.fallbackShadowView;
-  visBufferEncodeShadePass({ st, device, encoder, bufs, activeShadowView, frame });
+  const effectiveTexMode: VisBufferTextureTableMode = frame.textureTableView && neg.textureTableMode === "none"
+    ? "array"
+    : neg.textureTableMode;
+  visBufferEncodeShadePass({ st, device, encoder, bufs, activeShadowView, frame, textureTableMode: effectiveTexMode, api });
   st.renderedFrames++;
   return true;
 }
@@ -939,6 +1409,16 @@ function visBufferControllerStats(st: any, negotiate: () => VisBufferNegotiation
     renderedFrames: st.renderedFrames,
     fallbackFrames: st.fallbackFrames,
     indirectCalls: st.indirectCalls, compactRaster: Boolean(st.compactRaster),
+    mdiMode: st.mdiMode,
+    mdiBatches: st.mdiBatches,
+    mdiDrawCalls: st.mdiDrawCalls,
+    mdiFallbackCalls: st.mdiFallbackCalls,
+    mdiFallbackPasses: st.mdiFallbackPasses,
+    mdiCoveredDraws: st.mdiCoveredDraws,
+    lastBatchPlan: st.lastBatchPlan,
+    textureTableMode: st.textureTableMode,
+    textureTableActive: Boolean(st.textureTableActive),
+    textureTableFallbackFrames: st.textureTableFallbackFrames,
     vsmShadowPasses: st.vsmShadowPasses,
     width: st.curW,
     height: st.curH,
@@ -951,9 +1431,10 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   st.disposed = true;
   visBufferDestroyTargets(st);
   visBufferDestroyTex(st.fallbackShadowTex);
-  st.fallbackShadowTex = st.fallbackShadowView = st.vsmCompSampler = null;
-  st.rasterLayout = st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.vsmEvalLayout = st.vsmEvalPipeline = null;
-  st.cachedVsmBG = st.cachedShadeBG = st.cachedRasterBG = null;
+  st.fallbackShadowTex = st.fallbackShadowView = st.vsmCompSampler = st.materialTexSampler = null;
+  st.rasterLayout = st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.shadeTexLayout = st.shadeTexPipeline = st.vsmEvalLayout = st.vsmEvalPipeline = null;
+  st.shadeTexMode = "none"; st.shadeTexTableSize = 0;
+  st.cachedVsmBG = st.cachedShadeBG = st.cachedShadeTexBG = st.cachedRasterBG = null;
   if (st.gpuScene && typeof st.gpuScene.dispose === "function") st.gpuScene.dispose();
   visAllControllers.delete(ctrl);
   if (dev && typeof dev === "object" && visActiveControllersByOwner.get(dev) === ctrl) {

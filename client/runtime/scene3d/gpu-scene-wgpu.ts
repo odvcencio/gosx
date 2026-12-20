@@ -48,7 +48,7 @@ interface GPUSceneUploadInput {
   instances: GPUSceneInstanceInput[];
   materials: GPUSceneMaterialInput[];
   geometryHash?: string | number; instancesHash?: string | number; materialsHash?: string | number;
-  geometryDirty?: boolean; instancesDirty?: boolean; materialsDirty?: boolean; force?: boolean;
+  geometryDirty?: boolean; instancesDirty?: boolean; materialsDirty?: boolean; force?: boolean; dagNodes?: GPUSceneDAGNodeInput[] | Uint8Array; dagChildIDs?: Uint32Array | number[]; dagHash?: string | number;
 }
 
 interface GPUSceneNegotiation {
@@ -460,6 +460,18 @@ interface GPUSceneHostController {
     "    materialId: u32,",
     "    level: u32,",
     "};",
+    "struct GPUDAGNode {",
+    "    boundSphere: vec4f,",
+    "    parentBoundSphere: vec4f,",
+    "    lodError: f32,",
+    "    parentError: f32,",
+    "    firstChild: u32,",
+    "    childCount: u32,",
+    "    pageIndex: u32,",
+    "    fallbackNode: u32,",
+    "    meshletIndex: u32,",
+    "    levelAndFlags: u32,",
+    "};",
     "fn decodeSnorm8(b: u32) -> f32 {",
     "    let s = i32(b << 24u) >> 24u;",
     "    return clamp(f32(s) / 127.0, -1.0, 1.0);",
@@ -485,17 +497,21 @@ interface GPUSceneHostController {
     "",
     "fn hizTestSphere(center: vec3f, radius: f32) -> bool {",
     "    let vp = view.viewProj;",
-    "    var minX = 1.0;",
-    "    var maxX = -1.0;",
-    "    var minY = 1.0;",
-    "    var maxY = -1.0;",
-    "    var minZ = 1.0;",
+    "    var minX = 1e30;",
+    "    var maxX = -1e30;",
+    "    var minY = 1e30;",
+    "    var maxY = -1e30;",
+    "    var minZ = 1e30;",
+    "    var maxZ = -1e30;",
+    "    var behindPlane = 0u;",
+    "    var nearClip = 0u;",
     "    for (var c = 0u; c < 8u; c = c + 1u) {",
     "        let sx = select(-1.0, 1.0, (c & 1u) != 0u);",
     "        let sy = select(-1.0, 1.0, (c & 2u) != 0u);",
     "        let sz = select(-1.0, 1.0, (c & 4u) != 0u);",
     "        let clip = vp * vec4f(center + vec3f(sx, sy, sz) * radius, 1.0);",
-    "        if (clip.w <= 0.0001) { return true; }",
+    "        if (clip.w <= 0.0) { behindPlane = behindPlane + 1u; continue; }",
+    "        if (clip.w <= 0.0001) { nearClip = nearClip + 1u; continue; }",
     "        let invW = 1.0 / clip.w;",
     "        let nx = clip.x * invW;",
     "        let ny = clip.y * invW;",
@@ -505,13 +521,17 @@ interface GPUSceneHostController {
     "        minY = min(minY, ny);",
     "        maxY = max(maxY, ny);",
     "        minZ = min(minZ, nz);",
+    "        maxZ = max(maxZ, nz);",
     "    }",
+    "    if (behindPlane == 8u) { return false; }",
+    "    if (behindPlane > 0u || nearClip > 0u) { return true; }",
+    "    if (maxX < -1.0 || minX > 1.0 || maxY < -1.0 || minY > 1.0 || minZ > 1.0 || maxZ < 0.0) { return false; }",
     "    let w = view.viewportAndLod.x;",
     "    let h = view.viewportAndLod.y;",
-    "    let x0 = clamp((minX * 0.5 + 0.5) * w, 0.0, w);",
-    "    let x1 = clamp((maxX * 0.5 + 0.5) * w, 0.0, w);",
-    "    let y0 = clamp((0.5 - maxY * 0.5) * h, 0.0, h);",
-    "    let y1 = clamp((0.5 - minY * 0.5) * h, 0.0, h);",
+    "    let x0 = clamp((clamp(minX, -1.0, 1.0) * 0.5 + 0.5) * w, 0.0, w);",
+    "    let x1 = clamp((clamp(maxX, -1.0, 1.0) * 0.5 + 0.5) * w, 0.0, w);",
+    "    let y0 = clamp((0.5 - clamp(maxY, -1.0, 1.0) * 0.5) * h, 0.0, h);",
+    "    let y1 = clamp((0.5 - clamp(minY, -1.0, 1.0) * 0.5) * h, 0.0, h);",
     "    let extent = max(x1 - x0, y1 - y0);",
     "    if (view.viewportAndLod.w > 0.0 && extent < view.viewportAndLod.w) {",
     "        return false;",
@@ -524,16 +544,57 @@ interface GPUSceneHostController {
     // coordinates select the wrong cell for non-power-of-two dimensions.
     "    let shift = mip + 1u;",
     "    let tx0 = min(u32(x0) >> shift, max(lv.x, 1u) - 1u);",
-    "    let tx1 = min(u32(x1) >> shift, max(lv.x, 1u) - 1u);",
+    "    let tx1 = min(u32(max(x1 - 0.001, x0)) >> shift, max(lv.x, 1u) - 1u);",
     "    let ty0 = min(u32(y0) >> shift, max(lv.y, 1u) - 1u);",
-    "    let ty1 = min(u32(y1) >> shift, max(lv.y, 1u) - 1u);",
+    "    let ty1 = min(u32(max(y1 - 0.001, y0)) >> shift, max(lv.y, 1u) - 1u);",
     "    if (tx1 - tx0 > 1u || ty1 - ty0 > 1u) { return true; }",
     "    let z00 = textureLoad(hizTex, vec2i(i32(tx0), i32(ty0)), i32(mip)).r;",
     "    let z10 = textureLoad(hizTex, vec2i(i32(tx1), i32(ty0)), i32(mip)).r;",
     "    let z01 = textureLoad(hizTex, vec2i(i32(tx0), i32(ty1)), i32(mip)).r;",
     "    let z11 = textureLoad(hizTex, vec2i(i32(tx1), i32(ty1)), i32(mip)).r;",
     "    let farthest = max(max(z00, z10), max(z01, z11));",
-    "    return minZ <= farthest;",
+    "    return max(minZ, 0.0) <= farthest;",
+    "}",
+    "",
+    "fn dagLoadNode(dagVec4Off: u32, nodeIdx: u32) -> GPUDAGNode {",
+    "    let b = dagVec4Off + nodeIdx * 4u;",
+    "    let v0 = instancesMaterials[b + 0u];",
+    "    let v1 = instancesMaterials[b + 1u];",
+    "    let v2 = instancesMaterials[b + 2u];",
+    "    let v3 = instancesMaterials[b + 3u];",
+    "    return GPUDAGNode(bitcast<vec4f>(v0), bitcast<vec4f>(v1), bitcast<f32>(v2.x), bitcast<f32>(v2.y), v2.z, v2.w, v3.x, v3.y, v3.z, v3.w);",
+    "}",
+    "",
+    "fn dagHasMissingDirectChild(node: GPUDAGNode, dagVec4Off: u32, dagNodeCount: u32, dagChildVec4Off: u32) -> bool {",
+    "    if (node.childCount == 0u) { return false; }",
+    "    for (var i = 0u; i < node.childCount; i = i + 1u) {",
+    "        let ci = node.firstChild + i;",
+    "        let cid = instancesMaterials[dagChildVec4Off + (ci >> 2u)][ci & 3u];",
+    "        if (cid >= dagNodeCount) { return true; }",
+    "        let child = dagLoadNode(dagVec4Off, cid);",
+    "        if (((child.levelAndFlags >> 16u) & 1u) == 0u) { return true; }",
+    "    }",
+    "    return false;",
+    "}",
+    "",
+    "fn dagIsCutSelected(nodeIdx: u32, errThresh: f32, dagVec4Off: u32, dagNodeCount: u32) -> bool {",
+    "    if (nodeIdx >= dagNodeCount) { return false; }",
+    "    let node = dagLoadNode(dagVec4Off, nodeIdx);",
+    "    if (((node.levelAndFlags >> 16u) & 1u) == 0u) { return false; }",
+    "    let dagChildVec4Off = dagVec4Off + dagNodeCount * 4u;",
+    "    let inCut = node.lodError <= errThresh && errThresh < node.parentError;",
+    "    let needsFallback = errThresh < node.lodError && dagHasMissingDirectChild(node, dagVec4Off, dagNodeCount, dagChildVec4Off);",
+    "    if (!inCut && !needsFallback) { return false; }",
+    "    var ancId = node.fallbackNode;",
+    "    for (var step = 0u; step < 16u; step = step + 1u) {",
+    "        if (ancId == 0xffffffffu || ancId >= dagNodeCount) { break; }",
+    "        let anc = dagLoadNode(dagVec4Off, ancId);",
+    "        if (((anc.levelAndFlags >> 16u) & 1u) != 0u && errThresh < anc.lodError && dagHasMissingDirectChild(anc, dagVec4Off, dagNodeCount, dagChildVec4Off)) {",
+    "            return false;",
+    "        }",
+    "        ancId = anc.fallbackNode;",
+    "    }",
+    "    return true;",
     "}",
     "",
     "@compute @workgroup_size(64, 1, 1)",
@@ -572,7 +633,15 @@ interface GPUSceneHostController {
     "        let front = max(0.0, centerClip.w - wSlope * sphere.w * s);",
     "        errThresh = -errThresh * front / max(1e-8, s);",
     "    }",
-    "    if (m.lodError > errThresh || errThresh >= m.parentError) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
+    "    let dagVec4Off = hdr1.z;",
+    "    let dagNodeCount = hdr1.w;",
+    "    var keepCluster = false;",
+    "    if (dagVec4Off > 0u && dagNodeCount > 0u) {",
+    "        keepCluster = dagIsCutSelected(instMeta.x + localMeshlet, errThresh, dagVec4Off, dagNodeCount);",
+    "    } else {",
+    "        keepCluster = m.lodError <= errThresh && errThresh < m.parentError;",
+    "    }",
+    "    if (!keepCluster) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
     "",
     "    let worldCenter = (model * vec4f(m.boundSphere.xyz, 1.0)).xyz;",
     "    let sx = length(model[0].xyz);",
@@ -1123,9 +1192,11 @@ function gpuSceneSyncInstancesMaterials(
   const force = input.force === true;
   const instHash = input.instancesHash !== undefined ? String(input.instancesHash) : gpuSceneHashInstances(input.instances);
   const matHash = input.materialsHash !== undefined ? String(input.materialsHash) : gpuSceneHashMaterials(input.materials);
+  const hasDAG = Boolean(input.dagNodes && (Array.isArray(input.dagNodes) ? input.dagNodes.length > 0 : input.dagNodes.byteLength > 0));
+  const dagHash = hasDAG ? (input.dagHash !== undefined ? String(input.dagHash) : gpuSceneHashDAGInput(input.dagNodes!, input.dagChildIDs)) : "none";
   // S3D-44: lightweight layout hash over instance/material counts + per-instance meshletCounts.
   // Transform-only changes keep this clean; any dispatch-table redistribution does not.
-  const dispatchLayoutHash = gpuSceneDispatchLayoutHash(input.instances, Math.max(1, input.materials.length));
+  const dispatchLayoutHash = gpuSceneDispatchLayoutHash(input.instances, Math.max(1, input.materials.length)) + "|" + dagHash;
   const dispatchClean = Boolean(st.instancesMaterialsBuf) && dispatchLayoutHash === st.lastDispatchLayoutHash;
   const instClean = !force && input.instancesDirty !== true && Boolean(st.instancesMaterialsBuf) &&
     st.instanceCount === st.lastInstCount && (input.instancesDirty === false || instHash === st.lastInstHash);
@@ -1136,7 +1207,7 @@ function gpuSceneSyncInstancesMaterials(
     st.materialCacheHits++;
     return { instancesUploaded: false, materialsUploaded: false, bytes: 0 };
   }
-  const packedIM = st.packInstancesMaterialsBuffer(input.instances, input.materials);
+  const packedIM = gpuSceneAttachDAGToInstancesMaterials(st.packInstancesMaterialsBuffer(input.instances, input.materials), input);
   st.instVec4Offset = packedIM.instanceVec4Offset;
   st.matVec4Offset = packedIM.materialVec4Offset;
   st.dispatchVec4Offset = packedIM.dispatchVec4Offset;
@@ -1932,8 +2003,419 @@ async function gpuSceneFetchDAG(path: string, materials: any[], limits: any, sig
   }
 }
 
+const GPU_DAG_FORMAT_VERSION = 2;
+const GPU_DAG_HEADER_BYTES = 32;
+const GPU_DAG_PAGE_STRIDE_BYTES = 32;
+const GPU_DAG_NODE_STRIDE_BYTES = 64;
+const GPU_DAG_INVALID_INDEX = 0xffffffff;
+const GPU_DAG_FLAG_RESIDENT = 1;
+const GPU_DAG_FLAG_ROOT = 2;
+const GPU_DAG_FLAG_LEAF = 4;
+const GPU_DAG_HEADER_FLAG_HAS_RESIDENCY = 1;
+
+interface GPUSceneDAGNodeInput {
+  boundsCenter: [number, number, number];
+  boundsRadius: number;
+  parentBoundsCenter?: [number, number, number];
+  parentBoundsRadius?: number;
+  lodError: number;
+  parentError: number;
+  firstChild: number;
+  childCount: number;
+  pageIndex: number;
+  fallbackNode: number;
+  meshletIndex: number;
+  level: number;
+  resident: boolean;
+  isRoot?: boolean;
+  isLeaf?: boolean;
+}
+
+interface GPUSceneHiZProjectionResult {
+  visible: boolean;
+  reason: "visible" | "behind-camera" | "near-plane-straddle" | "offscreen" | "subpixel" | "occluded";
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  minZ: number;
+  maxZ: number;
+  extent: number;
+  mip: number;
+  tx0: number;
+  tx1: number;
+  ty0: number;
+  ty1: number;
+}
+
+interface GPUSceneDAGCutResult {
+  selected: number[];
+  fallbackParents: number[];
+  skippedNonResident: number[];
+}
+
+function gpuScenePackDAGNodes(
+  nodes: GPUSceneDAGNodeInput[],
+  childIDs: Uint32Array | number[] = []
+): { data: Uint8Array; childData: Uint8Array; nodeCount: number; childIDCount: number } {
+  const nodeBytes = new Uint8Array(nodes.length * GPU_DAG_NODE_STRIDE_BYTES);
+  const dv = new DataView(nodeBytes.buffer);
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]!;
+    const off = i * GPU_DAG_NODE_STRIDE_BYTES;
+    const pb = n.parentBoundsCenter ?? n.boundsCenter;
+    const pr = (n.parentBoundsRadius !== undefined && n.parentBoundsRadius > 0) ? n.parentBoundsRadius : n.boundsRadius;
+    const flags = (n.resident ? GPU_DAG_FLAG_RESIDENT : 0) |
+      (n.isRoot ? GPU_DAG_FLAG_ROOT : 0) |
+      (n.isLeaf || n.childCount === 0 ? GPU_DAG_FLAG_LEAF : 0);
+    dv.setFloat32(off + 0, n.boundsCenter[0], true);
+    dv.setFloat32(off + 4, n.boundsCenter[1], true);
+    dv.setFloat32(off + 8, n.boundsCenter[2], true);
+    dv.setFloat32(off + 12, n.boundsRadius, true);
+    dv.setFloat32(off + 16, pb[0], true);
+    dv.setFloat32(off + 20, pb[1], true);
+    dv.setFloat32(off + 24, pb[2], true);
+    dv.setFloat32(off + 28, pr, true);
+    dv.setFloat32(off + 32, n.lodError, true);
+    dv.setFloat32(off + 36, n.parentError, true);
+    dv.setUint32(off + 40, n.firstChild >>> 0, true);
+    dv.setUint32(off + 44, n.childCount >>> 0, true);
+    dv.setUint32(off + 48, n.pageIndex >>> 0, true);
+    dv.setUint32(off + 52, n.fallbackNode >>> 0, true);
+    dv.setUint32(off + 56, n.meshletIndex >>> 0, true);
+    dv.setUint32(off + 60, ((n.level & 0xffff) | (flags << 16)) >>> 0, true);
+  }
+  const childCount = childIDs.length;
+  const childBytes = new Uint8Array(childCount * 4);
+  const cv = new DataView(childBytes.buffer);
+  for (let i = 0; i < childCount; i++) {
+    cv.setUint32(i * 4, childIDs[i]! >>> 0, true);
+  }
+  return { data: nodeBytes, childData: childBytes, nodeCount: nodes.length, childIDCount: childCount };
+}
+
+function gpuSceneHashDAGInput(dagNodes: GPUSceneDAGNodeInput[] | Uint8Array, dagChildIDs?: Uint32Array | number[]): string {
+  if (dagNodes instanceof Uint8Array) {
+    const childBytes = dagChildIDs instanceof Uint32Array
+      ? new Uint8Array(dagChildIDs.buffer, dagChildIDs.byteOffset, dagChildIDs.byteLength)
+      : dagChildIDs && dagChildIDs.length > 0
+        ? new Uint8Array(new Uint32Array(dagChildIDs).buffer)
+        : new Uint8Array(0);
+    return "b:" + gpuSceneFnv1aBytes(dagNodes) + ":" + gpuSceneFnv1aBytes(childBytes);
+  }
+  const packed = gpuScenePackDAGNodes(dagNodes, dagChildIDs || []);
+  return "n:" + gpuSceneFnv1aBytes(packed.data) + ":" + gpuSceneFnv1aBytes(packed.childData);
+}
+
+function gpuSceneAttachDAGToInstancesMaterials(
+  packedIM: { data: Uint8Array; instanceVec4Offset: number; materialVec4Offset: number; dispatchVec4Offset: number; totalClusterDraws: number },
+  input: GPUSceneUploadInput
+): { data: Uint8Array; instanceVec4Offset: number; materialVec4Offset: number; dispatchVec4Offset: number; totalClusterDraws: number; dagVec4Offset?: number; dagNodeCount?: number } {
+  if (!input.dagNodes) return packedIM;
+  let nodeBytes: Uint8Array;
+  let childBytes: Uint8Array;
+  let nodeCount: number;
+  if (input.dagNodes instanceof Uint8Array) {
+    nodeBytes = input.dagNodes;
+    nodeCount = Math.floor(nodeBytes.byteLength / GPU_DAG_NODE_STRIDE_BYTES);
+    const cSrc = input.dagChildIDs;
+    childBytes = cSrc instanceof Uint32Array
+      ? new Uint8Array(cSrc.buffer, cSrc.byteOffset, cSrc.byteLength)
+      : cSrc && cSrc.length > 0 ? new Uint8Array(new Uint32Array(cSrc).buffer) : new Uint8Array(0);
+  } else {
+    const packed = gpuScenePackDAGNodes(input.dagNodes, input.dagChildIDs || []);
+    nodeBytes = packed.data;
+    childBytes = packed.childData;
+    nodeCount = packed.nodeCount;
+  }
+  if (nodeCount === 0 || nodeBytes.byteLength !== nodeCount * GPU_DAG_NODE_STRIDE_BYTES) {
+    return packedIM;
+  }
+  const dagVec4Offset = Math.ceil(packedIM.data.byteLength / 16);
+  const childVec4Count = Math.ceil(childBytes.byteLength / 16);
+  const out = new Uint8Array((dagVec4Offset + nodeCount * 4 + childVec4Count) * 16);
+  out.set(packedIM.data, 0);
+  out.set(nodeBytes, dagVec4Offset * 16);
+  if (childBytes.byteLength > 0) {
+    out.set(childBytes, (dagVec4Offset + nodeCount * 4) * 16);
+  }
+  const dv = new DataView(out.buffer);
+  dv.setUint32(24, dagVec4Offset >>> 0, true);
+  dv.setUint32(28, nodeCount >>> 0, true);
+  return { ...packedIM, data: out, dagVec4Offset, dagNodeCount: nodeCount };
+}
+
+function gpuSceneDecodeDAGV2(src: ArrayBuffer | Uint8Array, materials: GPUSceneMaterialInput[] = [{}], limits?: any): GPUSceneUploadInput & {
+  dagVersion: number;
+  dagFlags: number;
+  dagPages: Uint8Array;
+  dagPageCount: number;
+  dagNodes: Uint8Array;
+  dagNodeCount: number;
+  dagChildIDs: Uint32Array;
+  dagChildIDCount: number;
+} {
+  const bytes = src instanceof Uint8Array ? src : new Uint8Array(src);
+  if (bytes.byteLength < GPU_DAG_HEADER_BYTES) throw new Error("Truncated GSD2 header");
+  const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (d.getUint32(0, true) !== 0x32445347) throw new Error("Expected a GSD2 meshlet hierarchy");
+  const version = d.getUint32(4, true);
+  if (version !== GPU_DAG_FORMAT_VERSION) throw new Error("Unsupported GSD2 version " + version);
+  const vertices = d.getUint32(8, true);
+  const indices = d.getUint32(12, true);
+  const clusters = d.getUint32(16, true);
+  const pageCount = d.getUint32(20, true);
+  const childIDCount = d.getUint32(24, true);
+  const flags = d.getUint32(28, true);
+  const indexStart = GPU_DAG_HEADER_BYTES + vertices * 32;
+  const clusterStart = indexStart + indices * 4;
+  const pageStart = clusterStart + clusters * 48;
+  const nodeStart = pageStart + pageCount * GPU_DAG_PAGE_STRIDE_BYTES;
+  const childStart = nodeStart + clusters * GPU_DAG_NODE_STRIDE_BYTES;
+  const totalSize = childStart + childIDCount * 4;
+  const max = Math.min(limits?.maxStorageBufferBindingSize || 134217728, limits?.maxBufferSize || 268435456);
+  if (!vertices || !clusters || !indices || indices % 3 || !pageCount || totalSize > gpuSceneDAGMaxBytes ||
+      Math.max(vertices * 32, indices * 4, clusters * 48, clusters * GPU_DAG_NODE_STRIDE_BYTES) > max ||
+      clusters > (limits?.maxComputeWorkgroupsPerDimension || 65535) * 64) {
+    throw new Error("Unsupported GSD2 buffer dimensions");
+  }
+  if (bytes.byteLength !== totalSize) throw new Error("GSD2 asset length mismatch");
+  const bounds = gpuSceneDAGBounds(d, clusterStart, clusters, indices, materials.length);
+  for (let i = 0; i < clusters; i++) {
+    const at = nodeStart + i * GPU_DAG_NODE_STRIDE_BYTES;
+    const lodErr = d.getFloat32(at + 32, true);
+    const parentErr = d.getFloat32(at + 36, true);
+    const firstChild = d.getUint32(at + 40, true);
+    const childCount = d.getUint32(at + 44, true);
+    const pageIdx = d.getUint32(at + 48, true);
+    const fbNode = d.getUint32(at + 52, true);
+    if (!(lodErr >= 0 && lodErr < parentErr && Number.isFinite(parentErr)) ||
+        firstChild + childCount > childIDCount || pageIdx >= pageCount ||
+        (fbNode !== GPU_DAG_INVALID_INDEX && fbNode >= clusters)) {
+      throw new Error("Invalid GSD2 node record " + i);
+    }
+  }
+  const childIDs = new Uint32Array(childIDCount);
+  for (let i = 0; i < childIDCount; i++) {
+    const cid = d.getUint32(childStart + i * 4, true);
+    if (cid >= clusters) throw new Error("Invalid GSD2 child reference " + cid);
+    childIDs[i] = cid;
+  }
+  const model = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const instances: GPUSceneInstanceInput[] = [];
+  for (let first = 0; first < clusters; first += 0x3fff) {
+    instances.push({ ...bounds, model, firstMeshlet: first, meshletCount: Math.min(clusters - first, 0x3fff), materialId: 0 });
+  }
+  const dagNodes = bytes.subarray(nodeStart, childStart);
+  return {
+    vertexPool: bytes.subarray(GPU_DAG_HEADER_BYTES, indexStart),
+    indexPool: bytes.subarray(indexStart, clusterStart),
+    meshlets: bytes.subarray(clusterStart, pageStart),
+    meshletCount: clusters,
+    instances,
+    materials,
+    geometryHash: "gsd2-" + (++gpuSceneDAGRevision),
+    dagVersion: version,
+    dagFlags: flags,
+    dagPages: bytes.subarray(pageStart, nodeStart),
+    dagPageCount: pageCount,
+    dagNodes,
+    dagNodeCount: clusters,
+    dagChildIDs: childIDs,
+    dagChildIDCount: childIDCount,
+  };
+}
+
+function gpuSceneComputeScreenSpaceErrorThreshold(
+  viewProj: ArrayLike<number>,
+  sphereCenter: [number, number, number],
+  sphereRadius: number,
+  modelScale: number,
+  lodErrorPixels: number,
+  viewportWidth: number,
+  viewportHeight: number
+): number {
+  const w = Math.max(1, viewportWidth);
+  const h = Math.max(1, viewportHeight);
+  if (!(lodErrorPixels > 0) || !Number.isFinite(lodErrorPixels)) return 0;
+  const focal = 0.5 * Math.max(
+    w * Math.hypot(viewProj[0] || 0, viewProj[4] || 0, viewProj[8] || 0),
+    h * Math.hypot(viewProj[1] || 0, viewProj[5] || 0, viewProj[9] || 0)
+  );
+  if (!(focal > 0)) return 0;
+  const s = Math.max(1e-8, modelScale);
+  const clipW = (viewProj[3] || 0) * sphereCenter[0] + (viewProj[7] || 0) * sphereCenter[1] + (viewProj[11] || 0) * sphereCenter[2] + (viewProj[15] || 0);
+  const wSlope = Math.hypot(viewProj[3] || 0, viewProj[7] || 0, viewProj[11] || 0);
+  const front = Math.max(0, clipW - wSlope * Math.max(0, sphereRadius) * s);
+  return (lodErrorPixels / focal) * front / s;
+}
+
+function gpuSceneSelectDAGCut(
+  dagNodes: Uint8Array | GPUSceneDAGNodeInput[],
+  dagChildIDs: Uint32Array | number[],
+  errThresh: number
+): GPUSceneDAGCutResult {
+  const selected: number[] = [];
+  const fallbackParents: number[] = [];
+  const skippedNonResident: number[] = [];
+  const bytes = dagNodes instanceof Uint8Array ? dagNodes : gpuScenePackDAGNodes(dagNodes, dagChildIDs).data;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = Math.floor(bytes.byteLength / GPU_DAG_NODE_STRIDE_BYTES);
+  const readResident = (id: number): boolean => {
+    if (id < 0 || id >= count) return false;
+    return (((dv.getUint32(id * GPU_DAG_NODE_STRIDE_BYTES + 60, true) >>> 16) & GPU_DAG_FLAG_RESIDENT) !== 0);
+  };
+  const readLod = (id: number): number => dv.getFloat32(id * GPU_DAG_NODE_STRIDE_BYTES + 32, true);
+  const readParentErr = (id: number): number => dv.getFloat32(id * GPU_DAG_NODE_STRIDE_BYTES + 36, true);
+  const readFirstChild = (id: number): number => dv.getUint32(id * GPU_DAG_NODE_STRIDE_BYTES + 40, true);
+  const readChildCount = (id: number): number => dv.getUint32(id * GPU_DAG_NODE_STRIDE_BYTES + 44, true);
+  const readFallback = (id: number): number => dv.getUint32(id * GPU_DAG_NODE_STRIDE_BYTES + 52, true);
+  const hasMissingDirectChild = (id: number): boolean => {
+    const cc = readChildCount(id);
+    if (cc === 0) return false;
+    const fc = readFirstChild(id);
+    for (let i = 0; i < cc; i++) {
+      const ci = fc + i;
+      if (ci >= dagChildIDs.length) return true;
+      if (!readResident(dagChildIDs[ci]!)) return true;
+    }
+    return false;
+  };
+  for (let id = 0; id < count; id++) {
+    if (!readResident(id)) {
+      skippedNonResident.push(id);
+      continue;
+    }
+    const lodErr = readLod(id);
+    const parentErr = readParentErr(id);
+    const inCut = lodErr <= errThresh && errThresh < parentErr;
+    const needsFallback = errThresh < lodErr && hasMissingDirectChild(id);
+    if (!inCut && !needsFallback) continue;
+    let coveredByAncestor = false;
+    let ancId = readFallback(id);
+    for (let step = 0; step < 16; step++) {
+      if (ancId === GPU_DAG_INVALID_INDEX || ancId >= count) break;
+      if (readResident(ancId) && errThresh < readLod(ancId) && hasMissingDirectChild(ancId)) {
+        coveredByAncestor = true;
+        break;
+      }
+      ancId = readFallback(ancId);
+    }
+    if (coveredByAncestor) continue;
+    selected.push(id);
+    if (needsFallback) fallbackParents.push(id);
+  }
+  return { selected, fallbackParents, skippedNonResident };
+}
+
+function gpuSceneDotClipRow(m: ArrayLike<number>, row: number, px: number, py: number, pz: number): number {
+  return (m[row] || 0) * px + (m[row + 4] || 0) * py + (m[row + 8] || 0) * pz + (m[row + 12] || 0);
+}
+
+function gpuSceneProjectClipPoint(viewProj: ArrayLike<number>, px: number, py: number, pz: number): [number, number, number, number] {
+  return [
+    gpuSceneDotClipRow(viewProj, 0, px, py, pz),
+    gpuSceneDotClipRow(viewProj, 1, px, py, pz),
+    gpuSceneDotClipRow(viewProj, 2, px, py, pz),
+    gpuSceneDotClipRow(viewProj, 3, px, py, pz),
+  ];
+}
+
+function gpuSceneProjectSphereCorners(
+  viewProj: ArrayLike<number>,
+  center: [number, number, number],
+  radius: number
+): { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; behindPlane: number; nearClip: number } {
+  let minX = 1e30, maxX = -1e30, minY = 1e30, maxY = -1e30, minZ = 1e30, maxZ = -1e30;
+  let behindPlane = 0, nearClip = 0;
+  for (let c = 0; c < 8; c++) {
+    const px = center[0] + ((c & 1) ? radius : -radius);
+    const py = center[1] + ((c & 2) ? radius : -radius);
+    const pz = center[2] + ((c & 4) ? radius : -radius);
+    const [cx, cy, cz, cw] = gpuSceneProjectClipPoint(viewProj, px, py, pz);
+    if (cw <= 0.0) { behindPlane++; continue; }
+    if (cw <= 0.0001) { nearClip++; continue; }
+    const invW = 1 / cw;
+    const nx = cx * invW, ny = cy * invW, nz = cz * invW;
+    minX = Math.min(minX, nx); maxX = Math.max(maxX, nx);
+    minY = Math.min(minY, ny); maxY = Math.max(maxY, ny);
+    minZ = Math.min(minZ, nz); maxZ = Math.max(maxZ, nz);
+  }
+  return { minX, maxX, minY, maxY, minZ, maxZ, behindPlane, nearClip };
+}
+
+function gpuSceneComputeHiZMipRect(
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  extent: number,
+  hizLevels: Array<{ w: number; h: number }>
+): { mip: number; tx0: number; tx1: number; ty0: number; ty1: number } {
+  if (hizLevels.length === 0) return { mip: 0, tx0: 0, tx1: 0, ty0: 0, ty1: 0 };
+  const mip = Math.min(Math.floor(Math.max(Math.ceil(Math.log2(Math.max(extent, 1))) - 1, 0)), hizLevels.length - 1);
+  const lv = hizLevels[Math.min(mip, 11)]!;
+  const shift = mip + 1;
+  const maxTx = Math.max(lv.w, 1) - 1;
+  const maxTy = Math.max(lv.h, 1) - 1;
+  return {
+    mip,
+    tx0: Math.min(Math.floor(x0) >>> shift, maxTx),
+    tx1: Math.min(Math.floor(Math.max(x1 - 0.001, x0)) >>> shift, maxTx),
+    ty0: Math.min(Math.floor(y0) >>> shift, maxTy),
+    ty1: Math.min(Math.floor(Math.max(y1 - 0.001, y0)) >>> shift, maxTy),
+  };
+}
+
+function gpuSceneProjectHiZSphereBounds(
+  viewProj: ArrayLike<number>,
+  center: [number, number, number],
+  radius: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  hizLevels: Array<{ w: number; h: number }> = [],
+  minScreenExtentPx = 0
+): GPUSceneHiZProjectionResult {
+  const empty = (visible: boolean, reason: GPUSceneHiZProjectionResult["reason"]): GPUSceneHiZProjectionResult => ({
+    visible, reason, x0: 0, x1: 0, y0: 0, y1: 0, minZ: 0, maxZ: 0, extent: 0, mip: 0, tx0: 0, tx1: 0, ty0: 0, ty1: 0,
+  });
+  const b = gpuSceneProjectSphereCorners(viewProj, center, radius);
+  if (b.behindPlane === 8) return empty(false, "behind-camera");
+  if (b.behindPlane > 0 || b.nearClip > 0) return empty(true, "near-plane-straddle");
+  if (b.maxX < -1 || b.minX > 1 || b.maxY < -1 || b.minY > 1 || b.minZ > 1 || b.maxZ < 0) return empty(false, "offscreen");
+  const w = Math.max(1, viewportWidth);
+  const h = Math.max(1, viewportHeight);
+  const clampNdc = (v: number): number => Math.max(-1, Math.min(1, v));
+  const x0 = Math.max(0, Math.min(w, (clampNdc(b.minX) * 0.5 + 0.5) * w));
+  const x1 = Math.max(0, Math.min(w, (clampNdc(b.maxX) * 0.5 + 0.5) * w));
+  const y0 = Math.max(0, Math.min(h, (0.5 - clampNdc(b.maxY) * 0.5) * h));
+  const y1 = Math.max(0, Math.min(h, (0.5 - clampNdc(b.minY) * 0.5) * h));
+  const extent = Math.max(x1 - x0, y1 - y0);
+  const clampedMinZ = Math.max(0, b.minZ);
+  const clampedMaxZ = Math.min(1, b.maxZ);
+  if (minScreenExtentPx > 0 && extent < minScreenExtentPx) {
+    return { visible: false, reason: "subpixel", x0, x1, y0, y1, minZ: clampedMinZ, maxZ: clampedMaxZ, extent, mip: 0, tx0: 0, tx1: 0, ty0: 0, ty1: 0 };
+  }
+  const rect = gpuSceneComputeHiZMipRect(x0, x1, y0, y1, extent, hizLevels);
+  return { visible: true, reason: "visible", x0, x1, y0, y1, minZ: clampedMinZ, maxZ: clampedMaxZ, extent, ...rect };
+}
+
 Object.assign((window as any).__gosx_scene3d_gpu_scene_wgpu_api, {
+  GPU_DAG_FORMAT_VERSION,
+  GPU_DAG_HEADER_BYTES,
+  GPU_DAG_PAGE_STRIDE_BYTES,
+  GPU_DAG_NODE_STRIDE_BYTES,
+  GPU_DAG_INVALID_INDEX,
+  GPU_DAG_FLAG_RESIDENT,
+  GPU_DAG_FLAG_ROOT,
+  GPU_DAG_FLAG_LEAF,
+  GPU_DAG_HEADER_FLAG_HAS_RESIDENCY,
   decodeDAG: gpuSceneDecodeDAG,
+  decodeDAGV2: gpuSceneDecodeDAGV2,
+  packGPUDAGNodes: gpuScenePackDAGNodes,
+  selectGPUDAGCut: gpuSceneSelectDAGCut,
+  computeScreenSpaceErrorThreshold: gpuSceneComputeScreenSpaceErrorThreshold,
+  projectHiZSphereBounds: gpuSceneProjectHiZSphereBounds,
   fetchDAG: gpuSceneFetchDAG,
   extractSceneForVisBuffer: gpuSceneExtractSceneForVisBuffer,
   dispose: gpuSceneDisposeAll,

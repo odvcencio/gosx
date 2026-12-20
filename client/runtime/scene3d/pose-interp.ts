@@ -14,9 +14,10 @@
 // where offset is the smallest (arrival - at) seen over the last 60 frames,
 // which maps simulation time onto the page clock without trusting any one
 // late message, and delay is one step plus 2 ms (options.delay overrides
-// it). Position and scale blend linearly, each rotation angle along its
-// shortest arc, and the clip time linearly while the clip stays the same.
-// Instances pair by position inside a batch with the same ID.
+// it). Position and scale blend linearly, rotation follows the shortest
+// path via normalized quaternion slerp, and clip time blends linearly while
+// the clip stays the same. Instances pair by position inside a batch with
+// the same ID.
 //
 // Steady state allocates nothing per drawn frame: the blended batches are
 // reused. Decoding a frame on arrival allocates, once per tick.
@@ -24,16 +25,72 @@
   if (typeof window === "undefined" || window.__gosx_scene3d_pose_interpolation || window.__gosx_scene3d_pose_interp_api) return;
   var LINEAR = ["x", "y", "z", "scaleX", "scaleY", "scaleZ"];
   var ANGLES = ["rotationX", "rotationY", "rotationZ"];
-  var KEEP = 8, WINDOW = 60, TAU = Math.PI * 2;
+  var KEEP = 8, WINDOW = 60;
+
+  type Quaternion = [number, number, number, number];
+
+  function normalizedQuaternion(q: number[]): Quaternion {
+    var x = q[0], y = q[1], z = q[2], w = q[3];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(w)) return [0, 0, 0, 1];
+    var length = Math.sqrt(x * x + y * y + z * z + w * w);
+    if (!(length > 0) || !Number.isFinite(length)) return [0, 0, 0, 1];
+    return [x / length, y / length, z / length, w / length];
+  }
+
+  // Public helper: input/output quaternions are [x, y, z, w]. Invalid values
+  // fall back to identity, and t is kept within the interpolation interval.
+  function quaternionSlerp(a: number[], b: number[], t: number): Quaternion {
+    var qa = normalizedQuaternion(a), qb = normalizedQuaternion(b);
+    var alpha = Number.isFinite(t) ? Math.max(0, Math.min(1, t)) : 0;
+    var dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+    if (dot < 0) {
+      dot = -dot;
+      qb = [-qb[0], -qb[1], -qb[2], -qb[3]];
+    }
+    if (dot > 0.9995) {
+      return normalizedQuaternion([
+        qa[0] + (qb[0] - qa[0]) * alpha,
+        qa[1] + (qb[1] - qa[1]) * alpha,
+        qa[2] + (qb[2] - qa[2]) * alpha,
+        qa[3] + (qb[3] - qa[3]) * alpha,
+      ]);
+    }
+    var theta = Math.acos(Math.max(-1, Math.min(1, dot)));
+    var sinTheta = Math.sin(theta);
+    var wa = Math.sin((1 - alpha) * theta) / sinTheta;
+    var wb = Math.sin(alpha * theta) / sinTheta;
+    return normalizedQuaternion([
+      qa[0] * wa + qb[0] * wb,
+      qa[1] * wa + qb[1] * wb,
+      qa[2] * wa + qb[2] * wb,
+      qa[3] * wa + qb[3] * wb,
+    ]);
+  }
+
+  // Euler order XYZ, matching the pose's rotationX/Y/Z fields.
+  function eulerToQuaternion(x: number, y: number, z: number): Quaternion {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return [0, 0, 0, 1];
+    var c1 = Math.cos(x / 2), c2 = Math.cos(y / 2), c3 = Math.cos(z / 2);
+    var s1 = Math.sin(x / 2), s2 = Math.sin(y / 2), s3 = Math.sin(z / 2);
+    return normalizedQuaternion([
+      s1 * c2 * c3 + c1 * s2 * s3,
+      c1 * s2 * c3 - s1 * c2 * s3,
+      c1 * c2 * s3 + s1 * s2 * c3,
+      c1 * c2 * c3 - s1 * s2 * s3,
+    ]);
+  }
+
+  function quaternionToEuler(q: Quaternion): [number, number, number] {
+    var x = q[0], y = q[1], z = q[2], w = q[3];
+    return [
+      Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + y * y)),
+      Math.asin(Math.max(-1, Math.min(1, 2 * (x * z + y * w)))),
+      Math.atan2(2 * (w * z - x * y), 1 - 2 * (y * y + z * z)),
+    ];
+  }
 
   function nowMS() {
     return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
-  }
-
-  function angleLerp(a: number, b: number, t: number) {
-    var d = b - a;
-    d -= TAU * Math.round(d / TAU);
-    return a + d * t;
   }
 
   function copyInstance(o: any, q: any) {
@@ -61,7 +118,12 @@
         var p = paired ? ba.instances[j] : null;
         if (!p || p.id !== q.id) { copyInstance(o, q); continue; }
         for (var k = 0; k < LINEAR.length; k++) o[LINEAR[k]] = p[LINEAR[k]] + (q[LINEAR[k]] - p[LINEAR[k]]) * t;
-        for (var m = 0; m < ANGLES.length; m++) o[ANGLES[m]] = angleLerp(p[ANGLES[m]], q[ANGLES[m]], t);
+        var rotation = quaternionToEuler(quaternionSlerp(
+          eulerToQuaternion(p.rotationX, p.rotationY, p.rotationZ),
+          eulerToQuaternion(q.rotationX, q.rotationY, q.rotationZ), t));
+        o.rotationX = rotation[0];
+        o.rotationY = rotation[1];
+        o.rotationZ = rotation[2];
         o.animation = q.animation;
         o.animationLoop = q.animationLoop;
         o.animationTime = p.animation === q.animation && q.animationTime >= p.animationTime
@@ -168,5 +230,7 @@
     return { push: push, blend: blend };
   }
 
-  window.__gosx_scene3d_pose_interp_api = window.__gosx_scene3d_pose_interpolation = { create: create, blend: blend };
+  window.__gosx_scene3d_pose_interp_api = window.__gosx_scene3d_pose_interpolation = {
+    create: create, blend: blend, quaternionSlerp: quaternionSlerp,
+  };
 })();

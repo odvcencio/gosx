@@ -243,6 +243,119 @@ type DistanceConstraint struct {
 	xpbdLambda   float64
 }
 
+type xpbdConstraint interface {
+	resetXPBD()
+	solveXPBDPosition(dt float64)
+}
+
+func xpbdAlpha(softness, dt float64) float64 {
+	if softness <= 0 || dt <= 0 {
+		return 0
+	}
+	return softness / (dt * dt)
+}
+
+func solveXPBDPointPosition(bodyA, bodyB *RigidBody, attachA, attachB Vec3, alpha float64, lambda *Vec3) {
+	anchor := prepareAnchor(bodyA, bodyB, attachA, attachB)
+	if (anchor.invMA + anchor.invMB) <= 0 {
+		return
+	}
+	drift := anchor.worldB.Sub(anchor.worldA)
+	dist := drift.Len()
+	if dist <= constraintSlop {
+		return
+	}
+	corrLen := minFloat(dist-constraintSlop, constraintMaxLinearCorr)
+	corr := drift.Mul(corrLen / dist)
+	k := linearEffectiveMassMatrix(anchor)
+	if alpha > 0 {
+		k = k.add(mat3Identity().scale(alpha))
+	}
+	invK, ok := k.inverse()
+	if !ok {
+		return
+	}
+	rhs := corr
+	if alpha > 0 {
+		rhs = rhs.Add(lambda.Mul(alpha))
+	}
+	deltaLambda := invK.mul(rhs.Neg())
+	*lambda = lambda.Add(deltaLambda)
+	applyJointPositionImpulse(bodyA, bodyB, deltaLambda, anchor.rA, anchor.rB)
+}
+
+func solveXPBDLinearScalar(bodyA, bodyB *RigidBody, anchor jointAnchor, axis Vec3, err, alpha float64, lambda *float64, unilateral bool) {
+	k := effectiveMassAlong(axis, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
+	denom := k + alpha
+	if denom <= epsilon {
+		return
+	}
+	old := *lambda
+	deltaLambda := -(err + float64(alpha*old)) / denom
+	next := old + deltaLambda
+	if unilateral && next < 0 {
+		next = 0
+		deltaLambda = next - old
+	}
+	*lambda = next
+	if deltaLambda != 0 {
+		applyJointPositionImpulse(bodyA, bodyB, axis.Mul(deltaLambda), anchor.rA, anchor.rB)
+	}
+}
+
+func solveXPBDAngularScalar(bodyA, bodyB *RigidBody, axis Vec3, err, alpha float64, lambda *float64, unilateral bool) {
+	invIA := inverseInertiaWorld(bodyA)
+	invIB := inverseInertiaWorld(bodyB)
+	k := angularEffectiveMass(axis, invIA, invIB)
+	denom := k + alpha
+	if denom <= epsilon {
+		return
+	}
+	old := *lambda
+	deltaLambda := -(err + float64(alpha*old)) / denom
+	next := old + deltaLambda
+	if unilateral && next < 0 {
+		next = 0
+		deltaLambda = next - old
+	}
+	*lambda = next
+	if deltaLambda != 0 {
+		applyJointAngularPositionImpulse(bodyA, bodyB, axis.Mul(deltaLambda))
+	}
+}
+
+func solveXPBDAngular3D(bodyA, bodyB *RigidBody, relRot Quat, alpha float64, lambda *Vec3) {
+	invIA := inverseInertiaWorld(bodyA)
+	invIB := inverseInertiaWorld(bodyB)
+	k := invIA.add(invIB)
+	if alpha > 0 {
+		k = k.add(mat3Identity().scale(alpha))
+	}
+	angularMass, ok := k.inverse()
+	if !ok {
+		return
+	}
+	want := bodyA.Rotation.Mul(relRot)
+	errQ := bodyB.Rotation.Mul(want.Inverse()).Normalize()
+	if errQ.W < 0 {
+		errQ = Quat{X: -errQ.X, Y: -errQ.Y, Z: -errQ.Z, W: -errQ.W}
+	}
+	axis := Vec3{X: errQ.X, Y: errQ.Y, Z: errQ.Z}.Mul(2)
+	errLen := axis.Len()
+	if errLen <= constraintAngSlop {
+		return
+	}
+	corrLen := minFloat(errLen-constraintAngSlop, constraintMaxAngularCorr)
+	corr := axis.Mul(corrLen / errLen)
+	rhs := corr
+	if alpha > 0 {
+		rhs = rhs.Add(lambda.Mul(alpha))
+	}
+	deltaLambda := angularMass.mul(rhs.Neg())
+	*lambda = lambda.Add(deltaLambda)
+	applyJointAngularPositionImpulse(bodyA, bodyB, deltaLambda)
+}
+
 func (c *DistanceConstraint) Prepare(dt float64) {
 	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		if c != nil {
@@ -332,6 +445,13 @@ func (c *DistanceConstraint) SolvePosition() {
 	applyJointPositionImpulse(c.BodyA, c.BodyB, axis.Mul(lambda), anchor.rA, anchor.rB)
 }
 
+func (c *DistanceConstraint) resetXPBD() {
+	if c == nil {
+		return
+	}
+	c.xpbdLambda = 0
+}
+
 func (c *DistanceConstraint) solveXPBDPosition(dt float64) {
 	if c == nil || dt <= 0 || !constraintActive(c.BodyA, c.BodyB) {
 		return
@@ -348,7 +468,7 @@ func (c *DistanceConstraint) solveXPBDPosition(dt float64) {
 		return
 	}
 	k := effectiveMassAlong(axis, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
-	alpha := math.Max(0, c.Softness) / (dt * dt)
+	alpha := xpbdAlpha(c.Softness, dt)
 	denom := k + alpha
 	if denom <= epsilon {
 		return
@@ -453,6 +573,7 @@ type HingeConstraint struct {
 	LimitEnabled bool
 	LowerLimit   float64 // radians
 	UpperLimit   float64 // radians
+	Softness     float64 // >= 0; XPBD position compliance when ConstraintSubsteps > 1 (0 = rigid)
 
 	anchor      jointAnchor
 	pointMass   mat3
@@ -469,10 +590,14 @@ type HingeConstraint struct {
 	solvable    bool
 	refReady    bool
 
-	accumPoint   Vec3
-	accumAngular [2]float64
-	accumMotor   float64
-	accumLimit   float64
+	accumPoint      Vec3
+	accumAngular    [2]float64
+	accumMotor      float64
+	accumLimit      float64
+	xpbdPointLambda Vec3
+	xpbdAlignLambda Vec3
+	xpbdLimitLow    float64
+	xpbdLimitHigh   float64
 }
 
 // Angle returns the current hinge angle in radians, measured from the reference
@@ -534,9 +659,11 @@ func (c *HingeConstraint) Prepare(dt float64) {
 	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		if c != nil {
 			c.solvable = false
+			c.resetXPBD()
 		}
 		return
 	}
+	c.resetXPBD()
 	c.dt = dt
 	c.ensureReference()
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
@@ -718,6 +845,67 @@ func (c *HingeConstraint) SolvePosition() {
 	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
 }
 
+func (c *HingeConstraint) resetXPBD() {
+	if c == nil {
+		return
+	}
+	c.xpbdPointLambda = Vec3{}
+	c.xpbdAlignLambda = Vec3{}
+	c.xpbdLimitLow = 0
+	c.xpbdLimitHigh = 0
+}
+
+func (c *HingeConstraint) solveXPBDPosition(dt float64) {
+	if c == nil || dt <= 0 || !constraintActive(c.BodyA, c.BodyB) {
+		return
+	}
+	c.ensureReference()
+	alpha := xpbdAlpha(c.Softness, dt)
+	invIA := inverseInertiaWorld(c.BodyA)
+	invIB := inverseInertiaWorld(c.BodyB)
+
+	if c.LimitEnabled {
+		axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+		angle := c.Angle()
+		switch {
+		case angle < c.LowerLimit-constraintAngSlop:
+			corr := minFloat((c.LowerLimit-angle)-constraintAngSlop, constraintMaxAngularCorr)
+			solveXPBDAngularScalar(c.BodyA, c.BodyB, axisA, -corr, alpha, &c.xpbdLimitLow, true)
+			c.xpbdLimitHigh = 0
+		case angle > c.UpperLimit+constraintAngSlop:
+			corr := minFloat((angle-c.UpperLimit)-constraintAngSlop, constraintMaxAngularCorr)
+			solveXPBDAngularScalar(c.BodyA, c.BodyB, axisA.Neg(), -corr, alpha, &c.xpbdLimitHigh, true)
+			c.xpbdLimitLow = 0
+		default:
+			c.xpbdLimitLow = 0
+			c.xpbdLimitHigh = 0
+		}
+		invIA = inverseInertiaWorld(c.BodyA)
+		invIB = inverseInertiaWorld(c.BodyB)
+	} else {
+		c.xpbdLimitLow = 0
+		c.xpbdLimitHigh = 0
+	}
+
+	axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	axisB := c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+	alignment := axisA.Cross(axisB)
+	if errLen := alignment.Len(); errLen > constraintAngSlop {
+		errAxis := alignment.Div(errLen)
+		k := angularEffectiveMass(errAxis, invIA, invIB)
+		denom := k + alpha
+		if denom > epsilon {
+			corr := minFloat(errLen-constraintAngSlop, constraintMaxAngularCorr)
+			old := c.xpbdAlignLambda.Dot(errAxis)
+			deltaLambda := -(corr + float64(alpha*old)) / denom
+			c.xpbdAlignLambda = c.xpbdAlignLambda.Add(errAxis.Mul(deltaLambda))
+			applyJointAngularPositionImpulse(c.BodyA, c.BodyB, errAxis.Mul(deltaLambda))
+		}
+	}
+
+	solveXPBDPointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB, alpha, &c.xpbdPointLambda)
+}
+
 // FixedConstraint locks two bodies together. It holds one point of each body on
 // the other and keeps their relative rotation at the value the joint recorded
 // when it first ran.
@@ -732,6 +920,7 @@ type FixedConstraint struct {
 	// RelativeRotation is the rotation of B in A's frame that the joint holds.
 	// Leave it zero to record the pose at first use.
 	RelativeRotation Quat
+	Softness         float64 // >= 0; XPBD position compliance when ConstraintSubsteps > 1 (0 = rigid)
 
 	anchor      jointAnchor
 	pointMass   mat3
@@ -741,8 +930,10 @@ type FixedConstraint struct {
 	solvable    bool
 	poseReady   bool
 
-	accumPoint   Vec3
-	accumAngular Vec3
+	accumPoint        Vec3
+	accumAngular      Vec3
+	xpbdPointLambda   Vec3
+	xpbdAngularLambda Vec3
 }
 
 func (c *FixedConstraint) ensurePose() {
@@ -766,9 +957,11 @@ func (c *FixedConstraint) Prepare(dt float64) {
 	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		if c != nil {
 			c.solvable = false
+			c.resetXPBD()
 		}
 		return
 	}
+	c.resetXPBD()
 	c.ensurePose()
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
 	c.solvable = (c.anchor.invMA + c.anchor.invMB) > 0
@@ -862,6 +1055,24 @@ func (c *FixedConstraint) SolvePosition() {
 	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
 }
 
+func (c *FixedConstraint) resetXPBD() {
+	if c == nil {
+		return
+	}
+	c.xpbdPointLambda = Vec3{}
+	c.xpbdAngularLambda = Vec3{}
+}
+
+func (c *FixedConstraint) solveXPBDPosition(dt float64) {
+	if c == nil || dt <= 0 || !constraintActive(c.BodyA, c.BodyB) {
+		return
+	}
+	c.ensurePose()
+	alpha := xpbdAlpha(c.Softness, dt)
+	solveXPBDAngular3D(c.BodyA, c.BodyB, c.RelativeRotation, alpha, &c.xpbdAngularLambda)
+	solveXPBDPointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB, alpha, &c.xpbdPointLambda)
+}
+
 // PrismaticConstraint is a 1D slider joint. It locks relative rotation and
 // allows translation only along AxisA (in A's frame), with optional limits
 // and a linear motor.
@@ -882,6 +1093,7 @@ type PrismaticConstraint struct {
 	LimitEnabled bool
 	LowerLimit   float64 // metres along AxisA from AttachA
 	UpperLimit   float64 // metres along AxisA from AttachA
+	Softness     float64 // >= 0; XPBD position compliance when ConstraintSubsteps > 1 (0 = rigid)
 
 	anchor      jointAnchor
 	worldAxis   Vec3
@@ -897,10 +1109,14 @@ type PrismaticConstraint struct {
 	solvable    bool
 	poseReady   bool
 
-	accumPerp    [2]float64
-	accumAngular Vec3
-	accumMotor   float64
-	accumLimit   float64
+	accumPerp         [2]float64
+	accumAngular      Vec3
+	accumMotor        float64
+	accumLimit        float64
+	xpbdAngularLambda Vec3
+	xpbdPerpLambda    Vec3
+	xpbdLimitLow      float64
+	xpbdLimitHigh     float64
 }
 
 // Translation returns the current signed displacement along the slider axis, in
@@ -941,9 +1157,11 @@ func (c *PrismaticConstraint) Prepare(dt float64) {
 	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		if c != nil {
 			c.solvable = false
+			c.resetXPBD()
 		}
 		return
 	}
+	c.resetXPBD()
 	c.ensurePose()
 	c.dt = dt
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
@@ -1142,6 +1360,70 @@ func (c *PrismaticConstraint) SolvePosition() {
 	}
 }
 
+func (c *PrismaticConstraint) resetXPBD() {
+	if c == nil {
+		return
+	}
+	c.xpbdAngularLambda = Vec3{}
+	c.xpbdPerpLambda = Vec3{}
+	c.xpbdLimitLow = 0
+	c.xpbdLimitHigh = 0
+}
+
+func (c *PrismaticConstraint) solveXPBDPosition(dt float64) {
+	if c == nil || dt <= 0 || !constraintActive(c.BodyA, c.BodyB) {
+		return
+	}
+	c.ensurePose()
+	alpha := xpbdAlpha(c.Softness, dt)
+	solveXPBDAngular3D(c.BodyA, c.BodyB, c.RelativeRotation, alpha, &c.xpbdAngularLambda)
+
+	anchor := prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	if (anchor.invMA + anchor.invMB) <= 0 {
+		return
+	}
+	worldAxis := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	if worldAxis.Len2() <= epsilon {
+		worldAxis = Vec3{Y: 1}
+	}
+	drift := anchor.worldB.Sub(anchor.worldA)
+	perpDrift := drift.Sub(worldAxis.Mul(drift.Dot(worldAxis)))
+	if perpLen := perpDrift.Len(); perpLen > constraintSlop {
+		corrLen := minFloat(perpLen-constraintSlop, constraintMaxLinearCorr)
+		dir := perpDrift.Div(perpLen)
+		k := effectiveMassAlong(dir, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
+		denom := k + alpha
+		if denom > epsilon {
+			old := c.xpbdPerpLambda.Dot(dir)
+			deltaLambda := -(corrLen + float64(alpha*old)) / denom
+			c.xpbdPerpLambda = c.xpbdPerpLambda.Add(dir.Mul(deltaLambda))
+			applyJointPositionImpulse(c.BodyA, c.BodyB, dir.Mul(deltaLambda), anchor.rA, anchor.rB)
+			anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+			drift = anchor.worldB.Sub(anchor.worldA)
+		}
+	}
+
+	if c.LimitEnabled {
+		pos := drift.Dot(worldAxis)
+		switch {
+		case pos < c.LowerLimit-constraintSlop:
+			corr := minFloat((c.LowerLimit-pos)-constraintSlop, constraintMaxLinearCorr)
+			solveXPBDLinearScalar(c.BodyA, c.BodyB, anchor, worldAxis, -corr, alpha, &c.xpbdLimitLow, true)
+			c.xpbdLimitHigh = 0
+		case pos > c.UpperLimit+constraintSlop:
+			corr := minFloat((pos-c.UpperLimit)-constraintSlop, constraintMaxLinearCorr)
+			solveXPBDLinearScalar(c.BodyA, c.BodyB, anchor, worldAxis.Neg(), -corr, alpha, &c.xpbdLimitHigh, true)
+			c.xpbdLimitLow = 0
+		default:
+			c.xpbdLimitLow = 0
+			c.xpbdLimitHigh = 0
+		}
+	} else {
+		c.xpbdLimitLow = 0
+		c.xpbdLimitHigh = 0
+	}
+}
+
 // ConeTwistConstraint is a ball-and-socket joint with an elliptical swing cone
 // limit and a symmetric twist limit, suited for ragdoll limbs and shoulders.
 type ConeTwistConstraint struct {
@@ -1159,23 +1441,28 @@ type ConeTwistConstraint struct {
 
 	TwistLimitEnabled bool
 	TwistLimit        float64 // symmetric half-twist limit in radians
+	Softness          float64 // >= 0; XPBD position compliance when ConstraintSubsteps > 1 (0 = rigid)
 
-	anchor     jointAnchor
-	pointMass  mat3
-	pointBias  Vec3
-	swingDir   Vec3
-	swingMass  float64
-	swingBias  float64
-	swingOn    bool
-	twistAxis  Vec3
-	twistMass  float64
-	twistBias  float64
-	twistSign  float64
-	solvable   bool
-	refReady   bool
-	accumPoint Vec3
-	accumSwing float64
-	accumTwist float64
+	anchor          jointAnchor
+	pointMass       mat3
+	pointBias       Vec3
+	swingDir        Vec3
+	swingMass       float64
+	swingBias       float64
+	swingOn         bool
+	twistAxis       Vec3
+	twistMass       float64
+	twistBias       float64
+	twistSign       float64
+	solvable        bool
+	refReady        bool
+	accumPoint      Vec3
+	accumSwing      float64
+	accumTwist      float64
+	xpbdPointLambda Vec3
+	xpbdSwingLambda float64
+	xpbdTwistLow    float64
+	xpbdTwistHigh   float64
 }
 
 func (c *ConeTwistConstraint) ensureReference() {
@@ -1326,9 +1613,11 @@ func (c *ConeTwistConstraint) Prepare(dt float64) {
 	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		if c != nil {
 			c.solvable = false
+			c.resetXPBD()
 		}
 		return
 	}
+	c.resetXPBD()
 	c.ensureReference()
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
 	c.solvable = (c.anchor.invMA + c.anchor.invMB) > 0
@@ -1484,6 +1773,57 @@ func (c *ConeTwistConstraint) SolvePosition() {
 	}
 
 	solvePointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+}
+
+func (c *ConeTwistConstraint) resetXPBD() {
+	if c == nil {
+		return
+	}
+	c.xpbdPointLambda = Vec3{}
+	c.xpbdSwingLambda = 0
+	c.xpbdTwistLow = 0
+	c.xpbdTwistHigh = 0
+}
+
+func (c *ConeTwistConstraint) solveXPBDPosition(dt float64) {
+	if c == nil || dt <= 0 || !constraintActive(c.BodyA, c.BodyB) {
+		return
+	}
+	c.ensureReference()
+	alpha := xpbdAlpha(c.Softness, dt)
+
+	axisA := c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+	axisB := c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+	if dir, err, active := c.swingError(axisA, axisB); active && err > constraintAngSlop {
+		corr := minFloat(err-constraintAngSlop, constraintMaxAngularCorr)
+		solveXPBDAngularScalar(c.BodyA, c.BodyB, dir, -corr, alpha, &c.xpbdSwingLambda, true)
+		axisA = c.BodyA.Rotation.Rotate(c.AxisA).Normalize()
+		axisB = c.BodyB.Rotation.Rotate(c.AxisB).Normalize()
+	} else {
+		c.xpbdSwingLambda = 0
+	}
+
+	if lim, active := c.twistActive(); active {
+		twist := c.twistAngleForAxes(axisA, axisB)
+		switch {
+		case twist < -lim-constraintAngSlop:
+			corr := minFloat((-lim-twist)-constraintAngSlop, constraintMaxAngularCorr)
+			solveXPBDAngularScalar(c.BodyA, c.BodyB, axisA, -corr, alpha, &c.xpbdTwistLow, true)
+			c.xpbdTwistHigh = 0
+		case twist > lim+constraintAngSlop:
+			corr := minFloat((twist-lim)-constraintAngSlop, constraintMaxAngularCorr)
+			solveXPBDAngularScalar(c.BodyA, c.BodyB, axisA.Neg(), -corr, alpha, &c.xpbdTwistHigh, true)
+			c.xpbdTwistLow = 0
+		default:
+			c.xpbdTwistLow = 0
+			c.xpbdTwistHigh = 0
+		}
+	} else {
+		c.xpbdTwistLow = 0
+		c.xpbdTwistHigh = 0
+	}
+
+	solveXPBDPointPosition(c.BodyA, c.BodyB, c.AttachA, c.AttachB, alpha, &c.xpbdPointLambda)
 }
 
 // angularEffectiveMass returns the inverse effective mass of an angular

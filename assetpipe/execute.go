@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/assetpipe/gltfedit"
+	"m31labs.dev/gosx/assetpipe/texture"
 )
 
 // Action status values. Plan only ever emits the first four. Execute writes
@@ -470,7 +471,7 @@ func (c *executeContext) writeOutput(relURI string, data []byte) (int64, error) 
 }
 
 func runCachedAction(ctx *executeContext, asset Asset, exec executor) (actionOutcome, error, bool) {
-	if ctx.cache == nil || exec.action == "generate-mips" {
+	if ctx.cache == nil {
 		outcome, err := exec.run(ctx, asset)
 		return outcome, err, false
 	}
@@ -494,7 +495,7 @@ func runCachedAction(ctx *executeContext, asset Asset, exec executor) (actionOut
 	if err != nil {
 		return actionOutcome{}, err, false
 	}
-	if outcome.skipReason == "" && key != "" && len(written) > 0 {
+	if key != "" && (len(written) > 0 || outcome.skipReason != "") {
 		newWarnings := append([]string(nil), ctx.warnings[warnStart:]...)
 		_ = ctx.cache.storeAction(key, exec.action, outcome, written, newWarnings)
 		if outcome.metrics == nil {
@@ -536,6 +537,25 @@ func computeActionCacheKey(ctx *executeContext, asset Asset, action string) (str
 			Path string         `json:"path"`
 			Opts TextureOptions `json:"opts"`
 		}{Path: asset.Path, Opts: effectiveTextureOptions(ctx.opts.Texture)}
+	case "generate-mips":
+		texOpts := effectiveTextureOptions(ctx.opts.Texture)
+		optsPayload = struct {
+			Path           string         `json:"path"`
+			Filter         string         `json:"filter"`
+			ColorSpace     string         `json:"colorSpace,omitempty"`
+			Role           string         `json:"role,omitempty"`
+			Tiers          []texture.Tier `json:"tiers,omitempty"`
+			MipStream      bool           `json:"mipStream,omitempty"`
+			MipStreamSplit int            `json:"mipStreamSplit,omitempty"`
+		}{
+			Path:           asset.Path,
+			Filter:         texOpts.Filter,
+			ColorSpace:     texOpts.ColorSpace,
+			Role:           texOpts.Role,
+			Tiers:          texOpts.Tiers,
+			MipStream:      texOpts.MipStream,
+			MipStreamSplit: texOpts.MipStreamSplit,
+		}
 	case "prefilter-ibl-ggx":
 		optsPayload = struct {
 			Path    string     `json:"path"`

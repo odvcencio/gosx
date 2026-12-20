@@ -8,7 +8,11 @@ function sceneWebGLPostfxHelpers() {
     createScenePostFBO: createScenePostFBO, createScenePostProgram: createScenePostProgram, disposeScenePostFBO: disposeScenePostFBO,
     drawSceneFullscreenQuad: drawSceneFullscreenQuad, objectIsSkinned: objectIsSkinned, sceneInvertOrthonormalView: sceneInvertOrthonormalView,
     scenePBRCreateProgramInfo: sceneWebGLMotionProgramInfo, scenePBRProgramReady: scenePBRProgramReady, scenePBRRenderTruth: scenePBRRenderTruth,
-    sceneWaterUniformLocation: sceneWaterUniformLocation };
+    sceneWaterUniformLocation: sceneWaterUniformLocation,
+    sceneWebGLLinearSRGBToDisplayP3: sceneWebGLLinearSRGBToDisplayP3,
+    sceneWebGLLinearDisplayP3ToSRGB: sceneWebGLLinearDisplayP3ToSRGB,
+    sceneWebGLMapLinearDisplayP3Gamut: sceneWebGLMapLinearDisplayP3Gamut,
+    sceneWebGLPostfxColorVector: sceneWebGLPostfxColorVector };
 }
 // sceneWebGLPostfxModule returns an object with inert's methods. The first
 // call after the chunk lands builds the real module from args.
@@ -84,7 +88,81 @@ function sceneWebGLPostfxDOFSource(): string {
   return api && api.dofSource || SCENE_POST_DOF_PASSTHROUGH;
 }
 
-// AMD FidelityFX RCAS contrast-adaptive sharpening for WebGL2 postfx.
+// Linear-light color helpers shared with the postfx shader. The matrix rows
+// are normalized so neutral colors stay neutral despite rounded coefficients.
+function sceneWebGLLinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number] {
+  const r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
+  const g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
+  const b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
+  return [
+    (0.82259287 * r + 0.17753395 * g) / 1.00012682,
+    (0.03319951 * r + 0.96678350 * g) / 0.99998301,
+    (0.01708535 * r + 0.07239572 * g + 0.91030148 * b) / 0.99978255,
+  ];
+}
+
+function sceneWebGLLinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, number] {
+  const p3r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
+  const p3g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
+  const p3b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
+  const a = 0.82259287 / 1.00012682, b = 0.17753395 / 1.00012682;
+  const c = 0.03319951 / 0.99998301, d = 0.96678350 / 0.99998301;
+  const e = 0.01708535 / 0.99978255, f = 0.07239572 / 0.99978255, g = 0.91030148 / 0.99978255;
+  const determinant = a * d - b * c;
+  const r = (d * p3r - b * p3g) / determinant;
+  const green = (a * p3g - c * p3r) / determinant;
+  return [r, green, (p3b - e * r - f * green) / g];
+}
+
+function sceneWebGLNormalizeGamutMode(mode: unknown): number {
+  return mode === 1 || mode === true || mode === "p3" || mode === "display-p3" ? 1 : 0;
+}
+
+function sceneWebGLNormalizeEDRHeadroom(value: unknown): number {
+  const headroom = Number(value);
+  return Number.isFinite(headroom) ? Math.max(1, Math.min(16, headroom)) : 1;
+}
+
+function sceneWebGLMapLinearDisplayP3Gamut(rgb: ArrayLike<number>, edrHeadroom: number = 1): [number, number, number] {
+  const r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
+  const g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
+  const b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
+  const headroom = sceneWebGLNormalizeEDRHeadroom(edrHeadroom);
+  if (r >= 0 && g >= 0 && b >= 0 && r <= headroom && g <= headroom && b <= headroom) return [r, g, b];
+
+  const weightSum = 0.22897456 + 0.69173852 + 0.07928691;
+  const luminance = Math.max(0, Math.min(headroom,
+    (0.22897456 * r + 0.69173852 * g + 0.07928691 * b) / weightSum));
+  const dr = r - luminance, dg = g - luminance, db = b - luminance;
+  let low = 0, high = 1;
+  for (let step = 0; step < 24; step++) {
+    const chroma = (low + high) * 0.5;
+    const candidateR = luminance + chroma * dr;
+    const candidateG = luminance + chroma * dg;
+    const candidateB = luminance + chroma * db;
+    if (candidateR >= 0 && candidateG >= 0 && candidateB >= 0 &&
+      candidateR <= headroom && candidateG <= headroom && candidateB <= headroom) low = chroma;
+    else high = chroma;
+  }
+  return [
+    Math.max(0, Math.min(headroom, luminance + low * dr)),
+    Math.max(0, Math.min(headroom, luminance + low * dg)),
+    Math.max(0, Math.min(headroom, luminance + low * db)),
+  ];
+}
+
+// SDR sRGB remains an identity path; P3 conversion and gamut mapping are
+// opt-in. Extended headroom is kept for either output mode.
+function sceneWebGLPostfxColorVector(rgb: ArrayLike<number>, gamutMode: unknown = 0, edrHeadroom: number = 1): [number, number, number] {
+  if (sceneWebGLNormalizeGamutMode(gamutMode) === 0) {
+    return [
+      Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0,
+      Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0,
+      Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0,
+    ];
+  }
+  return sceneWebGLMapLinearDisplayP3Gamut(sceneWebGLLinearSRGBToDisplayP3(rgb), edrHeadroom);
+}
 var SCENE_POST_RCAS_SOURCE = [
   "#version 300 es",
   "precision highp float;",
@@ -92,7 +170,29 @@ var SCENE_POST_RCAS_SOURCE = [
   "uniform sampler2D u_texture;",
   "uniform float u_strength;",
   "uniform float u_clamp;",
+  "uniform float u_gamutMode;",
+  "uniform float u_edrHeadroom;",
   "out vec4 fragColor;",
+  "vec3 linearSRGBToDisplayP3(vec3 c) {",
+  "    return vec3(dot(c, vec3(0.82259287, 0.17753395, 0.0)) / 1.00012682,",
+  "                dot(c, vec3(0.03319951, 0.96678350, 0.0)) / 0.99998301,",
+  "                dot(c, vec3(0.01708535, 0.07239572, 0.91030148)) / 0.99978255);",
+  "}",
+  "vec3 mapDisplayP3Gamut(vec3 c, float headroom) {",
+  "    for (int i = 0; i < 3; i++) { if (isnan(c[i]) || isinf(c[i])) c[i] = 0.0; }",
+  "    if (all(greaterThanEqual(c, vec3(0.0))) && all(lessThanEqual(c, vec3(headroom)))) return c;",
+  "    vec3 weights = vec3(0.22897456, 0.69173852, 0.07928691);",
+  "    float y = clamp(dot(c, weights) / dot(vec3(1.0), weights), 0.0, headroom);",
+  "    vec3 delta = c - vec3(y);",
+  "    float low = 0.0, high = 1.0;",
+  "    for (int i = 0; i < 24; i++) {",
+  "        float chroma = (low + high) * 0.5;",
+  "        vec3 candidate = vec3(y) + chroma * delta;",
+  "        if (all(greaterThanEqual(candidate, vec3(0.0))) && all(lessThanEqual(candidate, vec3(headroom)))) low = chroma;",
+  "        else high = chroma;",
+  "    }",
+  "    return clamp(vec3(y) + low * delta, vec3(0.0), vec3(headroom));",
+  "}",
   "vec3 rcasCompress(vec3 c) {",
   "    float l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);",
   "    return c / (1.0 + l);",
@@ -117,7 +217,9 @@ var SCENE_POST_RCAS_SOURCE = [
   "    vec3 sharpened = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);",
   "    float scale = max(dot(cRaw.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0);",
   "    float restore = 1.0 + scale;",
-  "    fragColor = vec4(max(sharpened * restore, vec3(0.0)), cRaw.a);",
+  "    vec3 color = max(sharpened * restore, vec3(0.0));",
+  "    if (u_gamutMode > 0.5) color = mapDisplayP3Gamut(linearSRGBToDisplayP3(color), clamp(u_edrHeadroom, 1.0, 16.0));",
+  "    fragColor = vec4(color, cRaw.a);",
   "}",
 ].join("\n");
 
@@ -130,6 +232,8 @@ function sceneWebGLApplySharpen(gl: any, pass: any, inputTex: any, effect: any, 
   pass.begin(pass.prog, inputTex, targetFBO, w, h);
   gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_strength"), Math.max(0, Math.min(1, sceneNumber(effect && effect.strength, 0.5))));
   gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_clamp"), Math.max(0, Math.min(1, sceneNumber(effect && effect.clamp, 0.25))));
+  gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_gamutMode"), sceneWebGLNormalizeGamutMode(effect && effect.gamutMode));
+  gl.uniform1f(sceneWaterUniformLocation(gl, pass.prog.program, "u_edrHeadroom"), sceneWebGLNormalizeEDRHeadroom(effect && effect.edrHeadroom));
   drawSceneFullscreenQuad(gl, pass.vao);
   return targetFBO ? targetFBO.colorTex : null;
 }

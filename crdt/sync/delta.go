@@ -5,6 +5,13 @@ import (
 	"sync"
 )
 
+// CursorExpired reports whether cursor predates the first retained history
+// position. A cursor equal to minRetained is valid: it can replay every
+// retained change from that position.
+func CursorExpired(cursor, minRetained uint64) bool {
+	return cursor < minRetained
+}
+
 // HistoryCache shares the Bloom filter for one append-only history across
 // all its peers. Use a fresh cache after replacing or truncating a history.
 // It holds no references to the document or encoded changes.

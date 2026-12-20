@@ -35,6 +35,7 @@ interface PathTracerConfig {
   neuralDenoise?: boolean;
   denoiseModel?: string;
   neuralUpscaleScale?: number;
+  dynamicHistoryRetention?: number;
   diCandidates: number;
   diSpatialNeighbors: number;
   giSpatialNeighbors: number;
@@ -74,6 +75,12 @@ interface PathTracerFrameInput {
   forceRender?: boolean;
   geometryHash?: string;
   bvh?: any;
+  bvhTopologyEpoch?: number;
+  bvhInstanceEpoch?: number;
+  bvhDirtyEpoch?: number;
+  bvhDirtyInstanceMask?: number;
+  bvhFullReset?: boolean;
+  dynamicHistoryRetention?: number;
   lights?: PathTracerLightInput[];
   skyColor?: [number, number, number];
   sunDirection?: [number, number, number];
@@ -97,6 +104,12 @@ interface PathTracerStats {
   neuralError: string;
   geometryHash: string;
   lightHash: string;
+  bvhTopologyEpoch: number;
+  bvhInstanceEpoch: number;
+  bvhDirtyEpoch: number;
+  bvhDirtyInstanceMask: number;
+  historyAttenuation: number;
+  historyInvalidations: number;
   frameIndex: number;
   maxBounces: number;
   lightCount: number;
@@ -126,8 +139,11 @@ interface PathTracerController {
 (function () {
   const MAX_PT_LIGHTS = 64;
   const PT_LIGHT_FLOATS = 16; // 64 bytes per light
-  const PT_UNIFORM_FLOATS = 84;
-  const PT_UNIFORM_STRIDE = 512; // 336 bytes rounded up to WebGPU uniform alignment
+  const PT_UNIFORM_FLOATS = 88;
+  const PT_UNIFORM_STRIDE = 512; // 352 bytes rounded up to WebGPU uniform alignment
+  const PT_DYN_FULL_RESET = 1;
+  const PT_DYN_ATTENUATE = 2;
+  const PT_DYN_PER_INSTANCE = 4;
   const PATH_QUEUE_HEADER = 16;  // active count and padding before the first vec4
   const GBUFFER_FLOATS = 20; // 80 bytes per pixel
   const PATH_STATE_FLOATS = 20; // 80 bytes per path (incl. carried hit normal/material)
@@ -182,6 +198,7 @@ interface PathTracerController {
       svgfIterations: 4,
       neuralDenoise: false,
       neuralUpscaleScale: 1.0,
+      dynamicHistoryRetention: 0.25,
       diCandidates: 8,
       diSpatialNeighbors: 4,
       giSpatialNeighbors: 3,
@@ -213,6 +230,7 @@ interface PathTracerController {
       neuralDenoise: s.neuralDenoise === true,
       denoiseModel: typeof s.denoiseModel === "string" ? s.denoiseModel.trim() : "",
       neuralUpscaleScale: Math.max(0.5, Math.min(2.0, s.neuralUpscaleScale ?? (d.neuralUpscaleScale ?? 1.0))),
+      dynamicHistoryRetention: Math.max(0, Math.min(1, s.dynamicHistoryRetention ?? d.dynamicHistoryRetention ?? 0.25)),
       diCandidates: Math.max(1, Math.min(32, (s.diCandidates ?? d.diCandidates) | 0)),
       diSpatialNeighbors: Math.max(0, Math.min(8, (s.diSpatialNeighbors ?? d.diSpatialNeighbors) | 0)),
       giSpatialNeighbors: Math.max(0, Math.min(8, (s.giSpatialNeighbors ?? d.giSpatialNeighbors) | 0)),
@@ -340,6 +358,7 @@ interface PathTracerController {
     "    skyColor: vec4f,",       // rgb, sunIntensity
     "    sunDir: vec4f,",         // xyz, clampRadiance
     "    sunColor: vec4f,",       // rgb, atrousStep
+    "    dynamicMeta: vec4f,",    // historyRetention [0..1], bitcast<f32>(dirtyInstanceMask), bitcast<f32>(dynamicFlags), f32(dirtyEpoch)
     "};",
     "struct PTLight {",
     "    posRange: vec4f,",
@@ -628,6 +647,7 @@ interface PathTracerController {
     "    );",
     "    let emis = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
     "    textureStore(directTex, vec2i(gid.xy), vec4f(emis, 1.0));",
+    "    giRes[pxIdx] = PTGIReservoir(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0, 0.0, 0.0, bitcast<f32>(hit.objectIndex)));",
     "    let slot = atomicAdd(&pathQueueA.count, 1u);",
     "    pathQueueA.paths[slot] = PTPathState(",
     "        vec4f(worldP + surf.normal * 0.002, hit.t),",
@@ -750,7 +770,11 @@ interface PathTracerController {
     "    let pxIdx = gid.y * w + gid.x;",
     "    let gb = gbuffer[pxIdx];",
     "    let cur = curRes[pxIdx];",
-    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5) {",
+    "    let dynMask = bitcast<u32>(ptParams.dynamicMeta.y);",
+    "    let dynFlags = bitcast<u32>(ptParams.dynamicMeta.z);",
+    "    let dynRetention = clamp(ptParams.dynamicMeta.x, 0.0, 1.0);",
+    "    let dynFullReset = (dynFlags & 1u) != 0u || (dynMask != 0u && dynRetention <= 0.001);",
+    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5 || dynFullReset) {",
     "        outRes[pxIdx] = cur;",
     "        return;",
     "    }",
@@ -771,7 +795,7 @@ interface PathTracerController {
     "    var wSum = cur.weightMeta.w * cur.weightMeta.y * cur.weightMeta.z;",
     "    var selIdx = bitcast<u32>(cur.lightPosIdx.w);",
     "    var selPdf = cur.weightMeta.w;",
-    "    let prevM = min(prev.weightMeta.z, cur.weightMeta.z * 20.0);",
+    "    let prevM = min(prev.weightMeta.z, cur.weightMeta.z * 20.0) * select(1.0, dynRetention, dynMask != 0u && (dynFlags & 2u) != 0u);",
     "    let prevEval = ptEvalLightCandidate(bitcast<u32>(prev.lightPosIdx.w), gb.worldPosDepth.xyz, normalize(gb.normalRough.xyz), normalize(ptParams.cameraPos.xyz - gb.worldPosDepth.xyz), bvhMaterials[bitcast<u32>(gb.motionMat.z)]);",
     "    let wiPrev = prevEval.w * prev.weightMeta.y * prevM;",
     "    wSum += wiPrev;",
@@ -918,7 +942,8 @@ interface PathTracerController {
     "    let nextThroughput = state.throughputFlags.rgb * samp.weight;",
     "    if (ptLuminance(nextThroughput) < 1e-4) {",
     "        if (bounce == 0u) {",
-    "            giRes[pxIdx] = PTGIReservoir();",
+    "            let objMeta = giRes[pxIdx].weightMeta.w;",
+    "            giRes[pxIdx] = PTGIReservoir(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0, 0.0, 0.0, objMeta));",
     "            textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(0.0));",
     "        }",
     "        return;",
@@ -930,7 +955,7 @@ interface PathTracerController {
     "        let curSkyRes = giRes[pxIdx];",
     "        let prevSky = select(curSkyRes.radianceW.rgb, vec3f(0.0), bounce == 0u);",
     "        let accumulated = ptClampRad(prevSky + skyRad, ptParams.sunDir.w);",
-    "        giRes[pxIdx] = PTGIReservoir(select(curSkyRes.samplePos, vec4f(prevPos + samp.dir * 100.0, 1.0), bounce == 0u), select(curSkyRes.sampleNormal, vec4f(-samp.dir, skyLum), bounce == 0u), vec4f(accumulated, select(curSkyRes.radianceW.w, 1.0, bounce == 0u)), select(curSkyRes.weightMeta, vec4f(skyLum, 1.0, 1.0, 0.0), bounce == 0u));",
+    "        giRes[pxIdx] = PTGIReservoir(select(curSkyRes.samplePos, vec4f(prevPos + samp.dir * 100.0, 1.0), bounce == 0u), select(curSkyRes.sampleNormal, vec4f(-samp.dir, skyLum), bounce == 0u), vec4f(accumulated, select(curSkyRes.radianceW.w, 1.0, bounce == 0u)), select(curSkyRes.weightMeta, vec4f(skyLum, 1.0, 1.0, curSkyRes.weightMeta.w), bounce == 0u));",
     "        textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(accumulated, 1.0));",
     "        return;",
     "    }",
@@ -948,7 +973,7 @@ interface PathTracerController {
     "    let curHitRes = giRes[pxIdx];",
     "    let prevHit = select(curHitRes.radianceW.rgb, vec3f(0.0), bounce == 0u);",
     "    let accumulated = ptClampRad(prevHit + hitRad, ptParams.sunDir.w);",
-    "    giRes[pxIdx] = PTGIReservoir(select(curHitRes.samplePos, vec4f(hitPos, 1.0), bounce == 0u), select(curHitRes.sampleNormal, vec4f(hitSurf.normal, lum), bounce == 0u), vec4f(accumulated, select(curHitRes.radianceW.w, 1.0, bounce == 0u)), select(curHitRes.weightMeta, vec4f(lum, 1.0, 1.0, 0.0), bounce == 0u));",
+    "    giRes[pxIdx] = PTGIReservoir(select(curHitRes.samplePos, vec4f(hitPos, 1.0), bounce == 0u), select(curHitRes.sampleNormal, vec4f(hitSurf.normal, lum), bounce == 0u), vec4f(accumulated, select(curHitRes.radianceW.w, 1.0, bounce == 0u)), select(curHitRes.weightMeta, vec4f(lum, 1.0, 1.0, curHitRes.weightMeta.w), bounce == 0u));",
     "    textureStore(indirectTex, vec2i(state.pixelSeed.xy), vec4f(accumulated, 1.0));",
     "    if (bounce + 1u < ptParams.screenMeta.z) {",
     "        let surviveProb = select(1.0, clamp(max(nextThroughput.x, max(nextThroughput.y, nextThroughput.z)), 0.1, 0.95), bounce >= 1u);",
@@ -980,7 +1005,13 @@ interface PathTracerController {
     "    let pxIdx = gid.y * w + gid.x;",
     "    let gb = gbuffer[pxIdx];",
     "    let cur = curGI[pxIdx];",
-    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5) {",
+    "    let dynMask = bitcast<u32>(ptParams.dynamicMeta.y);",
+    "    let dynFlags = bitcast<u32>(ptParams.dynamicMeta.z);",
+    "    let dynRetention = clamp(ptParams.dynamicMeta.x, 0.0, 1.0);",
+    "    let curObjIdx = bitcast<u32>(cur.weightMeta.w);",
+    "    let objMaskDirty = (dynMask == 0xffffffffu) || ((dynMask & (1u << (curObjIdx & 31u))) != 0u);",
+    "    let applyDyn = (dynMask != 0u) && (((dynFlags & 4u) == 0u) || objMaskDirty);",
+    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5 || (dynFlags & 1u) != 0u || (applyDyn && dynRetention <= 0.001)) {",
     "        outGI[pxIdx] = cur;",
     "        return;",
     "    }",
@@ -995,7 +1026,7 @@ interface PathTracerController {
     "    if (prev.samplePos.w < 0.5) { outGI[pxIdx] = cur; return; }",
     "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 4123123u + 59u));",
     "    let curM = cur.weightMeta.y;",
-    "    let prevM = min(prev.weightMeta.y, 16.0);",
+    "    let prevM = min(prev.weightMeta.y, 16.0) * select(1.0, dynRetention, applyDyn && (dynFlags & 2u) != 0u);",
     "    var wSum = cur.sampleNormal.w * cur.radianceW.w * curM;",
     "    let wiPrev = prev.sampleNormal.w * prev.radianceW.w * prevM;",
     "    wSum += wiPrev;",
@@ -1004,7 +1035,7 @@ interface PathTracerController {
     "    let totalM = curM + prevM;",
     "    let pHat = chosen.sampleNormal.w;",
     "    let outW = select(0.0, wSum / max(totalM * pHat, 1e-6), pHat > 1e-6);",
-    "    outGI[pxIdx] = PTGIReservoir(chosen.samplePos, chosen.sampleNormal, vec4f(chosen.radianceW.rgb, outW), vec4f(wSum, totalM, chosen.weightMeta.z, 0.0));",
+    "    outGI[pxIdx] = PTGIReservoir(chosen.samplePos, chosen.sampleNormal, vec4f(chosen.radianceW.rgb, outW), vec4f(wSum, totalM, chosen.weightMeta.z, cur.weightMeta.w));",
     "}",
   ].join("\n");
 
@@ -1052,7 +1083,7 @@ interface PathTracerController {
     "    }",
     "    let pHat = chosen.sampleNormal.w;",
     "    let outW = select(0.0, wSum / max(totalM * pHat, 1e-6), pHat > 1e-6);",
-    "    outGI[pxIdx] = PTGIReservoir(chosen.samplePos, chosen.sampleNormal, vec4f(chosen.radianceW.rgb, outW), vec4f(wSum, totalM, chosen.weightMeta.z, 0.0));",
+    "    outGI[pxIdx] = PTGIReservoir(chosen.samplePos, chosen.sampleNormal, vec4f(chosen.radianceW.rgb, outW), vec4f(wSum, totalM, chosen.weightMeta.z, inGI[pxIdx].weightMeta.w));",
     "    let outRad = ptClampRad(chosen.radianceW.rgb * outW, ptParams.sunDir.w);",
     "    textureStore(indirectTex, vec2i(gid.xy), vec4f(outRad, 1.0));",
     "}",
@@ -1076,7 +1107,11 @@ interface PathTracerController {
     "    let gb = gbuffer[pxIdx];",
     "    let curCol = textureLoad(directTex, vec2i(gid.xy), 0).rgb + textureLoad(indirectTex, vec2i(gid.xy), 0).rgb;",
     "    let lum = ptLuminance(curCol);",
-    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5) {",
+    "    let dynMask = bitcast<u32>(ptParams.dynamicMeta.y);",
+    "    let dynFlags = bitcast<u32>(ptParams.dynamicMeta.z);",
+    "    let dynRetention = clamp(ptParams.dynamicMeta.x, 0.0, 1.0);",
+    "    let dynFullReset = (dynFlags & 1u) != 0u || (dynMask != 0u && dynRetention <= 0.001);",
+    "    if (gb.worldPosDepth.w <= 0.0 || ptParams.cameraPos.w < 0.5 || dynFullReset) {",
     "        textureStore(outHistoryTex, vec2i(gid.xy), vec4f(curCol, 1.0));",
     "        textureStore(outMomentsTex, vec2i(gid.xy), vec4f(lum, lum * lum, 1.0, gb.worldPosDepth.w));",
     "        return;",
@@ -1097,7 +1132,7 @@ interface PathTracerController {
     "        textureStore(outMomentsTex, vec2i(gid.xy), vec4f(lum, lum * lum, 1.0, gb.worldPosDepth.w));",
     "        return;",
     "    }",
-    "    let histLen = min(prevHist.a + 1.0, 32.0);",
+    "    let histLen = min(prevHist.a * select(1.0, dynRetention, dynMask != 0u && (dynFlags & 2u) != 0u) + 1.0, 32.0);",
     "    let alpha = max(1.0 / histLen, 0.08);",
     "    let blendedCol = mix(prevHist.rgb, curCol, alpha);",
     "    let mu1 = mix(prevMom.x, lum, alpha);",
@@ -1275,6 +1310,19 @@ interface PathTracerController {
     let lastCameraPos: number[] | null = null;
     let lastGeometryHash = "";
     let lastLightHash = "";
+    let lastBVHHandle: any = null;
+    let hasSeenBVHEpochs = false;
+    let lastTopologyEpoch = 0;
+    let lastInstanceEpoch = 0;
+    let lastDirtyEpoch = 0;
+    let lastDirtyInstanceMask = 0;
+    let lastHistoryAttenuation = 1.0;
+    let historyInvalidations = 0;
+    let pendingBVHReset = false;
+    let currentDynamicRetention = 1.0;
+    let currentDynamicMask = 0;
+    let currentDynamicFlags = 0;
+    let currentDynamicEpoch = 0;
     let bvhHandle: any = (opts && opts.bvh) || null;
     let fallbackBVH: any = null;
     let packedLights = packLights(opts && opts.lights);
@@ -1522,13 +1570,22 @@ interface PathTracerController {
       uniformF32[76] = cfg.sunDirection[0]; uniformF32[77] = cfg.sunDirection[1]; uniformF32[78] = cfg.sunDirection[2];
       uniformF32[79] = cfg.clampRadiance;
       uniformF32[80] = cfg.sunColor[0]; uniformF32[81] = cfg.sunColor[1]; uniformF32[82] = cfg.sunColor[2];
+      uniformF32[84] = currentDynamicRetention;
+      uniformU32[85] = currentDynamicMask >>> 0;
+      uniformU32[86] = currentDynamicFlags >>> 0;
+      uniformF32[87] = currentDynamicEpoch;
       const iterations = cfg.svgf && !denoiser ? cfg.svgfIterations : 1;
       const words = PT_UNIFORM_STRIDE / 4;
       for (let iter = 0; iter < iterations; ++iter) {
         for (let sample = 0; sample < samples; ++sample) {
           const offset = (iter * cfg.samplesPerPixel + sample) * words;
           if (offset) uniformU32.copyWithin(offset, 0, PT_UNIFORM_FLOATS);
-          if (sample > 0) uniformF32[offset + 51] = frameIndex;
+          if (sample > 0) {
+            uniformF32[offset + 51] = frameIndex;
+            uniformF32[offset + 84] = 1.0;
+            uniformU32[offset + 85] = 0;
+            uniformU32[offset + 86] = 0;
+          }
           uniformF32[offset + 63] = sampleCount + sample + 1;
           uniformU32[offset + 71] = sample;
           uniformF32[offset + 83] = 1 << iter;
@@ -1580,7 +1637,24 @@ interface PathTracerController {
       if (frame && frame.sunColor) cfg.sunColor = frame.sunColor;
       if (frame && frame.sunIntensity != null) cfg.sunIntensity = Math.max(0, frame.sunIntensity);
 
-      const geomHash = (frame && frame.geometryHash) || (activeBVH.getPack ? activeBVH.getPack().digestHex : "") || "";
+      const bvhSnap = typeof activeBVH.getDirtyEpochs === "function" ? activeBVH.getDirtyEpochs() : null;
+      const bvhTopoEpoch: number = frame?.bvhTopologyEpoch ?? bvhSnap?.topologyEpoch ?? (typeof activeBVH.getTopologyEpoch === "function" ? activeBVH.getTopologyEpoch() : 0);
+      const bvhInstEpoch: number = frame?.bvhInstanceEpoch ?? bvhSnap?.instanceEpoch ?? (typeof activeBVH.getInstanceEpoch === "function" ? activeBVH.getInstanceEpoch() : 0);
+      const bvhDirtyEpoch: number = frame?.bvhDirtyEpoch ?? bvhSnap?.dirtyEpoch ?? (typeof activeBVH.getDirtyEpoch === "function" ? activeBVH.getDirtyEpoch() : (bvhTopoEpoch + bvhInstEpoch));
+      const bvhSnapMask: number = (frame?.bvhDirtyInstanceMask ?? bvhSnap?.dirtyInstanceMask ?? 0) >>> 0;
+      const bvhSnapFullReset = Boolean(frame?.bvhFullReset ?? bvhSnap?.fullReset);
+      const hasBVHEpochs = Boolean(
+        frame?.bvhTopologyEpoch != null ||
+        frame?.bvhInstanceEpoch != null ||
+        frame?.bvhDirtyEpoch != null ||
+        bvhSnap ||
+        typeof activeBVH.getTopologyEpoch === "function" ||
+        typeof activeBVH.getInstanceEpoch === "function" ||
+        typeof activeBVH.getDirtyEpoch === "function"
+      );
+
+      // Avoid materializing a lazy full BVH digestHex after refitDirty when monotonic epochs are available.
+      const geomHash = (frame && frame.geometryHash) || (!hasBVHEpochs && activeBVH.getPack ? activeBVH.getPack().digestHex : "") || "";
       const lightHash = hashLightState(packedLights, cfg.skyColor, cfg.sunDirection, cfg.sunColor, cfg.sunIntensity);
       // Temporal jitter changes the ray matrices every frame. Only stable
       // camera motion should invalidate the accumulated samples.
@@ -1592,17 +1666,73 @@ interface PathTracerController {
         mat4Changed(lastInvViewProj, historyInvViewProj || undefined) ||
         vec3Changed(lastCameraPos, frame && frame.cameraPos);
       const lightsChanged = lastLightHash !== "" && lightHash !== lastLightHash;
-      const geomChanged = lastGeometryHash !== "" && geomHash !== lastGeometryHash;
+      const geomChanged = geomHash !== "" && lastGeometryHash !== "" && geomHash !== lastGeometryHash;
+
+      const bvhSwapped = lastBVHHandle !== null && activeBVH !== lastBVHHandle;
+      const topoAdvanced = hasBVHEpochs && hasSeenBVHEpochs && !bvhSwapped && bvhTopoEpoch > lastTopologyEpoch;
+      const instAdvanced = hasBVHEpochs && hasSeenBVHEpochs && !bvhSwapped && bvhInstEpoch > lastInstanceEpoch;
+      const dirtyAdvanced = hasBVHEpochs && hasSeenBVHEpochs && !bvhSwapped && bvhDirtyEpoch > lastDirtyEpoch;
+      const anyBVHChange = bvhSwapped || pendingBVHReset || topoAdvanced || instAdvanced || dirtyAdvanced;
+      const configuredRetention = Math.max(0, Math.min(1, frame?.dynamicHistoryRetention ?? cfg.dynamicHistoryRetention ?? 0.25));
+
+      currentDynamicRetention = 1.0;
+      currentDynamicMask = 0;
+      currentDynamicFlags = 0;
+      currentDynamicEpoch = bvhDirtyEpoch;
 
       let triggeredReason = "";
+      let attenuatedThisFrame = false;
       if (camMoved) triggeredReason = "camera";
       else if (lightsChanged) triggeredReason = "lights";
       else if (geomChanged) triggeredReason = "geometry";
+      else if (bvhSwapped || pendingBVHReset) triggeredReason = "bvh";
+      else if (topoAdvanced || ((instAdvanced || dirtyAdvanced) && bvhSnapFullReset)) triggeredReason = "bvh-topology";
+      else if (instAdvanced || dirtyAdvanced) {
+        if (configuredRetention <= 0.001) {
+          triggeredReason = "bvh-instance";
+        } else {
+          attenuatedThisFrame = true;
+          const hasPerInstanceMask = bvhSnapMask !== 0 && bvhSnapMask !== 0xffffffff;
+          currentDynamicRetention = configuredRetention;
+          currentDynamicMask = bvhSnapMask !== 0 ? bvhSnapMask : 0xffffffff;
+          currentDynamicFlags = PT_DYN_ATTENUATE | (hasPerInstanceMask ? PT_DYN_PER_INSTANCE : 0);
+          lastDirtyInstanceMask = currentDynamicMask;
+          lastHistoryAttenuation = configuredRetention;
+          historyInvalidations++;
+          resetReason = "bvh-attenuate";
+          if (sampleCount > 1) sampleCount = Math.max(1, Math.floor(sampleCount * configuredRetention));
+        }
+      }
 
       if (triggeredReason) {
+        const isBVHReset = triggeredReason === "bvh" || triggeredReason === "bvh-topology" || triggeredReason === "bvh-instance";
         if (sampleCount > 0) resets++;
         sampleCount = 0;
         resetReason = triggeredReason;
+        if (isBVHReset || anyBVHChange) {
+          const isInstOnlyReset = triggeredReason === "bvh-instance" && bvhSnapMask !== 0 && bvhSnapMask !== 0xffffffff;
+          currentDynamicRetention = 0.0;
+          currentDynamicMask = isInstOnlyReset ? bvhSnapMask : 0xffffffff;
+          currentDynamicFlags = PT_DYN_FULL_RESET | (isInstOnlyReset ? PT_DYN_PER_INSTANCE : 0);
+          lastDirtyInstanceMask = currentDynamicMask;
+          lastHistoryAttenuation = 0.0;
+          historyInvalidations++;
+        } else {
+          lastDirtyInstanceMask = 0;
+          lastHistoryAttenuation = 0.0;
+        }
+      } else if (!attenuatedThisFrame) {
+        lastDirtyInstanceMask = 0;
+        lastHistoryAttenuation = 1.0;
+      }
+
+      lastBVHHandle = activeBVH;
+      pendingBVHReset = false;
+      if (hasBVHEpochs) {
+        hasSeenBVHEpochs = true;
+        lastTopologyEpoch = bvhTopoEpoch;
+        lastInstanceEpoch = bvhInstEpoch;
+        lastDirtyEpoch = bvhDirtyEpoch;
       }
 
       if (historyViewProj && historyViewProj.length >= 16) {
@@ -1988,6 +2118,12 @@ interface PathTracerController {
         resetReason,
         geometryHash: lastGeometryHash,
         lightHash: lastLightHash,
+        bvhTopologyEpoch: lastTopologyEpoch,
+        bvhInstanceEpoch: lastInstanceEpoch,
+        bvhDirtyEpoch: lastDirtyEpoch,
+        bvhDirtyInstanceMask: lastDirtyInstanceMask,
+        historyAttenuation: lastHistoryAttenuation,
+        historyInvalidations,
         frameIndex,
         maxBounces: cfg.maxBounces,
         lightCount: packedLights.count,
@@ -2002,7 +2138,7 @@ interface PathTracerController {
 
     return {
       prepare,
-      setBVH: (handle: any) => { bvhHandle = handle; sampleCount = 0; resetReason = "bvh"; },
+      setBVH: (handle: any) => { bvhHandle = handle; hasSeenBVHEpochs = false; pendingBVHReset = true; sampleCount = 0; resetReason = "bvh"; },
       setLights: (lights: PathTracerLightInput[]) => { setLights(lights); sampleCount = 0; resetReason = "lights"; },
       loadDenoiseWeights,
       resetAccumulation: () => { sampleCount = 0; resetReason = "manual"; },
@@ -2176,6 +2312,7 @@ interface PathTracerController {
     const ownEncoder = !ctx.encoder;
     const encoder = ctx.encoder || device.createCommandEncoder({ label: "gosx-pt-frame" });
     const cam = ctx.camera || {};
+    const useEpochs = Boolean(activeBVH && (typeof activeBVH.getDirtyEpochs === "function" || typeof activeBVH.getDirtyEpoch === "function"));
     const frameInput: PathTracerFrameInput = {
       host: ctx.host || (ctx.inlineTiming != null ? { inlineTiming: Boolean(ctx.inlineTiming) } : undefined),
       invViewProj: ctx.invViewProj,
@@ -2188,7 +2325,8 @@ interface PathTracerController {
       cameraUp: ctx.cameraUp,
       cameraDirty: ctx.cameraDirty,
       forceRender: ctx.forceRender,
-      geometryHash: geometryHash || undefined,
+      geometryHash: ctx.geometryHash != null ? String(ctx.geometryHash) : (useEpochs ? undefined : (geometryHash || undefined)),
+      dynamicHistoryRetention: ctx.dynamicHistoryRetention,
       bvh: activeBVH,
       lights,
       skyColor: mergedCfg.skyColor,
@@ -2211,7 +2349,7 @@ interface PathTracerController {
       convergence: stats.convergence,
       sampleCount: stats.sampleCount,
       maxFrames: stats.maxFrames,
-      geometryHash: stats.geometryHash,
+      geometryHash: geometryHash || stats.geometryHash,
       lightHash: stats.lightHash,
       resetTriggered: stats.resets > prevResets,
       resetReason: stats.resetReason,

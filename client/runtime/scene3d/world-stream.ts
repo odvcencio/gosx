@@ -60,7 +60,14 @@ interface ResidentWorldCell {
   distance: number;
   priorityScore: number;
   payload: any;
+  byteSize: number;
   lastUsedTick: number;
+  loadedSeq?: number;
+}
+
+interface WorldStreamLoadContext {
+  signal?: AbortSignal;
+  originEpoch: number;
 }
 
 interface WorldStreamPlanEntry {
@@ -73,12 +80,18 @@ interface WorldStreamPlanEntry {
 interface WorldStreamUpdateReport {
   tick: number;
   originShifted: boolean;
+  originEpoch: number;
   loaded: string[];
   evicted: string[];
+  cancelled: string[];
   tierChanged: string[];
   pending: number;
   residentCount: number;
   residentBytes: number;
+  inFlightCount: number;
+  inFlightBytes: number;
+  maxResidentBytes: number | null;
+  maxInFlightBytes: number | null;
 }
 
 interface WorldStreamStats {
@@ -86,17 +99,28 @@ interface WorldStreamStats {
   totalCells: number;
   residentCount: number;
   loadingCount: number;
+  inFlightCount: number;
   residentBytes: number;
+  inFlightBytes: number;
+  maxResidentBytes: number | null;
+  maxInFlightBytes: number | null;
+  peakResidentBytes: number;
+  peakInFlightBytes: number;
   loadCount: number;
   evictCount: number;
+  byteEvictCount: number;
+  cancelCount: number;
+  originEpoch: number;
   tierCounts: { full: number; hlod: number; impostor: number };
 }
 
 interface WorldStreamControllerOptions {
   manifest: WorldStreamManifest | ArrayBuffer | Uint8Array;
-  loadCell?: (cell: WorldStreamCell, tier: WorldStreamLODTier) => Promise<any> | any;
+  loadCell?: (cell: WorldStreamCell, tier: WorldStreamLODTier, context?: WorldStreamLoadContext) => Promise<any> | any;
   evictCell?: (cellKey: string, entry: ResidentWorldCell) => void;
   maxResidentCells?: number;
+  maxResidentBytes?: number;
+  maxInFlightBytes?: number;
   maxLoadsPerUpdate?: number;
   loadRadius?: number;
   unloadRadius?: number;
@@ -204,6 +228,17 @@ interface ImpostorSelectionResult {
   function finiteNum(v: unknown, fallback: number): number {
     const n = typeof v === "number" ? v : Number(v);
     return Number.isFinite(n) ? n : fallback;
+  }
+
+  function normalizeByteBudget(v: unknown): number | null {
+    if (v === undefined || v === null) return null;
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) return null;
+    return Math.max(0, Math.floor(n));
+  }
+
+  function cellByteSize(cell: WorldStreamCell): number {
+    return Math.max(0, finiteNum(cell.totalBytes, 0));
   }
 
   function clamp01Local(v: number): number {
@@ -674,6 +709,8 @@ interface ImpostorSelectionResult {
   function createWorldStreamController(options: WorldStreamControllerOptions): WorldStreamController {
     const manifest = normalizeManifest(options.manifest);
     const maxResidentCells = Math.max(1, Math.floor(finiteNum(options.maxResidentCells, 128)));
+    const maxResidentBytes = normalizeByteBudget(options.maxResidentBytes);
+    const maxInFlightBytes = normalizeByteBudget(options.maxInFlightBytes);
     const maxLoadsPerUpdate = Math.max(1, Math.floor(finiteNum(options.maxLoadsPerUpdate, 4)));
     const loadRadius = Math.max(1, finiteNum(options.loadRadius, manifest.loadRadius));
     const unloadRadius = Math.max(loadRadius, finiteNum(options.unloadRadius, manifest.unloadRadius));
@@ -739,15 +776,102 @@ interface ImpostorSelectionResult {
       cellsByKey.set(manifest.cells[i].key, manifest.cells[i]);
     }
 
+    interface InFlightLoad {
+      tier: WorldStreamLODTier;
+      bytes: number;
+      originEpoch: number;
+      cancelled: boolean;
+      abortController: AbortController | null;
+      cleanupRebaseListener: (() => void) | null;
+    }
+
     const resident = new Map<string, ResidentWorldCell>();
-    const loading = new Map<string, { tier: WorldStreamLODTier; cancelled: boolean }>();
+    const loading = new Map<string, InFlightLoad>();
     const entryByKeyScratch = new Map<string, WorldStreamPlanEntry>();
     const defaultFwd: readonly [number, number, number] = [0, 0, -1];
 
     let tick = 0;
+    let loadSeq = 0;
     let loadCount = 0;
     let evictCount = 0;
+    let byteEvictCount = 0;
+    let cancelCount = 0;
+    let residentBytes = 0;
+    let inFlightBytes = 0;
+    let peakResidentBytes = 0;
+    let peakInFlightBytes = 0;
     let disposed = false;
+
+    function readOriginEpoch(shiftRes?: any): number {
+      if (!floatingOrigin) return 0;
+      if (shiftRes && typeof shiftRes.rebaseEpoch === "number" && Number.isFinite(shiftRes.rebaseEpoch)) {
+        return shiftRes.rebaseEpoch;
+      }
+      if (typeof floatingOrigin.getRebaseEpoch === "function") {
+        const epoch = floatingOrigin.getRebaseEpoch();
+        if (typeof epoch === "number" && Number.isFinite(epoch)) return epoch;
+      }
+      if (typeof floatingOrigin.getState === "function") {
+        const st = floatingOrigin.getState();
+        if (st) {
+          if (typeof st.rebaseEpoch === "number" && Number.isFinite(st.rebaseEpoch)) return st.rebaseEpoch;
+          if (typeof st.shiftCount === "number" && Number.isFinite(st.shiftCount)) return st.shiftCount;
+        }
+      }
+      if (shiftRes && typeof shiftRes.shiftCount === "number" && Number.isFinite(shiftRes.shiftCount)) {
+        return shiftRes.shiftCount;
+      }
+      return lastOriginEpoch;
+    }
+
+    function readOriginSignal(): AbortSignal | undefined {
+      if (!floatingOrigin || typeof floatingOrigin.getRebaseSignal !== "function") return undefined;
+      const sig = floatingOrigin.getRebaseSignal();
+      return sig && typeof sig.addEventListener === "function" ? sig : undefined;
+    }
+
+    let lastOriginEpoch = 0;
+    lastOriginEpoch = readOriginEpoch();
+
+    function updatePeakResidentBytes(): void {
+      if (residentBytes > peakResidentBytes) peakResidentBytes = residentBytes;
+    }
+
+    function updatePeakInFlightBytes(): void {
+      if (inFlightBytes > peakInFlightBytes) peakInFlightBytes = inFlightBytes;
+    }
+
+    function finishInFlight(key: string, token: InFlightLoad): boolean {
+      if (token.cleanupRebaseListener) {
+        token.cleanupRebaseListener();
+        token.cleanupRebaseListener = null;
+      }
+      if (loading.get(key) !== token) return false;
+      loading.delete(key);
+      inFlightBytes = Math.max(0, inFlightBytes - token.bytes);
+      return true;
+    }
+
+    function cancelInFlight(key: string, token: InFlightLoad): boolean {
+      if (token.cancelled) return false;
+      token.cancelled = true;
+      finishInFlight(key, token);
+      if (token.abortController && !token.abortController.signal.aborted) {
+        token.abortController.abort();
+      }
+      cancelCount++;
+      return true;
+    }
+
+    function cancelStaleEpochLoads(currentEpoch: number, cancelledOut?: string[]): void {
+      for (const [key, inflight] of Array.from(loading.entries())) {
+        if (inflight.originEpoch !== currentEpoch) {
+          if (cancelInFlight(key, inflight) && cancelledOut) {
+            cancelledOut.push(key);
+          }
+        }
+      }
+    }
 
     function resolveTier(distance: number): WorldStreamLODTier {
       if (distance > unloadRadius) return "culled";
@@ -800,15 +924,31 @@ interface ImpostorSelectionResult {
       return out;
     }
 
-    function evictEntry(key: string): boolean {
+    function evictEntry(key: string, isByteEvict = false): boolean {
       const entry = resident.get(key);
       if (!entry) return false;
       resident.delete(key);
+      residentBytes = Math.max(0, residentBytes - entry.byteSize);
       evictCount++;
+      if (isByteEvict) byteEvictCount++;
       if (typeof options.evictCell === "function") {
         options.evictCell(key, entry);
       }
       return true;
+    }
+
+    function evictForByteBudget(evicted: string[]): void {
+      if (maxResidentBytes === null || residentBytes <= maxResidentBytes) return;
+      const victims = Array.from(resident.values()).sort((a, b) => {
+        if (a.distance !== b.distance) return b.distance - a.distance;
+        if (a.lastUsedTick !== b.lastUsedTick) return a.lastUsedTick - b.lastUsedTick;
+        if (a.priorityScore !== b.priorityScore) return a.priorityScore - b.priorityScore;
+        return (a.loadedSeq || 0) - (b.loadedSeq || 0);
+      });
+      while (residentBytes > maxResidentBytes && victims.length > 0) {
+        const victim = victims.shift()!;
+        if (evictEntry(victim.key, true)) evicted.push(victim.key);
+      }
     }
 
     async function update(
@@ -819,20 +959,55 @@ interface ImpostorSelectionResult {
         return {
           tick,
           originShifted: false,
+          originEpoch: lastOriginEpoch,
           loaded: [],
           evicted: [],
+          cancelled: [],
           tierChanged: [],
           pending: 0,
           residentCount: 0,
           residentBytes: 0,
+          inFlightCount: 0,
+          inFlightBytes: 0,
+          maxResidentBytes,
+          maxInFlightBytes,
         };
       }
       tick++;
 
+      const evicted: string[] = [];
+      const cancelled: string[] = [];
+      const tierChanged: string[] = [];
+
+      const prevEpoch = lastOriginEpoch;
+      const prevLoadingTokens = floatingOrigin && typeof floatingOrigin.update === "function" && loading.size > 0
+        ? Array.from(loading.entries())
+        : null;
       let originShifted = false;
+      let currentEpoch = prevEpoch;
       if (floatingOrigin && typeof floatingOrigin.update === "function") {
         const shiftRes = floatingOrigin.update(cameraWorld);
         originShifted = Boolean(shiftRes && shiftRes.shifted);
+        currentEpoch = readOriginEpoch(shiftRes);
+      } else {
+        currentEpoch = readOriginEpoch();
+      }
+      const epochChanged = currentEpoch !== lastOriginEpoch;
+      if (prevLoadingTokens) {
+        for (let i = 0; i < prevLoadingTokens.length; i++) {
+          const [key, inflight] = prevLoadingTokens[i];
+          if (inflight.originEpoch !== currentEpoch && inflight.cancelled) {
+            cancelled.push(key);
+          }
+        }
+      }
+      if (epochChanged) {
+        lastOriginEpoch = currentEpoch;
+        cancelStaleEpochLoads(currentEpoch, cancelled);
+      } else if (originShifted) {
+        for (const [key, inflight] of Array.from(loading.entries())) {
+          if (cancelInFlight(key, inflight)) cancelled.push(key);
+        }
       }
 
       const entries = rank(cameraWorld, cameraForward);
@@ -842,15 +1017,11 @@ interface ImpostorSelectionResult {
         entryByKey.set(entries[i].key, entries[i]);
       }
 
-      const evicted: string[] = [];
-      const tierChanged: string[] = [];
-
       // 1. Evict cells outside unloadRadius (hysteresis boundary) and cancel stale inflight loads.
-      for (const [key, inflight] of loading) {
+      for (const [key, inflight] of Array.from(loading.entries())) {
         const p = entryByKey.get(key);
         if (!p || p.distance > unloadRadius) {
-          inflight.cancelled = true;
-          loading.delete(key);
+          if (cancelInFlight(key, inflight)) cancelled.push(key);
         }
       }
 
@@ -870,37 +1041,88 @@ interface ImpostorSelectionResult {
 
       // 2. Rank retained residents, in-flight loads, and load-eligible cells
       // together (plan order is priority order). A newcomer may start only
-      // when its rank fits within maxResidentCells, so a cell that the cap
-      // would evict as soon as it loads is never fetched. A resident whose
-      // requested tier differs from its installed tier reloads in place.
-      type LoadCandidate = WorldStreamPlanEntry & { reload: boolean };
+      // when its rank fits within maxResidentCells and maxResidentBytes, so a
+      // cell that the caps would evict as soon as it loads is never fetched.
+      // A resident whose requested tier differs from its installed tier reloads in place.
+      type LoadCandidate = WorldStreamPlanEntry & { reload: boolean; bytes: number };
       const toLoad: LoadCandidate[] = [];
       let slot = 0;
+      let projectedBytes = 0;
       for (let i = 0; i < entries.length; i++) {
         const p = entries[i];
+        const cell = cellsByKey.get(p.key);
+        if (!cell) continue;
+        const bytes = cellByteSize(cell);
         const isResident = resident.has(p.key);
         const isLoading = loading.has(p.key);
-        const occupiesSlot = isResident || isLoading || p.distance <= loadRadius;
-        const rank = occupiesSlot ? slot++ : -1;
-        if (isLoading) continue;
         if (isResident) {
+          slot++;
           const entry = resident.get(p.key)!;
-          if (entry.tier !== p.tier && p.tier !== "culled") toLoad.push({ ...p, reload: true });
+          projectedBytes += entry.byteSize;
+          if (entry.tier !== p.tier && p.tier !== "culled") {
+            if (maxInFlightBytes === null || bytes <= maxInFlightBytes) {
+              toLoad.push({ ...p, reload: true, bytes });
+            }
+          }
+          continue;
+        }
+        if (isLoading) {
+          slot++;
+          projectedBytes += loading.get(p.key)!.bytes;
           continue;
         }
         if (p.distance > loadRadius) continue;
-        if (rank >= maxResidentCells) continue;
-        toLoad.push({ ...p, reload: false });
+        if (maxResidentBytes !== null && bytes > maxResidentBytes) continue;
+        if (maxInFlightBytes !== null && bytes > maxInFlightBytes) continue;
+        if (slot >= maxResidentCells) continue;
+        if (maxResidentBytes !== null && projectedBytes + bytes > maxResidentBytes) continue;
+        slot++;
+        projectedBytes += bytes;
+        toLoad.push({ ...p, reload: false, bytes });
       }
 
-      const batch = toLoad.slice(0, maxLoadsPerUpdate);
+      const batch: LoadCandidate[] = [];
+      let plannedInFlightBytes = 0;
+      for (let i = 0; i < toLoad.length; i++) {
+        if (batch.length >= maxLoadsPerUpdate) break;
+        const candidate = toLoad[i];
+        if (maxInFlightBytes !== null && inFlightBytes + plannedInFlightBytes + candidate.bytes > maxInFlightBytes) {
+          continue;
+        }
+        batch.push(candidate);
+        plannedInFlightBytes += candidate.bytes;
+      }
       const loaded: string[] = [];
 
+      const rebaseSignal = readOriginSignal();
       const loadPromises = batch.map(async (p) => {
         const cell = cellsByKey.get(p.key);
         if (!cell) return;
-        const token = { tier: p.tier, cancelled: false };
+        const abortController = typeof AbortController === "function" ? new AbortController() : null;
+        const token: InFlightLoad = {
+          tier: p.tier,
+          bytes: p.bytes,
+          originEpoch: currentEpoch,
+          cancelled: false,
+          abortController,
+          cleanupRebaseListener: null,
+        };
         loading.set(p.key, token);
+        inFlightBytes += token.bytes;
+        updatePeakInFlightBytes();
+        if (rebaseSignal) {
+          const onRebaseAbort = () => {
+            cancelInFlight(p.key, token);
+          };
+          if (rebaseSignal.aborted) {
+            onRebaseAbort();
+          } else {
+            rebaseSignal.addEventListener("abort", onRebaseAbort, { once: true });
+            token.cleanupRebaseListener = () => {
+              rebaseSignal.removeEventListener("abort", onRebaseAbort);
+            };
+          }
+        }
         const releasePayload = (payload: any, tier: WorldStreamLODTier) => {
           if (typeof options.evictCell === "function") {
             options.evictCell(p.key, {
@@ -911,34 +1133,58 @@ interface ImpostorSelectionResult {
               distance: p.distance,
               priorityScore: p.score,
               payload,
+              byteSize: token.bytes,
               lastUsedTick: tick,
             });
           }
         };
+        if (token.cancelled) {
+          if (!cancelled.includes(p.key)) cancelled.push(p.key);
+          return;
+        }
         try {
+          const loadCtx: WorldStreamLoadContext = {
+            signal: abortController ? abortController.signal : undefined,
+            originEpoch: token.originEpoch,
+          };
           const payload = typeof options.loadCell === "function"
-            ? await options.loadCell(cell, p.tier)
+            ? await options.loadCell(cell, p.tier, loadCtx)
             : { cellKey: cell.key, tier: p.tier, objects: cell.objects };
-          if (disposed || token.cancelled || loading.get(p.key) !== token) {
+          const settledEpoch = readOriginEpoch();
+          if (disposed || token.cancelled || loading.get(p.key) !== token || settledEpoch !== token.originEpoch) {
+            if (!token.cancelled && settledEpoch !== token.originEpoch) {
+              if (cancelInFlight(p.key, token)) cancelled.push(p.key);
+            } else {
+              finishInFlight(p.key, token);
+            }
             releasePayload(payload, p.tier);
             return;
           }
-          loading.delete(p.key);
+          finishInFlight(p.key, token);
           loadCount++;
           if (p.reload) {
             const entry = resident.get(p.key);
             if (!entry) { releasePayload(payload, p.tier); return; }
             const previous = { ...entry };
+            const prevBytes = entry.byteSize;
             entry.payload = payload;
             entry.tier = p.tier;
             entry.requestedTier = p.tier;
             entry.distance = p.distance;
             entry.priorityScore = p.score;
+            entry.byteSize = token.bytes;
             entry.lastUsedTick = tick;
+            entry.loadedSeq = ++loadSeq;
+            residentBytes = Math.max(0, residentBytes - prevBytes + token.bytes);
+            updatePeakResidentBytes();
             loaded.push(p.key);
             tierChanged.push(p.key);
             if (typeof options.evictCell === "function") options.evictCell(p.key, previous);
             return;
+          }
+          const existing = resident.get(p.key);
+          if (existing) {
+            residentBytes = Math.max(0, residentBytes - existing.byteSize);
           }
           resident.set(p.key, {
             key: p.key,
@@ -948,18 +1194,22 @@ interface ImpostorSelectionResult {
             distance: p.distance,
             priorityScore: p.score,
             payload,
+            byteSize: token.bytes,
             lastUsedTick: tick,
+            loadedSeq: ++loadSeq,
           });
+          residentBytes += token.bytes;
+          updatePeakResidentBytes();
           loaded.push(p.key);
         } catch (err) {
-          if (loading.get(p.key) === token) loading.delete(p.key);
+          finishInFlight(p.key, token);
           throw err;
         }
       });
 
       const settled = await Promise.allSettled(loadPromises);
 
-      // 3. Enforce maxResidentCells cap by evicting lowest-priority cells first.
+      // 3. Enforce maxResidentCells and maxResidentBytes caps.
       if (resident.size > maxResidentCells) {
         const candidates = Array.from(resident.values()).sort((a, b) => {
           if (a.priorityScore !== b.priorityScore) return a.priorityScore - b.priorityScore;
@@ -971,25 +1221,27 @@ interface ImpostorSelectionResult {
           if (evictEntry(victim.key)) evicted.push(victim.key);
         }
       }
+      evictForByteBudget(evicted);
 
       for (const result of settled) {
         if (result.status === "rejected") throw result.reason;
       }
 
-      let residentBytes = 0;
-      for (const entry of resident.values()) {
-        residentBytes += entry.cell.totalBytes;
-      }
-
       return {
         tick,
         originShifted,
+        originEpoch: readOriginEpoch(),
         loaded,
         evicted,
+        cancelled,
         tierChanged,
         pending: Math.max(0, toLoad.length - batch.length),
         residentCount: resident.size,
         residentBytes,
+        inFlightCount: loading.size,
+        inFlightBytes,
+        maxResidentBytes,
+        maxInFlightBytes,
       };
     }
 
@@ -1006,10 +1258,8 @@ interface ImpostorSelectionResult {
     }
 
     function stats(): WorldStreamStats {
-      let residentBytes = 0;
       const tierCounts = { full: 0, hlod: 0, impostor: 0 };
       for (const entry of resident.values()) {
-        residentBytes += entry.cell.totalBytes;
         if (entry.tier === "full") tierCounts.full++;
         else if (entry.tier === "hlod") tierCounts.hlod++;
         else if (entry.tier === "impostor") tierCounts.impostor++;
@@ -1019,9 +1269,18 @@ interface ImpostorSelectionResult {
         totalCells: manifest.cells.length,
         residentCount: resident.size,
         loadingCount: loading.size,
+        inFlightCount: loading.size,
         residentBytes,
+        inFlightBytes,
+        maxResidentBytes,
+        maxInFlightBytes,
+        peakResidentBytes,
+        peakInFlightBytes,
         loadCount,
         evictCount,
+        byteEvictCount,
+        cancelCount,
+        originEpoch: readOriginEpoch(),
         tierCounts,
       };
     }
@@ -1032,6 +1291,11 @@ interface ImpostorSelectionResult {
     ): WorldStreamSyncStepReport {
       if (disposed) {
         return { evicted: [], tierChanged: [], plan: [], fullCells: [], hlodCells: [], impostorCells: [], culledCells: [] };
+      }
+      const currentEpoch = readOriginEpoch();
+      if (currentEpoch !== lastOriginEpoch) {
+        lastOriginEpoch = currentEpoch;
+        cancelStaleEpochLoads(currentEpoch);
       }
       const entries = plan(cameraWorld, cameraForward);
       const entryByKey = entryByKeyScratch;
@@ -1051,11 +1315,10 @@ interface ImpostorSelectionResult {
 
       const evicted: string[] = [];
       const tierChanged: string[] = [];
-      for (const [key, inflight] of loading) {
+      for (const [key, inflight] of Array.from(loading.entries())) {
         const p = entryByKey.get(key);
         if (!p || p.distance > unloadRadius) {
-          inflight.cancelled = true;
-          loading.delete(key);
+          cancelInFlight(key, inflight);
         }
       }
       for (const [key, entry] of resident) {
@@ -1069,16 +1332,16 @@ interface ImpostorSelectionResult {
         entry.requestedTier = p.tier;
         if (entry.tier !== p.tier && p.tier !== "culled") tierChanged.push(key);
       }
+      evictForByteBudget(evicted);
       return { evicted, tierChanged, plan: entries, fullCells, hlodCells, impostorCells, culledCells };
     }
 
     function dispose(): void {
       if (disposed) return;
       disposed = true;
-      for (const inflight of loading.values()) {
-        inflight.cancelled = true;
+      for (const [key, inflight] of Array.from(loading.entries())) {
+        cancelInFlight(key, inflight);
       }
-      loading.clear();
       for (const key of Array.from(resident.keys())) {
         evictEntry(key);
       }

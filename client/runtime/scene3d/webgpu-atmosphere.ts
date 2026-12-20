@@ -19,13 +19,359 @@ const SCENE_CLOUD_SHADER_WGSL = [
  " var c=gosxClouds(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let v=gosxVolumetricCloud(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); c=vec4f(v.rgb+c.rgb*(1.0-v.a),v.a+c.a*(1.0-v.a));",
  " if(cloud.p[6].x==0.0) {c=vec4f(gosxEncodeSRGB(c.rgb/max(c.a,1e-5))*c.a,c.a);} return c; }",
 ].join("\n");
-function createSceneCloudWebGPU(device: any) {
+interface SceneCloudSubsampleSchedule {
+  frameIndex: number;
+  divisor: number;
+  tileWidth: number;
+  tileHeight: number;
+  phase: number;
+  offsetX: number;
+  offsetY: number;
+  jitterX: number;
+  jitterY: number;
+  rayBudgetRatio: number;
+}
+type SceneCloudTemporalResetReason = "" | "init" | "teleport" | "rotation" | "time-jump" | "config" | "manual";
+interface SceneCloudTemporalOptions {
+  subsampleDivisor?: number;
+  teleportThreshold?: number;
+  rotationThresholdDeg?: number;
+  maxTimeDelta?: number;
+  maxHistoryWeight?: number;
+  maxHistoryFrames?: number;
+}
+interface SceneCloudTemporalState {
+  frameIndex: number;
+  historyFrames: number;
+  valid: boolean;
+  resetReason: SceneCloudTemporalResetReason;
+  blendFactor: number;
+  historyWeight: number;
+  subsampleDivisor: number;
+  teleportThreshold: number;
+  rotationThresholdCos: number;
+  maxTimeDelta: number;
+  maxHistoryWeight: number;
+  maxHistoryFrames: number;
+  lastCamera: { x: number; y: number; z: number } | null;
+  lastForward: { x: number; y: number; z: number } | null;
+  lastView: Float32Array | null;
+  lastViewProj: Float32Array | null;
+  lastTimeSeconds: number;
+  lastCoverage: number;
+  lastAltitude: number;
+  lastScale: number;
+  reprojectionOffsetUV: [number, number];
+  schedule: SceneCloudSubsampleSchedule;
+}
+interface SceneCloudShadowMetadata {
+  enabled: boolean;
+  coverage: number;
+  opacity: number;
+  altitude: number;
+  scale: number;
+  sunDirection: [number, number, number];
+  sunElevation: number;
+  driftOffsetXZ: [number, number];
+  uvScale: [number, number];
+  uvOffset: [number, number];
+  shadowStrength: number;
+  fogAttenuation: number;
+  projMatrix: Float32Array;
+}
+
+const SCENE_CLOUD_TEMPORAL_WGSL = [
+  "struct CloudTemporalParams { prevViewProj: mat4x4f, invViewProj: mat4x4f, cameraPos: vec4f, jitterBlend: vec4f, windParams: vec4f, };",
+  "@group(0) @binding(0) var<uniform> params: CloudTemporalParams;",
+  "@group(0) @binding(1) var currentTex: texture_2d<f32>;",
+  "@group(0) @binding(2) var historyTex: texture_2d<f32>;",
+  "@group(0) @binding(3) var linearSamp: sampler;",
+  "@group(0) @binding(4) var outputTex: texture_storage_2d<rgba16float, write>;",
+  "fn cloudClampVec4(v: vec4f) -> vec4f { return clamp(select(vec4f(0.0), v, v == v), vec4f(0.0), vec4f(64.0)); }",
+  "@compute @workgroup_size(8, 8, 1) fn cloudTemporalMain(@builtin(global_invocation_id) gid: vec3u) {",
+  "let dm = textureDimensions(outputTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; }",
+  "let coord = vec2i(gid.xy); let maxC = max(vec2i(dm) - vec2i(1), vec2i(0));",
+  "let curr = cloudClampVec4(textureLoad(currentTex, coord, 0));",
+  "let blend = clamp(params.jitterBlend.z, 0.0, 1.0);",
+  "if (params.windParams.z > 0.5 || blend >= 0.999) { textureStore(outputTex, coord, curr); return; }",
+  "let uv = (vec2f(gid.xy) + 0.5) / vec2f(dm);",
+  "let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);",
+  "let farClip = params.invViewProj * vec4f(ndc, 1.0, 1.0);",
+  "let fw = select(max(abs(farClip.w), 1e-5), -max(abs(farClip.w), 1e-5), farClip.w < 0.0);",
+  "let dir = farClip.xyz / fw - params.cameraPos.xyz;",
+  "let prevClip = params.prevViewProj * vec4f(params.cameraPos.xyz + dir, 1.0);",
+  "var outColor = curr;",
+  "if (prevClip.w > 0.001) {",
+  "  let pndc = prevClip.xyz / prevClip.w;",
+  "  let puv = vec2f(pndc.x * 0.5 + 0.5, 0.5 - pndc.y * 0.5) - params.windParams.xy;",
+  "  if (all(puv >= vec2f(0.0)) && all(puv <= vec2f(1.0))) {",
+  "    let histRaw = cloudClampVec4(textureSampleLevel(historyTex, linearSamp, puv, 0.0));",
+  "    let cN = cloudClampVec4(textureLoad(currentTex, clamp(coord + vec2i(0, -1), vec2i(0), maxC), 0));",
+  "    let cS = cloudClampVec4(textureLoad(currentTex, clamp(coord + vec2i(0, 1), vec2i(0), maxC), 0));",
+  "    let cW = cloudClampVec4(textureLoad(currentTex, clamp(coord + vec2i(-1, 0), vec2i(0), maxC), 0));",
+  "    let cE = cloudClampVec4(textureLoad(currentTex, clamp(coord + vec2i(1, 0), vec2i(0), maxC), 0));",
+  "    let lo = min(curr, min(min(cN, cS), min(cW, cE)));",
+  "    let hi = max(curr, max(max(cN, cS), max(cW, cE)));",
+  "    let histClamped = clamp(histRaw, lo, hi);",
+  "    outColor = mix(histClamped, curr, blend);",
+  "  }",
+  "}",
+  "textureStore(outputTex, coord, outColor); }",
+].join("\n");
+
+function sceneCloudClamp(v: unknown, lo: number, hi: number, def: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(hi, Math.max(lo, n));
+}
+function sceneCloudHalton(index: number, base: number): number {
+  let f = 1;
+  let r = 0;
+  let i = Math.max(1, Math.floor(index) + 1);
+  while (i > 0) {
+    f /= base;
+    r += f * (i % base);
+    i = Math.floor(i / base);
+  }
+  return r;
+}
+function sceneCloudSubsampleSchedule(frameIndex: number, opts?: { divisor?: number }): SceneCloudSubsampleSchedule {
+  const rawDiv = opts?.divisor !== undefined ? Number(opts.divisor) : 4;
+  const divisor = Number.isFinite(rawDiv) && rawDiv <= 1 ? 1 : Math.round(sceneCloudClamp(rawDiv, 2, 4, 4));
+  const fi = Math.max(0, Math.floor(Number.isFinite(frameIndex) ? frameIndex : 0));
+  const phase = fi % divisor;
+  let tileWidth = 1, tileHeight = 1, offsetX = 0, offsetY = 0;
+  if (divisor === 2) {
+    tileWidth = 2; tileHeight = 1;
+    offsetX = phase; offsetY = 0;
+  } else if (divisor === 3) {
+    tileWidth = 3; tileHeight = 1;
+    const pat3: [number, number][] = [[0, 0], [2, 0], [1, 0]];
+    const p = pat3[phase]!;
+    offsetX = p[0]; offsetY = p[1];
+  } else if (divisor === 4) {
+    tileWidth = 2; tileHeight = 2;
+    const pat4: [number, number][] = [[0, 0], [1, 1], [1, 0], [0, 1]];
+    const p = pat4[phase]!;
+    offsetX = p[0]; offsetY = p[1];
+  }
+  const jIndex = fi % 64;
+  const jitterX = sceneCloudHalton(jIndex, 2) - 0.5;
+  const jitterY = sceneCloudHalton(jIndex, 3) - 0.5;
+  return { frameIndex: fi, divisor, tileWidth, tileHeight, phase, offsetX, offsetY, jitterX, jitterY, rayBudgetRatio: 1 / divisor };
+}
+function sceneCloudNormalizeVec3(raw: any, def: [number, number, number]): [number, number, number] {
+  const arr = raw && (Array.isArray(raw) || ArrayBuffer.isView(raw)) ? (raw as ArrayLike<number>) : null;
+  const rx = raw ? (arr ? Number(arr[0]) : Number(raw.x)) : NaN;
+  const ry = raw ? (arr ? Number(arr[1]) : Number(raw.y)) : NaN;
+  const rz = raw ? (arr ? Number(arr[2]) : Number(raw.z)) : NaN;
+  let x = Number.isFinite(rx) ? rx : def[0];
+  let y = Number.isFinite(ry) ? ry : def[1];
+  let z = Number.isFinite(rz) ? rz : def[2];
+  let lenSq = x * x + y * y + z * z;
+  if (!Number.isFinite(lenSq) || lenSq <= 1e-12) {
+    x = def[0]; y = def[1]; z = def[2]; lenSq = x * x + y * y + z * z;
+  }
+  const invLen = 1 / Math.sqrt(Math.max(lenSq, 1e-12));
+  return [x * invLen, y * invLen, z * invLen];
+}
+function sceneCloudCopyMat4(m: any): Float32Array | null {
+  if (!m || m.length < 16) return null;
+  const out = new Float32Array(16);
+  for (let i = 0; i < 16; i++) {
+    const v = Number(m[i]);
+    if (!Number.isFinite(v)) return null;
+    out[i] = v;
+  }
+  return out;
+}
+function sceneCloudExtractForward(opts: any): { x: number; y: number; z: number } | null {
+  if (opts?.camera?.forward) {
+    const f = sceneCloudNormalizeVec3(opts.camera.forward, [0, 0, -1]);
+    return { x: f[0], y: f[1], z: f[2] };
+  }
+  const v = opts?.view;
+  if (v && v.length >= 11) {
+    const fx = -Number(v[2]), fy = -Number(v[6]), fz = -Number(v[10]);
+    if (Number.isFinite(fx) && Number.isFinite(fy) && Number.isFinite(fz)) {
+      const f = sceneCloudNormalizeVec3([fx, fy, fz], [0, 0, -1]);
+      return { x: f[0], y: f[1], z: f[2] };
+    }
+  }
+  return null;
+}
+function sceneCloudTemporalReset(state: SceneCloudTemporalState, reason: SceneCloudTemporalResetReason = "manual"): SceneCloudTemporalState {
+  state.historyFrames = 0;
+  state.valid = false;
+  state.resetReason = reason;
+  state.blendFactor = 1.0;
+  state.historyWeight = 0.0;
+  state.reprojectionOffsetUV = [0, 0];
+  state.lastCamera = null;
+  state.lastForward = null;
+  state.lastView = null;
+  state.lastViewProj = null;
+  return state;
+}
+function createSceneCloudTemporalState(opts?: SceneCloudTemporalOptions): SceneCloudTemporalState {
+  const rawDiv = opts?.subsampleDivisor !== undefined ? Number(opts.subsampleDivisor) : 4;
+  const subsampleDivisor = Number.isFinite(rawDiv) && rawDiv <= 1 ? 1 : Math.round(sceneCloudClamp(rawDiv, 2, 4, 4));
+  const rotDeg = sceneCloudClamp(opts?.rotationThresholdDeg, 1, 180, 35);
+  const maxHistoryFrames = Math.round(sceneCloudClamp(opts?.maxHistoryFrames, 2, 64, subsampleDivisor * 4));
+  return {
+    frameIndex: 0,
+    historyFrames: 0,
+    valid: false,
+    resetReason: "init",
+    blendFactor: 1.0,
+    historyWeight: 0.0,
+    subsampleDivisor,
+    teleportThreshold: sceneCloudClamp(opts?.teleportThreshold, 0.5, 10000, 25),
+    rotationThresholdCos: Math.cos((rotDeg * Math.PI) / 180),
+    maxTimeDelta: sceneCloudClamp(opts?.maxTimeDelta, 0.1, 60, 2.0),
+    maxHistoryWeight: sceneCloudClamp(opts?.maxHistoryWeight, 0.0, 0.96, 0.9),
+    maxHistoryFrames,
+    lastCamera: null,
+    lastForward: null,
+    lastView: null,
+    lastViewProj: null,
+    lastTimeSeconds: 0,
+    lastCoverage: 0,
+    lastAltitude: 1500,
+    lastScale: 3000,
+    reprojectionOffsetUV: [0, 0],
+    schedule: sceneCloudSubsampleSchedule(0, { divisor: subsampleDivisor }),
+  };
+}
+function sceneCloudTemporalResetReason(
+  state: SceneCloudTemporalState,
+  opts: any,
+  curCam: { x: number; y: number; z: number },
+  camFinite: boolean,
+  curFwd: { x: number; y: number; z: number } | null,
+  dt: number,
+  cfg: { coverage: number; altitude: number; scale: number }
+): SceneCloudTemporalResetReason {
+  if (opts?.resetHistory) return "manual";
+  if (!state.valid || !state.lastCamera) return "init";
+  if (!camFinite) return "teleport";
+  const dx = curCam.x - state.lastCamera.x, dy = curCam.y - state.lastCamera.y, dz = curCam.z - state.lastCamera.z;
+  if (Math.hypot(dx, dy, dz) > state.teleportThreshold) return "teleport";
+  if (curFwd && state.lastForward) {
+    const dot = curFwd.x * state.lastForward.x + curFwd.y * state.lastForward.y + curFwd.z * state.lastForward.z;
+    if (dot < state.rotationThresholdCos) return "rotation";
+  }
+  if (Math.abs(dt) > state.maxTimeDelta) return "time-jump";
+  if (Math.abs(cfg.coverage - state.lastCoverage) > 0.15 || Math.abs(cfg.altitude - state.lastAltitude) > 250 || Math.abs(cfg.scale - state.lastScale) > 500) {
+    return "config";
+  }
+  return "";
+}
+function sceneCloudTemporalUpdate(state: SceneCloudTemporalState, opts: any): SceneCloudTemporalState {
+  const cam = opts?.camera || {};
+  const cx = Number(cam.x), cy = Number(cam.y), cz = Number(cam.z);
+  const camFinite = Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz);
+  const curCam = { x: camFinite ? cx : 0, y: camFinite ? cy : 0, z: camFinite ? cz : 0 };
+  const curFwd = sceneCloudExtractForward(opts);
+  const curTime = sceneCloudClamp(opts?.timeSeconds, -1e9, 1e9, state.lastTimeSeconds);
+  const sky = opts?.environment?.sky;
+  const rawCfg = sky ? sceneSkyClouds(sky.clouds) : null;
+  const coverage = rawCfg ? sceneCloudClamp(rawCfg.coverage, 0, 1, 0) : 0;
+  const altitude = rawCfg ? sceneCloudClamp(rawCfg.altitude, 100, 12000, 1500) : 1500;
+  const scale = rawCfg ? sceneCloudClamp(rawCfg.scale, 100, 20000, 3000) : 3000;
+  const speed = rawCfg ? sceneCloudClamp(rawCfg.speed, 0, 100, 0) : 0;
+  const direction = rawCfg ? sceneCloudClamp(rawCfg.direction, 0, 360, 0) : 0;
+  const dt = curTime - state.lastTimeSeconds;
+  const resetReason = sceneCloudTemporalResetReason(state, opts, curCam, camFinite, curFwd, dt, { coverage, altitude, scale });
+  state.resetReason = resetReason;
+  if (resetReason) {
+    state.historyFrames = 0;
+    state.blendFactor = 1.0;
+    state.historyWeight = 0.0;
+    state.reprojectionOffsetUV = [0, 0];
+    state.valid = true;
+  } else {
+    state.historyFrames = Math.min(state.historyFrames + 1, state.maxHistoryFrames);
+    const accumWeight = Math.min(state.maxHistoryWeight, 1 - 1 / (state.historyFrames + 1));
+    state.historyWeight = accumWeight;
+    state.blendFactor = 1 - accumWeight;
+    const rad = (direction * Math.PI) / 180;
+    const invScale = 1 / Math.max(scale, 1);
+    state.reprojectionOffsetUV = [Math.sin(rad) * speed * dt * invScale, Math.cos(rad) * speed * dt * invScale];
+  }
+  state.schedule = sceneCloudSubsampleSchedule(state.frameIndex, { divisor: state.subsampleDivisor });
+  state.frameIndex = (state.frameIndex + 1) & 0x7fffffff;
+  state.lastCamera = curCam;
+  state.lastForward = curFwd;
+  state.lastView = sceneCloudCopyMat4(opts?.view);
+  state.lastViewProj = sceneCloudCopyMat4(opts?.viewProj);
+  state.lastTimeSeconds = curTime;
+  state.lastCoverage = coverage;
+  state.lastAltitude = altitude;
+  state.lastScale = scale;
+  return state;
+}
+function sceneCloudShadowMetadata(opts: any, state?: SceneCloudTemporalState | null): SceneCloudShadowMetadata {
+  const sky = opts?.environment?.sky;
+  const rawCfg = sky ? sceneSkyClouds(sky.clouds) : null;
+  const quality = typeof sceneAtmosphereQuality === "function" ? sceneAtmosphereQuality(opts?.meta) : { clouds: true };
+  const enabled = Boolean(rawCfg && sky.mode === "physical" && rawCfg.coverage > 0 && quality.clouds);
+  const coverage = rawCfg ? sceneCloudClamp(rawCfg.coverage, 0, 1, 0) : 0;
+  const opacity = rawCfg ? sceneCloudClamp(rawCfg.opacity, 0, 1, 0) : 0;
+  const altitude = rawCfg ? sceneCloudClamp(rawCfg.altitude, 100, 12000, 1500) : 1500;
+  const scale = rawCfg ? sceneCloudClamp(rawCfg.scale, 100, 20000, 3000) : 3000;
+  const speed = rawCfg ? sceneCloudClamp(rawCfg.speed, 0, 100, 0) : 0;
+  const direction = rawCfg ? sceneCloudClamp(rawCfg.direction, 0, 360, 0) : 0;
+  const timeSeconds = sceneCloudClamp(opts?.timeSeconds !== undefined ? opts.timeSeconds : state?.lastTimeSeconds, -1e9, 1e9, 0);
+  const sunDir = sceneCloudNormalizeVec3(sky?.sunDirection, [0.42, 0.56, -0.71]);
+  const sunElev = sceneCloudClamp(sunDir[1], -1, 1, 0.56);
+  const rad = (direction * Math.PI) / 180;
+  const driftX = Math.sin(rad) * speed * timeSeconds;
+  const driftZ = Math.cos(rad) * speed * timeSeconds;
+  const invScale = 1 / Math.max(scale, 1);
+  const invSy = 1 / Math.max(sunDir[1], 0.05);
+  const uvOffset: [number, number] = [
+    (sunDir[0] * altitude * invSy - driftX) * invScale,
+    (sunDir[2] * altitude * invSy - driftZ) * invScale,
+  ];
+  const sunT = sceneCloudClamp((sunElev - (-0.04)) / 0.12, 0, 1, 0);
+  const sunFade = sunT * sunT * (3 - 2 * sunT);
+  const shadowStrength = enabled ? sceneCloudClamp(coverage * opacity * sunFade, 0, 1, 0) : 0;
+  const fogAttenuation = sceneCloudClamp(1 - shadowStrength * 0.65, 0, 1, 1);
+  const projMatrix = new Float32Array([
+    invScale, 0, 0, 0,
+    -sunDir[0] * invSy * invScale, -sunDir[2] * invSy * invScale, 0, 0,
+    0, invScale, 0, 0,
+    uvOffset[0], uvOffset[1], 0, 1,
+  ]);
+  return {
+    enabled,
+    coverage,
+    opacity,
+    altitude,
+    scale,
+    sunDirection: sunDir,
+    sunElevation: sunElev,
+    driftOffsetXZ: [driftX, driftZ],
+    uvScale: [invScale, invScale],
+    uvOffset,
+    shadowStrength,
+    fogAttenuation,
+    projMatrix,
+  };
+}
+
+function createSceneCloudWebGPU(device: any, temporalOpts?: SceneCloudTemporalOptions) {
  const data=new Float32Array(64),buffer=device.createBuffer({label:"gosx-clouds",size:256,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
  const layout=device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]});
  const pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
  const module=device.createShaderModule({label:"gosx-clouds",code:SCENE_CLOUD_SHADER_WGSL.replace("//SKY",sceneSkyPhysicalSource("wgsl")).replace("//CLOUD",SCENE_CLOUD_WGSL)});
  const group=device.createBindGroup({layout,entries:[{binding:0,resource:{buffer}}]}),pipelines=new Map();
+ const temporal=createSceneCloudTemporalState(temporalOpts);
+ let shadowMeta: SceneCloudShadowMetadata | null = null;
  return {draw:function(pass: any,opts: any){
+   sceneCloudTemporalUpdate(temporal,opts);
+   shadowMeta=sceneCloudShadowMetadata(opts,temporal);
    sceneCloudUniformData(opts,data);device.queue.writeBuffer(buffer,0,data);
    const key=opts.format+":"+opts.samples;let pipeline=pipelines.get(key);
    if(!pipeline){const blend={srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"};
@@ -33,7 +379,9 @@ function createSceneCloudWebGPU(device: any) {
        fragment:{module,entryPoint:"fragmentMain",targets:[{format:opts.format,blend:{color:blend,alpha:blend}}]},
        multisample:{count:opts.samples},depthStencil:{format:"depth24plus",depthWriteEnabled:false,depthCompare:"always"}});pipelines.set(key,pipeline);}
    pass.setPipeline(wgpuRequirePipeline(pipeline));pass.setBindGroup(0,group);pass.draw(3);
- },dispose:function(){buffer.destroy();pipelines.clear();}};
+ },temporalState:function(){return temporal;},shadowMetadata:function(){return shadowMeta;},
+ resetHistory:function(reason?: SceneCloudTemporalResetReason){return sceneCloudTemporalReset(temporal,reason);},
+ dispose:function(){buffer.destroy();pipelines.clear();shadowMeta=null;}};
 }
 function sceneWebGPUCloudsEnabled(environment: any,meta: any) {
  const sky=environment && environment.sky,config=sky && sceneSkyClouds(sky.clouds);
@@ -41,10 +389,13 @@ function sceneWebGPUCloudsEnabled(environment: any,meta: any) {
 }
 function sceneCloudWebGPUDraw(resources: any,device: any,pass: any,opts: any) {
  if(!sceneWebGPUCloudsEnabled(opts.environment,opts.meta)){
-   if(resources.clouds)resources.clouds.dispose();resources.clouds=null;return;
+   if(resources.clouds)resources.clouds.dispose();resources.clouds=null;
+   resources.cloudShadowMetadata=null;resources.cloudTemporalState=null;return;
  }
  if(!resources.clouds)resources.clouds=createSceneCloudWebGPU(device);
  resources.clouds.draw(pass,opts);
+ resources.cloudShadowMetadata=resources.clouds.shadowMetadata();
+ resources.cloudTemporalState=resources.clouds.temporalState();
 }
 
 function sceneOceanCloudWGSL() {

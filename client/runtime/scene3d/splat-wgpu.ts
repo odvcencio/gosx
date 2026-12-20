@@ -1,11 +1,34 @@
 import type { ParsedSplatCloud } from './splat-ply.ts';
 import type { SplatCameraUniforms } from './splat-gl.ts';
-import { SPLAT_RENDER_WGSL, SPLAT_RENDER_SPECULAR_WGSL } from './splat-wgsl.ts';
+import {
+  selectSplatWGSL,
+  type SplatShadowMode,
+  type SplatShadowOptions,
+} from './splat-wgsl.ts';
 import { checkedSplatRange, packSplatRecords, type SplatPageRange } from './splat-records.ts';
 import { SPLAT_SORT_KEYS_WGSL, SPLAT_STREAM_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL, SPLAT_RADIX_HISTOGRAM_WGSL, SPLAT_RADIX_PREFIX_WGSL, SPLAT_RADIX_SCATTER_WGSL } from './splat-sort-wgsl.ts';
 
+export type { SplatShadowMode, SplatShadowOptions };
+
+export interface SplatShadowResources {
+  /** Depth texture view bound at @group(1) @binding(1) for shadow receiving. */
+  shadowMapView: any;
+  /** Comparison sampler bound at @group(1) @binding(2) for shadow receiving. */
+  shadowSampler: any;
+  /** 16-float column-major light view-projection matrix. */
+  lightViewProj: ArrayLike<number>;
+  /** Depth bias applied when comparing shadow map depth (default: 0.002). */
+  bias?: number;
+  /** Minimum lit multiplier in shadow [0, 1] (default: 0.35). */
+  strength?: number;
+  /** Alpha cutoff for shadow casting [0, 1] (default: 0.25). */
+  alphaCutoff?: number;
+  /** Shadow map edge size in texels (default: 1024). */
+  mapSize?: number;
+}
+
 const usage = (name: string, fallback: number) => (globalThis as any).GPUBufferUsage?.[name] ?? fallback;
-const shaderStage = () => (globalThis as any).GPUShaderStage ?? { VERTEX: 1, COMPUTE: 4 };
+const shaderStage = () => (globalThis as any).GPUShaderStage ?? { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
 
 const groupsCount = (count: number) => Math.ceil(count / 256);
 
@@ -19,7 +42,19 @@ export interface SplatRelightOptions {
   shadowFactor?: number;
 }
 
-export function createWebGPUSplatPass(device: any, format: string, cloud: ParsedSplatCloud, depthFormat?: string, slotSize = 0) {
+function clampUnit(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
+}
+
+export function createWebGPUSplatPass(
+  device: any,
+  format: string,
+  cloud: ParsedSplatCloud,
+  depthFormat?: string,
+  slotSize = 0,
+  shadowOptions?: SplatShadowOptions,
+) {
   const storageLimit = Math.min(device.limits?.maxStorageBufferBindingSize ?? 134217728, device.limits?.maxBufferSize ?? 268435456);
   if (!Number.isSafeInteger(cloud.count) || cloud.count < 0 || cloud.count * 64 > storageLimit) {
     throw new RangeError('Splat records exceed the device storage buffer limit');
@@ -88,23 +123,86 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
     device.queue.writeBuffer(splatBuffer, 0, splatData);
   }
 
+  let shadowMode: SplatShadowMode = shadowOptions?.mode ?? 'off';
+  let shadowBias = shadowOptions?.bias !== undefined && Number.isFinite(shadowOptions.bias) ? shadowOptions.bias : 0.002;
+  let shadowStrength = clampUnit(shadowOptions?.strength, 0.35);
+  let shadowAlphaCutoff = clampUnit(shadowOptions?.alphaCutoff, 0.25);
+  let shadowLayout: any = null;
+  let shadowParamsBuffer: any = null;
+  let shadowGroup: any = null;
+  const shadowParamsData = new Float32Array(20);
+  const ensureShadowLayout = () => {
+    if (!shadowLayout) {
+      shadowLayout = device.createBindGroupLayout({ entries: [
+        { binding: 0, visibility: shaderStage().FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: shaderStage().FRAGMENT, texture: { sampleType: 'depth' } },
+        { binding: 2, visibility: shaderStage().FRAGMENT, sampler: { type: 'comparison' } },
+      ] });
+    }
+    return shadowLayout;
+  };
+  const writeShadowParams = (resources: SplatShadowResources) => {
+    for (let i = 0; i < 16; i++) shadowParamsData[i] = Number(resources.lightViewProj[i] ?? 0);
+    shadowParamsData[16] = resources.bias !== undefined && Number.isFinite(resources.bias) ? resources.bias : shadowBias;
+    shadowParamsData[17] = clampUnit(resources.strength, shadowStrength);
+    shadowParamsData[18] = clampUnit(resources.alphaCutoff, shadowAlphaCutoff);
+    const mapSize = resources.mapSize !== undefined && Number.isFinite(resources.mapSize) && resources.mapSize > 0 ? resources.mapSize : 1024;
+    shadowParamsData[19] = 1 / mapSize;
+    if (!shadowParamsBuffer) shadowParamsBuffer = makeBuffer('gaussian-splat-shadow-params', 80, uniform | copyDst);
+    device.queue.writeBuffer(shadowParamsBuffer, 0, shadowParamsData);
+  };
   const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } };
   const pipelines = new Map<string, any>();
-  const getPipeline = (targetFormat: string, targetDepth: string | undefined, sampleCount: number, specular: boolean) => {
-    const key = `${targetFormat}|${targetDepth ?? 'none'}|${sampleCount}|${specular ? 1 : 0}`;
+  const getPipeline = (
+    targetFormat: string,
+    targetDepth: string | undefined,
+    sampleCount: number,
+    specular: boolean,
+    requestedShadow: SplatShadowMode = 'off',
+    alphaCutoff = shadowAlphaCutoff,
+  ) => {
+    const isCast = requestedShadow === 'cast';
+    const isReceive = (requestedShadow === 'receive' || requestedShadow === 'cast-receive') && !!shadowGroup;
+    const effectiveShadow: SplatShadowMode = isCast ? 'cast' : isReceive ? requestedShadow : 'off';
+    const cutoffKey = isCast ? `|${alphaCutoff}` : '';
+    const key = effectiveShadow === 'off'
+      ? `${targetFormat}|${targetDepth ?? 'none'}|${sampleCount}|${specular ? 1 : 0}`
+      : `${targetFormat}|${targetDepth ?? 'none'}|${sampleCount}|${specular ? 1 : 0}|${effectiveShadow}${cutoffKey}`;
     let pipeline = pipelines.get(key);
     if (!pipeline) {
-      const module = device.createShaderModule({ label: specular ? 'gaussian-splat-specular-shader' : 'gaussian-splat-shader', code: specular ? SPLAT_RENDER_SPECULAR_WGSL : SPLAT_RENDER_WGSL });
-      const targets = [{ format: targetFormat, blend }, ...(specular ? [{ format: 'rgba16float', blend }] : [])];
-      pipeline = device.createRenderPipeline({
-        label: 'gaussian-splat-pipeline', layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-        vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets },
-        primitive: { topology: 'triangle-strip' }, multisample: { count: sampleCount },
-        ...(targetDepth ? { depthStencil: { format: targetDepth, depthWriteEnabled: false, depthCompare: 'less' } } : {}),
-      });
+      const code = selectSplatWGSL({ specular, shadowMode: effectiveShadow });
+      const label = isCast
+        ? 'gaussian-splat-shadow-cast-shader'
+        : isReceive
+          ? (specular ? 'gaussian-splat-shadow-receive-specular-shader' : 'gaussian-splat-shadow-receive-shader')
+          : (specular ? 'gaussian-splat-specular-shader' : 'gaussian-splat-shader');
+      const module = device.createShaderModule({ label, code });
+      if (isCast) {
+        pipeline = device.createRenderPipeline({
+          label: 'gaussian-splat-shadow-cast-pipeline',
+          layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+          vertex: { module, entryPoint: 'vs_shadow' },
+          fragment: { module, entryPoint: 'fs_shadow', targets: [], constants: { shadowAlphaCutoff: alphaCutoff } },
+          primitive: { topology: 'triangle-strip' },
+          multisample: { count: sampleCount },
+          depthStencil: { format: targetDepth ?? 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+        });
+      } else {
+        const targets = [{ format: targetFormat, blend }, ...(specular ? [{ format: 'rgba16float', blend }] : [])];
+        const bindGroupLayouts = isReceive ? [layout, ensureShadowLayout()] : [layout];
+        pipeline = device.createRenderPipeline({
+          label: isReceive ? 'gaussian-splat-shadow-receive-pipeline' : 'gaussian-splat-pipeline',
+          layout: device.createPipelineLayout({ bindGroupLayouts }),
+          vertex: { module, entryPoint: 'vs' },
+          fragment: { module, entryPoint: 'fs', targets },
+          primitive: { topology: 'triangle-strip' },
+          multisample: { count: sampleCount },
+          ...(targetDepth ? { depthStencil: { format: targetDepth, depthWriteEnabled: false, depthCompare: 'less' } } : {}),
+        });
+      }
       pipelines.set(key, pipeline);
     }
-    return pipeline;
+    return { pipeline, effectiveShadow };
   };
   const layout = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: shaderStage().VERTEX, buffer: { type: 'uniform' } },
@@ -256,8 +354,39 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
     device.queue.writeBuffer(cameraBuffer, 0, cameraData);
   }
 
+  function setShadow(options: SplatShadowOptions | null): void {
+    if (disposed) return;
+    if (!options) {
+      shadowMode = 'off';
+      return;
+    }
+    if (options.mode !== undefined) shadowMode = options.mode;
+    if (options.bias !== undefined && Number.isFinite(options.bias)) shadowBias = options.bias;
+    if (options.strength !== undefined) shadowStrength = clampUnit(options.strength, shadowStrength);
+    if (options.alphaCutoff !== undefined) shadowAlphaCutoff = clampUnit(options.alphaCutoff, shadowAlphaCutoff);
+  }
+  function setShadowResources(resources: SplatShadowResources | null): void {
+    if (disposed) return;
+    if (!resources) {
+      shadowGroup = null;
+      return;
+    }
+    writeShadowParams(resources);
+    shadowGroup = device.createBindGroup({
+      layout: ensureShadowLayout(),
+      entries: [
+        { binding: 0, resource: { buffer: shadowParamsBuffer } },
+        { binding: 1, resource: resources.shadowMapView },
+        { binding: 2, resource: resources.shadowSampler },
+      ],
+    });
+  }
+
   return {
     setRelighting,
+    setShadow,
+    setShadowResources,
+    getShadowMode() { return shadowMode; },
     uploadPage(start: number, page: ParsedSplatCloud) {
       if (disposed || !pageSH) throw new Error('No resident splat slots');
       checkedSplatRange(start, page.count, cloud.count);
@@ -370,13 +499,30 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
         sortPass.end();
       }
     },
-    render(pass: any, camera: SplatCameraUniforms, count = visible, opts: { format?: string; depthFormat?: string; sampleCount?: number; samples?: number; specular?: boolean } = {}) {
+    render(pass: any, camera: SplatCameraUniforms, count = visible, opts: { format?: string; depthFormat?: string; sampleCount?: number; samples?: number; specular?: boolean; shadowMode?: SplatShadowMode; alphaCutoff?: number } = {}) {
       if (disposed) return;
       if (!cameraDataValid) { useRelit = false; writeCamera(camera, camera.viewProj, camera.view, false); }
       cameraDataValid = false;
       const samples = opts.sampleCount ?? opts.samples ?? 1;
-      pass.setPipeline(getPipeline(opts.format ?? format, opts.depthFormat ?? depthFormat, samples, !!opts.specular));
-      pass.setBindGroup(0, useRelit && litGroup ? litGroup : activeGroup); pass.draw(4, Math.max(0, Math.min(count, slots ? visible : cloud.count)));
+      const requested = opts.shadowMode ?? shadowMode;
+      const cutoff = opts.alphaCutoff !== undefined ? clampUnit(opts.alphaCutoff, shadowAlphaCutoff) : shadowAlphaCutoff;
+      const { pipeline, effectiveShadow } = getPipeline(opts.format ?? format, opts.depthFormat ?? depthFormat, samples, !!opts.specular, requested, cutoff);
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, useRelit && litGroup ? litGroup : activeGroup);
+      if ((effectiveShadow === 'receive' || effectiveShadow === 'cast-receive') && shadowGroup) {
+        pass.setBindGroup(1, shadowGroup);
+      }
+      pass.draw(4, Math.max(0, Math.min(count, slots ? visible : cloud.count)));
+    },
+    renderShadowPass(pass: any, lightCamera: SplatCameraUniforms, count = visible, opts: { depthFormat?: string; sampleCount?: number; alphaCutoff?: number } = {}) {
+      if (disposed) return;
+      writeCamera(lightCamera, lightCamera.viewProj, lightCamera.view, false);
+      cameraDataValid = false;
+      const cutoff = opts.alphaCutoff !== undefined ? clampUnit(opts.alphaCutoff, shadowAlphaCutoff) : shadowAlphaCutoff;
+      const { pipeline } = getPipeline(format, opts.depthFormat ?? depthFormat ?? 'depth32float', opts.sampleCount ?? 1, false, 'cast', cutoff);
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, activeGroup);
+      pass.draw(4, Math.max(0, Math.min(count, slots ? visible : cloud.count)));
     },
     getSplatsBuffer() { return activeSplats; },
     getCloud() { return cloud; },
@@ -414,6 +560,10 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       shBuffer.destroy(); cameraBuffer.destroy(); keyBuffer.destroy(); orderBuffer.destroy();
       keyParamsBuffer?.destroy();
       pageBuffer?.destroy();
+      shadowParamsBuffer?.destroy();
+      shadowParamsBuffer = null;
+      shadowGroup = null;
+      shadowLayout = null;
       sortParamsBuffer?.destroy();
       radixScratchKeys?.destroy();
       radixScratchOrder?.destroy();

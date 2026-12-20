@@ -61,6 +61,48 @@ type Options struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
+// MetalSurfaceContract reports what the pinned Selena Metal emitter can emit
+// for surface materials. The Metal target exists, but its surface hook is not
+// implemented by the linked compiler.
+type MetalSurfaceContract struct {
+	Target result.Target `json:"target"`
+	Status string        `json:"status"`
+	Reason string        `json:"reason"`
+}
+
+// MetalTargetCapability describes target availability separately from surface
+// material support, so requesting Metal never implies that surface shaders work.
+type MetalTargetCapability struct {
+	Target                 result.Target `json:"target"`
+	Available              bool          `json:"available"`
+	SurfaceMaterialsStatus string        `json:"surfaceMaterialsStatus"`
+	SurfaceMaterialsReason string        `json:"surfaceMaterialsReason"`
+}
+
+const MetalSurfaceUnsupported = "unsupported"
+
+// SelenaMetalSurfaceContract documents the surface-material limitation of the
+// pinned Selena compiler used by this package.
+func SelenaMetalSurfaceContract() MetalSurfaceContract {
+	return MetalSurfaceContract{
+		Target: result.TargetMetal,
+		Status: MetalSurfaceUnsupported,
+		Reason: `pinned Selena emitter error: surface material %q: the metal target has no surface hook; emit wgsl or gles`,
+	}
+}
+
+// SelenaMetalTargetCapability reports that Metal is a recognized emitter target
+// while surface materials are unsupported by the pinned compiler.
+func SelenaMetalTargetCapability() MetalTargetCapability {
+	contract := SelenaMetalSurfaceContract()
+	return MetalTargetCapability{
+		Target:                 result.TargetMetal,
+		Available:              true,
+		SurfaceMaterialsStatus: contract.Status,
+		SurfaceMaterialsReason: contract.Reason,
+	}
+}
+
 // DefaultTargets are the targets an artifact carries when Options.Targets is
 // empty.
 var DefaultTargets = []result.Target{result.TargetWGSL, result.TargetGLES}

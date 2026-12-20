@@ -7,6 +7,7 @@ import (
 	"image"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -148,7 +149,7 @@ func TestMain(m *testing.M) {
 	colors, variance := frameEvidence(img)
 	// Print the content evidence beside the hash. A child that rendered nothing
 	// would otherwise hand back a stable hash of a blank frame.
-	fmt.Printf("%s %d %.9f\n", determinismHash(img), colors, variance)
+	fmt.Printf("%s %d %.9f %s %s\n", determinismHash(img), colors, variance, runtime.GOOS, runtime.GOARCH)
 	os.Exit(0)
 }
 
@@ -156,6 +157,7 @@ func TestMain(m *testing.M) {
 // process, both on a fresh device and on one reused renderer. A reused renderer
 // carries caches, so it is the case where leftover state would show.
 func TestFrameRepeatsInOneProcess(t *testing.T) {
+	t.Logf("determinism environment: GOOS=%s GOARCH=%s (same-host repeatability only)", runtime.GOOS, runtime.GOARCH)
 	first, err := renderDeterminismFrame()
 	if err != nil {
 		t.Fatal(err)
@@ -221,21 +223,25 @@ func TestFrameRepeatsInAFreshProcess(t *testing.T) {
 			t.Fatalf("child run %d: %v", run, err)
 		}
 		fields := strings.Fields(strings.TrimSpace(string(output)))
-		if len(fields) != 3 {
-			t.Fatalf("child run %d printed %q, want a hash, a colour count and a variance", run, output)
+		if len(fields) != 5 {
+			t.Fatalf("child run %d printed %q, want a hash, content evidence and GOOS/GOARCH metadata", run, output)
 		}
 		if fields[0] != reference {
 			t.Fatalf("child run %d produced %s, this process produced %s; "+
 				"something in the render path depends on per-process state such as map order",
 				run, fields[0], reference)
 		}
+		if fields[3] != runtime.GOOS || fields[4] != runtime.GOARCH {
+			t.Fatalf("child run %d environment GOOS=%s GOARCH=%s differs from parent GOOS=%s GOARCH=%s",
+				run, fields[3], fields[4], runtime.GOOS, runtime.GOARCH)
+		}
 		// The child must also report real content. A child that failed to draw
 		// would hand back a stable hash of a blank frame and look reproducible.
 		if fields[1] == "1" {
 			t.Fatalf("child run %d rendered a single-colour frame: %q", run, output)
 		}
-		t.Logf("child run %d agrees: %s (%s colours against %d local, variance %s against %.9f)",
-			run, fields[0][:16], fields[1], localColors, fields[2], localVariance)
+		t.Logf("child run %d agrees on GOOS=%s GOARCH=%s: %s (%s colours against %d local, variance %s against %.9f)",
+			run, fields[3], fields[4], fields[0][:16], fields[1], localColors, fields[2], localVariance)
 	}
 }
 

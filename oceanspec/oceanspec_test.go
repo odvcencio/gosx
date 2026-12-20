@@ -118,3 +118,50 @@ func TestDirectionIsTheTravelAngle(t *testing.T) {
 		}
 	}
 }
+
+func TestSampleSparseMatchesPlaneWaveAndReusesDestination(t *testing.T) {
+	waves := []Wave{{DirX: 0.6, DirZ: 0.8, K: 2.5, Omega: 1.25, Amplitude: 3, Phase: 0.2}}
+	points := []Point{{X: 1.2, Z: -0.5}}
+	const at = 0.75
+	got := SampleSparse(waves, points, at)
+	position := waves[0].DirX*points[0].X + waves[0].DirZ*points[0].Z
+	arg := waves[0].K*position - waves[0].Omega*at + waves[0].Phase
+	sn, cs := math.Sin(arg), math.Cos(arg)
+	want := Sample{
+		Height:   waves[0].Amplitude * cs,
+		SlopeX:   -waves[0].Amplitude * waves[0].K * waves[0].DirX * sn,
+		SlopeZ:   -waves[0].Amplitude * waves[0].K * waves[0].DirZ * sn,
+		Velocity: waves[0].Amplitude * waves[0].Omega * sn,
+	}
+	if math.Abs(got[0].Height-want.Height) > 1e-14 || math.Abs(got[0].SlopeX-want.SlopeX) > 1e-14 ||
+		math.Abs(got[0].SlopeZ-want.SlopeZ) > 1e-14 || math.Abs(got[0].Velocity-want.Velocity) > 1e-14 {
+		t.Fatalf("sample = %+v, want %+v", got[0], want)
+	}
+
+	dst := []Sample{{Height: 99}, {Height: 17}}
+	SampleSparseInto(waves, points, at, dst)
+	if dst[0] != got[0] || dst[1].Height != 17 {
+		t.Fatalf("into destination = %+v, want first %+v and untouched tail", dst, got[0])
+	}
+	if allocs := testing.AllocsPerRun(100, func() { SampleSparseInto(waves, points, at, dst) }); allocs != 0 {
+		t.Fatalf("reused sparse destination allocated %g times per call", allocs)
+	}
+}
+
+func BenchmarkSampleSparse(b *testing.B) {
+	p, cascades := defaults()
+	var waves []Wave
+	for ci, c := range cascades {
+		waves = append(waves, Bins(p, c, ci)...)
+	}
+	points := make([]Point, 16)
+	for i := range points {
+		points[i] = Point{X: float64(i) * 3.25, Z: float64(i) * -1.75}
+	}
+	dst := make([]Sample, len(points))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		SampleSparseInto(waves, points, float64(i)*0.01, dst)
+	}
+}

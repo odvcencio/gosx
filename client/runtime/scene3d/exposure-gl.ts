@@ -15,11 +15,13 @@ const SCENE_AUTO_EXPOSURE_LUMINANCE_SOURCE = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_scene;
+uniform float u_luminanceScale;
 out vec4 fragColor;
 void main() {
     vec3 c = texture(u_scene, v_uv).rgb;
     float luminance = dot(c, vec3(0.2126, 0.7152, 0.0722)); luminance = (luminance == luminance && abs(luminance) < 65504.0) ? luminance : 0.0001;
-    fragColor = vec4(log2(clamp(luminance, 0.0001, 64.0)), 0.0, 0.0, 1.0);
+    float scale = (u_luminanceScale > 0.0 && u_luminanceScale < 67108864.0) ? u_luminanceScale : 1.0;
+    fragColor = vec4(log2(clamp(luminance / scale, 0.0001, 64.0)), 0.0, 0.0, 1.0);
 }`;
 
 const SCENE_AUTO_EXPOSURE_ADAPT_SOURCE = `#version 300 es
@@ -30,9 +32,11 @@ uniform sampler2D u_previous;
 uniform vec4 u_settings;
 uniform vec4 u_rates;
 uniform float u_level;
+uniform float u_luminanceScale;
 out vec4 fragColor;
 void main() {
-    float average = exp2(textureLod(u_luminance, vec2(0.5), u_level).r);
+    float scale = (u_luminanceScale > 0.0 && u_luminanceScale < 67108864.0) ? u_luminanceScale : 1.0;
+    float average = exp2(textureLod(u_luminance, vec2(0.5), u_level).r) * scale;
     float target = clamp(u_settings.z / max(average, 0.0001) * exp2(u_settings.w), u_settings.x, u_settings.y);
     float previous = texture(u_previous, vec2(0.5)).r;
     float current = (u_rates.w > 0.5 || !(previous > 0.0)) ? target : previous;
@@ -51,10 +55,22 @@ void main() {
 
 function sceneWebGLAutoExposureSettings(raw: any) {
   if (!raw || typeof raw !== "object") return null;
-  var positive = function(value: any, fallback: number) { var n = Number(value); return isFinite(n) && n > 0 ? n : fallback; };
+  var positive = function(value: any, fallback: number) { var n = Number(value); return isFinite(n) && n > 0 ? Math.min(65504, n) : fallback; };
+  var paperWhite = Math.min(65504, Math.max(0.0001, positive(raw.paperWhite, 1)));
+  var hdrHeadroom = Math.min(1024, Math.max(1, positive(raw.hdrHeadroom, 1)));
   var low = positive(raw.minExposure, 0.1), high = positive(raw.maxExposure, 8), comp = Number(raw.compensation);
-  return { minExposure: Math.min(low, high), maxExposure: Math.max(low, high), key: positive(raw.key, 0.18),
+  var minExposure = Math.min(low, high) / hdrHeadroom;
+  var maxExposure = Math.max(low, high);
+  var key = Math.min(65504, positive(raw.key, 0.18) * paperWhite);
+  return { minExposure: minExposure, maxExposure: maxExposure, key: key,
     speedUp: positive(raw.speedUp, 3), speedDown: positive(raw.speedDown, 1), compensation: isFinite(comp) ? Math.max(-8, Math.min(8, comp)) : 0 };
+}
+function sceneWebGLExposureCalibrationScale(raw: any) {
+  if (!raw || typeof raw !== "object") return 1;
+  var white = Number(raw.paperWhite), headroom = Number(raw.hdrHeadroom);
+  white = isFinite(white) && white > 0 ? Math.min(65504, Math.max(0.0001, white)) : 1;
+  headroom = isFinite(headroom) && headroom > 0 ? Math.min(1024, Math.max(1, headroom)) : 1;
+  return white * headroom;
 }
 
 function createSceneWebGLAutoExposure(gl: any) {
@@ -78,9 +94,9 @@ function createSceneWebGLAutoExposure(gl: any) {
       apply: createScenePostProgram(gl, SCENE_AUTO_EXPOSURE_APPLY_SOURCE) };
     if (!programs.luminance || !programs.adapt || !programs.apply) { programs = null; failed = true; return false; }
     uniforms = {
-      scene: gl.getUniformLocation(programs.luminance.program, "u_scene"), luminance: gl.getUniformLocation(programs.adapt.program, "u_luminance"),
+      scene: gl.getUniformLocation(programs.luminance.program, "u_scene"), sceneScale: gl.getUniformLocation(programs.luminance.program, "u_luminanceScale"), luminance: gl.getUniformLocation(programs.adapt.program, "u_luminance"),
       previous: gl.getUniformLocation(programs.adapt.program, "u_previous"), settings: gl.getUniformLocation(programs.adapt.program, "u_settings"),
-      rates: gl.getUniformLocation(programs.adapt.program, "u_rates"), level: gl.getUniformLocation(programs.adapt.program, "u_level"), exposure: gl.getUniformLocation(programs.apply.program, "u_exposure"),
+      rates: gl.getUniformLocation(programs.adapt.program, "u_rates"), level: gl.getUniformLocation(programs.adapt.program, "u_level"), luminanceScale: gl.getUniformLocation(programs.adapt.program, "u_luminanceScale"), exposure: gl.getUniformLocation(programs.apply.program, "u_exposure"),
     };
     quad = createSceneFullscreenQuad(gl);
     luminance = target(64, 64, 7);
@@ -101,6 +117,7 @@ function createSceneWebGLAutoExposure(gl: any) {
     apply: function(renderTarget: any, w: number, h: number, environment: any, camera: any): boolean {
       var settings = sceneWebGLAutoExposureSettings(environment && environment.autoExposure);
       if (!settings || !renderTarget || !renderTarget.framebuffer || !renderTarget.colorTexture || !ensure() || !ready()) { active = false; return false; }
+      var calibrationScale = sceneWebGLExposureCalibrationScale(environment && environment.autoExposure);
       var now = typeof performance !== "undefined" ? performance.now() : Date.now();
       var eye = [sceneNumber(camera && camera.x, 0), sceneNumber(camera && camera.y, 0), sceneNumber(camera && camera.z, 0)];
       var reset = !active || !previousEye || Math.hypot(eye[0] - previousEye[0], eye[1] - previousEye[1], eye[2] - previousEye[2]) > 2;
@@ -110,6 +127,7 @@ function createSceneWebGLAutoExposure(gl: any) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, luminance.fbo); gl.viewport(0, 0, 64, 64);
       gl.useProgram(programs.luminance.program);
       bindTexture(0, renderTarget.colorTexture, uniforms.scene);
+      gl.uniform1f(uniforms.sceneScale, calibrationScale);
       drawSceneFullscreenQuad(gl, quad.vao);
       gl.bindTexture(gl.TEXTURE_2D, luminance.texture); gl.generateMipmap(gl.TEXTURE_2D);
       var next = adapted[index % 2], previous = adapted[(index + 1) % 2];
@@ -117,7 +135,7 @@ function createSceneWebGLAutoExposure(gl: any) {
       gl.useProgram(programs.adapt.program);
       bindTexture(0, luminance.texture, uniforms.luminance); bindTexture(1, previous.texture, uniforms.previous);
       gl.uniform4f(uniforms.settings, settings.minExposure, settings.maxExposure, settings.key, settings.compensation);
-      gl.uniform4f(uniforms.rates, settings.speedUp, settings.speedDown, dt, reset ? 1 : 0); gl.uniform1f(uniforms.level, 6);
+      gl.uniform4f(uniforms.rates, settings.speedUp, settings.speedDown, dt, reset ? 1 : 0); gl.uniform1f(uniforms.level, 6); gl.uniform1f(uniforms.luminanceScale, calibrationScale);
       drawSceneFullscreenQuad(gl, quad.vao);
       // Multiply only color attachment 0; the specular MRT target keeps its value.
       gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer); gl.viewport(0, 0, w, h);

@@ -3,8 +3,22 @@
 // temporal neural reconstruction for pathtracer-wgpu.ts / gi-wgpu.ts.
 // Exposed via window.__gosx_scene3d_neural_denoise_api.
 
-function neuralDenoiseWGSL(pathTracer: boolean): string {
-  return [
+function neuralShaderFeatures(device: any): { shaderF16: boolean; subgroups: boolean } {
+  const features = device?.features;
+  return {
+    shaderF16: typeof features?.has === "function" && features.has("shader-f16"),
+    subgroups: typeof features?.has === "function" && features.has("subgroups"),
+  };
+}
+
+function neuralDenoiseWGSL(
+  pathTracer: boolean,
+  features: { shaderF16?: boolean; subgroups?: boolean } = {},
+): string {
+  const code: string[] = [
+    ...(features.shaderF16 === true ? ["enable f16;"] : []),
+    ...(features.subgroups === true ? ["enable subgroups;"] : []),
+
   "struct NeuralDenoiseParams {",
   "    screenSize: vec4f,",   // width, height, invWidth, invHeight
   "    blendParams: vec4f,",  // fireflyClamp, historyMin, historyMax, temporalReset
@@ -44,7 +58,7 @@ function neuralDenoiseWGSL(pathTracer: boolean): string {
   ].join("\n"),
   "@group(0) @binding(6) var<storage, read> mlpWeights: array<u32>;",
   "@group(0) @binding(7) var outTex: texture_storage_2d<rgba16float, write>;",
-  mlShaderWGSL([16, 32, 16, 4]),
+  mlShaderWGSL([16, 32, 16, 4], features, false),
   "fn dnSigmoid(x: f32) -> f32 {",
   "    return 1.0 / (1.0 + exp(-clamp(x, -20.0, 20.0)));",
   "}",
@@ -162,7 +176,8 @@ function neuralDenoiseWGSL(pathTracer: boolean): string {
   "    let resolved = max(blended + residual, vec3f(0.0)) * albedo;",
   "    textureStore(outTex, coord, vec4f(resolved, 1.0));",
   "}",
-  ].join("\n");
+  ];
+  return code.join("\n");
 }
 const WGSL_NEURAL_DENOISE_TEMPORAL = neuralDenoiseWGSL(false);
 const WGSL_NEURAL_DENOISE_PT = neuralDenoiseWGSL(true);
@@ -218,6 +233,8 @@ const WGSL_NEURAL_UPSCALE_2X = [
     let disposed = false;
 
     const pathTracer = config.pathTracer === true;
+    const shaderFeatures = neuralShaderFeatures(device);
+    const precisionMode = shaderFeatures.shaderF16 ? "f16" : "f32";
     const bindings = new Map<any, any>();
     const stride = Math.max(256, device.limits?.minUniformBufferOffsetAlignment ?? 256);
     const weights = createMLShaderWeights(device, "neural-denoise-weights", DENOISE_DIMS, "neural_denoise", 0.02, () => bindings.clear());
@@ -229,7 +246,10 @@ const WGSL_NEURAL_UPSCALE_2X = [
     });
 
 
-    const mod = device.createShaderModule({ label: "neural-denoise-temporal", code: pathTracer ? WGSL_NEURAL_DENOISE_PT : WGSL_NEURAL_DENOISE_TEMPORAL });
+    const mod = device.createShaderModule({
+      label: "neural-denoise-temporal",
+      code: neuralDenoiseWGSL(pathTracer, shaderFeatures),
+    });
     const pipeline = device.createComputePipeline({
       label: "neural-denoise-temporal-pipe",
       layout: "auto",
@@ -333,7 +353,15 @@ const WGSL_NEURAL_UPSCALE_2X = [
       encode,
       denoise: encode,
       dispose,
-      getStats: () => ({ width, height, ...weights.stats(), disposed }),
+      getStats: () => ({
+        width,
+        height,
+        ...weights.stats(),
+        precisionMode,
+        shaderF16: shaderFeatures.shaderF16,
+        subgroups: shaderFeatures.subgroups,
+        disposed,
+      }),
     };
   }
 

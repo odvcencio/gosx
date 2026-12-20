@@ -4,6 +4,21 @@ Choose a browser renderer by the features your scene uses. The [v1 support contr
 
 <!-- Generated from scene/capability with go generate ./scene/capability. -->
 
+## Backend capability, fallback and hardware evidence
+
+WebGPU is the preferred browser backend when available; the renderer can fall back to WebGL2. Metal is not a browser-selectable backend: a browser may use Metal underneath WebGPU, but that does not establish a separate Metal renderer or parity. “Not claimed” means this reference has no capability or parity assertion, not that a feature is impossible. Hardware evidence means validated devices and configurations, not API support alone; see the [v1 support contract](scene3d-v1-support.md).
+
+| Capability / feature | WebGPU | WebGL2 | Metal |
+| --- | --- | --- | --- |
+| Backend role | Preferred browser backend | Browser fallback | Not directly selectable in browser; may underlie WebGPU |
+| HDR / EDR | Output-path and display dependent; no general hardware claim here | Output-path and display dependent; no general hardware claim here | Not a separately certified browser backend here |
+| DAG | No parity claim in this reference | No parity claim in this reference | No separate renderer parity claim |
+| DDGI | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
+| VSM | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
+| Splats | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | No separate renderer parity claim |
+| Lit2D | Separate 2D renderer; see [Lit 2D reference](lit2d-oracle.md) | Separate 2D renderer; see [Lit 2D reference](lit2d-oracle.md) | No Scene3D parity claim |
+| Hardware evidence | Consult the v1 support contract; no blanket certification implied | Consult the v1 support contract; no blanket certification implied | No standalone browser hardware certification implied |
+
 ## Renderer features
 
 The table shows whether each renderer draws a feature. A supported feature can use an approximation. See the material table for shading details. Hardware certification is separate.

@@ -1,7 +1,7 @@
 // WebGPU auto exposure: center-weighted 64x64 downsampled log-luminance histogram.
 // Clip the brightest and darkest 5% before adaptation; apply before tone mapping.
 const WGSL_AUTO_EXPOSURE_MEASURE = `
-struct ExposureParams { dt: f32, minExposure: f32, maxExposure: f32, key: f32, speedUp: f32, speedDown: f32, compensation: f32, reset: f32 };
+struct ExposureParams { dt: f32, minExposure: f32, maxExposure: f32, key: f32, speedUp: f32, speedDown: f32, compensation: f32, reset: f32, luminanceScale: f32 };
 struct ExposureState { exposure: f32, averageLuminance: f32, valid: f32, pad: f32 };
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: ExposureParams;
@@ -14,7 +14,8 @@ var<workgroup> bins: array<atomic<u32>, 64>;
         let cell = index * 16u + k; let uv = (vec2f(f32(cell % 64u), f32(cell / 64u)) + vec2f(0.5)) / 64.0;
         let px = vec2i(min(uv * size, size - vec2f(1.0))); let color = textureLoad(scene, px, 0).rgb;
         let rawLum = dot(color, vec3f(0.2126, 0.7152, 0.0722));
-        let lum = clamp(select(0.0001, rawLum, rawLum == rawLum && abs(rawLum) < 65504.0), 0.0001, 16.0);
+        let scale = max(params.luminanceScale, 0.0001);
+        let lum = clamp(select(0.0001, rawLum / scale, rawLum == rawLum && abs(rawLum) < 65504.0), 0.0001, 64.0);
         let bin = u32(clamp((log2(clamp(lum, 0.0001, 64.0)) + 10.0) * 4.0, 0.0, 63.0));
         let d = uv - vec2f(0.5); let weight = u32(round(exp(-dot(d, d) * 2.2) * 1024.0));
         atomicAdd(&bins[bin], max(weight, 1u));
@@ -29,7 +30,7 @@ var<workgroup> bins: array<atomic<u32>, 64>;
             if (b > a) { let n = b - a; kept += n; logSum += f32(n) * (-10.0 + (f32(i) + 0.5) * 0.25); }
             cumulative += count;
         }
-        let average = exp2(logSum / max(f32(kept), 1.0));
+        let average = exp2(logSum / max(f32(kept), 1.0)) * max(params.luminanceScale, 0.0001);
         let best = clamp(params.key / max(average, 0.0001) * exp2(params.compensation), params.minExposure, params.maxExposure);
         var current = state.exposure;
         if (params.reset > 0.5 || state.valid < 0.5 || !(current > 0.0)) { current = best; }
@@ -56,10 +57,22 @@ ${separate ? "let color = textureLoad(source, vec2i(position.xy), 0); return vec
 // already normalized (same defaults), or null when auto exposure is off.
 function wgpuAutoExposureSettings(raw: any) {
   if (!raw || typeof raw !== "object") return null;
-  var positive = function(value: any, fallback: number) { var n = Number(value); return isFinite(n) && n > 0 ? n : fallback; };
+  var positive = function(value: any, fallback: number) { var n = Number(value); return isFinite(n) && n > 0 ? Math.min(65504, n) : fallback; };
+  var paperWhite = Math.min(65504, Math.max(0.0001, positive(raw.paperWhite, 1)));
+  var hdrHeadroom = Math.min(1024, Math.max(1, positive(raw.hdrHeadroom, 1)));
   var low = positive(raw.minExposure, 0.1), high = positive(raw.maxExposure, 8), comp = Number(raw.compensation);
-  return { minExposure: Math.min(low, high), maxExposure: Math.max(low, high), key: positive(raw.key, 0.18),
+  var minExposure = Math.min(low, high) / hdrHeadroom;
+  var maxExposure = Math.max(low, high);
+  var key = Math.min(65504, positive(raw.key, 0.18) * paperWhite);
+  return { minExposure: minExposure, maxExposure: maxExposure, key: key,
     speedUp: positive(raw.speedUp, 3), speedDown: positive(raw.speedDown, 1), compensation: isFinite(comp) ? Math.max(-8, Math.min(8, comp)) : 0 };
+}
+function wgpuExposureCalibrationScale(raw: any) {
+  if (!raw || typeof raw !== "object") return 1;
+  var white = Number(raw.paperWhite), headroom = Number(raw.hdrHeadroom);
+  white = isFinite(white) && white > 0 ? Math.min(65504, Math.max(0.0001, white)) : 1;
+  headroom = isFinite(headroom) && headroom > 0 ? Math.min(1024, Math.max(1, headroom)) : 1;
+  return white * headroom;
 }
 
 function wgpuCreateAutoExposure(resources: () => any) {
@@ -67,7 +80,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
   var separatePipeline: any = null, separateLayout: any = null;
   var stateBuffer: any = null, paramBuffer: any = null, staging: any = null, stagingBusy = false, disposed = false;
   var bindGroups: Record<string, { layout: any; resources: any[]; group: any }> = {}, device: any = null, paramResource: any = null, stateResource: any = null;
-  var params = new Float32Array(8), lastAt = -1, frames = 0, last = { exposure: 0, averageLuminance: 0 }, previousEye: number[] | null = null, active = false;
+  var params = new Float32Array(12), lastAt = -1, frames = 0, last = { exposure: 0, averageLuminance: 0 }, previousEye: number[] | null = null, active = false;
   function bindGroup(slot: string, layout: any, resources: any[]): any {
     var cached = bindGroups[slot];
     if (cached && cached.layout === layout && cached.resources.length === resources.length && cached.resources.every((resource, i) => resource === resources[i])) return cached.group;
@@ -95,7 +108,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
         color: { operation: "add", srcFactor: "zero", dstFactor: "src" }, alpha: { operation: "add", srcFactor: "zero", dstFactor: "one" } } }] },
       primitive: { topology: "triangle-list" } });
     stateBuffer = r.device.createBuffer({ label: "gosx-exposure-state", size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-    paramBuffer = r.device.createBuffer({ label: "gosx-exposure-params", size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    paramBuffer = r.device.createBuffer({ label: "gosx-exposure-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     staging = r.device.createBuffer({ label: "gosx-exposure-readback", size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     paramResource = { buffer: paramBuffer }; stateResource = { buffer: stateBuffer };
   }
@@ -131,6 +144,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
     apply: function(encoder: any, environment: any, target: any, camera: any, nowMS: number): boolean {
       var settings = wgpuAutoExposureSettings(environment && environment.autoExposure);
       if (disposed || !settings || !target || !target.colorView) { active = false; lastAt = -1; return false; }
+      var calibrationScale = wgpuExposureCalibrationScale(environment && environment.autoExposure);
       var r = resources();
       ensure(r);
     var separate = !!target.outputColorView;
@@ -139,7 +153,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
       var reset = cut(camera) || !active;
       active = true; lastAt = nowMS;
       params[0] = dt; params[1] = settings.minExposure; params[2] = settings.maxExposure; params[3] = settings.key;
-      params[4] = settings.speedUp; params[5] = settings.speedDown; params[6] = settings.compensation; params[7] = reset ? 1 : 0;
+      params[4] = settings.speedUp; params[5] = settings.speedDown; params[6] = settings.compensation; params[7] = reset ? 1 : 0; params[8] = calibrationScale;
       r.device.queue.writeBuffer(paramBuffer, 0, params);
       var compute = encoder.beginComputePass({ label: "gosx-exposure-measure" });
       compute.setPipeline(wgpuRequirePipeline(measurePipeline));

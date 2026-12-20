@@ -2,6 +2,7 @@ package navmesh_test
 
 import (
 	"math"
+	"sort"
 	"sync"
 	"testing"
 
@@ -549,4 +550,256 @@ func TestRVOSlopedObstacleSegmentHeightInterpolation(t *testing.T) {
 	if aLowEnd.Position.X >= 3.0 {
 		t.Fatalf("agent at low end of sloped wall (Y~0.6) should avoid wall at X=3, got %+v", aLowEnd.Position)
 	}
+}
+
+func sortSegments(segs [][2]navmesh.Vec3) [][2]navmesh.Vec3 {
+	out := make([][2]navmesh.Vec3, len(segs))
+	copy(out, segs)
+	lessVec := func(a, b navmesh.Vec3) int {
+		if a.X != b.X {
+			if a.X < b.X {
+				return -1
+			}
+			return 1
+		}
+		if a.Y != b.Y {
+			if a.Y < b.Y {
+				return -1
+			}
+			return 1
+		}
+		if a.Z != b.Z {
+			if a.Z < b.Z {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if c := lessVec(out[i][0], out[j][0]); c != 0 {
+			return c < 0
+		}
+		return lessVec(out[i][1], out[j][1]) < 0
+	})
+	return out
+}
+
+func assertSegmentsEqual(t *testing.T, got, want [][2]navmesh.Vec3) {
+	t.Helper()
+	sg := sortSegments(got)
+	sw := sortSegments(want)
+	if len(sg) != len(sw) {
+		t.Fatalf("segment count mismatch: got %d want %d", len(sg), len(sw))
+	}
+	for i := range sg {
+		if sg[i] != sw[i] {
+			t.Fatalf("segment[%d] mismatch:\n got: %+v\nwant: %+v", i, sg[i], sw[i])
+		}
+	}
+}
+
+func TestDynamicNavMeshDirtyRegionsAndBoundarySegmentsInRegion(t *testing.T) {
+	base := buildGridNavMesh(16, 16, 5.0) // [0..80] x [0..80]
+	dyn := navmesh.NewDynamicNavMesh(base)
+	filter := navmesh.DefaultFilter()
+
+	if rev := dyn.Revision(); rev != 1 {
+		t.Fatalf("expected initial revision 1, got %d", rev)
+	}
+	if regs := dyn.DirtyRegions(); len(regs) != 0 {
+		t.Fatalf("expected no pending dirty regions initially, got %+v", regs)
+	}
+
+	// Add two distant obstacles; they should remain separate dirty regions.
+	idA := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 10, Y: 0.5, Z: 10},
+		HalfExtents: navmesh.Vec3{X: 1.5, Y: 1.0, Z: 1.5},
+	})
+	dyn.AddObstacle(navmesh.Obstacle{
+		Kind:     navmesh.ObstacleCylinder,
+		Center:   navmesh.Vec3{X: 70, Y: 0.5, Z: 70},
+		Radius:   1.5,
+		Height:   2.0,
+		Segments: 8,
+	})
+	if dyn.Revision() != 3 {
+		t.Fatalf("expected revision 3 after two adds, got %d", dyn.Revision())
+	}
+	regs := dyn.TakeDirtyRegions()
+	if len(regs) != 2 {
+		t.Fatalf("expected 2 separate dirty regions for distant obstacles, got %d: %+v", len(regs), regs)
+	}
+	if len(dyn.DirtyRegions()) != 0 || dyn.Stats().DirtyRegionCount != 0 {
+		t.Fatalf("expected dirty regions cleared after TakeDirtyRegions")
+	}
+
+	// Local boundary query around obstacle A should be much smaller than full mesh boundaries.
+	fullSegs := dyn.BoundarySegments(filter)
+	localSegs := dyn.BoundarySegmentsInRegion(regs[0], filter)
+	if len(localSegs) == 0 || len(localSegs) >= len(fullSegs)/2 {
+		t.Fatalf("expected small local boundary segment query, got %d of %d", len(localSegs), len(fullSegs))
+	}
+
+	// Move obstacle A far away -> old and new dirty regions tracked.
+	if !dyn.UpdateObstacle(idA, navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 40, Y: 0.5, Z: 40},
+		HalfExtents: navmesh.Vec3{X: 1.5, Y: 1.0, Z: 1.5},
+	}) {
+		t.Fatal("UpdateObstacle failed")
+	}
+	moveRegs := dyn.DirtyRegions()
+	if len(moveRegs) != 2 {
+		t.Fatalf("expected 2 dirty regions (old and new) after distant move, got %+v", moveRegs)
+	}
+	dyn.ClearDirtyRegions()
+	if len(dyn.DirtyRegions()) != 0 {
+		t.Fatalf("expected ClearDirtyRegions to clear pending regions")
+	}
+	if dyn.Revision() != 4 {
+		t.Fatalf("ClearDirtyRegions must not reset revision, got %d", dyn.Revision())
+	}
+}
+
+func TestCrowdIncrementalDirtyRegionObstacleSyncMatchesFullRebuild(t *testing.T) {
+	base := buildGridNavMesh(16, 16, 5.0) // 256 base polys
+	dyn := navmesh.NewDynamicNavMesh(base)
+	filter := navmesh.DefaultFilter()
+
+	crowd := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0, Filter: filter})
+	crowd.SyncObstaclesFromDynamicNavMesh(dyn)
+	st := crowd.SyncStats()
+	if st.FullRebuilds != 1 || st.IncrementalSyncs != 0 {
+		t.Fatalf("expected 1 full rebuild on initial sync, got %+v", st)
+	}
+	assertSegmentsEqual(t, crowd.ActiveObstacleSegments(), dyn.BoundarySegments(filter))
+
+	// No-op sync when revision unchanged.
+	crowd.SyncObstaclesFromDynamicNavMesh(dyn)
+	st = crowd.SyncStats()
+	if st.SkippedSyncs != 1 || st.FullRebuilds != 1 || st.IncrementalSyncs != 0 {
+		t.Fatalf("expected skipped sync on unchanged revision, got %+v", st)
+	}
+
+	totalPolys := len(dyn.Mesh().Polys)
+	checkIncremental := func(label string) {
+		t.Helper()
+		prevInc := crowd.SyncStats().IncrementalSyncs
+		crowd.SyncObstaclesFromDynamicNavMesh(dyn)
+		cur := crowd.SyncStats()
+		if cur.FullRebuilds != 1 {
+			t.Fatalf("%s: expected no additional full rebuild, got %+v", label, cur)
+		}
+		if cur.IncrementalSyncs != prevInc+1 {
+			t.Fatalf("%s: expected IncrementalSyncs=%d, got %+v", label, prevInc+1, cur)
+		}
+		if cur.LastDirtyPolys == 0 || cur.LastDirtyPolys >= totalPolys/2 {
+			t.Fatalf("%s: expected local dirty poly update, got %d of %d", label, cur.LastDirtyPolys, totalPolys)
+		}
+		want := dyn.BoundarySegments(filter)
+		assertSegmentsEqual(t, crowd.ActiveObstacleSegments(), want)
+		if cur.ActiveSegments != len(want) {
+			t.Fatalf("%s: ActiveSegments=%d want %d", label, cur.ActiveSegments, len(want))
+		}
+	}
+
+	idBox := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 40, Y: 0.5, Z: 40},
+		HalfExtents: navmesh.Vec3{X: 2.0, Y: 1.0, Z: 2.0},
+	})
+	checkIncremental("add box")
+
+	dyn.UpdateObstacle(idBox, navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 42.5, Y: 0.5, Z: 40},
+		HalfExtents: navmesh.Vec3{X: 2.0, Y: 1.0, Z: 2.0},
+		Yaw:         0.35,
+	})
+	checkIncremental("move & rotate box")
+
+	idCyl := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:     navmesh.ObstacleCylinder,
+		Center:   navmesh.Vec3{X: 15, Y: 0.5, Z: 15},
+		Radius:   1.5,
+		Height:   2.0,
+		Segments: 8,
+	})
+	checkIncremental("add cylinder")
+
+	// Multiple mutations batched before a single incremental crowd sync.
+	dyn.UpdateObstacle(idCyl, navmesh.Obstacle{
+		Kind:     navmesh.ObstacleCylinder,
+		Center:   navmesh.Vec3{X: 18, Y: 0.5, Z: 18},
+		Radius:   1.5,
+		Height:   2.0,
+		Segments: 8,
+	})
+	dyn.RemoveObstacle(idBox)
+	checkIncremental("batch update+remove")
+
+	// Verify agent actually avoids the remaining moved cylinder.
+	aid := crowd.AddAgent(navmesh.CrowdAgent{
+		Position:          navmesh.Vec3{X: 12, Y: 0, Z: 18.2},
+		PreferredVelocity: navmesh.Vec3{X: 3.0, Z: 0},
+		Radius:            0.4,
+		MaxSpeed:          3.0,
+		TimeHorizonObst:   1.2,
+	})
+	for step := 0; step < 80; step++ {
+		ag, _ := crowd.Agent(aid)
+		dir := navmesh.Vec3{X: 26, Y: 0, Z: 18.2}.Sub(ag.Position)
+		if d := dir.Len(); d > 0.05 {
+			crowd.SetPreferredVelocity(aid, dir.Mul(math.Min(ag.MaxSpeed, d*5)/d))
+		}
+		crowd.Step(1.0 / 30.0)
+	}
+	ag, _ := crowd.Agent(aid)
+	if ag.Position.DistanceXZ(navmesh.Vec3{X: 18, Z: 18}) < 1.3 {
+		t.Fatalf("agent walked into incrementally synced cylinder: pos=%+v", ag.Position)
+	}
+
+	dyn.RemoveObstacle(idCyl)
+	checkIncremental("remove cylinder")
+}
+
+func TestCrowdIncrementalSyncMultiCrowdAndHistoryOverflow(t *testing.T) {
+	base := buildGridNavMesh(10, 10, 5.0)
+	dyn := navmesh.NewDynamicNavMesh(base)
+	filter := navmesh.DefaultFilter()
+
+	fast := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0, Filter: filter})
+	slow := navmesh.NewCrowd(navmesh.CrowdConfig{CellSize: 4.0, Filter: filter})
+	fast.SyncObstaclesFromDynamicNavMesh(dyn)
+	slow.SyncObstaclesFromDynamicNavMesh(dyn)
+
+	id := dyn.AddObstacle(navmesh.Obstacle{
+		Kind:        navmesh.ObstacleBox,
+		Center:      navmesh.Vec3{X: 25, Y: 0.5, Z: 25},
+		HalfExtents: navmesh.Vec3{X: 1.5, Y: 1.0, Z: 1.5},
+	})
+	fast.SyncObstaclesFromDynamicNavMesh(dyn)
+	assertSegmentsEqual(t, fast.ActiveObstacleSegments(), dyn.BoundarySegments(filter))
+
+	// Move more than maxDirtyHistory (128) times without syncing slow.
+	for i := 0; i < 140; i++ {
+		dyn.UpdateObstacle(id, navmesh.Obstacle{
+			Kind:        navmesh.ObstacleBox,
+			Center:      navmesh.Vec3{X: 15 + float64(i%20)*1.0, Y: 0.5, Z: 25},
+			HalfExtents: navmesh.Vec3{X: 1.5, Y: 1.0, Z: 1.5},
+		})
+		fast.SyncObstaclesFromDynamicNavMesh(dyn)
+	}
+	assertSegmentsEqual(t, fast.ActiveObstacleSegments(), dyn.BoundarySegments(filter))
+	if fast.SyncStats().FullRebuilds != 1 {
+		t.Fatalf("expected fast crowd to stay incremental, got %+v", fast.SyncStats())
+	}
+
+	slow.SyncObstaclesFromDynamicNavMesh(dyn)
+	if slow.SyncStats().FullRebuilds != 2 {
+		t.Fatalf("expected slow crowd to fall back to full rebuild after history overflow, got %+v", slow.SyncStats())
+	}
+	assertSegmentsEqual(t, slow.ActiveObstacleSegments(), dyn.BoundarySegments(filter))
 }

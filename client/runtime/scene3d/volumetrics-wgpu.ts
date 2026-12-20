@@ -1,16 +1,20 @@
 // WebGPU 3D Froxel Volumetric Fog and God-Rays compute pipeline (window.__gosx_scene3d_volumetrics_wgpu_api).
 interface VolumetricLightInput { kind?: string; position?: number[]; direction?: number[]; color?: number[]; intensity?: number; range?: number; spotAngle?: number; }
+interface VolumetricDenoiseConfigInput { enabled?: boolean; depthSigma?: number; spatialSigma?: number; radius?: number; strength?: number; }
+interface VolumetricDenoiseConfig { enabled: boolean; depthSigma: number; spatialSigma: number; radius: number; strength: number; }
+interface VolumetricParallelIntegrationPlan { blockSize: number; blockCount: number; grid: [number, number, number]; workgroups: [number, number, number]; }
 interface VolumetricConfigInput {
   enabled?: boolean; gridWidth?: number; gridHeight?: number; gridDepth?: number; near?: number; far?: number; depthDistribution?: number;
   baseDensity?: number; heightFalloff?: number; baseHeight?: number; anisotropy?: number; albedo?: number[]; ambientColor?: number[]; ambientIntensity?: number;
   sunColor?: number[]; sunDirection?: number[]; sunIntensity?: number; temporalBlend?: number; jitter?: boolean; extinctionScale?: number; godRaysIntensity?: number;
+  parallelIntegration?: boolean; integrationBlockSize?: number; denoise?: boolean | VolumetricDenoiseConfigInput;
   lights?: VolumetricLightInput[];
 }
 interface VolumetricsHostOptions { inlineTiming?: boolean; }
 interface VolumetricsCreateOptions { host?: VolumetricsHostOptions; config?: VolumetricConfigInput; labelPrefix?: string; }
 interface VolumetricsFrameInput {
   host?: VolumetricsHostOptions; config?: VolumetricConfigInput; invViewProj?: Float32Array | number[]; prevViewProj?: Float32Array | number[];
-  cameraPos?: number[]; prevCameraPos?: number[]; shadowView?: any; shadowSampler?: any; shadowMatrix?: Float32Array | number[];
+  cameraPos?: number[]; prevCameraPos?: number[]; depthView?: any; shadowView?: any; shadowSampler?: any; shadowMatrix?: Float32Array | number[];
   viewMatrix?: ArrayLike<number>; shadowSlotData?: Float32Array; cascadeSplits?: ArrayLike<number>;
   shadowLayer?: number; shadowBias?: number; skyTransmittanceLUT?: any; skyTransmittanceView?: any; skyViewLUT?: any; skyAerialLUT?: any; skyScatteringView?: any; skyLUTStrength?: number;
   timestampWrites?: Record<string, unknown>;
@@ -29,6 +33,8 @@ const VOL_UNIFORM_FLOATS = 64;
 // The packed ShadowCascades slot produced by wgpuPackShadowUniforms.
 const VOL_SHADOW_SLOT_FLOATS = 100;
 const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
+const VOL_DENOISE_FLOATS = 8;
+const VOL_PARALLEL_BLOCK_SIZE = 64;
 
 (function () {
   const WGSL_FROXEL_COMMON = [
@@ -148,6 +154,91 @@ const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
     "textureStore(integratedOut, vec3i(i32(gid.x), i32(gid.y), i32(z)), vec4f(al, tr)); } }",
   ].join("\n");
 
+  const WGSL_FROXEL_RAYMARCH_PARALLEL_COMPUTE = [
+    WGSL_FROXEL_COMMON,
+    "@group(0) @binding(0) var<uniform> params: FroxelParams; @group(0) @binding(1) var accumTex: texture_3d<f32>; @group(0) @binding(2) var integratedOut: texture_storage_3d<rgba16float, write>;",
+    "const FROXEL_SCAN_BLOCK: u32 = 64u;",
+    "var<workgroup> scanL: array<vec3f, 64>;",
+    "var<workgroup> scanT: array<f32, 64>;",
+    "@compute @workgroup_size(64, 1, 1) fn raymarchParallelMain(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {",
+    "let dm = textureDimensions(integratedOut); let inXY = wid.x < dm.x && wid.y < dm.y; let ns = f32(dm.z);",
+    "var carryL = vec3f(0.0); var carryT = 1.0;",
+    "let numBlocks = (dm.z + FROXEL_SCAN_BLOCK - 1u) / FROXEL_SCAN_BLOCK;",
+    "for (var b = 0u; b < numBlocks; b = b + 1u) {",
+    "  let z = b * FROXEL_SCAN_BLOCK + lid;",
+    "  var segL = vec3f(0.0); var segT = 1.0;",
+    "  if (inXY && z < dm.z) {",
+    "    let sampleVal = textureLoad(accumTex, vec3i(i32(wid.x), i32(wid.y), i32(z)), 0);",
+    "    let sr = clamp(select(vec3f(0.0), sampleVal.rgb, sampleVal.rgb == sampleVal.rgb), vec3f(0.0), vec3f(64.0));",
+    "    let dz = max(0.0, froxelSliceDepth(f32(z) + 1.0, ns, params.gridParams.w, params.depthParams.x, params.depthParams.y) - froxelSliceDepth(f32(z), ns, params.gridParams.w, params.depthParams.x, params.depthParams.y));",
+    "    let sigma = clamp(select(0.0, sampleVal.a, sampleVal.a == sampleVal.a), 0.0, 64.0);",
+    "    let st = exp(-sigma * dz);",
+    "    let wt = select(dz * (1.0 - 0.5 * sigma * dz), (1.0 - st) / max(sigma, 1e-5), sigma > 1e-5);",
+    "    segL = clamp(sr * wt, vec3f(0.0), vec3f(64.0)); segT = clamp(st, 0.0, 1.0);",
+    "  }",
+    "  scanL[lid] = segL; scanT[lid] = segT; workgroupBarrier();",
+    "  for (var stride = 1u; stride < FROXEL_SCAN_BLOCK; stride = stride << 1u) {",
+    "    var nextL = scanL[lid]; var nextT = scanT[lid];",
+    "    if (lid >= stride) {",
+    "      let pL = scanL[lid - stride]; let pT = scanT[lid - stride];",
+    "      nextL = clamp(pL + pT * nextL, vec3f(0.0), vec3f(64.0));",
+    "      nextT = clamp(pT * nextT, 0.0, 1.0);",
+    "    }",
+    "    workgroupBarrier(); scanL[lid] = nextL; scanT[lid] = nextT; workgroupBarrier();",
+    "  }",
+    "  let prefixL = clamp(carryL + carryT * scanL[lid], vec3f(0.0), vec3f(64.0));",
+    "  let prefixT = clamp(carryT * scanT[lid], 0.0, 1.0);",
+    "  if (inXY && z < dm.z) { textureStore(integratedOut, vec3i(i32(wid.x), i32(wid.y), i32(z)), vec4f(prefixL, prefixT)); }",
+    "  let blockL = scanL[FROXEL_SCAN_BLOCK - 1u]; let blockT = scanT[FROXEL_SCAN_BLOCK - 1u];",
+    "  carryL = clamp(carryL + carryT * blockL, vec3f(0.0), vec3f(64.0));",
+    "  carryT = clamp(carryT * blockT, 0.0, 1.0);",
+    "  workgroupBarrier();",
+    "} }",
+  ].join("\n");
+
+  const WGSL_FROXEL_DENOISE_XY_COMPUTE = [
+    WGSL_FROXEL_COMMON,
+    "struct FroxelDenoiseParams { cfg: vec4f, flags: vec4f, };",
+    "@group(0) @binding(0) var<uniform> params: FroxelParams;",
+    "@group(0) @binding(1) var<uniform> denoise: FroxelDenoiseParams;",
+    "@group(0) @binding(2) var srcTex: texture_3d<f32>;",
+    "@group(0) @binding(3) var depthTex: texture_depth_2d;",
+    "@group(0) @binding(4) var dstOut: texture_storage_3d<rgba16float, write>;",
+    "fn froxelLinearDepth(uv: vec2f) -> f32 {",
+    "  let dd = vec2i(textureDimensions(depthTex));",
+    "  let d = textureLoad(depthTex, clamp(vec2i(uv * vec2f(dd)), vec2i(0), max(dd - vec2i(1), vec2i(0))), 0);",
+    "  let wp = params.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);",
+    "  let pw = select(max(abs(wp.w), 1e-5), -max(abs(wp.w), 1e-5), wp.w < 0.0);",
+    "  return select(params.depthParams.x, length(wp.xyz / pw - params.cameraPos.xyz), d < 0.99999);",
+    "}",
+    "@compute @workgroup_size(4, 4, 4) fn denoiseMain(@builtin(global_invocation_id) gid: vec3u) {",
+    "let dm = textureDimensions(dstOut); if (gid.x >= dm.x || gid.y >= dm.y || gid.z >= dm.z) { return; }",
+    "let rawC = textureLoad(srcTex, vec3i(gid), 0); let c = clamp(select(vec4f(0.0), rawC, rawC == rawC), vec4f(0.0), vec4f(64.0));",
+    "let strength = clamp(denoise.cfg.w, 0.0, 1.0); if (strength <= 0.001) { textureStore(dstOut, vec3i(gid), c); return; }",
+    "let depthSigma = max(denoise.cfg.x, 0.001); let spatialSigma = max(denoise.cfg.y, 0.25);",
+    "let radius = clamp(i32(denoise.cfg.z + 0.5), 1, 3); let useDepth = denoise.flags.x > 0.5;",
+    "let invTwoSig2 = 1.0 / max(2.0 * spatialSigma * spatialSigma, 0.001);",
+    "let cuv = (vec2f(gid.xy) + 0.5) / vec2f(dm.xy); let cvz = select(froxelSliceDepth(f32(gid.z) + 0.5, f32(dm.z), params.gridParams.w, params.depthParams.x, params.depthParams.y), froxelLinearDepth(cuv), useDepth);",
+    "let depthScale = max(depthSigma * max(cvz, 1.0), 0.01);",
+    "var sum = c; var wsum = 1.0;",
+    "for (var oy = -3; oy <= 3; oy = oy + 1) {",
+    "  if (abs(oy) > radius) { continue; }",
+    "  for (var ox = -3; ox <= 3; ox = ox + 1) {",
+    "    if (abs(ox) > radius || (ox == 0 && oy == 0)) { continue; }",
+    "    let nc = clamp(vec2i(gid.xy) + vec2i(ox, oy), vec2i(0), max(vec2i(dm.xy) - vec2i(1), vec2i(0)));",
+    "    let rawN = textureLoad(srcTex, vec3i(nc.x, nc.y, i32(gid.z)), 0);",
+    "    let n = clamp(select(vec4f(0.0), rawN, rawN == rawN), vec4f(0.0), vec4f(64.0));",
+    "    let ws = exp(-f32(ox * ox + oy * oy) * invTwoSig2);",
+    "    var wd = 1.0;",
+    "    if (useDepth) { let nvz = froxelLinearDepth((vec2f(nc) + 0.5) / vec2f(dm.xy)); wd = exp(-abs(nvz - cvz) / depthScale); }",
+    "    let wa = exp(-abs(n.a - c.a) / max(0.05 + c.a * 0.5, 0.01));",
+    "    let w = ws * wd * wa; sum = sum + n * w; wsum = wsum + w;",
+    "  }",
+    "}",
+    "let filtered = clamp(sum / max(wsum, 1e-5), vec4f(0.0), vec4f(64.0));",
+    "textureStore(dstOut, vec3i(gid), mix(c, filtered, strength)); }",
+  ].join("\n");
+
   const WGSL_FROXEL_FULLSCREEN_VERTEX = [
     "struct FroxelVertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f };",
     "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> FroxelVertexOut { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return FroxelVertexOut(vec4f(p[i], 0.0, 1.0), vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5)); }",
@@ -174,26 +265,30 @@ const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
     const paramFloats = new Float32Array(VOL_UNIFORM_FLOATS);
     const extraFloats = new Float32Array(VOL_EXTRA_FLOATS);
     const lightFloats = new Float32Array(VOL_MAX_LIGHTS * 12);
+    const denoiseFloats = new Float32Array(VOL_DENOISE_FLOATS);
 
     let disposed = false, grid: [number, number, number] = volNormalizeGrid(defaultCfg), fc = 0, hi = 0;
     let prevCam: number[] | undefined;
-    let pBuf: any = null, lBuf: any = null, lSamp: any = null, sSamp: any = null, kSamp: any = null;
-    let fbS: any = null, fbSV: any = null, fbK: any = null, fbKV: any = null;
-    let iL: any = null, iP: any = null, tL: any = null, tP: any = null, rL: any = null, rP: any = null, cL: any = null, cP: any = null, cFmt = "";
-    let rawT: any = null, rawV: any = null, intT: any = null, intV: any = null;
+    let pBuf: any = null, lBuf: any = null, dBuf: any = null, dBufBinding: any = null, lSamp: any = null, sSamp: any = null, kSamp: any = null;
+    let fbS: any = null, fbSV: any = null, fbK: any = null, fbKV: any = null, fbD: any = null, fbDV: any = null;
+    let iL: any = null, iP: any = null, tL: any = null, tP: any = null, rL: any = null, rP: any = null, rpP: any = null, dL: any = null, dP: any = null, cL: any = null, cP: any = null, cFmt = "";
+    let rawT: any = null, rawV: any = null, intT: any = null, intV: any = null, dnT: any = null, dnV: any = null;
     let hT: [any, any] = [null, null], hV: [any, any] = [null, null];
     let bgI: VolBGCache = { bg: null, keys: [] }, bgT: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
-    let bgR: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgC: VolBGCache = { bg: null, keys: [] };
+    let bgD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
+    let bgR: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgRD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
+    let bgRP: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgRPD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
+    let bgC: VolBGCache = { bg: null, keys: [] };
 
-    function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgR[0], bgR[1], bgC]) { c.bg = null; c.keys = []; } }
+    function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgD[0], bgD[1], bgR[0], bgR[1], bgRD[0], bgRD[1], bgRP[0], bgRP[1], bgRPD[0], bgRPD[1], bgC]) { c.bg = null; c.keys = []; } }
     const tu = volTextureUsage();
     function mk3d(device: any, name: string, g: [number, number, number], extra: number) {
       const texture = device.createTexture({ label: prefix + name, dimension: "3d", size: g, format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING | extra });
       return [texture, texture.createView({ dimension: "3d" })];
     }
     function dropVols() {
-      for (const t of [rawT, intT, hT[0], hT[1]]) if (t && t.destroy) t.destroy();
-      rawT = rawV = intT = intV = null; hT = [null, null]; hV = [null, null]; clearBGs();
+      for (const t of [rawT, intT, dnT, hT[0], hT[1]]) if (t && t.destroy) t.destroy();
+      rawT = rawV = intT = intV = dnT = dnV = null; hT = [null, null]; hV = [null, null]; clearBGs();
     }
     function ensureVols(device: any, g: [number, number, number]) {
       if (rawT && grid[0] === g[0] && grid[1] === g[1] && grid[2] === g[2]) return;
@@ -222,30 +317,45 @@ const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
       [tL, tP] = mk("temporal", WGSL_FROXEL_TEMPORAL_COMPUTE, [u, t3, t3, flt, st3, u]);
       [rL, rP] = mk("raymarch", WGSL_FROXEL_RAYMARCH_COMPUTE, [u, t3, st3]);
     }
+    function ensureParallelRaymarch(device: any) {
+      rpP = volEnsureParallelRaymarchPipeline(device, prefix, rL, rpP);
+    }
+    function ensureDenoise(device: any, g: [number, number, number]) {
+      const res = volEnsureDenoiseResources(device, prefix, tu, g, { dBuf, dBufBinding, fbD, fbDV, dL, dP, dnT, dnV });
+      dBuf = res.dBuf; dBufBinding = res.dBufBinding; fbD = res.fbD; fbDV = res.fbDV; dL = res.dL; dP = res.dP; dnT = res.dnT; dnV = res.dnV;
+    }
     function ensureComp(device: any, format: string) {
-      if (cP && cFmt === format) return;
-      const F = volShaderStage().FRAGMENT;
-      if (!cL) cL = device.createBindGroupLayout({ label: prefix + "composite", entries: [{ binding: 0, visibility: F, buffer: { type: "uniform" } }, { binding: 1, visibility: F, texture: { sampleType: "float" } }, { binding: 2, visibility: F, texture: { sampleType: "depth" } }, { binding: 3, visibility: F, texture: { sampleType: "float", viewDimension: "3d" } }, { binding: 4, visibility: F, sampler: { type: "filtering" } }] });
-      const mod = device.createShaderModule({ label: prefix + "composite", code: WGSL_FROXEL_FULLSCREEN_VERTEX + "\n" + WGSL_FROXEL_COMPOSITE_FRAGMENT });
-      cP = device.createRenderPipeline({ label: prefix + "composite", layout: device.createPipelineLayout({ bindGroupLayouts: [cL] }), vertex: { module: mod, entryPoint: "vertexMain" }, fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format }] }, primitive: { topology: "triangle-list" } });
-      cFmt = format;
+      const res = volEnsureCompositeResources(device, prefix, format, { cL, cP, cFmt });
+      cL = res.cL; cP = res.cP; cFmt = res.cFmt;
     }
 
-    function dispatchComputePasses(device: any, encoder: any, inlineTiming: boolean, frame: VolumetricsFrameInput | undefined): void {
+    function dispatchComputePasses(device: any, encoder: any, inlineTiming: boolean, frame: VolumetricsFrameInput | undefined, cfg: VolumetricConfigInput): void {
       const tsMap = frame?.timestampWrites, readHist = hV[hi]!, writeHist = hV[hi ^ 1]!;
       const gx4 = Math.ceil(grid[0] / 4), gy4 = Math.ceil(grid[1] / 4), gz4 = Math.ceil(grid[2] / 4);
       const sView = frame?.shadowView || fbSV, sSampArg = frame?.shadowSampler || sSamp;
       const [skyTrans, skyView] = volSkyViews(frame, fbKV);
-      const runComp = (nm: string, pipe: any, bgl: any, cache: VolBGCache, resList: any[], wx: number, wy: number, wz: number) => {
-        const desc: any = { label: prefix + nm }, ts = tsMap?.[nm];
-        if (ts && !inlineTiming) desc.timestampWrites = ts;
-        const pass = encoder.beginComputePass(desc);
-        pass.setPipeline(pipe); pass.setBindGroup(0, volBindGroup(device, cache, bgl, resList, pBuf, lBuf));
-        pass.dispatchWorkgroups(wx, wy, wz); pass.end();
-      };
+      const denoiseCfg = volNormalizeDenoiseConfig(cfg);
+      const useParallel = Boolean(cfg.parallelIntegration);
+      const runCtx = { device, prefix, inlineTiming, tsMap, pBuf, lBuf };
+      const runComp = (nm: string, pipe: any, bgl: any, cache: VolBGCache, resList: any[], wx: number, wy: number, wz: number) =>
+        volRunComputePass(encoder, runCtx, { name: nm, pipeline: pipe, layout: bgl, cache, resources: resList, workgroups: [wx, wy, wz] });
       runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra"], gx4, gy4, gz4);
       runComp("temporal", tP, tL, bgT[hi], [pBuf, rawV, readHist, lSamp, writeHist, "extra"], gx4, gy4, gz4);
-      runComp("raymarch", rP, rL, bgR[hi], [pBuf, writeHist, intV], Math.ceil(grid[0] / 8), Math.ceil(grid[1] / 8), 1);
+      let raymarchSrc = writeHist;
+      if (denoiseCfg.enabled) {
+        ensureDenoise(device, grid);
+        volPackDenoiseParams(denoiseFloats, denoiseCfg, Boolean(frame?.depthView));
+        device.queue.writeBuffer(dBuf, 0, denoiseFloats);
+        runComp("denoise", dP, dL, bgD[hi], [pBuf, dBufBinding, writeHist, frame?.depthView || fbDV, dnV], gx4, gy4, gz4);
+        raymarchSrc = dnV;
+      }
+      if (useParallel) {
+        ensureParallelRaymarch(device);
+        const plan = volParallelIntegrationPlan(grid, VOL_PARALLEL_BLOCK_SIZE);
+        runComp("raymarch", rpP, rL, denoiseCfg.enabled ? bgRPD[hi] : bgRP[hi], [pBuf, raymarchSrc, intV], plan.workgroups[0], plan.workgroups[1], plan.workgroups[2]);
+      } else {
+        runComp("raymarch", rP, rL, denoiseCfg.enabled ? bgRD[hi] : bgR[hi], [pBuf, raymarchSrc, intV], Math.ceil(grid[0] / 8), Math.ceil(grid[1] / 8), 1);
+      }
       hi ^= 1;
     }
 
@@ -270,7 +380,7 @@ const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
         device.queue.writeBuffer(pBuf, 0, paramFloats);
         device.queue.writeBuffer(lBuf, 0, lightFloats);
         if (volNeedsExtraUniforms(fc, frame, extraFloats)) device.queue.writeBuffer(lBuf, VOL_MAX_LIGHTS * 48, extraFloats);
-        dispatchComputePasses(device, encoder, volInlineTiming(frame, opts), frame);
+        dispatchComputePasses(device, encoder, volInlineTiming(frame, opts), frame, cfg);
         return true;
       },
       composite: (encoder: any, inputView: any, depthView: any, outputView: any, compOpts?: VolumetricsCompositeOptions): boolean => {
@@ -290,8 +400,8 @@ const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
       dispose: () => {
         if (disposed) return;
         disposed = true; dropVols();
-        for (const r of [pBuf, lBuf, fbS, fbK]) r?.destroy?.();
-        pBuf = lBuf = fbS = fbSV = fbK = fbKV = iP = tP = rP = cP = null;
+        for (const r of [pBuf, lBuf, dBuf, fbS, fbK, fbD]) r?.destroy?.();
+        pBuf = lBuf = dBuf = dBufBinding = fbS = fbSV = fbK = fbKV = fbD = fbDV = iP = tP = rP = rpP = dP = dL = cP = null;
       },
       isDisposed: () => disposed,
     };
@@ -301,8 +411,13 @@ const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
     WGSL_FROXEL_INJECT_COMPUTE,
     WGSL_FROXEL_TEMPORAL_COMPUTE,
     WGSL_FROXEL_RAYMARCH_COMPUTE,
+    WGSL_FROXEL_RAYMARCH_PARALLEL_COMPUTE,
+    WGSL_FROXEL_DENOISE_XY_COMPUTE,
     WGSL_FROXEL_FULLSCREEN_VERTEX,
     WGSL_FROXEL_COMPOSITE_FRAGMENT,
+    volNormalizeDenoiseConfig,
+    volParallelIntegrationPlan,
+    volPackDenoiseParams,
     createVolumetrics,
   };
 })();
@@ -458,4 +573,92 @@ function volNeedsExtraUniforms(fc: number, frame: VolumetricsFrameInput | undefi
 }
 function volInlineTiming(frame?: VolumetricsFrameInput, opts?: VolumetricsCreateOptions) {
   return Boolean(frame?.host?.inlineTiming || opts?.host?.inlineTiming);
+}
+function volNormalizeDenoiseConfig(cfg?: VolumetricConfigInput): VolumetricDenoiseConfig {
+  const raw = cfg?.denoise;
+  if (!raw) return { enabled: false, depthSigma: 0.12, spatialSigma: 1.15, radius: 1, strength: 0.75 };
+  if (raw === true) return { enabled: true, depthSigma: 0.12, spatialSigma: 1.15, radius: 1, strength: 0.75 };
+  return {
+    enabled: raw.enabled !== false,
+    depthSigma: volClamp(raw.depthSigma, 0.001, 10, 0.12),
+    spatialSigma: volClamp(raw.spatialSigma, 0.25, 8, 1.15),
+    radius: Math.round(volClamp(raw.radius, 1, 3, 1)),
+    strength: volClamp(raw.strength, 0, 1, 0.75),
+  };
+}
+function volPackDenoiseParams(out: Float32Array, denoise: VolumetricDenoiseConfig, hasDepth: boolean): void {
+  out[0] = volClamp(denoise.depthSigma, 0.001, 10, 0.12);
+  out[1] = volClamp(denoise.spatialSigma, 0.25, 8, 1.15);
+  out[2] = Math.round(volClamp(denoise.radius, 1, 3, 1));
+  out[3] = volClamp(denoise.strength, 0, 1, 0.75);
+  out[4] = hasDepth ? 1 : 0;
+  out[5] = 0; out[6] = 0; out[7] = 0;
+}
+function volEnsureParallelRaymarchPipeline(device: any, prefix: string, rL: any, rpP: any) {
+  if (rpP) return rpP;
+  const api = (window as any).__gosx_scene3d_volumetrics_wgpu_api;
+  return device.createComputePipeline({ label: prefix + "raymarch-parallel", layout: device.createPipelineLayout({ bindGroupLayouts: [rL] }), compute: { module: device.createShaderModule({ label: prefix + "raymarch-parallel", code: api.WGSL_FROXEL_RAYMARCH_PARALLEL_COMPUTE }), entryPoint: "raymarchParallelMain" } });
+}
+function volEnsureCompositeResources(device: any, prefix: string, format: string, cur: { cL: any; cP: any; cFmt: string }) {
+  let { cL, cP, cFmt } = cur;
+  if (cP && cFmt === format) return cur;
+  const F = volShaderStage().FRAGMENT;
+  const api = (window as any).__gosx_scene3d_volumetrics_wgpu_api;
+  if (!cL) cL = device.createBindGroupLayout({ label: prefix + "composite", entries: [{ binding: 0, visibility: F, buffer: { type: "uniform" } }, { binding: 1, visibility: F, texture: { sampleType: "float" } }, { binding: 2, visibility: F, texture: { sampleType: "depth" } }, { binding: 3, visibility: F, texture: { sampleType: "float", viewDimension: "3d" } }, { binding: 4, visibility: F, sampler: { type: "filtering" } }] });
+  const mod = device.createShaderModule({ label: prefix + "composite", code: api.WGSL_FROXEL_FULLSCREEN_VERTEX + "\n" + api.WGSL_FROXEL_COMPOSITE_FRAGMENT });
+  cP = device.createRenderPipeline({ label: prefix + "composite", layout: device.createPipelineLayout({ bindGroupLayouts: [cL] }), vertex: { module: mod, entryPoint: "vertexMain" }, fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format }] }, primitive: { topology: "triangle-list" } });
+  cFmt = format;
+  return { cL, cP, cFmt };
+}
+function volEnsureDenoiseResources(
+  device: any,
+  prefix: string,
+  tu: any,
+  g: [number, number, number],
+  cur: { dBuf: any; dBufBinding: any; fbD: any; fbDV: any; dL: any; dP: any; dnT: any; dnV: any }
+) {
+  let { dBuf, dBufBinding, fbD, fbDV, dL, dP, dnT, dnV } = cur;
+  if (!dP) {
+    const bu = volBufferUsage();
+    const C = volShaderStage().COMPUTE;
+    const api = (window as any).__gosx_scene3d_volumetrics_wgpu_api;
+    dBuf = device.createBuffer({ label: prefix + "denoise-params", size: VOL_DENOISE_FLOATS * 4, usage: bu.UNIFORM | bu.COPY_DST });
+    dBufBinding = { buffer: dBuf, offset: 0, size: VOL_DENOISE_FLOATS * 4 };
+    fbD = device.createTexture({ label: prefix + "fb-d", dimension: "2d", size: [1, 1, 1], format: "depth32float", usage: tu.TEXTURE_BINDING });
+    fbDV = fbD.createView();
+    const u = { visibility: C, buffer: { type: "uniform" } }, st3 = { visibility: C, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "3d" } }, t3 = { visibility: C, texture: { sampleType: "float", viewDimension: "3d" } }, td2 = { visibility: C, texture: { sampleType: "depth", viewDimension: "2d" } };
+    dL = device.createBindGroupLayout({ label: prefix + "denoise", entries: [u, u, t3, td2, st3].map((o, binding) => Object.assign({ binding }, o)) });
+    dP = device.createComputePipeline({ label: prefix + "denoise", layout: device.createPipelineLayout({ bindGroupLayouts: [dL] }), compute: { module: device.createShaderModule({ label: prefix + "denoise", code: api.WGSL_FROXEL_DENOISE_XY_COMPUTE }), entryPoint: "denoiseMain" } });
+  }
+  if (!dnT) {
+    dnT = device.createTexture({ label: prefix + "denoise", dimension: "3d", size: g, format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING });
+    dnV = dnT.createView({ dimension: "3d" });
+  }
+  return { dBuf, dBufBinding, fbD, fbDV, dL, dP, dnT, dnV };
+}
+function volRunComputePass(
+  encoder: any,
+  ctx: { device: any; prefix: string; inlineTiming: boolean; tsMap: any; pBuf: any; lBuf: any },
+  desc: { name: string; pipeline: any; layout: any; cache: VolBGCache; resources: any[]; workgroups: [number, number, number] }
+): void {
+  const passDesc: any = { label: ctx.prefix + desc.name };
+  const ts = ctx.tsMap?.[desc.name];
+  if (ts && !ctx.inlineTiming) passDesc.timestampWrites = ts;
+  const pass = encoder.beginComputePass(passDesc);
+  pass.setPipeline(desc.pipeline);
+  pass.setBindGroup(0, volBindGroup(ctx.device, desc.cache, desc.layout, desc.resources, ctx.pBuf, ctx.lBuf));
+  pass.dispatchWorkgroups(desc.workgroups[0], desc.workgroups[1], desc.workgroups[2]);
+  pass.end();
+}
+function volParallelIntegrationPlan(grid: [number, number, number], blockSize: number = VOL_PARALLEL_BLOCK_SIZE): VolumetricParallelIntegrationPlan {
+  const requested = Math.max(16, Math.min(256, Math.round(volClamp(blockSize, 16, 256, VOL_PARALLEL_BLOCK_SIZE))));
+  let normalized = 16;
+  while (normalized * 2 <= requested) normalized *= 2;
+  const g: [number, number, number] = [Math.max(1, grid[0] | 0), Math.max(1, grid[1] | 0), Math.max(1, grid[2] | 0)];
+  return {
+    blockSize: normalized,
+    blockCount: Math.max(1, Math.ceil(g[2] / normalized)),
+    grid: g,
+    workgroups: [g[0], g[1], 1],
+  };
 }

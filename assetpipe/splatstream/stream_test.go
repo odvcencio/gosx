@@ -179,3 +179,104 @@ func BenchmarkWriteMillion(b *testing.B) {
 		}
 	}
 }
+
+func TestStaticManifestOmitsDynamicMetadata(t *testing.T) {
+	var b bytes.Buffer
+	m, err := Write(&b, []Point{sample(1)}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{`"timeWindow"`, `"fps"`, `"loop"`, `"frames"`, `"frameIndex"`} {
+		if bytes.Contains(raw, []byte(forbidden)) {
+			t.Fatalf("static manifest unexpectedly emitted %s: %s", forbidden, raw)
+		}
+	}
+	if _, ok := m.FrameAt(0); ok {
+		t.Fatal("static manifest should not resolve a dynamic frame")
+	}
+	if got := m.FramesInWindow(0, 1); len(got) != 0 {
+		t.Fatalf("static manifest returned frames: %#v", got)
+	}
+}
+
+func TestWriteDynamicAndTimeAddressing(t *testing.T) {
+	frames := [][]Point{
+		{sample(0), sample(1), sample(2)},
+		{sample(3), sample(4)},
+		{sample(5), sample(6), sample(7), sample(8)},
+	}
+	var b bytes.Buffer
+	m, err := WriteDynamic(&b, frames, 2, DynamicOptions{StartTime: 1.0, FrameDuration: 0.5, Loop: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Version != 1 || m.Count != 9 || b.Len() != 9*recordSize {
+		t.Fatalf("unexpected dynamic manifest header: %#v len=%d", m, b.Len())
+	}
+	if m.TimeWindow == nil || m.TimeWindow.Start != 1.0 || m.TimeWindow.End != 2.5 || m.FPS != 2.0 || !m.Loop {
+		t.Fatalf("unexpected time metadata: %#v", m)
+	}
+	if len(m.Frames) != 3 {
+		t.Fatalf("expected 3 frames, got %d", len(m.Frames))
+	}
+	if m.Frames[0].RootPageID != 0 || m.Frames[0].PageCount != 2 || m.Frames[0].PointCount != 3 {
+		t.Fatalf("unexpected frame 0: %#v", m.Frames[0])
+	}
+	if m.Frames[1].RootPageID != 2 || m.Frames[1].PageCount != 1 || m.Frames[1].PointCount != 2 {
+		t.Fatalf("unexpected frame 1: %#v", m.Frames[1])
+	}
+	if m.Frames[2].RootPageID != 3 || m.Frames[2].PageCount != 2 || m.Frames[2].PointCount != 4 {
+		t.Fatalf("unexpected frame 2: %#v", m.Frames[2])
+	}
+	var offset int64
+	for i, pg := range m.Pages {
+		if pg.ID != i || pg.Offset != offset {
+			t.Fatalf("non-contiguous page %d: %#v", i, pg)
+		}
+		if pg.FrameIndex == nil || pg.TimeWindow == nil {
+			t.Fatalf("missing page temporal metadata on page %d", i)
+		}
+		offset += int64(pg.Count * recordSize)
+	}
+	// Verify loop wrapping & lookup.
+	if f, ok := m.FrameAt(1.2); !ok || f.Index != 0 {
+		t.Fatalf("FrameAt(1.2) = %#v %v", f, ok)
+	}
+	if f, ok := m.FrameAt(2.1); !ok || f.Index != 2 {
+		t.Fatalf("FrameAt(2.1) = %#v %v", f, ok)
+	}
+	if f, ok := m.FrameAt(2.5 + 0.6); !ok || f.Index != 1 {
+		t.Fatalf("FrameAt wrapped = %#v %v", f, ok)
+	}
+	if f, ok := m.FrameAt(math.NaN()); ok {
+		t.Fatalf("FrameAt(NaN) succeeded: %#v", f)
+	}
+	// Window spanning loop seam returns frame 2 and frame 0.
+	win := m.FramesInWindow(2.3, 2.7)
+	if len(win) != 2 || win[0].Index != 0 || win[1].Index != 2 {
+		t.Fatalf("FramesInWindow across loop seam = %#v", win)
+	}
+	// Invalid options are rejected.
+	if _, err := WriteDynamic(&bytes.Buffer{}, frames, 2, DynamicOptions{StartTime: 0, FrameDuration: 0}); err == nil {
+		t.Fatal("accepted zero frame duration")
+	}
+	if _, err := WriteDynamic(&bytes.Buffer{}, frames, 2, DynamicOptions{StartTime: math.NaN(), FrameDuration: 0.5}); err == nil {
+		t.Fatal("accepted NaN start time")
+	}
+	// JSON round-trip preserves metadata.
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Manifest
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Frames) != 3 || decoded.TimeWindow == nil || decoded.TimeWindow.End != 2.5 {
+		t.Fatalf("round-trip mismatch: %#v", decoded)
+	}
+}

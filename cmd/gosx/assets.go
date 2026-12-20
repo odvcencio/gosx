@@ -180,7 +180,7 @@ func runAssetExecuteCommand(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, `gosx assets execute - Materialize planned Scene3D asset variants
 
 Usage:
-  gosx assets execute [--out dir] [--only a,b] [--variant-manifest] [--mip-stream] [--mip-stream-split N] [--no-block-compression] [--block-quality fast|balanced|best] [--json] [path...]
+  gosx assets execute [--out dir] [--only a,b] [--variant-manifest] [--mip-stream] [--mip-stream-split N] [--no-block-compression] [--block-quality fast|balanced|best] [--cache-dir dir] [--no-cache] [--json] [path...]
 
 `)
 		return nil
@@ -194,6 +194,8 @@ Usage:
 	mipStreamSplit := fs.Int("mip-stream-split", 0, "first mip level placed into mipstream-preview (default 2)")
 	noBlock := fs.Bool("no-block-compression", false, "disable BC block-compressed KTX2 variants")
 	blockQuality := fs.String("block-quality", "balanced", "block encoder effort: fast, balanced, or best")
+	cacheDir := fs.String("cache-dir", "", "directory for the incremental asset build cache")
+	noCache := fs.Bool("no-cache", false, "disable reading and writing the incremental build cache")
 	jsonOut := fs.Bool("json", false, "print execution report as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -221,6 +223,8 @@ Usage:
 	updated, execReport, err := assetpipe.Execute(plan, assetpipe.ExecuteOptions{
 		OutputDir: *out,
 		Only:      onlyList,
+		CacheDir:  *cacheDir,
+		NoCache:   *noCache,
 		Texture: assetpipe.TextureOptions{
 			BlockQuality:            strings.ToLower(strings.TrimSpace(*blockQuality)),
 			DisableBlockCompression: *noBlock,
@@ -299,9 +303,15 @@ func runProjectBuildAssets(projectDir, distDir string, cfg projectBuildAssets, s
 	if plan.Totals.Assets == 0 {
 		return nil
 	}
+	cacheDir := strings.TrimSpace(cfg.CacheDir)
+	if cacheDir != "" && !filepath.IsAbs(cacheDir) {
+		cacheDir = filepath.Join(projectDir, filepath.FromSlash(cacheDir))
+	}
 	updated, execReport, err := assetpipe.Execute(plan, assetpipe.ExecuteOptions{
 		OutputDir: outDir,
 		Only:      append([]string(nil), cfg.Only...),
+		CacheDir:  cacheDir,
+		NoCache:   cfg.NoCache,
 		Texture: assetpipe.TextureOptions{
 			DisableBlockCompression: cfg.DisableBlockCompression,
 			BlockQuality:            strings.ToLower(strings.TrimSpace(cfg.BlockQuality)),

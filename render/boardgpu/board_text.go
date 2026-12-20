@@ -20,6 +20,63 @@ func boardTextCompiled() (boardTextMaterial, error) {
 	return boardTextStaticMaterial, nil
 }
 
+// BoardTextGlyphQuad is the already-laid-out coverage-atlas rectangle for one
+// glyph. X/Y are its lower-left world-space corner; U0/V0 and U1/V1 describe
+// the atlas rectangle from top-left to bottom-right. Layout and rasterization
+// remain the caller's responsibility, so browser text metrics stay identical
+// to the board's existing label renderer.
+type BoardTextGlyphQuad struct {
+	X, Y, Width, Height float64
+	U0, V0, U1, V1      float64
+}
+
+// BoardTextLabelRange identifies the vertices emitted for one label. A renderer
+// can upload these into shared buffers and issue per-label draws (including the
+// label's textColor uniform), while omitting those labels from its DOM overlay.
+type BoardTextLabelRange struct {
+	LabelID     string
+	FirstVertex int
+	VertexCount int
+}
+
+// BoardTextGeometry is the interleavable input for one batched BoardText draw.
+// Positions are xyz triples, UVs are uv pairs, and Labels maps glyph ranges
+// back to the labels they replace.
+type BoardTextGeometry struct {
+	Positions []float64
+	UVs       []float64
+	Labels    []BoardTextLabelRange
+}
+
+// AppendBoardTextGlyphQuads appends one label's laid-out glyphs to shared
+// triangle-list buffers. Each glyph adds six xyz vertices and six uv pairs using
+// BoardText's position/uv attribute contract (locations 0/1). World +Y is up,
+// while V0 is the atlas top, so the UVs are flipped vertically across the quad.
+// The returned label range lets a renderer skip that label's DOM overlay; draws
+// can be grouped by textColor or split by label to set BoardText's uniform.
+// An empty glyph slice emits no range and leaves the batch unchanged.
+func AppendBoardTextGlyphQuads(dst BoardTextGeometry, labelID string, glyphs []BoardTextGlyphQuad) BoardTextGeometry {
+	firstVertex := len(dst.Positions) / 3
+	for _, glyph := range glyphs {
+		x0, y0 := glyph.X, glyph.Y
+		x1, y1 := x0+glyph.Width, y0+glyph.Height
+		dst.Positions = append(dst.Positions,
+			x0, y0, 0, x1, y0, 0, x1, y1, 0,
+			x0, y0, 0, x1, y1, 0, x0, y1, 0,
+		)
+		dst.UVs = append(dst.UVs,
+			glyph.U0, glyph.V1, glyph.U1, glyph.V1, glyph.U1, glyph.V0,
+			glyph.U0, glyph.V1, glyph.U1, glyph.V0, glyph.U0, glyph.V0,
+		)
+	}
+	if count := len(dst.Positions)/3 - firstVertex; count > 0 {
+		dst.Labels = append(dst.Labels, BoardTextLabelRange{
+			LabelID: labelID, FirstVertex: firstVertex, VertexCount: count,
+		})
+	}
+	return dst
+}
+
 var boardTextStaticMaterial = boardTextMaterial{
 	VertexWGSL:    boardTextWGSL,
 	FragmentWGSL:  boardTextWGSL,
