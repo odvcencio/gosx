@@ -612,29 +612,52 @@ func desktopBundleHandler(root string) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		rel := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
-		if rel == "/" && isFile(filepath.Join(root, "static", "index.html")) {
-			rel = "/static/index.html"
-		}
-		target := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
-		if !isPathInside(root, target) {
-			http.NotFound(w, r)
-			return
-		}
-		info, err := os.Stat(target)
+		bundle, err := os.OpenRoot(root)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
+		defer bundle.Close()
+
+		rel := path.Clean("/" + strings.TrimLeft(r.URL.Path, "/"))
+		name := strings.TrimPrefix(rel, "/")
+		if name == "" {
+			if file, err := bundle.Open("static/index.html"); err == nil {
+				info, statErr := file.Stat()
+				file.Close()
+				if statErr == nil && info.Mode().IsRegular() {
+					name = "static/index.html"
+				}
+			}
+		}
+		file, err := bundle.Open(filepath.FromSlash(name))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		info, err := file.Stat()
+		if err != nil {
+			file.Close()
+			http.NotFound(w, r)
+			return
+		}
 		if info.IsDir() {
-			index := filepath.Join(target, "index.html")
-			if !isFile(index) {
+			file.Close()
+			name = path.Join(name, "index.html")
+			file, err = bundle.Open(filepath.FromSlash(name))
+			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
-			target = index
+			info, err = file.Stat()
 		}
-		http.ServeFile(w, r, target)
+		if err != nil || !info.Mode().IsRegular() {
+			file.Close()
+			http.NotFound(w, r)
+			return
+		}
+		defer file.Close()
+		http.ServeContent(w, r, filepath.Base(name), info.ModTime(), file)
 	})
 }
 

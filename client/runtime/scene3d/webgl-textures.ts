@@ -174,6 +174,7 @@
     return gl._gosxBasisTargets as string[];
   }
 
+  function scenePBRRevokeBasisFallbackURL(record: any) { var url = record && record.basisFallbackObjectURL; if (url) { try { URL.revokeObjectURL(url); } catch (_error) {} } if (record) { record.basisFallbackObjectURL = null; if (record.basisFallbackURL === url) record.basisFallbackURL = null; } }
   function scenePBRBasisPNGFallback(gl: any, record: any, cause: any) {
     const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
     // One fallback per load. Only an explicit retry can restart a failed cache entry.
@@ -192,10 +193,9 @@
       }
       var image = new win.Image();
       var objectURL = win.URL.createObjectURL(new win.Blob([buffer], { type: "image/png" }));
-      var revoke = function() {
-        try { win.URL.revokeObjectURL(objectURL); } catch (_error) {}
-      };
       record.image = image;
+      record.basisFallbackURL = record.basisFallbackObjectURL = objectURL;
+      var revoke = function() { scenePBRRevokeBasisFallbackURL(record); };
       image.onload = function() {
         revoke();
         if (record.image !== image || !scenePBRTextureLive(record)) return;

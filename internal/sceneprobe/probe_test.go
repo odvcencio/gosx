@@ -371,3 +371,19 @@ func TestSelenaGatesInspectNestedRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsWebGPUCrowdRequiresWebGPU(t *testing.T) {
+	var nilProbe *Probe
+	if nilProbe.NeedsWebGPUCrowd() {
+		t.Fatal("nil probe must not request WebGPU crowd chunk")
+	}
+	p := &Probe{WebGPU: false}
+	p.Environment.Crowds.Any = true
+	if p.NeedsWebGPUCrowd() {
+		t.Fatal("WebGL-only environment crowd must not request WebGPU crowd chunk")
+	}
+	p.WebGPU = true
+	if !p.NeedsWebGPUCrowd() {
+		t.Fatal("WebGPU-enabled environment crowd must request WebGPU crowd chunk")
+	}
+}

@@ -20,6 +20,7 @@ import (
 )
 
 const defaultMaxBodyBytes = 1 << 20
+const defaultMaxResultBytes = 4 << 20
 
 // Tool defines one typed MCP / WebMCP tool parameterized over caller context C.
 type Tool[C any] struct {
@@ -39,6 +40,7 @@ type Config[C any] struct {
 	ManifestProtocol string // defaults to "webmcp-v1"
 	EndpointPath     string // defaults to "/mcp"
 	MaxBodyBytes     int64  // defaults to 1 MiB
+	MaxResultBytes   int    // defaults to 4 MiB
 	Limiter          *ratelimit.Keyed
 	RateLimit        int           // defaults to 60 when Limiter != nil
 	RateWindow       time.Duration // defaults to time.Minute when Limiter != nil
@@ -81,6 +83,9 @@ func NewServer[C any](cfg Config[C]) *Server[C] {
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = defaultMaxBodyBytes
 	}
+	if cfg.MaxResultBytes <= 0 {
+		cfg.MaxResultBytes = defaultMaxResultBytes
+	}
 	if cfg.Limiter != nil {
 		if cfg.RateLimit <= 0 {
 			cfg.RateLimit = 60
@@ -104,9 +109,7 @@ func NewServer[C any](cfg Config[C]) *Server[C] {
 	}
 	for _, t := range cfg.Tools {
 		rawSchema := marshalSchema(t.InputSchema)
-		idx := len(s.tools)
-		s.byID[t.Name] = idx
-		s.tools = append(s.tools, compiledTool[C]{
+		compiled := compiledTool[C]{
 			def: t,
 			manifest: wire.ManifestTool{
 				Name:        t.Name,
@@ -114,7 +117,13 @@ func NewServer[C any](cfg Config[C]) *Server[C] {
 				InputSchema: rawSchema,
 				Annotations: t.Annotations,
 			},
-		})
+		}
+		if existing, dup := s.byID[t.Name]; dup {
+			s.tools[existing] = compiled
+			continue
+		}
+		s.byID[t.Name] = len(s.tools)
+		s.tools = append(s.tools, compiled)
 	}
 	return s
 }
@@ -400,6 +409,10 @@ func (s *Server[C]) handleCall(w http.ResponseWriter, r *http.Request, caller C,
 	formatted, mErr := json.Marshal(value)
 	if mErr != nil {
 		writeRPCError(w, http.StatusOK, req.ID, wire.CodeInternalError, "Failed to serialize tool result")
+		return
+	}
+	if len(formatted) > s.cfg.MaxResultBytes {
+		writeRPCError(w, http.StatusOK, req.ID, wire.CodeInternalError, "Tool result exceeds maximum allowed size")
 		return
 	}
 	callResult := wire.CallResult{

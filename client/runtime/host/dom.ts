@@ -152,7 +152,10 @@ interface DomScopeLike {
       }
       clearScope();
     };
-    if (controller) controller.signal.addEventListener("abort", clearScope, { once: true });
+    if (controller) {
+      if (controller.signal.aborted) clearScope();
+      else controller.signal.addEventListener("abort", clearScope, { once: true });
+    }
     return {
       root: host,
       signal: controller ? controller.signal : parentSignal || null,

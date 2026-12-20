@@ -9712,7 +9712,7 @@
       lastComputeParticleTimeSeconds = null;
       textureCache._gosxGeneration.disposed = true; textureCache._gosxGeneration.onResourceReady();
       for (const record of textureCache.values()) {
-        if (record) { record.disposed = true; if (record.image) record.image.onload = record.image.onerror = null; if (record.texture) gl.deleteTexture(record.texture); }
+        if (record) { record.disposed = true; if (typeof scenePBRRevokeBasisFallbackURL === "function") scenePBRRevokeBasisFallbackURL(record); if (record.image) record.image.onload = record.image.onerror = null; if (record.texture) gl.deleteTexture(record.texture); }
       }
       textureCache.clear();
       disposeOwnedProgram(shadowState.skinnedProgram);

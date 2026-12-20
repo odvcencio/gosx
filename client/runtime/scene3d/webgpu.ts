@@ -4330,7 +4330,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var gen = gpuRes.textureCache._gosxGeneration;
     gen.disposed = true; gen.onResourceReady(); wgpuStartTextureRefinements(gen); wgpuReleaseRetiredTextures(gen);
     for (var record of gpuRes.textureCache.values()) if (record) {
-      record.disposed = true; record.mipStreamRequest?.abort();
+      record.disposed = true; record.mipStreamRequest?.abort(); typeof wgpuRevokeBasisFallbackURL === "function" && wgpuRevokeBasisFallbackURL(record); record.basisFallbackURL = null;
       if (record.image) record.image.onload = record.image.onerror = null;
       destroyRendererGPUResource(record.texture);
     }

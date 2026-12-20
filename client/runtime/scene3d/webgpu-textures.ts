@@ -259,9 +259,9 @@
     let stage = previewURI;
     try {
       const preview = await load(previewURI);
-      const chain = preview?.keyValues?.GoSXMipChain;
-      if (!wgpuMipStreamImage(preview, "bc7-rgba-unorm", true) || !/^[0-9a-f]{64}$/.test(chain || "")) {
-        throw new Error("bad BC7 preview");
+      const chain = preview?.keyValues?.GoSXMipChain, fmt = preview?.layout?.webgpuFormat;
+      if (!wgpuMipStreamPreviewOK(device, preview, chain)) {
+        throw new Error("bad compressed preview");
       }
       if (!await wgpuPublishMipStreamTexture(device, ktx2, record, preview, previewURI, true)) return;
       // Defer refinement until the mount has submitted a usable preview.
@@ -270,10 +270,10 @@
       stage = refinementURI;
       const head = await load(refinementURI);
       const offset = head.levels.length;
-      if (!wgpuMipStreamImage(head, "bc7-rgba-unorm", false) || head.keyValues?.GoSXMipChain !== chain ||
+      if (!wgpuMipStreamImage(head, fmt, false) || head.keyValues?.GoSXMipChain !== chain ||
           Math.max(1, head.width >> offset) !== preview.width || Math.max(1, head.height >> offset) !== preview.height ||
           head.width === preview.width && head.height === preview.height) {
-        throw new Error("BC7 refine mismatch");
+        throw new Error("compressed refine mismatch");
       }
       const full = { ...head, levels: head.levels.concat(preview.levels) };
       await wgpuPublishMipStreamTexture(device, ktx2, record, full, refinementURI, false);
@@ -725,6 +725,6 @@
     }
     if (res.neuralSky?.failed) result.failed++;
     else if (res.neuralSky && !res.neuralSky.lighting) result.pending++;
-    if (!result.pending && !result.failed) cache._completeSize = cache.size;
-    return result;
+    if (!result.pending && !result.failed) cache._completeSize = cache.size; return result;
   }
+  function wgpuMipStreamPreviewOK(device: any, preview: any, chain: any): boolean { const fmt = preview?.layout?.webgpuFormat; const ok = (fmt === "bc7-rgba-unorm" || fmt === "bc7-rgba-unorm-srgb") ? (!device?.features?.has || device.features.has("texture-compression-bc")) : (fmt === "astc-4x4-unorm" || fmt === "astc-4x4-unorm-srgb") ? !!device?.features?.has?.("texture-compression-astc") : (fmt === "etc2-rgba8unorm" || fmt === "etc2-rgba8unorm-srgb") ? !!device?.features?.has?.("texture-compression-etc2") : false; return ok && wgpuMipStreamImage(preview, fmt, true) && /^[0-9a-f]{64}$/.test(chain || ""); }

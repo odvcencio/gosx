@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -221,6 +222,77 @@ type MagicLinks struct {
 	store       MagicLinkStore
 	resolver    MagicLinkResolver
 	now         func() time.Time
+	limiter     *magicLinkRateLimiter
+}
+
+const (
+	defaultMagicLinkIPLimit    = 20
+	defaultMagicLinkEmailLimit = 5
+	defaultMagicLinkRateWindow = time.Minute
+	defaultMagicLinkMaxKeys    = 4096
+)
+
+type magicLinkRateLimiter struct {
+	mu     sync.Mutex
+	window time.Duration
+	maxKey int
+	ipLim  int
+	emLim  int
+	hits   map[string][]time.Time
+	order  []string
+}
+
+func newMagicLinkRateLimiter(ipLim, emLim int, window time.Duration) *magicLinkRateLimiter {
+	if ipLim <= 0 {
+		ipLim = defaultMagicLinkIPLimit
+	}
+	if emLim <= 0 {
+		emLim = defaultMagicLinkEmailLimit
+	}
+	if window <= 0 {
+		window = defaultMagicLinkRateWindow
+	}
+	return &magicLinkRateLimiter{window: window, maxKey: defaultMagicLinkMaxKeys, ipLim: ipLim, emLim: emLim, hits: make(map[string][]time.Time)}
+}
+
+func (l *magicLinkRateLimiter) allow(ip, email string, now time.Time) bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-l.window)
+	check := func(key string, limit int) bool {
+		if key == "" {
+			return true
+		}
+		var recent []time.Time
+		if prev := l.hits[key]; len(prev) > 0 {
+			for _, t := range prev {
+				if t.After(cutoff) {
+					recent = append(recent, t)
+				}
+			}
+		} else {
+			if len(l.order) >= l.maxKey {
+				oldest := l.order[0]
+				l.order[0] = ""
+				l.order = l.order[1:]
+				delete(l.hits, oldest)
+			}
+			l.order = append(l.order, key)
+		}
+		if len(recent) >= limit {
+			l.hits[key] = recent
+			return false
+		}
+		l.hits[key] = append(recent, now)
+		return true
+	}
+	if !check("ip:"+ip, l.ipLim) {
+		return false
+	}
+	return check("em:"+email, l.emLim)
 }
 
 // NewMagicLinks creates a batteries-included magic-link flow for a manager.
@@ -260,6 +332,7 @@ func NewMagicLinks(manager *Manager, opts MagicLinkOptions) *MagicLinks {
 		store:       opts.Store,
 		resolver:    opts.Resolver,
 		now:         opts.Now,
+		limiter:     newMagicLinkRateLimiter(defaultMagicLinkIPLimit, defaultMagicLinkEmailLimit, defaultMagicLinkRateWindow),
 	}
 }
 
@@ -381,6 +454,18 @@ func (m *MagicLinks) RequestHandler() http.Handler {
 			writeMagicLinkError(w, r, status, err)
 			return
 		}
+		ip := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(ip); err == nil {
+			ip = host
+		}
+		nowFn := m.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		if !m.limiter.allow(ip, strings.TrimSpace(strings.ToLower(email)), nowFn()) {
+			writeMagicLinkError(w, r, http.StatusTooManyRequests, errors.New("magic link request failed"))
+			return
+		}
 		delivery, err := m.Send(r, email, next)
 		if err != nil {
 			// A missing sender or origin is a server configuration fault.
@@ -417,6 +502,7 @@ func (m *MagicLinks) RequestHandler() http.Handler {
 // CallbackHandler consumes a token from the query string and signs in the user.
 func (m *MagicLinks) CallbackHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		user, target, err := m.Consume(r, r.URL.Query().Get("token"))
 		if err != nil {
 			if requestWantsJSON(r) {

@@ -511,7 +511,7 @@ func (a *App) regenerateISRArtifact(ctx context.Context, artifact isrArtifact, d
 	}
 
 	started := time.Now()
-	info, err := a.isr.regenerate(artifact, lease, a.Revalidator(), dispatch)
+	info, err := a.isr.regenerateCtx(ctx, artifact, lease, a.Revalidator(), dispatch)
 	if err != nil {
 		a.observeOperation(OperationEvent{
 			Component: "isr",
@@ -795,7 +795,7 @@ func (c *isrConfig) refresh(artifact isrArtifact, revalidator *Revalidator, disp
 				_ = lease.Release()
 			}
 		}()
-		_, err := c.regenerate(artifact, lease, revalidator, dispatch)
+		_, err := c.regenerateCtx(context.Background(), artifact, lease, revalidator, dispatch)
 		event := OperationEvent{
 			Component: "isr",
 			Operation: "refresh",
@@ -840,23 +840,37 @@ func (r *isrResponseRecorder) Write(p []byte) (int, error) {
 	return r.body.Write(p)
 }
 
+const defaultISRRenderTimeout = 30 * time.Second
+
 func (c *isrConfig) regenerate(artifact isrArtifact, lease ISRRefreshLease, revalidator *Revalidator, dispatch func(http.ResponseWriter, *http.Request, bool)) (ISRArtifactInfo, error) {
+	return c.regenerateCtx(context.Background(), artifact, lease, revalidator, dispatch)
+}
+
+func (c *isrConfig) regenerateCtx(parent context.Context, artifact isrArtifact, lease ISRRefreshLease, revalidator *Revalidator, dispatch func(http.ResponseWriter, *http.Request, bool)) (ISRArtifactInfo, error) {
 	if c == nil || dispatch == nil || artifact.store == nil {
 		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate: dispatch and store required")
 	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	renderCtx, cancel := context.WithTimeout(parent, defaultISRRenderTimeout)
+	defer cancel()
 
 	// Snapshot the versions the render will be based on before dispatching:
 	// an invalidation that lands while the renderer runs must not be
 	// recorded as already reflected in the artifact it produces.
 	snapshotPathVersion, snapshotTagVersions := isrVersionSnapshot(artifact, revalidator)
 
-	req, err := http.NewRequestWithContext(withISRBypass(context.Background()), http.MethodGet, "http://gosx.local"+artifact.page.Path, nil)
+	req, err := http.NewRequestWithContext(withISRBypass(renderCtx), http.MethodGet, "http://gosx.local"+artifact.page.Path, nil)
 	if err != nil {
 		return ISRArtifactInfo{}, err
 	}
 	req.Header.Set("Accept", "text/html")
 	rec := newISRResponseRecorder()
 	dispatch(rec, req, true)
+	if err := renderCtx.Err(); err != nil {
+		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate %s: %w", artifact.page.Path, err)
+	}
 	if rec.code != http.StatusOK {
 		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate %s: unexpected status %d", artifact.page.Path, rec.code)
 	}

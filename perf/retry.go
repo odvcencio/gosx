@@ -51,7 +51,12 @@ func retryRecoveredPages(s *Scenario, report *Report, run func(*Scenario) (*Repo
 			fmt.Fprintf(diagnostics, "gosx perf: route %s retry failed (%v); keeping the first measurement\n", url, err)
 			continue
 		}
-		report.Pages[i] = again.Pages[0]
+		first := report.Pages[i]
+		first.InitialAttempt = nil
+		next := again.Pages[0]
+		next.InitialAttempt = &first
+		next.RecoveryReason = reason
+		report.Pages[i] = next
 		retried = true
 		logRetryOutcome(diagnostics, url, again.Pages[0])
 	}

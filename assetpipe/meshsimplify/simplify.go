@@ -39,12 +39,20 @@ type Options struct {
 // interior has no cheaper option left.
 const DefaultBoundaryWeight = 1000.0
 
-// VertexSource records where an output vertex came from. An output position
-// is the blend of source vertices A and B at factor T, where 0 keeps A and 1
-// keeps B. A caller carries every other vertex attribute with the same blend.
+// VertexSource records where an output vertex came from. Weights contains
+// the complete normalized blend of original input vertices. A, B, and T are
+// retained as a two-source compatibility projection; use Weights to rebuild
+// attributes after multiple collapses.
 type VertexSource struct {
-	A, B int32
-	T    float64
+	A, B    int32
+	T       float64
+	Weights []SourceWeight
+}
+
+// SourceWeight is one original vertex's contribution to an output vertex.
+type SourceWeight struct {
+	Index  int32
+	Weight float64
 }
 
 // Result reports the simplified mesh and the cost of producing it.
@@ -199,7 +207,10 @@ func Simplify(mesh Mesh, opts Options) Result {
 
 	sources := make([]VertexSource, vertexCount)
 	for i := range sources {
-		sources[i] = VertexSource{A: int32(i), B: int32(i), T: 0}
+		sources[i] = VertexSource{
+			A: int32(i), B: int32(i),
+			Weights: []SourceWeight{{Index: int32(i), Weight: 1}},
+		}
 	}
 
 	liveTriangles := 0
@@ -471,7 +482,7 @@ func applyCollapse(
 	positions[b*3+1] = candidate.y
 	positions[b*3+2] = candidate.z
 	quadrics[b] = quadrics[a].add(quadrics[b])
-	sources[b] = VertexSource{A: sources[a].A, B: sources[b].A, T: candidate.t}
+	sources[b] = blendSources(sources[a], sources[b], candidate.t)
 	alive[a] = false
 
 	for _, index := range adjacency[a] {
@@ -492,6 +503,80 @@ func applyCollapse(
 		adjacency[b] = append(adjacency[b], index)
 	}
 	adjacency[a] = nil
+}
+
+func blendSources(a, b VertexSource, t float64) VertexSource {
+	weightsA := sourceWeights(a)
+	weightsB := sourceWeights(b)
+	weights := make([]SourceWeight, 0, len(weightsA)+len(weightsB))
+	for i, j := 0, 0; i < len(weightsA) || j < len(weightsB); {
+		var index int32
+		weight := 0.0
+		switch {
+		case j >= len(weightsB) || (i < len(weightsA) && weightsA[i].Index < weightsB[j].Index):
+			index = weightsA[i].Index
+			weight = weightsA[i].Weight * (1 - t)
+			i++
+		case i >= len(weightsA) || weightsB[j].Index < weightsA[i].Index:
+			index = weightsB[j].Index
+			weight = weightsB[j].Weight * t
+			j++
+		default:
+			index = weightsA[i].Index
+			weight = weightsA[i].Weight*(1-t) + weightsB[j].Weight*t
+			i++
+			j++
+		}
+		if weight > 0 {
+			weights = append(weights, SourceWeight{Index: index, Weight: weight})
+		}
+	}
+
+	total := 0.0
+	for _, weight := range weights {
+		total += weight.Weight
+	}
+	if total > 0 {
+		for i := range weights {
+			weights[i].Weight /= total
+		}
+	}
+	projection := VertexSource{Weights: weights}
+	if len(weights) == 1 {
+		projection.A, projection.B = weights[0].Index, weights[0].Index
+	} else if len(weights) > 1 {
+		first, second := 0, 1
+		if weights[second].Weight > weights[first].Weight {
+			first, second = second, first
+		}
+		for i := 2; i < len(weights); i++ {
+			if weights[i].Weight > weights[first].Weight {
+				second, first = first, i
+			} else if weights[i].Weight > weights[second].Weight {
+				second = i
+			}
+		}
+		projection.A, projection.B = weights[first].Index, weights[second].Index
+		projection.T = weights[second].Weight / (weights[first].Weight + weights[second].Weight)
+	}
+	return projection
+}
+
+func sourceWeights(source VertexSource) []SourceWeight {
+	if len(source.Weights) > 0 {
+		return source.Weights
+	}
+	if source.A == source.B {
+		return []SourceWeight{{Index: source.A, Weight: 1}}
+	}
+	weights := []SourceWeight{
+		{Index: source.A, Weight: 1 - source.T},
+		{Index: source.B, Weight: source.T},
+	}
+	if weights[1].Index < weights[0].Index {
+		weights[0], weights[1] = weights[1], weights[0]
+	}
+	return weights
 }
 
 func neighbourVertices(triangles [][3]int32, triangleAlive []bool, adjacency [][]int32, vertex int32) []int32 {

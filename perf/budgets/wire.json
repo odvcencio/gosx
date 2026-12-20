@@ -15,7 +15,7 @@
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
           "jsWireBytes": 282752,
-          "lazyJsWireBytes": 332695,
+          "lazyJsWireBytes": 332940,
           "requests": 10,
           "totalWireBytes": 351824,
           "wasmWireBytes": 256
@@ -29,16 +29,16 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance. Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes)."
+        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance. Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes). Wave 18+19 adds owned WebGPU prepared-material uniform snapshots, ASTC/ETC2/BC7 compressed mip streaming, and Basis fallback object-URL revocation (+245 compressed bytes on demand)."
       },
       "/capabilities/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 26200,
+          "frameworkJsWireBytes": 26267,
           "htmlWireBytes": 11642,
           "imageWireBytes": 256,
           "inlineScriptBytes": 1620,
-          "jsWireBytes": 26043,
+          "jsWireBytes": 26111,
           "lazyJsWireBytes": 9020,
           "requests": 6,
           "totalWireBytes": 98832,
@@ -52,16 +52,17 @@
           "runtime-hashed",
           "no-inline-runtime",
           "html-shareable"
-        ]
+        ],
+        "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       },
       "/demos/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 26043,
+          "frameworkJsWireBytes": 26111,
           "htmlWireBytes": 17126,
           "imageWireBytes": 26270,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 26043,
+          "jsWireBytes": 26111,
           "lazyJsWireBytes": 9020,
           "requests": 5,
           "totalWireBytes": 93462,
@@ -75,7 +76,8 @@
           "runtime-hashed",
           "no-inline-runtime",
           "html-shareable"
-        ]
+        ],
+        "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       },
       "/demos/scene3d/": {
         "limits": {
@@ -85,7 +87,7 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263679,
-          "lazyJsWireBytes": 367204,
+          "lazyJsWireBytes": 367419,
           "requests": 8,
           "totalWireBytes": 316135,
           "wasmWireBytes": 256
@@ -99,7 +101,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw. Volumetrics practical cascade splits and world-stream spatial index add 165 B to the lazy Scene3D chunk. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, and submission caching (+6,328 B lazy). Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes). Post-processing detects off-axis lens changes and restores framebuffer bindings (+204 compressed bytes on demand across renderer chunks)."
+        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw. Volumetrics practical cascade splits and world-stream spatial index add 165 B to the lazy Scene3D chunk. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, and submission caching (+6,328 B lazy). Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes). Post-processing detects off-axis lens changes and restores framebuffer bindings (+204 compressed bytes on demand across renderer chunks). Wave 18+19 adds owned WebGPU prepared-material uniform snapshots, ASTC/ETC2/BC7 compressed mip streaming, and Basis fallback object-URL revocation (+215 compressed bytes on demand)."
       },
       "/demos/water": {
         "limits": {
@@ -109,7 +111,7 @@
           "imageWireBytes": 193942,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263679,
-          "lazyJsWireBytes": 368517,
+          "lazyJsWireBytes": 368762,
           "requests": 14,
           "totalWireBytes": 531431,
           "wasmWireBytes": 256
@@ -123,7 +125,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance. Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes)."
+        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance. Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes). Wave 18+19 adds owned WebGPU prepared-material uniform snapshots, ASTC/ETC2/BC7 compressed mip streaming, and Basis fallback object-URL revocation (+245 compressed bytes on demand)."
       },
       "/docs/getting-started/": {
         "limits": {
@@ -174,11 +176,11 @@
       "/performance/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 26043,
+          "frameworkJsWireBytes": 26111,
           "htmlWireBytes": 12723,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 26043,
+          "jsWireBytes": 26111,
           "lazyJsWireBytes": 9020,
           "requests": 6,
           "totalWireBytes": 98584,
@@ -192,21 +194,22 @@
           "runtime-hashed",
           "no-inline-runtime",
           "html-shareable"
-        ]
+        ],
+        "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       }
     },
     "scaffold": {
       "/": {
         "limits": {
           "cssWireBytes": 1367,
-          "frameworkJsWireBytes": 26043,
+          "frameworkJsWireBytes": 26111,
           "htmlWireBytes": 1733,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 26043,
+          "jsWireBytes": 26111,
           "lazyJsWireBytes": 9020,
           "requests": 4,
-          "totalWireBytes": 28665,
+          "totalWireBytes": 28727,
           "wasmWireBytes": 256
         },
         "require": [
@@ -217,7 +220,8 @@
           "runtime-hashed",
           "no-inline-runtime",
           "html-shareable"
-        ]
+        ],
+        "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       },
       "/counter/": {
         "limits": {
@@ -245,14 +249,14 @@
       "/stack/": {
         "limits": {
           "cssWireBytes": 1367,
-          "frameworkJsWireBytes": 26043,
+          "frameworkJsWireBytes": 26111,
           "htmlWireBytes": 1261,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 26043,
+          "jsWireBytes": 26111,
           "lazyJsWireBytes": 9020,
           "requests": 4,
-          "totalWireBytes": 28175,
+          "totalWireBytes": 28244,
           "wasmWireBytes": 256
         },
         "require": [
@@ -263,7 +267,8 @@
           "runtime-hashed",
           "no-inline-runtime",
           "html-shareable"
-        ]
+        ],
+        "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       }
     }
   }

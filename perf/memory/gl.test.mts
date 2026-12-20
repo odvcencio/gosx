@@ -59,6 +59,8 @@ function harness() {
     bufferData(...args) { this.calls.push(["bufferData", ...args]); return "buffer-return"; }
     texImage2D(...args) { this.calls.push(["texImage2D", ...args]); return "image-return"; }
     texStorage2D(...args) { this.calls.push(["texStorage2D", ...args]); return "storage-return"; }
+    texImage3D(...args) { this.calls.push(["texImage3D", ...args]); return "image3d-return"; }
+    texStorage3D(...args) { this.calls.push(["texStorage3D", ...args]); return "storage3d-return"; }
     renderbufferStorage(...args) { this.calls.push(["renderbufferStorage", ...args]); return "rb-return"; }
     renderbufferStorageMultisample(...args) { this.calls.push(["renderbufferStorageMultisample", ...args]); return "msaa-return"; }
     deleteBuffer(...args) { this.calls.push(["deleteBuffer", ...args]); return "delete-buffer-return"; }
@@ -148,4 +150,24 @@ test("fails visibly for unsupported texture formats without consuming GL errors"
   bind(gl, gl.TEXTURE_BINDING_2D, {});
   assert.throws(() => gl.texImage2D(gl.TEXTURE_2D, 0, 0xdeadbeef, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, null), /unsupported WebGL2 format/);
   assert.equal(gl.calls.length, 0);
+});
+
+test("tracks texImage3D and texStorage3D allocations for 3D and 2D array textures", () => {
+  const { gl, meter } = harness();
+  gl.TEXTURE_3D = 0x806f;
+  gl.TEXTURE_2D_ARRAY = 0x8c1a;
+  gl.TEXTURE_BINDING_3D = 0x806a;
+  gl.TEXTURE_BINDING_2D_ARRAY = 0x8c1d;
+  const tex3d = {};
+  const texArr = {};
+  bind(gl, gl.TEXTURE_BINDING_3D, tex3d);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA, 4, 4, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  assert.equal(meter.snapshot().liveBytes, 4 * 4 * 2 * 4);
+  bind(gl, gl.TEXTURE_BINDING_2D_ARRAY, texArr);
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 2, gl.RGBA8, 4, 4, 2);
+  // level 0: 4*4*2*4 = 128, level 1: 2*2*2*4 = 32 (array depth stays constant)
+  assert.equal(meter.snapshot().liveBytes, 128 + 128 + 32);
+  gl.deleteTexture(tex3d);
+  gl.deleteTexture(texArr);
+  assert.equal(meter.snapshot().liveBytes, 0);
 });

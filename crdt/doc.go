@@ -87,19 +87,23 @@ type snapshot struct {
 	Changes []Change         `json:"changes"`
 }
 
+const defaultMaxCompactedTombstones = 4096
+
 type Doc struct {
-	mu             stdsync.RWMutex
-	actorID        ActorID
-	objects        map[ObjID]*object
-	changes        []Change
-	changeChunks   [][]byte   // Encoded immutable history chunks, aligned with changes.
-	changeHashes   [][32]byte // Cached immutable hashes, aligned with changes.
-	syncHistory    *crdtsync.HistoryCache
-	changeIndex    map[string]Change
-	deps           []ChangeHash
-	seq            uint64
-	minRetainedSeq uint64 // Absolute history position of changes[0].
-	maxOp          uint64
+	mu                      stdsync.RWMutex
+	actorID                 ActorID
+	objects                 map[ObjID]*object
+	changes                 []Change
+	changeChunks            [][]byte   // Encoded immutable history chunks, aligned with changes.
+	changeHashes            [][32]byte // Cached immutable hashes, aligned with changes.
+	syncHistory             *crdtsync.HistoryCache
+	changeIndex             map[string]Change
+	compactedTombstones     map[string]struct{}
+	compactedTombstoneOrder []string
+	deps                    []ChangeHash
+	seq                     uint64
+	minRetainedSeq          uint64 // Absolute history position of changes[0].
+	maxOp                   uint64
 	// pending and pendingPatches hold the journal of the edit in progress.
 	// Commit empties both. A caller that never commits therefore holds every
 	// operation and every patch it ever made, and each slice copies itself
@@ -281,9 +285,25 @@ func (d *Doc) CompactHistory(maxEntries int) int {
 	}
 	removed := len(d.changes) - maxEntries
 	for _, change := range d.changes[:removed] {
-		// Keep a hash tombstone so duplicate remote changes remain recognized
-		// without retaining their operations and dependencies.
-		d.changeIndex[change.Hash.String()] = Change{Hash: change.Hash}
+		// Keep only a bounded FIFO window of hash tombstones so duplicate remote
+		// changes remain recognized without retaining their operations/deps or
+		// growing the index with the document's lifetime history.
+		key := change.Hash.String()
+		if d.compactedTombstones == nil {
+			d.compactedTombstones = make(map[string]struct{})
+		}
+		if _, exists := d.compactedTombstones[key]; !exists {
+			d.compactedTombstones[key] = struct{}{}
+			d.compactedTombstoneOrder = append(d.compactedTombstoneOrder, key)
+			d.changeIndex[key] = Change{Hash: change.Hash}
+		}
+	}
+	for len(d.compactedTombstoneOrder) > defaultMaxCompactedTombstones {
+		oldest := d.compactedTombstoneOrder[0]
+		d.compactedTombstoneOrder[0] = ""
+		d.compactedTombstoneOrder = d.compactedTombstoneOrder[1:]
+		delete(d.compactedTombstones, oldest)
+		delete(d.changeIndex, oldest)
 	}
 	d.changes = append([]Change(nil), d.changes[removed:]...)
 	if len(d.changeChunks) == len(d.changes)+removed {

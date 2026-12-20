@@ -260,6 +260,10 @@ The tests restore a snapshot into a separately built world that ran a different 
 
 One limit: the snapshot does not hold the solver's warm-start contact cache. Characters, kinematic bodies and triggers restore exactly either way. Dynamic bodies resting on each other restore exactly only with `WorldConfig.DisableWarmStart` set; with warm starting on, a restored stack can differ in the last bits, which a rollback client sees as a small correction.
 
+### Snapshot binary versions and dynamic CCD
+
+By default, dynamic continuous collision detection (CCD) is disabled (`false`) and binary physics snapshots use the compatible **V2** format. Enabling dynamic CCD writes **V3** snapshots carrying the `DynamicCCD` world setting (and empty-world snapshots preserve `Steps` and `Accumulator` alongside `DynamicCCD`). Upgrade older snapshot readers before enabling dynamic CCD on persisted or replicated worlds.
+
 ## Determinism
 
 The package is marked `//gosx:deterministic`: every float product that feeds an addition is rounded explicitly, so arm64's fused multiply-add cannot change results (see [deterministic-simulation.md](deterministic-simulation.md)). `TestCharacterDeterminismGolden` runs four characters over mesh terrain, stairs, ramps, a lift, a spinning platform, pushable crates and triggers for 1,000 steps and hashes every body, character and trigger event each step. The digest matches on linux/amd64 (GOAMD64 v1 and v3), darwin/arm64 and js/wasm.

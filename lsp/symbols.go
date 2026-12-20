@@ -75,7 +75,9 @@ func indexSourceWithSchemas(path string, source []byte, lookup schemaLookup) (so
 	}
 
 	tree, lang, err := gosx.Parse(source)
-	defer tree.Release()
+	if tree != nil {
+		defer tree.Release()
+	}
 	if err != nil {
 		return idx, diagnosticsForError(string(source), err)
 	}

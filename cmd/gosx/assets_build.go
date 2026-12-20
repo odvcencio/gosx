@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -114,7 +115,7 @@ func parseLODRatios(value string) ([]float64, error) {
 			continue
 		}
 		ratio, err := strconv.ParseFloat(part, 64)
-		if err != nil || ratio <= 0 || ratio >= 1 {
+		if err != nil || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio >= 1 {
 			return nil, fmt.Errorf("--lods: %q is not a fraction between 0 and 1", part)
 		}
 		out = append(out, ratio)
