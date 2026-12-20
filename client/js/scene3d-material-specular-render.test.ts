@@ -1244,6 +1244,7 @@ test("WebGPU materialUniformData packs finite effective specular factors", () =>
 
 test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => {
   const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd", "webgpu-water"] });
+  assert.match(source, /var specular: vec3f;\s*if \(gosxHasNeuralBRDF\) \{\s*specular = gosxLearnedLobe\(dot\(N, H\), NdotV, roughness\) \* layer\.energy;/);
   assert.match(source, /\bspecularF0: vec3f,/);
   assert.match(source, /\bspecularF90: f32,/);
   // Production uses a mutable var because the color-texture slice updates
@@ -1256,7 +1257,7 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
   assert.match(source, /fn fresnelSchlick\(cosTheta: f32, F0: vec3f, F90: f32\) -> vec3f \{/);
   assert.match(source, /return F0 \+ \(vec3f\(F90\) - F0\) \* gosxPow5\(clamp\(1\.0 - cosTheta, 0\.0, 1\.0\)\)/);
   assert.match(source, /let fresnelWeight = gosxPow5\(clamp\(1\.0 - VdotH, 0\.0, 1\.0\)\);/);
-  assert.match(source, /let specular = ndfVis \* \(F0 \+ \(vec3f\(F90\) - F0\) \* fresnelWeight\) \* layer\.energy;/);
+  assert.match(source, /specular = ndfVis \* \(F0 \+ \(vec3f\(F90\) - F0\) \* fresnelWeight\) \* layer\.energy;/);
   assert.match(source, /let Fdiel = specF0 \+ \(vec3f\(specF90\) - specF0\) \* fresnelWeight;/);
   // The implicit-F90 Schlick form must not come back anywhere.
   assert.doesNotMatch(source, /return F0 \+ \(1\.0 - F0\) \* pow/);

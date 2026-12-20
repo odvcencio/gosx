@@ -4,6 +4,38 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 
+test("renderer frame telemetry bridge exposes backpressure but no capacity wake hook", () => {
+  const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+  const source = readSceneRendererBackendSrc("webgpu");
+  const timingAt = source.indexOf("getGPUPassTiming: function()");
+  assert.ok(timingAt >= 0, "WebGPU renderer timing hook is present");
+  const objectSource = source.slice(timingAt);
+  const objectMethod = (name: string) => {
+    const at = objectSource.indexOf(`${name}: function(`);
+    assert.ok(at >= 0, `renderer object exposes ${name}`);
+    const start = objectSource.lastIndexOf("\n", at) + 1;
+    const open = objectSource.indexOf("{", at);
+    assert.ok(open > at, `${name} has a function body`);
+    let depth = 0;
+    for (let i = open; i < objectSource.length; i++) {
+      if (objectSource[i] === "{") depth++;
+      else if (objectSource[i] === "}" && --depth === 0) return objectSource.slice(start, i + 1).trim();
+    }
+    assert.fail(`${name} function body is incomplete`);
+  };
+  assert.equal(objectSource.includes("onFrameCapacity: function("), false, "renderer object does not advertise a capacity wake hook");
+  const state = {};
+  const forwarded: unknown[][] = [];
+  const objectCode = ts.transpileModule(`({${objectMethod("recordBackpressure")}})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const renderer = vm.runInNewContext(objectCode, {
+    telemetryState: state,
+    wgpuRecordBackpressure: (actualState: unknown) => forwarded.push(["backpressure", actualState]),
+  });
+  assert.equal("onFrameCapacity" in renderer, false, "renderer has no advertised wake hook");
+  renderer.recordBackpressure();
+  assert.deepEqual(forwarded, [["backpressure", state]]);
+});
+
 function loadSection(start: string, end: string, globals: Record<string, unknown> = {}) {
   const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
   const source = readSceneRendererBackendSrc("webgpu");
@@ -230,6 +262,64 @@ test("preparation specializes zero slots only for unretained uncut meshes", () =
   assert.deepEqual(zeroSlots, [true, false, false]);
 });
 
+test("generic PBR guarded shaders specialize and cache Selena surface variants", () => {
+  const modules: { code: string }[] = [];
+  const api = loadSection("  function wgpuPBRHardPair(", "  function wgpuActivePBRTarget(", {
+    WGSL_PBR_FRAGMENT: "PBR_BASE const gosxHardCascadePair: bool = false; const gosxUseRectArea: bool = true;",
+  });
+  const genericFragment = {};
+  const detailFragment = {};
+  const pipeState: any = {
+    pbrShadowsActive: true,
+    selenaSurfaces: { hardCascadePair: true, noRectLights: true },
+    _nrP: false,
+    _lpS: "LEAN_SENTINEL const gosxHardCascadePair: bool = false; const gosxUseRectArea: bool = true;",
+    detailResources: { fragment: detailFragment },
+    pbrFragmentModule: genericFragment,
+  };
+  const device = { createShaderModule: ({ code }: { code: string }) => { const module = { code }; modules.push(module); return module; } };
+  const fullKey = api.pbrKeyPrefix(pipeState, false);
+  const leanKey = api.pbrKeyPrefix(pipeState, false, true);
+  const full = api.pbrFragment(pipeState, device, false);
+  const lean = api.pbrFragment(pipeState, device, false, true);
+  assert.notEqual(fullKey, leanKey);
+  assert.notEqual(full, lean);
+  assert.match(full.code, /gosxHardCascadePair: bool = true;/);
+  assert.match(full.code, /gosxUseRectArea: bool = false;/);
+  assert.match(lean.code, /LEAN_SENTINEL/);
+  assert.match(lean.code, /gosxHardCascadePair: bool = true;/);
+  assert.match(lean.code, /gosxUseRectArea: bool = false;/);
+  assert.equal(api.pbrFragment(pipeState, device, false), full);
+  assert.equal(api.pbrFragment(pipeState, device, false, true), lean);
+  assert.equal(modules.length, 2);
+
+  const genericKey = api.pbrKeyPrefix({ pbrShadowsActive: true, _nrP: false }, false);
+  for (const surfaces of [
+    { hardCascadePair: true, noRectLights: false },
+    { hardCascadePair: false, noRectLights: true },
+  ]) {
+    pipeState.selenaSurfaces = surfaces;
+    assert.equal(api.pbrFragment(pipeState, device, false), genericFragment);
+    assert.equal(api.pbrKeyPrefix(pipeState, false), genericKey);
+  }
+
+  pipeState.selenaSurfaces = { hardCascadePair: true, noRectLights: true };
+  pipeState._nrP = true;
+  assert.equal(api.pbrFragment(pipeState, device, false), lean);
+  const noRectKey = api.pbrKeyPrefix(pipeState, false);
+  const genericNoRectKey = api.pbrKeyPrefix({ pbrShadowsActive: true, _nrP: true }, false);
+  assert.notEqual(noRectKey, genericNoRectKey);
+  assert.equal(api.pbrFragment(pipeState, device, true), detailFragment);
+  assert.equal(api.pbrFragment(pipeState, device, true, true), detailFragment);
+
+  pipeState._nrP = false;
+  assert.equal(api.pbrFragment(pipeState, device, false), full);
+  assert.equal(api.pbrFragment(pipeState, device, false, true), lean);
+  assert.equal(api.pbrKeyPrefix(pipeState, false), fullKey);
+  assert.equal(api.pbrKeyPrefix(pipeState, false, true), leanKey);
+  assert.equal(modules.length, 2);
+});
+
 test("fake async pipeline compilation settles and rejects in a microtask", async () => {
   const { makeFakeGPUDevice, makeFakeGPUDeviceForPoints } = require("./runtime-test-harness.ts");
   const fake = makeFakeGPUDevice();
@@ -243,6 +333,68 @@ test("fake async pipeline compilation settles and rejects in a microtask", async
   const points = makeFakeGPUDeviceForPoints();
   points.device.createRenderPipeline = () => { throw new Error("invalid render"); };
   await assert.rejects(points.device.createRenderPipelineAsync({ label: "gosx-pbr-opaque" }), /invalid render/);
+});
+
+test("skin cache keys absent optional streams by null and only materializes defaults on misses", () => {
+  const packed: any[][] = [];
+  const writes: unknown[][] = [];
+  const defaults: string[] = [];
+  const makeState = () => ({ pointsEntryGPUBuffers: new Set() });
+  const api = loadSection("  function webGPUElioSkinVertexBuffer", "  function webGPUElioEnsureOutputBuffer", {
+    GPUBufferUsage: { STORAGE: 1, COPY_DST: 2 },
+    webGPUDirectAttribute: (obj: any, key: string, count: number, tuple: number) => {
+      const data = obj.vertices[key];
+      return data && data.length === count * tuple ? data : null;
+    },
+    webGPUDefaultAttributeData: (_state: unknown, _obj: unknown, key: string, count: number, tuple: number, values: number[]) => {
+      defaults.push(key);
+      const data = new Float32Array(count * tuple);
+      for (let i = 0; i < count; i++) data.set(values, i * tuple);
+      return data.subarray(0);
+    },
+    wgpuSameItems: (a: unknown[], b: unknown[]) => a.length === b.length && a.every((item, i) => item === b[i]),
+    wgpuPackElioSkinVertices: (key: any[]) => { packed.push(key); return new Uint8Array(64 * 72); },
+    wgpuTrackedBufferSize: (buffer: { size: number }) => buffer.size,
+    wgpuCreateTrackedBuffer: (state: ReturnType<typeof makeState>, _device: unknown, _usage: number, size: number) => {
+      const buffer = { size, destroy() {} };
+      state.pointsEntryGPUBuffers.add(buffer);
+      return buffer;
+    },
+  });
+  const device = { queue: { writeBuffer: (buffer: unknown, _at: number, bytes: Uint8Array) => writes.push([buffer, bytes.byteLength]) } };
+  const object: any = { geometryRevision: 1, vertices: {
+    positions: new Float32Array(12), joints: new Float32Array(16), weights: new Float32Array(16), uvs: new Float32Array(8),
+  } };
+  const state = makeState();
+  const first = api.webGPUElioSkinVertexBuffer(state, device, object, 4, 64, 3);
+  assert.deepEqual(Array.from(packed[0][3]), [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  assert.deepEqual(Array.from(packed[0][4]), [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]);
+  assert.equal(object.vertices._gosxWGPUElioSkinVertexData.key[3], null);
+  assert.equal(object.vertices._gosxWGPUElioSkinVertexData.key[4], null);
+  assert.equal(api.webGPUElioSkinVertexBuffer(state, device, object, 4, 64, 3), first);
+  assert.deepEqual(defaults, ["normals", "tangents"], "a hit does not refill missing streams");
+  assert.equal(packed.length, 1, "a hit does not repack");
+  assert.equal(writes.length, 1, "a hit does not reupload");
+
+  object.vertices.normals = new Float32Array(12);
+  api.webGPUElioSkinVertexBuffer(state, device, object, 4, 64, 3);
+  assert.deepEqual(defaults, ["normals", "tangents", "tangents"], "adding a stream only defaults the still-missing stream");
+  assert.equal(packed.length, 2);
+  object.vertices.normals = undefined;
+  api.webGPUElioSkinVertexBuffer(state, device, object, 4, 64, 3);
+  assert.deepEqual(defaults, ["normals", "tangents", "tangents", "normals", "tangents"]);
+  assert.equal(packed.length, 3, "removing a stream invalidates the cache key");
+
+  object.vertices.revision = 2;
+  api.webGPUElioSkinVertexBuffer(state, device, object, 4, 64, 3);
+  object.geometryRevision = 2;
+  api.webGPUElioSkinVertexBuffer(state, device, object, 4, 64, 3);
+  assert.equal(packed.length, 5, "vertex and geometry revisions remain part of the key");
+  const secondDeviceState = makeState();
+  const secondDeviceBuffer = api.webGPUElioSkinVertexBuffer(secondDeviceState, { queue: device.queue }, object, 4, 64, 3);
+  assert.notEqual(secondDeviceBuffer, first, "buffers not owned by the current device state are rebuilt");
+  assert.equal(packed.length, 6);
+  assert.equal(writes.length, 6);
 });
 
 test("the skin input buffer is exactly the packed size, so a player whose gear shrinks does not read his normals from the wrong region", () => {

@@ -174,7 +174,7 @@
       webGPURetireRetainedMeshEntry(meshState, vertices, entry);
     });
     if (kept <= 80 && bytes <= 16 * 1024 * 1024) return;
-    var candidates = []; cache.forEach(function(entry: any, vertices: any) { if (entry.lastSeenEpoch !== epoch) candidates.push(vertices); });
+    var candidates: any[] = []; cache.forEach(function(entry: any, vertices: any) { if (entry.lastSeenEpoch !== epoch) candidates.push(vertices); });
     candidates.sort(function(a: any, b: any) { var x = cache.get(a), y = cache.get(b), priority = kept > 80 ? Math.min(262144, y.retainedBytes) - Math.min(262144, x.retainedBytes) : 0; return priority || y.lastSeenEpoch - x.lastSeenEpoch; });
     kept = 0; bytes = 0; for (var i = 0; i < candidates.length; i++) {
       var vertices = candidates[i], entry = cache.get(vertices), size = entry.retainedBytes || 0;
@@ -398,15 +398,24 @@
     var vertices = obj && obj.vertices;
     // Same source defaults the CPU draw path used before skinning moved to
     // the compute pass: normals fall back to +Z, tangents to (1,0,0,w=1).
-    var key = [webGPUDirectAttribute(obj, "positions", count, 3), webGPUDirectAttribute(obj, "joints", count, 4),
-      webGPUDirectAttribute(obj, "weights", count, 4), webGPUDefaultAttributeData(meshState, obj, "normals", count, 3, [0, 0, 1]),
-      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), webGPUDirectAttribute(obj, "uvs", count, 2),
+    var positions = webGPUDirectAttribute(obj, "positions", count, 3);
+    var joints = webGPUDirectAttribute(obj, "joints", count, 4);
+    var weights = webGPUDirectAttribute(obj, "weights", count, 4);
+    var normals = webGPUDirectAttribute(obj, "normals", count, 3);
+    var tangents = webGPUDirectAttribute(obj, "tangents", count, 4);
+    var key = [positions, joints, weights, normals, tangents, webGPUDirectAttribute(obj, "uvs", count, 2),
       count, paddedCount, jointCount, vertices?.revision, obj.geometryRevision];
-    if (!vertices || !key[0] || !key[1] || !key[2] || !key[3] || !key[4] || count <= 0 || paddedCount <= 0) return null;
+    if (!vertices || !key[0] || !key[1] || !key[2] || count <= 0 || paddedCount <= 0) return null;
     var cache = vertices._gosxWGPUElioSkinVertexData;
     var buffer = cache && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? cache.buffer : null;
     if (buffer && wgpuSameItems(cache.key, key)) return buffer;
-    var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount, meshState);
+    var packKey = key;
+    if (!normals || !tangents) {
+      packKey = key.slice();
+      if (!normals) packKey[3] = webGPUDefaultAttributeData(meshState, obj, "normals", count, 3, [0, 0, 1]);
+      if (!tangents) packKey[4] = webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]);
+    }
+    var bytes = wgpuPackElioSkinVertices(packKey, count, paddedCount, jointCount, meshState);
     if (buffer && wgpuTrackedBufferSize(buffer) !== bytes.byteLength) { meshState.pointsEntryGPUBuffers.delete(buffer); buffer.destroy(); buffer = null; } // exact size: the kernel counts vertices by arrayLength(&verts)
     if (!buffer) buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, bytes.byteLength);
     device.queue.writeBuffer(buffer, 0, bytes);
@@ -1393,8 +1402,21 @@
     entry.layout = layout; entry.texView = texView; entry.samp = samp; entry.bg = bg;
     return bg;
   }
+  function wgpuPBRHardPair(pipeState: any, detail: boolean): boolean { return !detail && pipeState.pbrShadowsActive === true && pipeState.selenaSurfaces?.hardCascadePair === true && pipeState.selenaSurfaces?.noRectLights === true; }
+
   function pbrFragment(pipeState: any, device: any, detail: boolean, lean: boolean = false) {
     if (detail) return pipeState.detailResources.fragment;
+    if (wgpuPBRHardPair(pipeState, detail)) {
+      const pairLean = lean || Boolean(pipeState._nrP);
+      const hardPairSource = pairLean ? pipeState._lpS : WGSL_PBR_FRAGMENT;
+      if (!hardPairSource) return pipeState._nrP ? pipeState._nrM : pipeState._lpM;
+      const hardPairSlot = pairLean ? "_gosxPBRHardPairFragmentLean" : "_gosxPBRHardPairFragmentFull";
+      if (!pipeState[hardPairSlot]) {
+        var hardPairCode = hardPairSource.replace("const gosxHardCascadePair: bool = false;", "const gosxHardCascadePair: bool = true;").replace("const gosxUseRectArea: bool = true;", "const gosxUseRectArea: bool = false;");
+        pipeState[hardPairSlot] = device.createShaderModule({ label: pairLean ? "pbr-frag-lean" : "pbr-frag", code: hardPairCode });
+      }
+      return pipeState[hardPairSlot];
+    }
     if (pipeState._nrP) return pipeState._nrM;
     const unsh = (key: string, label: string, src: string) => pipeState[key] || (pipeState[key] = device.createShaderModule({ label, code: wgpuUnshadowedPBRFragment(src) }));
     if (lean) return pipeState.pbrShadowsActive ? pipeState._lpM : unsh("_lpu", "pbr-frag-lean-unshadowed", pipeState._lpS || WGSL_PBR_FRAGMENT);
@@ -1402,6 +1424,11 @@
   }
 
   function pbrKeyPrefix(pipeState: any, detail: boolean, lean: boolean = false) {
+    var hardPairPrefix = wgpuPBRHardPair(pipeState, detail) ? "hard-pair|" : "";
+    return hardPairPrefix + pbrKeyPrefixBase(pipeState, detail, lean);
+  }
+
+  function pbrKeyPrefixBase(pipeState: any, detail: boolean, lean: boolean = false) {
     if (pipeState._nrP) return (pipeState._sssP ? "nr-sss|" : "nr|") + (pipeState._albP ? "alb|" : "") + (lean && !detail ? "lean|" : "");
     return (lean && !detail ? "lean|" : "") + (pipeState.wboitActive ? "wboit|" + (pipeState.wboitWeightPower ?? 3) + ":" + (pipeState.wboitDepthScale ?? 1) + "|" : "") + (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|");
   }

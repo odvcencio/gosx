@@ -283,10 +283,7 @@ function scenePBRBindMaterialTextures(gl: any, uniforms: any, mat: any, textureC
     }
     if (ti < 8 && loaded) loadedMask |= 1 << ti;
     if (!uniforms._hasMaterialUBO || ti >= 8) gl.uniform1i(uniforms[tm.has], loaded ? 1 : 0);
-    if (loaded) {
-      scenePBRBindTexture(gl, tm.unit, record.texture, record.target);
-      gl.uniform1i(uniforms[tm.sampler], tm.unit);
-    }
+    if (url) scenePBRBindMaterialSlot(gl, uniforms, tm, record, selenaPlaceholderTexture);
   }
   const lobeReady = { ready: true, height: relief?.source === 7 };
   uniforms._uboLobeMapMask = sceneWebGLSafeUploadPBRLobeUniforms(gl, uniforms, mat, textureCache, lobeReady);

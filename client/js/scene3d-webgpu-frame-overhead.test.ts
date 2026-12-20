@@ -6,7 +6,7 @@ const { transpileRuntimeSource } = require("./runtime-source.ts");
 const { createBoardWebGPUHarness, bundleBoxes, flushAsyncWork, deviceCallSnapshot, bundleMeshScene } = require("./runtime-test-harness.ts");
 
 /** @param {{ zeroFrameStamps?: boolean, post?: boolean, timing?: boolean, optIn?: boolean, asyncScopes?: boolean, perf?: boolean, mesh?: boolean, postTail?: string, passStampsMS?: number[] | null }} [options] */
-async function setup({ zeroFrameStamps = false, post = false, timing = false, optIn = false, asyncScopes = false, perf = false, mesh = false, postTail = "toneMapping", passStampsMS = null } = {}) {
+async function setup({ zeroFrameStamps = false, post = false, timing = false, optIn = false, asyncScopes = false, perf = false, mesh = false, postTail = "toneMapping", passStampsMS = null as number[] | null } = {}) {
   let now = 0;
   const resolves = [];
   const writes = [];
@@ -265,6 +265,20 @@ test("WebGPU frame timer that writes zero stamps falls back to the render-pass s
     await h.frame(600);
     const labels = h.fake.state.computePasses.slice(before).map(p => p.descriptor && p.descriptor.label);
     assert.ok(!labels.includes("gosx-frame-timer-start"), "an unusable frame timer stops stamping");
+  } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU invalid shadow stamps fall back to the main begin for scene and governor timing", async () => {
+  const h = await setup({ timing: true, zeroFrameStamps: true, post: true, passStampsMS: [0, 0, 10, 15, 14, 18] });
+  try {
+    let sample = null;
+    for (let i = 0; i < 16 && !sample; i++) { await h.frame(300 + i * 16); sample = h.renderer.pollPerformanceSample(); }
+    assert.ok(sample, "the fallback pass sample arrives");
+    assert.equal(h.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-pass-scene-ms"), "5.000");
+    assert.equal(h.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-pass-frame-ms"), "8.000");
+    assert.equal(sample.source, "gpu-pass-timestamp");
+    assert.equal(sample.gpuMS, 8, "the fallback governor uses main begin through frame marker end");
+    assert.equal(sample.scope, "frame-end-marker");
   } finally { h.renderer.dispose(); }
 });
 

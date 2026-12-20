@@ -485,7 +485,7 @@ fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, r
         let ll = NdotV * sqrt(NdotL * NdotL * (1.0 - layer.smithA2) + layer.smithA2);
         ndfVis = distributionGGX(N, H, roughness) * (0.5 / max(lv + ll, 0.00001));
         }
-        specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;
+        specular = ndfVis * (F0 + (vec3f(F90) - F0) * fresnelWeight) * layer.energy;
     }
     let Fdiel = specF0 + (vec3f(specF90) - specF0) * fresnelWeight;
     let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);

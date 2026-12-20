@@ -354,10 +354,13 @@
     var shadowMS = slot.hasShadow ? toMS(values[0], values[1]) : 0;
     var mainMS = toMS(values[2], values[3]);
     if (mainMS < 0) return;
+    var usableShadow = slot.hasShadow && shadowMS >= 0 && values[0] < values[3];
+    if (!usableShadow) shadowMS = 0;
     // The whole-scene span runs from the first stamped pass to the end of the
     // main pass, so it includes the gap between passes — which is real GPU
-    // time the frame spent.
-    var sceneBegin = slot.hasShadow ? values[0] : values[2];
+    // time the frame spent. An invalid or impossible shadow begin falls back
+    // to the valid main begin.
+    var sceneBegin = usableShadow ? values[0] : values[2];
     var sceneMS = toMS(sceneBegin, values[3]);
     // The frame span runs to the end of the frame-end marker; the tail runs
     // from the main pass's end to the marker's end (picking, post and the
