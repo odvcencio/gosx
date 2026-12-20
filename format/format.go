@@ -12,20 +12,40 @@ import (
 	"m31labs.dev/gosx"
 )
 
-// Source formats a GoSX source file.
+// Source formats a GoSX source file using default options.
 func Source(source []byte) ([]byte, error) {
+	return SourceWithOptions(source, Options{})
+}
+
+// SourceWithOptions formats a GoSX source file with the provided Options.
+func SourceWithOptions(source []byte, opts Options) ([]byte, error) {
 	tree, lang, err := gosx.Parse(source)
 	if err != nil {
+		if tree != nil {
+			tree.Release()
+		}
 		return nil, err
+	}
+	if tree != nil {
+		defer tree.Release()
 	}
 	root := tree.RootNode()
 	if root == nil || root.HasError() {
 		return nil, fmt.Errorf("format: cannot format GoSX source with syntax errors")
 	}
+	indent := opts.IndentStr
+	if indent == "" {
+		indent = "\t"
+	}
+	maxWidth := opts.MaxLineWidth
+	if maxWidth <= 0 {
+		maxWidth = 100
+	}
 	f := &formatter{
-		src:    source,
-		lang:   lang,
-		indent: "\t",
+		src:      source,
+		lang:     lang,
+		indent:   indent,
+		maxWidth: maxWidth,
 	}
 	result := f.format(root, 0)
 	return []byte(result), nil

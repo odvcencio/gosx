@@ -555,9 +555,7 @@ func githubOAuthResolver() OAuthUserResolver {
 			return User{}, fmt.Errorf("github userinfo failed: %s", strings.TrimSpace(string(body)))
 		}
 		var payload map[string]any
-		decoder := json.NewDecoder(res.Body)
-		decoder.UseNumber()
-		if err := decoder.Decode(&payload); err != nil {
+		if err := decodeOAuthProfileJSON(res.Body, &payload); err != nil {
 			return User{}, err
 		}
 		if payload == nil {

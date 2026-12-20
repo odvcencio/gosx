@@ -514,14 +514,15 @@ func (r *Room) snapshotLocked() {
 		r.stats.DeltaBytes += uint64(len(delta))
 	}
 	r.sinceKey++
-	if !r.replicateSpatialLocked(delta) {
-		r.hub.BroadcastBinarySnapshot(r.epoch, r.keyframe, delta)
-		for _, a := range r.links {
-			if c := a.link.local(); c != nil {
-				c.offerSnapshot(r.epoch, r.keyframe, delta)
-			}
+	// Always deliver authoritative snapshots so netsync sets haveAuth and can
+	// start/hand over online play; spatial AOI frames are supplemental.
+	r.hub.BroadcastBinarySnapshot(r.epoch, r.keyframe, delta)
+	for _, a := range r.links {
+		if c := a.link.local(); c != nil {
+			c.offerSnapshot(r.epoch, r.keyframe, delta)
 		}
 	}
+	r.replicateSpatialLocked(delta)
 }
 
 // SetAOIConfig enables or updates grid-cell spatial AOI relevancy and priority
@@ -585,22 +586,15 @@ func (r *Room) replicateSpatialLocked(delta []byte) bool {
 	for id, a := range r.links {
 		obs, hasObs := provider.ObserverPosition(a.seat)
 		if !hasObs {
-			// Spectators or observers without a world position still receive the
-			// room snapshot rather than a stale/empty AOI frame.
-			if c := a.link.local(); c != nil {
-				c.offerSnapshot(r.epoch, r.keyframe, delta)
-			} else if delta != nil {
-				a.link.sendReliable(delta)
-			} else if r.keyframe != nil {
-				a.link.sendReliable(r.keyframe)
-			}
 			continue
 		}
 		var selected []AOIEntity
 		selected, _, _, _ = r.aoi.SelectForObserver(id, obs, r.aoiBuf[:0])
 		r.aoiBuf = selected
 		r.aoiFrame = EncodeAOISnapshot(r.tick, selected, r.aoiFrame[:0])
-		a.link.sendReliable(r.aoiFrame)
+		frame := make([]byte, len(r.aoiFrame))
+		copy(frame, r.aoiFrame)
+		a.link.offerSupplemental(frame)
 	}
 	return true
 }
@@ -773,8 +767,8 @@ func (r *Room) attach(l link, index int, token string) {
 	l.sendReliable(r.frame)
 	r.frame = r.roomFrameLocked(r.frame[:0], now)
 	l.sendReliable(r.frame)
-	if c := l.local(); c != nil && r.keyframe != nil {
-		c.offerSnapshot(r.epoch, r.keyframe, nil)
+	if r.keyframe != nil {
+		l.offerSnapshot(r.epoch, r.keyframe, nil)
 	}
 }
 

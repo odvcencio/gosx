@@ -806,6 +806,10 @@
       }
       const key = [String(config.name || ""), endpointURL.href, path].join("\n");
       if (sentNavigationBeacons.has(key)) continue;
+      if (sentNavigationBeacons.size >= 512) {
+        const oldest = sentNavigationBeacons.values().next().value;
+        if (oldest !== undefined) sentNavigationBeacons.delete(oldest);
+      }
       sentNavigationBeacons.add(key);
 
       const navigationID = navigationUUID();

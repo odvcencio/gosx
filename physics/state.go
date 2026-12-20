@@ -114,7 +114,7 @@ func (w *World) StateSnapshot() WorldState {
 		return WorldState{}
 	}
 	if len(w.bodies) == 0 {
-		return WorldState{DynamicCCD: w.dynamicCCD}
+		return WorldState{Steps: w.steps, Accumulator: w.accumulator, DynamicCCD: w.dynamicCCD}
 	}
 	state := WorldState{
 		Bodies:      make([]BodyState, 0, len(w.bodies)),
@@ -218,12 +218,12 @@ func (w *World) ApplyState(state WorldState) {
 		return
 	}
 	w.dynamicCCD = state.DynamicCCD
+	w.steps = state.Steps
+	w.accumulator = state.Accumulator
 	if len(state.Bodies) == 0 {
 		return
 	}
 	defer w.applyCharactersAndTriggers(state)
-	w.steps = state.Steps
-	w.accumulator = state.Accumulator
 	w.broadphaseStep = 0
 	w.queryBuilt = 0
 	w.restoreContactCache(state.Contacts)

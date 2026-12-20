@@ -9,6 +9,7 @@ import (
 	"image"
 	_ "image/jpeg" // registered for DecodeConfig on embedded images
 	_ "image/png"  // registered for DecodeConfig on embedded images
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -321,11 +322,21 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 		return manifest.Model{}, nil, "", err
 	}
 	sourceDir := filepath.Dir(input.Path)
+	sourceRoot, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return manifest.Model{}, nil, "", err
+	}
+	defer sourceRoot.Close()
 	resolve := func(uri string) ([]byte, error) {
 		if strings.Contains(uri, "..") || filepath.IsAbs(uri) {
 			return nil, fmt.Errorf("URI %q leaves the asset directory", uri)
 		}
-		return os.ReadFile(filepath.Join(sourceDir, filepath.FromSlash(uri)))
+		file, err := sourceRoot.Open(filepath.FromSlash(uri))
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		return io.ReadAll(file)
 	}
 
 	modelKey := computeModelCacheKey(opts, input, source, resolve)
@@ -442,8 +453,8 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 		}
 		prior := mainStats.stats.Triangles
 		for _, ratio := range ratios {
-			if ratio <= 0 || ratio >= 1 {
-				return manifest.Model{}, nil, "", fmt.Errorf("LOD ratio %g must be between 0 and 1", ratio)
+			if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio >= 1 {
+				return manifest.Model{}, nil, "", fmt.Errorf("LOD ratio %g must be a finite fraction between 0 and 1", ratio)
 			}
 			doc, err := load()
 			if err != nil {
@@ -563,6 +574,8 @@ func computeModelCacheKey(opts BuildOptions, input BuildInput, source []byte, re
 	if ratios == nil {
 		ratios = DefaultLODRatios
 	}
+	ratios = append([]float64(nil), ratios...)
+	sort.Sort(sort.Reverse(sort.Float64Slice(ratios)))
 	payload := struct {
 		Name                  string          `json:"name"`
 		LODRatios             []float64       `json:"lodRatios"`

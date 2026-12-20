@@ -19,6 +19,7 @@ import (
 	"os"
 	"strings"
 
+	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/motion/animgraph"
 )
 
@@ -858,14 +859,14 @@ func RootMotion(data []byte, clip, node string, hz float64) ([]animgraph.RootMot
 		}
 		localMat := quatMat4RM(q)
 		wm := mul4(world, localMat)
-		rawYaw := math.Atan2(wm[8], wm[10])
+		rawYaw := det.Atan2(wm[8], wm[10])
 		yaw := rawYaw
 		if hasPrevYaw {
-			d := math.Mod(rawYaw-prevYaw, 2*math.Pi)
-			if d > math.Pi {
-				d -= 2 * math.Pi
-			} else if d <= -math.Pi {
-				d += 2 * math.Pi
+			d := det.Mod(rawYaw-prevYaw, 2*det.Pi)
+			if d > det.Pi {
+				d -= 2 * det.Pi
+			} else if d <= -det.Pi {
+				d += 2 * det.Pi
 			}
 			yaw = prevYaw + d
 		}

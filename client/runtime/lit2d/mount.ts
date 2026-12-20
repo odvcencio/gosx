@@ -90,6 +90,8 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
         live.status = "ready"; publish();
         mount.dispatchEvent(new CustomEvent("gosx:lit2d:restored", { detail: { resend: true, surface: live.handle } }));
       } catch (error) {
+        targets.dispose(); driver.dispose();
+        canvas.removeEventListener("webglcontextlost", lost as EventListener);
         live.status = "failed";
         mount.replaceChildren(...fallback); mount.removeAttribute("data-gosx-lit2d-mounted");
         mount.setAttribute("data-gosx-lit2d-status", "failed");

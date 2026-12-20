@@ -48,11 +48,7 @@ returns the file itself rather than an HTML fallback for either extension.
 Use `gosx assets build` for standard GoSX exports. That build does not emit
 Draco or `KHR_texture_basisu`, so these codecs are for glTF assets produced by
 other tooling. The client decodes Draco primitives before normal geometry
-loading. Basis KTX2 is transcoded into supported GPU block formats for consumers
-that can upload them; the original KTX2 container bytes are never passed through
-to a GPU. The ordinary image path uses an RGBA PNG transcoded from level zero.
-This is not WebGL2 mip streaming. Normal image loading and texture upload still
-apply to the PNG fallback.
+loading. Basis KTX2 is transcoded into device-supported GPU block formats (BC7, ASTC 4×4, or ETC2 RGBA) with mip chains and uploaded directly by both the WebGPU and WebGL2 renderers; the original KTX2 container bytes are never passed through to a GPU. When compressed upload is unsupported by the device or fails validation/upload, the renderer falls back once to an RGBA PNG transcoded from level zero (pending fallback object URLs are revoked on disposal). Staged WebGPU KTX2 mip streaming supports device-enabled BC7, ASTC 4×4, and ETC2 RGBA formats.
 
 ## Lifetime and limitations
 
@@ -66,13 +62,14 @@ cancel shared module initialization.
 
 Draco decoding supports triangle primitives and is bounded to 256 MiB of
 codec-decoded data. Basis accepts single-layer, single-face KTX2 images. It
-exposes transcoded block payloads to compatible consumers and lazily transcodes
-level zero to an RGBA PNG when an ordinary URI is needed; it does not stream
-WebGL2 mip levels. An authored portable PNG/JPEG image remains the ordinary
-fallback when present. Without one, fallback requires the configured Basis
-decoder; a missing decoder cannot render a KTX2-only texture, and unsupported
-layers/faces or an invalid source cannot produce a fallback. The loader retains
-its ordinary non-codec behavior when assets do not use these extensions.
+transcodes block payloads and full mip chains for WebGPU and WebGL2 upload
+(BC7, ASTC 4×4, ETC2 RGBA), and lazily transcodes level zero to a single RGBA
+PNG fallback when a compressed GPU target is unavailable or upload fails. An
+authored portable PNG/JPEG image remains the ordinary fallback when present.
+Without one, fallback requires the configured Basis decoder; a missing decoder
+cannot render a KTX2-only texture, and unsupported layers/faces or an invalid
+source cannot produce a fallback. The loader retains its ordinary non-codec
+behavior when assets do not use these extensions.
 
 ## Troubleshooting
 

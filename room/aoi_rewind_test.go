@@ -274,8 +274,8 @@ func TestRoomSetAOIConfigDisabledAndNoDoubleBroadcast(t *testing.T) {
 	if !gotAOI {
 		t.Fatal("expected AOI snapshot frame")
 	}
-	if gotKeyframeAfterAOI {
-		t.Fatal("did not expect duplicate full-state Keyframe/Delta alongside AOISnapshot")
+	if !gotKeyframeAfterAOI {
+		t.Fatal("expected authoritative Keyframe/Delta alongside supplemental AOISnapshot so netsync sets haveAuth")
 	}
 
 	// Explicitly disabling AOI must stick across subsequent snapshots.

@@ -495,11 +495,11 @@ func (p *Probe) NeedsCrowds() bool {
 // NeedsWebGPUCrowd also covers animated GLB instances. Model hydration
 // decides whether the asset has a compatible skin before fetching the shader.
 func (p *Probe) NeedsWebGPUCrowd() bool {
-	if p.NeedsCrowds() {
-		return true
-	}
 	if p == nil || !p.WebGPU {
 		return false
+	}
+	if p.NeedsCrowds() {
+		return true
 	}
 	for s := p; s != nil; s = s.Scene {
 		for i := range s.InstancedGLBMeshes {

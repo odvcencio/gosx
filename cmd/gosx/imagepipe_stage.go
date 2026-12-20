@@ -130,7 +130,8 @@ func stageImageVariantsFromPublicDir(publicDir, distDir string) ([]buildmanifest
 		err   error
 	}
 	results := make([]imageResult, len(jobs))
-	workers := min(max(runtime.GOMAXPROCS(0), 1), len(jobs))
+	budget := imagepipe.NewWorkerBudget(max(runtime.GOMAXPROCS(0), 1))
+	workers := min(budget.Limit(), len(jobs))
 	work := make(chan int)
 	var wg sync.WaitGroup
 	for range workers {
@@ -139,7 +140,9 @@ func stageImageVariantsFromPublicDir(publicDir, distDir string) ([]buildmanifest
 			defer wg.Done()
 			for i := range work {
 				job := jobs[i]
-				asset, ok, err := processImagePipeSource(job.path, job.source, job.ext, imagesDir, candidates)
+				release := budget.Acquire()
+				asset, ok, err := processImagePipeSourceWithBudget(job.path, job.source, job.ext, imagesDir, candidates, budget)
+				release()
 				results[i] = imageResult{asset, ok, err}
 			}
 		}()
@@ -169,6 +172,10 @@ func stageImageVariantsFromPublicDir(publicDir, distDir string) ([]buildmanifest
 // source could not be probed, decoded, or its variants could not be
 // written.
 func processImagePipeSource(srcPath, source, ext, imagesDir string, candidates []int) (buildmanifest.ImageAsset, bool, error) {
+	return processImagePipeSourceWithBudget(srcPath, source, ext, imagesDir, candidates, nil)
+}
+
+func processImagePipeSourceWithBudget(srcPath, source, ext, imagesDir string, candidates []int, budget *imagepipe.WorkerBudget) (buildmanifest.ImageAsset, bool, error) {
 	dims, _, err := imagepipe.Probe(srcPath)
 	if err != nil {
 		return buildmanifest.ImageAsset{}, false, err
@@ -197,19 +204,35 @@ func processImagePipeSource(srcPath, source, ext, imagesDir string, candidates [
 
 	baseName := imageAssetBaseName(source)
 	variantAssets := make([]buildmanifest.ImageVariantAsset, 0, len(widths)*len(formats))
-	_, err = imagepipe.ProcessEach(srcPath, widths, formats, imagepipe.EncodeOptions{}, func(variant imagepipe.Variant) error {
-		name := fmt.Sprintf("%s-%dw", baseName, variant.Width)
-		hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, name, variant.Format.Ext(), variant.Data)
-		if err != nil {
-			return fmt.Errorf("write %s variant: %w", variant.Format, err)
-		}
-		variantAssets = append(variantAssets, buildmanifest.ImageVariantAsset{
-			Width:       variant.Width,
-			Format:      string(variant.Format),
-			HashedAsset: hashed,
+	if budget == nil {
+		_, err = imagepipe.ProcessEach(srcPath, widths, formats, imagepipe.EncodeOptions{}, func(variant imagepipe.Variant) error {
+			name := fmt.Sprintf("%s-%dw", baseName, variant.Width)
+			hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, name, variant.Format.Ext(), variant.Data)
+			if err != nil {
+				return fmt.Errorf("write %s variant: %w", variant.Format, err)
+			}
+			variantAssets = append(variantAssets, buildmanifest.ImageVariantAsset{
+				Width:       variant.Width,
+				Format:      string(variant.Format),
+				HashedAsset: hashed,
+			})
+			return nil
 		})
-		return nil
-	})
+	} else {
+		_, err = imagepipe.ProcessEachWithBudgetSlot(srcPath, widths, formats, imagepipe.EncodeOptions{}, budget, func(variant imagepipe.Variant) error {
+			name := fmt.Sprintf("%s-%dw", baseName, variant.Width)
+			hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, name, variant.Format.Ext(), variant.Data)
+			if err != nil {
+				return fmt.Errorf("write %s variant: %w", variant.Format, err)
+			}
+			variantAssets = append(variantAssets, buildmanifest.ImageVariantAsset{
+				Width:       variant.Width,
+				Format:      string(variant.Format),
+				HashedAsset: hashed,
+			})
+			return nil
+		})
+	}
 	if err != nil {
 		return buildmanifest.ImageAsset{}, false, err
 	}

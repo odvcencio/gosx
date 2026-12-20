@@ -222,3 +222,21 @@ func TestEvaluateBudgetSkipsUnavailableOptionalMetric(t *testing.T) {
 		t.Fatalf("formatted result does not explain skip:\n%s", out)
 	}
 }
+
+func TestEvaluateBudgetFailOnInconclusive(t *testing.T) {
+	report := &Report{Pages: []PageReport{recoveredWaterPage("webgpu-device-lost")}}
+	def, err := EvaluateBudget(report, waterBudget(), "")
+	if err != nil {
+		t.Fatalf("EvaluateBudget: %v", err)
+	}
+	if !def.Passed || !def.Pages[0].Inconclusive {
+		t.Fatalf("default mode should mark recovery inconclusive without changing legacy pass behavior: %+v", def)
+	}
+	strict, err := EvaluateBudgetWithOptions(report, waterBudget(), "", BudgetEvalOptions{FailOnInconclusive: true})
+	if err != nil {
+		t.Fatalf("EvaluateBudgetWithOptions: %v", err)
+	}
+	if strict.Passed || strict.Pages[0].Passed || !strict.Pages[0].Inconclusive {
+		t.Fatalf("strict mode must fail inconclusive recovered pages: %+v", strict)
+	}
+}

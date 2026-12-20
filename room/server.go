@@ -408,7 +408,7 @@ func (s *Server) quickMatchLocked(modeName string, now time.Duration) *Room {
 			}
 		}
 		r.mu.Unlock()
-		if score > bestScore {
+		if score > bestScore || (score == bestScore && score >= 0 && (best == nil || r.code < best.code)) {
 			best, bestScore = r, score
 		}
 	}

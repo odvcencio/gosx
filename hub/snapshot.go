@@ -30,9 +30,67 @@ func (c *Client) SnapshotStats() SnapshotStats {
 // binarySnapshot is protected by Client.mu. Only the writer takes frames;
 // taking a baseline commits its ordering before any delta for that epoch.
 type binarySnapshot struct {
-	epoch    uint64
-	baseline []byte
-	delta    []byte
+	epoch        uint64
+	baseline     []byte
+	delta        []byte
+	supplemental []byte
+}
+
+// OfferBinarySnapshot offers a snapshot baseline/delta to one connected client.
+// Uses the same epoch and coalescing rules as BroadcastBinarySnapshot.
+func (h *Hub) OfferBinarySnapshot(clientID string, epoch uint64, baseline, delta []byte) bool {
+	if h == nil || clientID == "" || epoch == 0 || len(baseline) == 0 || baseline[0] != 0 || (len(delta) != 0 && delta[0] != 0) {
+		return false
+	}
+	h.mu.RLock()
+	if h.closing {
+		h.mu.RUnlock()
+		return false
+	}
+	c := h.clients[clientID]
+	h.mu.RUnlock()
+	if c == nil {
+		return false
+	}
+	accepted, _ := c.offerSnapshot(epoch, baseline, delta, false)
+	return accepted
+}
+
+// OfferBinarySnapshotSupplemental replaces a client's single pending
+// supplemental binary frame (such as AOI entity data) without touching its
+// authoritative baseline or delta slots. Must start with 0x00.
+func (h *Hub) OfferBinarySnapshotSupplemental(clientID string, frame []byte) bool {
+	if h == nil || clientID == "" || len(frame) == 0 || frame[0] != 0 {
+		return false
+	}
+	h.mu.RLock()
+	if h.closing {
+		h.mu.RUnlock()
+		return false
+	}
+	c := h.clients[clientID]
+	h.mu.RUnlock()
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	if c.snapshot == nil {
+		c.snapshot = &binarySnapshot{}
+	}
+	if len(c.snapshot.supplemental) != 0 {
+		c.snapshotReplaced.Add(1)
+		h.snapshotReplaced.Add(1)
+	}
+	c.snapshot.supplemental = frame
+	if c.snapshotWake == nil {
+		c.snapshotWake = make(chan struct{}, 1)
+	}
+	c.wakeSnapshotLocked()
+	return true
 }
 
 // BroadcastBinarySnapshot offers the latest state to every connected client.
@@ -99,10 +157,12 @@ func (c *Client) offerSnapshot(epoch uint64, baseline, delta []byte, observed bo
 	}
 	var replaced [2][]byte
 	if c.snapshot == nil || epoch > c.snapshot.epoch {
+		var supp []byte
 		if c.snapshot != nil {
 			replaced = [2][]byte{c.snapshot.baseline, c.snapshot.delta}
+			supp = c.snapshot.supplemental
 		}
-		c.snapshot = &binarySnapshot{epoch: epoch, baseline: baseline, delta: delta}
+		c.snapshot = &binarySnapshot{epoch: epoch, baseline: baseline, delta: delta, supplemental: supp}
 	} else if len(delta) != 0 {
 		replaced[1] = c.snapshot.delta
 		c.snapshot.delta = delta
@@ -147,7 +207,7 @@ func (c *Client) offerSnapshot(epoch uint64, baseline, delta []byte, observed bo
 }
 
 func (c *Client) wakeSnapshotLocked() {
-	if c.snapshot != nil && (len(c.snapshot.baseline) != 0 || len(c.snapshot.delta) != 0) {
+	if c.snapshot != nil && (len(c.snapshot.baseline) != 0 || len(c.snapshot.delta) != 0 || len(c.snapshot.supplemental) != 0) {
 		select {
 		case c.snapshotWake <- struct{}{}:
 		default:
@@ -164,8 +224,10 @@ func (c *Client) takeSnapshot() ([]byte, bool) {
 	var payload []byte
 	if len(c.snapshot.baseline) != 0 {
 		payload, c.snapshot.baseline = c.snapshot.baseline, nil
-	} else {
+	} else if len(c.snapshot.delta) != 0 {
 		payload, c.snapshot.delta = c.snapshot.delta, nil
+	} else {
+		payload, c.snapshot.supplemental = c.snapshot.supplemental, nil
 	}
 	c.wakeSnapshotLocked()
 	return payload, len(payload) != 0

@@ -259,7 +259,9 @@ func Parse(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
 // package types. File-based CLI, route, and development paths do this for you.
 func Compile(source []byte) (*ir.Program, error) {
 	tree, _, prog, err := ParseAndCompile(source)
-	defer tree.Release()
+	if tree != nil {
+		defer tree.Release()
+	}
 	return prog, err
 }
 

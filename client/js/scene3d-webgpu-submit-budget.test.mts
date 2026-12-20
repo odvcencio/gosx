@@ -154,3 +154,11 @@ test("dense frustum decision and structural bind-skip hooks remain conservative"
   assert.match(backend, /matrixBuffer: !wgsl \? transformBuffer : null/);
   assert.match(backend, /webGPUInstancedCullRadius/);
 });
+
+test("prepared material cache owns uniform snapshot and keys extra PBR fields", () => {
+  const backend = readSceneRendererBackendSrc("webgpu");
+  assert.match(backend, /_gosxWGPUPreparedUniform/);
+  for (const field of ["clearcoatRoughness", "clearcoatNormalScale", "sheenRoughness", "sheenColor", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "anisotropyRotation", "dispersion"]) {
+    assert.ok(backend.includes('"' + field + '"'), "wgpuMaterialPrepSignature must include " + field);
+  }
+});

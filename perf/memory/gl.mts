@@ -289,6 +289,61 @@ export function installGLMeter() {
     return result;
   });
 
+  install("texImage3D", (original) => function (...args) {
+    const gl = this;
+    const [target, level, internalFormat, width, height, depth] = args;
+    const type = args.length >= 10 ? args[8] : args[6];
+    const texelBytes = bytesPerTexel(internalFormat, type, true);
+    let binding = null;
+    if (target === gl.TEXTURE_3D) {
+      try { binding = { resource: gl.getParameter(gl.TEXTURE_BINDING_3D), key: target }; } catch (_) {}
+    } else if (target === gl.TEXTURE_2D_ARRAY) {
+      try { binding = { resource: gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY), key: target }; } catch (_) {}
+    }
+    const state = stateFor(gl);
+    const bytes = width * height * depth * texelBytes;
+    const result = Reflect.apply(original, gl, args);
+    if (state && binding && binding.resource && Number.isInteger(level) && level >= 0 && Number.isFinite(bytes) && bytes >= 0) {
+      setPart(binding.resource, state, `${binding.key}:${level}`, bytes);
+    }
+    return result;
+  });
+
+  install("texStorage3D", (original) => function (...args) {
+    const gl = this;
+    const [target, levels, internalFormat, width, height, depth] = args;
+    const texelBytes = bytesPerTexel(internalFormat, null, false);
+    let binding = null;
+    if (target === gl.TEXTURE_3D) {
+      try { binding = { resource: gl.getParameter(gl.TEXTURE_BINDING_3D) }; } catch (_) {}
+    } else if (target === gl.TEXTURE_2D_ARRAY) {
+      try { binding = { resource: gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY) }; } catch (_) {}
+    }
+    const state = stateFor(gl);
+    const parts = [];
+    if (binding && binding.resource && Number.isInteger(levels) && levels > 0 &&
+        Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0 &&
+        Number.isInteger(depth) && depth > 0) {
+      const maxDim = target === gl.TEXTURE_3D ? Math.max(width, height, depth) : Math.max(width, height);
+      let maxLevels = 1;
+      for (let d = maxDim; d > 1; d = Math.floor(d / 2)) maxLevels += 1;
+      if (levels <= maxLevels) {
+        let w = width, h = height, z = depth;
+        for (let level = 0; level < levels; level += 1) {
+          const bytes = w * h * z * texelBytes;
+          if (!Number.isFinite(bytes)) break;
+          parts.push([`${target}:${level}`, bytes]);
+          w = Math.max(1, Math.floor(w / 2));
+          h = Math.max(1, Math.floor(h / 2));
+          if (target === gl.TEXTURE_3D) z = Math.max(1, Math.floor(z / 2));
+        }
+      }
+    }
+    const result = Reflect.apply(original, gl, args);
+    if (state && binding && binding.resource && parts.length) replaceParts(binding.resource, state, parts);
+    return result;
+  });
+
   const wrapRenderbufferStorage = (method, multisample) => install(method, (original) => function (...args) {
     const gl = this;
     const internalFormat = multisample ? args[2] : args[1];

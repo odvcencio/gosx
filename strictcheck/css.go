@@ -14,8 +14,9 @@ import "strings"
 
 // cssDecl is one "prop: value" declaration, both already lower-cased.
 type cssDecl struct {
-	prop  string
-	value string
+	prop      string
+	value     string
+	important bool
 }
 
 // parseCSSHidingRules extracts every rule in source whose declarations
@@ -219,11 +220,15 @@ func parseOneCSSDeclaration(text string) (cssDecl, bool) {
 	}
 	prop := strings.ToLower(strings.TrimSpace(text[:idx]))
 	value := strings.ToLower(strings.TrimSpace(text[idx+1:]))
-	value = strings.TrimSpace(strings.TrimSuffix(value, "!important"))
+	important := false
+	if strings.HasSuffix(value, "!important") {
+		important = true
+		value = strings.TrimSpace(strings.TrimSuffix(value, "!important"))
+	}
 	if prop == "" || value == "" {
 		return cssDecl{}, false
 	}
-	return cssDecl{prop: prop, value: value}, true
+	return cssDecl{prop: prop, value: value, important: important}, true
 }
 
 // hidingReason inspects one rule's declarations for the small set of
@@ -233,31 +238,23 @@ func parseOneCSSDeclaration(text string) (cssDecl, bool) {
 // selector-matching simplification; this function is the declaration-side
 // half of the same documented heuristic.
 func hidingReason(decls []cssDecl) (string, bool) {
-	var display, visibility, opacity, position, width, height, clip, clipPath, left, top string
+	resolved := make(map[string]cssDecl, len(decls))
 	for _, d := range decls {
-		switch d.prop {
-		case "display":
-			display = d.value
-		case "visibility":
-			visibility = d.value
-		case "opacity":
-			opacity = d.value
-		case "position":
-			position = d.value
-		case "width":
-			width = d.value
-		case "height":
-			height = d.value
-		case "clip":
-			clip = d.value
-		case "clip-path":
-			clipPath = d.value
-		case "left":
-			left = d.value
-		case "top":
-			top = d.value
+		if prev, ok := resolved[d.prop]; ok && prev.important && !d.important {
+			continue
 		}
+		resolved[d.prop] = d
 	}
+	display := resolved["display"].value
+	visibility := resolved["visibility"].value
+	opacity := resolved["opacity"].value
+	position := resolved["position"].value
+	width := resolved["width"].value
+	height := resolved["height"].value
+	clip := resolved["clip"].value
+	clipPath := resolved["clip-path"].value
+	left := resolved["left"].value
+	top := resolved["top"].value
 	switch {
 	case display == "none":
 		return `"display: none"`, true

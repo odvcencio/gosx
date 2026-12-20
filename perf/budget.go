@@ -92,10 +92,23 @@ func LoadBudgetFile(path string) (*BudgetFile, error) {
 	return &budget, nil
 }
 
+// BudgetEvalOptions controls how EvaluateBudgetWithOptions treats inconclusive
+// recovered pages without altering any configured metric threshold.
+type BudgetEvalOptions struct {
+	// FailOnInconclusive fails the overall result (and any affected page) when
+	// renderer recovery left a measurement inconclusive.
+	FailOnInconclusive bool
+}
+
 // EvaluateBudget evaluates a report against a budget file. If forceProfile is
 // non-empty, that profile is applied to every page and route mappings are
 // ignored.
 func EvaluateBudget(report *Report, budget *BudgetFile, forceProfile string) (BudgetCheckResult, error) {
+	return EvaluateBudgetWithOptions(report, budget, forceProfile, BudgetEvalOptions{})
+}
+
+// EvaluateBudgetWithOptions evaluates a report against a budget file using opts.
+func EvaluateBudgetWithOptions(report *Report, budget *BudgetFile, forceProfile string, opts BudgetEvalOptions) (BudgetCheckResult, error) {
 	if budget == nil {
 		return BudgetCheckResult{}, fmt.Errorf("nil budget")
 	}
@@ -123,6 +136,9 @@ func EvaluateBudget(report *Report, budget *BudgetFile, forceProfile string) (Bu
 		pageResult.Samples = page.TimingSamples
 		if !pageResult.Passed && pageResult.Recovery != "" {
 			exemptRecoveredMeasurements(&pageResult)
+		}
+		if opts.FailOnInconclusive && pageResult.Inconclusive {
+			pageResult.Passed = false
 		}
 		if !pageResult.Passed {
 			result.Passed = false

@@ -203,8 +203,10 @@ func (l panicLink) sendReliable(f []byte) {
 		panic("send failed")
 	}
 }
-func (l panicLink) local() *LocalConn { return nil }
-func (l panicLink) close(int, string) {}
+func (l panicLink) local() *LocalConn                    { return nil }
+func (l panicLink) offerSnapshot(uint64, []byte, []byte) {}
+func (l panicLink) offerSupplemental([]byte)             {}
+func (l panicLink) close(int, string)                    {}
 
 // A panic inside a frame handler (recovered by the hub's read pump) must not
 // leave Room.mu held: a held lock would stall the room and, through
