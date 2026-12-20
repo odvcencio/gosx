@@ -525,11 +525,10 @@ func sameOrigin(r *http.Request, require bool) bool {
 	if origin == "" {
 		return !require
 	}
-	scheme := "http://"
 	if r.TLS != nil {
-		scheme = "https://"
+		return origin == "https://"+r.Host
 	}
-	return origin == scheme+r.Host
+	return origin == "http://"+r.Host || origin == "https://"+r.Host
 }
 
 // SetCheckOrigin overrides the default origin check for WebSocket upgrades.
