@@ -3,14 +3,85 @@ package redis
 import (
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/alicebob/miniredis/v2/server"
 	goredis "github.com/redis/go-redis/v9"
 	"m31labs.dev/gosx/auth"
 )
+
+func TestWebAuthnStoreReportsClientTimeoutBeforeWrite(t *testing.T) {
+	mini := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	defer client.Close()
+	reader := NewWebAuthnStore(client, Options{})
+	credential := auth.WebAuthnCredential{
+		ID: "registered", User: auth.User{ID: "ada"},
+		PublicKey: []byte("key"), Algorithm: -7, SignCount: 1,
+	}
+	if err := reader.SaveCredential(credential); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stall both operations before Redis executes them. Reject the stalled
+	// commands on release so a delayed write cannot race the verification.
+	release := make(chan struct{})
+	defer close(release)
+	blocked := make(chan string, 2)
+	mini.Server().SetPreHook(func(c *server.Peer, cmd string, _ ...string) bool {
+		if cmd != "EVALSHA" && cmd != "WATCH" {
+			return false
+		}
+		blocked <- cmd
+		<-release
+		c.WriteError("ERR unavailable")
+		return true
+	})
+	slow := goredis.NewClient(&goredis.Options{
+		Addr: mini.Addr(), ReadTimeout: 100 * time.Millisecond, MaxRetries: -1,
+	})
+	defer slow.Close()
+	writer := NewWebAuthnStore(slow, Options{})
+	credential.ID = "pending"
+	for _, tc := range []struct {
+		command string
+		write   func() error
+	}{
+		{"EVALSHA", func() error { return writer.SaveCredential(credential) }},
+		{"WATCH", func() error { return writer.UpdateCounter("registered", 2, time.Now()) }},
+	} {
+		result := make(chan error, 1)
+		go func() { result <- tc.write() }()
+		select {
+		case err := <-result:
+			var timeout net.Error
+			if !errors.As(err, &timeout) || !timeout.Timeout() {
+				t.Fatalf("%s returned %v, want timeout", tc.command, err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s did not honor the Redis read timeout", tc.command)
+		}
+		select {
+		case cmd := <-blocked:
+			if cmd != tc.command {
+				t.Fatalf("blocked %s, want %s", cmd, tc.command)
+			}
+		default:
+			t.Fatalf("timeout before %s reached Redis", tc.command)
+		}
+	}
+	if _, err := reader.Credential("pending"); !errors.Is(err, auth.ErrWebAuthnCredentialNotFound) {
+		t.Fatalf("pending credential lookup returned %v", err)
+	}
+	got, err := reader.Credentials("ada")
+	if err != nil || len(got) != 1 || got[0].ID != "registered" || got[0].SignCount != 1 || !got[0].LastUsedAt.IsZero() {
+		t.Fatalf("stored credentials = %+v, err = %v", got, err)
+	}
+}
 
 func TestWebAuthnStoreSharesCredentialsAcrossClients(t *testing.T) {
 	mini := miniredis.RunT(t)

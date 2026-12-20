@@ -385,30 +385,38 @@
     }
     var opts = options || {};
     var slices = image.layers * image.faces;
-    var texture = device.createTexture({
-      label: opts.label || "gosx.ktx2",
-      size: { width: image.width, height: image.height, depthOrArrayLayers: slices },
-      dimension: "2d",
-      format: layout.webgpuFormat,
-      mipLevelCount: image.levels.length,
-      // TEXTURE_BINDING | COPY_DST, with COPY_SRC for probe arrays. The bits are WebGPU spec
-      // numbers, which encodeTextureUsage in render/gpu/jsgpu also writes out.
-      usage: 0x04 | 0x02 | (opts.copySrc ? 0x01 : 0),
-    });
-    for (var i = 0; i < image.levels.length; i++) {
-      var level = image.levels[i];
-      device.queue.writeTexture(
-        { texture: texture, mipLevel: i },
-        level.bytes,
-        { offset: 0, bytesPerRow: level.blockColumns * layout.bytesPerBlock, rowsPerImage: level.blockRows },
-        {
-          width: level.blockColumns * layout.blockWidth,
-          height: level.blockRows * layout.blockHeight,
-          depthOrArrayLayers: slices,
-        }
-      );
+    var texture;
+    try {
+      texture = device.createTexture({
+        label: opts.label || "gosx.ktx2",
+        size: { width: image.width, height: image.height, depthOrArrayLayers: slices },
+        dimension: "2d",
+        format: layout.webgpuFormat,
+        mipLevelCount: image.levels.length,
+        // TEXTURE_BINDING | COPY_DST, with COPY_SRC for probe arrays. The bits are WebGPU spec
+        // numbers, which encodeTextureUsage in render/gpu/jsgpu also writes out.
+        usage: 0x04 | 0x02 | (opts.copySrc ? 0x01 : 0),
+      });
+      for (var i = 0; i < image.levels.length; i++) {
+        var level = image.levels[i];
+        device.queue.writeTexture(
+          { texture: texture, mipLevel: i },
+          level.bytes,
+          { offset: 0, bytesPerRow: level.blockColumns * layout.bytesPerBlock, rowsPerImage: level.blockRows },
+          {
+            width: level.blockColumns * layout.blockWidth,
+            height: level.blockRows * layout.blockHeight,
+            depthOrArrayLayers: slices,
+          }
+        );
+      }
+      return texture;
+    } catch (error) {
+      if (texture && typeof texture.destroy === "function") {
+        try { texture.destroy(); } catch (_destroyError) {}
+      }
+      throw error;
     }
-    return texture;
   }
 
   // WebGL2 texImage2D requires a Uint16Array view for HALF_FLOAT (0x140B)

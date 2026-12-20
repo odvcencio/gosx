@@ -21,6 +21,66 @@ type testCaller struct {
 	Role string
 }
 
+func TestServeRPCClientAbortCancelsRunningTool(t *testing.T) {
+	started := make(chan struct{})
+	released := make(chan error, 1)
+	watchdog, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	srv := webmcp.NewServer(webmcp.Config[testCaller]{
+		Tools: []webmcp.Tool[testCaller]{{
+			Name: "media",
+			Execute: func(ctx context.Context, _ testCaller, _ json.RawMessage) (any, error) {
+				// Applications own their jobs and release them when Execute exits.
+				defer func() { released <- ctx.Err() }()
+				close(started)
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-watchdog.Done():
+					return nil, watchdog.Err()
+				}
+			},
+		}},
+	})
+	// Use an actual connection so only the transport can propagate the abort
+	// from the client context to the server request.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv.ServeRPC(w, r, testCaller{})
+	}))
+	defer server.Close()
+	ctx, abort := context.WithCancel(watchdog)
+	defer abort()
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"media","arguments":{}}}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/mcp", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", server.URL)
+	go func() {
+		select {
+		case <-started:
+			abort()
+		case <-ctx.Done():
+		}
+	}()
+	resp, err := server.Client().Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("client request returned %v, want cancellation", err)
+	}
+	select {
+	case err := <-released:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("tool exited with context error %v, want cancellation", err)
+		}
+	case <-watchdog.Done():
+		t.Fatal("aborting the request left the tool running")
+	}
+}
+
 func TestServerJSONRPCManifestAndRBAC(t *testing.T) {
 	srv := webmcp.NewServer(webmcp.Config[testCaller]{
 		ServerName:    "test-studio",

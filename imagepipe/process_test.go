@@ -1,9 +1,103 @@
 package imagepipe
 
 import (
+	"encoding/binary"
+	"hash/crc32"
 	"image"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func writeHeaderOnlyPNG(t *testing.T, width, height int) string {
+	t.Helper()
+	data := make([]byte, 33)
+	copy(data[:8], []byte{137, 80, 78, 71, 13, 10, 26, 10})
+	binary.BigEndian.PutUint32(data[8:12], 13)
+	copy(data[12:16], "IHDR")
+	binary.BigEndian.PutUint32(data[16:20], uint32(width))
+	binary.BigEndian.PutUint32(data[20:24], uint32(height))
+	data[24], data[25] = 8, 6 // 8-bit RGBA
+	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
+	path := filepath.Join(t.TempDir(), "header-only.png")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestProcessRejectsOversizedImageBeforeDecodingPixels(t *testing.T) {
+	tests := []struct {
+		name          string
+		width, height int
+		want          string
+	}{
+		{name: "dimension", width: MaxImageDimension + 1, height: 1, want: "maximum dimension"},
+		{name: "pixel count", width: 8192, height: 8192, want: "maximum pixel count"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeHeaderOnlyPNG(t, tt.width, tt.height)
+			if _, _, err := Process(path, []int{1}, []Format{FormatPNG}, EncodeOptions{}); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Process error = %v, want an early rejection mentioning %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestProcessWithLimitsRejectsConfiguredDimensionAndPixelCaps(t *testing.T) {
+	path := writeTestPNG(t, t.TempDir(), "limited-source", 20, 10)
+	for _, limits := range []Limits{
+		{MaxDimension: 10},
+		{MaxDimension: 100, MaxPixels: 100},
+	} {
+		if _, _, err := ProcessWithLimits(path, []int{10}, []Format{FormatPNG}, EncodeOptions{}, limits); err == nil {
+			t.Errorf("ProcessWithLimits accepted image under limits %+v", limits)
+		}
+	}
+}
+
+func TestProcessEachWithBudgetBoundsConcurrentWorkers(t *testing.T) {
+	t.Cleanup(func() { UnregisterEncoder(FormatWebP) })
+	budget := NewWorkerBudget(2)
+	var active, maxActive atomic.Int32
+	encoder := EncoderFunc(func(image.Image, EncodeOptions) ([]byte, error) {
+		current := active.Add(1)
+		for old := maxActive.Load(); current > old && !maxActive.CompareAndSwap(old, current); old = maxActive.Load() {
+		}
+		time.Sleep(10 * time.Millisecond)
+		active.Add(-1)
+		return []byte("webp"), nil
+	})
+	if err := RegisterEncoder(FormatWebP, encoder); err != nil {
+		t.Fatalf("RegisterEncoder: %v", err)
+	}
+	path := writeTestPNG(t, t.TempDir(), "concurrent-source", 32, 32)
+
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			release := budget.Acquire()
+			defer release()
+			if _, err := ProcessEachWithBudgetSlot(path, []int{16, 32}, []Format{FormatWebP}, EncodeOptions{}, budget, func(Variant) error { return nil }); err != nil {
+				t.Errorf("ProcessEachWithBudgetSlot: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := maxActive.Load(); got > int32(budget.Limit()) {
+		t.Fatalf("maximum concurrent encoders = %d, budget limit = %d", got, budget.Limit())
+	}
+	if got := maxActive.Load(); got < 2 {
+		t.Fatalf("maximum concurrent encoders = %d, want concurrent use of both budget slots", got)
+	}
+}
 
 func TestProcessReturnsIntrinsicDimensionsAndOneVariantPerWidthFormatPair(t *testing.T) {
 	dir := t.TempDir()

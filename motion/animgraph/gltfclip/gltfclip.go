@@ -19,6 +19,7 @@ import (
 	"os"
 	"strings"
 
+	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/motion/animgraph"
 )
 
@@ -564,7 +565,13 @@ func rootSampleTimes(times []float64, hz float64) ([]float64, error) {
 	for k := 0; k < count; k++ {
 		out = append(out, start+float64(k)/hz)
 	}
-	if end-out[len(out)-1] > 1e-6 {
+	// Preserve the existing near-grid tolerance for float32 glTF times, but
+	// keep a distinct endpoint when the clip has no regular sample after start.
+	const endpointTolerance = 1e-6
+	last := len(out) - 1
+	if count > 1 && math.Abs(end-out[last]) <= endpointTolerance {
+		out[last] = end
+	} else if end > out[last] {
 		out = append(out, end)
 	}
 	return out, nil
@@ -852,14 +859,14 @@ func RootMotion(data []byte, clip, node string, hz float64) ([]animgraph.RootMot
 		}
 		localMat := quatMat4RM(q)
 		wm := mul4(world, localMat)
-		rawYaw := math.Atan2(wm[8], wm[10])
+		rawYaw := det.Atan2(wm[8], wm[10])
 		yaw := rawYaw
 		if hasPrevYaw {
-			d := math.Mod(rawYaw-prevYaw, 2*math.Pi)
-			if d > math.Pi {
-				d -= 2 * math.Pi
-			} else if d <= -math.Pi {
-				d += 2 * math.Pi
+			d := det.Mod(rawYaw-prevYaw, 2*det.Pi)
+			if d > det.Pi {
+				d -= 2 * det.Pi
+			} else if d <= -det.Pi {
+				d += 2 * det.Pi
 			}
 			yaw = prevYaw + d
 		}

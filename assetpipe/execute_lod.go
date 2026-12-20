@@ -419,6 +419,26 @@ func attributeBlendMode(name string) blendMode {
 func blendAttribute(values []float64, components int, sources []meshsimplify.VertexSource, mode blendMode) []float64 {
 	out := make([]float64, len(sources)*components)
 	for i, source := range sources {
+		if len(source.Weights) > 0 {
+			if mode == blendNearest {
+				nearest := source.Weights[0]
+				for _, weight := range source.Weights[1:] {
+					if weight.Weight > nearest.Weight {
+						nearest = weight
+					}
+				}
+				for c := 0; c < components; c++ {
+					out[i*components+c] = values[int(nearest.Index)*components+c]
+				}
+				continue
+			}
+			for _, weight := range source.Weights {
+				for c := 0; c < components; c++ {
+					out[i*components+c] += values[int(weight.Index)*components+c] * weight.Weight
+				}
+			}
+			continue
+		}
 		a := int(source.A)
 		b := int(source.B)
 		t := source.T

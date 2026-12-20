@@ -384,7 +384,9 @@ func TestEmitComputedSourceOrderNestedTrackingAndLazyBranches(t *testing.T) {
 			t.Fatalf("computed status: %+v", got)
 		}
 	}
-	if !reflect.DeepEqual(got.Dependencies, [][]uint32{{0, 1, 1 << 17, 2 | 1<<18, 1}, {0, 1, 1 << 17, 2 | 1<<18, 1}}) {
+	// The final computed boolean is false && positive: short-circuiting must
+	// omit its count read, leaving an empty dependency mask in both frames.
+	if !reflect.DeepEqual(got.Dependencies, [][]uint32{{0, 1, 1 << 17, 2 | 1<<18, 0}, {0, 1, 1 << 17, 2 | 1<<18, 0}}) {
 		t.Fatalf("dynamic dependencies: %v", got.Dependencies)
 	}
 	var want [][]int64

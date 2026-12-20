@@ -567,6 +567,162 @@ func TestRollbackAndReplayUseHistoricalActiveMask(t *testing.T) {
 	}
 }
 
+func TestReplayReorderedDuplicatePacketsAtRollbackBoundary(t *testing.T) {
+	const frames = 20
+	var identity [32]byte
+	identity[0] = 0x25
+	rng := rand.New(rand.NewPCG(25, 0x128))
+	localInputs := make([]arenaInput, frames)
+	remoteInputs := make([]arenaInput, frames)
+	for f := 0; f < frames; f++ {
+		localInputs[f] = arenaInput(rng.IntN(8))
+		remoteInputs[f] = arenaInput(rng.IntN(8))
+	}
+	// Ensure frame 4 differs from the initial prediction so the boundary
+	// packet exercises the full eight-frame rollback window.
+	remoteInputs[4] = remoteInputs[3] ^ 7
+
+	reference := newArenaGame(2)
+	inputs := make([]arenaInput, 2)
+	for f := 0; f < frames; f++ {
+		inputs[0], inputs[1] = localInputs[f], remoteInputs[f]
+		reference.Step(inputs)
+	}
+	wantHash := Checksum(reference.Save(nil))
+
+	type result struct {
+		hash            uint64
+		rollbacks       int
+		rolledBack      int
+		boundaryDepth   int
+		duplicateInputs int
+	}
+	run := func(duplicate bool) result {
+		a, b := NewLoopbackPair()
+		g := newArenaGame(2)
+		var got result
+		s, err := NewNPlayerSession(NPlayerConfig[arenaInput]{
+			Game: g, Codec: arenaCodec{}, Identity: identity,
+			MaxPlayers: 2, LocalPlayer: 0, ActiveMask: FullPlayerMask(2),
+			Peers: map[int]Transport{1: a}, InputDelay: 0,
+			PredictionWindow: 8, EnableReplay: true,
+			OnRollback: func(from, to int64) {
+				if from == 4 {
+					got.boundaryDepth = int(to - from)
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Keep this peer in the running state while using the real input packet
+		// sender and receiver below; only the datagram arrival schedule is
+		// controlled by this test.
+		s.status = StatusRunning
+		s.delayKnown = true
+
+		sender, err := NewNPlayerSession(NPlayerConfig[arenaInput]{
+			Game: newArenaGame(2), Codec: arenaCodec{}, Identity: identity,
+			MaxPlayers: 2, LocalPlayer: 1, ActiveMask: FullPlayerMask(2),
+			Peers: map[int]Transport{0: b}, InputDelay: 0,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for f, in := range remoteInputs {
+			sender.ring.SetConfirmed(int64(f), 1, in)
+		}
+		now := time.Duration(0)
+		advance := func() {
+			t.Helper()
+			frame := s.Frame()
+			// Resimulation may be followed by a clock-sync wait. Replay the
+			// same local input on the next tick without delivering a new packet.
+			for attempt := 0; attempt < 2; attempt++ {
+				out := s.Advance(now, localInputs[frame])
+				now += frameDur
+				if out == OutcomeAdvanced {
+					return
+				}
+				if out != OutcomeWaited {
+					t.Fatalf("frame %d outcome=%v err=%v", frame, out, s.Err())
+				}
+			}
+			t.Fatalf("frame %d did not advance after clock sync", frame)
+		}
+		sendRange := func(start, end int64) []byte {
+			sender.localNext = end
+			sender.sendInputTo(now, b, &sender.peers[0], start, 0)
+			return append([]byte(nil), a.buf[a.head][:a.lens[a.head]]...)
+		}
+
+		// Confirm frames 0..3, then predict to the exact window boundary:
+		// frame 12 is eight frames beyond the last confirmed remote input.
+		oldPacket := sendRange(0, 4)
+		advance()
+		for s.Frame() < 12 {
+			advance()
+		}
+		latePacket := sendRange(4, 8)
+		advance()
+		if s.Frame() != 13 || got.boundaryDepth != 8 {
+			t.Fatalf("late boundary packet: frame=%d rollback depth=%d, want frame 13 depth 8", s.Frame(), got.boundaryDepth)
+		}
+		if duplicate {
+			// Deliver stale and repeated datagrams after the newer packet. They
+			// must be recognized as duplicates without causing resimulation.
+			if err := b.Send(oldPacket); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Send(latePacket); err != nil {
+				t.Fatal(err)
+			}
+			s.poll(now)
+		}
+
+		for start := int64(8); start < frames; start += 4 {
+			end := start + 4
+			if end > frames {
+				end = frames
+			}
+			sendRange(start, end)
+			advance()
+		}
+		for s.Frame() < frames {
+			advance()
+		}
+
+		got.hash = Checksum(g.Save(nil))
+		got.rollbacks = s.Stats().Rollbacks
+		got.rolledBack = s.Stats().RolledBackFrames
+		got.duplicateInputs = s.Stats().DuplicateEntries
+		snap := s.ReplaySnapshot()
+		if snap == nil || int(snap.BaseFrame)+len(snap.Ticks) != frames {
+			t.Fatalf("incomplete replay snapshot: %#v", snap)
+		}
+		if err := VerifyReplaySnapshot(snap, identity, func() Game[arenaInput] { return newArenaGame(2) }, arenaCodec{}); err != nil {
+			t.Fatalf("VerifyReplaySnapshot: %v", err)
+		}
+		return got
+	}
+
+	ordered := run(false)
+	withDuplicates := run(true)
+	if ordered.hash != wantHash || withDuplicates.hash != wantHash {
+		t.Fatalf("final hash ordered=%016x duplicated=%016x want=%016x", ordered.hash, withDuplicates.hash, wantHash)
+	}
+	if ordered.rollbacks == 0 || ordered.rolledBack < ordered.boundaryDepth {
+		t.Fatalf("boundary rollback work not tracked: %+v", ordered)
+	}
+	if withDuplicates.duplicateInputs < 8 {
+		t.Fatalf("reordered/repeated packets counted %d duplicate entries, want at least 8", withDuplicates.duplicateInputs)
+	}
+	if ordered.rollbacks != withDuplicates.rollbacks || ordered.rolledBack != withDuplicates.rolledBack {
+		t.Fatalf("duplicates added rollback work: ordered rollbacks=%d frames=%d, duplicated rollbacks=%d frames=%d",
+			ordered.rollbacks, ordered.rolledBack, withDuplicates.rollbacks, withDuplicates.rolledBack)
+	}
+}
+
 func TestNewNPlayerSessionStallTimeoutBelowRTTWait(t *testing.T) {
 	// Fixed input delay: RTTWait is unused, so StallTimeout < RTTWait is ok.
 	fixed := NPlayerConfig[arenaInput]{

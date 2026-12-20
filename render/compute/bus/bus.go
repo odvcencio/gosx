@@ -282,9 +282,9 @@ func (d DispatchDesc) ResolveWorkgroups() ([3]uint32, error) {
 		dy := maxU32(d.DomainSize[1], 1)
 		dz := maxU32(d.DomainSize[2], 1)
 		return [3]uint32{
-			(dx + wx - 1) / wx,
-			(dy + wy - 1) / wy,
-			(dz + wz - 1) / wz,
+			(dx-1)/wx + 1,
+			(dy-1)/wy + 1,
+			(dz-1)/wz + 1,
 		}, nil
 	}
 	return [3]uint32{}, fmt.Errorf("bus: direct dispatch requires positive Workgroups or DomainSize/WorkgroupSize")

@@ -35,15 +35,23 @@ func (b *Bridge) RegisterIslandHostFactory(name string, factory HostReceiverFact
 	b.hostFactories[name] = factory
 }
 
-func (b *Bridge) bindIslandHosts(islandID string, island *vm.Island, prog *program.Program) {
-	if b == nil || island == nil || len(b.hostFactories) == 0 {
-		return
+// Stage host capabilities on the candidate island. Keep them separate from
+// the live bindings until all factories and the first reconcile succeed.
+func (b *Bridge) bindIslandHosts(islandID string, island *vm.Island, prog *program.Program) map[string]vm.HostReceiver {
+	if len(b.hostFactories) == 0 {
+		return nil
 	}
 	referenced := referencedHostReceivers(prog)
 	if len(referenced) == 0 {
-		return
+		return nil
 	}
 	bindings := make(map[string]vm.HostReceiver, len(referenced))
+	ready := false
+	defer func() {
+		if !ready {
+			disposeHostBindings(island, bindings)
+		}
+	}()
 	for name := range referenced {
 		factory := b.hostFactories[name]
 		if factory == nil {
@@ -56,6 +64,11 @@ func (b *Bridge) bindIslandHosts(islandID string, island *vm.Island, prog *progr
 		island.BindHost(name, receiver)
 		bindings[name] = receiver
 	}
+	ready = true
+	return bindings
+}
+
+func (b *Bridge) recordIslandHosts(islandID string, bindings map[string]vm.HostReceiver) {
 	if len(bindings) > 0 {
 		if b.hostReceivers == nil {
 			b.hostReceivers = make(map[string]map[string]vm.HostReceiver)
@@ -70,6 +83,10 @@ func (b *Bridge) disposeIslandHosts(islandID string, island *vm.Island) {
 	}
 	bindings := b.hostReceivers[islandID]
 	delete(b.hostReceivers, islandID)
+	disposeHostBindings(island, bindings)
+}
+
+func disposeHostBindings(island *vm.Island, bindings map[string]vm.HostReceiver) {
 	for name, receiver := range bindings {
 		island.BindHost(name, nil)
 		if disposable, ok := receiver.(interface{ Dispose() }); ok {

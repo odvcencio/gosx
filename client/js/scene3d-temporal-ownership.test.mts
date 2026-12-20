@@ -321,16 +321,19 @@ test("temporal camera: static, slow and small-rotation frames keep history; cuts
   }
   const smallYaw: Float32Array = viewAt(0.4, Math.cos(0.01), Math.sin(0.01));
   assert.equal(step(smallYaw, proj, 0), "", "small rotation keeps history");
-  // Jitter must not read as a projection change: the stored snapshot is the
-  // unjittered projection even if the caller's copy was jittered afterwards.
+  // Rendering mutates the projection only after the camera snapshot.
   const jittered: Float32Array = perspective(1.2);
-  jittered[8] += 0.001; jittered[12] += 0.002;
-  // The jittered copy itself goes through the helper (not a fresh
-  // unjittered stand-in): jitter-only elements still keep history.
-  assert.equal(step(smallYaw, jittered, 0), "",
-    "a jittered projection passed to the helper does not reset history");
+  assert.equal(step(smallYaw, jittered, 0), "");
+  jittered[8] = 0.001; jittered[9] = -0.002;
   assert.equal(step(smallYaw, perspective(1.2), 0), "",
-    "the next unjittered projection after a jittered frame keeps history");
+    "post-snapshot jitter leaves the previous projection intact");
+  for (const axis of [8, 9]) {
+    const shifted = perspective(1.2);
+    shifted[axis] = 0.001;
+    assert.equal(step(smallYaw, shifted, 0), "projection-change", "lens offset at " + axis);
+    assert.equal(step(smallYaw, shifted, 0), "", "a stable off-axis lens keeps history");
+    assert.equal(step(smallYaw, proj, 0), "projection-change", "recentering the lens resets history");
+  }
   assert.equal(step(viewAt(10, 1, 0), proj, 0), "camera-cut", "sudden translation records a camera cut");
   const packed: Float32Array = new Float32Array(32);
   packed.set(perspective(1.2), 16);
@@ -413,6 +416,25 @@ test("webgpu TAA: 32 static frames accumulate, slow moves keep history, FOV jump
   assert.ok(begin(viewAt(4.1, 1, 0), packedProj(), 64));
   for (let i = 0; i < 16; i++) begin(viewAt(4.1, 1, 0), packedProj(), 64);
   assert.equal(taa.stats().taaResetReason, "gap");
+  // Compute TAAU supplies its velocity pass with an already jittered matrix.
+  const motion = [{ kind: "motionBlur" }];
+  const velocityFrame = (phase: number, shift: number) => {
+    sandboxNow += 16;
+    const p = packedProj();
+    p[24] = shift;
+    const velocityJitter = ctx.sceneWebGPUTAAJitter(p, 16, 64, 64, phase);
+    const rendered = p.slice();
+    const frame = { ...frameFor(identityView(), p, 64), velocityJitter };
+    taa.beginFrame(motion, frame);
+    assert.deepEqual(p, rendered, "the velocity pass still rasterizes with jitter");
+    taa.resolve(encoder, motion, frame);
+    return taa.stats();
+  };
+  const initial = velocityFrame(0, 0.001);
+  assert.equal(velocityFrame(1, 0.001).taaResets, initial.taaResets);
+  const shifted = velocityFrame(2, 0.002);
+  assert.equal(shifted.taaResets, initial.taaResets + 1);
+  assert.equal(shifted.taaResetReason, "projection-change");
   taa.dispose();
 });
 

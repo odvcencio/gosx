@@ -1215,8 +1215,8 @@
   // Creates the per-InstancedMesh GPU buffers, bind group, and compute
   // pipeline for frustum culling. Mirrors the native render/bundle/cull.go
   // architecture: inputBuf (matrices or InstanceRecords) → compute → outputBuf +
-  // drawArgsBuf (indirect draw args). Capacity grows geometrically, never
-  // shrinks.
+  // drawArgsBuf (indirect draw args). Matrix buffers hold exactly the live
+  // count. Custom record buffers keep their growth space.
   //
   // CRITICAL (D3): not-ready → DRAW-ALL (the 6-buffer direct pass.draw path),
   // NOT skip. Skipping produces invisible instances. The caller (draw site in
@@ -1231,7 +1231,7 @@
   // Binding contract (mirrors native cull.go:33-36):
   //   @group(0) @binding(0) — CullUniforms (uniform, 112B)
   //   @group(0) @binding(1) — input records, or binding 4 for tightly packed matrices
-  //   @group(0) @binding(2) — output InstanceRecords (storage, also vertex)
+  //   @group(0) @binding(2) — visible records, or binding 5 for tightly packed matrices
   //   @group(0) @binding(3) — drawArgs [u32; 4] (storage+indirect)
 
   var INSTANCED_CULL_RECORD_STRIDE = 80; // mat4(64) + pickData uint32x4(16)
@@ -1336,6 +1336,61 @@
   var _cullUniformF = new Float32Array(_cullUniformBytes);
   var _cullUniformU = new Uint32Array(_cullUniformBytes);
 
+  // Upload an owned instanced stream from revision ranges when the consumer is
+  // still based on the revision named by the producer. Ranges are [start,end)
+  // instance pairs; any ambiguous or stale metadata safely falls back to a full
+  // upload. The state is per GPU consumer, not per transient draw record.
+  function sceneUploadInstancedStream(device: any, buffer: any, data: any, source: any, count: any, change: any, state: any, stride: any) {
+    var rows = Math.max(0, Math.floor(sceneNumber(count, 0)));
+    var width = Math.max(1, Math.floor(sceneNumber(stride, 16)));
+    var capacity = Math.floor(sceneNumber(buffer && buffer.size, 0) / (width * 4));
+    if (!buffer || !data || rows <= 0 || data.length < rows * width || capacity < rows) return false;
+    var prior = state || (buffer._gosxInstancedUploadState || (buffer._gosxInstancedUploadState = {}));
+    if (prior.source === source && prior.capacity === capacity && prior.count === rows &&
+        ((change && change.revision !== undefined && prior.revision === change.revision) || (!change && prior.revision === null))) return true;
+    var ranges = change && change.ranges;
+    var validRanges = Array.isArray(ranges) && ranges.length > 0 && ranges.length % 2 === 0;
+    if (validRanges) {
+      var end = 0;
+      for (var ri = 0; ri < ranges.length; ri += 2) {
+        var startRow = ranges[ri], endRow = ranges[ri + 1];
+        if (!Number.isInteger(startRow) || !Number.isInteger(endRow) || startRow < end || endRow <= startRow || endRow > rows) {
+          validRanges = false; break;
+        }
+        end = endRow;
+      }
+    }
+    var canPartial = !!change && change.full !== true && validRanges && prior.source === source && prior.capacity === capacity &&
+      prior.count === rows && prior.revision === change.baseRevision && change.revision !== undefined && change.revision !== change.baseRevision;
+    if (canPartial) {
+      for (var wi = 0; wi < ranges.length; wi += 2) {
+        var first = ranges[wi], last = ranges[wi + 1];
+        var partial = data.subarray(first * width, last * width);
+        device.queue.writeBuffer(buffer, first * width * 4, partial);
+      }
+    } else device.queue.writeBuffer(buffer, 0, data.subarray(0, rows * width));
+    prior.source = source; prior.capacity = capacity; prior.count = rows;
+    prior.revision = change && change.revision !== undefined ? change.revision : null;
+    return true;
+  }
+
+  function sceneAllInstancesInsideFrustum(planes: any, transforms: any, count: any, radius: any) {
+    if (!planes || planes.length < 6 || !transforms || !(count > 0) || transforms.length < count * 16 || !(radius >= 0)) return false;
+    for (var p = 0; p < 6; p++) {
+      var plane = planes[p];
+      if (!plane || plane.length < 4) return false;
+      var nx = plane[0], ny = plane[1], nz = plane[2], d = plane[3];
+      if (![nx, ny, nz, d].every(Number.isFinite)) return false;
+      for (var i = 0; i < count; i++) {
+        var base = i * 16, x = transforms[base + 12], y = transforms[base + 13], z = transforms[base + 14];
+        var scale = sceneInstanceColumnScale(transforms, base);
+        var support = radius * scale * Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (![x, y, z, scale].every(Number.isFinite) || nx * x + ny * y + nz * z + d < support) return false;
+      }
+    }
+    return true;
+  }
+
   function createSceneInstancedCullSystem(device: any, mesh: any, options: any) {
     var createOptions = options || {};
     // Validate and extract cull parameters from the mesh entry.
@@ -1348,7 +1403,7 @@
     var usesBuiltinKernel = !authoredWGSL;
     var isIndexed = usesBuiltinKernel && createOptions.indexed === true;
     var matrixInput = usesBuiltinKernel && createOptions.matrixInput === true;
-    var inputStride = matrixInput ? 64 : INSTANCED_CULL_RECORD_STRIDE;
+    var stride = matrixInput ? 64 : INSTANCED_CULL_RECORD_STRIDE;
     var entryPoint = matrixInput ? "cullMatrices" : "main";
     if (!usesBuiltinKernel && typeof mesh.cullKernelEntry === "string" && mesh.cullKernelEntry.trim()) entryPoint = mesh.cullKernelEntry;
     // Radius resolution order: the authored cullRadius, then the caller's
@@ -1388,15 +1443,17 @@
     var lastUniformRadius = -1;
     var lastDispatchInstanceCount = -1;
 
-    var bufBytes = capacity * INSTANCED_CULL_RECORD_STRIDE;
-    // A direct draw only needs the 64-byte vertex stream. Prefer it when
-    // the larger storage binding or one-dimensional dispatch would fail.
+    var bufBytes = capacity * stride;
+    // A storage binding or one-dimensional dispatch can hit device
+    // limits before a direct draw exhausts vertex buffer space.
     if (matrixInput && (bufBytes > device.limits?.maxStorageBufferBindingSize ||
         bufBytes > device.limits?.maxBufferSize ||
         Math.ceil(capacity / 64) > device.limits?.maxComputeWorkgroupsPerDimension)) return null;
 
-    var inputBuf = device.createBuffer({
-      size: capacity * inputStride,
+    var sharedInput = matrixInput && createOptions.matrixBuffer;
+    var ownsInput = !sharedInput;
+    var inputBuf = sharedInput || device.createBuffer({
+      size: bufBytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | (matrixInput ? GPUBufferUsage.VERTEX : 0),
       label: "gosx.cull.input",
     });
@@ -1425,7 +1482,7 @@
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
         { binding: matrixInput ? 4 : 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: matrixInput ? 5 : 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
         { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
       ],
     });
@@ -1433,13 +1490,13 @@
 
     function ensureBindGroup(liveCount: any) {
       var live = Math.max(1, Math.min(capacity, Math.floor(sceneNumber(liveCount, instanceCount || 1))));
-      var liveBytes = live * INSTANCED_CULL_RECORD_STRIDE;
+      var liveBytes = live * stride;
       if (bindGroup && boundRecordBytes === liveBytes) return;
       boundRecordBytes = liveBytes;
       bindGroup = device.createBindGroup({ layout: bindGroupLayout, entries: [
         { binding: 0, resource: { buffer: cullUniformBuf, size: INSTANCED_CULL_UNIFORM_SIZE } },
-        { binding: matrixInput ? 4 : 1, resource: { buffer: inputBuf, size: live * inputStride } },
-        { binding: 2, resource: { buffer: outputBuf, size: liveBytes } },
+        { binding: matrixInput ? 4 : 1, resource: { buffer: inputBuf, size: liveBytes } },
+        { binding: matrixInput ? 5 : 2, resource: { buffer: outputBuf, size: liveBytes } },
         { binding: 3, resource: { buffer: drawArgsBuf, size: 16 } },
       ] });
     }
@@ -1526,16 +1583,19 @@
       // Returns true when the dispatch was encoded, false when it was skipped.
       update: function(device: any, encoder: any, planes: any, vertexCount: any, instanceRecords: any, instanceCount: any, options: any) {
         if (disposed) return false;
+        var opts = options || {};
+        if (matrixInput && opts.inputAlreadyUploaded === true) uploadedOnce = true;
         if (!ready) {
           // A direct draw can consume the matrix input while the compute
           // pipeline compiles. The first dispatch reuses that same upload.
-          if (matrixInput && instanceRecords?.byteLength) {
-            device.queue.writeBuffer(inputBuf, 0, instanceRecords);
+          if (matrixInput && instanceRecords?.byteLength && opts.inputAlreadyUploaded !== true) {
+            var notReadyOpts = options || createOptions;
+            if (notReadyOpts.uploadState) sceneUploadInstancedStream(device, inputBuf, instanceRecords, notReadyOpts.source, instanceCount, notReadyOpts.change, notReadyOpts.uploadState, 16);
+            else device.queue.writeBuffer(inputBuf, 0, instanceRecords);
             uploadedOnce = true;
           }
           return false;
         }
-        var opts = options || {};
         var fingerprint = typeof opts.transformFingerprint === "string" ? opts.transformFingerprint : null;
         var planeKey = scenePlaneFingerprint(planes);
         var radiusScale = usesBuiltinKernel
@@ -1543,16 +1603,10 @@
           : Math.max(1, sceneNumber(opts.maxInstanceScale, 1));
         var effectiveRadius = cullRadius * radiusScale;
 
-        if (
-          uploadedOnce &&
-          fingerprint !== null &&
-          fingerprint === lastTransformFingerprint &&
-          planeKey !== "" &&
-          planeKey === lastPlaneKey &&
-          vertexCount === lastUniformVertexCount &&
-          effectiveRadius === lastUniformRadius &&
-          instanceCount === lastDispatchInstanceCount
-        ) {
+        var sameUniforms = planeKey !== "" && planeKey === lastPlaneKey &&
+          vertexCount === lastUniformVertexCount && effectiveRadius === lastUniformRadius &&
+          instanceCount === lastDispatchInstanceCount;
+        if (uploadedOnce && fingerprint !== null && fingerprint === lastTransformFingerprint && sameUniforms) {
           this.skippedDispatchCount += 1;
           return false;
         }
@@ -1565,28 +1619,33 @@
         device.queue.writeBuffer(drawArgsBuf, 0, resetBuf);
 
         // Upload instance records.
-        if (instanceRecords && instanceRecords.byteLength > 0) {
-          device.queue.writeBuffer(inputBuf, 0, instanceRecords);
+        if (instanceRecords && instanceRecords.byteLength > 0 && opts.inputAlreadyUploaded !== true) {
+          if (matrixInput && opts.uploadState) sceneUploadInstancedStream(device, inputBuf, instanceRecords, opts.source, instanceCount, opts.change, opts.uploadState, 16);
+          else device.queue.writeBuffer(inputBuf, 0, instanceRecords);
           uploadedOnce = true;
         }
 
-        // Upload cull uniforms: 6 planes (6*16=96B) + vertexCount u32 + radius f32 + 8B pad.
-        var uf = _cullUniformF;
-        var uu = _cullUniformU;
-        for (var p = 0; p < 6; p++) {
-          uf[p * 4 + 0] = planes[p][0]; // nx
-          uf[p * 4 + 1] = planes[p][1]; // ny
-          uf[p * 4 + 2] = planes[p][2]; // nz
-          uf[p * 4 + 3] = planes[p][3]; // d
+        // A transform-only update still needs a fresh visibility count, but the
+        // camera, geometry and live count may all be unchanged.
+        if (!sameUniforms) {
+          // Upload cull uniforms: 6 planes (6*16=96B) + vertexCount u32 + radius f32 + 8B pad.
+          var uf = _cullUniformF;
+          var uu = _cullUniformU;
+          for (var p = 0; p < 6; p++) {
+            uf[p * 4 + 0] = planes[p][0]; // nx
+            uf[p * 4 + 1] = planes[p][1]; // ny
+            uf[p * 4 + 2] = planes[p][2]; // nz
+            uf[p * 4 + 3] = planes[p][3]; // d
+          }
+          uu[24] = vertexCount;      // offset 96 = index 24 in u32 view
+          uf[25] = effectiveRadius;  // offset 100 = index 25 in f32 view
+          // Offset 104 carries the live count on both renderers. The built-in
+          // kernel excludes zero-filled capacity beyond it. Older authored
+          // kernels may treat the lane as padding.
+          uu[26] = Math.max(0, Math.floor(instanceCount));
+          uu[27] = 0;
+          device.queue.writeBuffer(cullUniformBuf, 0, _cullUniformBytes);
         }
-        uu[24] = vertexCount;      // offset 96 = index 24 in u32 view
-        uf[25] = effectiveRadius;  // offset 100 = index 25 in f32 view
-        // Offset 104 carries the live count on both renderers. The built-in
-        // kernel excludes zero-filled capacity beyond it. Older authored
-        // kernels may treat the lane as padding.
-        uu[26] = Math.max(0, Math.floor(instanceCount));
-        uu[27] = 0;
-        device.queue.writeBuffer(cullUniformBuf, 0, _cullUniformBytes);
 
         ensureBindGroup(instanceCount);
 
@@ -1606,9 +1665,13 @@
         return true;
       },
 
+      allInsideFrustum: function(planes: any, transforms: any, count: any, radius: any) {
+        return usesBuiltinKernel && sceneAllInstancesInsideFrustum(planes, transforms, count, radius);
+      },
+
       dispose: function() {
         disposed = true;
-        if (inputBuf)      inputBuf.destroy();
+        if (inputBuf && ownsInput) inputBuf.destroy();
         if (outputBuf)     outputBuf.destroy();
         if (drawArgsBuf)   drawArgsBuf.destroy();
         if (cullUniformBuf) cullUniformBuf.destroy();
@@ -1640,6 +1703,7 @@
       createSceneParticleSystem,
       sceneWarmupComputeParticleBuiltin,
       createSceneInstancedCullSystem,
+      sceneUploadInstancedStream,
       cullSystemSignature,
       SCENE_INSTANCED_CULL_BUILTIN_WGSL,
       sceneInstanceColumnScale,

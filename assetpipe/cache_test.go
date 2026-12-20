@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -235,6 +236,73 @@ func (s *memoryBlobStore) Get(key string) ([]byte, bool, error) {
 func (s *memoryBlobStore) Put(key string, data []byte) error {
 	s.blobs[key] = append([]byte(nil), data...)
 	return nil
+}
+
+func TestBuildModelsIncrementalCacheInvalidatesExternalImage(t *testing.T) {
+	src := t.TempDir()
+	writeSphere(t, src, "prop.gltf", sphereFixture{rings: 6, segments: 8, external: true})
+	imagePath := filepath.Join(src, "albedo.png")
+	originalImage, err := os.ReadFile(imagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := BuildOptions{
+		Inputs:     []string{src},
+		OutputDir:  t.TempDir(),
+		CacheDir:   t.TempDir(),
+		NoLOD:      true,
+		NoTextures: true,
+		NoOptimize: true,
+	}
+	compareWarmWithClean := func(state string) {
+		t.Helper()
+		warm, err := BuildModels(opts)
+		if err != nil {
+			t.Fatalf("warm build with %s image: %v", state, err)
+		}
+
+		cleanOpts := opts
+		cleanOpts.OutputDir = t.TempDir()
+		cleanOpts.CacheDir = t.TempDir()
+		cleanOpts.NoCache = true
+		clean, err := BuildModels(cleanOpts)
+		if err != nil {
+			t.Fatalf("clean build with %s image: %v", state, err)
+		}
+		if !reflect.DeepEqual(warm.Models, clean.Models) {
+			t.Fatalf("warm model with %s image differs from clean build:\nwarm:  %+v\nclean: %+v", state, warm.Models, clean.Models)
+		}
+		for _, rel := range []string{warm.Models[0].URI, "albedo.png"} {
+			warmBytes, err := os.ReadFile(filepath.Join(opts.OutputDir, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cleanBytes, err := os.ReadFile(filepath.Join(cleanOpts.OutputDir, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(warmBytes, cleanBytes) {
+				t.Fatalf("warm %s output with %s image differs from clean build", rel, state)
+			}
+		}
+	}
+
+	compareWarmWithClean("original")
+	changedImage := writeTestPNG(t, 64, 64, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: uint8(255 - x*3), G: uint8(y * 2), B: 30, A: 255}
+	})
+	if bytes.Equal(changedImage, originalImage) {
+		t.Fatal("changed image fixture unexpectedly matches original")
+	}
+	mustWriteBytes(t, imagePath, changedImage)
+	compareWarmWithClean("changed")
+
+	if err := os.Remove(imagePath); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteBytes(t, imagePath, originalImage)
+	compareWarmWithClean("restored")
 }
 
 func TestComputeModelCacheKeyPortableAcrossInputPaths(t *testing.T) {

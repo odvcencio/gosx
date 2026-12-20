@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
 const {readSceneRendererBackendSrc} = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
+const {webGLInstancedStreamSource} = createRequire(import.meta.url)('./scene3d-webgl-stream-source.ts');
 const source = fs.readFileSync(path.join(root, 'client/runtime/scene3d/mount-webgl.ts'), 'utf8');
 function functions(first, next) {
   return ts.transpileModule(source.slice(source.indexOf('  function '+first+'('), source.indexOf('  function '+next+'(')), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
@@ -524,7 +525,7 @@ for(const backend of ['WebGL','WebGPU']) for(const representation of ['typed','n
     bufferData(_target,data){storage.set(bound,typeof data==='number'?new Uint8Array(data):new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice());writes++;},
     bufferSubData(_target,offset,data){storage.get(bound).set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength),offset);writes++;},deleteBuffer(value){storage.delete(value);}}});
    const renderer=readSceneRendererBackendSrc('webgl');
-   compile(renderer.slice(renderer.indexOf('function uploadInstancedStream('),renderer.indexOf('function bindInstancedVertexAttribute(')));
+   compile(webGLInstancedStreamSource(renderer));
   }else{
    const renderer=readSceneRendererBackendSrc('webgpu');
    Object.assign(context,{meshState:{pointsEntryGPUBuffers:new Set(),pbrSceneAttributeCache:{},instancedCacheOwnerEpoch:0},GPUBufferUsage:{VERTEX:1,COPY_DST:2},device:{

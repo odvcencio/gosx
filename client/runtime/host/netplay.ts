@@ -83,6 +83,7 @@
       id, cfg, pc, dc: adoptedChannel ? null : dc, adopted: adoptedChannel, state: "connecting", session: String(cfg.session || ""),
       queue: new Uint8Array(QUEUE_SLOTS * MAX_PACKET), lens: new Int32Array(QUEUE_SLOTS), head: 0, count: 0,
       received: 0, receiveDropped: 0, sent: 0, sendDropped: 0,
+      sendDroppedInvalid: 0, sendDroppedCongested: 0, sendDroppedDisconnected: 0, sendDroppedError: 0,
       offered: false, held: [] as any[], remoteSet: false, remoteReady: false, early: [] as any[], remoteCandidates: 0,
     };
     conns.set(id, c);
@@ -148,14 +149,16 @@
 
   function send(id: any, bytes: any, n: any) {
     const c = conns.get(id);
-    if (!c || !c.dc || c.state !== "open" || !bytes) return false;
-    if (!(n > 0) || n > MAX_PACKET || n > bytes.length) { c.sendDropped++; return false; }
-    if (c.dc.bufferedAmount > MAX_BUFFERED) { c.sendDropped++; return false; }
+    if (!c) return false;
+    if (!c.dc || c.state !== "open") { c.sendDroppedDisconnected++; return false; }
+    if (!bytes) return false;
+    if (!(n > 0) || n > MAX_PACKET || n > bytes.length) { c.sendDropped++; c.sendDroppedInvalid++; return false; }
+    if (c.dc.bufferedAmount > MAX_BUFFERED) { c.sendDropped++; c.sendDroppedCongested++; return false; }
     try {
       c.dc.send(bytes.subarray(0, n));
       c.sent++;
       return true;
-    } catch (_) { c.sendDropped++; return false; }
+    } catch (_) { c.sendDropped++; c.sendDroppedError++; return false; }
   }
 
   function recv(id: any, dst: any) {
@@ -180,7 +183,11 @@
   function stats(id: any) {
     const c = conns.get(id);
     if (!c) return null;
-    return { received: c.received, receiveDropped: c.receiveDropped, sent: c.sent, sendDropped: c.sendDropped, queued: c.count };
+    return {
+      received: c.received, receiveDropped: c.receiveDropped, sent: c.sent, sendDropped: c.sendDropped,
+      sendDroppedInvalid: c.sendDroppedInvalid, sendDroppedCongested: c.sendDroppedCongested,
+      sendDroppedDisconnected: c.sendDroppedDisconnected, sendDroppedError: c.sendDroppedError, queued: c.count,
+    };
   }
 
   function close(id: any) {

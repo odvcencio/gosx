@@ -67,10 +67,8 @@ func selfSignedLoopbackTLS(t *testing.T) (*tls.Config, *tls.Config) {
 	return serverTLS, clientTLS
 }
 
-func TestLoopbackQUICWebTransportDatagramsAndStreams(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
+func quicTestPair(t *testing.T, ctx context.Context) (Transport, Transport) {
+	t.Helper()
 	serverTLS, clientTLS := selfSignedLoopbackTLS(t)
 	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -98,7 +96,7 @@ func TestLoopbackQUICWebTransportDatagramsAndStreams(t *testing.T) {
 	if err := srv.Serve(udpConn, nil); err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	t.Cleanup(func() { srv.Close() })
 
 	dialer := NewDialer(DialerConfig{
 		Policy:             FallbackDisabled,
@@ -114,17 +112,24 @@ func TestLoopbackQUICWebTransportDatagramsAndStreams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dial real QUIC WebTransport failed: %v", err)
 	}
-	defer clientTr.Close()
+	t.Cleanup(func() { clientTr.Close() })
 
 	serverTr, err := srv.Accept(ctx)
 	if err != nil {
 		t.Fatalf("server Accept failed: %v", err)
 	}
-	defer serverTr.Close()
+	t.Cleanup(func() { serverTr.Close() })
 
 	if clientTr.Mode() != ModeWebTransport || serverTr.Mode() != ModeWebTransport {
 		t.Fatalf("modes = %v, %v; want ModeWebTransport", clientTr.Mode(), serverTr.Mode())
 	}
+	return clientTr, serverTr
+}
+
+func TestLoopbackQUICWebTransportDatagramsAndStreams(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	clientTr, serverTr := quicTestPair(t, ctx)
 
 	// Enforce MaxDatagramSize on real QUIC session.
 	if err := clientTr.SendDatagram(ctx, make([]byte, 257)); !errors.Is(err, ErrDatagramTooLarge) {
@@ -200,6 +205,95 @@ func TestLoopbackQUICWebTransportDatagramsAndStreams(t *testing.T) {
 	st := clientTr.Stats()
 	if st.Mode != ModeWebTransport || st.DatagramsSent != 1 || st.DatagramsRecv != 1 || st.DatagramsDropped != 1 || st.StreamsOpened != numStreams {
 		t.Fatalf("unexpected client stats: %+v", st)
+	}
+}
+
+func TestStalledStreamDoesNotBlockSibling(t *testing.T) {
+	t.Run("QUIC", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		client, server := quicTestPair(t, ctx)
+		checkStreamIsolation(t, ctx, client, server, false)
+	})
+	t.Run("WebSocket", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		client, server := fallbackTestPair(t, SessionConfig{})
+		ws := server.(*FallbackWebSocket)
+		ws.recvMu.Lock()
+		ws.maxRecvBuffered = 8
+		ws.recvMu.Unlock()
+		checkStreamIsolation(t, ctx, client, server, true)
+		ws.recvMu.Lock()
+		remaining := ws.recvBuffered
+		ws.recvMu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("session retains %d bytes after reset and drain", remaining)
+		}
+	})
+}
+
+func checkStreamIsolation(t *testing.T, ctx context.Context, client, server Transport, wantReset bool) {
+	t.Helper()
+	// Stream reads have no context. Bound them even if a reset never arrives.
+	stop := context.AfterFunc(ctx, func() {
+		client.Close()
+		server.Close()
+	})
+	defer stop()
+	write := func(s Stream, data string) {
+		t.Helper()
+		if n, err := io.WriteString(s, data); err != nil || n != len(data) {
+			t.Fatalf("stream %d: wrote %d/%d bytes: %v", s.ID(), n, len(data), err)
+		}
+	}
+	open := func(data string) (Stream, Stream) {
+		t.Helper()
+		tx, err := client.OpenStream(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// QUIC advertises a new stream on its first write.
+		write(tx, data)
+		rx, err := server.AcceptStream(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx, rx
+	}
+
+	// Both streams are unread. Together they fill the fallback session
+	// budget, though neither reaches its per-stream limit.
+	stalled, paused := open("1234")
+	healthy, reader := open("abcd")
+	write(stalled, "5")
+	if wantReset {
+		// Wait for the peer's reset before draining any buffered data.
+		if n, err := stalled.Read(make([]byte, 1)); n != 0 || !errors.Is(err, ErrStreamReset) {
+			t.Fatalf("sender after overflow = %d bytes, %v, want reset", n, err)
+		}
+	} else if err := stalled.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The sibling can reuse the four bytes released by a reset.
+	write(healthy, "efgh")
+	if err := healthy.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(reader); err != nil || string(got) != "abcdefgh" {
+		t.Fatalf("healthy stream = %q, %v", got, err)
+	}
+	got, err := io.ReadAll(paused)
+	if wantReset {
+		if len(got) != 0 || !errors.Is(err, ErrStreamReset) {
+			t.Fatalf("receiver after overflow = %q, %v, want empty reset", got, err)
+		}
+	} else if err != nil || string(got) != "12345" {
+		t.Fatalf("paused QUIC stream = %q, %v", got, err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal(ctx.Err())
 	}
 }
 

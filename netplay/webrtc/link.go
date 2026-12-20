@@ -23,9 +23,10 @@ const wsPreference = time.Second
 // Get one with Server.Link(clientID). A Link exists before the data channel
 // opens; until either path carries traffic, Send drops datagrams.
 type Link struct {
-	id   atomic.Pointer[string]
-	s    *Server
-	peer atomic.Pointer[Peer]
+	id    atomic.Pointer[string]
+	s     *Server
+	peer  atomic.Pointer[Peer]
+	drops sendDrops
 
 	lastWS, lastRTC atomic.Int64 // monotonic nanoseconds of the last inbound datagram per path
 }
@@ -123,6 +124,18 @@ func (l *Link) Mode() client.Mode {
 // Degraded reports whether the client is on the WebSocket fallback.
 func (l *Link) Degraded() bool { return l.Mode() == client.ModeWebSocket }
 
+// LinkStats reports the current route and cumulative drops from Link.Send.
+// Counts stay with the link across peer replacements and route changes.
+type LinkStats struct {
+	Mode      client.Mode
+	SendDrops SendDrops
+}
+
+// Stats returns the link's current mode and local send drop counters.
+func (l *Link) Stats() LinkStats {
+	return LinkStats{Mode: l.Mode(), SendDrops: l.drops.snapshot()}
+}
+
 func (l *Link) openPeer() *Peer {
 	p := l.peer.Load()
 	if p == nil {
@@ -150,17 +163,19 @@ func (l *Link) useRTCPeer(p *Peer) bool {
 // Send implements netplay.Transport.
 func (l *Link) Send(b []byte) error {
 	if len(b) > netplay.MaxPacketSize {
+		l.drops[dropInvalidSize].Add(1)
 		return netplay.ErrPacketTooLarge
 	}
 	// Load the peer once: a disconnect between two lookups must not turn
 	// into a nil dereference. Peer.Send handles a peer that closes after
 	// being captured.
 	if p := l.openPeer(); p != nil && l.useRTCPeer(p) {
-		return p.Send(b)
+		return p.send(b, &l.drops)
 	}
 	if fb := l.fallback(); fb != nil && fb.Active() {
 		return fb.Send(b)
 	}
+	l.drops[dropDisconnected].Add(1)
 	return nil
 }
 

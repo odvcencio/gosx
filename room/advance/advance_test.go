@@ -334,6 +334,80 @@ func TestStartRunsOnSchedulerAndStops(t *testing.T) {
 	}
 }
 
+func TestPokeAndCanceledStopWhileHandlerBlocked(t *testing.T) {
+	st, err := store.Open(t.TempDir(), store.Options{})
+	must(t, err)
+	defer st.Close()
+	// Only Start and Poke can trigger scans during the test.
+	r := New(st, nil, Options{Poll: time.Hour, MinGap: time.Hour})
+	first := make(chan struct{})
+	release := make(chan struct{})
+	second := make(chan context.Context, 1)
+	finish := make(chan struct{})
+	defer func() {
+		close(finish)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		must(t, r.Stop(ctx))
+	}()
+	must(t, r.Handle("round", Handler{
+		Ready: func(context.Context, View) (bool, error) { return true, nil },
+		Advance: func(ctx context.Context, a Advance) (Result, error) {
+			if a.Round == 1 {
+				close(first)
+				select {
+				case <-release:
+				case <-finish:
+				}
+				return Result{}, nil
+			}
+			second <- ctx
+			<-finish // Stay in the handler even after Stop cancels its context.
+			return Result{Done: true}, nil
+		},
+	}))
+	_, err = r.Schedule(Job{Group: "g", Name: "a", Kind: "round", Interval: time.Hour, Deadline: time.Now().Add(time.Hour)})
+	must(t, err)
+	must(t, r.Start(t.Context()))
+	timeout := time.After(5 * time.Second)
+	select {
+	case <-first:
+	case <-timeout:
+		t.Fatal("startup scan did not run")
+	}
+	poked := make(chan struct{})
+	go func() { r.Poke(); close(poked) }()
+	select {
+	case <-poked:
+	case <-timeout:
+		t.Fatal("Poke waited for the handler")
+	}
+	close(release)
+	var running context.Context
+	select {
+	case running = <-second:
+	case <-timeout:
+		t.Fatal("Poke did not run the next round")
+	}
+	j, err := r.Job("g", "a")
+	must(t, err)
+	if j.Round != 1 || j.Pending == nil || j.Pending.Round != 2 {
+		t.Fatalf("second scan did not follow the first commit: %+v", j)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Stop(ctx) }()
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.Canceled) || !errors.Is(running.Err(), context.Canceled) {
+			t.Fatalf("Stop error %v, handler error %v", err, running.Err())
+		}
+	case <-timeout:
+		t.Fatal("Stop waited for the handler after cancellation")
+	}
+}
+
 func TestRunDueRace(t *testing.T) {
 	clk := &clock{t: epoch}
 	e := newEnv(t, t.TempDir(), clk)

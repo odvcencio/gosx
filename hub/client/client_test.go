@@ -3,6 +3,7 @@ package hubclient
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseGoroutineID(t *testing.T) {
@@ -57,6 +58,78 @@ func TestSendWithoutConnectionReturnsErrNotConnected(t *testing.T) {
 	c := New(Options{URL: "ws://unused"})
 	if err := c.Send("ping", nil); err != ErrNotConnected {
 		t.Fatalf("Send err = %v, want ErrNotConnected", err)
+	}
+}
+
+func TestSendBeforeOpenAndCallerRetriesAfterReconnect(t *testing.T) {
+	first, second := newPendingConn(), newPendingConn()
+	connected := make(chan struct{}, 2)
+	reconnecting := make(chan struct{})
+	c := New(Options{
+		Backoff: Backoff{Base: time.Nanosecond, Max: time.Nanosecond, Factor: 1},
+		OnStateChange: func(state State) {
+			switch state {
+			case StateConnected:
+				connected <- struct{}{}
+			case StateReconnecting:
+				close(reconnecting)
+			}
+		},
+	})
+	defer closeClient(t, c)
+
+	dials := 0
+	c.dial = lifecycleDialer(func() (conn, error) {
+		dials++
+		if dials == 1 {
+			return first, nil
+		}
+		return second, nil
+	})
+	c.Connect()
+	awaitLifecycle(t, first.pumping, "first connection event pump")
+	first.events <- frameEvent{Kind: frameOpen}
+	awaitLifecycle(t, connected, "first connection open")
+
+	close(first.events)
+	awaitLifecycle(t, reconnecting, "reconnecting state")
+	awaitLifecycle(t, second.pumping, "replacement connection event pump")
+
+	// Each caller gets ErrNotConnected while the replacement transport is
+	// still opening. The client must not queue either failed call.
+	var initial sync.WaitGroup
+	initial.Add(2)
+	for i := 0; i < 2; i++ {
+		go func(value int) {
+			defer initial.Done()
+			if err := c.Send("retry", value); err != ErrNotConnected {
+				t.Errorf("initial retry attempt %d = %v, want ErrNotConnected", value, err)
+			}
+		}(i)
+	}
+	initial.Wait()
+	if got := second.sends.Load(); got != 0 {
+		t.Fatalf("replacement connection received %d sends before open, want 0", got)
+	}
+
+	second.events <- frameEvent{Kind: frameOpen}
+	awaitLifecycle(t, connected, "replacement connection open")
+
+	// These caller-owned retries are separate operations; both must be sent,
+	// without client-side deduplication or ordering assumptions.
+	var retries sync.WaitGroup
+	retries.Add(2)
+	for i := 0; i < 2; i++ {
+		go func(value int) {
+			defer retries.Done()
+			if err := c.Send("retry", value); err != nil {
+				t.Errorf("retry attempt %d = %v, want success", value, err)
+			}
+		}(i)
+	}
+	retries.Wait()
+	if got := second.sends.Load(); got != 2 {
+		t.Fatalf("replacement connection received %d explicit retries, want 2", got)
 	}
 }
 

@@ -48,8 +48,7 @@ returns the file itself rather than an HTML fallback for either extension.
 Use `gosx assets build` for standard GoSX exports. That build does not emit
 Draco or `KHR_texture_basisu`, so these codecs are for glTF assets produced by
 other tooling. The client decodes Draco primitives before normal geometry
-loading. Basis KTX2 images are transcoded to RGBA PNG data for the existing
-image path. Normal image loading and texture upload still apply.
+loading. Basis KTX2 is transcoded into device-supported GPU block formats (BC7, ASTC 4×4, or ETC2 RGBA) with mip chains and uploaded directly by both the WebGPU and WebGL2 renderers; the original KTX2 container bytes are never passed through to a GPU. When compressed upload is unsupported by the device or fails validation/upload, the renderer falls back once to an RGBA PNG transcoded from level zero (pending fallback object URLs are revoked on disposal). Staged WebGPU KTX2 mip streaming supports device-enabled BC7, ASTC 4×4, and ETC2 RGBA formats.
 
 ## Lifetime and limitations
 
@@ -62,10 +61,15 @@ model load cannot interrupt an active codec call. Model cancellation does not
 cancel shared module initialization.
 
 Draco decoding supports triangle primitives and is bounded to 256 MiB of
-codec-decoded data. Basis accepts single-layer, single-face KTX2 images and
-transcodes level zero to RGBA. Its decoded data uses the normal PNG image path,
-not native compressed GPU texture upload. The loader retains its ordinary
-non-codec behavior when assets do not use these extensions.
+codec-decoded data. Basis accepts single-layer, single-face KTX2 images. It
+transcodes block payloads and full mip chains for WebGPU and WebGL2 upload
+(BC7, ASTC 4×4, ETC2 RGBA), and lazily transcodes level zero to a single RGBA
+PNG fallback when a compressed GPU target is unavailable or upload fails. An
+authored portable PNG/JPEG image remains the ordinary fallback when present.
+Without one, fallback requires the configured Basis decoder; a missing decoder
+cannot render a KTX2-only texture, and unsupported layers/faces or an invalid
+source cannot produce a fallback. The loader retains its ordinary non-codec
+behavior when assets do not use these extensions.
 
 ## Troubleshooting
 
@@ -77,10 +81,9 @@ non-codec behavior when assets do not use these extensions.
   `connect-src`, or a wrong MIME type. Check the browser network and console.
 - A same-origin error means the configured decoder URL resolves to another
   origin. Host the scripts and WASM with the application.
-- An error that names `KHR_draco_mesh_compression` or
-  `KHR_texture_basisu` without a configured decoder means the required asset
-  cannot use the fallback path. Configure codecs or export without that
-  required extension.
+- An error that names `KHR_texture_basisu` without a configured decoder means
+  the required asset has no usable ordinary fallback. Configure codecs or
+  export a portable PNG/JPEG fallback (or remove the required extension).
 - Draco errors about triangle primitives indicate unsupported point or line
   data. Re-export those primitives without Draco compression.
 - Invalid Basis KTX2 errors indicate unsupported layers or faces, bad file

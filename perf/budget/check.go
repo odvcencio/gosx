@@ -18,6 +18,7 @@ type CheckOptions struct {
 	Coefficients Coefficients
 	Head, Base   *Report
 	Pair         *PairReport
+	Memory       *MemoryReport
 	Trailers     Trailers
 	Now          time.Time
 	ReportOnly   bool
@@ -65,6 +66,11 @@ func Check(opts CheckOptions) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	expected := expectedCheckRows(opts.File, head.Info.Backend)
+	memory, err := memorySamples(opts.Memory, head.Info, expected)
+	if err != nil {
+		return nil, err
+	}
 	exceptions, err := EvaluateExceptions(ExceptionOptions{File: opts.File, Approvals: opts.Approvals, Now: opts.Now})
 	if err != nil {
 		return nil, err
@@ -87,7 +93,6 @@ func Check(opts CheckOptions) (*Report, error) {
 			out.ExceptionIDs = append(out.ExceptionIDs, decision.ID)
 		}
 	}
-	expected := expectedCheckRows(opts.File, head.Info.Backend)
 	seen, routes := map[string]bool{}, map[string]bool{}
 	rows := []Row{}
 	for _, row := range head.Rows {
@@ -111,6 +116,9 @@ func Check(opts CheckOptions) (*Report, error) {
 		}
 		if row.NormalizedBytes > row.AllocationBytes+allowance.TotalBytes || row.PhaseBytes.AfterReady > page.AfterReadyAllocation.TotalBytes {
 			rowFail("allocation")
+		}
+		if page.Memory != nil {
+			checkMemory(opts.Pair, memory[key], key, *page.Memory, allowance.GPUInitialBytes, rowFail)
 		}
 		if row.FrameworkBytes > row.FrameworkCeilingBytes {
 			rowFail("framework-share")

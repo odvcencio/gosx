@@ -8,6 +8,7 @@ import (
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/buildmanifest"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/hydrate"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -71,6 +72,48 @@ func TestScene3DTerrainAndCrowdURLsAreContentGated(t *testing.T) {
 				t.Errorf("%s: the chunk must not load eagerly: %s", tc.name, eager)
 			}
 		}
+	}
+}
+
+func TestAnimatedGLBInstancesAdvertiseWebGPUCrowdShader(t *testing.T) {
+	t.Setenv("GOSX_STATIC_EXPORT", "1")
+	const batches = `"instancedGLBMeshes":[{"src":"rig.glb","instances":[{},{"animation":"walk"}]}]`
+	for _, tc := range []struct {
+		name, props string
+		want        bool
+	}{
+		{"animated instance", `{` + batches + `}`, true},
+		{"nested", `{"scene":{` + batches + `}}`, true},
+		{"static", `{"instancedGLBMeshes":[{"src":"rig.glb","instances":[{}]}]}`, false},
+		{"ordinary model", `{"models":[{"src":"rig.glb","animation":"walk"}]}`, false},
+		{"WebGL only", `{"forceWebGL":true,` + batches + `}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRenderer("main")
+			r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(tc.props)}, gosx.Text(""))
+			markup := gosx.RenderHTML(gosx.Fragment(r.PreloadHints(), r.BootstrapScript()))
+			const path = "/gosx/bootstrap-feature-scene3d-webgpu-crowd.js"
+			if strings.Contains(markup, `data-gosx-scene3d-webgpu-crowd-url="`+path+`"`) != tc.want {
+				t.Errorf("expected WebGPU crowd URL advertised = %t", tc.want)
+			}
+			if strings.Contains(markup, `href="`+path+`"`) || strings.Contains(markup, `src="`+path+`"`) {
+				t.Error("the crowd shader must remain lazy")
+			}
+			if strings.Contains(markup, "data-gosx-scene3d-crowd-url=") {
+				t.Error("skinned instances do not need the environment crowd module")
+			}
+			raw, err := r.ManifestJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var manifest hydrate.Manifest
+			if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
+				t.Fatal(err)
+			}
+			if url := manifest.LazyChunks["scene3d-webgpu-crowd"]; (url != "") != tc.want {
+				t.Errorf("WebGPU crowd URL in lazy manifest = %q, want advertised = %t", url, tc.want)
+			}
+		})
 	}
 }
 

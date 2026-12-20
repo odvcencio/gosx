@@ -111,31 +111,26 @@ func (p *Poller) Poll(source Source, input *game.Input) {
 
 func (p *Poller) releasePad(index int, deviceID string, input *game.Input) {
 	for i, prev := range p.buttons[index] {
-		if prev == 0 {
-			continue
-		}
-		input.Apply(game.InputEvent{
-			Kind:     game.EventGamepad,
-			Code:     buttonCode(i),
-			Value:    0,
-			PlayerID: p.cfg.PlayerID,
-			DeviceID: deviceID,
-		})
+		p.releaseValue(prev, buttonCode(i), deviceID, input)
 	}
 	for i, prev := range p.axes[index] {
-		if prev == 0 {
-			continue
-		}
-		input.Apply(game.InputEvent{
-			Kind:     game.EventGamepad,
-			Code:     axisCode(i),
-			Value:    0,
-			PlayerID: p.cfg.PlayerID,
-			DeviceID: deviceID,
-		})
+		p.releaseValue(prev, axisCode(i), deviceID, input)
 	}
 	delete(p.buttons, index)
 	delete(p.axes, index)
+}
+
+func (p *Poller) releaseValue(value float64, code, deviceID string, input *game.Input) {
+	if value == 0 {
+		return
+	}
+	input.Apply(game.InputEvent{
+		Kind:     game.EventGamepad,
+		Code:     code,
+		Value:    0,
+		PlayerID: p.cfg.PlayerID,
+		DeviceID: deviceID,
+	})
 }
 
 func valueChanged(value, old float64) bool {
@@ -147,6 +142,11 @@ func valueChanged(value, old float64) bool {
 
 func (p *Poller) pollButtons(pad State, input *game.Input) {
 	prev := p.buttons[pad.Index]
+	if len(prev) > len(pad.Buttons) {
+		for i := len(pad.Buttons); i < len(prev); i++ {
+			p.releaseValue(prev[i], buttonCode(i), pad.ID, input)
+		}
+	}
 	if len(prev) < len(pad.Buttons) {
 		next := make([]float64, len(pad.Buttons))
 		copy(next, prev)
@@ -186,6 +186,11 @@ func (p *Poller) pollAxes(pad State, input *game.Input) {
 	}
 
 	prev := p.axes[pad.Index]
+	if len(prev) > len(adjusted) {
+		for i := len(adjusted); i < len(prev); i++ {
+			p.releaseValue(prev[i], axisCode(i), pad.ID, input)
+		}
+	}
 	if len(prev) < len(adjusted) {
 		next := make([]float64, len(adjusted))
 		copy(next, prev)

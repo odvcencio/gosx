@@ -332,12 +332,16 @@ func (b *Bridge) hydrateIsland(id, componentName, propsJSON string, programData 
 	if err != nil {
 		return err
 	}
-	if _, exists := b.islands[id]; exists {
-		b.DisposeIsland(id)
-	}
-
 	island := vm.NewIsland(prog, propsJSON)
-	b.bindIslandHosts(id, island, prog)
+	var bindings map[string]vm.HostReceiver
+	installed := false
+	defer func() {
+		if !installed {
+			disposeHostBindings(island, bindings)
+			island.Dispose()
+		}
+	}()
+	bindings = b.bindIslandHosts(id, island, prog)
 	defs := sharedSignalDefs(prog)
 	var hydrationPatches []vm.PatchOp
 	if len(defs) > 0 {
@@ -348,6 +352,10 @@ func (b *Bridge) hydrateIsland(id, componentName, propsJSON string, programData 
 		b.bindSharedSignals(island, defs)
 		hydrationPatches = island.Reconcile()
 	}
+	if _, exists := b.islands[id]; exists {
+		b.DisposeIsland(id)
+	}
+	b.recordIslandHosts(id, bindings)
 	b.islands[id] = island
 	b.unsubs[id] = b.subscribeSharedSignals(id, defs)
 	b.reconcilers[id] = island
@@ -356,6 +364,7 @@ func (b *Bridge) hydrateIsland(id, componentName, propsJSON string, programData 
 	} else {
 		delete(b.computeIslands, id)
 	}
+	installed = true
 	b.pushPatches(id, hydrationPatches)
 	return nil
 }

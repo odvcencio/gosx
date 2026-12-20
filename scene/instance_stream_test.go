@@ -78,6 +78,13 @@ func TestInstanceStreamFrameEncodeDecodeRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DecodeInstanceStreamFrame: %v", err)
 			}
+			reencoded, err := got.Encode()
+			if err != nil {
+				t.Fatalf("Encode decoded frame: %v", err)
+			}
+			if !bytes.Equal(reencoded, encoded) {
+				t.Fatal("accepted frame did not round-trip to identical wire bytes")
+			}
 			if got.BatchID != frame.BatchID {
 				t.Fatalf("BatchID = %q, want %q", got.BatchID, frame.BatchID)
 			}
@@ -214,6 +221,18 @@ func TestDecodeInstanceStreamFrameRejectsBadVersion(t *testing.T) {
 	encoded[4] = 2
 	if _, err := DecodeInstanceStreamFrame(encoded); err == nil {
 		t.Fatal("expected unsupported version to be rejected")
+	}
+}
+
+func TestDecodeInstanceStreamFrameRejectsZeroRevision(t *testing.T) {
+	frame := InstanceStreamFrame{BatchID: "x", Revision: 1, Kind: InstanceStreamTransform, Count: 0}
+	encoded, err := frame.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(encoded[8:16])
+	if _, err := DecodeInstanceStreamFrame(encoded); err == nil {
+		t.Fatal("expected zero revision to be rejected")
 	}
 }
 

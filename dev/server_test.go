@@ -1004,6 +1004,126 @@ func TestPollingQueuesMutationArrivingDuringOnChange(t *testing.T) {
 	}
 }
 
+func TestPollingPublishesLatestMutationBatchAfterOnChange(t *testing.T) {
+	root := t.TempDir()
+	mainFile := filepath.Join(root, "main.go")
+	removedFile := filepath.Join(root, "page.gsx")
+	frozenWriteDev(t, mainFile, []byte("package main\n"))
+	frozenWriteDev(t, removedFile, []byte("<Page />"))
+
+	started := make(chan struct{}, 1)
+	followup := make(chan struct{}, 1)
+	extraRebuild := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	var calls atomic.Int32
+	type observedBatch struct {
+		paths        []string
+		mainContents string
+		removed      bool
+	}
+	batches := make(chan observedBatch, 8)
+	s := &Server{
+		Dir:          root,
+		PollInterval: 5 * time.Millisecond,
+		Logf:         func(string, ...any) {},
+		PreflightChange: func(paths []string) error {
+			contents, err := os.ReadFile(mainFile)
+			if err != nil {
+				return err
+			}
+			_, statErr := os.Stat(removedFile)
+			batches <- observedBatch{paths: append([]string(nil), paths...), mainContents: string(contents), removed: statErr == nil}
+			return nil
+		},
+		OnChange: func() error {
+			switch calls.Add(1) {
+			case 1:
+				started <- struct{}{}
+				<-release
+			case 2:
+				followup <- struct{}{}
+			default:
+				extraRebuild <- struct{}{}
+			}
+			return nil
+		},
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.watchWithPolling(stop)
+	}()
+	defer func() {
+		close(stop)
+		unblock()
+		<-done
+	}()
+
+	// Keep changing the file until the polling watcher confirms it has entered
+	// the gated rebuild; this avoids racing its initial snapshot without sleeps.
+	triggerDeadline := time.NewTimer(2 * time.Second)
+	defer triggerDeadline.Stop()
+	for i := 0; ; i++ {
+		frozenWriteDev(t, mainFile, []byte(fmt.Sprintf("package main\n// trigger %d\n", i)))
+		select {
+		case <-started:
+			goto rebuilding
+		case <-triggerDeadline.C:
+			t.Fatal("polling watcher did not start the gated rebuild")
+		default:
+		}
+	}
+
+rebuilding:
+	frozenWriteDev(t, mainFile, []byte("package main\n// intermediate replacement\n"))
+	frozenWriteDev(t, mainFile, []byte("package main\n// latest replacement content\n"))
+	renamed := removedFile + ".renamed"
+	if err := os.Rename(removedFile, renamed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(renamed); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+
+	var batch observedBatch
+	select {
+	case batch = <-batches:
+		// The first batch triggered the gated rebuild; consume it before checking
+		// the follow-up state observed by preflight.
+		select {
+		case batch = <-batches:
+		case <-time.After(2 * time.Second):
+			t.Fatal("polling watcher did not preflight the follow-up mutation batch")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("polling watcher did not preflight the gated rebuild")
+	}
+	select {
+	case <-followup:
+	case <-time.After(2 * time.Second):
+		t.Fatal("polling watcher did not rebuild the follow-up mutation batch")
+	}
+	if batch.mainContents != "package main\n// latest replacement content\n" {
+		t.Fatalf("follow-up preflight saw stale content %q", batch.mainContents)
+	}
+	if batch.removed {
+		t.Fatal("follow-up preflight observed the renamed source as still present")
+	}
+	if !containsString(batch.paths, mainFile) || !containsString(batch.paths, removedFile) {
+		t.Fatalf("follow-up paths = %#v, want latest main file and deleted source", batch.paths)
+	}
+	select {
+	case <-extraRebuild:
+		t.Fatalf("unchanged post-rebuild snapshot caused a reload loop; calls=%d", calls.Load())
+	case <-time.After(4 * s.PollInterval):
+	}
+}
+
 func TestIsWatchedSourceEventAllowsDirectGSXAndOnlySelectedGo(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()

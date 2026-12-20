@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"m31labs.dev/gosx/oceanspec"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/vessel"
 )
@@ -52,5 +53,71 @@ func TestSeaSwellMatchesSceneOceanQuery(t *testing.T) {
 	t.Logf("worst difference between Sea and OceanQuery heights: %.3g m", worst)
 	if worst > 1e-9 {
 		t.Errorf("Sea differs from OceanQuery by %g m", worst)
+	}
+}
+
+// referenceSpectrumSurface evaluates every authored oceanspec bin directly.
+// It intentionally does not use vessel's grid transform or interpolation.
+func referenceSpectrumSurface(waves []oceanspec.Wave, x, z, tm float64) (height, slopeX, slopeZ float64) {
+	for _, w := range waves {
+		arg := w.K*(w.DirX*x+w.DirZ*z) - w.Omega*tm + w.Phase
+		sn, cs := math.Sincos(arg)
+		height += w.Amplitude * cs
+		slopeX -= w.Amplitude * w.K * w.DirX * sn
+		slopeZ -= w.Amplitude * w.K * w.DirZ * sn
+	}
+	return height, slopeX, slopeZ
+}
+
+// Full-spectrum Sea updates a spatial grid from all oceanspec bins. Check both
+// height and its analytic derivatives against a direct evaluation away from
+// grid points; this catches dropped bins, phase/sign mistakes and interpolation
+// error independently of the FFT implementation.
+func TestSpectralSeaTracksFullOceanSpecSpectrum(t *testing.T) {
+	cascades := []oceanspec.Cascade{{Size: 1600, KMin: 2 * math.Pi / 1600, KMax: 0.12}, {Size: 250, KMin: 0.12, KMax: 0.80}}
+	params := []oceanspec.Params{
+		{WindSpeed: 9, FetchKm: 300, Gamma: 3.3, Spread: 8, WindDir: oceanspec.Direction(0), SwellDir: oceanspec.Direction(0), Seed: 1},
+		{WindSpeed: 12, FetchKm: 600, Gamma: 4.5, Spread: 14, Swell: 0.25, WindDir: oceanspec.Direction(42), SwellDir: oceanspec.Direction(16), LoopPeriod: 270, Seed: 99},
+	}
+	const level = 2.75
+	for pi, p := range params {
+		sea := vessel.NewSpectralSea(level, p, cascades)
+		var waves []oceanspec.Wave
+		for ci, c := range cascades {
+			waves = append(waves, oceanspec.Bins(p, c, ci)...)
+		}
+		var heightErr, heightRef, slopeErr, slopeRef float64
+		count := 0
+		for _, tm := range []float64{0, 37.25, 94.5} {
+			for i := 0; i < 128; i++ {
+				// Non-grid-aligned, signed positions span multiple tiles and exercise
+				// both wrapping and interpolation on each cascade.
+				x := float64((i*7919)%4200) - 2100 + 0.137
+				z := float64((i*3571)%3800) - 1900 + 0.293
+				x += float64(i%7) * 0.071
+				z -= float64(i%11) * 0.053
+				wantH, wantSX, wantSZ := referenceSpectrumSurface(waves, x, z, tm)
+				gotH, gotSX, gotSZ := sea.Surface(x, z, tm)
+				wantH += level
+				heightErr += (gotH - wantH) * (gotH - wantH)
+				heightRef += (wantH - level) * (wantH - level)
+				slopeErr += (gotSX-wantSX)*(gotSX-wantSX) + (gotSZ-wantSZ)*(gotSZ-wantSZ)
+				slopeRef += wantSX*wantSX + wantSZ*wantSZ
+				if got := sea.Height(x, z, tm); got != gotH {
+					t.Fatalf("parameter set %d: Height and Surface disagree: %.17g vs %.17g", pi, got, gotH)
+				}
+				count++
+			}
+		}
+		heightRatio := math.Sqrt(heightErr / heightRef)
+		slopeRatio := math.Sqrt(slopeErr / slopeRef)
+		t.Logf("parameter set %d: full-spectrum relative RMS height error %.4g, slope error %.4g", pi, heightRatio, slopeRatio)
+		if heightRatio > 0.025 || slopeRatio > 0.025 {
+			t.Errorf("parameter set %d: full-spectrum relative RMS errors height %.4g, slope %.4g exceed 2.5%% over %d samples", pi, heightRatio, slopeRatio, count)
+		}
+		allocs := testing.AllocsPerRun(100, func() { _ = sea.Height(12.25, -88.5, 94.5) })
+		if allocs != 0 {
+			t.Errorf("parameter set %d: cached spectral Height allocated %.2f times per query", pi, allocs)
+		}
 	}
 }

@@ -761,7 +761,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     retire(argsBuffer);
     argsCapacity = Math.max(4, Math.ceil(count * 1.5)) * SCENE_WEBGPU_CROWD_ARGS_BYTES;
     argsBuffer = buffer("args", argsCapacity, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
-    retire(readback.buffer);
+    if (readback.busy) readback.buffer = null; else retire(readback.buffer);
     readback.buffer = null;
     return true;
   }
@@ -1101,8 +1101,8 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     // endFrame runs after submit: it maps the readback copy, if one was made.
     endFrame: function(): any {
       if (readback.pending && !readback.busy) {
-        readback.pending = false; readback.busy = true;
-        wgpuCrowdMapReadback(readback.buffer, readback.bytes, readback.batches, function() { return disposed; }, function(e: number, l: number, s: number) { readback.early = e; readback.late = l; readback.shadow = s; }, function() { readback.busy = false; }, release);
+        const copy = readback.buffer; readback.pending = false; readback.busy = true;
+        wgpuCrowdMapReadback(copy, readback.bytes, readback.batches, function() { return disposed || readback.buffer !== copy; }, function(e: number, l: number, s: number) { readback.early = e; readback.late = l; readback.shadow = s; }, function() { readback.busy = false; }, release);
       }
       return this.stats();
     },

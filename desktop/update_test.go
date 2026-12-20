@@ -1,10 +1,13 @@
 package desktop
 
 import (
+	"encoding/xml"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +37,47 @@ func TestCheckAppInstallerUpdateReadsHTTPFeed(t *testing.T) {
 	}
 	if info.Available {
 		t.Fatalf("did not expect equal version to be available: %#v", info)
+	}
+}
+
+func TestCheckAppInstallerUpdateRejectsWrongFeedFormat(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		feed         string
+		wantXMLCause bool
+	}{
+		{
+			name: "direct-download JSON",
+			feed: `{"app":"gosx.test.app","version":"1.2.3.4","download_page":"https://updates.example.test/download"}`,
+		},
+		{
+			name:         "malformed AppInstaller XML",
+			feed:         `<AppInstaller><MainPackage`,
+			wantXMLCause: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "update-feed")
+			if err := os.WriteFile(path, []byte(test.feed), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := CheckAppInstallerUpdate(path, "1.0.0.0"); err == nil {
+				t.Fatal("expected feed format error")
+			} else {
+				if !errors.Is(err, ErrInvalidOptions) {
+					t.Errorf("error does not preserve ErrInvalidOptions: %v", err)
+				}
+				if !strings.Contains(err.Error(), "AppInstaller XML update feed") || !strings.Contains(err.Error(), "CheckSignedUpdate") {
+					t.Errorf("error does not explain the expected feed format: %v", err)
+				}
+				if test.wantXMLCause {
+					var syntaxErr *xml.SyntaxError
+					if !errors.As(err, &syntaxErr) {
+						t.Errorf("error does not preserve XML syntax cause: %v", err)
+					}
+				}
+			}
+		})
 	}
 }
 

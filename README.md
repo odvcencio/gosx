@@ -318,12 +318,29 @@ tutorial, and docs deployment identity checks also use disposable secrets.
 These secrets are supplied only to local processes and are never saved in
 deployment bundles.
 
-Minimal server without the CLI:
+### Run a minimal server without the CLI
+
+Start in an empty directory.
+
+```bash
+go mod init example.com/hello
+go get m31labs.dev/gosx/server@latest
+```
+
+Save this as `main.go`.
 
 ```go
 package main
 
 import (
+    "context"
+    "errors"
+    "log"
+    "net/http"
+    "os"
+    "os/signal"
+    "time"
+
     "m31labs.dev/gosx"
     "m31labs.dev/gosx/server"
 )
@@ -333,9 +350,30 @@ func main() {
     app.Page("/", func(ctx *server.Context) gosx.Node {
         return gosx.El("h1", gosx.Text("Hello from GoSX"))
     })
-    app.ListenAndServe(":8080")
+    stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+    defer cancel()
+    done := make(chan error, 1)
+    go func() { done <- app.ListenAndServe("127.0.0.1:8080") }()
+
+    select {
+    case err := <-done:
+        log.Fatal(err)
+    case <-stop.Done():
+        ctx, finish := context.WithTimeout(context.Background(), 10*time.Second)
+        defer finish()
+        if err := app.Shutdown(ctx); err != nil {
+            log.Fatal(err)
+        }
+        if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+            log.Fatal(err)
+        }
+    }
 }
 ```
+
+Run `go run .` and visit [the local page](http://127.0.0.1:8080/).
+The page shows **Hello from GoSX**. Press Ctrl-C to stop the server.
+Unset `PORT` and `GOSX_LISTEN_ADDR` if you want the example address.
 
 ## File-Based Routing
 
@@ -783,7 +821,7 @@ separate release-pinned hardware certification obligation in that contract.
 - **Lights** — `AmbientLight`, `DirectionalLight`, `PointLight`, `SpotLight`, `HemisphereLight`, `RectAreaLight`, `LightProbe`; shadow maps on directional lights, with per-light `ShadowSize` and a scene-wide `Shadows.MaxPixels` cap; spot lights render their cone and penumbra but do not yet cast shadows on either browser backend
 - **Cameras** — perspective and orthographic cameras with orbit, first-person, fly, drag, pointer-lock, and transition hints plus picking and projection-aware sprites/labels
 - **glTF / GLB** — `scene.Model{Src: "/assets/thing.glb"}` loads binary or JSON glTF 2.0 through the in-runtime loader (`client/runtime/scene3d/gltf.ts`), including animations
-- **Build-time asset planning** — `gosx assets plan public` and `gosx build` inventory GLB/glTF, KTX2, HDR/EXR, raster textures, audio, USDZ, and WGSL assets into a low-memory `scene-assets.json` contract. It reads real structure: glTF mesh, material and animation counts, KTX2 headers, and WGSL entry points and bind groups. It then records the optimizations each asset *would* benefit from — KTX2 transcodes, GGX IBL prefiltering, split-sum LUT generation, meshopt or Draco compression, LOD stacks, vertex and animation stream compression — as `candidate` or `planned` actions. **`gosx assets plan` only plans; `gosx assets build` runs the parts GoSX can do in pure Go:** GGX IBL prefiltering, the split-sum LUT, LOD stacks, mesh reordering, KTX2 texture variants with mip chains and BC1/BC3/BC4/BC5/BC7 block compression (`assetpipe/texture`, `bc7`, `bcn`). A meshopt encoder exists (`assetpipe/meshopt`), but the build step does not run `meshopt-compress` yet because the browser decoder does not fit the bootstrap byte budget. ASTC, ETC2, BC6H and Draco have no encoder. The runtime glTF loader rejects Draco and meshopt with named errors and degrades `KHR_texture_basisu` to a warned missing texture; renderer-level KTX2 block upload is a separate capability
+- **Build-time asset planning** — `gosx assets plan public` and `gosx build` inventory GLB/glTF, KTX2, HDR/EXR, raster textures, audio, USDZ, and WGSL assets into a low-memory `scene-assets.json` contract. It reads real structure: glTF mesh, material and animation counts, KTX2 headers, and WGSL entry points and bind groups. It then records the optimizations each asset *would* benefit from — KTX2 transcodes, GGX IBL prefiltering, split-sum LUT generation, meshopt or Draco compression, LOD stacks, vertex and animation stream compression — as `candidate` or `planned` actions. **`gosx assets plan` only plans; `gosx assets build` runs the parts GoSX can do in pure Go:** GGX IBL prefiltering, the split-sum LUT, LOD stacks, mesh reordering, KTX2 texture variants with mip chains and BC1/BC3/BC4/BC5/BC7 block compression (`assetpipe/texture`, `bc7`, `bcn`). A meshopt encoder exists (`assetpipe/meshopt`), but the build step does not run `meshopt-compress` yet because the browser decoder does not fit the bootstrap byte budget. ASTC, ETC2, BC6H and Draco have no build-time encoder. The runtime glTF loader rejects Draco and meshopt unless optional decoders are configured; for `KHR_texture_basisu` it transcodes Basis KTX2 blocks/mips directly to BC7, ASTC 4×4, or ETC2 RGBA on WebGPU and WebGL2, falling back to a single RGBA PNG when compressed block upload is unavailable or fails.
 - **Server-driven scene diffs** — `scene.DiffCommands(prev.SceneIR(), next.SceneIR())` emits the browser command protocol for live object, label, sprite, and light replacement, so a Go server can mutate typed scene state and stream compact Scene3D commands over a hub instead of shipping a new page payload
 - **Animation** — `AnimationClip` / `AnimationChannel` for node-level keyframe animation, `Spin` convenience for auto-rotation, glTF `LINEAR`, `STEP`, and `CUBICSPLINE` playback for TRS and morph weights, with loop, speed, blend weight, fade-in/fade-out, and replay-sequence controls; scene-level `autoRotate` is opt-in and static scenes do not keep a RAF loop alive by default
 - **Instancing** — `InstancedMesh` renders repeated geometry through WebGPU instance-rate vertex buffers and WebGL2 `drawArraysInstanced`, with per-instance transforms, colors, material passes, receive shadows, and WebGPU instanced shadow casters

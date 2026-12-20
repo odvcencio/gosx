@@ -145,6 +145,35 @@
     return kind === 0 || kind === 1 ? sceneState.instancedMeshes || [] : null;
   }
 
+  // InstanceChange revisions are per attribute. Ranges are sorted half-open
+  // instance-index pairs, never byte offsets. Published snapshots and their
+  // ranges are frozen so every renderer can consume them independently.
+  function publishInstanceChange(entry: any, property: string, ranges: any, full: boolean) {
+    var previous = entry[property];
+    var baseRevision = previous && Number.isFinite(previous.revision) ? previous.revision : 0;
+    var copied = full ? [] : ranges.slice();
+    if (typeof Object.freeze === "function") {
+      for (var i = 0; i < copied.length; i++) Object.freeze(copied[i]);
+      Object.freeze(copied);
+    }
+    var change = { baseRevision: baseRevision, revision: baseRevision + 1, ranges: copied, full: full };
+    if (typeof Object.freeze === "function") Object.freeze(change);
+    entry[property] = change;
+    return change;
+  }
+
+  function appendChangedInstance(ranges: any, index: number) {
+    var last = ranges.length - 1;
+    if (last >= 0 && ranges[last][1] === index) ranges[last][1] = index + 1;
+    else ranges.push([index, index + 1]);
+  }
+
+  function instanceRangesToPairs(ranges: any) {
+    var pairs = [];
+    for (var i = 0; i < ranges.length; i++) pairs.push(ranges[i][0], ranges[i][1]);
+    return pairs;
+  }
+
   // applyInstanceStreamFrame writes bytes into the mounted InstancedMesh
   // batch they name. sceneState and scheduleRender are the mount's own
   // closure state, passed in by mount.ts's forwarding handle method so this
@@ -182,36 +211,57 @@
     }
     if (frame.kind === 1) return applyTransformColors(entry, frame, revisions, scheduleRender, mount);
     var floatsNeeded = frame.count * 16;
-    if (!(entry._instanceStreamBuffer instanceof Float32Array) || entry._instanceStreamBuffer.length !== floatsNeeded) {
-      entry._instanceStreamBuffer = new Float32Array(floatsNeeded);
-      entry.transforms = entry._instanceStreamBuffer;
-      entry._instanceStreamBuffer.set(frame.data.subarray(0, floatsNeeded));
-      entry._dirtyStart = 0; entry._dirtyEnd = frame.count;
+    var dst = entry._instanceStreamBuffer, src = frame.data;
+    var suppliedLo = entry._dirtyStart, suppliedHi = entry._dirtyEnd;
+    var suppliedRange = Number.isInteger(suppliedLo) && Number.isInteger(suppliedHi) && suppliedLo >= 0 && suppliedHi > suppliedLo && suppliedHi <= frame.count;
+    // Dirty bounds are producer hints only. Snapshot and clear them here so
+    // renderers consume the revisioned metadata below, never another renderer's state.
+    entry._dirtyStart = entry._dirtyEnd = 0;
+    var ranges: number[][] = [], full = false, changed = false;
+    if (!(dst instanceof Float32Array) || dst.length !== floatsNeeded) {
+      dst = entry._instanceStreamBuffer = new Float32Array(floatsNeeded);
+      entry.transforms = dst;
+      dst.set(src.subarray(0, floatsNeeded));
+      full = changed = true;
+    } else if (suppliedRange) {
+      full = suppliedHi - suppliedLo > frame.count * 0.5;
+      if (full) dst.set(src);
+      else {
+        dst.set(src.subarray(suppliedLo * 16, suppliedHi * 16), suppliedLo * 16);
+        ranges.push([suppliedLo, suppliedHi]);
+      }
+      changed = true;
     } else {
-      var lo = frame.count, hi = 0, dst = entry._instanceStreamBuffer, src = frame.data;
-      var suppliedLo = entry._dirtyStart, suppliedHi = entry._dirtyEnd;
-      if (Number.isInteger(suppliedLo) && Number.isInteger(suppliedHi) && suppliedLo >= 0 && suppliedHi > suppliedLo && suppliedHi <= frame.count) {
-        // Producers that track their own mutations can mark the changed span
-        // before dispatch. Trust that declaration and avoid the 16*N scan.
-        lo = suppliedLo; hi = suppliedHi;
-        dst.set(src.subarray(lo * 16, hi * 16), lo * 16);
-      } else {
-        // Legacy callers do not declare dirty ranges; retain exact comparison
-        // and only copy changed matrices.
-        for (var inst = 0; inst < frame.count; inst++) {
-          var b = inst * 16, diff = false;
-          for (var k = 0; k < 16; k++) if (dst[b + k] !== src[b + k]) { diff = true; break; }
-          if (diff) { if (inst < lo) lo = inst; hi = inst + 1; dst.set(src.subarray(b, b + 16), b); }
+      // Exact legacy detection batches equal matrices into contiguous copies.
+      // Once more than half the instances or 32 spans are dirty, stop scanning
+      // early and use one dense copy; animated crowds therefore never require a
+      // full-array comparison pass to discover a dense update.
+      var changedInstances = 0;
+      for (var inst = 0; inst < frame.count; inst++) {
+        var b = inst * 16, diff = false;
+        for (var k = 0; k < 16; k++) if (dst[b + k] !== src[b + k]) { diff = true; break; }
+        if (!diff) continue;
+        changed = true;
+        changedInstances++;
+        appendChangedInstance(ranges, inst);
+        if (changedInstances / frame.count > 0.5 || ranges.length > 32) {
+          full = true;
+          break;
         }
       }
-      entry._dirtyStart = lo; entry._dirtyEnd = hi;
+      if (full) dst.set(src);
+      else {
+        for (var span = 0; span < ranges.length; span++) {
+          var lo = ranges[span][0], hi = ranges[span][1];
+          dst.set(src.subarray(lo * 16, hi * 16), lo * 16);
+        }
+      }
     }
-    entry._cachedTransforms = entry.transforms;
+    entry._instanceStreamBuffer = dst;
+    entry.transforms = entry._cachedTransforms = dst;
     revisions.set(entry, [frame.revisionHi, frame.revisionLo]);
-    // The buffer above keeps its identity across frames, so stamp the entry
-    // with a local change counter (the wire revision can exceed the exact
-    // integer range): indirect-instancing.ts re-uploads when this changes.
-    if (entry._dirtyEnd > entry._dirtyStart) {
+    if (changed) {
+      publishInstanceChange(entry, "_gosxTransformChange", instanceRangesToPairs(ranges), full);
       entry._instanceStreamRevision = (entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1);
     }
     scheduleRender("instance-stream");
@@ -229,23 +279,45 @@
       var capacity = Math.max(frame.count, storage ? storage.capacity * 2 : 0);
       storage = { capacity: capacity, transforms: new Float32Array(capacity * 16), colors: new Float32Array(capacity * 4), count: -1 };
     }
+    var newShape = storage.count !== frame.count;
     // Allocate both active views before publishing any part of this update.
-    if (storage.count !== frame.count) {
+    if (newShape) {
       storage.transformView = storage.transforms.subarray(0, frame.count * 16);
       storage.colorView = storage.colors.subarray(0, frame.count * 4);
-      storage.count = frame.count;
     }
+    var transformRanges: number[][] = [], colorRanges: number[][] = [];
+    var transformFull = newShape, colorFull = newShape;
+    var transformChanged = newShape, colorChanged = newShape;
+    var tChangedInstances = 0, cChangedInstances = 0;
     for (var n = 0; n < frame.count; n++) {
       var source = n * 20, matrix = n * 16, color = n * 4;
-      for (var c = 0; c < 16; c++) storage.transforms[matrix + c] = frame.data[source + c];
-      for (var k = 0; k < 4; k++) storage.colors[color + k] = frame.data[source + 16 + k];
+      var tDiff = false, cDiff = false;
+      if (!transformFull) for (var c = 0; c < 16; c++) if (storage.transforms[matrix + c] !== frame.data[source + c]) { tDiff = true; break; }
+      if (!colorFull) for (var k = 0; k < 4; k++) if (storage.colors[color + k] !== frame.data[source + 16 + k]) { cDiff = true; break; }
+      if (tDiff) {
+        transformChanged = true; tChangedInstances++; appendChangedInstance(transformRanges, n);
+        if (tChangedInstances / frame.count > 0.5 || transformRanges.length > 32) transformFull = true;
+      }
+      if (cDiff) {
+        colorChanged = true; cChangedInstances++; appendChangedInstance(colorRanges, n);
+        if (cChangedInstances / frame.count > 0.5 || colorRanges.length > 32) colorFull = true;
+      }
+      for (var tc = 0; tc < 16; tc++) storage.transforms[matrix + tc] = frame.data[source + tc];
+      for (var cc = 0; cc < 4; cc++) storage.colors[color + cc] = frame.data[source + 16 + cc];
     }
+    storage.count = frame.count;
     entry._instanceStreamColorStorage = storage;
     entry.transforms = entry._cachedTransforms = storage.transformView;
     entry.colors = entry._cachedInstanceColors = storage.colorView;
     entry._instanceStreamBuffer = storage.transformView;
-    entry.count = frame.count; entry._dirtyStart = 0; entry._dirtyEnd = frame.count;
-    entry._instanceStreamRevision = (entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1);
+    entry.count = frame.count;
+    // Keep legacy producer hints out of the published output metadata.
+    entry._dirtyStart = entry._dirtyEnd = 0;
+    if (transformChanged) publishInstanceChange(entry, "_gosxTransformChange", instanceRangesToPairs(transformRanges), transformFull);
+    if (colorChanged) publishInstanceChange(entry, "_gosxColorChange", instanceRangesToPairs(colorRanges), colorFull);
+    if (transformChanged || colorChanged) {
+      entry._instanceStreamRevision = (entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1);
+    }
     revisions.set(entry, [frame.revisionHi, frame.revisionLo]);
     scheduleRender("instance-stream");
     return { applied: true, revision: frame.revision };

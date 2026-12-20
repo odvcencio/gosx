@@ -71,6 +71,41 @@ func TestElReusedAttrListDoesNotShareBackingArray(t *testing.T) {
 	}
 }
 
+func TestRenderHTMLBooleanAttributesMatchCSSAndHydration(t *testing.T) {
+	css := `[disabled] { opacity: .5 } [aria-disabled="false"] { cursor: pointer } [aria-pressed="mixed"] { font-weight: bold }`
+	n := markup.Fragment(
+		markup.El("style", markup.RawHTML(css)),
+		markup.El("div", markup.Attrs(
+			markup.Attr("id", "controls"),
+			markup.Attr("data-gosx-island", "Controls"),
+			markup.Attr("data-gosx-enhance", "island"),
+			markup.Attr("data-gosx-enhance-layer", "runtime"),
+			markup.Attr("data-gosx-fallback", "server"),
+		),
+			markup.El("button", markup.Attrs(
+				markup.Attr("class", "true"), markup.Attr("disabled", true),
+				markup.Attr("aria-disabled", "true"), markup.Attr("aria-pressed", "true"),
+			), markup.Text("true")),
+			markup.El("button", markup.Attrs(
+				markup.Attr("class", "false"), markup.Attr("disabled", false),
+				markup.Attr("aria-disabled", "false"), markup.Attr("aria-pressed", "mixed"),
+			), markup.Text("false")),
+			markup.El("button", markup.Attrs(
+				markup.Attr("class", "empty"), markup.Attr("disabled", ""),
+				markup.Attr("aria-disabled", ""), markup.Attr("aria-pressed", "false"),
+			), markup.Text("empty")),
+			markup.El("button", markup.Attrs(
+				markup.Attr("class", "absent"), markup.Attr("aria-disabled", "false"),
+				markup.Attr("aria-pressed", "mixed"),
+			), markup.Text("absent")),
+		),
+	)
+	want := `<style>` + css + `</style><div id="controls" data-gosx-island="Controls" data-gosx-enhance="island" data-gosx-enhance-layer="runtime" data-gosx-fallback="server"><button class="true" disabled aria-disabled="true" aria-pressed="true">true</button><button class="false" aria-disabled="false" aria-pressed="mixed">false</button><button class="empty" disabled="" aria-disabled="" aria-pressed="false">empty</button><button class="absent" aria-disabled="false" aria-pressed="mixed">absent</button></div>`
+	if got := markup.RenderHTML(n); got != want {
+		t.Fatalf("RenderHTML boolean attributes = %q, want %q", got, want)
+	}
+}
+
 func TestRenderHTMLIntegerAttributes(t *testing.T) {
 	n := markup.El("div", markup.Attrs(
 		markup.Attr("data-int", int(42)),

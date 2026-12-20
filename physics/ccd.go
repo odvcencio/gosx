@@ -1282,6 +1282,16 @@ func closerDynamicTOI(a, b TOIResult) bool {
 // over timestep dt, queried via a swept-AABB broadphase (DBVH) with angular
 // sweep margins, sorted deterministically by (TOI, BodyA, BodyB, Collider).
 func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
+	hits := w.sweepDynamicPairsScratch(dt)
+	if len(hits) == 0 {
+		return nil
+	}
+	return slices.Clone(hits)
+}
+
+// sweepDynamicPairsScratch returns the world's reusable, deterministically
+// sorted dynamic CCD hits. The slice is valid only until the next sweep call.
+func (w *World) sweepDynamicPairsScratch(dt float64) []TOIResult {
 	if w == nil || dt <= 0 {
 		return nil
 	}
@@ -1367,9 +1377,7 @@ func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
 		}
 		return colliderIndex(x.ColliderB) - colliderIndex(y.ColliderB)
 	})
-	hits := make([]TOIResult, len(w.ccdHits))
-	copy(hits, w.ccdHits)
-	return hits
+	return w.ccdHits
 }
 
 // pickEarliestDynamicTOI selects the earliest valid impact in hits, skipping
@@ -1569,7 +1577,7 @@ func (w *World) integrateVelocitiesWithDynamicCCD(dt float64) {
 	rem := 1.0
 	for pass := 0; pass < maxDynamicTOIPasses && rem > 1e-6; pass++ {
 		remDT := float64(dt * rem)
-		hits := w.SweepDynamicPairs(remDT)
+		hits := w.sweepDynamicPairsScratch(remDT)
 		if len(hits) == 0 {
 			break
 		}

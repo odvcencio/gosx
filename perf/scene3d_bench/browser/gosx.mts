@@ -108,7 +108,8 @@ function makeScene(target, device, spec, fixture, api) {
       }
       if (spec.kind === 'camera') camera.x = Math.sin(index/60)*3;
       if (spec.kind === 'animated') for (let i=0;i<objectsCount;i++) objects[i].y = positions[i*3+1] + .1*Math.sin(index/30+i*.31);
-      if (spec.kind === 'animated' || spec.kind === 'camera') bundle = rebuild();
+      if (spec.kind === 'animated' || (spec.kind === 'camera' &&
+          (spec.mutableMeshes || !api.sceneTryRetainedCamera?.(bundle, camera)))) bundle = rebuild();
       return target.render(bundle, viewport, {sceneTime:index/60,nowMS:index*1000/60,active:true});
     },
     stats() { return target.getStats?.() ?? target.diagnostics?.() ?? null; },

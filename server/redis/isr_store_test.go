@@ -119,3 +119,77 @@ func TestISRStoreMissingArtifactReturnsNotFound(t *testing.T) {
 		t.Fatalf("expected not found error, got %v", err)
 	}
 }
+
+func TestISRPublishRejectsExpiredWriter(t *testing.T) {
+	mini := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	defer client.Close()
+	opts := Options{Prefix: "refresh", LockTTL: time.Second, ArtifactTTL: time.Minute, StateTTL: 2 * time.Minute}
+	store := NewISRStore(client, opts)
+	acquire := func() *refreshLease {
+		t.Helper()
+		l, won, err := store.AcquireRefresh("bundle", "/docs")
+		if err != nil || !won {
+			t.Fatalf("acquire = %v, %v", won, err)
+		}
+		return l.(*refreshLease)
+	}
+	old := acquire()
+	mini.FastForward(2 * time.Second)
+	fresh := acquire()
+	state := server.ISRPageState{PathVersion: 7, TagVersions: map[string]uint64{"posts": 9}}
+	info, err := fresh.PublishISR("static", "docs.html", []byte("new"), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, held := range []bool{true, false} {
+		if !held {
+			if err := fresh.Release(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := old.PublishISR("static", "docs.html", []byte("old"), server.ISRPageState{}); err != errRefreshLeaseLost {
+			t.Fatalf("successor held=%v, expired publication = %v", held, err)
+		}
+		if err := old.Release(); err != nil {
+			t.Fatal(err)
+		}
+		if mini.Exists(fresh.key) != held {
+			t.Fatalf("expired release changed successor lease, held=%v", held)
+		}
+		artifact, err := store.ReadArtifact("static", "/docs", "docs.html")
+		if err != nil || string(artifact.Body) != "new" || !artifact.ModTime.Equal(info.ModTime) {
+			t.Fatalf("artifact = %+v, %v", artifact, err)
+		}
+		got, err := store.LoadState("bundle", "/docs", time.Time{})
+		if err != nil || got.PathVersion != 7 || got.TagVersions["posts"] != 9 || !got.GeneratedAt.Equal(info.ModTime) {
+			t.Fatalf("state = %+v, %v", got, err)
+		}
+	}
+	mini.FastForward(opts.ArtifactTTL)
+	if _, err := store.ReadArtifact("static", "/docs", "docs.html"); err != server.ErrISRArtifactNotFound || !mini.Exists(fresh.stateKey) {
+		t.Fatalf("artifact and state TTLs were not independent, err=%v", err)
+	}
+}
+
+func TestISRPublicationUsesOneClusterSlot(t *testing.T) {
+	store := NewISRStore(new(goredis.ClusterClient), Options{Prefix: "site"})
+	opts := store.pageOptions("/docs")
+	slot := redisClusterSlot(opts.isrLockKey("bundle", "/docs"))
+	for _, key := range []string{
+		opts.isrArtifactBodyKey("static", "/docs", "docs.html"),
+		opts.isrArtifactMetaKey("static", "/docs", "docs.html"),
+		opts.isrStateKey("bundle", "/docs"),
+	} {
+		if redisClusterSlot(key) != slot {
+			t.Errorf("different slot for %s", key)
+		}
+	}
+}
+
+func TestISRPublicationPreservesExplicitClusterTag(t *testing.T) {
+	store := NewISRStore(new(goredis.ClusterClient), Options{Prefix: "site{test}"})
+	if got := store.pageOptions("/docs").Prefix; got != "site{test}" {
+		t.Fatalf("changed explicit hash tag prefix to %q", got)
+	}
+}

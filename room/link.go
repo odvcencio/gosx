@@ -18,6 +18,10 @@ type link interface {
 	// local reports whether the room must offer snapshots to this link itself.
 	// Hub links get snapshots through Hub.BroadcastBinarySnapshot.
 	local() *LocalConn
+	// offerSnapshot supplies a retained keyframe and newest delta for this link.
+	offerSnapshot(epoch uint64, baseline, delta []byte)
+	// offerSupplemental replaces the pending supplemental entity view.
+	offerSupplemental(frame []byte)
 	// close ends the connection with a WebSocket close code. It may block, so
 	// Room calls it after releasing Room.mu.
 	close(code int, reason string)
@@ -32,6 +36,12 @@ func (l hubLink) id() string               { return l.clientID }
 func (l hubLink) sendReliable(f []byte)    { l.h.SendBinary(l.clientID, f) }
 func (l hubLink) local() *LocalConn        { return nil }
 func (l hubLink) close(code int, r string) { l.h.DisconnectWithCode(l.clientID, code, r) }
+func (l hubLink) offerSnapshot(epoch uint64, baseline, delta []byte) {
+	l.h.OfferBinarySnapshot(l.clientID, epoch, baseline, delta)
+}
+func (l hubLink) offerSupplemental(frame []byte) {
+	l.h.OfferBinarySnapshotSupplemental(l.clientID, frame)
+}
 
 // ErrConnClosed is returned by LocalConn.Send after the connection closed.
 var ErrConnClosed = errors.New("room: connection closed")
@@ -54,6 +64,7 @@ type LocalConn struct {
 	epoch    uint64 // epoch of the pending or last delivered baseline
 	baseline []byte // pending keyframe for epoch, nil once delivered
 	delta    []byte // pending delta for epoch
+	aoi      []byte // newest pending supplemental AOI frame
 	closed   bool
 	code     int
 	reason   string
@@ -89,11 +100,19 @@ func (c *LocalConn) offerSnapshot(epoch uint64, baseline, delta []byte) {
 	}
 }
 
+func (c *LocalConn) offerSupplemental(frame []byte) {
+	c.mu.Lock()
+	if !c.closed {
+		c.aoi = frame
+	}
+	c.mu.Unlock()
+}
+
 func (c *LocalConn) close(code int, reason string) {
 	c.mu.Lock()
 	if !c.closed {
 		c.closed, c.code, c.reason = true, code, reason
-		c.baseline, c.delta = nil, nil
+		c.baseline, c.delta, c.aoi = nil, nil, nil
 	}
 	c.mu.Unlock()
 }
@@ -129,6 +148,10 @@ func (c *LocalConn) Poll(fn func(frame []byte)) wire.ConnState {
 	if c.delta != nil {
 		frames = append(frames, c.delta)
 		c.delta = nil
+	}
+	if c.aoi != nil {
+		frames = append(frames, c.aoi)
+		c.aoi = nil
 	}
 	closed := c.closed
 	c.mu.Unlock()

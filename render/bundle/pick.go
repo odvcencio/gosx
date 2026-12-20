@@ -3,6 +3,7 @@ package bundle
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"sync"
 
@@ -50,7 +51,7 @@ const pickRowAlignment = 256
 // buffer has been copied to + read back.
 type pickRequest struct {
 	x, y     int
-	cb       PickResultCallback
+	cb       func(PickResult, error)
 	targets  *pickTargets
 	staging  gpu.Buffer
 	inFlight bool
@@ -69,18 +70,29 @@ type pickRequest struct {
 // window coordinates. The callback runs on the frame AFTER the read-back
 // buffer is available — typically 1–2 frames of latency. Only one pick may
 // be in flight at a time; subsequent calls replace the pending request.
+// Failed reads report ID 0. Use QueuePickResultWithError to detect them.
 func (r *Renderer) QueuePick(x, y int, cb PickCallback) {
 	if cb == nil {
 		return
 	}
-	r.QueuePickResult(x, y, func(result PickResult) {
+	r.QueuePickResultWithError(x, y, func(result PickResult, _ error) {
 		cb(result.ID)
 	})
 }
 
 // QueuePickResult schedules a one-pixel readback and returns structured
-// target metadata when the result is available.
+// target metadata when the result is available. Like QueuePick, it reports
+// background on failure for compatibility.
 func (r *Renderer) QueuePickResult(x, y int, cb PickResultCallback) {
+	if cb != nil {
+		r.QueuePickResultWithError(x, y, func(result PickResult, _ error) { cb(result) })
+	}
+}
+
+// QueuePickResultWithError schedules a pick and reports staging and readback
+// errors to cb. A successful background pick has ID 0 and a nil error.
+// A newer request supersedes a pending pick without invoking its callback.
+func (r *Renderer) QueuePickResultWithError(x, y int, cb func(PickResult, error)) {
 	if cb == nil {
 		return
 	}
@@ -103,6 +115,19 @@ func (r *Renderer) QueuePickResult(x, y int, cb PickResultCallback) {
 	r.pendingPick = &pickRequest{x: x, y: y, cb: cb}
 }
 
+// Complete only the current request. The callback can queue another pick.
+func (r *Renderer) completePick(req *pickRequest, result PickResult, err error) {
+	r.pickMu.Lock()
+	current := r.pendingPick == req
+	if current {
+		r.pendingPick = nil
+	}
+	r.pickMu.Unlock()
+	if current {
+		req.cb(result, err)
+	}
+}
+
 // recordPickCopy, if a pick is queued and hasn't been submitted yet,
 // allocates a staging buffer and records a 1×1 texture→buffer copy from
 // the id buffer at the pick coordinates. Called between the main pass and
@@ -117,15 +142,7 @@ func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b engine.RenderBundle,
 	r.pickMu.Unlock()
 	if req.x < 0 || req.x >= surfaceWidth || req.y < 0 || req.y >= surfaceHeight {
 		// Out-of-bounds coordinates — synthesize a background hit.
-		r.pickMu.Lock()
-		current := r.pendingPick == req
-		if current {
-			r.pendingPick = nil
-		}
-		r.pickMu.Unlock()
-		if current {
-			req.cb(backgroundPickResult())
-		}
+		r.completePick(req, backgroundPickResult(), nil)
 		return
 	}
 
@@ -142,16 +159,7 @@ func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b engine.RenderBundle,
 		})
 	}
 	if err != nil {
-		// Staging allocation failed. Treat as background and drop.
-		r.pickMu.Lock()
-		current := r.pendingPick == req
-		if current {
-			r.pendingPick = nil
-		}
-		r.pickMu.Unlock()
-		if current {
-			req.cb(backgroundPickResult())
-		}
+		r.completePick(req, backgroundPickResult(), fmt.Errorf("bundle.pick: create staging buffer: %w", err))
 		return
 	}
 	r.pickMu.Lock()
@@ -210,7 +218,6 @@ func (r *Renderer) finishPickReadback() {
 type pickReadbackStart struct {
 	req      *pickRequest
 	staging  gpu.Buffer
-	cb       PickResultCallback
 	targets  *pickTargets
 	callback bool
 }
@@ -220,30 +227,24 @@ func markPickReadbackLocked(req *pickRequest, callback bool) (pickReadbackStart,
 		return pickReadbackStart{}, false
 	}
 	req.inFlight = true
-	return pickReadbackStart{req: req, staging: req.staging, cb: req.cb, targets: req.targets, callback: callback}, true
+	return pickReadbackStart{req: req, staging: req.staging, targets: req.targets, callback: callback}, true
 }
 
 func (r *Renderer) finishPickReadbackAsync(start pickReadbackStart) {
 	go func() {
-		data, err := start.staging.ReadAsync(4) // 4 bytes = one u32
 		defer start.staging.Destroy()
-		id := uint32(0)
-		if err == nil {
-			id = binary.LittleEndian.Uint32(data)
-		}
+		data, err := start.staging.ReadAsync(4) // 4 bytes = one u32
 		if !start.callback {
 			return
 		}
-		r.pickMu.Lock()
-		current := r.pendingPick == start.req
-		if current {
-			r.pendingPick = nil
+		if err == nil && len(data) < 4 {
+			err = io.ErrUnexpectedEOF
 		}
-		r.pickMu.Unlock()
-		if !current {
+		if err != nil {
+			r.completePick(start.req, start.targets.resultForID(0), fmt.Errorf("bundle.pick: read ID: %w", err))
 			return
 		}
-		start.cb(start.targets.resultForID(id))
+		r.completePick(start.req, start.targets.resultForID(binary.LittleEndian.Uint32(data)), nil)
 	}()
 }
 

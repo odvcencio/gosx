@@ -42,6 +42,12 @@ type PageReport struct {
 	// hard error and never produces a stub.
 	CollectionStall string `json:"collectionStall,omitempty"`
 
+	// InitialAttempt preserves the first measurement when a page was retried
+	// after renderer recovery (such as WebGPU device loss), so a passing retry
+	// never hides the original LCP or recovery reason.
+	InitialAttempt *PageReport `json:"initialAttempt,omitempty"`
+	RecoveryReason string      `json:"recoveryReason,omitempty"`
+
 	// Network resource waterfall (top-N slowest or largest)
 	Resources             []ResourceEntry `json:"resources,omitempty"`
 	TotalBytesTransferred int64           `json:"totalBytesTransferred"`

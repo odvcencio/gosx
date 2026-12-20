@@ -38,6 +38,8 @@ func referenceLabel(definition string) string {
 		return "series"
 	case "PairReport":
 		return "pair"
+	case "MemoryReport":
+		return "memory"
 	case "FieldSnapshot":
 		return "field"
 	case "RunStatus":

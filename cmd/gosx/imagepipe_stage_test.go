@@ -1,18 +1,41 @@
 package main
 
 import (
+	"encoding/binary"
+	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/imagepipe"
 )
 
-// writeTestSourcePNG writes a deterministic width x height PNG to path --
+func writeHeaderOnlySourcePNG(t *testing.T, path string, width, height int) {
+	t.Helper()
+	data := make([]byte, 33)
+	copy(data[:8], []byte{137, 80, 78, 71, 13, 10, 26, 10})
+	binary.BigEndian.PutUint32(data[8:12], 13)
+	copy(data[12:16], "IHDR")
+	binary.BigEndian.PutUint32(data[16:20], uint32(width))
+	binary.BigEndian.PutUint32(data[20:24], uint32(height))
+	data[24], data[25] = 8, 6
+	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // every pixel a pure function of its own coordinates, so repeat calls
 // produce byte-identical fixtures with no external asset.
 func writeTestSourcePNG(t *testing.T, path string, width, height int) {
@@ -253,10 +276,58 @@ func TestStageImageVariantsAddsWebPWhenAnEncoderIsRegistered(t *testing.T) {
 	}
 }
 
+func TestStageImageVariantsSkipsOversizedImages(t *testing.T) {
+	projectDir := t.TempDir()
+	distDir := filepath.Join(t.TempDir(), "dist")
+	writeHeaderOnlySourcePNG(t, filepath.Join(projectDir, "public", "too-wide.png"), imagepipe.MaxImageDimension+1, 1)
+	writeHeaderOnlySourcePNG(t, filepath.Join(projectDir, "public", "too-many-pixels.png"), 8192, 8192)
+	writeTestSourcePNG(t, filepath.Join(projectDir, "public", "good.png"), 64, 64)
+
+	assets, err := stageImageVariants(projectDir, distDir)
+	if err != nil {
+		t.Fatalf("stageImageVariants should skip oversized images without failing the build: %v", err)
+	}
+	if len(assets) != 1 || assets[0].Source != "/good.png" {
+		t.Fatalf("expected only /good.png to produce an asset, got %+v", assets)
+	}
+}
+
+func TestStageImageVariantsBoundsTotalEncoderConcurrency(t *testing.T) {
+	previousProcs := runtime.GOMAXPROCS(2)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previousProcs) })
+	t.Cleanup(func() { imagepipe.UnregisterEncoder(imagepipe.FormatWebP) })
+	var active, maxActive atomic.Int32
+	encoder := imagepipe.EncoderFunc(func(image.Image, imagepipe.EncodeOptions) ([]byte, error) {
+		current := active.Add(1)
+		for old := maxActive.Load(); current > old && !maxActive.CompareAndSwap(old, current); old = maxActive.Load() {
+		}
+		time.Sleep(10 * time.Millisecond)
+		active.Add(-1)
+		return []byte("stub-webp-bytes"), nil
+	})
+	if err := imagepipe.RegisterEncoder(imagepipe.FormatWebP, encoder); err != nil {
+		t.Fatalf("RegisterEncoder: %v", err)
+	}
+
+	projectDir := t.TempDir()
+	distDir := filepath.Join(t.TempDir(), "dist")
+	for i := range 6 {
+		writeTestSourcePNG(t, filepath.Join(projectDir, "public", fmt.Sprintf("image-%d.png", i)), 32, 32)
+	}
+	if _, err := stageImageVariants(projectDir, distDir); err != nil {
+		t.Fatalf("stageImageVariants: %v", err)
+	}
+	if got := maxActive.Load(); got > 2 {
+		t.Fatalf("maximum concurrent variant encoders = %d, configured jobs limit = 2", got)
+	}
+	if got := maxActive.Load(); got < 2 {
+		t.Fatalf("maximum concurrent variant encoders = %d, want the configured workers to run concurrently", got)
+	}
+}
+
 func TestStageImageVariantsNoPublicDirReturnsNilWithoutError(t *testing.T) {
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
-
 	assets, err := stageImageVariants(projectDir, distDir)
 	if err != nil {
 		t.Fatalf("stageImageVariants: %v", err)

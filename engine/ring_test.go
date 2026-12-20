@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"encoding/binary"
+	"runtime"
 	"testing"
 )
 
@@ -178,18 +179,41 @@ func TestRingConcurrentProducerConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRing: %v", err)
 	}
+	// Start deliberately full so at least one failed publication is
+	// observable even if the producer and consumer otherwise stay in sync.
+	for i := uint32(1); i <= ring.Capacity(); i++ {
+		if !ring.PushWords([]uint32{i, ^i, i * 3, 7}) {
+			t.Fatal("initial fill failed")
+		}
+	}
+	if ring.PushWords([]uint32{0}) {
+		t.Fatal("full ring accepted an extra record")
+	}
+	rejected := uint32(1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := uint32(1); i <= records; {
+		for i := ring.Capacity() + 1; i <= records; {
 			if ring.PushWords([]uint32{i, ^i, i * 3, 7}) {
 				i++
+			} else {
+				rejected++
+				runtime.Gosched()
 			}
 		}
 	}()
 	dst := make([]uint32, 4)
+	var lastDropped uint32
 	for want := uint32(1); want <= records; {
+		// Live counters are independent samples. Check exact totals only
+		// after the last consumer and producer operations have completed.
+		now := ring.Dropped()
+		if now < lastDropped || ring.Len() > ring.Capacity() || ring.Free() > ring.Capacity() {
+			t.Errorf("invalid live counters at record %d", want)
+		}
+		lastDropped = now
 		if !ring.PopWords(dst) {
+			runtime.Gosched()
 			continue
 		}
 		if dst[0] != want || dst[1] != ^want || dst[2] != want*3 || dst[3] != 7 {
@@ -198,7 +222,10 @@ func TestRingConcurrentProducerConsumer(t *testing.T) {
 		want++
 	}
 	<-done
-	if !ring.IsEmpty() {
+	if got := ring.Dropped(); got != rejected {
+		t.Errorf("dropped %d, producer rejected %d", got, rejected)
+	}
+	if !ring.IsEmpty() || ring.Free() != ring.Capacity() || ring.Head() != ring.Tail() {
 		t.Fatalf("ring not empty after drain: len=%d", ring.Len())
 	}
 }

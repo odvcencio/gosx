@@ -95,7 +95,7 @@ func TestRepoUsesEveryVerb(t *testing.T) {
 	t.Logf("claims by verb: has=%d lacks=%d count=%d", used[VerbHas], used[VerbLacks], used[VerbCount])
 }
 
-// TestRepoClaimTargetsAreTracked keeps a claim from pointing at generated output.
+// TestRepoClaimTargetsAreTracked keeps claims tied to source shipped with the module.
 //
 // A claim against a build artefact passes until somebody cleans the tree, and
 // then it fails for a reason that has nothing to do with the comment. Point a
@@ -106,7 +106,11 @@ func TestRepoClaimTargetsAreTracked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan %s: %v", root, err)
 	}
+	omitted := omittedClaimTargets(t, root, claims)
 	for _, c := range claims {
+		if reason := omitted[c.Target]; reason != "" {
+			t.Errorf("%s targets %s, which is absent from the module archive: %s", c.Where(), c.Target, reason)
+		}
 		for dir := range skipDirs {
 			if strings.HasPrefix(c.Target, dir+"/") {
 				t.Errorf("%s targets %s, which sits under the skipped directory %q. Point the claim at source.",

@@ -49,13 +49,12 @@ func TestInstancedCullKernelOnGPU(t *testing.T) {
     device.pushErrorScope("validation");
     const code = window.__gosx_scene3d_api.SCENE_INSTANCED_CULL_BUILTIN_WGSL;
     const module = device.createShaderModule({ code });
-    const capacity = 32, stride = 80;
+    const capacity = 32, recordBytes = 80;
     const buffer = (size, usage) => device.createBuffer({ size, usage });
     const uniform = buffer(112, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    const output = buffer(capacity * stride, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     const args = buffer(16, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
-    const readback = buffer(16 + capacity * stride, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-    const records = new ArrayBuffer(capacity * stride), f = new Float32Array(records), u = new Uint32Array(records);
+    const readback = buffer(16 + capacity * recordBytes, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const records = new ArrayBuffer(capacity * recordBytes), f = new Float32Array(records), u = new Uint32Array(records);
     const transforms = [[1, 0], [1, 20], [1, -20], [10, 20], [1, 12], [0, 10.5], [0, 11.5]];
     transforms.forEach(([scale, x], i) => {
       const p = i * 20;
@@ -72,10 +71,13 @@ func TestInstancedCullKernelOnGPU(t *testing.T) {
       const matrices = new Float32Array(capacity * 16);
       transforms.forEach((_, i) => matrices.set(f.subarray(i * 20, i * 20 + 16), i * 16));
       const src = compact ? matrices : records;
+      const stride = compact ? 64 : recordBytes;
+      const output = buffer(capacity * stride, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+      const bindings = compact ? [0, 4, 5, 3] : [0, 1, 2, 3];
       const input = buffer(src.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       device.queue.writeBuffer(input, 0, src);
       const bind = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries:
-        [uniform, input, output, args].map((buffer, i) => ({ binding: compact && i === 1 ? 4 : i, resource: { buffer } })) });
+        [uniform, input, output, args].map((buffer, i) => ({ binding: bindings[i], resource: { buffer } })) });
       // Spare zero-filled capacity and the rounded dispatch must not survive.
       // Each dispatch resets the atomic count, including the zero-live case.
       for (const live of [7, 1, 0]) {
@@ -92,11 +94,10 @@ func TestInstancedCullKernelOnGPU(t *testing.T) {
         if (words[0] !== 36 || words[2] !== 7 || words[3] !== 9) throw new Error("indirect arguments were corrupted");
         if (count > capacity) throw new Error("survivors exceeded capacity");
         for (let i = 0; i < count; i++) {
-          const off = 4 + i * 20;
+          const off = 4 + i * stride / 4;
           const source = transforms.findIndex((_, j) => u.subarray(j * 20, j * 20 + 16).every((word, k) => words[off + k] === word));
           if (source < 0) throw new Error("surviving model was corrupted");
-          const expected = compact ? [0,0,0,0] : [source+1,42,0,0];
-          if (!expected.every((word, k) => words[off + 16 + k] === word)) throw new Error("pick metadata was corrupted");
+          if (!compact && ![source+1,42,0,0].every((word, k) => words[off + 16 + k] === word)) throw new Error("pick metadata was corrupted");
           picks.push(source + 1);
         }
         result.counts.push(count); result.picks.push(picks.sort((a, b) => a - b));

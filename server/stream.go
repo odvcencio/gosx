@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -147,11 +148,19 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 		flusher.Flush()
 	}
 
-	streamDeferredChunksWithBasePath(w, res.Deferred, flusher, res.Nonce, basepath.FromRequest(res.Request))
-
-	if marked {
+	ctx := res.streamContext()
+	blocks := res.Deferred.snapshot()
+	drainDeferredChunks(ctx, w, flusher, res.Nonce, basepath.FromRequest(res.Request), startDeferredBlocks(ctx, blocks), nil, len(blocks))
+	if marked && ctx.Err() == nil {
 		io.WriteString(w, suffix)
 	}
+}
+
+func (res HTMLResponse) streamContext() context.Context {
+	if res.Request != nil {
+		return res.Request.Context()
+	}
+	return context.Background()
 }
 
 type deferredChunk struct {
@@ -201,6 +210,10 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
+	ctx := res.streamContext()
+	if ctx.Err() != nil {
+		return
+	}
 	bpPrefix := basepath.FromRequest(res.Request)
 	flusher, _ := w.(http.Flusher)
 
@@ -219,7 +232,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	// stylesheets, preloads, and chrome arrive before BodyFunc or deferred work.
 	if !res.Head.IsZero() || !res.Shell.IsZero() || res.BodyFunc != nil {
 		shellBlocks := res.Deferred.snapshot()
-		shellChunks := startDeferredBlocks(shellBlocks)
+		shellChunks := startDeferredBlocks(ctx, shellBlocks)
 
 		w.WriteHeader(status)
 		headHTML := renderPart(res.Head)
@@ -233,8 +246,14 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 			flusher.Flush()
 		}
 
+		if ctx.Err() != nil {
+			return
+		}
 		if res.BodyFunc != nil {
 			bodyNode := res.BodyFunc()
+			if ctx.Err() != nil {
+				return
+			}
 			if bodyHTML := renderPart(bodyNode); bodyHTML != "" {
 				io.WriteString(w, bodyHTML)
 				if flusher != nil {
@@ -256,10 +275,13 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 		if len(allBlocks) > len(shellBlocks) {
 			extra := allBlocks[len(shellBlocks):]
 			bodyCount = len(extra)
-			bodyChunks = startDeferredBlocks(extra)
+			bodyChunks = startDeferredBlocks(ctx, extra)
 		}
 
-		drainDeferredPair(w, flusher, res.Nonce, bpPrefix, shellChunks, len(shellBlocks), bodyChunks, bodyCount)
+		drainDeferredChunks(ctx, w, flusher, res.Nonce, bpPrefix, shellChunks, bodyChunks, len(shellBlocks)+bodyCount)
+		if ctx.Err() != nil {
+			return
+		}
 		io.WriteString(w, "\n</body>\n</html>")
 		if flusher != nil {
 			flusher.Flush()
@@ -270,7 +292,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	// Node-based early shell streaming: launch already-registered deferred
 	// goroutines immediately while rendering/flushing the shell prefix.
 	blocks := res.Deferred.snapshot()
-	chunks := startDeferredBlocks(blocks)
+	chunks := startDeferredBlocks(ctx, blocks)
 
 	html := renderPart(res.Node)
 	prefix, suffix, marked := splitStreamTail(html)
@@ -285,9 +307,9 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 		flusher.Flush()
 	}
 
-	drainDeferredChunks(w, flusher, res.Nonce, bpPrefix, chunks, len(blocks))
+	drainDeferredChunks(ctx, w, flusher, res.Nonce, bpPrefix, chunks, nil, len(blocks))
 
-	if marked {
+	if marked && ctx.Err() == nil {
 		io.WriteString(w, suffix)
 		if flusher != nil {
 			flusher.Flush()
@@ -333,13 +355,18 @@ func splitStreamTail(html string) (string, string, bool) {
 	return before, after, true
 }
 
-func startDeferredBlocks(blocks []deferredBlock) <-chan deferredChunk {
-	if len(blocks) == 0 {
+func startDeferredBlocks(ctx context.Context, blocks []deferredBlock) <-chan deferredChunk {
+	if len(blocks) == 0 || ctx.Err() != nil {
 		return nil
 	}
 	chunks := make(chan deferredChunk, len(blocks))
 	for _, block := range blocks {
 		go func(b deferredBlock) {
+			if ctx.Err() != nil {
+				return
+			}
+			// Each resolver owns one buffered slot, so a late result cannot
+			// block after the request has stopped draining.
 			chunks <- deferredChunk{
 				slotID: b.id,
 				html:   resolveDeferredHTML(b),
@@ -349,88 +376,36 @@ func startDeferredBlocks(blocks []deferredBlock) <-chan deferredChunk {
 	return chunks
 }
 
-func emitDeferredChunk(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunk deferredChunk) {
-	io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
-	if flusher != nil {
-		flusher.Flush()
-	}
-}
-
-func emitDeferredBatch(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunks []deferredChunk) {
-	for _, chunk := range chunks {
-		io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
-	}
-	if flusher != nil {
-		flusher.Flush()
-	}
-}
-
-func drainDeferredChunks(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunks <-chan deferredChunk, count int) {
-	for i := 0; i < count; {
-		var storage [8]deferredChunk
-		batch := storage[:0]
-		batch = append(batch, <-chunks)
-		i++
-		for i < count {
-			select {
-			case chunk := <-chunks:
-				batch = append(batch, chunk)
-				i++
-			default:
-				goto flushBatch
-			}
-		}
-	flushBatch:
-		emitDeferredBatch(w, flusher, nonce, prefix, batch)
-	}
-}
-
-func drainDeferredPair(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, a <-chan deferredChunk, countA int, b <-chan deferredChunk, countB int) {
-	remA, remB := countA, countB
-	for remA > 0 || remB > 0 {
-		var storage [8]deferredChunk
-		batch := storage[:0]
+// Each source sends exactly one result per block and stays open. A nil
+// source disables its select arm when only the shell has deferred work.
+func drainDeferredChunks(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, a, b <-chan deferredChunk, remaining int) {
+	for remaining > 0 && ctx.Err() == nil {
+		var chunk deferredChunk
 		select {
-		case chunk := <-a:
-			remA--
-			batch = append(batch, chunk)
-		case chunk := <-b:
-			remB--
-			batch = append(batch, chunk)
+		case <-ctx.Done():
+			return
+		case chunk = <-a:
+		case chunk = <-b:
 		}
-		// Coalesce only chunks already queued. A lone completion is flushed
-		// immediately; bursts share one write/flush without waiting for work.
-		for remA > 0 || remB > 0 {
-			var chA, chB <-chan deferredChunk
-			if remA > 0 {
-				chA = a
-			}
-			if remB > 0 {
-				chB = b
+		// Flush a burst together without waiting for another resolver.
+		for ctx.Err() == nil {
+			io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
+			remaining--
+			if remaining == 0 {
+				break
 			}
 			select {
-			case chunk := <-chA:
-				remA--
-				batch = append(batch, chunk)
-			case chunk := <-chB:
-				remB--
-				batch = append(batch, chunk)
+			case chunk = <-a:
+			case chunk = <-b:
 			default:
-				goto flushPairBatch
+				goto flush
 			}
 		}
-	flushPairBatch:
-		emitDeferredBatch(w, flusher, nonce, prefix, batch)
+	flush:
+		if flusher != nil && ctx.Err() == nil {
+			flusher.Flush()
+		}
 	}
-}
-
-func streamDeferredChunksWithBasePath(w http.ResponseWriter, registry *DeferredRegistry, flusher http.Flusher, nonce, prefix string) {
-	blocks := registry.snapshot()
-	if len(blocks) == 0 {
-		return
-	}
-	chunks := startDeferredBlocks(blocks)
-	drainDeferredChunks(w, flusher, nonce, prefix, chunks, len(blocks))
 }
 
 func resolveDeferredHTML(block deferredBlock) string {

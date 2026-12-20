@@ -294,6 +294,43 @@ func TestReconnectResumesSeatWithinGrace(t *testing.T) {
 	}
 }
 
+func TestResumeRejectsExpiredDisconnectedSeat(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		offset     time.Duration
+		advance    bool
+		wantResume bool
+	}{
+		{"before without advance", -time.Nanosecond, false, true},
+		{"before after advance", -time.Nanosecond, true, true},
+		{"at without advance", 0, false, false},
+		{"at after advance", 0, true, false},
+		{"after without advance", time.Nanosecond, false, false},
+		{"after after advance", time.Nanosecond, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, clock := manualServer(t, Config{ReconnectGrace: time.Second})
+			a := connect(t, s, JoinRequest{})
+			advance(s, clock, 1100*time.Millisecond)
+			token := a.welcome.Token
+			a.conn.Close(1001, "disconnected")
+			deadline := clock.t + time.Second
+			clock.t = deadline + tc.offset
+			if tc.advance {
+				s.Advance()
+			}
+
+			b := connect(t, s, JoinRequest{Resume: token})
+			if got := b.welcome.Token == token; got != tc.wantResume {
+				t.Fatalf("resume honored = %v, want %v (time %s, advance %v)", got, tc.wantResume, tc.offset, tc.advance)
+			}
+			if tc.wantResume && b.welcome.Seat != a.welcome.Seat {
+				t.Fatalf("resumed seat %d, want %d", b.welcome.Seat, a.welcome.Seat)
+			}
+		})
+	}
+}
+
 func TestResumeReplacesOldConnection(t *testing.T) {
 	s, clock := manualServer(t, Config{})
 	a := connect(t, s, JoinRequest{})

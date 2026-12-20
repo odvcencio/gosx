@@ -4,7 +4,62 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 )
+
+// ReplayArchive is random-access storage supplied by the application. A
+// bounded relay owns neither its lifetime nor its synchronization.
+type ReplayArchive interface {
+	io.ReaderAt
+	io.WriterAt
+}
+
+// MemoryReplayArchive is a fixed-size in-memory ReplayArchive useful for
+// bounded matches and tests. Its backing storage never grows after creation.
+type MemoryReplayArchive struct {
+	data []byte
+}
+
+func NewMemoryReplayArchive(size int64) (*MemoryReplayArchive, error) {
+	if size < 0 || uint64(size) > uint64(maxIntValue()) {
+		return nil, errors.New("netplay: invalid memory replay archive size")
+	}
+	return &MemoryReplayArchive{data: make([]byte, int(size))}, nil
+}
+
+func (a *MemoryReplayArchive) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("netplay: negative archive offset")
+	}
+	if off >= int64(len(a.data)) {
+		return 0, io.EOF
+	}
+	n := copy(p, a.data[int(off):])
+	if n != len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func (a *MemoryReplayArchive) WriteAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("netplay: negative archive offset")
+	}
+	if off >= int64(len(a.data)) {
+		if len(p) == 0 && off == int64(len(a.data)) {
+			return 0, nil
+		}
+		return 0, io.ErrShortWrite
+	}
+	n := copy(a.data[int(off):], p)
+	if n != len(p) {
+		return n, io.ErrShortWrite
+	}
+	return n, nil
+}
+
+func maxIntValue() int { return int(^uint(0) >> 1) }
 
 // ReplayCheck is a checksum of the state at the start of Frame.
 type ReplayCheck struct {
@@ -97,39 +152,69 @@ func UnmarshalReplay(b []byte) (*Replay, error) {
 	if le.Uint64(b[len(b)-8:]) != Checksum(b[:len(b)-8]) {
 		return nil, fmt.Errorf("%w: trailer checksum", ErrReplayFormat)
 	}
-	r := &Replay{
-		InputSize: int(le.Uint16(b[44:])),
-		Interval:  int(le.Uint16(b[46:])),
-		Frames:    int(le.Uint32(b[48:])),
-	}
-	copy(r.Identity[:], b[12:44])
-	nchecks := int(le.Uint32(b[52:]))
-	if r.InputSize == 0 || r.Interval == 0 {
+	inputSize := uint64(le.Uint16(b[44:]))
+	interval := uint64(le.Uint16(b[46:]))
+	frames := uint64(le.Uint32(b[48:]))
+	nchecks := uint64(le.Uint32(b[52:]))
+	if inputSize == 0 || interval == 0 {
 		return nil, ErrReplayFormat
 	}
-	inLen := uint64(r.Frames) * 2 * uint64(r.InputSize)
-	if uint64(len(b)) != uint64(replayHdr)+inLen+12*uint64(nchecks)+8 {
+	inLen, ok := checkedReplayMul(frames, 2*inputSize)
+	if !ok {
+		return nil, fmt.Errorf("%w: input length overflow", ErrReplayFormat)
+	}
+	checkLen, ok := checkedReplayMul(nchecks, 12)
+	if !ok || uint64(replayHdr) > math.MaxUint64-inLen || uint64(replayHdr)+inLen > math.MaxUint64-checkLen-8 {
+		return nil, fmt.Errorf("%w: length overflow", ErrReplayFormat)
+	}
+	expected := uint64(replayHdr) + inLen + checkLen + 8
+	if uint64(len(b)) != expected || frames > uint64(maxIntValue()) || nchecks > uint64(maxIntValue()) || inLen > uint64(maxIntValue()) {
 		return nil, fmt.Errorf("%w: length", ErrReplayFormat)
 	}
-	r.Inputs = append([]byte(nil), b[replayHdr:replayHdr+int(inLen)]...)
-	o := replayHdr + int(inLen)
-	for i := 0; i < nchecks; i++ {
-		r.Checks = append(r.Checks, ReplayCheck{Frame: le.Uint32(b[o:]), Sum: le.Uint64(b[o+4:])})
+	r := &Replay{InputSize: int(inputSize), Interval: int(interval), Frames: int(frames)}
+	copy(r.Identity[:], b[12:44])
+	inputEnd := replayHdr + int(inLen)
+	r.Inputs = append([]byte(nil), b[replayHdr:inputEnd]...)
+	r.Checks = make([]ReplayCheck, int(nchecks))
+	o := inputEnd
+	for i := range r.Checks {
+		r.Checks[i] = ReplayCheck{Frame: le.Uint32(b[o:]), Sum: le.Uint64(b[o+4:])}
 		o += 12
 	}
 	return r, nil
+}
+
+func checkedReplayMul(a, b uint64) (uint64, bool) {
+	if a != 0 && b > math.MaxUint64/a {
+		return 0, false
+	}
+	return a * b, true
 }
 
 // VerifyReplay re-simulates r with a fresh game and compares every recorded
 // checksum. It refuses a replay recorded under a different simulation
 // identity (ErrIdentityMismatch) before it runs a single frame.
 func VerifyReplay[I any](r *Replay, identity [32]byte, newGame func() Game[I], codec Codec[I]) error {
+	if r == nil || newGame == nil || codec == nil {
+		return ErrReplayFormat
+	}
 	if r.Identity != identity {
 		return ErrIdentityMismatch
 	}
 	isz := codec.Size()
-	if r.InputSize != isz || len(r.Inputs) != r.Frames*2*isz {
+	if isz <= 0 || r.Frames < 0 || r.InputSize != isz {
 		return ErrReplayFormat
+	}
+	inputLen, ok := checkedReplayMul(uint64(r.Frames), uint64(2)*uint64(isz))
+	if !ok || inputLen != uint64(len(r.Inputs)) {
+		return ErrReplayFormat
+	}
+	lastCheck := uint32(0)
+	for _, check := range r.Checks {
+		if check.Frame <= lastCheck || uint64(check.Frame) > uint64(r.Frames) {
+			return ErrReplayFormat
+		}
+		lastCheck = check.Frame
 	}
 	g := newGame()
 	in := make([]I, 2)

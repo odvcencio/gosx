@@ -56,8 +56,8 @@ func (c *gosxGrammarCache) setBlob(data, embedded []byte) error {
 	var ranNow bool
 	c.once.Do(func() {
 		ranNow = true
-		c.blob = data
-		c.lang, c.err = loadGSXLanguageBlob(data)
+		c.blob = bytes.Clone(data)
+		c.lang, c.err = loadGSXLanguageBlob(c.blob)
 	})
 	if !ranNow {
 		if c.blob != nil && bytes.Equal(data, c.blob) {
@@ -259,7 +259,9 @@ func Parse(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
 // package types. File-based CLI, route, and development paths do this for you.
 func Compile(source []byte) (*ir.Program, error) {
 	tree, _, prog, err := ParseAndCompile(source)
-	defer tree.Release()
+	if tree != nil {
+		defer tree.Release()
+	}
 	return prog, err
 }
 

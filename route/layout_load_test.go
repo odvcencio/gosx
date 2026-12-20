@@ -1,12 +1,15 @@
 package route
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx"
 )
 
 func TestNestedLayoutLoadPropsForwardIntoLayoutsAndPages(t *testing.T) {
@@ -98,6 +101,83 @@ func Page() Node {
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q in body:\n%s", want, body)
+		}
+	}
+}
+
+func TestLayoutLoadReusedByErrorPageOnlyWithinRequest(t *testing.T) {
+	root := t.TempDir()
+	writeRouteFile(t, root, "layout.gsx", `package app
+func Layout() Node { return <div data-site={data.Site} data-leaf={data.Leaf}><Slot /></div> }
+`)
+	writeRouteFile(t, root, "docs/layout.gsx", `package docs
+func Layout() Node { return <section><Slot /></section> }
+`)
+	writeRouteFile(t, root, "docs/page.gsx", `package docs
+func Page() Node { return <main>Page</main> }
+`)
+	writeRouteFile(t, root, "docs/error.gsx", `package docs
+func Page() Node { return <main data-error-site={data.Site}>Failed</main> }
+`)
+
+	var outer, inner int
+	reg := NewFileModuleRegistry()
+	register := func(file string, opts FileModuleOptions) {
+		t.Helper()
+		if err := reg.Register(FileModuleFor(file, opts)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register("layout.gsx", FileModuleOptions{Load: func(ctx *RouteContext, _ FilePage) (any, error) {
+		outer++
+		return map[string]any{"Site": ctx.Request.URL.Query().Get("case")}, nil
+	}})
+	register("docs/layout.gsx", FileModuleOptions{Load: func(ctx *RouteContext, _ FilePage) (any, error) {
+		inner++
+		if ctx.ParentData("Site") != ctx.Request.URL.Query().Get("case") {
+			t.Errorf("inner layout received stale parent data %v", ctx.ParentData("Site"))
+		}
+		return nil, nil
+	}})
+	register("docs/page.gsx", FileModuleOptions{
+		Load: func(ctx *RouteContext, _ FilePage) (any, error) {
+			switch ctx.ParentData("Site") {
+			case "load":
+				return nil, errors.New("page load failed")
+			case "redirect":
+				ctx.SetStatus(http.StatusSeeOther)
+				ctx.Header().Set("Location", "/next")
+			}
+			return map[string]any{"Leaf": "private"}, nil
+		},
+		Render: func(ctx *RouteContext, _ FilePage, _ any) (gosx.Node, error) {
+			if ctx.ParentData("Site") == "render" {
+				return gosx.Node{}, errors.New("page render failed")
+			}
+			return gosx.Text("Page"), nil
+		},
+	})
+	router := NewRouter()
+	if err := router.AddDir(root, FileRoutesOptions{Modules: reg}); err != nil {
+		t.Fatal(err)
+	}
+	handler := router.Build()
+	for i, mode := range []string{"load", "render", "redirect"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/docs?case="+mode, nil))
+		if outer != i+1 || inner != i+1 {
+			t.Fatalf("%s: layout loads %d/%d after %d requests", mode, outer, inner, i+1)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `data-site="`+mode+`"`) || strings.Contains(body, "private") {
+			t.Fatalf("%s: incorrect layout scope: %s", mode, body)
+		}
+		if mode == "redirect" {
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/next" {
+				t.Fatalf("redirect: %d %v", rec.Code, rec.Header())
+			}
+		} else if rec.Code != http.StatusInternalServerError || !strings.Contains(body, `data-error-site="`+mode+`"`) {
+			t.Fatalf("%s: %d %s", mode, rec.Code, body)
 		}
 	}
 }

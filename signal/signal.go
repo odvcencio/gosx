@@ -62,6 +62,7 @@ type subscriberEntry struct {
 	id         int
 	fn         Subscriber
 	invalidate Subscriber
+	active     *atomic.Bool
 }
 
 // New creates a new signal with an initial value. Comparable value types get a
@@ -204,17 +205,20 @@ func (s *Signal[T]) Subscribe(fn Subscriber) func() {
 }
 
 func (s *Signal[T]) subscribe(fn, invalidate Subscriber) func() {
+	active := &atomic.Bool{}
+	active.Store(true)
 	s.mu.Lock()
 	id := s.next
 	s.next++
 	next := make([]subscriberEntry, len(s.subs)+1)
 	copy(next, s.subs)
-	next[len(s.subs)] = subscriberEntry{id: id, fn: fn, invalidate: invalidate}
+	next[len(s.subs)] = subscriberEntry{id: id, fn: fn, invalidate: invalidate, active: active}
 	s.subs = next
 	s.mu.Unlock()
 
 	return func() {
 		s.mu.Lock()
+		active.Store(false)
 		for i, e := range s.subs {
 			if e.id == id {
 				next := make([]subscriberEntry, len(s.subs)-1)

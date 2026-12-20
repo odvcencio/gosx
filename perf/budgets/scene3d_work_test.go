@@ -46,7 +46,7 @@ func TestScene3DWorkDownOnlyRatchet(t *testing.T) {
 		t.Skip("base comparison runs in js-tests with PERF_BUDGET_BASE_REF")
 	}
 	path := "perf/budgets/scene3d-work.json"
-	tree, err := exec.Command("git", "ls-tree", ref, "--", path).CombinedOutput()
+	tree, err := exec.Command("git", "ls-tree", "--full-tree", ref, "--", path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("verify base tree: %s: %v", tree, err)
 	}

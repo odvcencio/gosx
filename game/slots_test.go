@@ -294,6 +294,36 @@ func TestAutosaverInterval(t *testing.T) {
 	}
 }
 
+func TestAutosaverDoesNotOverwriteNewerSaveDuringCapture(t *testing.T) {
+	s, _ := newSlots(newChaos())
+	if err := s.Save("auto", SaveAuto, "old", save{Level: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var reported error
+	a := &Autosaver{
+		Store:    s,
+		Interval: time.Second,
+		Capture: func() ([]byte, string, bool) {
+			// Simulate another writer completing while capture is in progress.
+			if err := s.Save("auto", SaveManual, "newer", save{Level: 2}); err != nil {
+				t.Fatal(err)
+			}
+			return []byte(`{"level":3}`), "stale", true
+		},
+		OnError: func(err error) { reported = err },
+	}
+	if !a.Update(time.Second) {
+		t.Fatal("due autosave was not attempted")
+	}
+	if !errors.Is(reported, ErrSaveConflict) {
+		t.Fatalf("expected conflict to be exposed through OnError, got %v", reported)
+	}
+	got, info, err := LoadSave[save](s, "auto")
+	if err != nil || got.Level != 2 || info.Label != "newer" || info.Seq != 2 {
+		t.Fatalf("newer save was not preserved: %+v %+v %v", got, info, err)
+	}
+}
+
 func TestSaveRuntimeRoundTrip(t *testing.T) {
 	codec := NewSaveCodec()
 	type hp struct{ N int }

@@ -14,6 +14,9 @@ import (
 )
 
 // WebAuthnStore is a Redis-backed implementation of auth.WebAuthnStore.
+// The store interface has no request context. Writes continue after request
+// cancellation, subject to the client's timeouts and retry limits. A timeout
+// after sending a write does not establish whether Redis committed it.
 type WebAuthnStore struct {
 	client goredis.UniversalClient
 	opts   Options

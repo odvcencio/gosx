@@ -579,3 +579,49 @@ test("static mesh revisions preserve content signatures and invalidate independe
   bundle.staticMeshRevision++;
   assert.equal(prepare(hidden).staticMeshes, null);
 });
+
+test("a retained camera pan matches a fresh draw plan and leaves the previous camera intact", async () => {
+  const api = await makeSceneApiEnv();
+  const camera = { x: 0, y: 0, z: 8, fov: 50, near: .05, far: 100 };
+  const makeObject = (overrides = {}) => api.normalizeSceneObject({
+    id: "fixed", kind: "mesh", static: true, wireframe: false, unlit: true, pickable: false,
+    vertices: {
+      count: 3, immutable: true, revision: 0,
+      positions: [-1,-1,0, 1,-1,0, 0,1,0], normals: [0,0,1, 0,0,1, 0,0,1],
+      uvs: [0,0, 1,0, .5,1], tangents: [1,0,0,1, 1,0,0,1, 1,0,0,1],
+    },
+    ...overrides
+  }, 0, null);
+  const makeBundle = (cam: any, object = makeObject(), grid = false) => api.createSceneRenderBundle(
+    64, 64, "#000000", cam, [object], [], [], [], [], {}, 0, [], [], [], [], [], 0, grid, { retainedGeometry: true }
+  );
+  const viewport = { cssWidth: 64, cssHeight: 64 };
+  const base = makeBundle(camera);
+  const rows = base.meshObjects;
+  assert.equal(base.retainedMeshObjectCount, 1);
+  let plan = api.prepareScene(base, base.camera, viewport, null);
+  for (const change of [{ x: 1 }, { y: 1 }, { fov: 60 }]) {
+    const prior = base.camera, saved = { ...prior };
+    const next = { ...camera, ...change };
+    assert.equal(api.sceneTryRetainedCamera(base, next), true);
+    assert.strictEqual(base.meshObjects, rows);
+    assert.deepEqual({ ...prior }, saved);
+    const fresh = makeBundle(next);
+    assert.deepEqual(base.camera, fresh.camera);
+    plan = api.prepareScene(base, base.camera, viewport, plan);
+    assert.equal(plan.signature, api.prepareScene(fresh, fresh.camera, viewport, null).signature);
+  }
+  const ortho = { ...camera, kind: "orthographic", zoom: 1 };
+  assert.ok(api.sceneTryRetainedCamera(makeBundle(ortho), { ...ortho, zoom: 2 }));
+  for (const change of [{ z: 9 }, { rotationY: 1 }, { near: .1 }, { far: 99 }, { kind: "orthographic" }]) {
+    const bundle = makeBundle(camera), prior = bundle.camera;
+    assert.equal(api.sceneTryRetainedCamera(bundle, { ...camera, ...change }), false);
+    assert.strictEqual(bundle.camera, prior);
+  }
+  const rotated = { ...camera, rotationX: .5 };
+  assert.equal(api.sceneTryRetainedCamera(makeBundle(rotated), { ...rotated, y: 2 }), false);
+  for (const fields of [{ lodGroup: "lod" }, { static: false }, { spinY: .5 }]) {
+    assert.equal(api.sceneTryRetainedCamera(makeBundle(camera, makeObject(fields)), { ...camera, x: 1 }), false);
+  }
+  assert.equal(api.sceneTryRetainedCamera(makeBundle(camera, makeObject(), true), camera), false);
+});

@@ -1,4 +1,17 @@
-  // Texture Management
+  const wgpuBasisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
+  type WgpuBasisTarget = "bc7" | "astc4x4" | "etc2rgba";
+  type WgpuBasisSource = {
+    id: number;
+    width: number;
+    height: number;
+    mipCount: number;
+    blocks(target: WgpuBasisTarget): {
+      width: number;
+      height: number;
+      levels: Array<{ width: number; height: number; blockColumns: number; blockRows: number; bytes: Uint8Array }>;
+    };
+    fallbackPNG(): Promise<ArrayBuffer>;
+  };
 
   // KTX2 block-texture path.
   //
@@ -12,6 +25,141 @@
   // 19-scene-gltf.js. Until a renderer registers a loader, the swap keeps
   // serving the PNG or JPEG URI, because a .ktx2 URI in an image element is a
   // broken texture.
+  function wgpuBasisTargets(device: any): WgpuBasisTarget[] {
+    var features = device?.features;
+    if (!features || typeof features.has !== "function") return [];
+    var targets: WgpuBasisTarget[] = [];
+    if (features.has("texture-compression-bc")) targets.push("bc7");
+    if (features.has("texture-compression-astc")) targets.push("astc4x4");
+    if (features.has("texture-compression-etc2")) targets.push("etc2rgba");
+    return targets;
+  }
+  function wgpuBasisVkFormat(target: WgpuBasisTarget, colorSpace: string): number {
+    var srgb = colorSpace === "srgb";
+    return target === "bc7" ? (srgb ? 146 : 145) : target === "astc4x4" ? (srgb ? 158 : 157) : (srgb ? 152 : 151);
+  }
+  async function wgpuTryUploadBasisTarget(device: any, ktx2: any, source: WgpuBasisSource, target: WgpuBasisTarget, record: any) {
+    var vkFormat = wgpuBasisVkFormat(target, record.descriptor.colorSpace);
+    var blocks = source.blocks(target);
+    if (!blocks || blocks.width !== source.width || blocks.height !== source.height || !Array.isArray(blocks.levels) ||
+        blocks.levels.length !== source.mipCount || !Number.isSafeInteger(source.width) || source.width < 1 ||
+        !Number.isSafeInteger(source.height) || source.height < 1 || !Number.isSafeInteger(source.mipCount) || source.mipCount < 1) {
+      throw new Error("invalid Basis " + target + " mip chain");
+    }
+    for (var levelIndex = 0; levelIndex < blocks.levels.length; levelIndex++) {
+      var level = blocks.levels[levelIndex];
+      var width = Math.max(1, Math.floor(source.width / Math.pow(2, levelIndex)));
+      var height = Math.max(1, Math.floor(source.height / Math.pow(2, levelIndex)));
+      var blockColumns = Math.ceil(width / 4), blockRows = Math.ceil(height / 4);
+      if (!level || level.width !== width || level.height !== height || level.blockColumns !== blockColumns ||
+          level.blockRows !== blockRows || !(level.bytes instanceof Uint8Array) ||
+          level.bytes.byteLength !== blockColumns * blockRows * 16) {
+        throw new Error("invalid Basis " + target + " level " + levelIndex);
+      }
+    }
+    var image = {
+      vkFormat: vkFormat,
+      layout: ktx2.formatInfo(vkFormat),
+      width: source.width,
+      height: source.height,
+      depth: 1,
+      layers: 1,
+      faces: 1,
+      levels: blocks.levels,
+      keyValues: {},
+    };
+    var scoped = typeof device.pushErrorScope === "function" && typeof device.popErrorScope === "function";
+    var scopePushed = false;
+    var texture: any, view: any, failure: any = null, gpuError: any = null;
+    try {
+      if (scoped) {
+        device.pushErrorScope("validation");
+        scopePushed = true;
+      }
+      texture = ktx2.uploadWebGPU(device, image, { label: "gosx.basis:" + source.id + ":" + target });
+      view = texture.createView({ dimension: "2d" });
+    } catch (error) {
+      failure = error;
+    }
+    if (scopePushed) {
+      try { gpuError = await device.popErrorScope(); }
+      catch (error) { failure = failure || error; }
+    }
+    if (failure || gpuError) {
+      destroyRendererGPUResource(texture);
+      throw failure || gpuError;
+    }
+    return { texture: texture, view: view, image: image };
+  }
+  function wgpuStartBasisPNGFallback(device: any, record: any, source: WgpuBasisSource, reason?: any) {
+    if (wgpuTextureRecordDisposed(record)) return;
+    record.basisFallbackAttempted = true;
+    var fallbackURI = record.descriptor.fallbackURI;
+    if (typeof fallbackURI === "string" && fallbackURI) {
+      record.basisFallbackURL = fallbackURI;
+      wgpuStartTextureLoad(device, record);
+      return;
+    }
+    if (!record.basisFallbackPromise) {
+      record.basisFallbackPromise = Promise.resolve().then(function() {
+        return typeof fallbackURI === "function" ? fallbackURI() : source.fallbackPNG();
+      });
+    }
+    record.basisFallbackPromise.then(function(value: ArrayBuffer | string) {
+      if (wgpuTextureRecordDisposed(record)) return;
+      if (!record.basisFallbackURL) {
+        if (typeof value === "string") {
+          record.basisFallbackURL = value;
+        } else {
+          record.basisFallbackURL = URL.createObjectURL(new Blob([value], { type: "image/png" }));
+          record.basisFallbackObjectURL = record.basisFallbackURL;
+        }
+      }
+      wgpuStartTextureLoad(device, record);
+    }).catch(function(error: any) {
+      if (wgpuTextureRecordDisposed(record)) return;
+      record.basisFallbackPromise = null;
+      var message = String(error?.message || error || reason?.message || reason || "Basis PNG fallback failed");
+      wgpuFailTextureRecord(record, message);
+    });
+  }
+  async function wgpuLoadBasisTexture(device: any, record: any, source: WgpuBasisSource) {
+    var ktx2 = wgpuKTX2API(), failures: any[] = [];
+    if (ktx2 && typeof ktx2.formatInfo === "function" && typeof ktx2.uploadWebGPU === "function") {
+      for (var target of wgpuBasisTargets(device)) {
+        if (wgpuTextureRecordDisposed(record)) return;
+        try {
+          var uploaded = await wgpuTryUploadBasisTarget(device, ktx2, source, target, record);
+          if (wgpuTextureRecordDisposed(record)) { destroyRendererGPUResource(uploaded.texture); return; }
+          var placeholder = record.texture;
+          Object.assign(record, {
+            texture: uploaded.texture,
+            view: uploaded.view,
+            width: uploaded.image.width,
+            height: uploaded.image.height,
+            faces: 1,
+            layers: 1,
+            levels: uploaded.image.levels.length,
+            vkFormat: uploaded.image.vkFormat,
+            keyValues: {},
+            basis: true,
+            basisSourceId: source.id,
+            basisTarget: target,
+            colorSpace: record.descriptor.colorSpace === "srgb" ? "srgb" : "linear",
+            loaded: true,
+            pending: false,
+            failed: false,
+          });
+          destroyRendererGPUResource(placeholder);
+          wgpuNotifyTextureSettled(record);
+          return;
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+    }
+    wgpuStartBasisPNGFallback(device, record, source, failures[failures.length - 1]);
+  }
   function wgpuIsKTX2URL(url: any) {
     return typeof url === "string" && /\.ktx2(\?|#|$)/.test(url);
   }
@@ -111,9 +259,9 @@
     let stage = previewURI;
     try {
       const preview = await load(previewURI);
-      const chain = preview?.keyValues?.GoSXMipChain;
-      if (!wgpuMipStreamImage(preview, "bc7-rgba-unorm", true) || !/^[0-9a-f]{64}$/.test(chain || "")) {
-        throw new Error("bad BC7 preview");
+      const chain = preview?.keyValues?.GoSXMipChain, fmt = preview?.layout?.webgpuFormat;
+      if (!wgpuMipStreamPreviewOK(device, preview, chain)) {
+        throw new Error("bad compressed preview");
       }
       if (!await wgpuPublishMipStreamTexture(device, ktx2, record, preview, previewURI, true)) return;
       // Defer refinement until the mount has submitted a usable preview.
@@ -122,10 +270,10 @@
       stage = refinementURI;
       const head = await load(refinementURI);
       const offset = head.levels.length;
-      if (!wgpuMipStreamImage(head, "bc7-rgba-unorm", false) || head.keyValues?.GoSXMipChain !== chain ||
+      if (!wgpuMipStreamImage(head, fmt, false) || head.keyValues?.GoSXMipChain !== chain ||
           Math.max(1, head.width >> offset) !== preview.width || Math.max(1, head.height >> offset) !== preview.height ||
           head.width === preview.width && head.height === preview.height) {
-        throw new Error("BC7 refine mismatch");
+        throw new Error("compressed refine mismatch");
       }
       const full = { ...head, levels: head.levels.concat(preview.levels) };
       await wgpuPublishMipStreamTexture(device, ktx2, record, full, refinementURI, false);
@@ -172,12 +320,18 @@
       faces: Math.max(0, Math.floor(sceneNumber(descriptor.faces, 0))),
       previewURI: t(descriptor.previewURI),
       refinementURI: t(descriptor.refinementURI),
+      fallbackURI: descriptor.fallbackURI,
+      [Symbol.for("gosx.scene3d.gltf.basis.v1")]: descriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")],
       wrapS: [33071, 33648, 10497].indexOf(descriptor.wrapS) >= 0 ? descriptor.wrapS : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071),
       wrapT: [33071, 33648, 10497].indexOf(descriptor.wrapT) >= 0 ? descriptor.wrapT : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071),
     };
   }
-  function wgpuTextureCacheKey(descriptor: any, generation?: any) {
-    var parts = [descriptor.uri, descriptor.role, descriptor.colorSpace, descriptor.view, descriptor.format, descriptor.width, descriptor.height, descriptor.faces, descriptor.mipLevels, descriptor.previewURI, descriptor.refinementURI, descriptor.wrapS, descriptor.wrapT];
+  function wgpuTextureCacheKey(descriptor: any, device?: any, generation?: any) {
+    var basis = descriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")];
+    var parts = [descriptor.uri, descriptor.role, descriptor.colorSpace, descriptor.view, descriptor.format, descriptor.width, descriptor.height, descriptor.faces, descriptor.mipLevels, descriptor.previewURI, descriptor.refinementURI, descriptor.wrapS, descriptor.wrapT,
+      basis ? basis.id : "",
+      basis ? wgpuBasisTargets(device).join(",") || "none" : "",
+      basis ? descriptor.colorSpace : ""];
     var uri = descriptor.uri, preview = descriptor.previewURI, refinement = descriptor.refinementURI;
     if (generation && !generation.disposed && typeof uri === "string" && uri.length >= 512 && uri.length + (typeof preview === "string" ? preview.length : 0) + (typeof refinement === "string" ? refinement.length : 0) <= 131072) {
       var keys = generation.longTextureKeys || (generation.longTextureKeys = new Map());
@@ -277,7 +431,7 @@
     var descriptor = wgpuTextureDescriptor(rawDescriptor, url, fallbackRole, fallbackColorSpace);
     var key = descriptor.uri;
     if (!key) return null;
-    var cacheKey = wgpuTextureCacheKey(descriptor, cache._gosxGeneration);
+    var cacheKey = wgpuTextureCacheKey(descriptor, device, cache._gosxGeneration);
     var cached = cache.get(cacheKey);
     if (cached) {
       if (retryFailed && cached.failed && !wgpuTextureRecordDisposed(cached)) {
@@ -285,6 +439,9 @@
         cached.loaded = false;
         cached.pending = true;
         cached.error = undefined;
+        if (cached.descriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")] && !cached.basisFallbackURL) {
+          cached.basisFallbackAttempted = false;
+        }
         wgpuStartTextureLoad(device, cached);
       }
       return cached;
@@ -373,12 +530,32 @@
     wgpuUploadKTX2Texture(device, key, record);
     return true;
   }
+  function wgpuRevokeBasisFallbackURL(record: any) {
+    if (!record.basisFallbackObjectURL) return;
+    try { URL.revokeObjectURL(record.basisFallbackObjectURL); } catch (_e) {}
+    record.basisFallbackObjectURL = null;
+  }
+  function wgpuStartBasisOrKTX2Load(device: any, record: any): boolean {
+    if (record.basisFallbackAttempted) return false;
+    var basis = record.descriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")] as WgpuBasisSource | undefined;
+    if (basis) { void wgpuLoadBasisTexture(device, record, basis); return true; }
+    return typeof wgpuStartKTX2Load === "function" && !!wgpuStartKTX2Load(device, record);
+  }
+  function wgpuRasterizeHTMLTexture(image: any, w: number, h: number) {
+    if (typeof document === "undefined" || !document.createElement) return null;
+    var canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(image, 0, 0);
+    return canvas;
+  }
   function wgpuStartTextureLoad(device: any, record: any) {
-    var descriptor = record.descriptor, key = record.src;
+    var descriptor = record.descriptor, key = record.basisFallbackURL || record.src;
     var cube = descriptor.view === "cube";
     if (typeof wgpuLoadHDRTexture === "function" && wgpuLoadHDRTexture(device, record)) return record;
-    // KTX2 uploads supplied mips through its decoder, outside the Image path.
-    if (typeof wgpuStartKTX2Load === "function" && wgpuStartKTX2Load(device, record)) return record;
+    var skipBasis = !!record.basisFallbackAttempted;
+    if (typeof wgpuStartBasisOrKTX2Load === "function" ? wgpuStartBasisOrKTX2Load(device, record) : (!skipBasis && typeof wgpuStartKTX2Load === "function" && wgpuStartKTX2Load(device, record))) return record;
     if (cube) {
       wgpuFailTextureRecord(record, "cube descriptors require a KTX2 upload path");
     } else if (typeof Image === "function") {
@@ -386,6 +563,7 @@
       record.image = image;
       image.onload = function() {
         if (record.image !== image || wgpuTextureRecordDisposed(record)) return;
+        typeof wgpuRevokeBasisFallbackURL === "function" && wgpuRevokeBasisFallbackURL(record);
         // Preserve base/specular RGB under transparent pixels and MASK alpha
         // by decoding/copying these roles unpremultiplied.
         var needsUnpremultipliedAlpha = ["specular-color", "base-color"].indexOf(descriptor.role) >= 0;
@@ -396,14 +574,8 @@
         var tex = imageTexture.texture;
         // Canvas makes SVG foreignObject pixels readable by Chromium WebGPU.
         var isHTMLTexture = key.indexOf("data:image/svg+xml") === 0 && key.indexOf("foreignObject") >= 0;
-        var htmlCanvas = null;
-        if (isHTMLTexture && typeof document !== "undefined" && document.createElement) {
-          htmlCanvas = document.createElement("canvas");
-          htmlCanvas.width = w; htmlCanvas.height = h;
-          var htmlContext = htmlCanvas.getContext("2d");
-          if (htmlContext) htmlContext.drawImage(image, 0, 0);
-        }
-        if (htmlCanvas && htmlContext) {
+    var htmlCanvas = isHTMLTexture ? wgpuRasterizeHTMLTexture(image, w, h) : null;
+    if (htmlCanvas) {
           var imagePromise = Promise.resolve(htmlCanvas);
         } else if (typeof createImageBitmap === "function") {
           var bitmapOptions = needsUnpremultipliedAlpha ? { premultiplyAlpha: "none" } : undefined;
@@ -433,7 +605,10 @@
         }
       };
       image.onerror = function() {
-        if (record.image === image && !wgpuTextureRecordDisposed(record)) wgpuFailTextureRecord(record);
+        if (record.image === image && !wgpuTextureRecordDisposed(record)) {
+          typeof wgpuRevokeBasisFallbackURL === "function" && wgpuRevokeBasisFallbackURL(record);
+          wgpuFailTextureRecord(record);
+        }
       };
       image.crossOrigin = "anonymous";
       image.src = key;
@@ -445,12 +620,12 @@
     var base = typeof value === "string" ? value.trim() : "";
     if (!base) return null;
     if (base.indexOf("{face}") >= 0) {
-      return ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"].map(function(face) {
+      return ["xpos", "xneg", "ypos", "ypos", "zpos", "zneg"].map(function(face) {
         return base.replace("{face}", face);
       });
     }
     if (base.charAt(base.length - 1) !== "/") base += "/";
-    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "yneg.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
+    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "ypos.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
       return base + face;
     });
   }
@@ -550,6 +725,6 @@
     }
     if (res.neuralSky?.failed) result.failed++;
     else if (res.neuralSky && !res.neuralSky.lighting) result.pending++;
-    if (!result.pending && !result.failed) cache._completeSize = cache.size;
-    return result;
+    if (!result.pending && !result.failed) cache._completeSize = cache.size; return result;
   }
+  function wgpuMipStreamPreviewOK(device: any, preview: any, chain: any): boolean { const fmt = preview?.layout?.webgpuFormat; const ok = (fmt === "bc7-rgba-unorm" || fmt === "bc7-rgba-unorm-srgb") ? (!device?.features?.has || device.features.has("texture-compression-bc")) : (fmt === "astc-4x4-unorm" || fmt === "astc-4x4-unorm-srgb") ? !!device?.features?.has?.("texture-compression-astc") : (fmt === "etc2-rgba8unorm" || fmt === "etc2-rgba8unorm-srgb") ? !!device?.features?.has?.("texture-compression-etc2") : false; return ok && wgpuMipStreamImage(preview, fmt, true) && /^[0-9a-f]{64}$/.test(chain || ""); }

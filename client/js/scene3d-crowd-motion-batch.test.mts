@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const requireRuntime = createRequire(new URL('../runtime/package.json', import.meta.url));
 const ts = requireRuntime('typescript');
+const { webGLInstancedStreamSource } = createRequire(import.meta.url)('./scene3d-webgl-stream-source.ts');
 
 // rendererSourceText reads a runtime/scene3d source by name through a
 // variable, not a literal readFileSync argument -- scene3d-renderer-
@@ -162,10 +163,7 @@ test('crowdMotionStreamBuffer uploads on the first bind and on every generation 
 
 test('motion stream uploads one dirty instance range and keeps its GPU storage', () => {
   const { context } = harness();
-  const source = rendererSourceText('webgl.ts');
-  const start = source.indexOf('function uploadInstancedStream(');
-  const end = source.indexOf('function bindInstancedVertexAttribute(', start);
-  assert.ok(start > 0 && end > start);
+  const source = webGLInstancedStreamSource(rendererSourceText('webgl.ts'));
   const calls = [];
   let sequence = 0;
   context.gl = {
@@ -179,7 +177,7 @@ test('motion stream uploads one dirty instance range and keeps its GPU storage',
   context.instancedStreamRecords = new Map();
   context.instancedStreamEpoch = 1;
   context.pointsEntryBuffers = new Set();
-  vm.runInContext(ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   const objects = Array.from({ length: 3 }, (_v, i) => object(i + 1));
   const batch = { id: 'crowd-motion-range', atlas: {}, objects, count: 3, motion: null };
   context.prepareCrowdMotionRecords(batch);

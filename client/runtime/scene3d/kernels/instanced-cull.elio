@@ -1,5 +1,5 @@
-// One invocation per live instance. Keep the host ABI at 112 uniform bytes,
-// 80 bytes per instance, and four indirect-draw words (count in word 1).
+// One invocation per live instance. Both entry points share 112 uniform
+// bytes and four indirect-draw words (count in word 1).
 struct CullUniforms {
   planes: [6]vec4;
   vertexCount: u32;
@@ -21,6 +21,7 @@ struct InstanceRecord {
 // Browser uploads already contain contiguous model matrices. Keep main's
 // 80-byte input for native rendering and callers with per-instance pick IDs.
 @group(0) @binding(4) storage read matrices: []mat4;
+@group(0) @binding(5) storage read_write visibleMatrices: []mat4;
 
 @workgroup(64) kernel main(gid: global_invocation_id) {
   let i = gid.x;
@@ -42,7 +43,7 @@ struct InstanceRecord {
   output[slot] = record;
 }
 
-// Match the record kernel's frustum tests, writing zero IDs for matrix-only draws.
+// Matrix-only draws use the same 64-byte vertex layout before and after culling.
 @workgroup(64) kernel cullMatrices(gid: global_invocation_id) {
   let i = gid.x;
   // Capacity includes spare zero-filled records, which must never survive.
@@ -59,6 +60,5 @@ struct InstanceRecord {
     if d < -radius { return; }
   }
   let slot = atomicAdd(&drawArgs[1], 1u);
-  output[slot].model = m;
-  output[slot].pickData = vec4u(0u);
+  visibleMatrices[slot] = m;
 }

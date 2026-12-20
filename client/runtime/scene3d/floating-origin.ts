@@ -215,12 +215,6 @@ interface FloatingOriginRebaseFrameResult {
     return Number.isFinite(n) ? n : fallback;
   }
 
-  function clampInt32(v: number): number {
-    if (v > INT32_MAX) return INT32_MAX;
-    if (v < INT32_MIN) return INT32_MIN;
-    return v | 0;
-  }
-
   function normalizeConfig(cfg?: FloatingOriginConfigInput): FloatingOriginConfigResolved {
     const c = cfg || {};
     const cellSize = finiteNum(c.cellSize, DEFAULT_CELL_SIZE);
@@ -248,8 +242,14 @@ interface FloatingOriginRebaseFrameResult {
     const cell: [number, number, number] = [0, 0, 0];
     const offset: [number, number, number] = [0, 0, 0];
     for (let i = 0; i < 3; i++) {
-      const v = finiteNum(worldPos[i], 0);
-      const ci = clampInt32(Math.floor(v / step));
+      const v = worldPos[i]!;
+      if (!Number.isFinite(v)) {
+        throw new Error("floating-origin: position components must be finite numbers");
+      }
+      const ci = Math.floor(v / step);
+      if (ci < INT32_MIN || ci > INT32_MAX) {
+        throw new Error("floating-origin: position cell index is outside int32 range");
+      }
       cell[i] = ci;
       offset[i] = Math.fround(v - ci * step);
     }
@@ -335,6 +335,14 @@ interface FloatingOriginRebaseFrameResult {
       const cr = rec.cellRelative
         ? rec.cellRelative
         : packCellRelative(rec.position || [0, 0, 0], step);
+      for (let axis = 0; axis < 3; axis++) {
+        if (!Number.isInteger(cr.cell[axis]) || cr.cell[axis]! < INT32_MIN || cr.cell[axis]! > INT32_MAX) {
+          throw new Error("floating-origin: cell index must be an int32 integer");
+        }
+        if (!Number.isFinite(Math.fround(cr.offset[axis]!))) {
+          throw new Error("floating-origin: cell-relative offsets must be finite numbers");
+        }
+      }
       const base = i * CELL_OFFSET_RECORD_BYTES;
       view.setInt32(base + 0, cr.cell[0] | 0, true);
       view.setInt32(base + 4, cr.cell[1] | 0, true);

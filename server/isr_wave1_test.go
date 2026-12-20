@@ -268,7 +268,7 @@ func TestISRRegenerateSnapshotsVersionsBeforeRender(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := cfg.regenerate(artifact, revalidator, func(w http.ResponseWriter, _ *http.Request, _ bool) {
+		_, err := cfg.regenerate(artifact, nil, revalidator, func(w http.ResponseWriter, _ *http.Request, _ bool) {
 			close(started)
 			<-release
 			_, _ = w.Write([]byte("rendered-body"))
@@ -292,7 +292,7 @@ func TestISRRegenerateReportsSaveStateFailure(t *testing.T) {
 	store := failingSaveStateStore{ISRStore: NewInMemoryISRStore(), err: sentinel}
 	cfg := &isrConfig{}
 	artifact := isrArtifact{staticDir: root, bundleRoot: root, store: store, page: isrRoute{Path: "/posts", File: "posts/index.html", Tags: []string{"posts"}}}
-	_, err := cfg.regenerate(artifact, NewRevalidator(), func(w http.ResponseWriter, _ *http.Request, _ bool) {
+	_, err := cfg.regenerate(artifact, nil, NewRevalidator(), func(w http.ResponseWriter, _ *http.Request, _ bool) {
 		_, _ = w.Write([]byte("rendered-body"))
 	})
 	if !errors.Is(err, sentinel) {
@@ -386,4 +386,26 @@ func TestISRReadArtifactPairsBodyWithItsOwnModTime(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+type rejectingRefreshLease struct {
+	err error
+}
+
+func (l rejectingRefreshLease) Release() error { return nil }
+func (l rejectingRefreshLease) PublishISR(string, string, []byte, ISRPageState) (ISRArtifactInfo, error) {
+	return ISRArtifactInfo{}, l.err
+}
+
+func TestISRExpiredRefreshNeverFallsBackToUnfencedWrites(t *testing.T) {
+	store := &fakeISRStore{}
+	cfg := &isrConfig{}
+	artifact := isrArtifact{store: store, page: isrRoute{Path: "/posts", File: "posts/index.html"}}
+	lost := errors.New("refresh lease expired")
+	_, err := cfg.regenerate(artifact, rejectingRefreshLease{lost}, nil, func(w http.ResponseWriter, _ *http.Request, _ bool) {
+		_, _ = w.Write([]byte("expired"))
+	})
+	if !errors.Is(err, lost) || store.writes != 0 || len(store.states) != 0 || len(cfg.variants) != 0 {
+		t.Fatalf("expired refresh returned %v, writes=%d states=%d variants=%d", err, store.writes, len(store.states), len(cfg.variants))
+	}
 }

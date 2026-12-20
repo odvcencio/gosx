@@ -86,8 +86,9 @@ func frameRequests(duration int) []captureFrame {
 		for i := stressDuration*fps - 1; i < len(frames); i++ {
 			frames[i].Regions = append(frames[i].Regions, pan)
 		}
-		frames[stressDuration*fps+fps].Still = true
-		frames[stressDuration*fps+2*fps].Still = true
+		for second := stressDuration + 1; second < duration && second <= stressDuration+2; second++ {
+			frames[second*fps].Still = true
+		}
 	}
 	return frames
 }

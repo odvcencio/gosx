@@ -50,7 +50,7 @@ async function editor(options = {}) {
 
 test("document view coalesces typing and preserves input newer than a delayed acknowledgement", async () => {
   const e = await editor();
-  assert.equal(e.sent.filter(value => value.event === "doc:sync").length, 1);
+  assert.equal(e.sent.filter((value: {event:string}) => value.event === "doc:sync").length, 1);
   e.input("first"); e.advance(100);
   assert.deepEqual(e.edits()[0].data, {text: "first", version: 0});
   e.input("second");
@@ -62,6 +62,27 @@ test("document view coalesces typing and preserves input newer than a delayed ac
   e.emit("__welcome", {});
   assert.equal(e.nodes.preview.innerHTML, "<p>second</p>");
   assert.equal(e.nodes.status.textContent, "synced");
+  e.feature.disposePage(); assert.equal(e.timers.count(), 0);
+});
+
+test("document view ignores duplicate snapshots while an edit is pending and stale snapshots after acknowledgement", async () => {
+  const e = await editor();
+  e.emit("doc:update", {text: "hello", version: 0});
+  e.input("draft"); e.advance(100);
+  assert.deepEqual(e.edits(), [{event: "doc:edit", data: {text: "draft", version: 0}}]);
+
+  e.emit("doc:update", {text: "hello", version: 0});
+  e.advance(100);
+  assert.equal(e.edits().length, 1, "a duplicate baseline must not resend the pending edit");
+
+  e.emit("doc:update", {text: "draft", version: 1});
+  assert.equal(e.source.value, "draft");
+  assert.equal(e.nodes.status.textContent, "synced");
+  e.emit("doc:update", {text: "hello", version: 0});
+  e.emit("doc:update", {text: "draft", version: 1});
+  e.advance(100);
+  assert.equal(e.edits().length, 1, "acknowledgement and delayed duplicate snapshots must not replay the edit");
+  assert.equal(e.source.value, "draft");
   e.feature.disposePage(); assert.equal(e.timers.count(), 0);
 });
 
@@ -86,6 +107,37 @@ test("document view keeps an offline draft and rebases it after reconnect", asyn
   assert.deepEqual(e.edits()[0].data, {text: "offline draft", version: 4});
   e.emit("doc:update", {text: "offline draft", version: 5});
   assert.equal(e.source.value, "offline draft"); assert.equal(e.nodes.status.textContent, "synced");
+  e.feature.disposePage(); assert.equal(e.timers.count(), 0);
+});
+
+test("document view reconnects with a snapshot before replaying a dirty draft", async () => {
+  const e = await editor();
+  e.emit("doc:update", {text: "hello", version: 0});
+  e.input("offline draft");
+  e.socket.readyState = 3; e.emit("__connection", {state: "reconnecting"});
+  e.advance(100);
+  assert.equal(e.edits().length, 0);
+
+  e.record.socket = {readyState: 1, send: e.socket.send}; e.emit("__connection", {state: "open"});
+  assert.equal(e.sent.filter((value: {event:string}) => value.event === "doc:sync").length, 2);
+  assert.equal(e.edits().length, 0, "reconnect must wait for the document snapshot");
+  e.emit("doc:update", {text: "hello", version: 0});
+  e.advance(100);
+  assert.deepEqual(e.edits()[0].data, {text: "offline draft", version: 0});
+  assert.ok(e.sent.findIndex((value: {event:string}) => value.event === "doc:sync") < e.sent.findIndex((value: {event:string}) => value.event === "doc:edit"));
+
+  e.emit("doc:update", {text: "hello", version: 0});
+  e.advance(100);
+  assert.equal(e.edits().length, 1, "a duplicate baseline must not resend the pending edit");
+
+  e.emit("doc:update", {text: "offline draft", version: 1});
+  assert.equal(e.source.value, "offline draft");
+  assert.equal(e.nodes.status.textContent, "synced");
+  e.emit("doc:update", {text: "hello", version: 0});
+  e.emit("doc:update", {text: "offline draft", version: 1});
+  e.advance(100);
+  assert.equal(e.edits().length, 1, "acknowledgement and delayed snapshots must not replay the edit");
+  assert.equal(e.source.value, "offline draft");
   e.feature.disposePage(); assert.equal(e.timers.count(), 0);
 });
 

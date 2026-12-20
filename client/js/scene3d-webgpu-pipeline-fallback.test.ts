@@ -335,12 +335,31 @@ for (const mode of ["scope", "throw"]) {
     runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
     runScript(bootstrapFeatureScene3DWebGPUSource, env.context, "bootstrap-feature-scene3d-webgpu.js");
     const factory = env.context.__gosx_scene3d_webgpu_api.createRenderer;
-    let firstCanvas, activeRenderer;
-    env.context.__gosx_scene3d_webgpu_api.createRenderer = (canvas, options) => { firstCanvas = canvas; activeRenderer = factory(canvas, options); return activeRenderer; };
+    let firstCanvas: any, activeRenderer: any, oldRenderCalls = 0;
+    const retired: { listener?: (event: { error: { message: string } }) => void } = {};
+    env.context.__gosx_scene3d_webgpu_api.createRenderer = (canvas, options) => {
+      firstCanvas = canvas;
+      activeRenderer = factory(canvas, options);
+      const render = activeRenderer.render.bind(activeRenderer);
+      activeRenderer.render = (...args: unknown[]) => {
+        oldRenderCalls++;
+        return render(...args);
+      };
+      return activeRenderer;
+    };
     timers.runDelay(0);
+    let oldRenderCallsAtFallback: number | undefined;
     for (let frame = 0; frame < 20; frame++) {
-      if (activeRenderer) activeRenderer.render(h.scene, { width: 320, height: 180 });
+      // Drive real validation until the mount hands control to WebGL.
+      if (activeRenderer && oldRenderCallsAtFallback === undefined) {
+        retired.listener ??= h.listeners.values().next().value;
+        activeRenderer.render(h.scene, { width: 320, height: 180 });
+      }
       raf.flush(frame * 17); await flushAsyncWork(); timers.runInterval(2000);
+      if (mount.getAttribute("data-gosx-scene3d-renderer") === "webgl") {
+        oldRenderCallsAtFallback ??= oldRenderCalls;
+        assert.ok(raf.count() <= 1, "fallback must not leave competing animation loops");
+      }
     }
     const handle = mount.__gosxScene3DHandle;
     try {
@@ -351,6 +370,19 @@ for (const mode of ["scope", "throw"]) {
       assert.equal(env.fetchCalls.filter(call => call.url.includes("pipeline-recovery")).length, 0);
       assert.equal(h.events.filter(event => event.message === "pipeline-failed").length, 1);
       assert.equal(h.fake.state.renderPasses.some(pass => pass.pipelines.some(pipeline => pipeline.desc.label === "gosx-pbr-opaque")), false);
+      assert.equal(oldRenderCallsAtFallback, oldRenderCalls, "the retired renderer must stop receiving frames after replacement");
+      assert.equal(h.listeners.size, 0, "the old GPU error listener must be detached");
+      // An error already queued at disposal may still reach the old listener.
+      assert.ok(retired.listener, "the mount installed a GPU error listener");
+      const warnings = h.warnings.length;
+      const canvas = mount.children[0];
+      await Promise.resolve().then(() => retired.listener!({ error: { message: "late attachment mismatch" } }));
+      raf.flush(400);
+      await flushAsyncWork();
+      assert.equal(h.warnings.length, warnings);
+      assert.equal(mount.children[0], canvas);
+      assert.equal(oldRenderCalls, oldRenderCallsAtFallback, "late GPU errors must not revive the retired renderer");
+      assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl", "the replacement renderer remains current");
     } finally { if (handle) handle.dispose(); }
   });
 }

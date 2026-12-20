@@ -235,6 +235,46 @@ test('Gerstner buoyancy is deterministic across render batching and responds to 
  assert.ok(heave>.08);assert.ok(pitch>.005);assert.ok(roll>.04);
 });
 
+test('mounted vessel substeps share the rendered wave phase with and without the FFT fallback',()=>{
+ const query=(context.window as any).__gosx_scene3d_ocean_query;
+ const ocean={waveHeight:1.8,waveLength:24,choppiness:.7,windDirection:18};
+ function simulate(fft:boolean) {
+  const ticks:number[]=[],samples:number[]=[],poses:number[][]=[];
+  const w:any={
+   __gosx_scene3d_vessel_physics:{...api,advance(s:any,dt:number,now:number,input:any,probe:any,floor:any) {
+    api.advance(s,dt,now,input,(x:number,z:number,t:number)=>{ticks.push(t);return probe(x,z,t);},floor);
+   }},
+   __gosx_scene3d_ocean_query:{...query,sample(q:any,x:number,z:number,t:number) {
+    samples.push(t);return query.sample(q,x,z,t);
+   }},
+   __gosx_scene3d_vessel_input:{setup:()=>({refresh(){},dispose(){}}),value:()=>({lookYaw:0,lookPitch:0})},
+   __gosx_scene3d_vessel_model:{create:()=>({update(){}})},
+  };
+  // No running graph or readback. The FFT sampler must fall back to the same CPU waves.
+  if(fft)vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/ocean-fft.ts'),{window:w});
+  vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/mount-vessel.ts'),{window:w});
+  const handle=w.__gosx_scene3d_vessel_api.setup({closest:()=>({getAttribute:()=>null,setAttribute(){}})},
+   {vessel:{nodeId:'ship',wake:false}},{controller:{},dispose(){}},{environment:{ocean}},
+   {lowHardware:()=>false,current:()=>({x:0,y:0,z:0})});
+  let wall=60;
+  handle.advance(0,wall,1,false,0);
+  for(const water of [.6,1.2,1.2]) {
+   ticks.length=samples.length=0;wall+=.1;
+   handle.advance(.1,wall,1,false,water);
+   assert.equal(new Set(ticks).size,6,'six physics ticks per frame');
+   assert.equal(ticks.length,24,'four hull points per tick');
+   assert.ok(samples.length>0&&samples.every(t=>t===water),'the water clock can seek or freeze independently');
+   const {y,pitch,roll}=handle.state;
+   poses.push([y,pitch,roll]);
+  }
+  handle.dispose();
+  return poses;
+ }
+ const cpu=simulate(false);
+ assert.ok(Math.abs(cpu[1][0]-cpu[0][0])>1e-5,'the hull moves with the swell');
+ assert.deepEqual(simulate(true),cpu);
+});
+
 test('wind pressure heels a stationary hull on either tack, eases with trim and strength, and luffs when pinching',()=>{
  for(const sign of [-1,1]) {
   const s=ship({heading:sign*Math.PI/2});s.mode='sailing';s.trim=1;

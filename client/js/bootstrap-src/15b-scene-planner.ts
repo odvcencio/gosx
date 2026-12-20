@@ -63,11 +63,7 @@
     if (!Array.isArray(rows) || !rows.length) return null;
     if (previous && previous.revision === revision && previous.rows === rows &&
         previous.count === rows.length) return previous;
-    for (const row of rows) {
-      if (!row || row.static !== true || !row.retainedGeometry || !row.directVertices ||
-          row.vertices?.immutable !== true || row.skin || row.computedMorph || row.cut ||
-          row._crowdBatch || row._crowdSkin || row._rigidImportedBatch || row.crowdMotion) return null;
-    }
+    for (const row of rows) if (!sceneStaticMeshRow(row)) return null;
     return { revision, rows, count: rows.length, cssSeed: -1, planSeed: -1 };
   }
 

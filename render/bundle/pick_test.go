@@ -2,11 +2,100 @@ package bundle
 
 import (
 	"encoding/binary"
+	"errors"
+	"io"
 	"math"
 	"testing"
+	"testing/synctest"
 
 	"m31labs.dev/gosx/engine"
 )
+
+type pickReadBuffer struct {
+	fakeBuffer
+	data []byte
+	err  error
+	wait chan struct{}
+}
+
+func (b *pickReadBuffer) ReadAsync(int) ([]byte, error) {
+	if b.wait != nil {
+		<-b.wait
+	}
+	return b.data, b.err
+}
+
+func TestPickReadbackDistinguishesFailureFromBackground(t *testing.T) {
+	mapErr := errors.New("map failed")
+	for _, tc := range []struct {
+		name    string
+		data    []byte
+		readErr error
+		wantErr error
+		wantID  uint32
+	}{
+		{"background", make([]byte, 4), nil, nil, 0},
+		{"hit", []byte{7, 0, 0, 0}, nil, nil, 7},
+		{"failed", nil, mapErr, mapErr, 0},
+		{"truncated", []byte{7}, nil, io.ErrUnexpectedEOF, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := &Renderer{}
+				buffer := &pickReadBuffer{data: tc.data, err: tc.readErr}
+				calls := 0
+				r.QueuePickResultWithError(1, 1, func(result PickResult, err error) {
+					calls++
+					if !errors.Is(err, tc.wantErr) || result.ID != tc.wantID {
+						t.Errorf("got ID %d, error %v, want ID %d, error %v", result.ID, err, tc.wantID, tc.wantErr)
+					}
+				})
+				r.pendingPick.staging, r.pendingPick.submitFrame = buffer, true
+				r.finishPickReadback()
+				synctest.Wait()
+				if calls != 1 || r.pendingPick != nil || !buffer.destroyed {
+					t.Fatalf("calls=%d pending=%v destroyed=%v", calls, r.pendingPick, buffer.destroyed)
+				}
+			})
+		})
+	}
+}
+
+func TestPickFailedReadbackAfterReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &Renderer{}
+		buffer := &pickReadBuffer{err: errors.New("map failed"), wait: make(chan struct{})}
+		r.QueuePickResultWithError(1, 1, func(PickResult, error) { t.Error("superseded pick fired") })
+		r.pendingPick.staging, r.pendingPick.submitFrame = buffer, true
+		r.finishPickReadback()
+		synctest.Wait()
+		r.QueuePick(2, 2, func(uint32) { t.Error("replacement fired early") })
+		replacement := r.pendingPick
+		close(buffer.wait)
+		synctest.Wait()
+		if r.pendingPick != replacement || !buffer.destroyed {
+			t.Fatalf("replacement lost or old staging buffer leaked: pending=%v destroyed=%v", r.pendingPick, buffer.destroyed)
+		}
+	})
+}
+
+func TestPickStagingFailure(t *testing.T) {
+	d := newFakeDevice()
+	d.failBufferLabel = "bundle.pick.staging"
+	r := &Renderer{device: d}
+	var failure error
+	r.QueuePickResultWithError(1, 1, func(_ PickResult, err error) { failure = err })
+	r.recordPickCopy(&fakeEncoder{}, engine.RenderBundle{}, 4, 4)
+	if failure == nil || r.pendingPick != nil {
+		t.Fatalf("staging error=%v pending=%v", failure, r.pendingPick)
+	}
+	var legacy PickResult
+	r.QueuePickResult(1, 1, func(result PickResult) { legacy = result })
+	r.recordPickCopy(&fakeEncoder{}, engine.RenderBundle{}, 4, 4)
+	if legacy != backgroundPickResult() {
+		t.Fatalf("legacy staging failure = %+v, want background", legacy)
+	}
+}
 
 func TestQueuePickDestroysUnsubmittedStaging(t *testing.T) {
 	old := &fakeBuffer{}
@@ -355,7 +444,7 @@ func TestRecordPickCopyRerecordsAfterUnsubmittedFrame(t *testing.T) {
 		device:      d,
 		idBufferTex: &fakeTexture{},
 	}
-	req := &pickRequest{x: 1, y: 1, cb: func(PickResult) {}}
+	req := &pickRequest{x: 1, y: 1, cb: func(PickResult, error) {}}
 	r.pendingPick = req
 
 	enc1 := &fakeEncoder{}

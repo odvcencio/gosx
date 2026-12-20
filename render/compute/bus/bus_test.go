@@ -9,6 +9,50 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
+func TestResolveWorkgroupsCeilingDivisionAtUint32Max(t *testing.T) {
+	const maxUint32 = ^uint32(0)
+	tests := []struct {
+		name          string
+		domain        [3]uint32
+		workgroupSize [3]uint32
+		want          [3]uint32
+	}{
+		{
+			name:          "x axis",
+			domain:        [3]uint32{maxUint32, 1, 1},
+			workgroupSize: [3]uint32{2, 1, 1},
+			want:          [3]uint32{2147483648, 1, 1},
+		},
+		{
+			name:          "y axis",
+			domain:        [3]uint32{1, maxUint32, 1},
+			workgroupSize: [3]uint32{1, 2, 1},
+			want:          [3]uint32{1, 2147483648, 1},
+		},
+		{
+			name:          "z axis",
+			domain:        [3]uint32{1, 1, maxUint32},
+			workgroupSize: [3]uint32{1, 1, 2},
+			want:          [3]uint32{1, 1, 2147483648},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := (DispatchDesc{
+				DomainSize:    tt.domain,
+				WorkgroupSize: tt.workgroupSize,
+			}).ResolveWorkgroups()
+			if err != nil {
+				t.Fatalf("ResolveWorkgroups: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("ResolveWorkgroups() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTypedHandlesAndByteSizes(t *testing.T) {
 	b := NewGraphBus()
 	partBuf, err := b.RegisterBuffer(BufferHandle{

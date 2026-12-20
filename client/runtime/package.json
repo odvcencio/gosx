@@ -12,6 +12,7 @@
     "typecheck:tests-ratchet": "node scripts/typecheck-ratchet.mts tests-strict"
   },
   "devDependencies": {
+    "playwright-core": "1.58.2",
     "typescript": "5.9.3"
   }
 }

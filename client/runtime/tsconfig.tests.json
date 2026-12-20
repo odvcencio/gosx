@@ -4,6 +4,10 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "paths": {
+      "playwright": ["./node_modules/playwright-core/types/types.d.ts"],
+      "playwright-core": ["./node_modules/playwright-core/types/types.d.ts"]
+    },
     "moduleDetection": "force",
     "strict": true,
     "types": [],

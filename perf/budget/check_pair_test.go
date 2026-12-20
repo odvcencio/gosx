@@ -164,6 +164,100 @@ func TestCheckPairMemoryEvidenceDoesNotUseMillisecondAcknowledgment(t *testing.T
 	}
 }
 
+func gateMemory(t *testing.T) CheckOptions {
+	t.Helper()
+	opts := gatePair(t)
+	page := opts.File.PageTypes["island"]
+	page.Memory = &Memory{
+		JSSettledBytes: 1000, JSPeakBytes: 2000, WASMPeakBytes: 0,
+		GPUInitialBytes: 3000, GPUPeakBytes: 4000, CombinedPeakBytes: 5000,
+	}
+	opts.File.PageTypes["island"] = page
+	pair := opts.Pair
+	cell := pair.Cells[0].Cell
+	cell.Unit = "B"
+	pair.Cells = nil
+	for _, limit := range []struct {
+		metric string
+		value  float64
+	}{
+		{"js_heap_settled", 1000}, {"js_heap_peak", 2000}, {"wasm_memory_peak", 0},
+		{"gpu_estimated_initial", 3000}, {"gpu_tracked_peak", 4000}, {"combined_tracked_peak", 5000},
+	} {
+		cell.Metric = limit.metric
+		row := PairCell{
+			Cell: cell, Pairs: 10, StoppingLook: 10, Decision: "no-material-regression", InvalidReasons: []CountReason{},
+			AdjustedInterval: Interval{ConfidencePPM: 996875}, DescriptiveInterval: Interval{ConfidencePPM: 950000},
+		}
+		for range row.Pairs {
+			row.BaseSamples = append(row.BaseSamples, limit.value+2)
+			row.HeadSamples = append(row.HeadSamples, limit.value)
+		}
+		pair.Cells = append(pair.Cells, row)
+	}
+	pair.FamilySize = int64(len(pair.Cells))
+	return opts
+}
+
+func TestCheckMemoryEnforcesAbsoluteCapsAtEverySample(t *testing.T) {
+	opts := gateMemory(t)
+	if out, err := Check(opts); err != nil || !out.Passed {
+		t.Fatalf("samples at caps failed: %v, %v", out, err)
+	}
+	for _, row := range opts.Pair.Cells {
+		// One high sample still improves on the base. A comparison of
+		// medians or a regression-only decision would miss the excess.
+		row.HeadSamples[2]++
+		out, err := Check(opts)
+		if err != nil || out.Passed || !hasGateViolation(out, "allocation") || out.Rows[0].Status != "fail" {
+			t.Fatalf("%s over cap: %v, %v", row.Cell.Metric, out, err)
+		}
+		row.HeadSamples[2]--
+	}
+}
+
+func TestCheckMemoryRequiresCompleteEvidence(t *testing.T) {
+	for name, change := range map[string]func(*CheckOptions){
+		"absent":  func(o *CheckOptions) { o.Pair = nil },
+		"partial": func(o *CheckOptions) { o.Pair.Status = "partial" },
+		"missing-combined": func(o *CheckOptions) {
+			o.Pair.Cells = o.Pair.Cells[:5]
+			o.Pair.FamilySize--
+		},
+		"environment": func(o *CheckOptions) { o.Pair.Cells[0].Decision = "inconclusive-environment" },
+		"short":       func(o *CheckOptions) { o.Pair.Cells[0].StoppingLook = 20 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := gateMemory(t)
+			change(&opts)
+			for _, reportOnly := range []bool{false, true} {
+				opts.ReportOnly = reportOnly
+				out, err := Check(opts)
+				if err != nil || out.Passed || !hasGateViolation(out, "memory-incomplete") ||
+					(CheckExitCode(out, err) == 0) != reportOnly {
+					t.Fatalf("missing evidence, report-only=%t: %v, %v", reportOnly, out, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckMemoryGPUExceptionOnlyCoversInitialBytes(t *testing.T) {
+	opts := gateMemory(t)
+	e := admissionException()
+	e.Metric, e.Extra = "gpuInitialBytes", 20
+	opts.File.Exceptions = []Exception{e}
+	opts.Approvals = testExceptionProofs(t, opts.File.Exceptions)
+	opts.Pair.Cells[3].HeadSamples[0] += 20
+	if out, err := Check(opts); err != nil || !out.Passed {
+		t.Fatalf("approved initial allowance rejected: %v, %v", out, err)
+	}
+	opts.Pair.Cells[4].HeadSamples[0]++
+	if out, err := Check(opts); err != nil || out.Passed || !hasGateViolation(out, "allocation") {
+		t.Fatalf("initial allowance covered peak: %v, %v", out, err)
+	}
+}
+
 func TestCheckPairCompleteFamilyAndDeclaredStoppingLook(t *testing.T) {
 	for _, mutate := range []func(*PairReport){
 		func(p *PairReport) { p.FamilySize = 2 },

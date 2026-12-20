@@ -527,6 +527,12 @@ func ComposeWGSLFragment(template string, comp HookComposition) (string, error) 
 // ComposeGLSLFragment composes a GLSL ES 3.00 PBR fragment template with
 // structured ABI v3 hooks, falling back to exact bounded legacy anchors.
 func ComposeGLSLFragment(template string, comp HookComposition) (string, error) {
+	if comp.Derivatives != "" {
+		return "", fmt.Errorf("shadergraph: GLSL fragment derivatives hook is unsupported")
+	}
+	if comp.SurfaceOverride != "" {
+		return "", fmt.Errorf("shadergraph: GLSL fragment surface-override hook is unsupported")
+	}
 	out := template
 	if comp.Decls != "" {
 		if next, ok := InsertAtHook(out, MarkerFragDecls, comp.Decls); ok {

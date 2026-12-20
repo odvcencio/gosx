@@ -195,6 +195,22 @@ func (f *Field) Sample(x, y, z float32) []float32 {
 	return out
 }
 
+// SampleInto writes the interpolated vector at world-space (x, y, z) into dst.
+// dst must have room for at least f.Components values; any additional entries
+// are left unchanged. The method performs no allocations.
+func (f *Field) SampleInto(dst []float64, x, y, z float32) error {
+	if err := validateField("field.SampleInto", f); err != nil {
+		return err
+	}
+	if len(dst) < f.Components {
+		return fieldError("field.SampleInto", "destination has %d components, want at least %d", len(dst), f.Components)
+	}
+	for c := 0; c < f.Components; c++ {
+		dst[c] = float64(f.sampleAt(x, y, z, c))
+	}
+	return nil
+}
+
 // SampleVec3 returns the vec3 at (x,y,z) for Components==3 fields.
 // Invalid receivers return the zero vector; callers that need diagnostics
 // should use SampleVec3Checked.

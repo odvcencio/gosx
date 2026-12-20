@@ -262,3 +262,53 @@ test("an SDK load completed after disposal cannot attach the old game", async ()
   assert.equal(t.bridge.handler, null);
   assert.equal(t.bridge.requests.length, 0);
 });
+
+test("an embedded game stays usable and releases startup mute when no platform connects", async () => {
+  const t = boot({ inFrame: true, ensure: () => Promise.resolve({}) });
+  assert.equal(t.api.open({ onEvent: t.sink }), true);
+  t.api.ready();
+  t.api.ready();
+  assert.equal(t.api.fullscreen(), false);
+  assert.equal(t.api.track("menu_open", "{}"), false);
+  await tick();
+  assert.deepEqual(t.asks, ["opengame-sdk"]);
+  assert.deepEqual(kinds(t.events, "mute"), [true, false], "startup settles unmuted exactly once");
+  assert.deepEqual(kinds(t.events, "env").at(-1), { embedded: true, connected: false, preview: false, sdkVersion: "", capabilities: [] });
+  assert.equal(t.bridge.readies, 0);
+  assert.equal(t.bridge.requests.length, 0);
+});
+
+test("a top-level inactive open can be reopened with the local SDK enabled", async () => {
+  const t = boot();
+  assert.equal(t.api.open({ onEvent: t.sink }), false);
+  const reopened: typeof t.events = [];
+  assert.equal(t.api.open({ onEvent: (kind, json) => reopened.push([kind, JSON.parse(json)]), sdk: true }), true);
+  await tick();
+  assert.deepEqual(t.asks, ["opengame-sdk"]);
+  assert.ok(t.bridge.find("init"));
+});
+
+test("a late init callback from a disposed startup cannot affect a remounted game", () => {
+  const t = boot({ inFrame: true, injected: true });
+  assert.equal(t.api.open({ onEvent: t.sink }), true);
+  const oldHandler = t.bridge.handler!;
+  const oldInitID = t.bridge.find("init")!.id;
+  t.api.ready();
+  t.feature.disposePage();
+
+  const next: typeof t.events = [];
+  assert.equal(t.api.open({ onEvent: (kind, json) => next.push([kind, JSON.parse(json)]) }), true);
+  const currentHandler = t.bridge.handler!;
+  const currentInitID = t.bridge.requests.filter(r => r.op === "init").at(-1)!.id;
+  const oldEventCount = t.events.length;
+  oldHandler("result", oldInitID, "", JSON.stringify({ ok: true, value: { embedded: true, connected: true } }));
+  oldHandler("event", 0, "pause", "true");
+  assert.equal(t.events.length, oldEventCount);
+  assert.deepEqual(kinds(next, "mute"), [true]);
+
+  currentHandler("result", currentInitID, "", JSON.stringify({ ok: true, value: { embedded: true, connected: false } }));
+  assert.deepEqual(kinds(next, "mute"), [true, false]);
+  assert.deepEqual(kinds(next, "pause"), [false]);
+  t.api.ready();
+  assert.equal(t.bridge.readies, 1, "ready remains once across disposal and remount");
+});

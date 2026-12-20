@@ -48,7 +48,7 @@ func TestBundleLockMatchesCommittedOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(data) != string(want) {
-		t.Fatal("lock inventory or compressed sizes differ")
+		t.Fatal(staleLockError(LockPath, data, want))
 	}
 	t.Logf("verified %d output SHA-256 digests and sizes", len(lock.Outputs))
 }

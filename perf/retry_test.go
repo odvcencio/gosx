@@ -177,3 +177,23 @@ func TestRecoveryKeepsBudgetAndEvidenceErrorsAuthoritative(t *testing.T) {
 		}
 	}
 }
+
+func TestRetryPreservesInitialAttempt(t *testing.T) {
+	first := recoveredWaterPage("webgpu-device-lost")
+	first.LargestContentfulPaintMs = 10120
+	clean := first
+	clean.LargestContentfulPaintMs = 532
+	clean.Scene = &SceneMetric{}
+	report := &Report{Pages: []PageReport{first}}
+	s := &Scenario{URLs: []string{first.URL}}
+	retryRecoveredPages(s, report, func(_ *Scenario) (*Report, error) {
+		return &Report{Pages: []PageReport{clean}}, nil
+	})
+	got := report.Pages[0]
+	if got.LargestContentfulPaintMs != 532 {
+		t.Fatalf("expected clean retry LCP 532, got %v", got.LargestContentfulPaintMs)
+	}
+	if got.InitialAttempt == nil || got.InitialAttempt.LargestContentfulPaintMs != 10120 || got.RecoveryReason != "webgpu-device-lost" {
+		t.Fatalf("expected InitialAttempt (10120ms) and RecoveryReason preserved, got %+v", got)
+	}
+}

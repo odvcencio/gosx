@@ -375,7 +375,7 @@ func (s *server) handle(req request) error {
 		return s.respond(req.ID, []textEdit{{
 			Range: Range{
 				Start: Position{Line: 0, Character: 0},
-				End:   Position{Line: 1 << 20, Character: 0},
+				End:   documentEndPosition(source),
 			},
 			NewText: string(formatted),
 		}})
@@ -548,6 +548,21 @@ func readMessage(r *bufio.Reader) ([]byte, error) {
 		return nil, err
 	}
 	return payload, nil
+}
+
+func documentEndPosition(source string) Position {
+	line, col := 0, 0
+	for _, r := range source {
+		if r == '\n' {
+			line++
+			col = 0
+		} else if r >= 0x10000 {
+			col += 2
+		} else {
+			col++
+		}
+	}
+	return Position{Line: line, Character: col}
 }
 
 func writeMessage(w io.Writer, payload any) error {

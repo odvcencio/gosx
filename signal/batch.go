@@ -46,7 +46,7 @@ import (
 var (
 	batchMu    sync.Mutex
 	batchDepth int
-	batchQueue []Subscriber
+	batchQueue []subscriberEntry
 	// openBatches lets a notification skip the mutex when nobody batches.
 	openBatches atomic.Int32
 	// notifyInFlight counts the notifications running inside an open batch.
@@ -66,7 +66,7 @@ func Batch(fn func()) {
 	defer func() {
 		batchMu.Lock()
 		batchDepth--
-		var queue []Subscriber
+		var queue []subscriberEntry
 		if batchDepth <= 0 {
 			batchDepth = 0
 			queue = batchQueue
@@ -76,7 +76,9 @@ func Batch(fn func()) {
 		openBatches.Add(-1)
 
 		for _, sub := range queue {
-			sub()
+			if sub.active == nil || sub.active.Load() {
+				sub.fn()
+			}
 		}
 	}()
 
@@ -97,7 +99,9 @@ func batchNotify(subs []Subscriber) {
 		batchMu.Lock()
 		batching := batchDepth > 0
 		if batching {
-			batchQueue = append(batchQueue, subs...)
+			for _, fn := range subs {
+				batchQueue = append(batchQueue, subscriberEntry{fn: fn})
+			}
 		}
 		batchMu.Unlock()
 		// Release the count before any subscriber runs, so a subscriber that
@@ -127,9 +131,7 @@ func batchNotifyEntries(entries []subscriberEntry) {
 		batchMu.Lock()
 		batching := batchDepth > 0
 		if batching {
-			for _, e := range entries {
-				batchQueue = append(batchQueue, e.fn)
-			}
+			batchQueue = append(batchQueue, entries...)
 		}
 		batchMu.Unlock()
 		notifyInFlight.Add(-1)

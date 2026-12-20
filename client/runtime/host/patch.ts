@@ -1208,6 +1208,8 @@
     if (!islandRoot.contains(active)) return null;
 
     var state: any = {
+      element: active,
+      root: islandRoot,
       id: active.id || null,
       tagName: active.tagName,
       selectionStart: null,
@@ -1225,11 +1227,7 @@
       // Some input types (color, range, etc.) throw on selectionStart access.
     }
 
-    // Build a path from the island root so we can find the element again even
-    // if it doesn't have an ID.
-    if (!state.id) {
-      state.path = buildPathFromRoot(islandRoot, active);
-    }
+    if (!state.id) state.path = buildPathFromRoot(islandRoot, active);
 
     return state;
   }
@@ -1243,23 +1241,13 @@
   function restoreFocus(state: any) {
     if (!state) return;
 
-    var target: any = null;
-
-    // Strategy 1: look up by ID (fast, reliable).
-    if (state.id) {
-      target = document.getElementById(state.id);
+    // Moving through a fragment can drop focus. Use the live node first,
+    // and only fall back to the saved ID or path if it was replaced.
+    var target = state.element;
+    if (!state.root.contains(target)) {
+      target = state.id ? document.getElementById(state.id) : walkPath(state.root, state.path);
+      if (!target || !state.root.contains(target) || target.tagName !== state.tagName) return;
     }
-
-    // Strategy 2: walk the saved path from island root.
-    if (!target && state.path) {
-      target = walkPath(state.path);
-    }
-
-    if (!target) return;
-
-    // Only refocus if the tag matches — avoids focusing a completely different
-    // element that happens to be at the same path after a major re-render.
-    if (target.tagName !== state.tagName) return;
 
     target.focus();
 
@@ -1275,12 +1263,7 @@
   }
 
   /**
-   * Build a path descriptor from an island root down to a descendant element.
-   * The path is an array of objects recording each step: the parent element and
-   * the child's index among its siblings.
-   *
-   * We store references to the actual parent nodes rather than just indices so
-   * that walkPath can recover even if the DOM was partially mutated.
+   * Record the index of each child from the island root to the target.
    *
    * @param {Element} root
    * @param {Element} target
@@ -1298,37 +1281,20 @@
       var idx = childIndex(parent, node);
       if (idx === -1) return null;
 
-      path.unshift({ parentId: parent.id || null, index: idx });
+      path.unshift(idx);
       node = parent;
     }
 
-    // If we never reached root, the target wasn't inside the island.
-    if (node !== root) return null;
-
-    // Store root ID so walkPath knows where to start.
-    return { rootId: root.id, steps: path };
+    return node === root ? path : null;
   }
 
-  /**
-   * Walk a saved path to find the target element.  Returns null if the path is
-   * no longer valid.
-   *
-   * @param {Object} path - Path descriptor from buildPathFromRoot().
-   * @returns {Element|null}
-   */
-  function walkPath(path: any) {
-    if (!path || !path.rootId) return null;
-
-    var node: any = document.getElementById(path.rootId);
-    if (!node) return null;
-
-    for (var i = 0; i < path.steps.length; i++) {
-      var step = path.steps[i];
-      var children: any = node.childNodes;
-      if (step.index < 0 || step.index >= children.length) return null;
-      node = children[step.index];
+  // Walk the original island root even when it has no ID.
+  function walkPath(node: any, path: number[] | null) {
+    if (!path) return null;
+    for (const index of path) {
+      node = node.childNodes[index];
+      if (!node) return null;
     }
-
     return node;
   }
 

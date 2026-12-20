@@ -57,15 +57,23 @@ func (e *expressionEmitter) comparison(id program.ExprID, expr program.Expr) (wa
 				flags.op(0x45)
 				flags.i32(1)
 				flags.op(0x74)
+			} else if expr.Op == program.OpAnd || expr.Op == program.OpOr {
+				// Local 2 already holds the result unless the right operand
+				// is selected. Evaluate it only when the VM would.
+				b.index(0x20, 2)
+				if expr.Op == program.OpOr {
+					b.op(0x45)
+				} // i32.eqz
+				b.op(0x04)
+				b.op(0x40)
+				e.operand(&b, expr.Operands[1], program.TypeBool)
+				b.index(0x21, 2)
+				b.op(0x0b)
 			} else {
 				e.operand(&b, expr.Operands[1], program.TypeBool)
 				b.index(0x21, 3)
 				flags.index(0x20, 3)
 				switch expr.Op {
-				case program.OpAnd:
-					flags.op(0x71)
-				case program.OpOr:
-					flags.op(0x72)
 				case program.OpEq:
 					flags.op(0x46)
 					flags.i32(1)

@@ -930,3 +930,39 @@ for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", p
     }
   });
 }
+
+test("reordering keyed inputs keeps the selection on the original field", () => {
+  for (const rootID of ["", "form"]) {
+    type TestDocument = { register(root: FakeElement): void; createElement(tag: string): HTMLInputElement; activeElement: HTMLInputElement | null };
+    const scene = buildScene((root: FakeElement & {id: string}, doc: TestDocument) => {
+      if (rootID) {
+        root.id = rootID;
+        doc.register(root);
+      }
+      for (const value of ["alpha", "beta"]) {
+        const field = doc.createElement("input");
+        field.value = value;
+        field.focus = () => { doc.activeElement = field; };
+        root.appendChild(field);
+      }
+    }, patchAuthoritySource);
+    const [alpha, beta] = scene.root.children;
+    alpha.focus();
+    alpha.selectionStart = 1;
+    alpha.selectionEnd = 3;
+    // Moving the child through a DocumentFragment drops browser focus.
+    const remove = scene.root.removeChild.bind(scene.root);
+    scene.root.removeChild = (node) => {
+      if (node === scene.doc.activeElement) {
+        scene.doc.activeElement = null;
+        node.selectionStart = node.selectionEnd = 0;
+      }
+      return remove(node);
+    };
+    scene.apply("island", JSON.stringify([{kind: 7, path: "", children: [1, 0]}]));
+    assert.equal(scene.root.children[0], beta);
+    assert.equal(scene.root.children[1], alpha);
+    assert.equal(scene.doc.activeElement, alpha);
+    assert.deepEqual([alpha.selectionStart, alpha.selectionEnd], [1, 3]);
+  }
+});
