@@ -18,7 +18,17 @@ test("wgpuTextureCacheKey caches long URI keys only within a live generation", (
   const keyCode = ts.transpileModule(src.slice(fromKey, toKey), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
+  const fromTargets = src.indexOf('  function wgpuBasisTargets');
+  const toTargets = src.indexOf('  function wgpuBasisVkFormat', fromTargets);
+  assert.ok(fromTargets >= 0 && toTargets > fromTargets);
+  const targetsSource = src.slice(fromTargets, toTargets);
+  assert.match(targetsSource, /features\.has\("texture-compression-bc"\).*targets\.push\("bc7"\)/s);
+  assert.match(targetsSource, /features\.has\("texture-compression-astc"\).*targets\.push\("astc4x4"\)/s);
+  const targetsCode = ts.transpileModule(targetsSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
   const realm: any = vm.createContext({ joinCount: 0 });
+  vm.runInContext(targetsCode, realm);
   vm.runInContext(keyCode, realm);
   vm.runInContext(`
     const originalJoin = Array.prototype.join;
@@ -36,16 +46,16 @@ test("wgpuTextureCacheKey caches long URI keys only within a live generation", (
   const descriptor: any = Object.fromEntries(fields.map((field) => [field, field]));
   descriptor.uri = longUri;
   const generation: any = {};
-  const expected = (value: any) => fields.map((field) => value[field]).join("\u0000");
+  const expected = (value: any) => fields.map((field) => value[field]).concat(["", "", ""]).join("\u0000");
 
-  assert.equal(key(descriptor, generation), expected(descriptor));
+  assert.equal(key(descriptor, undefined, generation), expected(descriptor));
   assert.equal(realm.joinCount, 1);
-  assert.equal(key({ ...descriptor }, generation), expected(descriptor));
+  assert.equal(key({ ...descriptor }, undefined, generation), expected(descriptor));
   assert.equal(realm.joinCount, 1, "same content in a new descriptor reuses the key");
 
   for (const field of fields) {
     descriptor[field] = field === "uri" ? `${longUri}-mutated` : `${field}-mutated`;
-    assert.equal(key(descriptor, generation), expected(descriptor), `${field} remains in key order`);
+    assert.equal(key(descriptor, undefined, generation), expected(descriptor), `${field} remains in key order`);
   }
   assert.equal(realm.joinCount, 14, "each in-place field mutation invalidates the cached key");
 
@@ -53,32 +63,32 @@ test("wgpuTextureCacheKey caches long URI keys only within a live generation", (
   generationDescriptor.uri = longUri;
   const generationA: any = {};
   const generationB: any = {};
-  key(generationDescriptor, generationA);
-  key(generationDescriptor, generationB);
+  key(generationDescriptor, undefined, generationA);
+  key(generationDescriptor, undefined, generationB);
   const afterGenerations = realm.joinCount;
-  key(generationDescriptor, generationA);
-  key(generationDescriptor, generationB);
+  key(generationDescriptor, undefined, generationA);
+  key(generationDescriptor, undefined, generationB);
   assert.equal(realm.joinCount, afterGenerations, "each generation reuses only its own cached key");
   assert.equal(afterGenerations, 16, "a different generation does not reuse another generation's key");
 
   const disposedDescriptor: any = Object.fromEntries(fields.map((field) => [field, field]));
   disposedDescriptor.uri = longUri;
   const disposedGeneration: any = { disposed: true };
-  key(disposedDescriptor, disposedGeneration);
-  key(disposedDescriptor, disposedGeneration);
+  key(disposedDescriptor, undefined, disposedGeneration);
+  key(disposedDescriptor, undefined, disposedGeneration);
   assert.equal(realm.joinCount, 18, "disposed generations do not cache keys");
 
   const capacityGeneration: any = {};
   const first: any = Object.fromEntries(fields.map((field) => [field, field]));
   first.uri = `${longUri}/0`;
-  key(first, capacityGeneration);
+  key(first, undefined, capacityGeneration);
   for (let index = 1; index < 10; index++) {
     const fresh: any = Object.fromEntries(fields.map((field) => [field, field]));
     fresh.uri = `${longUri}/${index}`;
-    key(fresh, capacityGeneration);
+    key(fresh, undefined, capacityGeneration);
   }
   const beforeEvictedKey = realm.joinCount;
-  key(first, capacityGeneration);
+  key(first, undefined, capacityGeneration);
   assert.equal(realm.joinCount, beforeEvictedKey + 1, "the bounded cache evicts its oldest key");
 
   const withoutGeneration: any = Object.fromEntries(fields.map((field) => [field, field]));
@@ -87,6 +97,27 @@ test("wgpuTextureCacheKey caches long URI keys only within a live generation", (
   assert.equal(key(withoutGeneration), expected(withoutGeneration));
   assert.equal(key(withoutGeneration), expected(withoutGeneration));
   assert.equal(realm.joinCount, beforeNoGeneration + 2, "calls without a generation retain uncached behavior");
+
+  const basisDescriptor: any = Object.fromEntries(fields.map((field) => [field, field]));
+  basisDescriptor.uri = longUri;
+  basisDescriptor.colorSpace = "srgb";
+  basisDescriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")] = { id: "basis-id" };
+  const basisDevice = { features: new Set(["texture-compression-bc", "texture-compression-astc"]) };
+  assert.equal(realm.wgpuBasisTargets(basisDevice).join(","), "bc7,astc4x4");
+  const basisGeneration: any = {};
+  const basisKey = key(basisDescriptor, basisDevice, basisGeneration);
+  assert.equal(
+    basisKey,
+    fields.map((field) => basisDescriptor[field]).concat(["basis-id", "bc7,astc4x4", "srgb"]).join("\u0000"),
+    "Basis id, ordered format targets, and colorspace are included in the key",
+  );
+  basisDescriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")].id = "other-basis";
+  assert.notEqual(key(basisDescriptor, basisDevice, basisGeneration), basisKey, "Basis identity changes the key");
+  basisDescriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")].id = "basis-id";
+  const otherTargetDevice = { features: new Set(["texture-compression-etc2"]) };
+  assert.notEqual(key(basisDescriptor, otherTargetDevice, basisGeneration), basisKey, "format target changes the key");
+  basisDescriptor.colorSpace = "linear";
+  assert.notEqual(key(basisDescriptor, basisDevice, basisGeneration), basisKey, "Basis colorspace changes the key");
 });
 
 function fixture() {
@@ -209,6 +240,17 @@ test('material signatures serialize nested descriptor data, arrays, and custom t
   assert.notEqual(next, previous);
   previous = next;
   custom.value = 'second';
+  next = signature();
+  assert.notEqual(next, previous);
+  previous = next;
+
+  const prototype = { inherited: 'not serialized' };
+  const descriptor = Object.assign(Object.create(prototype), { uri: 'custom.png', nested: { value: 1 } });
+  mat.textureDescriptors[0] = descriptor;
+  next = signature();
+  assert.notEqual(next, previous);
+  previous = next;
+  descriptor.nested.value = 2;
   next = signature();
   assert.notEqual(next, previous);
 });

@@ -247,7 +247,11 @@ test("render truth: both renderers are wired to the shared publisher", () => {
   assert.match(webglSource, /webglRenderTruthStats\.meshViewCulled \+= 1;/);
   assert.match(webglSource, /webglRenderTruthStats\.meshUndrawable \+= 1;/);
   assert.match(webgpuSource, /truthApi\.publish\(telemetryState\.sink, \{/);
-  assert.match(webgpuSource, /meshUndrawable: webGPUCountUndrawableMeshObjects\(bundle\)/);
+  assert.match(webgpuSource, /function webGPUMeshFrameCounts\(bundle(?:\s*:\s*any)?\s*\)/);
+  assert.match(webgpuSource, /const meshCounts = webGPUMeshFrameCounts\(bundle\);/);
+  assert.match(webgpuSource, /meshViewCulled: meshCounts\.meshViewCulled/);
+  assert.match(webgpuSource, /meshUndrawable: meshCounts\.meshUndrawable/);
+  assert.match(webgpuSource, /skinnedMeshObjects: meshCounts\.skinnedMeshObjects/);
 });
 
 test("render truth: the WebGPU post chain is marked at the single dispatch funnel", () => {

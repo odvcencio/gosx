@@ -72,6 +72,41 @@ function loadFunctions(names: string[], globals: Record<string, unknown> = {}) {
   return context;
 }
 
+test("WebGPU mesh frame counts classify geometry and inspect skinning once per row", () => {
+  const checked: unknown[] = [];
+  const skinnedRows = new Set<unknown>();
+  const api = loadFunctions(["webGPUMeshFrameCounts"], {
+    webGPUObjectIsSkinned: (row: unknown) => {
+      checked.push(row);
+      return skinnedRows.has(row);
+    },
+  });
+
+  assert.deepEqual({ ...api.webGPUMeshFrameCounts(null) }, {
+    meshViewCulled: 0, meshUndrawable: 0, skinnedMeshObjects: 0,
+  });
+  assert.deepEqual({ ...api.webGPUMeshFrameCounts({ meshObjects: [] }) }, {
+    meshViewCulled: 0, meshUndrawable: 0, skinnedMeshObjects: 0,
+  });
+  assert.deepEqual(checked, [], "empty inputs have no rows to inspect");
+
+  const culledA = { viewCulled: "outside", vertexOffset: 0, vertexCount: 3 };
+  const culledB = { viewCulled: true, vertexOffset: NaN, vertexCount: 0 };
+  const badOffset = { vertexOffset: NaN, vertexCount: 3 };
+  const badCount = { vertexOffset: 0, vertexCount: Infinity };
+  const zeroCount = { vertexOffset: 0, vertexCount: 0 };
+  const drawable = { vertexOffset: 3, vertexCount: 6 };
+  const rows = [culledA, culledB, badOffset, badCount, zeroCount, drawable, null];
+  skinnedRows.add(culledA);
+  skinnedRows.add(drawable);
+
+  assert.deepEqual({ ...api.webGPUMeshFrameCounts({ meshObjects: rows }) }, {
+    meshViewCulled: 2, meshUndrawable: 3, skinnedMeshObjects: 2,
+  });
+  assert.equal(checked.length, rows.length, "skinning is checked once for every row, including null");
+  assert.deepEqual(checked, rows, "skinning checks preserve row order and include culled entries");
+});
+
 test("prepared material residency invalidates on in-place material mutations", () => {
   const api: any = loadFunctions(["wgpuPreparedMaterialUsable", "wgpuMaterialPrepSignature"]);
   const residency = [{}];

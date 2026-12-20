@@ -4053,6 +4053,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var worldLineEntries = hasWorldLines && !thickLineRecord ? webGPUWorldLinePasses(drawState, bundle) : [];
     var pointStats = webGPUPlannedPointStats(bundle, computeParticleRecords);
     var customMaterialStats = webGPUCustomMaterialStats(materials);
+    const meshCounts = webGPUMeshFrameCounts(bundle);
     wgpuResetFrameStats(telemetryState.frameStats, telemetryState.webGPUFrameProof);
     Object.assign(telemetryState.frameStats, {
       renderer: "webgpu", sampleCount, targetFormat: pipeState.targetFormat,
@@ -4062,8 +4063,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       bundleBuildCPUms: sceneNumber(bundle.bundleBuildCPUms, 0),
       plannerCPUms: sceneNumber(bundle.plannerTelemetry?.lastPlannerCPUms, 0),
       plannerFullVertexHashScans: sceneNumber(bundle.plannerTelemetry?.fullVertexHashScans, 0),
-      meshDrawCalls: 0, meshViewCulled: webGPUCountViewCulledMeshObjects(bundle), meshUndrawable: webGPUCountUndrawableMeshObjects(bundle),
-      skinnedMeshObjects: webGPUCountSkinnedMeshes(bundle),
+      meshDrawCalls: 0, meshViewCulled: meshCounts.meshViewCulled, meshUndrawable: meshCounts.meshUndrawable,
+      skinnedMeshObjects: meshCounts.skinnedMeshObjects,
       instancedMeshes: Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes.length : 0,
       instancedInstances: webGPUPlannedInstanceCount(bundle.instancedMeshes),
       cullDispatches: webGPUCullTotals.dispatches, cullSkippedDispatches: webGPUCullTotals.skipped, cullBuiltinSystems: webGPUCullTotals.builtin,
@@ -4794,30 +4795,35 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   var materialCacheFields = "kind materialKind color roughness metalness emissive opacity clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation unlit normalUVScale ior alphaCutoff specularIntensity specularColor normalScale occlusionStrength emissiveColor rimPower rimStrength rimColor specularAA thickness attenuationDistance attenuationColor texture normalMap roughnessMap metalnessMap emissiveMap occlusionMap ormMap heightMap parallaxScale neuralBRDF specularIntensityMap specularColorMap thicknessMap clearcoatRoughnessMap clearcoatNormalMap sheenColorMap sheenRoughnessMap iridescenceThicknessMap anisotropyMap transmissionMap textureDescriptors blendMode renderPass revision version".split(" ");
   // Ordered private snapshots avoid stringify work while detecting edits.
+  // Ordered private snapshots avoid stringify work while detecting edits.
+  function webGPUTextureDescriptorMatches(object: any, keys: any[], values: any[]) {
+    if (!object || typeof object !== "object") return false;
+    var proto = Object.getPrototypeOf(object); if (proto !== null && proto !== Object.prototype || "toJSON" in object) return false;
+    var index = 0;
+    for (var key in object) {
+      if (!Object.prototype.hasOwnProperty.call(object, key) || index >= keys.length || key !== keys[index]) return false;
+      var item = object[key]; if (item !== null && typeof item !== "string" && typeof item !== "number" && typeof item !== "boolean" || !Object.is(item, values[index++])) return false;
+    }
+    return index === keys.length;
+  }
   function webGPUTextureDescriptorSnapshot(value: any, previous: any) {
     function plain(object: any) {
       if (!object || typeof object !== "object") return false;
       var proto = Object.getPrototypeOf(object); if (proto !== null && proto !== Object.prototype || "toJSON" in object) return false;
       for (var key in object) if (!Object.prototype.hasOwnProperty.call(object, key)) return false; return true;
     }
-    function matches(object: any, keys: any[], values: any[]) {
-      if (!plain(object)) return false; var index = 0;
-      for (var key in object) {
-        if (!Object.prototype.hasOwnProperty.call(object, key) || index >= keys.length || key !== keys[index]) return false;
-        var item = object[key]; if (item !== null && typeof item !== "string" && typeof item !== "number" && typeof item !== "boolean" || !Object.is(item, values[index++])) return false;
+    if (previous && previous.kind === 3 && value && typeof value === "object") {
+      var proto = Object.getPrototypeOf(value), index = 0, equal = proto === null || proto === Object.prototype;
+      if (equal && !("toJSON" in value)) {
+        for (var key in value) {
+          var descriptor = value[key], saved = previous.descriptors[index];
+          if (!Object.prototype.hasOwnProperty.call(value, key) || index >= previous.keys.length || key !== previous.keys[index] || !saved || !webGPUTextureDescriptorMatches(descriptor, saved.keys, saved.values)) { equal = false; break; }
+          index++;
+        }
+        if (equal && index === previous.keys.length) return previous;
       }
-      return index === keys.length;
     }
     if (!plain(value)) return null;
-    if (previous && previous.kind === 3) {
-      var index = 0, equal = true;
-      for (var key in value) {
-        var descriptor = value[key], saved = previous.descriptors[index];
-        if (!Object.prototype.hasOwnProperty.call(value, key) || index >= previous.keys.length || key !== previous.keys[index] || !saved || !matches(descriptor, saved.keys, saved.values)) { equal = false; break; }
-        index++;
-      }
-      if (equal && index === previous.keys.length) return previous;
-    }
     var keys = Object.keys(value), descriptors = new Array(keys.length);
     for (var i = 0; i < keys.length; i++) {
       var descriptor = value[keys[i]]; if (!plain(descriptor)) return null;

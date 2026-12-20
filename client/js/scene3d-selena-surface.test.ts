@@ -594,6 +594,89 @@ test("WebGPU retains one @group(2) buffer and uploads changed surface parameters
   assert.equal(buffer.destroyed, true);
 });
 
+test("WebGPU surface groups upload vec2/3/4 arrays, mutations, finite values, and hex colors", () => {
+  const c = rendererContext("webgpu");
+  c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+  c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
+  const writes: [unknown, number, number[]][] = [];
+  const device = {
+    queue: { writeBuffer(buffer: unknown, offset: number, data: Float32Array, start = 0, size = data.length) {
+      writes.push([buffer, offset, Array.from(data.subarray(start, start + size))]);
+    } },
+    createBuffer: (desc: any) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc: any) => ({ desc }), createPipelineLayout: (desc: any) => ({ desc }),
+    createShaderModule: (desc: any) => ({ desc }), createBindGroup: (desc: any) => ({ desc }),
+  };
+  const resources = c.sceneWebGPUSelenaSurfaceResources();
+  const material: any = surfaceMaterial();
+  material.shaderLayout = {
+    ...material.shaderLayout,
+    uniformBlock: {
+      ...material.shaderLayout.uniformBlock,
+      fields: [
+        { name: "pair", type: "vec2", offset: 0, size: 8 },
+        { name: "tint", type: "vec3", offset: 16, size: 12 },
+        { name: "quad", type: "vec4", offset: 32, size: 16 },
+        { name: "time", type: "float", offset: 48, size: 4 },
+      ],
+      size: 64,
+    },
+  };
+  const pair = [1, 2];
+  const tint = vm.runInContext("new Float32Array([0.1, 0.2, 0.3])", c) as Float32Array;
+  const quad = new Float32Array([4, 5, 6, 7]);
+  material.customUniforms = { pair, tint, quad };
+  const variant = c.sceneWebGPUSelenaSurfaceVariant(device, resources, material, "frame", "material", vm.runInContext("WGSL_PBR_FRAGMENT", c));
+  const frame: { time: number } = { time: 1.25 };
+  const group = c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame);
+  const fields: { pair: number; tint: number; quad: number; time: number } = { pair: 0, tint: 4, quad: 8, time: 12 };
+  const stored = (): Float32Array => {
+    const floats = new Float32Array(16);
+    for (const [_buffer, offset, values] of writes) floats.set(values, offset / 4);
+    return floats;
+  };
+  let data = stored();
+  assert.deepEqual(Array.from(data.slice(fields.pair, fields.pair + 2)), [1, 2]);
+  assert.equal(data[fields.time], 1.25, "renderer-owned frame time is uploaded as a float");
+  assert.deepEqual(Array.from(data.slice(fields.tint, fields.tint + 3)), Array.from(tint));
+  assert.deepEqual(Array.from(data.slice(fields.quad, fields.quad + 4)), Array.from(quad));
+
+  frame.time = 2.5;
+  pair[1] = 3;
+  tint[2] = 0.75;
+  quad[0] = 8;
+  c.sceneWebGPUSelenaSurfaceFrame(resources);
+  assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
+  data = stored();
+  assert.equal(data[fields.pair + 1], 3, "in-place array changes reach the buffer");
+  assert.equal(data[fields.time], 2.5, "changing frame.time updates the renderer-owned float");
+  assert.equal(data[fields.tint + 2], 0.75, "in-place Float32Array changes reach the buffer");
+  assert.equal(data[fields.quad], 8, "vec4 Float32Array changes reach the buffer");
+  assert.strictEqual(material.customUniforms.pair, pair, "array-valued fields remain intact and separate from frame time");
+  assert.strictEqual(material.customUniforms.tint, tint, "typed-array fields remain intact");
+  assert.strictEqual(material.customUniforms.quad, quad, "vec4 typed-array fields remain intact");
+
+  pair[0] = NaN;
+  tint[1] = Infinity;
+  quad[2] = -Infinity;
+  c.sceneWebGPUSelenaSurfaceFrame(resources);
+  c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame);
+  data = stored();
+  assert.equal(data[fields.pair], 0, "nonfinite vec2 components upload as zero");
+  assert.equal(data[fields.tint + 1], 0, "nonfinite vec3 components upload as zero");
+  assert.equal(data[fields.quad + 2], 0, "nonfinite vec4 components upload as zero");
+  assert.ok(Array.from(data).every(Number.isFinite), "the uniform buffer contains no nonfinite values");
+
+  material.customUniforms.tint = "#336699";
+  c.sceneWebGPUSelenaSurfaceFrame(resources);
+  c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame);
+  data = stored();
+  const hex = Array.from(data.slice(fields.tint, fields.tint + 3));
+  assert.ok(hex.every((value, i) => Math.abs(value - [0x33, 0x66, 0x99][i] / 255) < 1e-7), "switching the vec3 value back to hex uploads its color");
+  assert.equal(frame.time, 2.5, "surface uploads preserve renderer-owned frame time");
+  c.sceneWebGPUDisposeSelenaSurfaces(resources);
+});
+
 // The bundle builder packs the lazy renderer chunks: it strips shader
 // indentation (and, for WebGL2, operator spacing) and renames shader locals
 // unless a .replace call names them. The surface splice must still find the

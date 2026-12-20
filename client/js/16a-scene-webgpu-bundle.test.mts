@@ -581,6 +581,107 @@ test("opaque runs replay only matching bindings and update their live data once 
   assert.equal(updates, 10);
 });
 
+test("opaque run snapshots dynamic offsets and isolates changing command streams by slot", () => {
+  const run = vm.runInContext("wgpuDrawOpaqueRun", createContext().context);
+  type Command = unknown[];
+  type State = {
+    pipeline: object; group: object; group2: object; vertex: object; index?: object; indirect?: object;
+    single: number; multi: number[];
+  };
+  const direct: Command[] = [], replay: { calls: Command[] }[] = [], encoded: Command[][] = [];
+  const target = (calls: Command[]) => ({
+    setPipeline(pipeline: object) { calls.push(["pipeline", pipeline]); },
+    setBindGroup(slot: number, group: object, offsets?: Iterable<number>) {
+      calls.push(["bind", slot, group, offsets ? Array.from(offsets) : []]);
+    },
+    setVertexBuffer(slot: number, buffer: object, offset: number, size: number) { calls.push(["vertex", slot, buffer, offset, size]); },
+    setIndexBuffer(buffer: object, format: string, offset: number, size: number) { calls.push(["index", buffer, format, offset, size]); },
+    draw(count: number, instances: number, first: number, base: number) { calls.push(["draw", count, instances, first, base]); },
+    drawIndexedIndirect(buffer: object, offset: number) { calls.push(["indirect", buffer, offset]); },
+  });
+  const pass = {
+    ...target(direct),
+    executeBundles([bundle]: { calls: Command[] }[]) { replay.push(bundle); },
+  };
+  const s = { device: { createRenderBundleEncoder() {
+    const calls: Command[] = [];
+    encoded.push(calls);
+    return { ...target(calls), finish() { return { calls }; } };
+  } } };
+  // Deliberately reuse and mutate this scratch array; fake WebGPU snapshots it at call time.
+  const offsets = new Uint32Array(2);
+  function frame(slot: string, state: State) {
+    run(s, pass, slot, 32, "rgba16float", (encoder: ReturnType<typeof target>) => {
+      encoder.setPipeline(state.pipeline);
+      offsets[0] = state.single;
+      encoder.setBindGroup(1, state.group, offsets.subarray(0, 1));
+      offsets.fill(0);
+      offsets.set(state.multi);
+      encoder.setBindGroup(2, state.group2, offsets);
+      offsets.fill(0);
+      encoder.setVertexBuffer(0, state.vertex, 12, 144);
+      if (state.index) encoder.setIndexBuffer(state.index, "uint16", 8, 128);
+      encoder.draw(3, 1, 0, 0);
+      if (state.indirect) encoder.drawIndexedIndirect(state.indirect, 24);
+    });
+  }
+  const expected = (state: State): Command[] => [
+    ["pipeline", state.pipeline], ["bind", 1, state.group, [state.single]],
+    ["bind", 2, state.group2, state.multi], ["vertex", 0, state.vertex, 12, 144],
+    ...(state.index ? [["index", state.index, "uint16", 8, 128] as Command] : []),
+    ["draw", 3, 1, 0, 0],
+    ...(state.indirect ? [["indirect", state.indirect, 24] as Command] : []),
+  ];
+  const make = (id: string, shape: "short" | "full" | "grown" = "full"): State => ({
+    pipeline: { id: `pipeline-${id}` }, group: { id: `group-${id}` }, group2: { id: `group2-${id}` },
+    vertex: { id: `vertex-${id}` }, single: id.length * 64, multi: [id.length * 128, id.length * 256],
+    ...(shape !== "short" ? { index: { id: `index-${id}` } } : {}),
+    ...(shape === "grown" ? { indirect: { id: `indirect-${id}` } } : {}),
+  });
+  const emitted = (before: number, state: State) => assert.deepEqual(direct.slice(before), expected(state));
+
+  const first = make("first");
+  let before = direct.length;
+  frame("opaque-a", first);
+  emitted(before, first);
+
+  // Same-length changes in succession must each refresh the snapshot, not replay stale bindings.
+  const changed = make("changed");
+  before = direct.length;
+  frame("opaque-a", changed);
+  emitted(before, changed);
+  frame("opaque-a", changed);
+  assert.deepEqual(replay[0].calls, expected(changed));
+  assert.deepEqual(encoded[0], expected(changed));
+
+  // Shrinking a previously longer run cannot leave its old index binding behind.
+  const short = make("short", "short");
+  before = direct.length;
+  frame("opaque-a", short);
+  emitted(before, short);
+  frame("opaque-a", short);
+  assert.deepEqual(replay[1].calls, expected(short));
+
+  // Growing again records the added command; the next identical stream replays it.
+  const grown = make("grown", "grown");
+  before = direct.length;
+  frame("opaque-a", grown);
+  emitted(before, grown);
+  frame("opaque-a", grown);
+  assert.deepEqual(replay[2].calls, expected(grown));
+
+  // A different slot with matching command shape still owns distinct resources and bundle.
+  const otherSlot = make("other", "grown");
+  before = direct.length;
+  frame("opaque-b", otherSlot);
+  emitted(before, otherSlot);
+  frame("opaque-b", otherSlot);
+  assert.notEqual(replay[3], replay[2]);
+  assert.deepEqual(replay[3].calls, expected(otherSlot));
+  assert.equal(replay.length, 4);
+});
+
+
 test("the bundle encoder is created with the same formats the main pass uses", () => {
   const start = webgpuSource.indexOf("device.createRenderBundleEncoder({", webgpuSource.indexOf("var bundleContext ="));
   assert.notEqual(start, -1, "the renderer must create a render bundle encoder");

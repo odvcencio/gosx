@@ -1833,9 +1833,17 @@
     return false;
   }
 
+  function wgpuBindPBRSurface(pass: any, drawState: any, device: any, material: any, surface: any, previousGroup: any, sameKind: boolean) {
+    if (!surface || !surface.groupLayout) return null;
+    const group = sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame);
+    if (!group || group !== previousGroup || !sameKind) pass.setBindGroup(2, group);
+    return group;
+  }
+
   function drawPBRObjects(drawState: any, device: any, pass: any, objectList: any, bundle: any, materials: any, frameBindGroup: any, blendMode: any, depthWrite: any, pbrBuffers: any, stats: any, frameRequest: any = null) {
-    var lastFrameGroup: any = null, lastMaterialGroup: any = null, lastModelOffset = -1;
+    var lastFrameGroup: any = null, lastMaterialGroup: any = null, lastModelOffset = -1, lastSurfaceGroup: any = null;
     var currentPipelineKind = "";
+    const zeroDynamicOffsets = [0];
     var objectDepthWrite = depthWrite, worldBuffersBound = false, lean = false;
     function bindMeshAttribute(attr: any, obj: any, offset: any, count: any) {
       if (defRec) { if (defRec.bind(pass, attr)) return true; if (attr.source !== "custom") return false; }
@@ -1845,7 +1853,7 @@
       var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material, zeroSlot), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
       var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
-      if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
+      lastSurfaceGroup = wgpuBindPBRSurface(pass, drawState, device, material, surface, lastSurfaceGroup, currentPipelineKind === kind);
       if (currentPipelineKind === kind) return;
       pass.setPipeline(wgpuRequirePipeline(ds ? getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1, true) : getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1)));
       lean = wgpuPBRUsesLean(drawState.pipeState, variant);
@@ -1875,6 +1883,7 @@
       var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj), selenaObj = defRec?.owner || obj;
       var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, selenaObj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
       if (selenaResource) {
+        lastSurfaceGroup = null;
         worldBuffersBound = false;
         var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(selenaObj, reflectedDirect);
         if (currentPipelineKind !== selenaKey) {
@@ -1895,21 +1904,21 @@
           // Fail closed: skip the whole object (and its draw-call stat)
           // when any declared attribute could not be bound.
           if (!allBound) continue;
-          if (defRec) defRec.draw(pass, true);
+          if (defRec) { defRec.draw(pass, true); lastSurfaceGroup = null; }
           else { var selenaIndexCount = webGPUSelenaIndexCount(drawState.meshState, device, pass, obj); if (selenaIndexCount > 0) pass.drawIndexed(selenaIndexCount); else pass.draw(count); }
           recDraw(); continue;
         }
       }
-      if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
+      if (mat && mat.detail) { pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled)); lastSurfaceGroup = null; }
       const getMatBG = (m: any, r: any, o: any) => createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, m, r, o, lean ? drawState.gpuRes._lmb : (m?.detail && drawState.gpuRes.detailPackedLayout || drawState.gpuRes.materialBindGroupLayout));
       const uv1 = window.__gosx_scene3d_asset_ext.uv1;
       if (isSkinned || defRec) {
         bindPBRPipeline(reflectedDirect, mat, "", true);
         var dynBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG);
         if (dynBG !== lastMaterialGroup || lastModelOffset !== 0) {
-          pass.setBindGroup(1, dynBG, [0]); lastMaterialGroup = dynBG; lastModelOffset = 0;
+          pass.setBindGroup(1, dynBG, zeroDynamicOffsets); lastMaterialGroup = dynBG; lastModelOffset = 0;
         }
-        if (defRec) { defRec.draw(pass); recDraw(); }
+        if (defRec) { defRec.draw(pass); lastSurfaceGroup = null; recDraw(); }
         else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count)) {
           var sIdx = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
           if (sIdx > 0) pass.drawIndexed(sIdx); else pass.draw(count);
@@ -1941,7 +1950,7 @@
       }
       if (!worldBuffersBound) worldBuffersBound = wgpuBindWorldMeshBuffers(pass, pbrBuffers);
       if (!worldBuffersBound) continue;
-      uv1Key ? (worldBuffersBound = false, uv1.gpuDraw(device, pass, obj, offset, count, webGPUBindSceneMeshVertexBuffer, pbrBuffers, drawState.pipeState._owner)) : pass.draw(count, 1, offset);
+      uv1Key ? (worldBuffersBound = false, uv1.gpuDraw(device, pass, obj, offset, count, webGPUBindSceneMeshVertexBuffer, pbrBuffers, drawState.pipeState._owner), lastSurfaceGroup = null) : pass.draw(count, 1, offset);
       recDraw();
     }
   }
@@ -2137,22 +2146,83 @@
     additive.sort(scenePBRDepthSort);
     return { opaque: opaque, alpha: alpha, additive: additive, overlay: overlay };
   }
+  function wgpuCachedGroupSetter(pass: any, groups: any, setBindGroup: any) {
+    return function (slot: any, value: any, offsets?: any, start?: any, length?: any) {
+      const argc = arguments.length;
+      if (argc !== 2 && argc !== 3 && argc !== 5) {
+        groups.delete(slot);
+        setBindGroup.apply(pass, arguments);
+        return;
+      }
+      const offsetLength = offsets == null ? 0 : offsets.length;
+      const typedRange = argc === 5 && offsets != null && ArrayBuffer.isView(offsets) && typeof offsetLength === "number" &&
+        Number.isInteger(start) && start >= 0 && Number.isInteger(length) && length >= 0 && start <= offsetLength && length <= offsetLength - start;
+      const supported = argc === 5 ? typedRange : offsets == null || Array.isArray(offsets) || (ArrayBuffer.isView(offsets) && typeof offsetLength === "number");
+      const old = groups.get(slot);
+      if (!supported) {
+        groups.delete(slot);
+        setBindGroup.apply(pass, arguments);
+        return;
+      }
+      const rangeStart = argc === 5 ? start : 0;
+      const count = argc === 5 ? length : offsetLength;
+      let equal = !!old && old.value === value && old.start === rangeStart && old.count === count;
+      for (let i = 0; equal && i < count; i++) if (old.offsets[i] !== offsets[rangeStart + i]) equal = false;
+      if (equal) return;
+      setBindGroup.apply(pass, arguments);
+      const cell = old || { value: null, start: 0, count: 0, offsets: [] };
+      cell.value = value; cell.start = rangeStart; cell.count = count;
+      for (let i = 0; i < count; i++) cell.offsets[i] = offsets[rangeStart + i];
+      groups.set(slot, cell);
+    };
+  }
   function wgpuCachePassBindings(pass: any) {
     if (!pass) return pass;
     const c: any = { pipeline: null, groups: new Map(), vertices: new Map(), index: null }, f = Object.create(null);
-    if (typeof pass.executeBundles === "function") f.executeBundles = (bundles: any) => { pass.executeBundles(bundles); c.pipeline = c.index = null; c.groups.clear(); c.vertices.clear(); };
-    var wrap = (name: string, key: (a: any[]) => any, same: (x: any, y: any) => boolean) => {
-      var fn = pass[name]; if (typeof fn !== "function") return;
-      f[name] = (...a: any[]) => {
-        var id = key(a), old = name === "setPipeline" ? c.pipeline : name === "setBindGroup" ? c.groups.get(id.slot) : name === "setVertexBuffer" ? c.vertices.get(id.slot) : c.index;
-        if (same(old, id)) return; fn.apply(pass, a);
-        if (name === "setPipeline") c.pipeline = id.value; else if (name === "setBindGroup") c.groups.set(id.slot, id); else if (name === "setVertexBuffer") c.vertices.set(id.slot, id); else c.index = id;
-      };
+    const executeBundles = pass.executeBundles;
+    if (typeof executeBundles === "function") f.executeBundles = (bundles: any) => {
+      executeBundles.call(pass, bundles);
+      c.pipeline = c.index = null; c.groups.clear(); c.vertices.clear();
     };
-    wrap("setPipeline", a => ({ value: a[0] }), (x, y) => !!x && x === y.value);
-    wrap("setBindGroup", a => ({ slot: a[0], value: a[1], offsets: Array.from(a[2] || []) }), (x, y) => !!x && x.value === y.value && x.offsets.length === y.offsets.length && x.offsets.every((v: any, i: number) => v === y.offsets[i]));
-    wrap("setVertexBuffer", a => ({ slot: a[0], value: a[1], offset: a[2] || 0, size: a[3] }), (x, y) => !!x && x.value === y.value && x.offset === y.offset && x.size === y.size);
-    wrap("setIndexBuffer", a => ({ value: a[0], format: a[1], offset: a[2] || 0, size: a[3] }), (x, y) => !!x && x.value === y.value && x.format === y.format && x.offset === y.offset && x.size === y.size);
+    const setPipeline = pass.setPipeline;
+    if (typeof setPipeline === "function") f.setPipeline = function (pipeline: any) {
+      if (arguments.length !== 1) { c.pipeline = null; setPipeline.apply(pass, arguments); return; }
+      if (c.pipeline && c.pipeline === pipeline) return;
+      setPipeline.call(pass, pipeline);
+      c.pipeline = pipeline;
+    };
+    const setBindGroup = pass.setBindGroup;
+    if (typeof setBindGroup === "function") f.setBindGroup = wgpuCachedGroupSetter(pass, c.groups, setBindGroup);
+    const setVertexBuffer = pass.setVertexBuffer;
+    if (typeof setVertexBuffer === "function") f.setVertexBuffer = function (slot: any, value: any, offset?: any, size?: any) {
+      const argc = arguments.length;
+      if (argc < 2 || argc > 4) {
+        c.vertices.delete(slot);
+        setVertexBuffer.apply(pass, arguments);
+        return;
+      }
+      const normalizedOffset = offset || 0, old = c.vertices.get(slot);
+      if (old && old.value === value && old.offset === normalizedOffset && old.size === size) return;
+      setVertexBuffer.apply(pass, arguments);
+      const cell = old || {};
+      cell.value = value; cell.offset = normalizedOffset; cell.size = size;
+      c.vertices.set(slot, cell);
+    };
+    const setIndexBuffer = pass.setIndexBuffer;
+    if (typeof setIndexBuffer === "function") f.setIndexBuffer = function (value: any, format: any, offset?: any, size?: any) {
+      const argc = arguments.length;
+      if (argc < 2 || argc > 4) {
+        c.index = null;
+        setIndexBuffer.apply(pass, arguments);
+        return;
+      }
+      const normalizedOffset = offset || 0, old = c.index;
+      if (old && old.value === value && old.format === format && old.offset === normalizedOffset && old.size === size) return;
+      setIndexBuffer.apply(pass, arguments);
+      const cell = old || {};
+      cell.value = value; cell.format = format; cell.offset = normalizedOffset; cell.size = size;
+      c.index = cell;
+    };
     // Native commands and getters require the original GPURenderPassEncoder receiver.
     return new Proxy(f, { get(methods, key) {
       if (key in methods) return methods[key];

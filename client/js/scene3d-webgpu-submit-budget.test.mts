@@ -16,6 +16,7 @@ test("cached render commands use the native pass receiver and rebind after bundl
   vm.runInNewContext(source.slice(0, end) + "window.cachePass = wgpuCachePassBindings;" + source.slice(end), { window });
 
   const calls = [];
+  const offsetSnapshots = [];
   const prototype = {};
   const pass = Object.create(prototype);
   const setters = ["setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer"];
@@ -25,6 +26,7 @@ test("cached render commands use the native pass receiver and rebind after bundl
     Object.defineProperty(prototype, name, { writable: true, value(...args) {
       if (this !== pass) throw new TypeError("Illegal invocation of " + name);
       calls.push([name, ...args]);
+      if (name === "setBindGroup") offsetSnapshots.push(Array.from(args[2] || []));
     } });
   }
   Object.defineProperty(prototype, "label", { get() { assert.equal(this, pass); return "main"; } });
@@ -36,6 +38,44 @@ test("cached render commands use the native pass receiver and rebind after bundl
     wrapped.setVertexBuffer(0, buffer);
     wrapped.setIndexBuffer(buffer, "uint32");
   };
+  wrapped.setPipeline(pipeline);
+  wrapped.setPipeline(pipeline);
+  wrapped.setBindGroup(0, group, [0]);
+  wrapped.setBindGroup(0, group, [0]);
+  const offsets = new Uint32Array([10, 20, 30]);
+  wrapped.setBindGroup(2, group, offsets, 0, 1);
+  wrapped.setBindGroup(2, group, offsets, 0, 1);
+  wrapped.setBindGroup(2, group, offsets, 1, 1);
+  offsets[1] = 42;
+  wrapped.setBindGroup(2, group, offsets, 1, 1);
+  wrapped.setVertexBuffer(0, buffer, 4, 64);
+  wrapped.setVertexBuffer(0, buffer, 4, 64);
+  wrapped.setVertexBuffer(0, buffer, 8, 64);
+  wrapped.setVertexBuffer(1, buffer, 8, 64);
+  wrapped.setVertexBuffer(1, buffer, 8, 128);
+  wrapped.setIndexBuffer(buffer, "uint16", 2, 32);
+  wrapped.setIndexBuffer(buffer, "uint16", 2, 32);
+  wrapped.setIndexBuffer(buffer, "uint32", 2, 32);
+  wrapped.setIndexBuffer(buffer, "uint32", 2, 64);
+  assert.deepEqual(calls.map(call => call[0]), [
+    "setPipeline", "setBindGroup", "setBindGroup", "setBindGroup", "setBindGroup", "setVertexBuffer", "setVertexBuffer", "setVertexBuffer", "setVertexBuffer", "setIndexBuffer", "setIndexBuffer", "setIndexBuffer",
+  ]);
+  assert.deepEqual(offsetSnapshots, [[0], [10, 20, 30], [10, 20, 30], [10, 42, 30]]);
+  assert.equal(calls[2][1], 2);
+  assert.equal(calls[2][3], offsets);
+  assert.equal(calls[2][4], 0);
+  assert.equal(calls[3][4], 1, "a distinct 5-argument dynamic-offset start index is forwarded");
+  assert.equal(calls[4][3], offsets);
+  assert.equal(calls[4][5], 1, "a mutated typed offset array is forwarded");
+  assert.deepEqual(calls.slice(5, 9), [
+    ["setVertexBuffer", 0, buffer, 4, 64], ["setVertexBuffer", 0, buffer, 8, 64], ["setVertexBuffer", 1, buffer, 8, 64], ["setVertexBuffer", 1, buffer, 8, 128],
+  ]);
+  assert.deepEqual(calls.slice(9), [
+    ["setIndexBuffer", buffer, "uint16", 2, 32], ["setIndexBuffer", buffer, "uint32", 2, 32], ["setIndexBuffer", buffer, "uint32", 2, 64],
+  ]);
+  calls.length = 0;
+  wrapped.executeBundles([]);
+  calls.length = 0;
   bind();
   bind();
   wrapped.draw(3, 4);
@@ -52,8 +92,17 @@ test("cached render commands use the native pass receiver and rebind after bundl
   wrapped.popDebugGroup();
   wrapped.executeBundles([]);
   bind();
+  const mutableOffsets = [5, 6];
+  const beforeMutableBinds = calls.length;
+  const beforeMutableSnapshots = offsetSnapshots.length;
+  wrapped.setBindGroup(0, group, mutableOffsets);
+  mutableOffsets[0] = 9;
+  wrapped.setBindGroup(0, group, mutableOffsets);
+  wrapped.setBindGroup(0, group, mutableOffsets);
+  assert.equal(calls.length - beforeMutableBinds, 2, "changed plain-array offsets rebind; the next identical value elides");
+  assert.deepEqual(offsetSnapshots.slice(beforeMutableSnapshots), [[5, 6], [9, 6]]);
   wrapped.end();
-  assert.deepEqual(calls.map(call => call[0]), [...setters, ...draws, ...other.slice(0, -1), ...setters, "end"]);
+  assert.deepEqual(calls.map(call => call[0]), [...setters, ...draws, ...other.slice(0, -1), ...setters, "setBindGroup", "setBindGroup", "end"]);
   assert.deepEqual(calls.slice(4, 8), [
     ["draw", 3, 4], ["drawIndexed", 6, 4], ["drawIndirect", buffer, 16], ["drawIndexedIndirect", buffer, 32],
   ]);

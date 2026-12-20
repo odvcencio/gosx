@@ -549,11 +549,15 @@
   function webGPUObjectIsSkinned(obj: any) {
     if (!obj) return false;
     var memoVertices = obj.vertices, memoSkin = obj.skin, memoJoints = memoSkin && memoSkin.jointMatrices;
+    if (!memoVertices || !memoSkin || !memoJoints) {
+      if (obj._gosxWGPUSkinnedSerial === webGPUReflectSerial) delete obj._gosxWGPUSkinnedSerial;
+      return false;
+    }
     if (obj._gosxWGPUSkinnedSerial === webGPUReflectSerial && obj._gosxWGPUSkinnedVertices === memoVertices && obj._gosxWGPUSkinnedSkin === memoSkin &&
-        obj._gosxWGPUSkinnedJoints === memoJoints && obj._gosxWGPUSkinnedJointLength === (memoJoints && memoJoints.length) && obj._gosxWGPUSkinnedCount === obj.vertexCount) return obj._gosxWGPUSkinnedValue;
+        obj._gosxWGPUSkinnedJoints === memoJoints && obj._gosxWGPUSkinnedJointLength === memoJoints.length && obj._gosxWGPUSkinnedCount === obj.vertexCount) return obj._gosxWGPUSkinnedValue;
     var value = webGPUObjectIsSkinnedUncached(obj);
     obj._gosxWGPUSkinnedSerial = webGPUReflectSerial; obj._gosxWGPUSkinnedVertices = memoVertices; obj._gosxWGPUSkinnedSkin = memoSkin;
-    obj._gosxWGPUSkinnedJoints = memoJoints; obj._gosxWGPUSkinnedJointLength = memoJoints && memoJoints.length; obj._gosxWGPUSkinnedCount = obj.vertexCount; obj._gosxWGPUSkinnedValue = value;
+    obj._gosxWGPUSkinnedJoints = memoJoints; obj._gosxWGPUSkinnedJointLength = memoJoints.length; obj._gosxWGPUSkinnedCount = obj.vertexCount; obj._gosxWGPUSkinnedValue = value;
     return value;
   }
 
@@ -739,52 +743,17 @@
     return true;
   }
 
-  function webGPUCountSkinnedMeshes(bundle: any) {
+  // Publish the cull/geometry accounting split and skinned count in one pass.
+  function webGPUMeshFrameCounts(bundle: any) {
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
-    var count = 0;
-    for (var i = 0; i < objects.length; i++) {
-      if (webGPUObjectIsSkinned(objects[i])) count++;
-    }
-    return count;
-  }
-
-  // webGPUCountViewCulledMeshObjects counts bundle.meshObjects entries with
-  // viewCulled === true -- the CPU frustum cull applied before buildDrawList
-  // ever hands an object to drawPBRObjects. data-gosx-scene3d-webgpu-mesh-objects
-  // publishes bundle.meshObjects.length UNCONDITIONALLY (a bundle/authoring
-  // count, not a "what actually drew" count), so a viewCulled object still
-  // counts there -- that ambiguity is exactly what let three Selena mesh
-  // planes read "3" on data-gosx-scene3d-webgpu-mesh-objects for ~two weeks
-  // while a camera-depth sign error CPU-frustum-culled them to zero pixels.
-  // Pairing this SUBMITTED/CULLED split (mesh-draw-calls vs mesh-view-culled)
-  // alongside the bundle count, mirroring the point/compute-particle
-  // draw-call counters, closes that diagnostic gap.
-  function webGPUCountViewCulledMeshObjects(bundle: any) {
-    var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
-    var count = 0;
-    for (var i = 0; i < objects.length; i++) {
-      if (objects[i] && objects[i].viewCulled) count++;
-    }
-    return count;
-  }
-
-  // webGPUCountUndrawableMeshObjects counts entries buildDrawList rejects for
-  // DEGENERATE GEOMETRY (non-finite vertexOffset/vertexCount, or zero
-  // vertices) rather than for frustum culling. Without it the accounting is
-  // open-ended: meshObjects - meshDrawCalls - meshViewCulled leaves an
-  // unexplained remainder that could be a cull bug, a planner bug or a
-  // geometry bug. With it the identity
-  //     meshObjects == meshDrawCalls + meshViewCulled + meshUndrawable
-  // closes, and any violation is itself a reportable defect.
-  function webGPUCountUndrawableMeshObjects(bundle: any) {
-    var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
-    var count = 0;
+    var meshViewCulled = 0, meshUndrawable = 0, skinnedMeshObjects = 0;
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
-      if (!obj || obj.viewCulled) continue;
-      if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0) count++;
+      if (webGPUObjectIsSkinned(obj)) skinnedMeshObjects++;
+      if (obj && obj.viewCulled) meshViewCulled++;
+      else if (obj && (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0)) meshUndrawable++;
     }
-    return count;
+    return { meshViewCulled: meshViewCulled, meshUndrawable: meshUndrawable, skinnedMeshObjects: skinnedMeshObjects };
   }
 
   function webGPUSceneMeshVertexCount(bundle: any) {
@@ -1999,12 +1968,14 @@
 
   // Replay resource references and copied dynamic offsets from the draw recorder.
   function wgpuEmitDrawStream(pass: any, stream: any[], end: number) {
+    const singleOffset = [0];
     for (let i = 0; i < end;) {
       switch (stream[i++]) {
         case SCENE_WEBGPU_BUNDLE_OP_PIPELINE: pass.setPipeline(stream[i++]); break;
         case SCENE_WEBGPU_BUNDLE_OP_BIND_GROUP: {
           const slot = stream[i++], group = stream[i++], n = stream[i++];
           if (n < 1) pass.setBindGroup(slot, group);
+          else if (n === 1) { singleOffset[0] = stream[i++]; pass.setBindGroup(slot, group, singleOffset); }
           else { pass.setBindGroup(slot, group, stream.slice(i, i + n)); i += n; }
           break;
         }
@@ -2044,7 +2015,9 @@
     stream.length = length;
     if (run.format !== format || !sceneWebGPUBundleTokensMatch(stream, length, run.saved) || !recorder.drawCount()) {
       run.format = format;
-      run.saved = stream.slice();
+      const saved = run.saved ??= [];
+      saved.length = length;
+      for (let i = 0; i < length; i++) saved[i] = stream[i];
       run.bundle = null;
       wgpuEmitDrawStream(pass, stream, length);
       return;

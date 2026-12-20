@@ -246,7 +246,7 @@ test("bootstrap exposes WebGPU Scene3D planned draw stats on the mount", () => {
   // split SUBMITTED from CULLED, mirroring the point/compute-particle
   // draw-call counters above, so a culled-to-zero mesh no longer reads as
   // "drawing" on the mesh-objects count alone.
-  assert.match(source, /function webGPUCountViewCulledMeshObjects\(bundle\s*\)/);
+  assert.match(source, /function webGPUMeshFrameCounts\(bundle(?:\s*:\s*any)?\s*\)[\s\S]*?return\s*\{\s*meshViewCulled\s*:\s*meshViewCulled\s*,\s*meshUndrawable\s*:\s*meshUndrawable\s*,\s*skinnedMeshObjects\s*:\s*skinnedMeshObjects\s*\}/);
   assert.match(source, /data-gosx-scene3d-webgpu-mesh-draw-calls/);
   assert.match(source, /data-gosx-scene3d-webgpu-mesh-view-culled/);
   assert.match(source, /data-gosx-scene3d-webgpu-instanced-instances/);

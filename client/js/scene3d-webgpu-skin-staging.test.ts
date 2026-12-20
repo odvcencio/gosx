@@ -20,7 +20,7 @@ function loadSection(start: string, end: string, globals: any = {}): any {
 test("drawPBRObjects reuses actual frame and material groups across pipeline changes", () => {
   const frameGroup = { name: "frame" }, leanFrameGroup = { name: "lean-frame" };
   const sharedMaterialGroup = { name: "shared-material" }, changedMaterialGroup = { name: "changed-material" };
-  const api = loadSection("function drawPBRObjects(", "\n  function", {
+  const api = loadSection("function wgpuBindPBRSurface(", "function instancedMeshTransformData(", {
     sceneNumber: (value: any, fallback: any) => Number.isFinite(Number(value)) ? Number(value) : fallback,
     sceneOverlayDepthState: (_obj: any, value: any) => value,
     sceneTransmissionDepthWrite: (_obj: any, _mat: any, value: any) => value,
@@ -29,12 +29,15 @@ test("drawPBRObjects reuses actual frame and material groups across pipeline cha
     sceneWebGPUObjectReflected: (obj: any) => !!obj.reflected,
     getObjectSelenaPipeline: () => null,
     sceneWebGPUPipelineKind: (reflected: any, kind: any) => `${reflected}:${kind}`,
-    pbrVariant: (_state: any, _resources: any, _device: any, material: any) => material?.lean ? "lean" : true,
+    sceneDetailVariantKey: (kind: any) => `${kind}:detail`,
+    pbrVariant: (_state: any, _resources: any, _device: any, material: any) => material?.surface || (material?.lean ? "lean" : true),
     wgpuObjectIsDoubleSided: (_obj: any, material: any) => !!material?.doubleSided,
     wgpuRequirePipeline: (pipeline: any) => pipeline,
     getPBRPipeline: (_state: any, _device: any, _blend: any, _depth: any, winding: any, variant: any, _uv: any, doubleSided: any) => ({ winding, variant, doubleSided }),
     wgpuPBRUsesLean: (_state: any, variant: any) => variant === "lean",
     webGPUFrameMaterialGroup: (_state: any, _index: any, material: any) => material.group,
+    sceneWebGPUSelenaSurfaceGroup: (_device: any, _resources: any, _material: any, surface: any) => surface.group,
+    sceneWebGPUUploadDetail: (_device: any, _resources: any, material: any) => material.detailGroup,
     webGPUBindElioSkinnedBuffers: () => true,
     webGPUBindRetainedMeshIndexBuffer: () => 0,
     sceneWebGPUSelenaPipelineSuffix: () => "",
@@ -77,6 +80,28 @@ test("drawPBRObjects reuses actual frame and material groups across pipeline cha
   run(freshPass, firstPair, materials);
   assert.equal(freshPass.bindings.filter((binding: any) => binding.index === 0 && binding.group === frameGroup).length, 1);
   assert.equal(freshPass.bindings.filter((binding: any) => binding.index === 1 && binding.group === sharedMaterialGroup).length, 1);
+  {
+    const groupA = { name: "surface-a" }, groupB = { name: "surface-b" };
+    const surfaceA = { key: "same-kind", groupLayout: {}, group: groupA };
+    const surfaceB = { key: "same-kind", groupLayout: {}, group: groupB };
+    const materialA = { group: {}, surface: surfaceA };
+    const materialB = { group: {}, surface: surfaceB };
+    const object = (id: string, materialIndex: number) => ({ id, skinned: true, materialIndex, vertexCount: 3, vertexOffset: 0 });
+    const surfacePass = makePass();
+    run(surfacePass, [object("surface-a1", 0), object("surface-a2", 0), object("surface-b", 1)], [materialA, materialB]);
+    assert.deepEqual(surfacePass.bindings.filter((binding: any) => binding.index === 2).map((binding: any) => binding.group), [groupA, groupB]);
+    assert.equal(surfacePass.pipelines.length, 1, "group identity changes do not imply a pipeline-kind change");
+
+    const detailGroup = { name: "detail" };
+    const detailMaterial = { group: {}, detail: true, detailGroup };
+    const clobberPass = makePass();
+    run(clobberPass, [object("surface-before-detail", 1), object("detail", 0), object("surface-after-detail", 1)], [detailMaterial, materialA]);
+    assert.deepEqual(clobberPass.bindings.filter((binding: any) => binding.index === 2).map((binding: any) => binding.group), [groupA, detailGroup, groupA]);
+
+    const nextPass = makePass();
+    run(nextPass, [object("next-pass", 0)], [materialA]);
+    assert.deepEqual(nextPass.bindings.filter((binding: any) => binding.index === 2).map((binding: any) => binding.group), [groupA]);
+  }
 });
 
 test("shared skinned shadow caster restores the base after a retained caster", () => {
@@ -458,6 +483,32 @@ test("skinned mesh dispatches are deduplicated until submission and track change
 
   obj.skin._gosxElioPoseRevision++;
   assert.equal(dispatch(), 1);
+});
+
+test("webGPUObjectIsSkinned reflects skin and attribute changes within one serial", () => {
+  const api = loadSection("  function webGPUObjectVertexCount(", "  function wgpuWriteDirtyRuns(", {
+    sceneNumber: (value: any, fallback: any) => Number.isFinite(Number(value)) ? Number(value) : fallback,
+    webGPUReflectSerial: 1,
+  });
+  const object: any = { vertexCount: 3, vertices: { count: 3, positions: new Float32Array(9), joints: new Float32Array(12), weights: new Float32Array(12) } };
+  assert.equal(api.webGPUObjectIsSkinned(object), false, "a static mesh without a skin is not skinned");
+  const skin = { jointMatrices: new Float32Array(16) };
+  object.skin = skin;
+  assert.equal(api.webGPUObjectIsSkinned(object), true, "adding a valid skin is observed in the same serial");
+  delete object.skin;
+  assert.equal(api.webGPUObjectIsSkinned(object), false, "removing the skin invalidates the cached positive answer");
+  object.skin = skin;
+  object.vertices.positions = new Float32Array(9);
+  object.vertices.joints = new Float32Array(12);
+  object.vertices.weights = new Float32Array(12);
+  assert.equal(api.webGPUObjectIsSkinned(object), true, "restoring skin and replacing attributes is observed in the same serial");
+  object.vertices = { ...object.vertices, weights: null };
+  assert.equal(api.webGPUObjectIsSkinned(object), false, "invalid weights invalidate the cached positive answer");
+  delete object.skin;
+  assert.equal(api.webGPUObjectIsSkinned(object), false, "detaching the skin after invalid weights remains negative");
+  object.vertices.weights = new Float32Array(12);
+  object.skin = skin;
+  assert.equal(api.webGPUObjectIsSkinned(object), true, "repairing weights and reattaching the same skin restores the positive answer in the same serial");
 });
 
 test("the skin input packer matches the byte layout of the per-field DataView packer it replaced", () => {

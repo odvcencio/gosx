@@ -13,12 +13,21 @@ const nextStart = source.indexOf("function sceneNormalUVScale(", fnStart);
 assert.notEqual(nextStart, -1, "following declaration not found");
 const extracted = source.slice(fnStart, nextStart).trimEnd();
 const context: Record<string, unknown> = {};
-vm.runInNewContext(`${extracted}\n;globalThis.sceneMaterialInputEqual = sceneMaterialInputEqual;`, context);
+vm.runInNewContext(
+  `${extracted}\n;globalThis.sceneMaterialInputEqual = sceneMaterialInputEqual;` +
+    `globalThis.sceneMaterialTintEqual = sceneMaterialTintEqual;`,
+  context,
+);
 const sceneMaterialInputEqual = context.sceneMaterialInputEqual as (
   value: unknown,
   snapshot: unknown,
 ) => boolean;
+const sceneMaterialTintEqual = context.sceneMaterialTintEqual as (
+  value: unknown,
+  snapshot: unknown,
+) => boolean;
 assert.equal(typeof sceneMaterialInputEqual, "function");
+assert.equal(typeof sceneMaterialTintEqual, "function");
 
 test("sceneObjectMaterialProfile revalidates a rev-bumped successor by deep equality", () => {
   const fnStart = source.indexOf("function sceneObjectMaterialProfile(");
@@ -43,6 +52,7 @@ test("sceneObjectMaterialProfile revalidates a rev-bumped successor by deep equa
   const profiles = new WeakMap<object, unknown>();
   const profileContext: Record<string, unknown> = {
     sceneMaterialInputEqual,
+    sceneMaterialTintEqual,
     sceneLastMaterialProfileEntryRef: null,
     sceneObjectMaterialProfiles: profiles,
     sceneMaterialProfileRegistryVersion: 7,

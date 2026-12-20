@@ -533,6 +533,22 @@ function sceneWebGPUWarmupSelenaSurfaces(device: any, resources: any, materials:
   return sceneWebGPUSelenaSurfaceStats(resources);
 }
 
+function sceneWebGPUSelenaWriteCustomNumeric(data: Float32Array, offset: number, fieldType: string, raw: any, fieldCount: number): boolean {
+  if (fieldCount <= 1 && fieldType === "float" && typeof raw === "number") {
+    data[offset] = sceneNumber(raw, 0);
+    return true;
+  }
+  const numericVector = (Array.isArray(raw) || raw instanceof Float32Array) && typeof raw[0] === "number";
+  if (fieldCount <= 1 && numericVector && (fieldType === "vec2" || fieldType === "vec3" || fieldType === "vec4")) {
+    const componentCount = fieldType === "vec2" ? 2 : fieldType === "vec3" ? 3 : 4;
+    for (let component = 0; component < componentCount; component++) {
+      data[offset + component] = sceneNumber(raw[component], 0);
+    }
+    return true;
+  }
+  return false;
+}
+
 // Resolve the material group once per frame and upload only changed words.
 function sceneWebGPUSelenaSurfaceGroup(device: any, resources: any, material: any, variant: any, frame: any): any {
   if (!variant.groupLayout) return null;
@@ -551,20 +567,22 @@ function sceneWebGPUSelenaSurfaceGroup(device: any, resources: any, material: an
     resources.states.add(state);
   }
   const customUniforms = material && material.customUniforms;
-  for (const field of fields) {
+  const hasCustomUniforms = !!customUniforms && typeof customUniforms === "object";
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i];
     if (!field || typeof field.name !== "string") continue;
     const name = field.name;
     const rendererOwned = name === "mvp" || name === "viewProjectionMatrix" || name === "normalMatrix" ||
       name === "modelMatrix" || name === "time" || name === "cameraProximity";
-    const customValue = !rendererOwned && field.class !== "context" && name !== "" && customUniforms && typeof customUniforms === "object" &&
+    const customValue = !rendererOwned && field.class !== "context" && name !== "" && hasCustomUniforms &&
       Object.prototype.hasOwnProperty.call(customUniforms, name) ? customUniforms[name] : undefined;
     const hasCustomValue = customValue !== undefined;
     const raw = hasCustomValue ? customValue : sceneSelenaUniformValue(material, layout, field, material, null, frame);
     const offset = Math.floor(sceneNumber(field.offset, 0) / 4);
-    if (hasCustomValue && String(field.type || "float") === "float" && sceneNumber(field.count, 1) <= 1 && typeof raw === "number") {
-      state.upload.data[offset] = sceneNumber(raw, 0);
-    } else {
-      sceneSelenaWriteUniformField(state.upload.data, offset, String(field.type || "float"), raw, field);
+    const fieldType = String(field.type || "float");
+    const fieldCount = sceneNumber(field.count, 1);
+    if (!hasCustomValue || !sceneWebGPUSelenaWriteCustomNumeric(state.upload.data, offset, fieldType, raw, fieldCount)) {
+      sceneSelenaWriteUniformField(state.upload.data, offset, fieldType, raw, field);
     }
   }
   if (variant.displaceExtraTime) {
