@@ -28,7 +28,7 @@ const WGSL_WBOIT_ACCUM_FRAGMENT = [
 const WGSL_WBOIT_FULLSCREEN_VERTEX = "struct WBOITVertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f };\n@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> WBOITVertexOut { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return WBOITVertexOut(vec4f(p[i], 0.0, 1.0), vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5)); }";
 
 const WGSL_WBOIT_RESOLVE_FRAGMENT = [
-  "struct WBOITParams { opacity: f32, weightPower: f32, depthScale: f32, _pad: f32 };",
+  "struct WBOITParams { opacity: f32, weightPower: f32, depthScale: f32, absorptionDistance: f32, absorptionColor: vec3f, dispersion: f32, dispersionTint: vec3f, _pad: f32 };",
   "@group(0) @binding(0) var accumTex: texture_2d<f32>;",
   "@group(0) @binding(1) var revealTex: texture_2d<f32>;",
   "@group(0) @binding(2) var opaqueTex: texture_2d<f32>;",
@@ -45,7 +45,13 @@ const WGSL_WBOIT_RESOLVE_FRAGMENT = [
   "    if (safeRevealage >= 0.9999 || safeAccum.a <= 1e-5) { return opaque; }",
   "    let avgColor = safeAccum.rgb / max(safeAccum.a, 1e-5);",
   "    let coverage = clamp((1.0 - safeRevealage) * clamp(params.opacity, 0.0, 1.0), 0.0, 1.0);",
-  "    return vec4f(mix(opaque.rgb, avgColor, coverage), clamp(coverage + opaque.a * (1.0 - coverage), 0.0, 1.0));",
+  "    var transparentColor = avgColor;",
+  "    if (params.absorptionDistance > 0.0 || params.dispersion > 0.0) {",
+  "        let absorption = exp(-max(params.absorptionColor, vec3f(0.0)) * max(params.absorptionDistance, 0.0));",
+  "        let dispersionTint = max(params.dispersionTint, vec3f(0.0));",
+  "        transparentColor = avgColor * absorption * mix(vec3f(1.0), dispersionTint, clamp(params.dispersion, 0.0, 1.0));",
+  "    }",
+  "    return vec4f(mix(opaque.rgb, transparentColor, coverage), clamp(coverage + opaque.a * (1.0 - coverage), 0.0, 1.0));",
   "}",
 ].join("\n");
 
@@ -86,7 +92,7 @@ function wboitEnsurePipelines(st: any, r: any, outputFormat: string): void {
           { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
         ],
       });
-      st.paramBuffer = device.createBuffer({ label: st.labelPrefix + "params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      st.paramBuffer = device.createBuffer({ label: st.labelPrefix + "params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
     const mod = device.createShaderModule({ label: st.labelPrefix + "resolve", code: WGSL_WBOIT_FULLSCREEN_VERTEX + "\n" + WGSL_WBOIT_RESOLVE_FRAGMENT });
     const desc = {
@@ -151,7 +157,15 @@ function wboitRunResolve(st: any, encoder: any, opaqueView: any, outputView: any
   st.resolveFloats[0] = num(effect && effect.opacity, 1.0);
   st.resolveFloats[1] = num(effect && effect.weightPower, 3.0);
   st.resolveFloats[2] = num(effect && effect.depthScale, 1.0);
-  st.resolveFloats[3] = 0;
+    st.resolveFloats[3] = Math.max(0, num(effect && (effect.absorptionDistance ?? effect.absorptionThickness), 0));
+  st.resolveFloats[4] = Math.max(0, num(effect && (effect.absorptionColor?.[0] ?? effect.absorptionRed ?? effect.absorptionCoefficient), 0));
+  st.resolveFloats[5] = Math.max(0, num(effect && (effect.absorptionColor?.[1] ?? effect.absorptionGreen ?? effect.absorptionCoefficient), 0));
+  st.resolveFloats[6] = Math.max(0, num(effect && (effect.absorptionColor?.[2] ?? effect.absorptionBlue ?? effect.absorptionCoefficient), 0));
+  st.resolveFloats[7] = Math.max(0, Math.min(1, num(effect && effect.dispersion, 0)));
+  st.resolveFloats[8] = Math.max(0, num(effect && (effect.dispersionTint?.[0] ?? effect.dispersionRed ?? 1), 1));
+  st.resolveFloats[9] = Math.max(0, num(effect && (effect.dispersionTint?.[1] ?? effect.dispersionGreen ?? 1), 1));
+  st.resolveFloats[10] = Math.max(0, num(effect && (effect.dispersionTint?.[2] ?? effect.dispersionBlue ?? 1), 1));
+  st.resolveFloats[11] = 0;
   device.queue.writeBuffer(st.paramBuffer, 0, st.resolveFloats);
 
   const pass = encoder.beginRenderPass({
@@ -190,7 +204,7 @@ function wgpuCreateWBOIT(resources: () => any, helpers?: any, opts?: { revealFor
     accumTex: null, accumView: null, revealTex: null, revealView: null, compositeTex: null, compositeView: null,
     compositeFormat: "", compW: 0, compH: 0, linearSampler: null, curW: 0, curH: 0, curRevealFormat: initReveal,
     disposed: false, accumPassesRun: 0, resolvePassesRun: 0,
-    labelPrefix: (opts && opts.labelPrefix) || "gosx-wboit-", _rbg: null, resolveFloats: new Float32Array(4),
+    labelPrefix: (opts && opts.labelPrefix) || "gosx-wboit-", _rbg: null, resolveFloats: new Float32Array(12),
   };
   return {
     prepare(width: number, height: number, outputFormat = "rgba16float", revealFormat?: string) {

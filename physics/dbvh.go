@@ -1,11 +1,16 @@
 package physics
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 const (
-	dbvhNull      int32   = -1
-	dbvhFatMargin float64 = 0.08
-	dbvhStackCap  int     = 256
+	dbvhNull                    int32   = -1
+	dbvhFatMargin               float64 = 0.08
+	dbvhStackCap                int     = 256
+	dbvhMinRebuildLeaves        int32   = 8
+	dbvhRebuildSurfaceAreaRatio float64 = 8
 )
 
 type dbvhNode struct {
@@ -28,10 +33,12 @@ func (n *dbvhNode) isLeaf() bool {
 // Nodes live in a flat slice with a deterministic LIFO free list; no map
 // iteration or pointer-address ordering is ever used.
 type dbvh struct {
-	nodes    []dbvhNode
-	root     int32
-	freeList int32
-	count    int32
+	nodes             []dbvhNode
+	root              int32
+	freeList          int32
+	count             int32
+	movesSinceRebuild int32
+	rebuildCount      uint64
 }
 
 func (t *dbvh) init(capacity int) {
@@ -49,6 +56,8 @@ func (t *dbvh) init(capacity int) {
 func (t *dbvh) reset() {
 	t.root = dbvhNull
 	t.count = 0
+	t.movesSinceRebuild = 0
+	t.rebuildCount = 0
 	if len(t.nodes) == 0 {
 		t.freeList = dbvhNull
 		return
@@ -168,7 +177,164 @@ func (t *dbvh) move(leaf int32, newTightAABB AABB, fatMargin float64) bool {
 	}
 	t.nodes[leaf].aabb = fat
 	t.insertLeaf(leaf)
+	t.movesSinceRebuild++
+	t.maybeRebuild()
 	return true
+}
+
+// height returns the tree height, with an empty tree having height zero.
+func (t *dbvh) height() int32 {
+	if t == nil || t.root == dbvhNull {
+		return 0
+	}
+	return t.nodes[t.root].height
+}
+
+// surfaceAreaRatio reports the total live-node surface area relative to the
+// root. It is a deterministic diagnostic for broadphase quality.
+func (t *dbvh) surfaceAreaRatio() float64 {
+	if t == nil || t.root == dbvhNull {
+		return 0
+	}
+	rootArea := aabbSurfaceArea(t.nodes[t.root].aabb)
+	if rootArea <= epsilon || math.IsNaN(rootArea) || math.IsInf(rootArea, 0) {
+		return 0
+	}
+	total := 0.0
+	for i := range t.nodes {
+		if t.nodes[i].height < 0 {
+			continue
+		}
+		total += aabbSurfaceArea(t.nodes[i].aabb)
+	}
+	return total / rootArea
+}
+
+func (t *dbvh) maybeRebuild() {
+	if t.count < dbvhMinRebuildLeaves || t.movesSinceRebuild < t.count {
+		return
+	}
+	t.movesSinceRebuild = 0
+	if t.surfaceAreaRatio() <= dbvhRebuildSurfaceAreaRatio {
+		return
+	}
+	t.rebuild()
+}
+
+// rebuild reconstructs the internal tree with a deterministic SAH split while
+// preserving leaf node IDs held by query-tree clients.
+func (t *dbvh) rebuild() {
+	if t == nil || t.count <= 1 {
+		t.movesSinceRebuild = 0
+		return
+	}
+	leaves := make([]int32, 0, t.count)
+	for i := range t.nodes {
+		node := &t.nodes[i]
+		if node.height >= 0 && node.isLeaf() {
+			leaves = append(leaves, int32(i))
+		}
+	}
+	if int32(len(leaves)) != t.count {
+		return
+	}
+	freeList := dbvhNull
+	for i := len(t.nodes) - 1; i >= 0; i-- {
+		if t.nodes[i].height >= 0 && t.nodes[i].isLeaf() {
+			continue
+		}
+		t.nodes[i] = dbvhNode{
+			parent: dbvhNull,
+			left:   dbvhNull,
+			right:  dbvhNull,
+			next:   freeList,
+			height: -1,
+		}
+		freeList = int32(i)
+	}
+	t.freeList = freeList
+	t.root = t.buildSAH(leaves, dbvhNull)
+	t.movesSinceRebuild = 0
+	t.rebuildCount++
+}
+
+func (t *dbvh) buildSAH(leaves []int32, parent int32) int32 {
+	if len(leaves) == 1 {
+		leaf := leaves[0]
+		t.nodes[leaf].parent = parent
+		return leaf
+	}
+
+	bestCost := math.Inf(1)
+	bestSplit := len(leaves) / 2
+	var bestOrder []int32
+	for axis := 0; axis < 3; axis++ {
+		ordered := append([]int32(nil), leaves...)
+		sort.Slice(ordered, func(i, j int) bool {
+			a, b := t.nodes[ordered[i]], t.nodes[ordered[j]]
+			ac, bc := aabbCenterAxis(a.aabb, axis), aabbCenterAxis(b.aabb, axis)
+			if ac != bc {
+				return ac < bc
+			}
+			if a.slot != b.slot {
+				return a.slot < b.slot
+			}
+			ai, bi := colliderIndex(a.collider), colliderIndex(b.collider)
+			if ai != bi {
+				return ai < bi
+			}
+			return ordered[i] < ordered[j]
+		})
+		prefix := make([]AABB, len(ordered))
+		suffix := make([]AABB, len(ordered))
+		prefix[0] = t.nodes[ordered[0]].aabb
+		for i := 1; i < len(ordered); i++ {
+			prefix[i] = prefix[i-1].Union(t.nodes[ordered[i]].aabb)
+		}
+		suffix[len(ordered)-1] = t.nodes[ordered[len(ordered)-1]].aabb
+		for i := len(ordered) - 2; i >= 0; i-- {
+			suffix[i] = suffix[i+1].Union(t.nodes[ordered[i]].aabb)
+		}
+		for split := 1; split < len(ordered); split++ {
+			cost := float64(aabbSurfaceArea(prefix[split-1])*float64(split)) + float64(aabbSurfaceArea(suffix[split])*float64(len(ordered)-split))
+			balance := len(ordered) - 2*split
+			if balance < 0 {
+				balance = -balance
+			}
+			bestBalance := len(ordered) - 2*bestSplit
+			if bestBalance < 0 {
+				bestBalance = -bestBalance
+			}
+			if cost < bestCost || (cost == bestCost && balance < bestBalance) {
+				bestCost = cost
+				bestSplit = split
+				bestOrder = ordered
+			}
+		}
+	}
+	if bestOrder == nil {
+		bestOrder = leaves
+	}
+	parentNode := t.allocateNode()
+	left := t.buildSAH(bestOrder[:bestSplit], parentNode)
+	right := t.buildSAH(bestOrder[bestSplit:], parentNode)
+	t.nodes[parentNode].parent = parent
+	t.nodes[parentNode].left = left
+	t.nodes[parentNode].right = right
+	t.nodes[parentNode].height = 1 + maxInt32(t.nodes[left].height, t.nodes[right].height)
+	t.nodes[parentNode].aabb = t.nodes[left].aabb.Union(t.nodes[right].aabb)
+	return parentNode
+}
+
+func aabbCenterAxis(a AABB, axis int) float64 {
+	switch axis {
+	case 0:
+		return a.Min.X*0.5 + a.Max.X*0.5
+	case 1:
+		return a.Min.Y*0.5 + a.Max.Y*0.5
+	default:
+		return a.Min.Z*0.5 + a.Max.Z*0.5
+	}
 }
 
 func (t *dbvh) insertLeaf(leaf int32) {

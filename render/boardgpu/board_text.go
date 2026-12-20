@@ -1,6 +1,12 @@
 package boardgpu
 
-import _ "embed"
+import (
+	_ "embed"
+	"fmt"
+	"math"
+
+	"m31labs.dev/gosx/textlayout"
+)
 
 // BoardTextSelenaSource is the Selena (.sel) source for the canvas board's label
 // glyph material. Like BoardFill it stays embedded so host-side tests can compile
@@ -75,6 +81,188 @@ func AppendBoardTextGlyphQuads(dst BoardTextGeometry, labelID string, glyphs []B
 		})
 	}
 	return dst
+}
+
+// BoardTextGlyphMetrics describes a glyph's bitmap allocation and its world-space
+// quad. Bitmap dimensions are in atlas pixels; Width and Height are in board
+// units. A glyph with both bitmap dimensions set to zero has no visible ink but
+// still participates in shaping advances (for example, a space).
+type BoardTextGlyphMetrics struct {
+	BitmapWidth, BitmapHeight int
+	Width, Height             float64
+	BearingX, BearingY        float64
+}
+
+// BoardTextGlyphMetricsFunc returns the raster bounds for one shaped glyph.
+// It does not rasterize or upload pixels; it provides the dimensions needed to
+// reserve atlas space and to build the corresponding board-space quad.
+type BoardTextGlyphMetricsFunc func(font string, glyph textlayout.ShapedGlyph) (BoardTextGlyphMetrics, error)
+
+// BoardTextLabel is the source text for one shaped label batch.
+type BoardTextLabel struct {
+	LabelID string
+	Font    string
+	Text    string
+}
+
+// AppendShapedBoardText appends a shaped label to a shared GPU batch, packing
+// each visible glyph into atlas and placing glyph quads in shaped glyph order.
+// Cluster offsets remain attached to the shaping result; advances, kerning and
+// offsets are applied sequentially, making placement deterministic without
+// reordering clusters. If metrics or packing fail, dst is unchanged and atlas
+// allocations made by this call are evicted before returning the wrapped error.
+func AppendShapedBoardText(dst BoardTextGeometry, labelID string, shaped textlayout.ShapedText, atlas *textlayout.GlyphAtlas, glyphMetrics BoardTextGlyphMetricsFunc) (BoardTextGeometry, error) {
+	added := make([]textlayout.GlyphKey, 0)
+	result, err := appendShapedBoardText(dst, labelID, shaped, atlas, glyphMetrics, &added)
+	if err != nil {
+		rollbackBoardTextAtlas(atlas, added)
+		return dst, err
+	}
+	return result, nil
+}
+
+// BuildShapedBoardTextGeometry shapes and appends labels in input order. The
+// operation is all-or-nothing for returned geometry and newly packed atlas
+// entries: on any shaping, metrics, or capacity error it returns empty geometry
+// and evicts entries reserved by this build. Overflow remains observable through
+// GlyphAtlas.OverflowCount until the caller resets the atlas.
+func BuildShapedBoardTextGeometry(labels []BoardTextLabel, shaper textlayout.Shaper, atlas *textlayout.GlyphAtlas, glyphMetrics BoardTextGlyphMetricsFunc) (BoardTextGeometry, error) {
+	if len(labels) == 0 {
+		return BoardTextGeometry{}, nil
+	}
+	if shaper == nil {
+		return BoardTextGeometry{}, fmt.Errorf("board text: nil shaper")
+	}
+	added := make([]textlayout.GlyphKey, 0)
+	var geometry BoardTextGeometry
+	for _, label := range labels {
+		shaped, err := shaper.Shape(label.Font, label.Text)
+		if err != nil {
+			rollbackBoardTextAtlas(atlas, added)
+			return BoardTextGeometry{}, fmt.Errorf("board text label %q: shape: %w", label.LabelID, err)
+		}
+		geometry, err = appendShapedBoardText(geometry, label.LabelID, shaped, atlas, glyphMetrics, &added)
+		if err != nil {
+			rollbackBoardTextAtlas(atlas, added)
+			return BoardTextGeometry{}, err
+		}
+	}
+	return geometry, nil
+}
+
+func appendShapedBoardText(dst BoardTextGeometry, labelID string, shaped textlayout.ShapedText, atlas *textlayout.GlyphAtlas, glyphMetrics BoardTextGlyphMetricsFunc, added *[]textlayout.GlyphKey) (BoardTextGeometry, error) {
+	visibleOrAdvanceGlyph := false
+	for _, run := range shaped.Runs {
+		if len(run.Glyphs) != 0 {
+			visibleOrAdvanceGlyph = true
+			break
+		}
+	}
+	if !visibleOrAdvanceGlyph {
+		return dst, nil
+	}
+	if glyphMetrics == nil {
+		return dst, fmt.Errorf("board text label %q: nil glyph metrics", labelID)
+	}
+	quads := make([]BoardTextGlyphQuad, 0)
+	penX, penY := 0.0, 0.0
+	for _, run := range shaped.Runs {
+		font := run.Font
+		if font == "" {
+			font = shaped.Font
+		}
+		runAdvanceX, runAdvanceY := boardTextRunAdvance(run)
+		runX, runY := penX, penY
+		if run.Direction == textlayout.DirectionRightToLeft {
+			runX += runAdvanceX
+		}
+		for _, glyph := range run.Glyphs {
+			metrics, err := glyphMetrics(font, glyph)
+			if err != nil {
+				return dst, fmt.Errorf("board text label %q glyph %d metrics: %w", labelID, glyph.ID, err)
+			}
+			if metrics.BitmapWidth < 0 || metrics.BitmapHeight < 0 || (metrics.BitmapWidth == 0) != (metrics.BitmapHeight == 0) {
+				return dst, fmt.Errorf("board text label %q glyph %d: invalid bitmap dimensions %dx%d", labelID, glyph.ID, metrics.BitmapWidth, metrics.BitmapHeight)
+			}
+			if metrics.BitmapWidth > 0 && (!boardTextFinite(metrics.Width) || !boardTextFinite(metrics.Height) || !boardTextFinite(metrics.BearingX) || !boardTextFinite(metrics.BearingY) || metrics.Width <= 0 || metrics.Height <= 0) {
+				return dst, fmt.Errorf("board text label %q glyph %d: invalid world-space glyph metrics", labelID, glyph.ID)
+			}
+
+			key := textlayout.GlyphKey{Font: font, GlyphID: glyph.ID}
+			if metrics.BitmapWidth > 0 {
+				rect, exists := atlas.Lookup(key)
+				if !exists {
+					var packErr error
+					rect, packErr = atlas.Pack(key, metrics.BitmapWidth, metrics.BitmapHeight)
+					if packErr != nil {
+						return dst, fmt.Errorf("board text label %q glyph %d atlas pack: %w", labelID, glyph.ID, packErr)
+					}
+					*added = append(*added, key)
+				} else if rect.Width != metrics.BitmapWidth || rect.Height != metrics.BitmapHeight {
+					// Pack supplies the canonical dimension-mismatch error without
+					// changing the existing placement.
+					if _, packErr := atlas.Pack(key, metrics.BitmapWidth, metrics.BitmapHeight); packErr != nil {
+						return dst, fmt.Errorf("board text label %q glyph %d atlas pack: %w", labelID, glyph.ID, packErr)
+					}
+				}
+				// Refresh the lookup after packing so the UVs are always sourced
+				// from the atlas's current placement.
+				rect, _ = atlas.Lookup(key)
+				x, y := runX, runY
+				if run.Direction == textlayout.DirectionRightToLeft {
+					runX -= glyph.AdvanceX
+					x = runX + glyph.KerningX + glyph.OffsetX + metrics.BearingX
+				} else if run.Direction == textlayout.DirectionTopToBottom {
+					y = runY - glyph.AdvanceY + glyph.KerningY + glyph.OffsetY + metrics.BearingY
+					runY -= glyph.AdvanceY + glyph.KerningY
+				} else {
+					x = runX + glyph.KerningX + glyph.OffsetX + metrics.BearingX
+					y = runY + glyph.KerningY + glyph.OffsetY + metrics.BearingY
+					runX += glyph.AdvanceX + glyph.KerningX
+				}
+				quads = append(quads, BoardTextGlyphQuad{
+					X: x, Y: y, Width: metrics.Width, Height: metrics.Height,
+					U0: rect.U0, V0: rect.V0, U1: rect.U1, V1: rect.V1,
+				})
+			} else if run.Direction == textlayout.DirectionRightToLeft {
+				runX -= glyph.AdvanceX
+			} else if run.Direction == textlayout.DirectionTopToBottom {
+				runY -= glyph.AdvanceY + glyph.KerningY
+			} else {
+				runX += glyph.AdvanceX + glyph.KerningX
+			}
+		}
+		penX += runAdvanceX
+		if run.Direction == textlayout.DirectionTopToBottom {
+			penY -= runAdvanceY
+		} else {
+			penY += runAdvanceY
+		}
+	}
+	return AppendBoardTextGlyphQuads(dst, labelID, quads), nil
+}
+
+func boardTextRunAdvance(run textlayout.ShapedRun) (float64, float64) {
+	x, y := run.AdvanceX, run.AdvanceY
+	if x == 0 {
+		for _, glyph := range run.Glyphs {
+			x += glyph.AdvanceX + glyph.KerningX
+		}
+	}
+	if y == 0 {
+		for _, glyph := range run.Glyphs {
+			y += glyph.AdvanceY + glyph.KerningY
+		}
+	}
+	return x, y
+}
+
+func boardTextFinite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+func rollbackBoardTextAtlas(atlas *textlayout.GlyphAtlas, added []textlayout.GlyphKey) {
+	for i := len(added) - 1; i >= 0; i-- {
+		atlas.Evict(added[i])
+	}
 }
 
 var boardTextStaticMaterial = boardTextMaterial{

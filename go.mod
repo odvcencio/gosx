@@ -28,7 +28,7 @@ require (
 	golang.org/x/sys v0.43.0
 	golang.org/x/tools v0.42.0
 	m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de
-	m31labs.dev/selena v0.10.1-0.20261220200248-b9add22e2d56
+	m31labs.dev/selena v0.10.1-0.20261220224933-2336ec3e3bac
 	m31labs.dev/turboquant v0.2.1
 )
 

@@ -702,7 +702,8 @@ func resolveCCDVelocity(body *RigidBody, hit ccdHit) {
 // ---------------------------------------------------------------------------
 
 const (
-	dynamicCCDMaxIterations = 48
+	dynamicCCDMaxIterations = 96
+	dynamicCCDMaxStep       = 0.125
 	dynamicCCDBinarySteps   = 24
 	dynamicCCDTolerance     = 1e-4
 )
@@ -915,13 +916,20 @@ func ConservativeAdvancementTOI(a, b *Collider, motionA, motionB SweptTransform,
 			return TOIResult{}, false
 		}
 		stepT := dist / float64(closing*dt)
-		if stepT <= 0 {
+		if stepT <= 0 || math.IsNaN(stepT) || math.IsInf(stepT, 0) {
 			return TOIResult{}, false
 		}
-		t += stepT
-		if t > 1 {
+		if stepT > dynamicCCDMaxStep {
+			stepT = dynamicCCDMaxStep
+		}
+		nextT := t + stepT
+		if nextT > 1 {
+			nextT = 1
+		}
+		if nextT <= t {
 			return TOIResult{}, false
 		}
+		t = nextT
 	}
 
 	// Final check at clamped t <= 1 if iteration budget exhausted.
@@ -1360,10 +1368,10 @@ func (w *World) sweepDynamicPairsScratch(dt float64) []TOIResult {
 		return nil
 	}
 	slices.SortFunc(w.ccdHits, func(x, y TOIResult) int {
-		if x.TOI < y.TOI-epsilon {
+		if x.TOI < y.TOI {
 			return -1
 		}
-		if x.TOI > y.TOI+epsilon {
+		if x.TOI > y.TOI {
 			return 1
 		}
 		if x.BodyA != nil && y.BodyA != nil && x.BodyA.index != y.BodyA.index {
@@ -1476,15 +1484,21 @@ func (w *World) ResolveDynamicCCD(dt float64) int {
 	const maxDynamicTOIPasses = 16
 	resolved := 0
 	rem := 1.0
+	passes := 0
+	terminatedEarly := false
+	stalledAtTOI := false
 	for pass := 0; pass < maxDynamicTOIPasses && rem > 1e-6; pass++ {
+		passes = pass + 1
 		remDT := float64(dt * rem)
 		hits := w.SweepDynamicPairs(remDT)
 		if len(hits) == 0 {
+			terminatedEarly = true
 			break
 		}
 
 		earliest, ok := pickEarliestDynamicTOI(hits, remDT)
 		if !ok {
+			terminatedEarly = true
 			break
 		}
 
@@ -1510,6 +1524,8 @@ func (w *World) ResolveDynamicCCD(dt float64) int {
 
 		rem = float64(rem * (1 - sub))
 		if sub <= epsilon && !applied {
+			stalledAtTOI = true
+			terminatedEarly = true
 			break
 		}
 	}
@@ -1525,7 +1541,9 @@ func (w *World) ResolveDynamicCCD(dt float64) int {
 		return 0
 	}
 
-	if rem > 1e-6 {
+	// If the deterministic impact budget is exhausted, leave involved bodies at
+	// the last safe TOI rather than advancing them through unchecked collisions.
+	if rem > 1e-6 && !stalledAtTOI && !(passes == maxDynamicTOIPasses && !terminatedEarly) {
 		remDT := float64(dt * rem)
 		for i, b := range w.bodies {
 			if b == nil || !b.IsDynamic() || b.IsSleeping() || !involved[i] {

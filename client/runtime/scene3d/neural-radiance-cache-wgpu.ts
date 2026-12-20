@@ -16,6 +16,7 @@ const WGSL_NRC_COMMON = [
   "    let pl = (level + 1u) * 1597334677u;",
   "    return (px ^ py ^ pz ^ pl) % max(hashSize, 1u);",
   "}",
+  "fn nrcPrecision(x: f32) -> f32 { return x; }",
   "fn nrcGeluTanh(x: f32) -> f32 {",
   "    let xc = clamp(x, -10.0, 10.0);",
   "    let x3 = xc * xc * xc;",
@@ -43,14 +44,12 @@ const WGSL_NRC_QUERY = [
   "    let qDir = queries[qi * 2u + 1u];",
   "    let normP = clamp((qPos.xyz - nrcParams.sceneMin.xyz) * nrcParams.sceneMin.w, vec3f(0.0), vec3f(0.9999));",
   "    let hashSz = nrcParams.counts.z;",
+  "    let coarseSlot = nrcHash3(vec3i(floor(normP * 4.0)), 0u, hashSz) * 2u;",
+  "    let fineSlot = (hashSz + nrcHash3(vec3i(floor(normP * 64.0)), 1u, hashSz)) * 2u;",
   "    var x: array<f32, 22>;",
-  "    for (var l: u32 = 0u; l < 8u; l++) {",
-  "        let res = 4.0 * pow(1.5, f32(l));",
-  "        let gp = vec3i(floor(normP * res));",
-  "        let slot = (l * hashSz + nrcHash3(gp, l, hashSz)) * 2u;",
-  "        x[l * 2u] = hashGrid[slot];",
-  "        x[l * 2u + 1u] = hashGrid[slot + 1u];",
-  "    }",
+  "    for (var i: u32 = 0u; i < 16u; i++) { x[i] = 0.0; }",
+  "    x[0] = hashGrid[coarseSlot]; x[1] = hashGrid[coarseSlot + 1u];",
+  "    x[2] = hashGrid[fineSlot]; x[3] = hashGrid[fineSlot + 1u];",
   "    x[16] = qDir.x; x[17] = qDir.y; x[18] = qDir.z;",
   "    x[19] = qPos.w; x[20] = normP.y; x[21] = 1.0;",
   "    var h1: array<f32, 32>;",
@@ -58,14 +57,14 @@ const WGSL_NRC_QUERY = [
   "        var acc: f32 = mlpWeights[704u + o];",
   "        let row = o * 22u;",
   "        for (var i: u32 = 0u; i < 22u; i++) { acc += mlpWeights[row + i] * x[i]; }",
-  "        h1[o] = nrcGeluTanh(acc);",
+  "        h1[o] = nrcGeluTanh(nrcPrecision(acc));",
   "    }",
   "    var h2: array<f32, 32>;",
   "    for (var o: u32 = 0u; o < 32u; o++) {",
   "        var acc: f32 = mlpWeights[1760u + o];",
   "        let row = 736u + o * 32u;",
   "        for (var i: u32 = 0u; i < 32u; i++) { acc += mlpWeights[row + i] * h1[i]; }",
-  "        h2[o] = nrcGeluTanh(acc);",
+  "        h2[o] = nrcGeluTanh(nrcPrecision(acc));",
   "    }",
   "    var rad = vec3f(0.0);",
   "    for (var o: u32 = 0u; o < 3u; o++) {",
@@ -95,16 +94,14 @@ const WGSL_NRC_TRAIN = [
   "    let sTgt = samples[si * 3u + 2u];",
   "    let normP = clamp((sPos.xyz - nrcParams.sceneMin.xyz) * nrcParams.sceneMin.w, vec3f(0.0), vec3f(0.9999));",
   "    let hashSz = nrcParams.counts.z;",
-  "    var slots: array<u32, 8>;",
+  "    let coarseSlot = nrcHash3(vec3i(floor(normP * 4.0)), 0u, hashSz) * 2u;",
+  "    let fineSlot = (hashSz + nrcHash3(vec3i(floor(normP * 64.0)), 1u, hashSz)) * 2u;",
+  "    var slots: array<u32, 2>;",
   "    var x: array<f32, 22>;",
-  "    for (var l: u32 = 0u; l < 8u; l++) {",
-  "        let res = 4.0 * pow(1.5, f32(l));",
-  "        let gp = vec3i(floor(normP * res));",
-  "        let sl = (l * hashSz + nrcHash3(gp, l, hashSz)) * 2u;",
-  "        slots[l] = sl;",
-  "        x[l * 2u] = hashGrid[sl];",
-  "        x[l * 2u + 1u] = hashGrid[sl + 1u];",
-  "    }",
+  "    for (var i: u32 = 0u; i < 16u; i++) { x[i] = 0.0; }",
+  "    slots[0] = coarseSlot; slots[1] = fineSlot;",
+  "    x[0] = hashGrid[coarseSlot]; x[1] = hashGrid[coarseSlot + 1u];",
+  "    x[2] = hashGrid[fineSlot]; x[3] = hashGrid[fineSlot + 1u];",
   "    x[16] = sDir.x; x[17] = sDir.y; x[18] = sDir.z;",
   "    x[19] = sPos.w; x[20] = normP.y; x[21] = 1.0;",
   "    var z1: array<f32, 32>;",
@@ -134,7 +131,8 @@ const WGSL_NRC_TRAIN = [
   "        for (var i: u32 = 0u; i < 32u; i++) { rawOut += mlpWeights[row + i] * h2[i]; }",
   "        let predLog = clamp(rawOut, -6.0, 4.0);",
   "        let tgtLog = log(max(sTgt[o] + 0.1, 0.01));",
-  "        let err = clamp((predLog - tgtLog) * sTgt.w, -gClamp, gClamp);",
+  "        let rawErr = (predLog - tgtLog) * sTgt.w;",
+  "        let err = clamp(rawErr, -gClamp, gClamp);",
   "        for (var i: u32 = 0u; i < 32u; i++) {",
   "            let w = mlpWeights[row + i];",
   "            dH2[i] += err * w;",
@@ -162,7 +160,7 @@ const WGSL_NRC_TRAIN = [
   "        }",
   "        atomicAdd(&mlpGrads[704u + o], i32(round(dz1 * gScale)));",
   "    }",
-  "    for (var l: u32 = 0u; l < 8u; l++) {",
+  "    for (var l: u32 = 0u; l < 2u; l++) {",
   "        var hashG0: f32 = 0.0;",
   "        var hashG1: f32 = 0.0;",
   "        for (var o: u32 = 0u; o < 32u; o++) {",
@@ -200,7 +198,7 @@ const WGSL_NRC_APPLY = [
   "        let gAvg = clamp(gSum / nSamples, -nrcParams.trainParams.y, nrcParams.trainParams.y);",
   "        mlpWeights[idx] = clamp(mlpWeights[idx] - lr * gAvg, -6.0, 6.0);",
   "    }",
-  "    let totalHash = nrcParams.counts.z * 16u;",
+  "    let totalHash = nrcParams.counts.z * 4u;",
   "    if (idx < totalHash) {",
   "        let hSum = f32(atomicExchange(&hashGrads[idx], 0)) * invScale;",
   "        let hDenom = max(nSamples * 0.005, 1.0);",
@@ -227,13 +225,13 @@ const WGSL_NRC_APPLY = [
       const t = Math.tanh(0.7978845608028654 * (x + 0.044715 * x * x * x));
       return 0.5 * (1.0 + t) + 0.5 * x * (1.0 - t * t) * 0.7978845608028654 * (1.0 + 3.0 * 0.044715 * x * x);
     };
-    const slots = new Uint32Array(8);
+    const slots = new Uint32Array(2);
     const x = new Float32Array(22);
-    for (let l = 0; l < 8; l++) {
-      const res = 4.0 * Math.pow(1.5, l);
-      const gx = Math.floor(Math.max(0, Math.min(0.9999, pos[0]!)) * res);
-      const gy = Math.floor(Math.max(0, Math.min(0.9999, pos[1]!)) * res);
-      const gz = Math.floor(Math.max(0, Math.min(0.9999, pos[2]!)) * res);
+    for (let i = 0; i < 16; i++) x[i] = 0;
+    for (let l = 0; l < 2; l++) {
+      const gx = Math.floor(Math.max(0, Math.min(0.9999, pos[0]!)) * (l === 0 ? 4.0 : 64.0));
+      const gy = Math.floor(Math.max(0, Math.min(0.9999, pos[1]!)) * (l === 0 ? 4.0 : 64.0));
+      const gz = Math.floor(Math.max(0, Math.min(0.9999, pos[2]!)) * (l === 0 ? 4.0 : 64.0));
       const h = ((((gx * 1) ^ Math.imul(gy, 2654435761) ^ Math.imul(gz, 805459861) ^ Math.imul(l + 1, 1597334677)) >>> 0) % hashSize);
       const sl = (l * hashSize + h) * 2;
       slots[l] = sl;
@@ -256,8 +254,8 @@ const WGSL_NRC_APPLY = [
       z2[o] = acc; h2[o] = gelu(acc);
     }
     const backpropWeights = weights.slice();
-    const hashGrad0 = new Float32Array(8);
-    const hashGrad1 = new Float32Array(8);
+    const hashGrad0 = new Float32Array(2);
+    const hashGrad1 = new Float32Array(2);
     const pred: [number, number, number] = [0, 0, 0];
     const dH2 = new Float32Array(32);
     let mse = 0;
@@ -268,9 +266,10 @@ const WGSL_NRC_APPLY = [
       const predLog = Math.max(-6, Math.min(4, rawOut));
       pred[o] = Math.max(0, Math.exp(predLog) - 0.1);
       const tgtLog = Math.log(Math.max(targetRGB[o]! + 0.1, 0.01));
-      const err = predLog - tgtLog;
+      const rawErr = predLog - tgtLog;
+      const err = Math.max(-2, Math.min(2, rawErr));
       mse += err * err / 3;
-      const cerr = Math.max(-2, Math.min(2, err));
+      const cerr = err;
       for (let i = 0; i < 32; i++) {
         dH2[i] += cerr * backpropWeights[row + i]!;
         const grad = Math.max(-2, Math.min(2, cerr * h2[i]!));
@@ -295,12 +294,12 @@ const WGSL_NRC_APPLY = [
         weights[row + i] = Math.max(-6, Math.min(6, weights[row + i]! - lr * Math.max(-2, Math.min(2, dz1 * x[i]!))));
       }
       weights[704 + o] = Math.max(-6, Math.min(6, weights[704 + o]! - lr * dz1));
-      for (let l = 0; l < 8; l++) {
+      for (let l = 0; l < 2; l++) {
         hashGrad0[l] += dz1 * backpropWeights[row + l * 2]!;
         hashGrad1[l] += dz1 * backpropWeights[row + l * 2 + 1]!;
       }
     }
-    for (let l = 0; l < 8; l++) {
+    for (let l = 0; l < 2; l++) {
       const sl = slots[l]!;
       hashGrid[sl] = Math.max(-4, Math.min(4, hashGrid[sl]! - lr * hashGrad0[l]!));
       hashGrid[sl + 1] = Math.max(-4, Math.min(4, hashGrid[sl + 1]! - lr * hashGrad1[l]!));
@@ -308,17 +307,21 @@ const WGSL_NRC_APPLY = [
     return { pred, mse };
   }
 
-  function createNeuralRadianceCache(device: any, config: { hashSize?: number; sceneMin?: [number, number, number]; sceneExtent?: number; learningRate?: number } = {}) {
+  function createNeuralRadianceCache(device: any, config: { hashSize?: number; sceneMin?: [number, number, number]; sceneExtent?: number; learningRate?: number; lossClamp?: number } = {}) {
     const hashSize = Math.max(256, (config.hashSize ?? 4096) | 0);
     const sceneMin = config.sceneMin || [-16, -4, -16];
     const sceneInvExtent = 1.0 / Math.max(0.5, config.sceneExtent ?? 32.0);
     const learningRate = Math.max(1e-4, config.learningRate ?? 0.05);
     let stepIndex = 0;
+    let queryCount = 0;
+    let trainedSampleCount = 0;
+    let lastTrainBatch = 0;
+    const lossClamp = Math.max(0.1, Math.min(8.0, config.lossClamp ?? 2.0));
     let disposed = false;
 
     const queryUniformBuf = device.createBuffer({ label: "nrc-query-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const trainUniformBuf = device.createBuffer({ label: "nrc-train-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const initGrid = new Float32Array(8 * hashSize * 2);
+    const initGrid = new Float32Array(2 * hashSize * 2);
     for (let i = 0; i < initGrid.length; i++) initGrid[i] = ((i % 17) - 8) * 0.025;
     const hashBuf = device.createBuffer({ label: "nrc-hash-grid", size: initGrid.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(hashBuf, 0, initGrid);
@@ -331,8 +334,15 @@ const WGSL_NRC_APPLY = [
     const hashGradsBuf = device.createBuffer({ label: "nrc-hash-grads", size: initGrid.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const mlpGradsBuf = device.createBuffer({ label: "nrc-mlp-grads", size: initW.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 
-    const qMod = device.createShaderModule({ label: "nrc-query", code: WGSL_NRC_QUERY });
-    const tMod = device.createShaderModule({ label: "nrc-train", code: WGSL_NRC_TRAIN });
+    const useShaderF16 = !!device.features?.has?.("shader-f16");
+    const precisionShader = (source: string): string => {
+      const base = source.replace("fn nrcPrecision(x: f32) -> f32 { return x; }", useShaderF16
+        ? "fn nrcPrecision(x: f32) -> f32 { return f32(f16(x)); }"
+        : "fn nrcPrecision(x: f32) -> f32 { return x; }");
+      return useShaderF16 ? "enable f16;\n" + base : base;
+    };
+    const qMod = device.createShaderModule({ label: "nrc-query", code: precisionShader(WGSL_NRC_QUERY) });
+    const tMod = device.createShaderModule({ label: "nrc-train", code: precisionShader(WGSL_NRC_TRAIN) });
     const aMod = device.createShaderModule({ label: "nrc-apply", code: WGSL_NRC_APPLY });
     const queryPipe = device.createComputePipeline({ label: "nrc-query-pipe", layout: "auto", compute: { module: qMod, entryPoint: "nrcQuery" } });
     const trainPipe = device.createComputePipeline({ label: "nrc-train-pipe", layout: "auto", compute: { module: tMod, entryPoint: "nrcTrainStep" } });
@@ -363,13 +373,14 @@ const WGSL_NRC_APPLY = [
     const u = new Uint32Array(buf);
     const writeParams = (targetBuf: any, qCount: number, tCount: number) => {
       f[0] = sceneMin[0] ?? 0; f[1] = sceneMin[1] ?? 0; f[2] = sceneMin[2] ?? 0; f[3] = sceneInvExtent;
-      f[4] = learningRate; f[5] = 2.0; f[6] = 1.0; f[7] = 0.99;
+      f[4] = learningRate; f[5] = lossClamp; f[6] = 1.0; f[7] = 0.99;
       u[8] = qCount >>> 0; u[9] = tCount >>> 0; u[10] = hashSize >>> 0; u[11] = stepIndex >>> 0;
       device.queue.writeBuffer(targetBuf, 0, buf);
     };
 
     const encodeQuery = (encoder: any, queriesBuf: any, resultsBuf: any, count: number) => {
       if (disposed || count <= 0) return;
+      queryCount += count;
       writeParams(queryUniformBuf, count, 0);
       const bg = queryBindGroup(queriesBuf, resultsBuf);
       const pass = encoder.beginComputePass({ label: "nrc-query-pass" });
@@ -382,6 +393,8 @@ const WGSL_NRC_APPLY = [
     const encodeTrain = (encoder: any, samplesBuf: any, count: number) => {
       if (disposed || count <= 0) return;
       stepIndex++;
+      trainedSampleCount += count;
+      lastTrainBatch = count;
       writeParams(trainUniformBuf, 0, count);
       let bg = trainBindGroups.get(samplesBuf);
       if (!bg) {
@@ -419,6 +432,9 @@ const WGSL_NRC_APPLY = [
     const reset = () => {
       if (disposed) return;
       stepIndex = 0;
+      queryCount = 0;
+      trainedSampleCount = 0;
+      lastTrainBatch = 0;
       device.queue.writeBuffer(hashBuf, 0, initGrid);
       device.queue.writeBuffer(weightsBuf, 0, initW);
     };
@@ -442,7 +458,7 @@ const WGSL_NRC_APPLY = [
       encodeTrain,
       reset,
       dispose,
-      getStats: () => ({ hashSize, weightFloats: NRC_WEIGHT_FLOATS, stepIndex, disposed }),
+      getStats: () => ({ hashSize, hashLevels: 2, weightFloats: NRC_WEIGHT_FLOATS, stepIndex, disposed, shaderF16: useShaderF16, telemetry: { queryCount, trainedSampleCount, lastTrainBatch } }),
     };
   }
 

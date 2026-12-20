@@ -30,6 +30,86 @@ const SCENE_WEBGL_PBR_LOBE_SLOTS = [
   { prop: "diffuseTransmissionColorMap", descriptor: "diffuseTransmissionColor", role: "sheen-color" },
 ];
 
+// Keep this ES 3 helper in sync with generateWebGLClusteredLightingGLSL in
+// webgl-clustered-lights.mts. With no argument it returns the canonical source;
+// with a shader it inserts only the declarations and functions after #version.
+function gosxWebGLClusteredLightingGLSL(source: string = ""): string {
+  const helpers = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D u_sceneLightData;
+uniform sampler2D u_sceneClusterData;
+uniform ivec3 u_sceneClusterGrid;
+
+int sceneClusterId(ivec3 cell) {
+  ivec3 c = clamp(cell, ivec3(0), u_sceneClusterGrid - ivec3(1));
+  return c.x + u_sceneClusterGrid.x * (c.y + u_sceneClusterGrid.y * c.z);
+}
+vec4 sceneLightTexel(int lightIndex, int field) {
+  return texelFetch(u_sceneLightData, ivec2(field, lightIndex), 0);
+}
+vec4 sceneClusterHeader(int clusterId) {
+  return texelFetch(u_sceneClusterData, ivec2(0, clusterId), 0);
+}
+int sceneClusterLightCount(int clusterId) {
+  return int(sceneClusterHeader(clusterId).y + 0.5);
+}
+int sceneClusterLightIndex(int clusterId, int ordinal) {
+  vec4 header = sceneClusterHeader(clusterId);
+  int count = int(header.y + 0.5);
+  if (ordinal < 0 || ordinal >= count) return -1;
+  int scalarIndex = int(header.x + 0.5) + ordinal;
+  int row = u_sceneClusterGrid.x * u_sceneClusterGrid.y * u_sceneClusterGrid.z + scalarIndex / 4;
+  vec4 packedIndices = texelFetch(u_sceneClusterData, ivec2(0, row), 0);
+  return int(packedIndices[scalarIndex - (scalarIndex / 4) * 4] + 0.5);
+}
+vec4 sceneLightPositionRange(int lightIndex) { return sceneLightTexel(lightIndex, 0); }
+vec4 sceneLightColorIntensity(int lightIndex) { return sceneLightTexel(lightIndex, 1); }
+vec4 sceneLightDirectionType(int lightIndex) { return sceneLightTexel(lightIndex, 2); }
+vec4 sceneLightShadowParams(int lightIndex) { return sceneLightTexel(lightIndex, 3); }
+`;
+  if (!source) return helpers;
+  const body = helpers.slice(helpers.indexOf("uniform sampler2D"));
+  const version = source.match(/^\\s*#version[^\\n]*(?:\\n|$)/);
+  if (!version) return helpers + source;
+  return source.slice(0, version[0].length) + body + source.slice(version[0].length);
+}
+
+// Select the same eight-light compatibility boundary used by the clustered
+// light packer. <=8 lights are passed through untouched to preserve the legacy
+// uniform upload order; larger scenes opt in only when WebGL2 float textures
+// are available (unless the caller explicitly forces legacy mode).
+function gosxSelectWebGLLightingMode(lights: readonly any[], capabilities: any = {}, forceLegacy: boolean = false): any {
+  const gl = capabilities.gl || capabilities;
+  const webgl2 = capabilities.webgl2 !== undefined ? capabilities.webgl2 === true :
+    !!(gl && typeof gl.texStorage2D === "function" && typeof gl.createVertexArray === "function");
+  const rgba32f = capabilities.rgba32f !== undefined ? capabilities.rgba32f === true :
+    !!(webgl2 && gl.RGBA32F !== undefined);
+  const maxTextureSize = capabilities.maxTextureSize !== undefined ? capabilities.maxTextureSize :
+    (gl && typeof gl.getParameter === "function" && gl.MAX_TEXTURE_SIZE !== undefined ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : Infinity);
+  // Keep small scenes byte-for-byte on the original uniform path: no filtering,
+  // normalization, or reordering is applied to their light records.
+  if (lights.length <= 8) return { mode: "legacy", lights: Array.from(lights) };
+  const shadowed = lights.map(function(light: any, sourceIndex: number) { return { light, sourceIndex }; })
+    .filter(function(entry: any) { return !!entry.light?.castsShadow; })
+    .sort(function(a: any, b: any) {
+      const ap = Number.isFinite(a.light.shadowPriority) ? a.light.shadowPriority : 0;
+      const bp = Number.isFinite(b.light.shadowPriority) ? b.light.shadowPriority : 0;
+      return bp - ap || a.sourceIndex - b.sourceIndex;
+    });
+  const nonShadowed = lights.map(function(light: any, sourceIndex: number) { return { light, sourceIndex }; })
+    .filter(function(entry: any) { return !entry.light?.castsShadow; });
+  const selected = shadowed.concat(nonShadowed);
+  if (!forceLegacy && webgl2 && rgba32f && maxTextureSize >= 4) {
+    const clusterShadowSlots = selected.map(function(entry: any, index: number) {
+      return entry.light?.castsShadow && index < 64 ? index : -1;
+    });
+    return { mode: "clustered", lights: selected.map(function(entry: any) { return entry.light; }),
+      lightTextureFormat: "RGBA32F", clusterShadowSlots };
+  }
+  return { mode: "legacy", lights: selected.slice(0, 8).map(function(entry: any) { return entry.light; }) };
+}
+
 function sceneWebGLMaterialHasPBRLobeMaps(mat: any): boolean {
   if (!mat || typeof mat !== "object") return false;
   const d = mat.textureDescriptors;

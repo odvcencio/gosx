@@ -48,6 +48,18 @@ export interface FrameGraphTelemetry {
   readonly allocationCount: number;
 }
 
+export interface RenderGraphTelemetrySource {
+  readonly telemetry?: FrameGraphTelemetry;
+  readonly orderedPasses?: readonly unknown[];
+  readonly prunedPasses?: readonly string[];
+  readonly lifetimes?: readonly { readonly name: string; readonly lifetime: string }[];
+  readonly aliasedSlots?: readonly unknown[];
+  readonly targets?: Readonly<Record<string, { readonly lifetime: string }>>;
+  readonly unaliasedBytes?: number;
+  readonly aliasedBytes?: number;
+  readonly memorySavedBytes?: number;
+}
+
 export interface FrameGraphPlan {
   readonly passes: readonly FrameGraphPass[];
   readonly order: readonly string[];
@@ -257,4 +269,40 @@ export function createWebGPUFrameGraph(): WebGPUFrameGraph {
 }
 
 export const createFrameGraph = createWebGPUFrameGraph;
+
+/** Compile with the classic runtime's RenderGraph compiler when it is available. */
+export function compileRenderGraphInput<TPlan extends RenderGraphTelemetrySource = RenderGraphTelemetrySource>(
+  input: unknown,
+  compiler?: (input: any) => TPlan,
+): TPlan {
+  const runtime = (globalThis as any).window?.__gosx_scene3d_rendergraph_wgpu_api;
+  const compile = compiler ?? runtime?.compile;
+  if (typeof compile !== "function") {
+    throw new Error("RenderGraph compiler is unavailable; pass the classic runtime compiler explicitly");
+  }
+  return compile(input) as TPlan;
+}
+
+/** Overlay authoritative classic RenderGraph culling and allocation metrics onto a frame-graph plan. */
+export function attachRenderGraphTelemetry<TPlan extends FrameGraphPlan>(
+  plan: TPlan,
+  renderGraph: RenderGraphTelemetrySource,
+): TPlan & { readonly renderGraphTelemetry: FrameGraphTelemetry } {
+  const telemetry: FrameGraphTelemetry = renderGraph.telemetry
+    ? { ...renderGraph.telemetry }
+    : {
+      passCount: renderGraph.orderedPasses?.length ?? plan.telemetry.passCount,
+      culledPassCount: renderGraph.prunedPasses?.length ?? plan.telemetry.culledPassCount,
+      resourceCount: renderGraph.lifetimes?.length ?? plan.telemetry.resourceCount,
+      logicalBytes: renderGraph.unaliasedBytes ?? plan.telemetry.logicalBytes,
+      allocatedBytes: renderGraph.aliasedBytes ?? plan.telemetry.allocatedBytes,
+      aliasedBytesSaved: renderGraph.memorySavedBytes ?? plan.telemetry.aliasedBytesSaved,
+      allocationCount: renderGraph.aliasedSlots || renderGraph.lifetimes
+        ? (renderGraph.aliasedSlots?.length ?? 0) +
+          (renderGraph.lifetimes ?? []).filter(lifetime => lifetime.lifetime === "persistent").length
+        : plan.telemetry.allocationCount,
+    };
+  return { ...plan, telemetry, renderGraphTelemetry: { ...telemetry } };
+}
+
 export default WebGPUFrameGraph;

@@ -117,7 +117,18 @@ interface CompiledRenderGraphPlan {
   unaliasedBytes: number;
   aliasedBytes: number;
   memorySavedBytes: number;
+  telemetry: RenderGraphTelemetry;
   rawSpec?: RenderGraphInput;
+}
+
+interface RenderGraphTelemetry {
+  passCount: number;
+  culledPassCount: number;
+  resourceCount: number;
+  logicalBytes: number;
+  allocatedBytes: number;
+  aliasedBytesSaved: number;
+  allocationCount: number;
 }
 
 interface ExternalTargetBinding {
@@ -159,6 +170,7 @@ interface RenderGraphExecutionReport {
   executedPasses: string[];
   skippedPasses: string[];
   passCount: number;
+  telemetry: RenderGraphTelemetry;
 }
 
 interface RenderGraphSlotStats {
@@ -439,7 +451,16 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
       rgPlanAliasing(passes, targets, viewportWidth, viewportHeight);
     orderedPasses.forEach((cp, i) => { cp.releaseAfter = (releaseByPass[i] || []).sort(); });
     return { ...order, viewportWidth, viewportHeight, prunedPasses, lifetimes, aliasedSlots: slots,
-      unaliasedBytes, aliasedBytes, memorySavedBytes: unaliasedBytes - aliasedBytes, rawSpec };
+      unaliasedBytes, aliasedBytes, memorySavedBytes: unaliasedBytes - aliasedBytes,
+      telemetry: {
+        passCount: orderedPasses.length,
+        culledPassCount: prunedPasses.length,
+        resourceCount: lifetimes.length,
+        logicalBytes: unaliasedBytes,
+        allocatedBytes: aliasedBytes,
+        aliasedBytesSaved: unaliasedBytes - aliasedBytes,
+        allocationCount: slots.length + Object.values(targets).filter(t => t.lifetime === "persistent" && lifetimes.some(lt => lt.name === t.name)).length,
+      }, rawSpec };
   }
 
   function compile(input: RenderGraphInput, viewportW: number = 1280, viewportH: number = 720): CompiledRenderGraphPlan {
@@ -681,7 +702,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
         rgAllocateAll(state, resolveDevice());
       },
       execute: (encoder: any, frameCtx?: RenderGraphFrameContext): RenderGraphExecutionReport => {
-        if (state.disposed || !encoder) return { executedPasses: [], skippedPasses: [], passCount: 0 };
+        if (state.disposed || !encoder) return { executedPasses: [], skippedPasses: [], passCount: 0, telemetry: state.plan.telemetry };
         const external = { ...state.externalTargets, ...frameCtx?.external };
         for (const name of Object.keys(frameCtx?.external || {})) external[name] = rgImport(external[name]!);
         frameCtx = { ...frameCtx, external, skipPasses: { ...frameCtx?.skipPasses } };
@@ -720,7 +741,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
           executedPasses.push(cp.pass.name);
           i++;
         }
-        return { executedPasses, skippedPasses, passCount: executedPasses.length };
+        return { executedPasses, skippedPasses, passCount: executedPasses.length, telemetry: state.plan.telemetry };
       },
       dispose: () => {
         if (state.disposed) return;

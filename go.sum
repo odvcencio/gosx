@@ -99,7 +99,7 @@ m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de h1:hJTInZCLHig3R1k2kZ7/W+M
 m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de/go.mod h1:GHPPLT09CQgzksjjJ4Ml/OTAOyU+XqAoIccLzegvMPE=
 m31labs.dev/prism v0.1.3 h1:mRtbGQ0Ost7fkeGpmnDRu8OLtcwQd8lY9mk8zObcNpU=
 m31labs.dev/prism v0.1.3/go.mod h1:y3Eg5GDXRB6G0rNIPOOnmFXpmZGjy4eOjyDMORyWHf8=
-m31labs.dev/selena v0.10.1-0.20261220200248-b9add22e2d56 h1:EzGYM06D8s1HQzGJjpFdWwSDKr9c52J/TDrLTnS/5Is=
-m31labs.dev/selena v0.10.1-0.20261220200248-b9add22e2d56/go.mod h1:0njoDXQXxyaJTZKflw+DwobfV7AYq5vc14wEqSOSm/E=
+m31labs.dev/selena v0.10.1-0.20261220224933-2336ec3e3bac h1:O1Y4YakI1htdp+nTqApftKvrVj6hb9ATl8dLgzCAcKg=
+m31labs.dev/selena v0.10.1-0.20261220224933-2336ec3e3bac/go.mod h1:0njoDXQXxyaJTZKflw+DwobfV7AYq5vc14wEqSOSm/E=
 m31labs.dev/turboquant v0.2.1 h1:J6jY43qeZZkqjBcV0qASX9KA640uf5pAqbdfHWv+Hbo=
 m31labs.dev/turboquant v0.2.1/go.mod h1:7nkx3Sf/xgz/6V992ePuUpXTN6HyWL+2ueOGCEdlg84=

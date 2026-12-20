@@ -51,6 +51,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    settings0: vec4f,", // x: maxDistance, y: thickness, z: roughnessLimit, w: intensity
   "    settings1: vec4f,", // x: maxSteps, y: binarySteps, z: edgeFade, w: texelX
   "    settings2: vec4f,", // x: texelY, y: hizMipCount, z: frameIndex, w: defaultRoughness
+  "    settings3: vec4f,", // x: GGX cone bias, y: firefly luminance limit, z: variance clip sigma, w: reserved
   "};",
   "@group(0) @binding(0) var inputTex: texture_2d<f32>;",
   "@group(0) @binding(1) var linearSamp: sampler;",
@@ -111,7 +112,12 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let phi = 6.2831853 * fract(jitter + 0.6180339);",
   "    let tangent = normalize(cross(R, select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), abs(R.z) > 0.9)));",
   "    let bitangent = cross(R, tangent);",
-  "    let rayDir = normalize(R + angle * (cos(phi) * tangent + sin(phi) * bitangent));",
+  "    let rayDirLegacy = normalize(R + angle * (cos(phi) * tangent + sin(phi) * bitangent));",
+  "    let ggxXi = fract(jitter * 0.754877666 + 0.569840296); let alpha = max(surfRough * surfRough, 0.001); let alpha2 = alpha * alpha;",
+  "    let cosTheta = sqrt((1.0 - ggxXi) / max(1.0 + (alpha2 - 1.0) * ggxXi, 1e-5)); let sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));",
+  "    let ggxTangent = normalize(cross(viewNormal, select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), abs(viewNormal.z) > 0.9))); let ggxBitangent = cross(viewNormal, ggxTangent);",
+  "    let halfVec = normalize(viewNormal + sinTheta * cos(phi) * ggxTangent + sinTheta * sin(phi) * ggxBitangent);",
+  "    let ggxDir = normalize(reflect(-V, halfVec)); let rayDir = normalize(mix(rayDirLegacy, ggxDir, clamp(params.settings3.x, 0.0, 1.0)));",
   "    let rayStart = viewPos + viewNormal * 0.03;",
   "    var prevT = 0.0;",
   "    var hitT = 0.0;",
@@ -176,6 +182,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
 const WGSL_SSR_RESOLVE_FRAGMENT = [
   "struct SSRResolveParams {",
   "    settings0: vec4f,", // x: texelX, y: texelY, z: intensity, w: roughnessLimit
+  "    settings1: vec4f,", // x: firefly luminance limit, y: variance clip sigma, z,w reserved
   "};",
   "@group(0) @binding(0) var ssrHitTex: texture_2d<f32>;",
   "@group(0) @binding(1) var inputTex: texture_2d<f32>;",
@@ -197,16 +204,20 @@ const WGSL_SSR_RESOLVE_FRAGMENT = [
   "    let coneRadius = clamp(params.settings0.w * hit.b * 16.0, 0.0, 12.0);",
   "    let radius = clamp(hit.b * hit.b * params.settings0.w * 22.0, 0.0, 12.0);",
   "    let mipLevel = clamp(hit.b * hit.b * 4.0, 0.0, 4.0);",
-  "    let texel = params.settings0.xy;",
-  "    var reflSum = vec3f(0.0); var wSum = 0.0;",
+  "    let texel = params.settings0.xy; let fireflyLimit = max(params.settings1.x, 0.0);",
+  "    var reflSum = vec3f(0.0); var wSum = 0.0; var lumaSum = 0.0; var lumaSqSum = 0.0;",
   "    for (var i = 0u; i < 5u; i = i + 1u) {",
   "        let suv = clamp(hit.xy + SSR_DISK[i] * texel * radius, vec2f(0.0), vec2f(1.0));",
-  "        let tap = max(textureSampleLevel(inputTex, linearSamp, suv, mipLevel).rgb, vec3f(0.0));",
+  "        var tap = max(textureSampleLevel(inputTex, linearSamp, suv, mipLevel).rgb, vec3f(0.0));",
+  "        let rawLuma = dot(tap, vec3f(0.2126, 0.7152, 0.0722)); if (fireflyLimit > 0.0 && rawLuma > fireflyLimit) { tap *= fireflyLimit / max(rawLuma, 1e-5); }",
   "        let spatial = select(1.0, 2.0, i == 0u);",
   "        let luma = dot(tap, vec3f(0.2126, 0.7152, 0.0722));",
-  "        let tw = spatial / (1.0 + luma); reflSum += tap * tw; wSum += tw;",
+  "        let tw = spatial / (1.0 + luma); reflSum += tap * tw; wSum += tw; lumaSum += luma * spatial; lumaSqSum += luma * luma * spatial;",
   "    }",
-  "    let reflColor = reflSum / max(wSum, 1e-4);",
+  "    var reflColor = reflSum / max(wSum, 1e-4);",
+  "    let sampleMean = lumaSum / 6.0; let sampleVariance = max(0.0, lumaSqSum / 6.0 - sampleMean * sampleMean);",
+  "    let clipSigma = max(params.settings1.y, 0.0); let reflLuma = dot(reflColor, vec3f(0.2126, 0.7152, 0.0722));",
+  "    if (clipSigma > 0.0 && sampleVariance > 0.0) { let clippedLuma = clamp(reflLuma, max(0.0, sampleMean - clipSigma * sqrt(sampleVariance)), sampleMean + clipSigma * sqrt(sampleVariance)); reflColor *= clippedLuma / max(reflLuma, 1e-5); }",
   "    let NoV = clamp(1.0 - confidence, 0.0, 1.0);",
   "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
   "    let energy = smoothstep(0.0, 0.12, confidence);",
@@ -220,6 +231,17 @@ function ssrCreateHelperFns(helpers: any) {
     create: (helpers && helpers.wgpuCreateValidatedPipeline) || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null),
     require: (helpers && helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null),
   };
+}
+
+function wgpuSSRPackQualityParams(traceParams: Float32Array, resolveParams: Float32Array, effect: any): void {
+  traceParams[44] = sceneNumber(effect?.ggxConeBias, 0.0);
+  traceParams[45] = sceneNumber(effect?.fireflyLuminanceLimit, 0.0);
+  traceParams[46] = sceneNumber(effect?.resolveVarianceClipSigma, 0.0);
+  traceParams[47] = 0.0;
+  resolveParams[4] = traceParams[45]!;
+  resolveParams[5] = traceParams[46]!;
+  resolveParams[6] = 0.0;
+  resolveParams[7] = 0.0;
 }
 
 function ssrEnsurePipelines(st: any, device: any, outputFormat: string, helpers: any) {
@@ -243,14 +265,14 @@ function ssrEnsurePipelines(st: any, device: any, outputFormat: string, helpers:
   if (!st.traceLayout) {
     st.traceLayout = mkBGL("gosx-ssr-trace", F, [{ texture: { sampleType: "float" } }, { sampler: {} }, { texture: { sampleType: "depth" } }, { texture: { sampleType: "unfilterable-float" } }, { buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }]);
     st.tracePipeline = mkPipe("render", "gosx-ssr-trace", st.traceLayout, WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_TRACE_FRAGMENT, "rgba16float");
-    st.paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 176, usage: UB });
+    st.paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 192, usage: UB });
     st.fallbackNRTex = device.createTexture({ label: "gosx-ssr-fb-nr", size: [1, 1, 1], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING });
     st.fallbackNRView = st.fallbackNRTex.createView();
   }
   if (!st.resolveLayout || st.resolvePipeline?._format !== outputFormat) {
     if (!st.resolveLayout) {
       st.resolveLayout = mkBGL("gosx-ssr-resolve", F, [{ texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { sampler: {} }, { buffer: { type: "uniform" } }]);
-      st.resolveParamBuffer = device.createBuffer({ label: "gosx-ssr-resolve-params", size: 16, usage: UB });
+      st.resolveParamBuffer = device.createBuffer({ label: "gosx-ssr-resolve-params", size: 32, usage: UB });
     }
     st.resolvePipeline = mkPipe("render", "gosx-ssr-resolve", st.resolveLayout, WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_RESOLVE_FRAGMENT, outputFormat);
     if (st.resolvePipeline) st.resolvePipeline._format = outputFormat;
@@ -282,7 +304,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, latestHiZFrame: null, disposed: false, bgs: {},
   };
   const projection = new Float32Array(16), inverseWork = new Float32Array(16);
-  const invProj = new Float32Array(16), traceParams = new Float32Array(44), resolveParams = new Float32Array(4);
+  const invProj = new Float32Array(16), traceParams = new Float32Array(48), resolveParams = new Float32Array(8);
   const fns = ssrCreateHelperFns(helpers);
   const requirePipeline = (p: any) => fns.require ? fns.require(p) : p;
 
@@ -340,6 +362,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       traceParams[39] = 1 / w; traceParams[40] = 1 / h;
       traceParams[41] = st.hizMipCount; traceParams[42] = st.frameCounter;
       traceParams[43] = o.normalRoughnessView ? 1.0 : 0.0;
+      wgpuSSRPackQualityParams(traceParams, resolveParams, ef);
       device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
       const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "clear", storeOp: "store" }] });

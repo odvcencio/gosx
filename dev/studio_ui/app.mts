@@ -655,15 +655,19 @@ async function compileGraph(value) {
     if(!preview.compile(code.glsl))throw new Error(preview.diagnostics.at(-1));
     compiled=code;
     displayCode();
-    $('shaderStatus').textContent='Compiled for GLSL and WGSL';
+    const caps=code.capabilities;
+    const required=caps?.requiredWebGPUFeatures?.length?caps.requiredWebGPUFeatures.join(', '):'none';
+    const targets=[code.gles&&'GLES',code.metal&&'Metal'].filter(Boolean).join(', ');
+    $('shaderStatus').textContent='Compiled for GLSL and WGSL'+(targets?' · Selena: '+targets:'')+' · WebGPU features: '+required+(caps?.metalFeatureTier?' · '+caps.metalFeatureTier:'');
     startPreview();
   } catch(e){ if(generation===compileGeneration)$('shaderStatus').textContent=e.message; }
 }
 function displayCode() {
   const key=$('language').textContent.toLowerCase();
-  $('code').value=compiled?.[key]||'';
-  $('code').readOnly=key==='wgsl';
-  $('compile').textContent=key==='wgsl'?'Export':'Run';
+  const source=compiled?.[key]||'';
+  $('code').value=typeof source==='string'?source:'';
+  $('code').readOnly=key!=='glsl';
+  $('compile').textContent=key==='glsl'?'Run':'Export';
 }
 function setupGraph() {
   if(graph)return;
@@ -785,11 +789,14 @@ $('surfaces').onchange=()=>guard(()=>loadProject(project,$('surfaces').value,sou
 $('files').onchange=()=>importFiles([...$('files').files]);
 $('drop').onclick=$('import').onclick=()=>$('files').click();
 $('language').onclick=()=>{
-  $('language').textContent=$('language').textContent==='GLSL'?'WGSL':'GLSL';
+  const languages=['GLSL','WGSL','GLES','Metal'];
+  const index=languages.indexOf($('language').textContent);
+  $('language').textContent=languages[(index+1)%languages.length];
   displayCode();
 };
 $('compile').onclick=()=>{
-  if($('language').textContent==='WGSL'){download('surface.wgsl',$('code').value,'text/plain');return;}
+  const language=$('language').textContent.toLowerCase();
+  if(language!=='glsl') {download('surface.'+language,$('code').value,'text/plain');return;}
   if(preview?.compile($('code').value)) {
     $('shaderStatus').textContent='GLSL preview updated';
     preview.render(previewTime);

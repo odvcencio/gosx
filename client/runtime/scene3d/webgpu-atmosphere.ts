@@ -1,9 +1,14 @@
 // BEGIN SELENA CLOUDS: generated from scene/clouds.sel; do not edit.
 const SCENE_CLOUD_LIBRARY_WGSL = "fn gosxCloudSurface(ray:vec3f,eye:vec3f,settings:vec4f,drift:vec4f,ambient:vec3f,sunLight:vec3f,sun:vec3f,horizon:vec3f)->vec4f {\nlet origin = (eye + vec3<f32>(0.0, 6371000.0, 0.0));\n  let b = dot(origin, ray);\n  let radius = (6371000.0 + settings.y);\n  let t = max((sqrt(max(fma(radius, radius, fma(b, b, (-dot(origin, origin)))), 0.0)) - b), 0.0);\n  var p : vec2<f32> = (((eye.xz + (ray.xz * t)) - (drift.xy * drift.z)) / settings.z);\n  var footprint : f32 = length(fwidth(p));\n  var density : f32 = 0.0;\n  var weight : f32 = 0.52;\n  var total : f32 = 0.0;\n  for (var i : i32 = 0i; (i < 5i); i = (i + 1i)) {\n    if ((f32(i) >= drift.w)) {\n      break;\n    }\n    if ((footprint >= 1.0)) {\n      density = fma(weight, 0.5, density);\n      total = (total + weight);\n      p = ((p * 2.03) + vec2<f32>(17.1, 9.2));\n      footprint = (footprint * 2.03);\n      weight = (weight * 0.5);\n      continue;\n    }\n    let filtered = (1.0 - smoothstep(0.3, 1.0, footprint));\n    let q = floor(p);\n    let f = fract(p);\n    let blend = ((f * f) * (3.0 - (2.0 * f)));\n    let selenaLib1 = fract((q * vec2<f32>(0.1031, 0.103)));\n    let selenaLib2 = (selenaLib1 + dot(selenaLib1, (selenaLib1.yx + 33.33)));\n    let selenaLib3 = fract(((selenaLib2.x + selenaLib2.y) * selenaLib2.x));\n    let selenaLib4 = (q + vec2<f32>(1.0, 0.0));\n    let selenaLib5 = fract((selenaLib4 * vec2<f32>(0.1031, 0.103)));\n    let selenaLib6 = (selenaLib5 + dot(selenaLib5, (selenaLib5.yx + 33.33)));\n    let selenaLib7 = fract(((selenaLib6.x + selenaLib6.y) * selenaLib6.x));\n    let selenaLib8 = (q + vec2<f32>(0.0, 1.0));\n    let selenaLib9 = fract((selenaLib8 * vec2<f32>(0.1031, 0.103)));\n    let selenaLib10 = (selenaLib9 + dot(selenaLib9, (selenaLib9.yx + 33.33)));\n    let selenaLib11 = fract(((selenaLib10.x + selenaLib10.y) * selenaLib10.x));\n    let selenaLib12 = (q + vec2<f32>(1.0, 1.0));\n    let selenaLib13 = fract((selenaLib12 * vec2<f32>(0.1031, 0.103)));\n    let selenaLib14 = (selenaLib13 + dot(selenaLib13, (selenaLib13.yx + 33.33)));\n    let selenaLib15 = fract(((selenaLib14.x + selenaLib14.y) * selenaLib14.x));\n    density = fma(weight, mix(0.5, mix(mix(selenaLib3, selenaLib7, blend.x), mix(selenaLib11, selenaLib15, blend.x), blend.y), filtered), density);\n    total = (total + weight);\n    p = ((p * 2.03) + vec2<f32>(17.1, 9.2));\n    footprint = (footprint * 2.03);\n    weight = (weight * 0.5);\n  }\n  let threshold = (1.0 - settings.x);\n  let shape = (smoothstep((threshold - 0.12), (threshold + 0.18), (density / max(total, 0.1))) * smoothstep(0.0, 0.025, settings.x));\n  let tau = (shape * 3.5);\n  let beer = exp((-tau));\n  let powder = (1.0 - exp(((-tau) * 2.0)));\n  let silver = (((pow(max(dot(ray, sun), 0.0), 32.0) * exp(((-tau) * 0.7))) * (1.0 - beer)) * 2.2);\n  let lighting = ((ambient * fma(0.4, beer, 0.45)) + ((sunLight * fma(0.35, powder, silver)) * smoothstep(-0.04, 0.03, sun.y)));\n  let color = mix(lighting, horizon, (1.0 - exp(((-t) * 0.000015384615384615384))));\n  let alpha = (((1.0 - beer) * settings.w) * smoothstep(-0.005, 0.025, ray.y));\n  return vec4<f32>((color * alpha), alpha);\n}\n";
 // END SELENA CLOUDS
-// Living daylight sky overlay, drawn before opaque geometry.
-const SCENE_CLOUD_WGSL = SCENE_CLOUD_LIBRARY_WGSL + [
- "fn gosxVolumeNoise(p:vec2f)->f32 { let i=floor(p); let f=fract(p); let u=f*f*(3.0-2.0*f); let a=fract(sin(dot(i,vec2f(127.1,311.7)))*43758.5453); let b=fract(sin(dot(i+vec2f(1.0,0.0),vec2f(127.1,311.7)))*43758.5453); let c=fract(sin(dot(i+vec2f(0.0,1.0),vec2f(127.1,311.7)))*43758.5453); let d=fract(sin(dot(i+vec2f(1.0,1.0),vec2f(127.1,311.7)))*43758.5453); return mix(mix(a,b,u.x),mix(c,d,u.x),u.y); } fn gosxVolumetricCloud(ray:vec3f,eye:vec3f,settings:vec4f,drift:vec4f,ambient:vec3f,sunLight:vec3f,sun:vec3f)->vec4f { if(ray.y<=0.025||settings.x<=0.0){return vec4f(0.0);} let start=max(0.0,(settings.y-eye.y)/max(ray.y,0.025)); let span=min(12000.0,6000.0/max(ray.y,0.15)); let steps=select(6,select(10,14,drift.w>=4.0),drift.w>=2.0); var tau=0.0; var light=vec3f(0.0); for(var i=0;i<14;i++){if(i>=steps){break;} let f=(f32(i)+fract(sin(dot(eye.xz+ray.xz*start,vec2f(12.9898,78.233)))*43758.5453))/f32(steps); let pos=eye+ray*(start+span*f); let p=(pos.xz-drift.xy*drift.z)/max(settings.z,1.0); let n=gosxVolumeNoise(p)*0.57+gosxVolumeNoise(p*2.03+17.1)*0.29+gosxVolumeNoise(p*4.11+9.2)*0.14; let shape=smoothstep(1.0-settings.x-0.18,1.0-settings.x+0.13,n)*smoothstep(0.0,0.12,f)*(1.0-smoothstep(0.75,1.0,f)); var shadow=0.0; for(var k=1;k<=3;k++){let sp=p+sun.xz*(f32(k)*0.045); shadow+=smoothstep(1.0-settings.x-0.16,1.0-settings.x+0.12,gosxVolumeNoise(sp));} let mu=dot(ray,-sun); let phase=0.78*(1.0-0.78*0.78)/(12.56637*pow(max(1.0+0.78*0.78-2.0*0.78*mu,0.02),1.5))+0.22*(1.0-0.28*0.28)/(12.56637*pow(max(1.0+0.28*0.28+2.0*0.28*mu,0.02),1.5)); let stepTau=shape*span/f32(steps)*0.00035; let trans=exp(-tau); let powder=1.0-exp(-2.0*stepTau); let altitude=smoothstep(0.0,1.0,f); let tint=mix(vec3f(0.48,0.61,0.78),vec3f(1.0,0.83,0.65),altitude); light+=trans*shape*(ambient*tint+sunLight*tint*exp(-shadow*0.7)*(phase+powder)); tau+=stepTau;} let alpha=1.0-exp(-tau); return vec4f(light*alpha/max(tau,0.001),alpha); }",
+const SCENE_CLOUD_SHADOW_WGSL = [
+ "fn gosxCloudShadowHash(p:vec2f)-\u003ef32 { return fract(sin(dot(p,vec2f(127.1,311.7)))*43758.5453); }",
+ "fn gosxCloudShadowNoise(p:vec2f)-\u003ef32 { let i=floor(p); let f=fract(p); let u=f*f*(3.0-2.0*f); let a=gosxCloudShadowHash(i); let b=gosxCloudShadowHash(i+vec2f(1.0,0.0)); let c=gosxCloudShadowHash(i+vec2f(0.0,1.0)); let d=gosxCloudShadowHash(i+vec2f(1.0,1.0)); return mix(mix(a,b,u.x),mix(c,d,u.x),u.y); }",
+ "fn gosxCloudShadowTransmittance(worldXZ:vec2f,coverage:f32,shadowStrength:f32,uvScale:vec2f,uvOffset:vec2f)-\u003ef32 { let uv=worldXZ*uvScale+uvOffset; let threshold=1.0-clamp(coverage,0.0,1.0); let cloudMask=smoothstep(threshold-0.12,threshold+0.12,gosxCloudShadowNoise(uv)); return clamp(1.0-cloudMask*clamp(shadowStrength,0.0,1.0),0.0,1.0); }",
+].join("\n");
+
+const SCENE_CLOUD_WGSL = SCENE_CLOUD_LIBRARY_WGSL + "\n" + SCENE_CLOUD_SHADOW_WGSL + "\n" + [
+ "fn gosxVolumeNoise(p:vec2f)->f32 { let i=floor(p); let f=fract(p); let u=f*f*(3.0-2.0*f); let a=fract(sin(dot(i,vec2f(127.1,311.7)))*43758.5453); let b=fract(sin(dot(i+vec2f(1.0,0.0),vec2f(127.1,311.7)))*43758.5453); let c=fract(sin(dot(i+vec2f(0.0,1.0),vec2f(127.1,311.7)))*43758.5453); let d=fract(sin(dot(i+vec2f(1.0,1.0),vec2f(127.1,311.7)))*43758.5453); return mix(mix(a,b,u.x),mix(c,d,u.x),u.y); } fn gosxVolumetricCloud(ray:vec3f,eye:vec3f,settings:vec4f,drift:vec4f,ambient:vec3f,sunLight:vec3f,sun:vec3f)->vec4f { if(ray.y<=0.025||settings.x<=0.0){return vec4f(0.0);} let start=max(0.0,(settings.y-eye.y)/max(ray.y,0.025)); let span=min(12000.0,6000.0/max(ray.y,0.15)); let steps=select(6,select(10,14,drift.w>=4.0),drift.w>=2.0); var tau=0.0; var light=vec3f(0.0); for(var i=0;i<14;i++){if(i>=steps){break;} let f=(f32(i)+fract(sin(dot(eye.xz+ray.xz*start,vec2f(12.9898,78.233)))*43758.5453))/f32(steps); let pos=eye+ray*(start+span*f); let p=(pos.xz-drift.xy*drift.z)/max(settings.z,1.0); let n=gosxVolumeNoise(p)*0.57+gosxVolumeNoise(p*2.03+17.1)*0.29+gosxVolumeNoise(p*4.11+9.2)*0.14; let shape=smoothstep(1.0-settings.x-0.18,1.0-settings.x+0.13,n)*smoothstep(0.0,0.12,f)*(1.0-smoothstep(0.75,1.0,f)); var shadow=0.0; for(var k=1;k<=3;k++){let sp=p+sun.xz*(f32(k)*0.045); shadow+=smoothstep(1.0-settings.x-0.16,1.0-settings.x+0.12,gosxVolumeNoise(sp));} let mu=dot(ray,-sun); let phase=0.78*(1.0-0.78*0.78)/(12.56637*pow(max(1.0+0.78*0.78-2.0*0.78*mu,0.02),1.5))+0.22*(1.0-0.28*0.28)/(12.56637*pow(max(1.0+0.28*0.28+2.0*0.28*mu,0.02),1.5)); let stepTau=shape*span/f32(steps)*0.00035; let trans=exp(-tau); let powder=1.0-exp(-2.0*stepTau); let altitude=smoothstep(0.0,1.0,f); let tint=mix(vec3f(0.48,0.61,0.78),vec3f(1.0,0.83,0.65),altitude); let sunY=max(sun.y,0.05); let cloudShadow=gosxCloudShadowTransmittance(pos.xz,settings.x,settings.x*settings.w*smoothstep(-0.04,0.08,sun.y),vec2f(1.0/max(settings.z,1.0)),(sun.xz*settings.y/sunY-drift.xy*drift.z)/max(settings.z,1.0)); light+=trans*shape*(ambient*tint+sunLight*tint*cloudShadow*exp(-shadow*0.7)*(phase+powder)); tau+=stepTau;} let alpha=1.0-exp(-tau); return vec4f(light*alpha/max(tau,0.001),alpha); }",
  "fn gosxClouds(ray:vec3f,eye:vec3f,settings:vec4f,drift:vec4f,ambient:vec3f,sunLight:vec3f,sun:vec3f)->vec4f {",
  " let horizon=gosxPhysicalSky(normalize(vec3f(ray.x,0.025,ray.z)),cloud.p[7],cloud.p[8],vec4f(cloud.p[9].xyz,2.0),cloud.p[10].x,cloud.p[10].yzw)*cloud.p[3].w;",
  " return gosxCloudSurface(ray,eye,settings,drift,ambient,sunLight,sun,horizon); }"
@@ -17,6 +22,7 @@ const SCENE_CLOUD_SHADER_WGSL = [
  "@fragment fn fragmentMain(in: Out) -> @location(0) vec4f {",
  " let ray=normalize(cloud.p[2].xyz+cloud.p[0].xyz*in.ndc.x*cloud.p[0].w+cloud.p[1].xyz*in.ndc.y*cloud.p[1].w);",
  " var c=gosxClouds(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let v=gosxVolumetricCloud(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); c=vec4f(v.rgb+c.rgb*(1.0-v.a),v.a+c.a*(1.0-v.a));",
+ " let historyWeight=clamp(cloud.p[6].w,0.0,1.0); if(historyWeight>0.0){ let jitterNdc=in.ndc+cloud.p[6].yz*fwidth(in.ndc); let jitterRay=normalize(cloud.p[2].xyz+cloud.p[0].xyz*jitterNdc.x*cloud.p[0].w+cloud.p[1].xyz*jitterNdc.y*cloud.p[1].w); let jitterCloud=gosxClouds(jitterRay,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let jitterVolume=gosxVolumetricCloud(jitterRay,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let jittered=vec4f(jitterVolume.rgb+jitterCloud.rgb*(1.0-jitterVolume.a),jitterVolume.a+jitterCloud.a*(1.0-jitterVolume.a)); c=mix(c,jittered,historyWeight); }",
  " if(cloud.p[6].x==0.0) {c=vec4f(gosxEncodeSRGB(c.rgb/max(c.a,1e-5))*c.a,c.a);} return c; }",
 ].join("\n");
 interface SceneCloudSubsampleSchedule {
@@ -135,6 +141,11 @@ function sceneCloudHalton(index: number, base: number): number {
   }
   return r;
 }
+function sceneCloudBayerJitter(frameIndex: number): [number, number] {
+  const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const i = Math.max(0, Math.floor(Number.isFinite(frameIndex) ? frameIndex : 0)) % 16;
+  return [(bayer[i]! + 0.5) / 16 - 0.5, (bayer[(i * 5) % 16]! + 0.5) / 16 - 0.5];
+}
 function sceneCloudSubsampleSchedule(frameIndex: number, opts?: { divisor?: number }): SceneCloudSubsampleSchedule {
   const rawDiv = opts?.divisor !== undefined ? Number(opts.divisor) : 4;
   const divisor = Number.isFinite(rawDiv) && rawDiv <= 1 ? 1 : Math.round(sceneCloudClamp(rawDiv, 2, 4, 4));
@@ -155,9 +166,7 @@ function sceneCloudSubsampleSchedule(frameIndex: number, opts?: { divisor?: numb
     const p = pat4[phase]!;
     offsetX = p[0]; offsetY = p[1];
   }
-  const jIndex = fi % 64;
-  const jitterX = sceneCloudHalton(jIndex, 2) - 0.5;
-  const jitterY = sceneCloudHalton(jIndex, 3) - 0.5;
+  const [jitterX, jitterY] = sceneCloudBayerJitter(fi);
   return { frameIndex: fi, divisor, tileWidth, tileHeight, phase, offsetX, offsetY, jitterX, jitterY, rayBudgetRatio: 1 / divisor };
 }
 function sceneCloudNormalizeVec3(raw: any, def: [number, number, number]): [number, number, number] {
@@ -311,6 +320,32 @@ function sceneCloudTemporalUpdate(state: SceneCloudTemporalState, opts: any): Sc
   state.lastScale = scale;
   return state;
 }
+function gosxCloudShadowHash(x: number, y: number): number {
+  const value = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return value - Math.floor(value);
+}
+function gosxCloudShadowNoise(x: number, y: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const a = gosxCloudShadowHash(ix, iy), b = gosxCloudShadowHash(ix + 1, iy);
+  const c = gosxCloudShadowHash(ix, iy + 1), d = gosxCloudShadowHash(ix + 1, iy + 1);
+  const top = a + (b - a) * ux, bottom = c + (d - c) * ux;
+  return top + (bottom - top) * uy;
+}
+function gosxCloudShadowTransmittance(worldXZ: any, metadata?: any): number {
+  if (worldXZ && worldXZ.uvScale && metadata) { const swap = worldXZ; worldXZ = metadata; metadata = swap; }
+  if (!metadata || !metadata.enabled || metadata.shadowStrength <= 0 || metadata.coverage <= 0) return 1;
+  const x = Array.isArray(worldXZ) ? Number(worldXZ[0]) : Number(worldXZ?.x);
+  const z = Array.isArray(worldXZ) ? Number(worldXZ[1]) : Number(worldXZ?.z);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 1;
+  const u = x * metadata.uvScale[0] + metadata.uvOffset[0];
+  const v = z * metadata.uvScale[1] + metadata.uvOffset[1];
+  const density = gosxCloudShadowNoise(u, v);
+  const threshold = 1 - sceneCloudClamp(metadata.coverage, 0, 1, 0);
+  const t = sceneCloudClamp((density - (threshold - 0.12)) / 0.24, 0, 1, 0);
+  const cloudMask = t * t * (3 - 2 * t);
+  return sceneCloudClamp(1 - cloudMask * sceneCloudClamp(metadata.shadowStrength, 0, 1, 0), 0, 1, 1);
+}
 function sceneCloudShadowMetadata(opts: any, state?: SceneCloudTemporalState | null): SceneCloudShadowMetadata {
   const sky = opts?.environment?.sky;
   const rawCfg = sky ? sceneSkyClouds(sky.clouds) : null;
@@ -372,7 +407,10 @@ function createSceneCloudWebGPU(device: any, temporalOpts?: SceneCloudTemporalOp
  return {draw:function(pass: any,opts: any){
    sceneCloudTemporalUpdate(temporal,opts);
    shadowMeta=sceneCloudShadowMetadata(opts,temporal);
-   sceneCloudUniformData(opts,data);device.queue.writeBuffer(buffer,0,data);
+   sceneCloudUniformData(opts,data);
+   const jitter=sceneCloudBayerJitter(temporal.frameIndex);
+   data[25]=jitter[0];data[26]=jitter[1];data[27]=temporal.historyWeight;
+   device.queue.writeBuffer(buffer,0,data);
    const key=opts.format+":"+opts.samples;let pipeline=pipelines.get(key);
    if(!pipeline){const blend={srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"};
      pipeline=wgpuCreateValidatedPipeline(device, "render", {label:"gosx-clouds",layout:pipelineLayout,vertex:{module,entryPoint:"vertexMain"},
@@ -380,6 +418,7 @@ function createSceneCloudWebGPU(device: any, temporalOpts?: SceneCloudTemporalOp
        multisample:{count:opts.samples},depthStencil:{format:"depth24plus",depthWriteEnabled:false,depthCompare:"always"}});pipelines.set(key,pipeline);}
    pass.setPipeline(wgpuRequirePipeline(pipeline));pass.setBindGroup(0,group);pass.draw(3);
  },temporalState:function(){return temporal;},shadowMetadata:function(){return shadowMeta;},
+ shadowTransmittance:function(worldXZ: [number, number] | { x: number; z: number }){return gosxCloudShadowTransmittance(worldXZ,shadowMeta);},
  resetHistory:function(reason?: SceneCloudTemporalResetReason){return sceneCloudTemporalReset(temporal,reason);},
  dispose:function(){buffer.destroy();pipelines.clear();shadowMeta=null;}};
 }

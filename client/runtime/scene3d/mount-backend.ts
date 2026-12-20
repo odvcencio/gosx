@@ -973,13 +973,24 @@
     return false;
   }
 
-  function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {
+function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {
     const avail = availability && typeof availability === "object" ? availability : {};
     const webgpuAvail = Boolean(avail.webgpu);
     const webglAvail = avail.webgl !== false;
+    const workerRequested = Boolean(prefs && prefs.offscreenWorker === true);
+    const workerAvailable = avail.offscreenWorker === true || (avail.offscreenWorker !== false &&
+      typeof Worker !== "undefined" && typeof HTMLCanvasElement !== "undefined" &&
+      typeof HTMLCanvasElement.prototype.transferControlToOffscreen === "function");
+    const selectBackend = function(backend: string, fallbackReason: string, degraded: string[]) {
+      if (!workerRequested) return { backend, fallbackReason, degraded };
+      if (workerAvailable) {
+        return { backend: backend === "webgpu" ? "webgpu-worker" : "webgl2-worker", fallbackReason, degraded };
+      }
+      return { backend, fallbackReason, degraded: Array.from(new Set(degraded.concat("offscreen-worker-unavailable"))) };
+    };
     const declaredDegraded = backendCaps && backendCaps.degraded && typeof backendCaps.degraded === "object" ? backendCaps.degraded : {};
     const webglDegraded = Array.isArray(declaredDegraded.webgl) ? declaredDegraded.webgl.map(String) : [];
-    if (prefs && (prefs.requireWebGL || prefs.forceWebGL)) { return { backend: "webgl", fallbackReason: "", degraded: webglDegraded }; }
+    if (prefs && (prefs.requireWebGL || prefs.forceWebGL)) { return selectBackend("webgl", "", webglDegraded); }
     if (prefs && prefs.preferCanvas) { return { backend: "canvas2d", fallbackReason: "", degraded: [] }; }
     if (!backendCaps || !Array.isArray(backendCaps.capable)) { return null; }
     const capable = backendCaps.capable;
@@ -993,13 +1004,13 @@
     for (let i = 0; i < capable.length; i += 1) {
       const b = String(capable[i]).toLowerCase();
       if (b === "webgpu") {
-        if (webgpuAvail) { return { backend: "webgpu", fallbackReason: "", degraded: Array.isArray(degraded["webgpu"]) ? degraded["webgpu"].map(String) : [] }; }
+        if (webgpuAvail) { return selectBackend("webgpu", "", Array.isArray(degraded["webgpu"]) ? degraded["webgpu"].map(String) : []); }
         continue;
       }
       if (b === "webgl" || b === "webgl2") {
         if (webglAvail) {
           const skipped = capable.slice(0, i).some(function(c: any) { return String(c).toLowerCase() === "webgpu"; });
-          return { backend: "webgl", fallbackReason: skipped ? "webgpu-unavailable" : exclusionReason, degraded: webglDegraded };
+          return selectBackend("webgl", skipped ? "webgpu-unavailable" : exclusionReason, webglDegraded);
         }
         continue;
       }

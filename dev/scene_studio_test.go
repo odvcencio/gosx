@@ -46,14 +46,49 @@ func TestSceneStudioAssets(t *testing.T) {
 }
 
 func TestSceneStudioMaterial(t *testing.T) {
-	body := `{"graph":{"nodes":[{"id":"surface","op":"constant","value":[0.2,0.3,0.4]}],"output":"surface"}}`
+	body := `{"graph":{"nodes":[{"id":"uv","op":"uv","inputs":[],"value":[0,0,0]},{"id":"time","op":"time","inputs":[],"value":[0,0,0]},{"id":"flow","op":"add","inputs":["uv","time"],"value":[0,0,0]},{"id":"wave","op":"sin","inputs":["flow"],"value":[0,0,0]},{"id":"cold","op":"constant","inputs":[],"value":[0.02,0.4,0.5]},{"id":"warm","op":"constant","inputs":[],"value":[0.7,0.2,0.08]},{"id":"surface","op":"mix","inputs":["cold","warm","wave"],"value":[0,0,0]}],"output":"surface"}}`
 	rr := httptest.NewRecorder()
 	sceneStudioHandler(&Server{}).ServeHTTP(rr, httptest.NewRequest(http.MethodPost, sceneStudioMaterialPath, strings.NewReader(body)))
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"wgsl"`) || !strings.Contains(rr.Body.String(), `"glsl"`) {
+	if rr.Code != http.StatusOK {
 		t.Fatalf("status/body = %d %s", rr.Code, rr.Body)
+	}
+	var response struct {
+		WGSL         string `json:"wgsl"`
+		GLSL         string `json:"glsl"`
+		GLES         string `json:"gles"`
+		Metal        string `json:"metal"`
+		Capabilities struct {
+			MetalFeatureTier string `json:"metalFeatureTier"`
+		} `json:"capabilities"`
+		Layout      map[string]any `json:"layout"`
+		Diagnostics []string       `json:"diagnostics"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.WGSL == "" || response.GLSL == "" || response.GLES == "" || response.Metal == "" || response.Capabilities.MetalFeatureTier == "" || response.Layout == nil || len(response.Diagnostics) != 0 {
+		t.Fatalf("missing compiled shader artifact metadata: %+v", response)
 	}
 	if strings.Contains(rr.Body.String(), "/home/") || !strings.Contains(rr.Header().Get("Cache-Control"), "no-cache") {
 		t.Fatalf("unsafe response/cache headers: %s %#v", rr.Body, rr.Header())
+	}
+}
+
+func TestSceneStudioFrontierPacks(t *testing.T) {
+	rr := httptest.NewRecorder()
+	sceneStudioHandler(&Server{}).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, sceneStudioPacksPath, nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Header().Get("Cache-Control"), "no-cache") {
+		t.Fatalf("status/cache = %d/%q: %s", rr.Code, rr.Header().Get("Cache-Control"), rr.Body)
+	}
+	var response []struct {
+		Name   string `json:"name"`
+		Module string `json:"module"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response) != 4 || response[0].Name != "hdr" || response[0].Module != "hdr" || response[3].Name != "hair" {
+		t.Fatalf("frontier packs = %#v", response)
 	}
 }
 
