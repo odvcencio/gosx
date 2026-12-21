@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## v0.69.0
+
+### Added
+
+- **Unified Default Flagship HDR Pipeline (`scene`, `client/runtime/scene3d`, `dev/studio_ui`, `scripts`):**
+  - Added 1-line Go entry points (`scene.NewFlagshipShowroom`, `WithFlagshipPipeline`, `FlagshipPipelineConfig`, `FlagshipAgXLook`) backed by an aliased HDR frame graph (`flagship-pipeline.mts`, `flagship-pipeline-bridge.ts`) bundled via `sceneModuleEntry` (`selena-effect-entry.ts`) with `.mts` loader support and auto-detection on `frameGraph`.
+  - Added the `Flagship Showroom` Studio preset with AgX Look, EDR headroom, and glare controls (`dev/studio_ui/selena_params.mts`), plus the live Chromium WebGPU proof script (`scripts/scene3d-flagship-pipeline-proof.mts`) verified at 11/11 passes.
+- **Scene3D Presentation, Beauty Chunks & View Transitions (`scene`, `client/runtime/scene3d`, `client/runtime/host`):**
+  - Added magic stage/material/behavior presets, Studio IBL, planar reflector, Selena curl-particle & cinematic post-chain runner, cyclorama backdrop, and View Transitions support.
+- **GPU-Driven Subgroup Execution & Lock-Free Transform Ring (`client/runtime/scene3d`, `scene`):**
+  - Added `subgroups`-accelerated frustum/Hi-Z/Multi-LOD indirect culling, radix sort, and clustered light tiling (`gpu-driven-subgroups.mts`), a lock-free triple-buffered `SharedArrayBuffer` 64-byte transform ring with `ArrayBuffer` fallback (`sab-transform-ring.mts`), and a zero-alloc Go 100k instance packer (`scene/gpu_driven_lod.go`).
+- **Native Desktop Parity (`render/gpu/vulkan`, `render/gpu/scenehost`, `render/gpu/metal`):**
+  - Added pure-Go zero-cgo Vulkan backend (`render/gpu/vulkan`), unified native `render/gpu/scenehost` runtime for running Go+Selena scenes on any `render/gpu.Device`, and Darwin Metal Selena slot mapping (`SelenaMetalSlotMap`, `MapSelenaBindingsToMetal`) with parity tests.
+- **Living Procedural Worlds & Studio GPU Profiling (`client/runtime/scene3d`, `scene`, `dev`, `dev/studio_ui`):**
+  - Added 1M-blade GPU wind + trample foliage (`foliage-wgpu.mts`, `scene/foliage.go`), dynamic rigid-body shallow-water wakes + refractive caustics (`water-wakes-wgpu.mts`, `scene/water_wake.go`), Scene Studio GPU pass waterfall/flamegraph (`dev/studio_ui/profiler.mts`), and sub-16ms live Selena shader hot-swap (`POST /api/studio/selena/hotswap`).
+- **Selena Frontier #5 Pin & Naga Certification (`go.mod`, `internal/runtimebundle`):**
+  - Upgraded `m31labs.dev/selena` to `v0.10.1-0.20261221173005-13b0713d329d` (IR register-pressure/algebraic/CSE optimizer, Material Layers v2 DSL, zero-alloc `selena bindgen`) and extended `TestScene3DFrontierWGSLNagaCertification` to cover Wave 45 WGSL shaders (`foliage-wgpu.mts`, `water-wakes-wgpu.mts`, `gpu-driven-subgroups.mts`).
+
+### Changed
+
+- **Repo-Wide Slimming & Default-Path Performance (Waves 42–44):**
+  - Shipped single-pass sim/game serialization, WASM JSON diet, WebGPU cloud/bundle/loop optimizations, GTAO/SSR/DOF/Optics quality improvements, BRDF shader compression, and SSR/physics/room/budget/assetpipe/audio performance gains across Go web, hub, WASM, and Scene3D while keeping all 11 `wire-gate` routes within budget.
+
+### Fixed
+
+- **Bridge Dispatch, WGSL Certification & TypeScript Ratchets:**
+  - Unified single-context (`wgpuLazyCtx`) bridge dispatch across Studio IBL, planar reflector, Selena effect/post-chain, and Optics AgX tonemap while preserving legacy positional compatibility.
+  - Fixed WGSL uniform array stride (`vec4u`) and mixed signed/unsigned arithmetic caught by Naga in `gpu-driven-subgroups.mts`, plus Wave 40–44 Naga-certified shader fixes.
+  - Fixed strict TypeScript typing and renderer-architecture reference registry ratchets across Wave 40–45 suites.
+
 ## v0.68.0
 
 ### Added

@@ -123,9 +123,9 @@ export function generateCullLODIndirectWGSL(options: CullLODIndirectWGSLOptions)
   if (all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) {
     let mip = i32(min(params.hizMipCount - 1u, u32(max(0.0, floor(log2(max(1.0, projectedRadius)))))));
     let dimensions = textureDimensions(hizDepth, mip);
-    let pixel = clamp(vec2i(uv * vec2f(dimensions)), vec2i(0), dimensions - vec2i(1));
+    let pixel = clamp(vec2i(uv * vec2f(dimensions)), vec2i(0), vec2i(dimensions) - vec2i(1));
     let occluderDepth = textureLoad(hizDepth, pixel, mip).x;
-    let nearestDepth = clip.z / clip.w - projectedRadius / max(params.viewport.y, 1u);
+    let nearestDepth = clip.z / clip.w - projectedRadius / f32(max(params.viewport.y, 1u));
     if (nearestDepth > occluderDepth + 0.0001) { keep = false; }
   }
 ` : "";
@@ -169,7 +169,7 @@ export function generateCullLODIndirectWGSL(options: CullLODIndirectWGSLOptions)
   lodCount: u32,
   hizMipCount: u32,
   lodThresholds: vec4f,
-  indexCounts: array<u32, 4>,
+  indexCounts: vec4u,
 };
 struct CullInstance { sphere: vec4f, };
 @group(0) @binding(0) var<uniform> params: CullParams;

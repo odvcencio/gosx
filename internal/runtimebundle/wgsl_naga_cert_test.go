@@ -34,6 +34,9 @@ var scene3DFrontierWGSLFiles = []string{
 	"studio-ibl-wgpu.mts",
 	"planar-reflector-wgpu.mts",
 	"selena-effect-wgpu.mts",
+	"foliage-wgpu.mts",
+	"water-wakes-wgpu.mts",
+	"gpu-driven-subgroups.mts",
 }
 
 var scene3DWGSLModulePattern = regexp.MustCompile(`(?m)@(compute|vertex|fragment)\b`)
@@ -307,6 +310,17 @@ for (const file of files) {
       for (const subgroups of [false, true]) {
         add(basename, "generateSWRasterWGSL(f16=" + f16 + ", subgroups=" + subgroups + ")", exported.generateSWRasterWGSL({ f16, subgroups }));
       }
+    }
+  } else if (basename === "gpu-driven-subgroups.mts" && exported) {
+    for (const subgroups of [false, true]) {
+      for (const useHiZ of [false, true]) {
+        add(basename, "generateCullLODIndirectWGSL(subgroups=" + subgroups + ", useHiZ=" + useHiZ + ")",
+          exported.generateCullLODIndirectWGSL({ subgroups, lodCount: 4, useHiZ }));
+      }
+      add(basename, "generateRadixSortWGSL(subgroups=" + subgroups + ")",
+        exported.generateRadixSortWGSL({ subgroups }));
+      add(basename, "generateClusterLightTileWGSL(subgroups=" + subgroups + ")",
+        exported.generateClusterLightTileWGSL({ subgroups }));
     }
   }
 }
