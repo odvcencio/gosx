@@ -741,12 +741,12 @@ func (d *nativeDevice) CreateRenderPipeline(desc gpu.RenderPipelineDesc) (gpu.Re
 	if d == nil {
 		return nil, metalUnavailable("nil Metal device")
 	}
-	primitive, ok := metalTopology(desc.Primitive.Topology)
+	_, ok := metalTopology(desc.Primitive.Topology)
 	if !ok {
 		return nil, fmt.Errorf("metal: %w: unknown primitive topology", gpu.ErrInvalidDesc)
 	}
 	inputTopology, _ := metalInputTopology(desc.Primitive.Topology)
-	cull, ok := metalCullMode(desc.Primitive.CullMode)
+	_, ok = metalCullMode(desc.Primitive.CullMode)
 	if !ok {
 		return nil, fmt.Errorf("metal: %w: unknown cull mode", gpu.ErrInvalidDesc)
 	}
@@ -1690,24 +1690,6 @@ func (p *nativeComputePass) DispatchWorkgroupsIndirect(buffer gpu.Buffer, offset
 	}
 	p.mu.Unlock()
 	metalRelease(object)
-}
-func (p *nativeComputePass) End() {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	if p.ended {
-		p.mu.Unlock()
-		return
-	}
-	p.ended = true
-	encoder := p.encoder
-	p.encoder = 0
-	p.mu.Unlock()
-	if encoder != 0 {
-		metalSend0(encoder, metalSelector("endEncoding"))
-		metalRelease(encoder)
-	}
 }
 
 var _ gpu.Texture = (*nativeTexture)(nil)

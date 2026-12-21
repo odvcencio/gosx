@@ -895,6 +895,30 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-selena-effect.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/selena-effect-wgpu.mts",
+        "../runtime/scene3d/selena-effect-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-planar-reflector.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/planar-reflector-wgpu.mts",
+        "../runtime/scene3d/planar-reflector-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-studio-ibl.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/studio-ibl-wgpu.mts",
+        "../runtime/scene3d/studio-ibl-bridge.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-model-preparation.js",
       "sourceMap": "debug-only",
       "sources": [

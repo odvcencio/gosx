@@ -6,7 +6,7 @@ import http from "node:http";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { deflateSync } from "node:zlib";
+import zlib from "node:zlib";
 import {
   STUDIO_IBL_GENERATE_WGSL,
   STUDIO_IBL_PREFILTER_WGSL,
@@ -64,7 +64,7 @@ export function encodePNG(width: number, height: number, rgba: Uint8Array): Uint
   }
   if (rgba.byteLength !== width * height * 4) throw new RangeError("RGBA pixel byte count must equal width * height * 4");
 
-  const chunk = (type: string, data: Buffer): Buffer => {
+  const chunk = (type: string, data: ReturnType<typeof Buffer.alloc>): ReturnType<typeof Buffer.alloc> => {
     const result = Buffer.alloc(12 + data.byteLength);
     result.writeUInt32BE(data.byteLength, 0);
     result.write(type, 4, 4, "ascii");
@@ -87,7 +87,7 @@ export function encodePNG(width: number, height: number, rgba: Uint8Array): Uint
   return Buffer.concat([
     PNG_SIGNATURE,
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(scanlines)),
+    chunk("IDAT", zlib.deflateSync(scanlines)),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
@@ -147,7 +147,7 @@ async function runBeautyShowcase(): Promise<void> {
     });
     page.on("pageerror", (error: Error) => pageErrors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/`);
-    const proof = await page.evaluate(async (sources: BeautyShader[], frameWidth: number, frameHeight: number): Promise<FrameProof> => {
+    const proof = await page.evaluate(async ({ sources, frameWidth, frameHeight }: { sources: BeautyShader[]; frameWidth: number; frameHeight: number }): Promise<FrameProof> => {
       const gpu = (navigator as any).gpu;
       if (!gpu) throw new Error("Chromium did not expose WebGPU");
       const adapter = await gpu.requestAdapter();
@@ -406,7 +406,7 @@ async function runBeautyShowcase(): Promise<void> {
         shadersCompiled: sources.map((source) => source.label), frameMs, width: frameWidth, height: frameHeight, rgba,
         adapter: adapter.info?.description || adapter.info?.device || "WebGPU adapter",
       };
-    }, createBeautyShaderManifest(), width, height) as FrameProof;
+    }, { sources: createBeautyShaderManifest(), frameWidth: width, frameHeight: height }) as FrameProof;
     assert.deepEqual(consoleErrors, [], "Chromium console must be clean");
     assert.deepEqual(pageErrors, [], "Chromium page must exit cleanly");
 

@@ -4,8 +4,8 @@
   "canopyVersion": "v0.18.0-19-g01a5f95-dirty",
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
-    "revisedGovernanceLineBudget": 3608,
-    "actualGovernanceLinesAtReview": 3608,
+    "revisedGovernanceLineBudget": 3609,
+    "actualGovernanceLinesAtReview": 3609,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 58 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -432,6 +432,7 @@
     {"file": "client/js/scene3d-webgl-clustered-draw.test.mts", "source": "webgl.ts", "count": 2},
     {"file": "client/js/scene3d-webgl-clustered-integration.test.mts", "source": "webgl-material.ts", "count": 1},
     {"file": "client/js/scene3d-webgl-hdr-gamut.test.mts", "source": "webgl-postfx.ts", "count": 1},
+    {"file": "client/js/scene3d-beauty-live-wire.test.mts", "source": "webgpu-lazy-feature-dispatch.ts", "count": 1},
     {"file": "client/js/scene3d-frontier-live-wire.test.mts", "source": "webgpu-lazy-feature-dispatch.ts", "count": 2},
     {"file": "internal/runtimebundle/wgsl_naga_cert_test.go", "source": "webgpu-bloom.ts", "count": 1},
     {"file": "scripts/scene3d-frontier-browser-proof.mts", "source": "webgpu-bloom.ts", "count": 1},

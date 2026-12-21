@@ -233,7 +233,7 @@ func sceneStudioSelenaExpr(node inspect.ShaderNode, args []string) string {
 //
 //go:embed studio_ui/index.html studio_ui/node-editor.css studio_ui/profiler.css studio_ui/timeline.css studio_ui/studio.css
 //go:embed studio_ui/assets.mts studio_ui/bridge.mts studio_ui/geometry.mts studio_ui/node-editor.mts
-//go:embed studio_ui/presets.mts studio_ui/profiler.mts studio_ui/project.mts studio_ui/session.mts
+//go:embed studio_ui/presets.mts studio_ui/profiler.mts studio_ui/project.mts studio_ui/selena_params.mts studio_ui/session.mts
 //go:embed studio_ui/shader.mts studio_ui/spatial.mts studio_ui/splat-edit.mts studio_ui/stage.mts
 //go:embed studio_ui/sync.mts studio_ui/telemetry.mts studio_ui/timeline.mts studio_ui/tracks.mts
 //go:embed studio_ui/app.mts studio_ui/copper-weave.webp

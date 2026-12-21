@@ -84,13 +84,20 @@ func TestMetalTexturePixelFormatBridgeContracts(t *testing.T) {
 }
 
 func TestMetalNativePipelineDescriptorMappingsRemainExplicit(t *testing.T) {
-	source := nativePipelineSource(t, "native_darwin_pipeline.go")
+	source := strings.Join(strings.Fields(nativePipelineSource(t, "native_darwin_pipeline.go")), " ")
 	for _, contract := range []string{
-		"case gpu.FilterNearest: return 0, true; case gpu.FilterLinear: return 1, true",
-		"case gpu.AddressClampToEdge: return 0, true; case gpu.AddressMirrorRepeat: return 1, true; case gpu.AddressRepeat: return 2, true",
-		"case gpu.BlendSrcAlpha: return 4, true; case gpu.BlendOneMinusSrcAlpha: return 5, true; case gpu.BlendDstAlpha: return 8, true",
-		"case gpu.TopologyTriangleList: return 3, true; case gpu.TopologyTriangleStrip: return 4, true",
-		"case gpu.TopologyPointList: return 1, true; case gpu.TopologyLineList, gpu.TopologyLineStrip: return 2, true",
+		"case gpu.FilterNearest: return 0, true",
+		"case gpu.FilterLinear: return 1, true",
+		"case gpu.AddressClampToEdge: return 0, true",
+		"case gpu.AddressMirrorRepeat: return 1, true",
+		"case gpu.AddressRepeat: return 2, true",
+		"case gpu.BlendSrcAlpha: return 4, true",
+		"case gpu.BlendOneMinusSrcAlpha: return 5, true",
+		"case gpu.BlendDstAlpha: return 8, true",
+		"case gpu.TopologyTriangleList: return 3, true",
+		"case gpu.TopologyTriangleStrip: return 4, true",
+		"case gpu.TopologyPointList: return 1, true",
+		"case gpu.TopologyLineList, gpu.TopologyLineStrip: return 2, true",
 		"case gpu.CompareAlways: return 7, true",
 		"case gpu.VertexFormatFloat32: return 29, true",
 		"case gpu.VertexFormatUint8x4Unorm: return 9, true",

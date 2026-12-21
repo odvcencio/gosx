@@ -282,7 +282,7 @@ export class PlanarReflectorController {
   private readonly ownedBuffers: any[] = [];
   private uniformBuffers: any[] = [];
   private compositePipeline: any = null;
-  private compositeLayout: any = null;
+  private reflectorCompositeLayout: any = null;
   private compositeSettingsBuffer: any = null;
   private lastBlurView: any = null;
   private disposed = false;
@@ -413,7 +413,7 @@ export class PlanarReflectorController {
     const sceneView = viewOf(opts.sceneView);
     const group = this.device.createBindGroup({
       label: "planar-reflector-composite-bind-group",
-      layout: this.compositeLayout,
+      layout: this.reflectorCompositeLayout,
       entries: [
         { binding: 0, resource: sceneView },
         { binding: 1, resource: mirrorView },
@@ -442,7 +442,7 @@ export class PlanarReflectorController {
       fragment: { module, entryPoint: "compositeMain", targets: [{ format: this.colorFormat }] },
       primitive: { topology: "triangle-list" },
     });
-    this.compositeLayout = this.compositePipeline.getBindGroupLayout(0);
+    this.reflectorCompositeLayout = this.compositePipeline.getBindGroupLayout(0);
     this.compositeSettingsBuffer = this.device.createBuffer({ label: "planar-reflector-composite-settings", size: 16, usage: 64 | 8 });
     this.ownedBuffers.push(this.compositeSettingsBuffer);
   }

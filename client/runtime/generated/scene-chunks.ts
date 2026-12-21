@@ -33,4 +33,7 @@ const SCENE_LAZY_CHUNK_SPECS: readonly SceneLazyChunkSpec[] = [
   sceneChunkSpec("visbuffer-tile"),
   sceneChunkSpec("radiance-cascades"),
   sceneChunkSpec("optics", "optics_tonemap"),
+  sceneChunkSpec("studio-ibl"),
+  sceneChunkSpec("planar-reflector"),
+  sceneChunkSpec("selena-effect"),
 ];

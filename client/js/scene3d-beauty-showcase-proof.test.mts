@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inflateSync } from "node:zlib";
+import zlib from "node:zlib";
 import { createBeautyShaderManifest, encodePNG, pngCRC32 } from "../../scripts/scene3d-beauty-showcase-proof.mts";
 
 test("beauty showcase PNG has valid chunks, header, and CRCs", () => {
@@ -14,7 +14,7 @@ test("beauty showcase PNG has valid chunks, header, and CRCs", () => {
   assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(pngCRC32(Buffer.from("IEND", "ascii")), 0xae426082, "CRC32 uses the PNG polynomial and initialization");
 
-  const chunks: { type: string; data: Buffer }[] = [];
+  const chunks: { type: string; data: ReturnType<typeof Buffer.alloc> }[] = [];
   let offset = 8;
   while (offset < png.length) {
     assert.ok(offset + 12 <= png.length, "chunk header and CRC are present");
@@ -35,7 +35,7 @@ test("beauty showcase PNG has valid chunks, header, and CRCs", () => {
   assert.deepEqual([...ihdr.subarray(8)], [8, 6, 0, 0, 0]);
   assert.equal(chunks[2]!.data.byteLength, 0);
 
-  const raw = inflateSync(Buffer.concat(chunks.filter((chunk) => chunk.type === "IDAT").map((chunk) => chunk.data)));
+  const raw = zlib.inflateSync(Buffer.concat(chunks.filter((chunk) => chunk.type === "IDAT").map((chunk) => chunk.data)));
   assert.equal(raw.byteLength, height * (1 + width * 4));
   const decoded = new Uint8Array(width * height * 4);
   for (let row = 0; row < height; row++) {
@@ -65,7 +65,7 @@ test("beauty shader manifest contains every Wave 40 shader and entry point", () 
     if (shader.kind === "render") {
       assert.ok(shader.vertexEntryPoint, `${shader.label} declares a vertex entry point`);
       const vertexCode = shader.vertexCode ?? shader.code;
-      assert.ok(vertexCode.includes(shader.vertexEntryPoint), `${shader.label} vertex source contains ${shader.vertexEntryPoint}`);
+      assert.ok(vertexCode.includes(shader.vertexEntryPoint!), `${shader.label} vertex source contains ${shader.vertexEntryPoint}`);
     } else {
       assert.equal(shader.vertexEntryPoint, undefined);
     }
