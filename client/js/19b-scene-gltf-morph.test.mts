@@ -1072,32 +1072,118 @@ test("a body morph fold reuses unchanged merged gear streams but replaces them f
       tangents: null, uvs: new Float32Array(6).fill(uv), uvs1: new Float32Array(6).fill(uv + 0.1),
       colors: new Float32Array(12).fill(uv + 0.2), joints: new Float32Array(12).fill(2), weights: new Float32Array(12).fill(1), indices: new Uint16Array(indices) }; }
     gltfMergeGear(entry, [piece(0.6, [2, 0, 1])]);
+    var wantFirst = gltfFoldAnimatedMorphStreams(meta, [1, 0.25]);
+    var wantSecond = gltfFoldAnimatedMorphStreams(meta, [0, 0.25]);
     var oldPositions = vertices.positions, oldPositionValues = Array.from(oldPositions);
+    var oldMorphStreams = [vertices.positions, vertices.normals, vertices.tangents];
+    var oldMorphValues = oldMorphStreams.map(function(stream) { return Array.from(stream); });
     var stable = [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices];
     vertices._bounds = { stale: true }; vertices._localBounds = { stale: true }; vertices._skinnedLocalBounds = { stale: true };
     gltfApplyAnimatedMorphPose([entry], null, null, { mass: 1 });
-    var folded = { changed: vertices.positions !== oldPositions, poseChanged: JSON.stringify(Array.from(vertices.positions)) !== JSON.stringify(oldPositionValues), oldUntouched: JSON.stringify(Array.from(oldPositions)) === JSON.stringify(oldPositionValues),
+    var firstPositions = vertices.positions, firstSnapshot = Array.from(firstPositions);
+    var first = { positions: Array.from(vertices.positions), normals: Array.from(vertices.normals), tangents: Array.from(vertices.tangents), revision: vertices.revision };
+    gltfApplyAnimatedMorphPose([entry], null, null, { mass: 0 });
+    var secondSnapshot = { changed: vertices.positions !== firstPositions, firstUntouched: JSON.stringify(Array.from(firstPositions)) === JSON.stringify(firstSnapshot),
+      positions: Array.from(vertices.positions), normals: Array.from(vertices.normals), tangents: Array.from(vertices.tangents), revision: vertices.revision,
+      bodyLengths: [entry.body.positions.length, entry.body.normals.length, entry.body.tangents.length],
+      streamLengths: [vertices.positions.length, vertices.normals.length, vertices.tangents.length],
+      streamBytes: [vertices.positions.byteLength, vertices.normals.byteLength, vertices.tangents.byteLength],
+      bodyBufferBytes: [entry.body.positions.buffer.byteLength, entry.body.normals.buffer.byteLength, entry.body.tangents.buffer.byteLength],
+      avoidedBytes: [n * 3 * 4, n * 3 * 4, n * 4 * 4],
+      bodyOffsets: [entry.body.positions.byteOffset, entry.body.normals.byteOffset, entry.body.tangents.byteOffset],
+      bodySharesMerged: [entry.body.positions.buffer === vertices.positions.buffer, entry.body.normals.buffer === vertices.normals.buffer, entry.body.tangents.buffer === vertices.tangents.buffer],
+      tailTangent: Array.from(vertices.tangents.slice(n * 4)),
       stable: stable.every(function(stream, i) { return stream === [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices][i]; }),
-      indices: Array.from(vertices.indices), count: vertices.count, revision: vertices.revision,
-      tailTangent: Array.from(vertices.tangents.slice(n * 4)), boundsDropped: !("_bounds" in vertices) && !("_localBounds" in vertices) && !("_skinnedLocalBounds" in vertices) };
+      indices: Array.from(vertices.indices), count: vertices.count,
+      boundsDropped: !("_bounds" in vertices) && !("_localBounds" in vertices) && !("_skinnedLocalBounds" in vertices) };
     var beforeSwap = [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices];
+    var oldGearStreams = [vertices.positions, vertices.normals, vertices.tangents];
+    var oldGearValues = oldGearStreams.map(function(stream) { return Array.from(stream); });
+    var oldLastFolded = entry.lastFolded;
     gltfMergeGear(entry, [piece(0.8, [0, 1, 2])]);
-    ({ folded: folded, replacementChanged: beforeSwap.every(function(stream, i) { return stream !== [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices][i]; }),
-      replacementIndices: Array.from(vertices.indices), replacementUV: Array.from(vertices.uvs.slice(n * 2)), replacementRevision: vertices.revision });
+    var replacement = { changed: beforeSwap.every(function(stream, i) { return stream !== [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices][i]; }),
+      positions: Array.from(vertices.positions), replacementIndices: Array.from(vertices.indices), replacementUV: Array.from(vertices.uvs.slice(n * 2)), replacementRevision: vertices.revision,
+      bodyBacking: [entry.body.positions.buffer.byteLength, entry.body.normals.buffer.byteLength, entry.body.tangents.buffer.byteLength],
+      bodySharesMerged: [entry.body.positions.buffer === vertices.positions.buffer, entry.body.normals.buffer === vertices.normals.buffer, entry.body.tangents.buffer === vertices.tangents.buffer],
+      foldedBacking: [entry.lastFolded.positions.buffer.byteLength, entry.lastFolded.normals.buffer.byteLength, entry.lastFolded.tangents.buffer.byteLength],
+      foldedSharesMerged: [entry.lastFolded.positions.buffer === vertices.positions.buffer, entry.lastFolded.normals.buffer === vertices.normals.buffer, entry.lastFolded.tangents.buffer === vertices.tangents.buffer],
+      lastFoldedChanged: entry.lastFolded !== oldLastFolded,
+      releasedOld: [entry.body.positions.buffer !== oldGearStreams[0].buffer && entry.lastFolded.positions.buffer !== oldGearStreams[0].buffer,
+        entry.body.normals.buffer !== oldGearStreams[1].buffer && entry.lastFolded.normals.buffer !== oldGearStreams[1].buffer,
+        entry.body.tangents.buffer !== oldGearStreams[2].buffer && entry.lastFolded.tangents.buffer !== oldGearStreams[2].buffer] };
+    var replacementSnapshot = vertices.positions;
+    var replacementMorphStreams = [vertices.positions, vertices.normals, vertices.tangents];
+    var replacementMorphValues = replacementMorphStreams.map(function(stream) { return Array.from(stream); });
+    var replacementLastFolded = entry.lastFolded;
+    gltfMergeGear(entry, []);
+    ({ oldPositions: Array.from(oldPositions), oldPositionValues: oldPositionValues, oldUntouched: JSON.stringify(Array.from(oldPositions)) === JSON.stringify(oldPositionValues),
+      oldMorphValues: oldMorphValues, oldMorphActual: oldMorphStreams.map(function(stream) { return Array.from(stream); }),
+      oldGearValues: oldGearValues, oldGearActual: oldGearStreams.map(function(stream) { return Array.from(stream); }),
+      wantFirst: { positions: Array.from(wantFirst.positions), normals: Array.from(wantFirst.normals), tangents: Array.from(wantFirst.tangents) },
+      wantSecond: { positions: Array.from(wantSecond.positions), normals: Array.from(wantSecond.normals), tangents: Array.from(wantSecond.tangents) },
+      first: first, second: secondSnapshot, replacement: replacement,
+      replacementUntouched: Array.from(replacementSnapshot).join(",") === replacement.positions.join(","),
+      replacementMorphUntouched: replacementMorphStreams.every(function(stream, i) { return JSON.stringify(Array.from(stream)) === JSON.stringify(replacementMorphValues[i]); }),
+      removed: { count: vertices.count, positions: Array.from(vertices.positions), revision: vertices.revision,
+        lengths: [vertices.positions.length, vertices.normals.length, vertices.tangents.length],
+        bytes: [vertices.positions.byteLength, vertices.normals.byteLength, vertices.tangents.byteLength],
+        backing: [vertices.positions.buffer.byteLength, vertices.normals.buffer.byteLength, vertices.tangents.buffer.byteLength],
+        bodyBacking: [entry.body.positions.buffer.byteLength, entry.body.normals.buffer.byteLength, entry.body.tangents.buffer.byteLength],
+        foldedBacking: [entry.lastFolded.positions.buffer.byteLength, entry.lastFolded.normals.buffer.byteLength, entry.lastFolded.tangents.buffer.byteLength],
+        foldedSharesBody: [entry.lastFolded.positions.buffer === entry.body.positions.buffer, entry.lastFolded.normals.buffer === entry.body.normals.buffer, entry.lastFolded.tangents.buffer === entry.body.tangents.buffer],
+        lastFoldedChanged: entry.lastFolded !== replacementLastFolded,
+        releasedOld: [entry.body.positions.buffer !== replacementMorphStreams[0].buffer && entry.lastFolded.positions.buffer !== replacementMorphStreams[0].buffer,
+          entry.body.normals.buffer !== replacementMorphStreams[1].buffer && entry.lastFolded.normals.buffer !== replacementMorphStreams[1].buffer,
+          entry.body.tangents.buffer !== replacementMorphStreams[2].buffer && entry.lastFolded.tangents.buffer !== replacementMorphStreams[2].buffer] } });
   `));
-  assert.equal(r.folded.changed, true, "a changed pose publishes fresh position data");
-  assert.equal(r.folded.poseChanged, true, "the new position snapshot contains the changed pose");
-  assert.equal(r.folded.oldUntouched, true, "the previous published stream remains an immutable snapshot");
-  assert.equal(r.folded.stable, true, "UV, UV1, color, skin and indexed streams are reused");
-  assert.deepEqual(r.folded.indices, [1, 2, 0, 5, 3, 4], "the indexed body and gear output stays intact");
-  assert.equal(r.folded.count, 6);
-  assert.equal(r.folded.revision, 2);
-  assert.deepEqual(r.folded.tailTangent, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], "missing gear tangents retain full-merge defaults");
-  assert.equal(r.folded.boundsDropped, true, "the fold invalidates cached bounds");
-  assert.equal(r.replacementChanged, true, "a gear replacement rebuilds the static streams");
-  assert.deepEqual(r.replacementIndices, [1, 2, 0, 3, 4, 5]);
-  assert.deepEqual(r.replacementUV, Array(6).fill(Math.fround(0.8)));
-  assert.equal(r.replacementRevision, 3);
+  assert.equal(r.oldUntouched, true, "the pre-merge published snapshot remains unchanged");
+  assert.deepEqual(r.first.positions.slice(0, r.wantFirst.positions.length), r.wantFirst.positions, "the first merged fold matches a regular body fold");
+  assert.equal(r.second.changed, true, "a second changed pose publishes a distinct merged snapshot");
+  assert.equal(r.second.firstUntouched, true, "the first merged snapshot stays immutable across the next fold");
+  assert.deepEqual(r.second.positions.slice(0, r.wantSecond.positions.length), r.wantSecond.positions, "the second merged fold matches a regular body fold");
+  assert.deepEqual(r.second.normals.slice(0, r.wantSecond.normals.length), r.wantSecond.normals);
+  assert.deepEqual(r.second.tangents.slice(0, r.wantSecond.tangents.length), r.wantSecond.tangents);
+  assert.deepEqual(r.second.tailTangent, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], "missing gear tangents retain full-merge defaults");
+  assert.equal(r.second.stable, true, "UV, UV1, color, skin and indexed streams are reused");
+  assert.deepEqual(r.second.indices, [1, 2, 0, 5, 3, 4], "the indexed body and gear output stays intact");
+  assert.equal(r.second.count, 6);
+  assert.equal(r.second.revision, 3);
+  assert.deepEqual(r.second.bodyLengths, [r.wantSecond.positions.length, r.wantSecond.normals.length, r.wantSecond.tangents.length]);
+  assert.deepEqual(r.second.streamLengths, [(r.second.count * 3), (r.second.count * 3), (r.second.count * 4)]);
+  assert.deepEqual(r.second.streamBytes, r.second.streamLengths.map((length) => length * 4));
+  assert.deepEqual(r.second.bodyBufferBytes, r.second.streamBytes, "body prefix views share only their current merged streams");
+  assert.deepEqual(r.second.bodyOffsets, [0, 0, 0], "the body aliases only the exact prefix");
+  assert.deepEqual(r.second.bodySharesMerged, [true, true, true], "each body prefix shares only its own published merged stream");
+  assert.deepEqual(r.second.avoidedBytes, [36, 36, 48]);
+  assert.equal(r.second.avoidedBytes.reduce((sum, bytes) => sum + bytes, 0), 120, "direct folding avoids a temporary full body copy");
+  assert.equal(r.second.boundsDropped, true, "the fold invalidates cached bounds");
+  assert.deepEqual(r.oldPositionValues, Array.from(r.oldPositions), "the pre-merge published snapshot remains unchanged");
+  assert.deepEqual(r.replacement.replacementIndices, [1, 2, 0, 3, 4, 5]);
+  assert.deepEqual(r.replacement.replacementUV, Array(6).fill(Math.fround(0.8)));
+  assert.equal(r.replacement.replacementRevision, 4);
+  assert.equal(r.replacement.changed, true, "gear replacement rebuilds the static streams");
+  assert.deepEqual(r.replacement.positions.slice(0, r.wantSecond.positions.length), r.wantSecond.positions, "the replacement keeps the current body pose");
+  assert.deepEqual(r.replacement.bodyBacking, [72, 72, 96], "replacement body views retain only the new merged allocations");
+  assert.deepEqual(r.replacement.bodySharesMerged, [true, true, true], "replacement body prefixes rebase onto the new merged streams");
+  assert.deepEqual(r.replacement.foldedBacking, [72, 72, 96], "the cached fold no longer retains old gear tails");
+  assert.deepEqual(r.replacement.foldedSharesMerged, [true, true, true], "the cached fold is rebased onto the new merged streams");
+  assert.equal(r.replacement.lastFoldedChanged, true, "replacement publishes a new cached-fold object");
+  assert.deepEqual(r.replacement.releasedOld, [true, true, true], "replacement releases old buffers from body and cache");
+  assert.equal(r.replacementUntouched, true, "gear replacement does not mutate the prior merged snapshot");
+  assert.equal(r.replacementMorphUntouched, true, "all prior merged streams remain unchanged across replacement and removal");
+  assert.equal(r.removed.count, 3, "removing gear restores the body alone");
+  assert.deepEqual(r.removed.positions, r.wantSecond.positions);
+  assert.deepEqual(r.removed.lengths, [9, 9, 12]);
+  assert.deepEqual(r.removed.bytes, [36, 36, 48]);
+  assert.deepEqual(r.removed.backing, r.removed.bytes, "unmerge detaches body prefixes from obsolete gear storage");
+  assert.deepEqual(r.removed.bodyBacking, r.removed.bytes, "body-only streams have exact-sized backing");
+  assert.deepEqual(r.removed.foldedBacking, r.removed.bytes, "the cached fold does not retain removed gear tails");
+  assert.deepEqual(r.removed.foldedSharesBody, [true, true, true], "the cached fold follows body-only streams");
+  assert.equal(r.removed.lastFoldedChanged, true, "removal publishes a new cached-fold object");
+  assert.deepEqual(r.removed.releasedOld, [true, true, true], "removal releases replacement buffers from body and cache");
+  assert.deepEqual(r.oldMorphActual, r.oldMorphValues, "original published morph streams stay untouched");
+  assert.deepEqual(r.oldGearActual, r.oldGearValues, "pre-swap merged streams stay untouched");
+  assert.equal(r.removed.revision, 5);
 });
 
 test("a frame folds at most four skinned morph entries and the rest fold on the next pose", () => {

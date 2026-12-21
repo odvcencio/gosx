@@ -723,6 +723,8 @@ function taaDrawParticleMask(st: any, r: any, pass: any, records: any[], depthVi
 // taaBeginFrame decides whether this frame accumulates history and, if so,
 // jitters the projection already written to the frame uniforms.
 function taaBeginFrame(st: any, effects: any[], frame: any): boolean {
+  st.previousSkinFrame++;
+  taaPrunePreviousSkins(st);
   var effect = Array.isArray(effects) ? effects.find(function(e: any) { return e && e.kind === "taa"; }) : null;
   var blur = Array.isArray(effects) && effects.some(function(e: any) { return e && e.kind === "motionBlur"; });
   st.taa = !!effect; st.active = (!!effect || blur) && frame.postProcessing && frame.perspective;
@@ -849,17 +851,34 @@ function taaReadback(st: any, r: any, encoder: any) {
 }
 
 // taaCapturePreviousSkins copies each skinned mesh's positions before this frame's skinning dispatch overwrites them. The copy belongs to the scene object (resourceOwner) on this device, not to the draw record rebuilt every frame.
+function taaReleasePreviousSkin(st: any, owner: any, record: any) {
+  if (st.previousSkinOwners.get(owner) === record) st.previousSkinOwners.delete(owner);
+  try { record.buffer?.destroy(); } catch (_e) {}
+  if (owner?._gosxTAAPreviousSkin === record.buffer) {
+    owner._gosxTAAPreviousSkin = null;
+    owner._gosxTAAPreviousSkinDevice = null;
+  }
+}
+function taaPrunePreviousSkins(st: any) {
+  st.previousSkinOwners.forEach((record: any, owner: any) => {
+    if (st.previousSkinFrame - record.lastSeen > 120) taaReleasePreviousSkin(st, owner, record);
+  });
+}
 function taaCapturePreviousSkins(st: any, encoder: any, objects: any[]) {
   if (!st.active || !st.valid) return;
   var r = st.resources();
   for (var i = 0; i < (objects || []).length; i++) {
     const obj = objects[i], skin = obj && !obj.viewCulled && r.skinRecord(obj); if (!skin) continue;
     const size = skin.count * 12, owner = obj.resourceOwner || obj; // The first stream is packed float32x3 positions.
-    let previous = owner._gosxTAAPreviousSkin;
-    if (!previous || previous.size !== size || owner._gosxTAAPreviousSkinDevice !== r.device) {
-      previous?.destroy(); previous = owner._gosxTAAPreviousSkin = r.device.createBuffer({ label: "gosx-taa-previous-skin", size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); owner._gosxTAAPreviousSkinDevice = r.device;
+    let record = st.previousSkinOwners.get(owner), previous = record?.buffer;
+    if (!previous || previous.size !== size || owner._gosxTAAPreviousSkin !== previous || owner._gosxTAAPreviousSkinDevice !== r.device) {
+      if (record) taaReleasePreviousSkin(st, owner, record);
+      previous = r.device.createBuffer({ label: "gosx-taa-previous-skin", size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      record = { buffer: previous, lastSeen: st.previousSkinFrame };
+      st.previousSkinOwners.set(owner, record);
+      owner._gosxTAAPreviousSkin = previous; owner._gosxTAAPreviousSkinDevice = r.device;
     }
-    st.previousSkinOwners.add(owner);
+    record.lastSeen = st.previousSkinFrame;
     encoder.copyBufferToBuffer(skin.outputBuffer, 0, previous, 0, size);
   }
 }
@@ -877,7 +896,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     cameraState: sceneTemporalCameraState(), pending: sceneTemporalCameraState(), lastResetReason: "",
     params: new Float32Array(96), paramBuffer: null, moverBuffer: null,
     spareDepth: null, spareDepthView: null, previousDepthView: null,
-    velocity: null, velocityDepth: null, movers: new Map(), moverCount: 0, previousSkinOwners: new Set(), pipelines: {},
+    velocity: null, velocityDepth: null, movers: new Map(), moverCount: 0, previousSkinOwners: new Map(), previousSkinFrame: 0, pipelines: {},
     instanced: new Map(), trackInstances: false, instancedVelocityDraws: 0, instancedMaskDraws: 0, untrackedMovers: 0, instUniform: null,
   };
   return {
@@ -917,6 +936,6 @@ function wgpuCreateTemporalAA(resources: () => any) {
       taaUpscaled: st.upscale ? 1 : 0, taaRenderWidth: st.width, taaRenderHeight: st.height,
       taaOutputWidth: st.outputWidth, taaOutputHeight: st.outputHeight, taaJitterPhases: st.jitterPhases,
     }; },
-    dispose: function() { taaDestroyTargets(st); for (const b of [st.paramBuffer, st.moverBuffer, st.rcasBuffer, st.instUniform]) b?.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); st.instanced.forEach(taaReleaseInstance); st.instanced.clear(); st.instUniform = null; st.previousSkinOwners?.forEach((owner: any) => { try { owner?._gosxTAAPreviousSkin?.destroy(); } catch (_e) {} if (owner) owner._gosxTAAPreviousSkin = owner._gosxTAAPreviousSkinDevice = null; }); st.previousSkinOwners?.clear(); },
+    dispose: function() { taaDestroyTargets(st); for (const b of [st.paramBuffer, st.moverBuffer, st.rcasBuffer, st.instUniform]) b?.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); st.instanced.forEach(taaReleaseInstance); st.instanced.clear(); st.instUniform = null; st.previousSkinOwners?.forEach((record: any, owner: any) => taaReleasePreviousSkin(st, owner, record)); st.previousSkinOwners?.clear(); },
   };
 }

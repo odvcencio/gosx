@@ -4019,8 +4019,8 @@ function makeFakeGPUDevice(options) {
   const renderBundles = Boolean(options && options.renderBundles);
   // zeroFrameStamps models Metal: an empty compute pass writes 0 for its stamps.
   const zeroFrameStamps = Boolean(options && options.zeroFrameStamps);
-  // passStampsMS replaces the per-pass ramp below: six stamps in ms (shadow
-  // begin and end, main begin and end, frame-end marker begin and end).
+  // passStampsMS replaces the per-pass ramp below: up to sixteen stamps in ms
+  // (the first shadow, main/frame markers, then three additional shadows).
   const passStampsMS = options && Array.isArray(options.passStampsMS) ? options.passStampsMS : null;
   function validateBindGroupLayoutDesc(desc) {
     if (!validateBindings) return;

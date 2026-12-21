@@ -63,7 +63,7 @@ type BufferWrite = { buf: MockBuffer; offset: number; byteLength: number; bytes:
 type GPUCommandBuffer = { encoderId: number };
 type Dispatch = [number, number, number];
 
-type ComputeRecord = { label?: string; dispatches: Dispatch[]; pipelines: MockComputePipeline[]; bindGroups: {i: number; bg: MockObject}[]; ended?: boolean };
+type ComputeRecord = { label?: string; timestampWrites?: unknown; dispatches: Dispatch[]; pipelines: MockComputePipeline[]; bindGroups: {i: number; bg: MockObject}[]; ended?: boolean };
 type RenderRecord = { label?: string; desc: Descriptor; pipelines: MockRenderPipeline[]; bindGroups: {i: number; bg: MockObject; dyn?: number[]}[]; vertexBuffers: {slot: number; buf: MockBuffer; off?: number; size?: number}[]; indexBuffers: {buf: MockBuffer; fmt: string}[]; draws: ({type: "draw"; v: number; inst: number; fv: number; fi: number} | {type: "drawIndexed"; ic: number; inst: number})[]; ended?: boolean };
 
 function makeMockWebGPUDevice() {
@@ -177,7 +177,7 @@ function makeMockWebGPUDevice() {
         id: nextId++,
         desc,
         beginComputePass(passDesc: Descriptor = {}) {
-          const rec: ComputeRecord = { label: passDesc?.label, dispatches: [], pipelines: [], bindGroups: [] };
+          const rec: ComputeRecord = { label: passDesc?.label, timestampWrites: passDesc?.timestampWrites, dispatches: [], pipelines: [], bindGroups: [] };
           state.computePasses.push(rec);
           return {
             setPipeline(p: MockComputePipeline) { rec.pipelines.push(p); },
@@ -721,7 +721,7 @@ test("async createValidatedPipeline placeholders resolve via requirePipeline wit
   host.dispose();
 });
 
-test("shared compute pass, zero steady-state geometry rebuilds, and cached parsed weights", async () => {
+test("shared compute pass timing, zero steady-state geometry rebuilds, and cached parsed weights", async () => {
   const cfgObj = {
     arch: "nedo_v4",
     latent_dim: 16,
@@ -842,7 +842,18 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
       };
     },
   });
-  const bundle = {
+  const timingState: any = s.timingState;
+  const timestampWrites: unknown[] = [];
+  const passTimingSlot = {
+    slot: { deformableTicks: 0 },
+    deformableStamp(tick: number) {
+      const writes = { querySet: { tick }, beginningOfPassWriteIndex: tick * 2, endOfPassWriteIndex: tick * 2 + 1 };
+      timestampWrites.push(writes);
+      return writes;
+    },
+  };
+  timingState.gpuPassTimingSlot = passTimingSlot;
+  const bundle: any = {
     environment: { exposure: 1.0, ambientIntensity: 0.2 },
     lights: [
       { kind: "directional", directionX: -0.5, directionY: -1, directionZ: -0.4, intensity: 2.5, color: "#fff4e0" },
@@ -867,6 +878,9 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   host.syncAndStep(enc1, bundle, 1 / 60, {});
   assert.equal(meshBuilds, 2, "must build geometry once per deformable on initial sync");
   assert.equal(state.computePasses.length, 1, "two active deformables must share ONE compute pass");
+  assert.equal(state.computePasses[0]!.label, "gosx-deformable-shared-step-0");
+  assert.equal(state.computePasses[0]!.timestampWrites, timestampWrites[0]);
+  assert.equal(passTimingSlot.slot.deformableTicks, 1);
   assert.equal(host.stats.lastPassesEncoded, 1);
 
   await new Promise((r) => setTimeout(r, 20));
@@ -874,9 +888,47 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   assert.equal(parseCalls, 1, "shared weight payload must be parsed only once for both systems");
 
   const enc2 = device.createCommandEncoder({ label: "shared-f2" });
+  passTimingSlot.slot.deformableTicks = 0;
+  timestampWrites.length = 0;
   host.syncAndStep(enc2, bundle, 1 / 60, {});
   assert.equal(meshBuilds, 2, "steady frame must perform 0 redundant buildClothMeshData calls");
   assert.ok(host.stats.pipelineCacheHits > 0, "second deformable must hit device compute pipeline cache");
+  assert.equal(passTimingSlot.slot.deformableTicks, 1, "successful shared tick increments the timing slot even when per-frame reset");
+
+  passTimingSlot.slot.deformableTicks = 0;
+  timestampWrites.length = 0;
+  const multiTickStart = state.computePasses.length;
+  host.syncAndStep(device.createCommandEncoder({ label: "shared-multi-tick" }), bundle, 3 / 60, {});
+  const multiTickPasses = state.computePasses.slice(multiTickStart);
+  assert.deepEqual(multiTickPasses.map((pass) => pass.label), [
+    "gosx-deformable-shared-step-0", "gosx-deformable-shared-step-1", "gosx-deformable-shared-step-2",
+  ]);
+  assert.equal(passTimingSlot.slot.deformableTicks, 3);
+  assert.deepEqual(timestampWrites.map((writes: any) => writes.querySet.tick), [0, 1, 2]);
+  assert.equal(new Set(timestampWrites).size, 3, "each shared tick gets a unique timestampWrites object");
+  assert.deepEqual(multiTickPasses.map((pass) => pass.timestampWrites), timestampWrites);
+  const multiTickDispatches = multiTickPasses.flatMap((pass) => pass.dispatches);
+
+  delete timingState.gpuPassTimingSlot;
+  const noTimingStart = state.computePasses.length;
+  host.syncAndStep(device.createCommandEncoder({ label: "shared-no-timing" }), bundle, 3 / 60, {});
+  const noTimingPasses = state.computePasses.slice(noTimingStart);
+  assert.equal(noTimingPasses.length, 3);
+  assert.ok(noTimingPasses.every((pass) => pass.timestampWrites === undefined));
+  assert.deepEqual(noTimingPasses.flatMap((pass) => pass.dispatches), multiTickDispatches, "timestamps must not change shared dispatch behavior");
+
+  timingState.gpuPassTimingSlot = passTimingSlot;
+  timingState.gpuTiming = true;
+  timingState.gpuFrameTimerUnusable = false;
+  passTimingSlot.slot.deformableTicks = 0;
+  timestampWrites.length = 0;
+  const inlineStart = state.computePasses.length;
+  host.syncAndStep(device.createCommandEncoder({ label: "shared-inline-conflict" }), bundle, 3 / 60, {});
+  const inlinePasses = state.computePasses.slice(inlineStart);
+  assert.equal(passTimingSlot.slot.deformableTicks, 3);
+  assert.equal(timestampWrites.length, 0, "inline GPU timing conflict must not add shared-pass timestamps");
+  assert.ok(inlinePasses.every((pass) => !String(pass.label).startsWith("gosx-deformable-shared-step-") || pass.timestampWrites === undefined));
+  assert.deepEqual(inlinePasses.flatMap((pass) => pass.dispatches), multiTickDispatches, "inline timing conflict must preserve shared dispatch behavior");
 
   // The fixture checkpoint contains zeros. Clearing its URL must restore the exact
   // deterministic fallback pack on this system without rebuilding its geometry.
@@ -893,6 +945,60 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   assert.ok(rec1 && rec2);
   assert.equal(rec1.doubleSided, true);
   assert.equal(rec2.doubleSided, true);
+
+  // Keep the one-active coverage after the original mesh-build assertions: disabling
+  // and re-enabling a system may rebuild its geometry.
+  timingState.gpuTiming = false;
+  delete timingState.gpuFrameTimerUnusable;
+  bundle.deformables[1]!.enabled = false;
+  delete timingState.gpuPassTimingSlot;
+  passTimingSlot.slot.deformableTicks = 0;
+  const oneActiveStart = state.computePasses.length;
+  host.syncAndStep(device.createCommandEncoder({ label: "one-active-untimed" }), bundle, 1 / 60, {});
+  const oneActiveUntimedPasses = state.computePasses.slice(oneActiveStart);
+  assert.equal(host.activeCount(), 1);
+  assert.equal(passTimingSlot.slot.deformableTicks, 0, "uninstalled timing slot must not record deformable ticks");
+  assert.equal(oneActiveUntimedPasses.length, 1);
+  assert.ok(oneActiveUntimedPasses.every((pass) => pass.timestampWrites === undefined));
+  const oneActiveDispatches = oneActiveUntimedPasses.flatMap((pass) => pass.dispatches);
+
+  const oneActiveUntimedMultiStart = state.computePasses.length;
+  host.syncAndStep(device.createCommandEncoder({ label: "one-active-untimed-multi-tick" }), bundle, 3 / 60, {});
+  const oneActiveUntimedMultiPasses = state.computePasses.slice(oneActiveUntimedMultiStart);
+  assert.equal(oneActiveUntimedMultiPasses.length, 3, "single active system keeps one compute pass per untimed tick");
+
+  timingState.gpuPassTimingSlot = passTimingSlot;
+  timestampWrites.length = 0;
+  passTimingSlot.slot.deformableTicks = 0;
+  const oneActiveTimedStart = state.computePasses.length;
+  host.syncAndStep(device.createCommandEncoder({ label: "one-active-timed" }), bundle, 3 / 60, {});
+  const oneActiveTimedPasses = state.computePasses.slice(oneActiveTimedStart);
+  assert.equal(passTimingSlot.slot.deformableTicks, 3);
+  assert.equal(oneActiveTimedPasses.length, 3, "single batched system keeps one existing compute pass per tick");
+  assert.equal(timestampWrites.length, 3, "single batched system gets one timestamp pair per tick");
+  assert.deepEqual(timestampWrites.map((writes: any) => writes.querySet.tick), [0, 1, 2]);
+  assert.equal(new Set(timestampWrites).size, 3);
+  assert.deepEqual(oneActiveTimedPasses.map((pass) => pass.timestampWrites), timestampWrites);
+  assert.deepEqual(
+    oneActiveTimedPasses.map((pass) => pass.dispatches),
+    oneActiveUntimedMultiPasses.map((pass) => pass.dispatches),
+    "single-system timestamps must preserve each batched tick's dispatches",
+  );
+
+  timingState.gpuTiming = true;
+  timingState.gpuFrameTimerUnusable = false;
+  timestampWrites.length = 0;
+  passTimingSlot.slot.deformableTicks = 0;
+  const oneActiveInlineStart = state.computePasses.length;
+  host.syncAndStep(device.createCommandEncoder({ label: "one-active-inline-conflict" }), bundle, 1 / 60, {});
+  const oneActiveInlinePasses = state.computePasses.slice(oneActiveInlineStart);
+  assert.equal(passTimingSlot.slot.deformableTicks, 1);
+  assert.equal(timestampWrites.length, 0, "inline timing must suppress the single-system timestamp pair");
+  assert.ok(oneActiveInlinePasses.every((pass) => pass.timestampWrites === undefined));
+  assert.deepEqual(oneActiveInlinePasses.flatMap((pass) => pass.dispatches), oneActiveDispatches);
+
+  bundle.deformables[1]!.enabled = true;
+  delete timingState.gpuPassTimingSlot;
 
   host.dispose();
 });

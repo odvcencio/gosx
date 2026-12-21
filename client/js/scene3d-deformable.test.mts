@@ -780,6 +780,102 @@ test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, an
   assert.ok(tet.invMass[0] > 0 && tet.invMass[4] > 0);
 });
 
+test("nedo_global_mean uses bounded ordered 32-read blocks with scalar f32 tails", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  api.createDeformableSystem(mock.device, cloth, {
+    substeps: 1,
+    iterations: 1,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+  });
+  const module = mock.state.shaderModules.find(
+    (m) => typeof m.desc.code === "string" && m.desc.code.includes("fn nedo_global_mean"),
+  );
+  if (!module) throw new Error("missing nedo_global_mean shader module");
+  const code = module.desc.code as string;
+  const body = code.match(/fn nedo_global_mean\([\s\S]*?\n\}/)?.[0];
+  assert.ok(body, "expected the actual compiled nedo_global_mean WGSL source");
+  assert.match(body, /if \(c >= u\.latent_dim \|\| u\.num_verts == 0u\) \{ return; \}/);
+  assert.match(body, /if \(u\.num_verts - i >= 32u\) \{/);
+  assert.match(body, /if \(i >= u\.num_verts\) \{ break; \}/);
+
+  const loads = [...body.matchAll(/let x(\d+) = v_in\[([^\]]+)\];/g)];
+  assert.equal(loads.length, 32, "full blocks must load exactly 32 scalar values");
+  const loopGuard = body.indexOf("if (i >= u.num_verts)");
+  const blockGuard = body.indexOf("if (u.num_verts - i >= 32u)");
+  assert.ok(loopGuard >= 0 && loopGuard < blockGuard && blockGuard < loads[0]!.index!, "bounds guards precede every block load");
+  const offsets = Array.from({ length: 32 }, (_, i) =>
+    i === 0 ? "base" : `base + ${i}u * u.latent_dim`,
+  );
+  assert.deepEqual(loads.map((m) => [Number(m[1]), m[2]]), offsets.map((offset, i) => [i, offset]));
+  assert.ok(loads.some((m) => m[1] === "10"), "multi-digit load indices are included");
+  const loadEnd = Math.max(...loads.map((m) => m.index! + m[0].length));
+  let consumeAt = loadEnd;
+  for (let i = 0; i < 32; i++) {
+    const consume = `sum = sum + x${i};`;
+    const next = body.indexOf(consume, consumeAt);
+    assert.ok(next >= consumeAt, `expected ordered f32 addition for x${i}`);
+    consumeAt = next + consume.length;
+  }
+  assert.match(body, /else \{\s*sum = sum \+ v_in\[base\];\s*i = i \+ 1u;/);
+  assert.match(body, /i = i \+ 32u;\s*base = base \+ 32u \* u\.latent_dim;/);
+  assert.ok(body.includes("base = base + u.latent_dim;"), "scalar tail advances by one interleaved row");
+
+  const scalarMean = (data: Float32Array, verts: number, dim: number, channel: number) => {
+    let sum = Math.fround(0);
+    for (let v = 0; v < verts; v++) sum = Math.fround(sum + data[v * dim + channel]!);
+    return Math.fround(sum / verts);
+  };
+  const blockedMean = (data: Float32Array, verts: number, dim: number, channel: number, blockSize: number) => {
+    let sum = Math.fround(0);
+    let base = channel;
+    let i = 0;
+    while (i < verts) {
+      if (verts - i >= blockSize) {
+        const block = Array.from({ length: blockSize }, (_, lane) => data[base + lane * dim]!);
+        for (const value of block) sum = Math.fround(sum + value);
+        i += blockSize;
+        base += blockSize * dim;
+      } else {
+        sum = Math.fround(sum + data[base]!);
+        i++;
+        base += dim;
+      }
+    }
+    return Math.fround(sum / verts);
+  };
+  const pattern = [16777216, 1, -16777216, 0.25, -0.125, 3, -2, 0.5, 1e-8];
+  for (const verts of [1, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65]) {
+    const data = new Float32Array(verts * 3);
+    for (let v = 0; v < verts; v++) data[v * 3 + 1] = pattern[v % pattern.length]!;
+    assert.equal(blockedMean(data, verts, 3, 1, 32), scalarMean(data, verts, 3, 1), `32-read vertex boundary ${verts}`);
+  }
+  for (const verts of [1, 3, 7, 8, 9, 15, 16, 17, 31]) {
+    const data = new Float32Array(verts * 3);
+    for (let v = 0; v < verts; v++) data[v * 3 + 1] = pattern[v % pattern.length]!;
+    assert.equal(blockedMean(data, verts, 3, 1, 8), scalarMean(data, verts, 3, 1), `8-read vertex boundary ${verts}`);
+  }
+  const cancel = new Float32Array([16777216, 1, -16777216]);
+  assert.equal(scalarMean(cancel, 3, 1, 0), 0, "ascending f32 accumulation must preserve cancellation order");
+  assert.equal(blockedMean(cancel, 3, 1, 0, 32), 0);
+  const cancelBlock8 = new Float32Array([16777216, 1, -16777216, 0, 0, 0, 0, 0]);
+  assert.equal(scalarMean(cancelBlock8, 8, 1, 0), 0);
+  assert.equal(blockedMean(cancelBlock8, 8, 1, 0, 8), 0, "8-read block retains ascending cancellation order");
+  const cancelBlock32 = new Float32Array(32);
+  cancelBlock32.set([16777216, 1, -16777216]);
+  assert.equal(scalarMean(cancelBlock32, 32, 1, 0), 0);
+  assert.equal(blockedMean(cancelBlock32, 32, 1, 0, 32), 0, "32-read block retains ascending cancellation order");
+  const cancelMulti = new Float32Array(65);
+  cancelMulti.set([16777216, 1, -16777216]);
+  cancelMulti.set([16777216, 1, -16777216], 32);
+  cancelMulti[64] = 0.5;
+  assert.equal(scalarMean(cancelMulti, 65, 1, 0), Math.fround(0.5 / 65));
+  assert.equal(blockedMean(cancelMulti, 65, 1, 0, 32), Math.fround(0.5 / 65), "multiple full blocks and a scalar tail preserve f32 order");
+});
+
 test("cloth system dispatches NeDO v4 + Elio cloth/DAT/collider passes, exports VERTEX|STORAGE buffers, and chunks > 48 passes", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
   const { positions, triangles, pinned } = makeClothGrid3x3();

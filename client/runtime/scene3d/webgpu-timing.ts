@@ -1,20 +1,14 @@
   // Per-pass GPU timing.
-  // These optional pass counters describe shadow and main draws only.
+  // These optional pass counters describe shadow and main draws, plus diagnostic compute ticks.
   // The frame timer also includes compute, water, picking and post effects.
   // Slot layout, per ring entry:
-  //   0 shadow begin   1 shadow end   2 main begin   3 main end
-  //   4, 5 the frame-end marker: an empty render pass that loads and stores
-  //   the presented image after post-processing. Because it reads what post
-  //   wrote, the GPU runs it after post; an independent pass is not ordered on
-  //   tile GPUs (Apple), where a one-texel stamp pass ran early. 5 minus the
-  //   first stamped begin is the frame from the shadow pass to the image.
-  //   6, 7 the skinning compute pass (gosx-elio-skin-lbs), the work before the
-  //   shadow pass that every animated model needs. It has dispatches, so Metal
-  //   writes real stamps (it writes 0 for an empty compute pass). Reported on
-  //   its own (skinMS), and as the span from its begin to the marker's end
-  //   (submittedMS); the governor keeps the frame span.
-  //   8 Elio cluster preparation begin   9 Elio grid build end
-  const SCENE_WEBGPU_PASS_STAMPS = 10;
+  //   0, 1 first shadow begin/end; 2, 3 main begin/end
+  //   4, 5 frame-end marker; 6, 7 skinning; 8, 9 cluster preparation
+  //   10, 11 second shadow; 12, 13 third shadow; 14, 15 fourth shadow
+  //   16..21 three deformable compute ticks, each a begin/end pair
+  // The original 0..15 assignments remain stable; each ring entry reserves
+  // six additional stamps for optional deformable tick diagnostics.
+  const SCENE_WEBGPU_PASS_STAMPS = 22;
   const SCENE_WEBGPU_PASS_RING = 3;
 
   function ensureGPUTiming(timingState: any, device: any) {
@@ -212,7 +206,11 @@
         var resolve = device.createBuffer({ label: "gosx-pass-timing-resolve", size: sz, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
         var readback = device.createBuffer({ label: "gosx-pass-timing-readback", size: sz, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         buffers.push(resolve, readback);
-        slots.push({ resolve, readback, pending: false, mapping: false, frameSeq: 0, hasShadow: false, hasFrameEnd: false, hasSkin: false });
+        slots.push({
+          resolve, readback, pending: false, mapping: false, frameSeq: 0,
+          hasShadow: false, shadowCount: 0, hasFrameEnd: false, hasSkin: false,
+          deformableTicks: 0, deformableStampMask: 0,
+        });
       }
       if (timingState.mount) timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-timing", "pending");
       return (timingState.gpuPassTiming = { querySet, slots });
@@ -230,7 +228,6 @@
   // readback is still in flight.
   function beginGPUPassTimingFrame(timingState: any, device: any) {
     timingState.gpuPassTimingSlot = null;
-    timingState.gpuPassTimingShadowUsed = false;
     var timing = ensureGPUPassTiming(timingState, device);
     if (!timing) return;
     var start = timingState.gpuTimingFrameSeq % timing.slots.length;
@@ -239,10 +236,23 @@
       var slot = timing.slots[index];
       if (!slot || slot.pending || slot.mapping) continue;
       slot.hasShadow = false;
+      slot.shadowCount = 0;
       slot.hasFrameEnd = false;
       slot.hasSkin = false;
       slot.hasCluster = false;
-      timingState.gpuPassTimingSlot = { timing: timing, slot: slot, index: index };
+      slot.deformableTicks = 0;
+      slot.deformableStampMask = 0;
+      var token: any = { timing: timing, slot: slot, index: index };
+      // Calling this opts the corresponding dispatch range into readback.
+      token.deformableStamp = function(tick: number) {
+        if (!Number.isInteger(tick) || tick < 0 || tick >= 3) return undefined;
+        if (slot.deformableStampMask & (1 << tick)) return undefined;
+        slot.deformableStampMask |= 1 << tick;
+        // The host alone records completed ticks after successful work.
+        var pairBase = index * SCENE_WEBGPU_PASS_STAMPS + 16 + tick * 2;
+        return { querySet: timing.querySet, beginningOfPassWriteIndex: pairBase, endOfPassWriteIndex: pairBase + 1 };
+      };
+      timingState.gpuPassTimingSlot = token;
       return;
     }
   }
@@ -250,19 +260,17 @@
   // gpuPassTimestampWrites returns the timestampWrites field for one pass, or
   // null. Spread it into the beginRenderPass descriptor only when it is not
   // null: a null field is a validation error on some implementations.
-  //
-  // Only the FIRST shadow pass is stamped. A second directional light opens a
-  // second shadow pass, and the ring holds one pair, so stamping both would
-  // report the second pass and hide the first.
   function gpuPassTimestampWrites(timingState: any, passName: any) {
     var ps = timingState.gpuPassTimingSlot;
     if (!ps) return null;
     var base = ps.index * SCENE_WEBGPU_PASS_STAMPS, o: any = { querySet: ps.timing.querySet };
     if (passName === "shadow") {
-      if (timingState.gpuPassTimingShadowUsed) return null;
-      timingState.gpuPassTimingShadowUsed = ps.slot.hasShadow = true;
-      o.beginningOfPassWriteIndex = base;
-      o.endOfPassWriteIndex = base + 1;
+      var shadowOrdinal = ps.slot.shadowCount++;
+      if (shadowOrdinal >= 4) return null;
+      ps.slot.hasShadow = true;
+      var shadowBase = shadowOrdinal === 0 ? 0 : 8 + shadowOrdinal * 2;
+      o.beginningOfPassWriteIndex = base + shadowBase;
+      o.endOfPassWriteIndex = base + shadowBase + 1;
       return o;
     }
     if (passName === "main") { o.beginningOfPassWriteIndex = base + 2; o.endOfPassWriteIndex = base + 3; return o; }
@@ -344,7 +352,7 @@
     }
   }
 
-  // recordGPUPassSample turns four raw timestamps into milliseconds. A zero or
+  // recordGPUPassSample turns raw timestamps into milliseconds. A zero or
   // decreasing pair means the implementation did not write that stamp, so the
   // reading is dropped rather than published as 0.
   function recordGPUPassSample(timingState: any, slot: any, values: any) {
@@ -353,9 +361,53 @@
       if (end <= begin) return -1;
       return Number(end - begin) / 1000000;
     };
-    var shadowMS = slot.hasShadow ? toMS(values[0], values[1]) : 0;
+    var shadowMS = slot.hasShadow ? toMS(values[0], values[1]) : -1;
     var mainMS = toMS(values[2], values[3]);
+    var shadowValid = 0, earliestShadowBegin: any = null, latestShadowEnd: any = null;
+    var shadow2MS = -1, shadow3MS = -1, shadow4MS = -1;
+    var stampedShadows = Math.min(slot.shadowCount, 4);
+    for (var si = 0; si < stampedShadows; si++) {
+      var shadowPair = si === 0 ? 0 : 8 + si * 2;
+      var shadowBegin = values[shadowPair], shadowEnd = values[shadowPair + 1];
+      var shadowDuration = toMS(shadowBegin, shadowEnd);
+      if (si === 1) shadow2MS = shadowDuration;
+      else if (si === 2) shadow3MS = shadowDuration;
+      else if (si === 3) shadow4MS = shadowDuration;
+      if (shadowDuration < 0) continue;
+      shadowValid++;
+      if (earliestShadowBegin === null || shadowBegin < earliestShadowBegin) earliestShadowBegin = shadowBegin;
+      if (latestShadowEnd === null || shadowEnd > latestShadowEnd) latestShadowEnd = shadowEnd;
+    }
+    var completeShadows = slot.shadowCount > 0 && slot.shadowCount <= 4 && shadowValid === slot.shadowCount;
+    var shadowSpanMS = completeShadows ? toMS(earliestShadowBegin, latestShadowEnd) : -1;
+    var preMainMS = completeShadows && values[2] >= values[0] ? Number(values[2] - values[0]) / 1000000 : -1;
+    var shadowMainGapMS = completeShadows && latestShadowEnd <= values[2] ? Number(values[2] - latestShadowEnd) / 1000000 : -1;
     if (mainMS < 0) return;
+    var deformableTicks = Number(slot.deformableTicks);
+    var deformableMask = Number(slot.deformableStampMask);
+    var deformableExpectedMask = Number.isInteger(deformableTicks) && deformableTicks >= 1 && deformableTicks <= 3 ? (1 << deformableTicks) - 1 : 0;
+    var deformableMS = -1;
+    if (deformableExpectedMask && deformableMask === deformableExpectedMask) {
+      var deformableValid = true;
+      for (var di = 0; di < deformableTicks; di++) {
+        var deformableBegin = values[16 + di * 2], deformableEnd = values[17 + di * 2];
+        if (deformableBegin === undefined || deformableBegin === null || deformableEnd <= deformableBegin) { deformableValid = false; break; }
+      }
+      if (deformableValid) deformableMS = toMS(values[16], values[15 + deformableTicks * 2]);
+    }
+    if (timingState.mount) {
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-count", String(slot.shadowCount));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-valid", String(shadowValid));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-2-ms", shadow2MS < 0 ? "" : shadow2MS.toFixed(3));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-3-ms", shadow3MS < 0 ? "" : shadow3MS.toFixed(3));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-4-ms", shadow4MS < 0 ? "" : shadow4MS.toFixed(3));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-span-ms", shadowSpanMS < 0 ? "" : shadowSpanMS.toFixed(3));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-pre-main-ms", preMainMS < 0 ? "" : preMainMS.toFixed(3));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-main-gap-ms", shadowMainGapMS < 0 ? "" : shadowMainGapMS.toFixed(3));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-frame-seq", String(slot.frameSeq));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-deformable-ticks", Number.isInteger(deformableTicks) && deformableTicks >= 0 ? String(deformableTicks) : "");
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-deformable-ms", deformableMS < 0 ? "" : deformableMS.toFixed(3));
+    }
     // The whole-scene span runs from the first stamped pass to the end of the
     // main pass, so it includes the gap between passes — which is real GPU
     // time the frame spent.
@@ -396,7 +448,7 @@
       if (timingState.mount) timingState.queue("data-gosx-scene3d-webgpu-gpu-ms", governed.toFixed(3));
     }
     if (timingState.mount) {
-      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-ms", timingState.lastGPUPassSample.shadowMS.toFixed(3));
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-shadow-ms", shadowMS < 0 ? "" : shadowMS.toFixed(3));
       timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-main-ms", timingState.lastGPUPassSample.mainMS.toFixed(3));
       timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-scene-ms", timingState.lastGPUPassSample.sceneMS.toFixed(3));
       if (frameMS > 0) {

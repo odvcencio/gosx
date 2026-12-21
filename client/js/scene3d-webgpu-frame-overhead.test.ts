@@ -45,6 +45,29 @@ async function setup({ zeroFrameStamps = false, post = false, timing = false, op
   return { ...h, bundle, frame, resolves, writes, setNow(time) { now = time; } };
 }
 
+/** @param {any} h @param {(time: number) => Promise<any>} frame @param {(suffix: string) => string | null} attr @param {number} time @param {number} afterSeq @param {number} expectedCount @param {string[]} durationAttrs */
+async function waitForPassReadback(h, frame, attr, time, afterSeq, expectedCount, durationAttrs = []) {
+  let sample;
+  let actualCount;
+  let seq;
+  for (let i = 0; i < 10; i++) {
+    await frame(time + i * 300);
+    sample = h.renderer.getGPUPassTiming();
+    const rawSeq = attr("frame-seq");
+    seq = rawSeq === null || rawSeq.trim() === "" ? NaN : Number(rawSeq);
+    actualCount = attr("shadow-count");
+    const count = actualCount === null || actualCount.trim() === "" ? NaN : Number(actualCount);
+    const hasDurations = durationAttrs.every(suffix => {
+      const value = attr(suffix);
+      return value !== null && value !== "";
+    });
+    if (Number.isSafeInteger(seq) && seq > afterSeq && Number.isSafeInteger(count) && count === expectedCount && hasDurations) {
+      return { frameSeq: seq, timingSample: sample };
+    }
+  }
+  assert.fail(`the shadow pass attributes did not arrive within ten frames: expected count=${expectedCount}, actual count=${actualCount}, seq=${seq}, timing sample=${JSON.stringify(sample)}`);
+}
+
 test("WebGPU bloom and tone mapping present in seven render passes", async () => {
   const h = await setup({ post: true });
   try {
@@ -64,7 +87,75 @@ for (const optIn of [false, true]) test(`WebGPU per-pass query resolves require 
     await h.frame(192);
     const resolves = h.resolves.slice(before);
     assert.ok(resolves.includes(2), "adaptive quality retains frame timestamps");
-    assert.equal(resolves.includes(10), optIn);
+    assert.equal(resolves.includes(22), optIn);
+  } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU timestamps report all shadow cascades and clear after an unshadowed frame", async () => {
+  const h = await setup({ timing: true, optIn: true,
+    // Query pairs: shadow 1 at 0/1, main at 2/3, marker at 4/5,
+    // skinning at 6/7, cluster at 8/9, shadows 2-4 at 10/11, 12/13 and 14/15,
+    // plus three NeDO telemetry pairs at 16/17, 18/19 and 20/21.
+    passStampsMS: [1, 2, 40, 50, 55, 60, 61, 62, 63, 64, 10, 13, 20, 24, 30, 35, 65, 66, 67, 68, 69, 70],
+  });
+  try {
+    h.bundle.camera.mode = "perspective";
+    assert.ok(h.bundle.camera.fov > 0, "shadow cascades need a perspective camera");
+    assert.notEqual(h.bundle.camera.kind, "orthographic", "shadow cascades do not run for an orthographic camera");
+    assert.notEqual(h.bundle.camera.mode, "ortho2d", "shadow cascades do not run for the 2D camera");
+    h.bundle.lights = [{ kind: "directional", directionX: 0.6, directionY: -0.8, directionZ: 0,
+      intensity: 1, castShadow: true, shadowCascades: 4, color: "#fff" }];
+    const attr = suffix => h.mount.getAttribute(`data-gosx-scene3d-webgpu-gpu-pass-${suffix}`);
+    let afterSeq = Number(attr("frame-seq"));
+    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) afterSeq = 0;
+    const waitForPass = async (time, expectedCount, durationAttrs = []) => {
+      const pass = await waitForPassReadback(h, h.frame, attr, time, afterSeq, expectedCount, durationAttrs);
+      afterSeq = pass.frameSeq;
+      return pass;
+    };
+    const shadowPass = await waitForPass(512, 4, ["shadow-2-ms", "shadow-3-ms", "shadow-4-ms", "shadow-span-ms", "pre-main-ms", "shadow-main-gap-ms"]);
+    assert.equal(attr("shadow-count"), "4", `shadow cascade count; actual count=${attr("shadow-count")}, seq=${attr("frame-seq")}, timing sample=${JSON.stringify(shadowPass.timingSample)}`);
+    assert.equal(attr("shadow-valid"), "4");
+    assert.equal(attr("shadow-2-ms"), "3.000");
+    assert.equal(attr("shadow-3-ms"), "4.000");
+    assert.equal(attr("shadow-4-ms"), "5.000");
+    assert.equal(attr("shadow-span-ms"), "34.000");
+    assert.equal(attr("pre-main-ms"), "39.000");
+    assert.equal(attr("shadow-main-gap-ms"), "5.000");
+    assert.ok(shadowPass.frameSeq > 0, "shadow attributes have an advancing sequence");
+
+    h.bundle.lights[0].castShadow = false;
+    const clearPass = await waitForPass(6000, 0);
+    assert.equal(attr("shadow-count"), "0");
+    assert.equal(attr("shadow-valid"), "0");
+    for (const suffix of ["shadow-2-ms", "shadow-3-ms", "shadow-4-ms", "shadow-span-ms", "pre-main-ms", "shadow-main-gap-ms"]) {
+      assert.equal(attr(suffix), "", `${suffix} clears without shadow passes`);
+    }
+    assert.ok(clearPass.frameSeq > shadowPass.frameSeq, "attributes advance after shadow lights are disabled");
+  } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU timestamps omit an invalid optional shadow pair", async () => {
+  const h = await setup({ timing: true, optIn: true,
+    passStampsMS: [1, 2, 40, 50, 55, 60, 61, 62, 63, 64, 10, 9, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74],
+  });
+  try {
+    h.bundle.camera.mode = "perspective";
+    assert.ok(h.bundle.camera.fov > 0, "shadow cascades need a perspective camera");
+    assert.notEqual(h.bundle.camera.kind, "orthographic", "shadow cascades do not run for an orthographic camera");
+    assert.notEqual(h.bundle.camera.mode, "ortho2d", "shadow cascades do not run for the 2D camera");
+    h.bundle.lights[0].shadowCascades = 2;
+    const attr = suffix => h.mount.getAttribute(`data-gosx-scene3d-webgpu-gpu-pass-${suffix}`);
+    let afterSeq = Number(attr("frame-seq"));
+    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) afterSeq = 0;
+    const matchedPass = await waitForPassReadback(h, h.frame, attr, 6000, afterSeq, 2);
+    assert.ok(matchedPass.frameSeq > afterSeq, "the shadow attributes advance within ten frames");
+    assert.equal(attr("shadow-count"), "2");
+    assert.equal(attr("shadow-valid"), "1");
+    assert.equal(attr("shadow-2-ms"), "");
+    assert.equal(attr("shadow-3-ms"), "");
+    assert.equal(attr("shadow-4-ms"), "");
+    assert.equal(attr("shadow-span-ms"), "", "incomplete shadow pairs have no complete span");
   } finally { h.renderer.dispose(); }
 });
 
@@ -242,7 +333,7 @@ test("gosx perf collects a GPU frame sample for every measured frame and opts in
     assert.equal(frames.length, 60);
     assert.equal(new Set(frames.map(e => e.detail.frameSeq)).size, 60);
     assert.equal(passes.length, 60, "delayed pass ring still yields one sample per steady frame");
-    assert.ok(h.resolves.slice(resolves).includes(10), "the pass ring reserves two cluster-build stamps");
+    assert.ok(h.resolves.slice(resolves).includes(22), "the pass ring reserves eleven timestamp pairs");
     assert.ok(passes.every(e => e.detail.clusterMS === -1), "an unused cluster timer reports no GPU duration");
     assert.ok(h.writes.filter(([name]) => name.endsWith("webgpu-gpu-ms")).length < 10);
   } finally { h.renderer.dispose(); }
@@ -331,4 +422,81 @@ test("On a tile GPU the governor sheds quality for a GPU-bound post chain and ke
     }
     assert.equal(q.state.activeTier !== initial, sheds, label);
   }
+});
+
+test("WebGPU deformable ticks publish reserved compute-pass durations", () => {
+  const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+  const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/webgpu-timing.ts"), "utf8");
+  const context = vm.createContext({
+    window: { __gosx_scene3d_webgpu_pass_timing: true },
+    performance: { now: () => 123 },
+    wgpuEmitGPUTiming() {},
+  });
+  vm.runInContext(transpileRuntimeSource("../runtime/scene3d/webgpu-timing.ts", source), context);
+
+  const attrs = new Map();
+  const reservationsStayedUncounted = [];
+  const duplicateReservationsRejected = [];
+  const duplicateReservationsPreservedCount = [];
+  const successfulTickCounts = [];
+  const publishedDurations = [];
+  const slot = {
+    pending: false, mapping: false, frameSeq: 1,
+    hasShadow: false, shadowCount: 0, hasFrameEnd: false, hasSkin: false, hasCluster: false,
+    deformableTicks: 0, deformableStampMask: 0,
+  };
+  const timingState = {
+    gpuTimingFrameSeq: 0,
+    gpuPassTiming: { querySet: {}, slots: [slot] },
+    mount: {},
+    queue(name, value) { attrs.set(name, value); },
+  };
+  const device = {};
+  const passAttr = suffix => attrs.get(`data-gosx-scene3d-webgpu-gpu-pass-${suffix}`);
+  const publish = (ticks, tickPairs) => {
+    context.beginGPUPassTimingFrame(timingState, device);
+    const token = timingState.gpuPassTimingSlot;
+    assert.ok(token, "a free preallocated slot is selected");
+    assert.equal(slot.deformableTicks, 0, "a new frame starts with no successful ticks");
+    const values = new Array(22).fill(0n);
+    values[2] = 1_000_000n;
+    values[3] = 5_000_000n;
+    for (let tick = 0; tick < ticks; tick++) {
+      const previousCount = slot.deformableTicks;
+      const writes = token.deformableStamp(tick);
+      assert.deepEqual([writes.beginningOfPassWriteIndex, writes.endOfPassWriteIndex], [16 + tick * 2, 17 + tick * 2]);
+      reservationsStayedUncounted.push(slot.deformableTicks === previousCount);
+      duplicateReservationsRejected.push(token.deformableStamp(tick) === undefined);
+      duplicateReservationsPreservedCount.push(slot.deformableTicks === previousCount);
+      token.slot.deformableTicks++;
+      values[16 + tick * 2] = BigInt(tickPairs[tick][0]);
+      values[17 + tick * 2] = BigInt(tickPairs[tick][1]);
+    }
+    successfulTickCounts.push(slot.deformableTicks);
+    context.recordGPUPassSample(timingState, slot, values);
+    publishedDurations.push([passAttr("deformable-ticks"), passAttr("deformable-ms")]);
+  };
+
+  publish(1, [[10_000_000, 12_000_000]]);
+  timingState.gpuTimingFrameSeq++;
+  publish(3, [[10_000_000, 11_000_000], [12_000_000, 14_000_000], [15_000_000, 18_000_000]]);
+
+  // Beginning a frame in the reused slot clears its previous stamp mask/count.
+  // With no successful tick this time, stale query values must not publish a duration.
+  timingState.gpuTimingFrameSeq++;
+  context.beginGPUPassTimingFrame(timingState, device);
+  assert.equal(slot.deformableTicks, 0);
+  assert.equal(slot.deformableStampMask, 0);
+  const staleValues = new Array(22).fill(0n);
+  staleValues[2] = 1_000_000n;
+  staleValues[3] = 5_000_000n;
+  staleValues[16] = 10_000_000n;
+  staleValues[17] = 18_000_000n;
+  context.recordGPUPassSample(timingState, slot, staleValues);
+  publishedDurations.push([passAttr("deformable-ticks"), passAttr("deformable-ms")]);
+  assert.deepEqual(reservationsStayedUncounted, [true, true, true, true], "reservations and duplicate attempts leave successful tick counts to the host");
+  assert.deepEqual(duplicateReservationsRejected, [true, true, true, true]);
+  assert.deepEqual(duplicateReservationsPreservedCount, [true, true, true, true]);
+  assert.deepEqual(successfulTickCounts, [1, 3]);
+  assert.deepEqual(publishedDurations, [["1", "2.000"], ["3", "8.000"], ["0", ""]]);
 });

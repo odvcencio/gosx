@@ -890,6 +890,8 @@ fn nedo_v4_encode_mlp(
 `;
 
   // Global-mean pooling of the encoded latents (one thread per channel).
+  const nedoGlobalMeanBlockLines = (line: (lane: number) => string): string =>
+    Array.from({ length: 32 }, (_, lane) => line(lane)).join("\n");
   const WGSL_NEDO_GLOBAL_MEAN = `${WGSL_NEDO_UNIFORMS}
 @group(0) @binding(0) var<uniform> u: NeDOUniforms;
 @group(0) @binding(1) var<storage, read> v_in: array<f32>;
@@ -899,8 +901,20 @@ fn nedo_global_mean(@builtin(global_invocation_id) gid: vec3<u32>) {
   let c = gid.x;
   if (c >= u.latent_dim || u.num_verts == 0u) { return; }
   var sum: f32 = 0.0;
-  for (var i: u32 = 0u; i < u.num_verts; i = i + 1u) {
-    sum = sum + v_in[i * u.latent_dim + c];
+  var base: u32 = c;
+  var i: u32 = 0u;
+  loop {
+    if (i >= u.num_verts) { break; }
+    if (u.num_verts - i >= 32u) {
+${nedoGlobalMeanBlockLines((lane) => `      let x${lane} = v_in[${lane === 0 ? "base" : `base + ${lane}u * u.latent_dim`}];`)}
+${nedoGlobalMeanBlockLines((lane) => `      sum = sum + x${lane};`)}
+      i = i + 32u;
+      base = base + 32u * u.latent_dim;
+    } else {
+      sum = sum + v_in[base];
+      i = i + 1u;
+      base = base + u.latent_dim;
+    }
   }
   g_mean[c] = sum / f32(u.num_verts);
 }

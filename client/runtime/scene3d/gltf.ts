@@ -1655,10 +1655,13 @@
 
   // Fold the weighted target deltas into FRESH primitive-local streams from
   // the immutable base — repeated applications can never accumulate.
-  function gltfFoldAnimatedMorphStreams(meta: any, weights: any) {
-    var positions = new Float32Array(meta.basePositions);
-    var normals = meta.baseNormals ? new Float32Array(meta.baseNormals) : null;
-    var tangents = meta.baseTangents ? new Float32Array(meta.baseTangents) : null;
+  function gltfFoldAnimatedMorphStreams(meta: any, weights: any, destinations?: any) {
+    var positions = destinations ? destinations.positions : new Float32Array(meta.basePositions);
+    if (destinations) positions.set(meta.basePositions);
+    var normals = meta.baseNormals ? (destinations ? destinations.normals : new Float32Array(meta.baseNormals)) : null;
+    if (normals && destinations) normals.set(meta.baseNormals);
+    var tangents = meta.baseTangents ? (destinations ? destinations.tangents : new Float32Array(meta.baseTangents)) : null;
+    if (tangents && destinations) tangents.set(meta.baseTangents);
     for (var t = 0; t < weights.length; t++) {
       var weight = weights[t];
       if (!isFinite(weight) || weight === 0) {
@@ -1782,13 +1785,43 @@
   // and the live vertices hold the body followed by the pieces. An empty list
   // restores the body alone.
   const GLTF_MERGE_STREAMS = [["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4], ["joints", 4], ["weights", 4], ["uvs1", 2], ["colors", 4]] as const;
+  function gltfDetachMergedMorphBody(entry: any) {
+    var v = entry.vertices, body = entry.body, detached: any = {};
+    if (!body) return detached;
+    for (const name of ["positions", "normals", "tangents"]) {
+      var stream = body[name], merged = v?.[name];
+      if (stream && merged && stream.buffer === merged.buffer && stream.byteLength < merged.byteLength) {
+        detached[name] = merged.buffer;
+      }
+    }
+    return detached;
+  }
+
   function gltfMergeGear(entry: any, pieces: any) {
     var v = entry.vertices;
     if (!entry.body) {
       entry.body = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, uvs1: v.uvs1, colors: v.colors, tangents: v.tangents, joints: v.joints, weights: v.weights, indices: v.indices };
     }
+    var detached = gltfDetachMergedMorphBody(entry);
     entry.tail = pieces || [];
     gltfRebuildMerged(entry);
+    var body = entry.body, last = entry.lastFolded, rebasedLast: any = null;
+    for (const [name, stride] of [["positions", 3], ["normals", 3], ["tangents", 4]] as any) {
+      var oldBuffer = detached[name], stream = body[name];
+      if (!oldBuffer || !stream) continue;
+      if (entry.tail.length && v[name]) {
+        body[name] = v[name].subarray(0, body.count * stride);
+      } else if (!entry.tail.length) {
+        body[name] = new Float32Array(stream);
+        v[name] = body[name];
+      }
+      var folded = last?.[name];
+      if (folded && folded.buffer === oldBuffer && folded.byteLength < oldBuffer.byteLength) {
+        if (!rebasedLast) rebasedLast = Object.assign({}, last);
+        rebasedLast[name] = body[name];
+      }
+    }
+    if (rebasedLast) entry.lastFolded = rebasedLast;
   }
 
   function gltfBuildMergedStream(parts: any[], total: number, name: string, stride: number) {
@@ -1864,6 +1897,64 @@
     v.count = total;
     v.immutable && v.revision++;
     gltfDropVertexCaches(v);
+  }
+
+  function gltfFoldMergedMorph(entry: any, meta: any, weights: any) {
+    var v = entry.vertices, body = entry.body, parts: any[] = [body].concat(entry.tail || []);
+    let total = body.count, length = 0;
+    if (parts.length < 2 || !Number.isInteger(body.count) || body.count < 0) return null;
+    for (let i = 1; i < parts.length; i++) {
+      const part = parts[i];
+      if (!Number.isInteger(part.count) || part.count < 0) return null;
+      total += part.count;
+    }
+    for (const part of parts) length += part.indices?.length || part.count;
+    var compatible = v.count === total;
+    for (const [name, stride] of GLTF_MERGE_STREAMS) {
+      if (name === "positions" || name === "normals" || name === "tangents") continue;
+      if (name === "uvs1" && !body.uvs1 || name === "colors" && !parts.some(part => part.colors)) continue;
+      if (!v[name] || v[name].length !== total * stride) compatible = false;
+    }
+    if (!parts.some(part => part.indices?.length)) {
+      if (v.indices !== body.indices) compatible = false;
+    } else if (!v.indices || v.indices.length !== length) compatible = false;
+    const positionLength = body.count * 3, tangentLength = body.count * 4;
+    if (!(meta.basePositions instanceof Float32Array) || meta.basePositions.length !== positionLength
+      || !(meta.baseNormals instanceof Float32Array) || meta.baseNormals.length !== positionLength
+      || !(meta.baseTangents instanceof Float32Array) || meta.baseTangents.length !== tangentLength
+      || !(body.positions instanceof Float32Array) || body.positions.length !== positionLength
+      || !(body.normals instanceof Float32Array) || body.normals.length !== positionLength
+      || !(body.tangents instanceof Float32Array) || body.tangents.length !== tangentLength) compatible = false;
+    if (!compatible) return null;
+
+    var merged: any = {};
+    for (const [name, stride] of [["positions", 3], ["normals", 3], ["tangents", 4]] as any) {
+      const out = new Float32Array(total * stride), tailStart = body.count * stride;
+      let at = tailStart;
+      for (let i = 1; i < parts.length; i++) {
+        const part = parts[i], n = part.count * stride, src = part[name];
+        if (src && src.length >= n) out.set(n === src.length ? src : src.subarray(0, n), at);
+        else if (name === "tangents") for (let j = at; j < at + n; j += 4) out[j] = out[j + 3] = 1;
+        else if (name === "normals") for (let j = at + 1; j < at + n; j += 3) out[j] = 1;
+        at += n;
+      }
+      merged[name] = out;
+    }
+    var folded = gltfFoldAnimatedMorphStreams(meta, weights, {
+      positions: merged.positions.subarray(0, positionLength),
+      normals: merged.normals.subarray(0, positionLength),
+      tangents: merged.tangents.subarray(0, tangentLength),
+    });
+    body.positions = folded.positions;
+    body.normals = folded.normals;
+    body.tangents = folded.tangents;
+    v.positions = merged.positions;
+    v.normals = merged.normals;
+    v.tangents = merged.tangents;
+    v.count = total;
+    v.immutable && v.revision++;
+    gltfDropVertexCaches(v);
+    return folded;
   }
 
   var GLTF_MORPH_CACHE_KEYS = ["_skinnedLocalBounds", "_localBounds", "_bounds"];
@@ -2030,14 +2121,19 @@
           entry.overrideFrom = undefined;
           continue;
         }
-        var skinnedFold = gltfFoldAnimatedMorphStreams(meta, effective);
+        var skinnedFold: any;
         if (entry.body) {
-          // Gear is merged into the vertices: the fold is the body part.
-          entry.body.positions = skinnedFold.positions;
-          entry.body.normals = skinnedFold.normals;
-          entry.body.tangents = skinnedFold.tangents;
-          gltfRebuildMergedMorph(entry);
+          // The common merged-gear path folds directly into fresh merged streams.
+          skinnedFold = gltfFoldMergedMorph(entry, meta, effective);
+          if (!skinnedFold) {
+            skinnedFold = gltfFoldAnimatedMorphStreams(meta, effective);
+            entry.body.positions = skinnedFold.positions;
+            entry.body.normals = skinnedFold.normals;
+            entry.body.tangents = skinnedFold.tangents;
+            gltfRebuildMergedMorph(entry);
+          }
         } else {
+          skinnedFold = gltfFoldAnimatedMorphStreams(meta, effective);
           entry.vertices.positions = skinnedFold.positions;
           entry.vertices.normals = skinnedFold.normals;
           entry.vertices.tangents = skinnedFold.tangents;

@@ -1221,6 +1221,7 @@
           const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
           const cachedW = solverMode === "gd" ? undefined : (modelUrl ? weightCache.get(modelUrl) : undefined);
           const inferredDim = inferLatentDimFromURL(modelUrl);
+          const batchComputePass = true;
           const createOpts: any = {
             kind: defKind,
             substeps: Number(solverIn.substeps ?? def.substeps) || undefined,
@@ -1247,7 +1248,7 @@
               plasticYieldAngle: Number.isFinite(Number(matIn.plasticYieldAngle ?? def.plasticYield ?? def.plasticYieldAngle)) ? Number(matIn.plasticYieldAngle ?? def.plasticYield ?? def.plasticYieldAngle) : undefined,
               plasticHardening: Number.isFinite(Number(matIn.plasticHardening ?? def.plasticHardening)) ? Number(matIn.plasticHardening ?? def.plasticHardening) : undefined,
             },
-            batchComputePass: true,
+            batchComputePass,
             fusedFastPath: true,
             uvs: geom.uvs,
             deferNeDOPipelines: Boolean(modelUrl) && solverMode !== "gd",
@@ -1309,6 +1310,7 @@
             configKey: nextConfigKey,
             center: geom.center,
             system,
+            batchComputePass,
             onDrawn,
             drawRecord,
             numVerts: meshData.numVerts,
@@ -1518,14 +1520,23 @@
         }
       }
       const canSharePass = stepQueue.length > 1 && typeof encoder.beginComputePass === "function";
+      // Every host-created system is configured with batchComputePass:true.
+      const singleBatchedSystem = stepQueue.length === 1 && stepQueue[0]!.entry.batchComputePass === true;
+      const passTiming = s.timingState?.gpuPassTimingSlot;
       let totalDispatches = 0;
       let totalPasses = 0;
       const effectiveTicks = stepQueue.length > 0 ? ticksToRun : 0;
       for (let tk = 0; tk < effectiveTicks; tk++) {
         const splatBridgesAfterStep: { bridge: any; item: any }[] = [];
         simClockTime += FIXED_STEP_DT;
+        const timestampWrites = !inlineTiming && typeof passTiming?.deformableStamp === "function" && (canSharePass || singleBatchedSystem)
+          ? passTiming.deformableStamp(tk)
+          : undefined;
         const sharedComputePass = canSharePass
-          ? encoder.beginComputePass({ label: "gosx-deformable-shared-step-" + tk })
+          ? encoder.beginComputePass({
+              label: "gosx-deformable-shared-step-" + tk,
+              ...(timestampWrites !== undefined ? { timestampWrites } : {}),
+            })
           : undefined;
         let tickDispatches = 0;
         let tickPasses = 0;
@@ -1544,6 +1555,7 @@
             damping: item.damping,
             inlineTiming,
             sharedComputePass,
+            timestampWrites: !sharedComputePass && singleBatchedSystem ? timestampWrites : undefined,
             skipSubstepCopy: true,
             pinTargets: item.pinTargets || undefined,
           });
@@ -1571,6 +1583,9 @@
           try { bridge.afterStep(encoder, item.entry.system.buffers().positions, item.entry.targetObjectId ?? item.entry.objectId); } catch { /* rendering can safely retain its undeformed fallback */ }
         }
         if (steppedThisTick) {
+          if (passTiming?.slot) {
+            passTiming.slot.deformableTicks = (Number(passTiming.slot.deformableTicks) || 0) + 1;
+          }
           totalDispatches += tickDispatches;
           totalPasses += canSharePass ? 1 : tickPasses;
         }

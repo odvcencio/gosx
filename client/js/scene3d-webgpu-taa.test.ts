@@ -165,6 +165,62 @@ test("a skinned mesh keeps one previous-skin copy on its owner while its draw re
   assert.strictEqual(owner._gosxTAAPreviousSkin, copies()[2]);
 });
 
+test("previous skin history is reclaimed after owner churn and a visibility grace period", () => {
+  const made = [];
+  const device = stubDevice(), create = device.createBuffer;
+  device.createBuffer = (desc) => {
+    const buffer = create(desc), destroy = buffer.destroy;
+    buffer.destroy = function() { this.destroyCalls = (this.destroyCalls || 0) + 1; destroy.call(this); };
+    made.push(buffer); return buffer;
+  };
+  const skin = { count: 4, outputBuffer: {} };
+  const temporal = api.wgpuCreateTemporalAA(() => ({
+    device, linearSampler: {}, materialGroup: () => ({}), previousSkin: (obj) => (obj.resourceOwner || obj)._gosxTAAPreviousSkin || null,
+    skinRecord: (obj) => obj.skinned ? skin : null, bindPositions: () => true, bindIndices: () => 0,
+  }));
+  const effects = [{ kind: "taa" }];
+  let now = 0;
+  const advance = (i, owners = [], active = true) => {
+    const selected = active ? effects : [];
+    const current = owners.map((owner) => ({ id: owner.id, skinned: true, resourceOwner: owner, modelMatrix: identity(), vertexCount: 4 }));
+    const encoder = stubEncoder([]);
+    temporal.beginFrame(selected, frame(identity(), { now: now += active ? 16 : 0 }));
+    temporal.capturePreviousSkins(encoder, current);
+    if (active) temporal.resolve(encoder, selected, { colorView: {}, colorFormat: "rgba16float", depthView: {}, samples: 1, objects: current, particles: [], frameGroup: {}, bundle: {} });
+  };
+
+  const first = { id: "visible" };
+  advance(0, [first]); advance(1, [first]);
+  const firstBuffer = first._gosxTAAPreviousSkin;
+  assert.ok(firstBuffer);
+  for (let i = 2; i < 121; i++) advance(i, [], false);
+  advance(121, [first]);
+  assert.strictEqual(first._gosxTAAPreviousSkin, firstBuffer, "a visible return inside the grace period retains valid motion history");
+  const protectedOwner = { id: "other-owner" };
+  advance(122, [protectedOwner]);
+  const protectedBuffer = protectedOwner._gosxTAAPreviousSkin, foreignBuffer = { destroy() { this.destroyed = true; } }, foreignDevice = {};
+  protectedOwner._gosxTAAPreviousSkin = foreignBuffer; protectedOwner._gosxTAAPreviousSkinDevice = foreignDevice;
+  for (let i = 123; i < 244; i++) advance(i, [], false);
+  assert.equal(firstBuffer.destroyed, true, "an owner inactive beyond 120 render calls is released");
+  assert.equal(firstBuffer.destroyCalls, 1, "a released history buffer is destroyed once");
+  assert.equal(first._gosxTAAPreviousSkin, null);
+  assert.equal(protectedBuffer.destroyed, true);
+  assert.strictEqual(protectedOwner._gosxTAAPreviousSkin, foreignBuffer, "stale cleanup leaves a replacement buffer owned elsewhere untouched");
+  assert.strictEqual(protectedOwner._gosxTAAPreviousSkinDevice, foreignDevice);
+
+  for (let i = 244; i < 380; i++) advance(i, [{ id: "churn-" + i }]);
+  const copies = () => made.filter((buffer) => buffer.desc && buffer.desc.label === "gosx-taa-previous-skin");
+  const live = copies().filter((buffer) => !buffer.destroyed);
+  // Eviction is strictly after 120 unseen calls, so 120 prior owners plus the visible current owner remain live.
+  assert.equal(live.length, 121, `owner churn retains the 120-call grace window plus the current owner (got ${live.length})`);
+  const finalOwner = { id: "dispose" };
+  advance(380, [finalOwner]);
+  temporal.dispose();
+  assert.equal(finalOwner._gosxTAAPreviousSkin, null, "dispose releases and clears current owner history");
+  assert.ok(copies().every((buffer) => buffer.destroyed && buffer.destroyCalls === 1), "evicted and disposed history buffers are each destroyed once");
+  assert.strictEqual(protectedOwner._gosxTAAPreviousSkin, foreignBuffer, "dispose does not clear another buffer");
+});
+
 test("a resized skin output survives until the encoding frame has submitted", async () => {
   const passes = "../runtime/scene3d/webgpu-passes.ts";
   const functions = extract(passes, "webGPUElioEnsureOutputBuffer");
