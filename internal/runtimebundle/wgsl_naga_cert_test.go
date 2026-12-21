@@ -31,6 +31,9 @@ var scene3DFrontierWGSLFiles = []string{
 	"gi-wgpu.ts",
 	"pathtracer-wgpu.ts",
 	"neural-radiance-cache-wgpu.ts",
+	"studio-ibl-wgpu.mts",
+	"planar-reflector-wgpu.mts",
+	"selena-effect-wgpu.mts",
 }
 
 var scene3DWGSLModulePattern = regexp.MustCompile(`(?m)@(compute|vertex|fragment)\b`)
