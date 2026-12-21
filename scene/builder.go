@@ -1,6 +1,10 @@
 package scene
 
-import "math"
+import (
+	"math"
+
+	"m31labs.dev/gosx/det"
+)
 
 // Builder is a chainable authoring helper for the common Scene3D props. It
 // keeps pointer-backed flags out of application code while preserving the
@@ -43,11 +47,11 @@ func (b *Builder) HeroShot(target Vector3, radius float64) *Builder {
 	const fov = 38.0
 	const goldenRatio = (1 + 2.23606797749979) / 2
 	radius = creativeFiniteClampOr(radius, 1.25, .1, 100)
-	distance := radius * goldenRatio / math.Sin(fov*math.Pi/360)
-	pitch := math.Atan(1 / goldenRatio)
-	horizontal := distance * math.Cos(pitch) / math.Sqrt2
-	position := Vec3(target.X+horizontal, target.Y+distance*math.Sin(pitch), target.Z+horizontal)
-	minDistance, maxDistance := distance*.72, distance*1.5
+	distance := radius * goldenRatio / det.Sin(fov*math.Pi/360)
+	pitch := det.Atan(1 / goldenRatio)
+	horizontal := distance * det.Cos(pitch) / math.Sqrt2
+	position := Vec3(target.X+horizontal, target.Y+float64(distance*det.Sin(pitch)), target.Z+horizontal)
+	minDistance, maxDistance := float64(distance*.72), float64(distance*1.5)
 	b.props.Camera.Position = position
 	b.props.Camera.FOV = fov
 	if b.props.Camera.Near == 0 {

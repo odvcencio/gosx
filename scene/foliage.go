@@ -90,23 +90,29 @@ func (field FoliageField) Validate() error {
 	if field.BladeCount <= 0 {
 		return fmt.Errorf("foliage blade count must be positive")
 	}
-	for name, value := range map[string]float64{
-		"field size":     field.FieldSize,
-		"blade height":   field.BladeHeight,
-		"blade width":    field.BladeWidth,
-		"trample radius": field.TrampleRadius,
-		"LOD distance":   field.LODDistance,
+	for _, check := range []struct {
+		name  string
+		value float64
+	}{
+		{"field size", field.FieldSize},
+		{"blade height", field.BladeHeight},
+		{"blade width", field.BladeWidth},
+		{"trample radius", field.TrampleRadius},
+		{"LOD distance", field.LODDistance},
 	} {
-		if !isFiniteFoliage(value) || value <= 0 {
-			return fmt.Errorf("foliage %s must be finite and positive", name)
+		if !isFiniteFoliage(check.value) || check.value <= 0 {
+			return fmt.Errorf("foliage %s must be finite and positive", check.name)
 		}
 	}
-	for name, value := range map[string]float64{
-		"wind strength": field.WindStrength,
-		"wind speed":    field.WindSpeed,
+	for _, check := range []struct {
+		name  string
+		value float64
+	}{
+		{"wind strength", field.WindStrength},
+		{"wind speed", field.WindSpeed},
 	} {
-		if !isFiniteFoliage(value) || value < 0 {
-			return fmt.Errorf("foliage %s must be finite and non-negative", name)
+		if !isFiniteFoliage(check.value) || check.value < 0 {
+			return fmt.Errorf("foliage %s must be finite and non-negative", check.name)
 		}
 	}
 	if !isFiniteFoliage(field.Density) || field.Density < 0 || field.Density > 1 {

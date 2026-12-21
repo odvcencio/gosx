@@ -3,6 +3,8 @@ package scene
 import (
 	"math"
 	"strings"
+
+	"m31labs.dev/gosx/det"
 )
 
 // FloatOptions configures a gentle, looping vertical float animation.
@@ -99,7 +101,7 @@ func FloatBehavior(id string, child any, opts FloatOptions) (Group, AnimationCli
 	channel := AnimationChannel{TargetNode: 0, Property: "translation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
 		t := period * float64(i) / samples
-		y := amplitude * math.Sin(phase+2*math.Pi*float64(i)/samples)
+		y := float64(amplitude * det.Sin(phase+float64(2*math.Pi*float64(i))/samples))
 		channel.Times = append(channel.Times, t)
 		channel.Values = append(channel.Values, 0, y, 0)
 	}
@@ -119,7 +121,7 @@ func Spin(id string, child any, opts SpinOptions) (Group, AnimationClip) {
 	channel := AnimationChannel{TargetNode: 0, Property: "rotation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
 		t := period * float64(i) / samples
-		q := eulerQuaternion(Euler{X: opts.Rotation.X + speed.X*t, Y: opts.Rotation.Y + speed.Y*t, Z: opts.Rotation.Z + speed.Z*t})
+		q := eulerQuaternion(Euler{X: opts.Rotation.X + float64(speed.X*t), Y: opts.Rotation.Y + float64(speed.Y*t), Z: opts.Rotation.Z + float64(speed.Z*t)})
 		channel.Times = append(channel.Times, t)
 		channel.Values = append(channel.Values, q[0], q[1], q[2], q[3])
 	}
@@ -136,9 +138,9 @@ func OrbitAround(id string, child any, opts OrbitOptions) (Group, AnimationClip)
 	const samples = 16
 	channel := AnimationChannel{TargetNode: 0, Property: "translation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
-		a := phase + 2*math.Pi*float64(i)/samples
+		a := phase + float64(2*math.Pi*float64(i))/samples
 		channel.Times = append(channel.Times, period*float64(i)/samples)
-		channel.Values = append(channel.Values, radius*math.Cos(a), 0, radius*math.Sin(a))
+		channel.Values = append(channel.Values, float64(radius*det.Cos(a)), 0, float64(radius*det.Sin(a)))
 	}
 	return group, behaviorClip(id, period, channel)
 }
@@ -218,13 +220,13 @@ func Sparkles(opts SparklesOptions) Points {
 		id = "sparkles"
 	}
 	positions := make([]Vector3, count)
-	goldenAngle := math.Pi * (3 - math.Sqrt(5))
-	phase := float64(opts.Seed) * goldenAngle
+	goldenAngle := float64(math.Pi * (3 - math.Sqrt(5)))
+	phase := float64(float64(opts.Seed) * goldenAngle)
 	for i := range positions {
-		y := 1 - 2*(float64(i)+.5)/float64(count)
-		ring := math.Sqrt(math.Max(0, 1-y*y))
-		a := phase + goldenAngle*float64(i)
-		positions[i] = Vec3(radius*ring*math.Cos(a), radius*y, radius*ring*math.Sin(a))
+		y := 1 - float64(2*(float64(i)+.5))/float64(count)
+		ring := math.Sqrt(math.Max(0, 1-float64(y*y)))
+		a := phase + float64(goldenAngle*float64(i))
+		positions[i] = Vec3(float64(float64(radius*ring)*det.Cos(a)), float64(radius*y), float64(float64(radius*ring)*det.Sin(a)))
 	}
 	return Points{ID: id, Count: count, Positions: positions, Color: color, Style: PointStyleGlow, Size: size, Opacity: 1, BlendMode: BlendAdditive, DepthWrite: false, Attenuation: true}
 }
@@ -364,13 +366,13 @@ func creativeFloatPtr(value float64) *float64 { return &value }
 
 // eulerQuaternion returns the [x,y,z,w] quaternion for XYZ Euler angles.
 func eulerQuaternion(rotation Euler) [4]float64 {
-	cx, sx := math.Cos(rotation.X/2), math.Sin(rotation.X/2)
-	cy, sy := math.Cos(rotation.Y/2), math.Sin(rotation.Y/2)
-	cz, sz := math.Cos(rotation.Z/2), math.Sin(rotation.Z/2)
+	cx, sx := det.Cos(rotation.X/2), det.Sin(rotation.X/2)
+	cy, sy := det.Cos(rotation.Y/2), det.Sin(rotation.Y/2)
+	cz, sz := det.Cos(rotation.Z/2), det.Sin(rotation.Z/2)
 	return [4]float64{
-		sx*cy*cz - cx*sy*sz,
-		cx*sy*cz + sx*cy*sz,
-		cx*cy*sz - sx*sy*cz,
-		cx*cy*cz + sx*sy*sz,
+		float64(sx*cy*cz) - float64(cx*sy*sz),
+		float64(cx*sy*cz) + float64(sx*cy*sz),
+		float64(cx*cy*sz) - float64(sx*sy*cz),
+		float64(cx*cy*cz) + float64(sx*sy*sz),
 	}
 }

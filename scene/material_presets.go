@@ -1,6 +1,10 @@
 package scene
 
-import "math"
+import (
+	"math"
+
+	"m31labs.dev/gosx/det"
+)
 
 // MaterialOption customizes a preset StandardMaterial. Options are applied in
 // the order supplied, after the preset's tuned defaults have been established.
@@ -259,5 +263,5 @@ func materialSRGBToLinear(value float64) float64 {
 	if value <= .04045 {
 		return value / 12.92
 	}
-	return math.Pow((value+.055)/1.055, 2.4)
+	return det.Pow((value+.055)/1.055, 2.4)
 }

@@ -73,13 +73,16 @@ func (config WaterWakeConfig) Validate() error {
 	if !finiteWaterWake(config.WorldSize) || config.WorldSize <= 0 {
 		return fmt.Errorf("water wake world size must be finite and positive")
 	}
-	for name, value := range map[string]float64{
-		"wave speed": config.WaveSpeed,
-		"damping":    config.Damping,
-		"foam decay": config.FoamDecay,
+	for _, check := range []struct {
+		name  string
+		value float64
+	}{
+		{"wave speed", config.WaveSpeed},
+		{"damping", config.Damping},
+		{"foam decay", config.FoamDecay},
 	} {
-		if !finiteWaterWake(value) || value < 0 {
-			return fmt.Errorf("water wake %s must be finite and non-negative", name)
+		if !finiteWaterWake(check.value) || check.value < 0 {
+			return fmt.Errorf("water wake %s must be finite and non-negative", check.name)
 		}
 	}
 	if !finiteWaterWake(config.BoundaryDamping) || config.BoundaryDamping < 0 || config.BoundaryDamping > 1 {
@@ -89,13 +92,16 @@ func (config WaterWakeConfig) Validate() error {
 	if !finiteWaterWake(caustics.Depth) || caustics.Depth <= 0 {
 		return fmt.Errorf("water caustics depth must be finite and positive")
 	}
-	for name, value := range map[string]float64{
-		"red":   caustics.IORRed,
-		"green": caustics.IORGreen,
-		"blue":  caustics.IORBlue,
+	for _, check := range []struct {
+		name  string
+		value float64
+	}{
+		{"red", caustics.IORRed},
+		{"green", caustics.IORGreen},
+		{"blue", caustics.IORBlue},
 	} {
-		if !finiteWaterWake(value) || value < 1 || value > 2 {
-			return fmt.Errorf("water caustics %s IOR must be finite and in [1, 2]", name)
+		if !finiteWaterWake(check.value) || check.value < 1 || check.value > 2 {
+			return fmt.Errorf("water caustics %s IOR must be finite and in [1, 2]", check.name)
 		}
 	}
 	for channel, value := range caustics.Absorption {

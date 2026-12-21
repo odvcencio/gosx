@@ -1268,7 +1268,7 @@ func (m *MotionMatcher) Step(dt float64, desiredTrajPos, desiredTrajDir [][2]flo
 		// whole frames cannot be represented as useful future work.
 		m.frameAccum = math.Mod(totalAccum, sampleDt)
 	} else {
-		m.frameAccum = totalAccum - float64(steps)*sampleDt
+		m.frameAccum = totalAccum - float64(float64(steps)*sampleDt)
 	}
 	if m.frameAccum < 0 || math.IsNaN(m.frameAccum) || math.IsInf(m.frameAccum, 0) {
 		m.frameAccum = 0
