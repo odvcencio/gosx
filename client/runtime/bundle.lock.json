@@ -779,8 +779,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu.js",
-      "sha256": "9812e44f169099e48eaa1940cd8121a9af168f09ead8d9ffd72fbe5aa845cf89",
-      "size": 563693,
+      "sha256": "966da4b52c2a85e64e7c0f9efedb509f796a3627f95744de975bdc6e43e5b9a4",
+      "size": 563829,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
