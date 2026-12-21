@@ -33,7 +33,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `css` | stable | yes | Provides lightweight CSS scoping for GoSX components. |
 | `det` | experimental | yes | Provides floating-point math that gives the same bits on every platform GoSX targets: js/wasm in the browser, amd64 on a server, and arm64 on Apple Silicon. |
 | `det/lint` | experimental | yes | The GoSX deterministic-code analyzer. |
-| `det/parity` | experimental | yes | Records and compares per-step state hashes of a simulation, so that one run on js/wasm, amd64 and arm64 can be shown to give the same bits. |
+| `det/parity` | experimental | yes | Records cross-architecture determinism receipts. |
 | `env` | stable | yes | Loads .env files for GoSX applications. |
 | `highlight` | stable | yes | Provides syntax-highlighting helpers for GoSX, Go, and common docs-site snippet languages. |
 | `markup` | stable | yes | Builds GoSX node trees and renders them to HTML, without the GoSX compiler. |
@@ -107,6 +107,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/gpu` | experimental | yes | GoSX's platform-neutral GPU abstraction layer. |
 | `render/gpu/headless` | experimental | yes | A server-side, pure-Go implementation of gpu.Device that renders into a CPU-backed RGBA framebuffer instead of a real GPU. |
 | `render/gpu/jsgpu` | experimental | yes | The WebGPU backend for render/gpu, implemented against syscall/js and navigator.gpu. |
+| `render/gpu/metal` | experimental | yes | Adapts native Metal devices to render/gpu.Device. |
 | `render/gpu/stub` | experimental | no | Provides a non-WASM implementation of gpu.Device that returns ErrUnsupported from every constructor. |
 | `render/lit2d` | experimental | yes | Defines the scene contract for a lit pixel-art renderer with depth, parallax, sunlight, global illumination, and palette presentation. |
 | `render/lit2d/ref` | experimental | yes | The CPU reference ("oracle") of the lit2d G-buffer pass and the unlit path (mode D). |
@@ -120,7 +121,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `scene/inspect` | stable | yes | Counts and inspects scene geometry and assets, for budgets and tooling. |
 | `scene/preview` | stable | yes | Renders typed GoSX Scene3D scenes without a browser, WebGPU, or a platform graphics driver. |
 | `scene/schema` | stable | yes | JSON schema and validation for scene data. |
-| `scene/selenabuild` | stable | yes | Compiles an application's Selena (.sel) sources into artifact files at build time and checks shipped artifact files against their sources. |
+| `scene/selenabuild` | stable | yes | Adds compiler capability negotiation and bundled frontier material-pack discovery on top of the pinned Selena APIs. |
 | `scene/shadergraph` | stable | yes | Provides deterministic ABI v3 structured shader composition markers, hook composition, and WGSL override constant specialization metadata shared between Scene3D materials and asset tooling. |
 | `scene/vesseldeck` | stable | yes | Converts a vessel.Layout into the scene wire form of a ship's walkable decks. |
 | `strictcheck` | internal-use | yes | Performs package-aware Go type checking for strict .gsx components by projecting only renderer-supported declarations to ordinary Go. |
@@ -192,6 +193,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `game/kitui` | experimental | yes | Renders the screens every game needs (pause menu, settings, key rebinding, loading, error, and a dialog the game writes into) as GoSX nodes. |
 | `game/loop` | experimental | yes | Owns the browser's requestAnimationFrame driver so a game does not have to call js.FuncOf/requestAnimationFrame itself. |
 | `game/navmesh` | experimental | yes | Implements a deterministic 3D navigation polygon mesh, binary codec, A* corridor search, and 3D string-pulling funnel pathfinder with runtime agent radius and vertical clearance checks. |
+| `game/navmesh/async` | experimental | yes | Runs dirty-region navmesh rebuilds asynchronously off the simulation step. |
 | `game/netsync` | experimental | yes | The client side of package room: it connects a GoSX game to a server-authoritative room, predicts the local player on a local copy of the simulation, and reconciles with the server's snapshots. |
 | `game/physicsys` | experimental | yes | Connects the physics package's gameplay features to game.Runtime: it drives character controllers at the fixed step and delivers trigger events to game code. |
 | `game/replay` | experimental | yes | Records a deterministic game cheaply and plays it back with scrubbing, pause, slow motion and step controls. |
@@ -214,6 +216,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `room/mode` | experimental | yes | Describes a playable game mode for package room (server) and package game/netsync (client): how many seats it has, how to build its simulation, and how a bot plays a seat. |
 | `room/roomtest` | experimental | yes | A tiny generic game for testing and demonstrating package room and package game/netsync: every seat steers one body around a bounded arena, and optional props drift and bounce. |
 | `room/store` | experimental | yes | A small durable key-value and append-log store built on the Go standard library. |
+| `room/transport` | experimental | yes | Provides the room-facing WebTransport link contract without depending on any particular network transport implementation. |
 | `room/wire` | experimental | yes | The binary protocol between a room server (package room) and its clients (package game/netsync). |
 | `sim` | experimental | yes | Provides server-authoritative game simulation over gosx hubs. |
 | `sim/fluid` | experimental | yes | Implements an incompressible Eulerian grid for fixed-step simulations. |

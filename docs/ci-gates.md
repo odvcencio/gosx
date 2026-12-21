@@ -44,7 +44,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `corpus.yml` | Pull requests | The public consumer games still build and pass against this checkout. See `scripts/corpus/README.md`. |
 | `determinism-arm64.yml` | When a deterministic package changes | The deterministic packages give the same results on arm64. |
 | `shader-validation.yml` | Pull requests and pushes | The WGSL shaders validate with `naga`. |
-| `release-governed.yml` | Manual | Builds and publishes a release tag. Publishing needs a complete consumer corpus receipt for the release commit (`corpus-evidence` job; see `scripts/corpus/README.md`). |
+| `release-governed.yml` | Manual (`ferrous-wheel run scripts/release.fw`) | Builds and publishes a release tag and release assets. Fresh docs performance receipt verification is opt-in (`require_fresh_receipt`). |
 
 ## Running everything locally
 
@@ -59,7 +59,6 @@ area you changed first.
 
 ## Two gates that live outside Make
 
-- `scripts/corpus/run.sh` builds the private consumer games too. See
-  `scripts/corpus/README.md`.
+- `scripts/corpus/run.sh` builds the private consumer games on demand (optional, not a release blocker). See `scripts/corpus/README.md`.
 - The package map: `go run ./scripts/pkgmap --check` fails when
   [packages.md](packages.md) is stale.

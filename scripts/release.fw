@@ -1,0 +1,158 @@
+#!/usr/bin/env ferrous-wheel
+// Ship a GoSX release from clean origin/main via release-governed.yml.
+flags! {
+    tag: string = "", "release tag vMAJOR.MINOR.PATCH (defaults to internal/version.Current)"
+    dryRun: bool = false, "run checks and print the workflow dispatch command without dispatching"
+    skipLocalGate: bool = false, "skip local make release-gate before dispatching"
+    freshReceipt: bool = false, "require a freshly measured docs performance receipt in release CI"
+    watch: bool = true, "wait for the dispatched GitHub Actions Release workflow run"
+}
+
+const repo = "odvcencio/gosx"
+const workflow = "release-governed.yml"
+
+func fail(msg string) {
+    fmt.Fprintln(os.Stderr, "release.fw:", msg)
+    os.Exit(1)
+}
+
+func runStream(name string, args ...string) error {
+    cmd := exec.Command(name, args...)
+    cmd.Stdout = os.Stdout
+    cmd.Stderr = os.Stderr
+    return cmd.Run()
+}
+
+func outputTrim(name string, args ...string) (string, error) {
+    out, err := exec.Command(name, args...).Output()
+    if err != nil {
+        return "", err
+    }
+    return strings.TrimSpace(string(out)), nil
+}
+
+for _, req := range []string{"go.mod", ".github/workflows/" + workflow, "internal/version/version.go"} {
+    if _, err := os.Stat(req); err != nil {
+        fail("run from the GoSX repository root (missing " + req + ")")
+    }
+}
+
+releaseTag := strings.TrimSpace(tag)
+if releaseTag == "" {
+    data, err := os.ReadFile("internal/version/version.go")
+    if err != nil {
+        fail(err.Error())
+    }
+    re := regexp.MustCompile(`const Current = "(v[0-9]+\.[0-9]+\.[0-9]+)"`)
+    tagMatch := re.FindStringSubmatch(string(data))
+    if len(tagMatch) < 2 {
+        fail("could not parse internal/version.Current")
+    }
+    releaseTag = tagMatch[1]
+}
+if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(releaseTag) {
+    fail("tag must match vMAJOR.MINOR.PATCH, got: " + releaseTag)
+}
+
+dirty, err := outputTrim("git", "status", "--porcelain", "--untracked-files=no")
+if err != nil {
+    fail("git status failed: " + err.Error())
+}
+if dirty != "" {
+    fail("working tree has uncommitted tracked changes:\n" + dirty)
+}
+
+if err := runStream("git", "fetch", "origin", "main"); err != nil {
+    fail("git fetch origin main failed: " + err.Error())
+}
+headSHA, err := outputTrim("git", "rev-parse", "HEAD")
+if err != nil {
+    fail("git rev-parse HEAD failed: " + err.Error())
+}
+originMainSHA, err := outputTrim("git", "rev-parse", "origin/main")
+if err != nil {
+    fail("git rev-parse origin/main failed: " + err.Error())
+}
+if headSHA != originMainSHA {
+    fail("HEAD (" + headSHA + ") != origin/main (" + originMainSHA + "); push or fast-forward main first")
+}
+
+remoteTag, err := outputTrim("git", "ls-remote", "--tags", "origin", "refs/tags/"+releaseTag)
+if err != nil {
+    fail("git ls-remote failed: " + err.Error())
+}
+mode := "create"
+if remoteTag != "" {
+    mode = "rerun"
+}
+fmt.Println("release.fw: tag=" + releaseTag + " commit=" + headSHA + " mode=" + mode)
+
+if !skipLocalGate {
+    os.Setenv("GOWORK", "off")
+    if err := runStream("go", "run", "./cmd/gosx", "release", "check"); err != nil {
+        fail("gosx release check failed: " + err.Error())
+    }
+    if err := runStream("make", "release-gate"); err != nil {
+        fail("make release-gate failed: " + err.Error())
+    }
+}
+
+dispatchArgs := []string{"workflow", "run", workflow, "--repo", repo, "--ref", "main", "-f", "tag=" + releaseTag}
+if freshReceipt {
+    dispatchArgs = append(dispatchArgs, "-f", "require_fresh_receipt=true")
+}
+rendered := "gh " + strings.Join(dispatchArgs, " ")
+if dryRun {
+    fmt.Println("release.fw: dry-run dispatch: " + rendered)
+    os.Exit(0)
+}
+
+before := time.Now().UTC().Add(-5 * time.Second)
+fmt.Println("release.fw: dispatching: " + rendered)
+if err := runStream("gh", dispatchArgs...); err != nil {
+    fail("gh workflow run failed: " + err.Error())
+}
+
+if !watch {
+    fmt.Println("release.fw: dispatched (not watching)")
+    os.Exit(0)
+}
+
+type runEntry struct {
+    DatabaseID int64  `json:"databaseId"`
+    CreatedAt  string `json:"createdAt"`
+    URL        string `json:"url"`
+}
+
+var found runEntry
+for attempt := 0; attempt < 30; attempt++ {
+    raw, err := outputTrim("gh", "run", "list", "--repo", repo, "--workflow", workflow, "--branch", "main", "--event", "workflow_dispatch", "--limit", "5", "--json", "databaseId,createdAt,url")
+    if err == nil && raw != "" {
+        var runs []runEntry
+        if json.Unmarshal([]byte(raw), &runs) == nil {
+            for _, r := range runs {
+                ts, perr := time.Parse(time.RFC3339, r.CreatedAt)
+                if perr == nil && !ts.Before(before) {
+                    found = r
+                    break
+                }
+            }
+        }
+    }
+    if found.DatabaseID != 0 {
+        break
+    }
+    time.Sleep(2 * time.Second)
+}
+if found.DatabaseID == 0 {
+    fail("dispatched workflow run did not appear in gh run list within 60s")
+}
+
+fmt.Println("release.fw: watching " + found.URL)
+if err := runStream("gh", "run", "watch", fmt.Sprintf("%d", found.DatabaseID), "--repo", repo, "--exit-status"); err != nil {
+    fail("release workflow failed: " + found.URL)
+}
+if err := runStream("git", "fetch", "--tags", "origin"); err != nil {
+    fail("git fetch --tags origin failed: " + err.Error())
+}
+fmt.Println("release.fw: shipped https://github.com/" + repo + "/releases/tag/" + releaseTag)

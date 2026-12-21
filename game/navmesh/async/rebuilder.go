@@ -1,3 +1,4 @@
+// Package async runs dirty-region navmesh rebuilds asynchronously off the simulation step.
 package async
 
 import (
