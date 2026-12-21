@@ -8,8 +8,19 @@ import vm from "node:vm";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript");
-const materialSource = readFileSync(new URL("../runtime/scene3d/webgl-material.ts", import.meta.url), "utf8");
-const webglSource = readFileSync(new URL("../runtime/scene3d/webgl.ts", import.meta.url), "utf8");
+const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+let materialSource = "";
+let webglSource = "";
+const readSourceFile = (p: string): string => readFileSync(new URL(p, import.meta.url), "utf8");
+readSceneRendererBackendSrc("webgl", {
+  readSource(sourcePath: string): string {
+    const content = readSourceFile(sourcePath);
+    if (sourcePath.endsWith("/webgl-material.ts")) materialSource = content;
+    else if (sourcePath.endsWith("/webgl.ts")) webglSource = content;
+    return content;
+  },
+});
+assert.ok(materialSource && webglSource, "webgl renderer sources are present");
 const materialJS = ts.transpileModule(materialSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;

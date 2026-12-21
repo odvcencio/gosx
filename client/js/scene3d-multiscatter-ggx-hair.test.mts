@@ -86,6 +86,12 @@ function extractWGSLFunction(wgsl: string, name: string): string {
   throw new Error(`unbalanced WGSL function ${name}`);
 }
 
+function extractWGSLTemplate(source: string, name: string): string {
+  const template = source.match(new RegExp("const " + name + "\\s*=\\s*`([\\s\\S]*?)`;"));
+  assert.ok(template, `${name} template is missing`);
+  return template![1]!;
+}
+
 function loadHairAPI(): HairRuntimeAPI {
   const source = readRepoFile("client/runtime/scene3d/hair-sss-wgpu.ts");
   const compiled = typescript.transpileModule(source, {
@@ -102,15 +108,14 @@ function loadHairAPI(): HairRuntimeAPI {
 
 test("Turquin/Kulla-Conty compensation is available without changing legacy direct GGX", () => {
   const brdfSource = readRepoFile("client/runtime/scene3d/webgpu-brdf.ts");
-  const template = brdfSource.match(/const WGSL_BRDF\s*=\s*`([\s\S]*?)`;/);
-  assert.ok(template, "WGSL_BRDF template is missing");
-  const wgsl = template![1]!;
-  const compensation = extractWGSLFunction(wgsl, "gosxKullaContyCompensation");
+  const wgsl = extractWGSLTemplate(brdfSource, "WGSL_BRDF");
+  const multiscatter = extractWGSLTemplate(brdfSource, "WGSL_PBR_BRDF_MULTISCATTER");
+  const compensation = extractWGSLFunction(multiscatter, "gosxKullaContyCompensation");
   assert.match(compensation, /let Ems = 1\.0 - dfg\.x - dfg\.y;/);
   assert.match(compensation, /let Favg = F0 \+ \(vec3f\(1\.0\) - F0\) \/ 21\.0;/);
   assert.match(compensation, /Ems \* FssEss \* Favg \/ \(vec3f\(1\.0\) - Ems \* Favg\)/);
-  assert.match(extractWGSLFunction(wgsl, "gosxMultiscatter"), /return gosxKullaContyCompensation/);
-  assert.match(extractWGSLFunction(wgsl, "gosxEnergyCompensatedGGX"), /FssEss \+ gosxKullaContyCompensation/);
+  assert.match(extractWGSLFunction(multiscatter, "gosxEnergyCompensatedGGX"), /FssEss \+ gosxKullaContyCompensation/);
+  assert.match(extractWGSLFunction(wgsl, "gosxMultiscatter"), /let Ems = 1\.0 - dfg\.x - dfg\.y;/);
 
   const legacyDirect = extractWGSLFunction(wgsl, "gosxDirectBRDF");
   assert.match(legacyDirect, /distributionGGX\(N, H, roughness\)/);
@@ -119,12 +124,11 @@ test("Turquin/Kulla-Conty compensation is available without changing legacy dire
 
 test("thin-film helper returns spectral RGB while keeping the original shader entry point", () => {
   const brdfSource = readRepoFile("client/runtime/scene3d/webgpu-brdf.ts");
-  const template = brdfSource.match(/const WGSL_BRDF\s*=\s*`([\s\S]*?)`;/);
-  assert.ok(template, "WGSL_BRDF template is missing");
-  const wgsl = template![1]!;
+  const wgsl = extractWGSLTemplate(brdfSource, "WGSL_BRDF");
+  const multiscatter = extractWGSLTemplate(brdfSource, "WGSL_PBR_BRDF_MULTISCATTER");
   assert.match(extractWGSLFunction(wgsl, "gosxEvalSensitivity"), /xyzToRgb \* xyz/);
-  assert.match(extractWGSLFunction(wgsl, "gosxThinFilmSpectral"), /gosxEvalSensitivity/);
-  assert.match(extractWGSLFunction(wgsl, "gosxThinFilm"), /return gosxThinFilmSpectral\(/);
+  assert.match(extractWGSLFunction(multiscatter, "gosxThinFilmSpectral"), /gosxEvalSensitivity/);
+  assert.match(extractWGSLFunction(wgsl, "gosxThinFilm"), /gosxEvalSensitivity/);
   assert.match(wgsl, /fn gosxThinFilm\(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32\) -> vec3f/);
 });
 

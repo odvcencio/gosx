@@ -152,7 +152,7 @@ interface PathTracerController {
   prepare: () => void;
   setBVH: (bvhHandle: any) => void;
   setLights: (lights: PathTracerLightInput[]) => void;
-  resetAccumulation: () => void;
+  resetAccumulation: (reason?: string, countReset?: boolean) => void;
   loadDenoiseWeights: (bytes: ArrayBuffer | ArrayBufferView) => void;
   render: (encoder: any, frame?: PathTracerFrameInput) => boolean;
   resize: (width: number, height: number) => void;
@@ -2155,7 +2155,7 @@ interface PathTracerController {
     };
 
     const buildStats = (): PathTracerStats => {
-      const converged = cfg.progressive && cfg.maxFrames > 0 && sampleCount >= cfg.maxFrames;
+      const converged = cfg.maxFrames > 0 && sampleCount >= cfg.maxFrames;
       const convergence = cfg.maxFrames > 0 ? Math.min(1, sampleCount / cfg.maxFrames) : 0;
       return {
         enabled: cfg.enabled,
@@ -2192,7 +2192,11 @@ interface PathTracerController {
       setBVH: (handle: any) => { bvhHandle = handle; hasSeenBVHEpochs = false; pendingBVHReset = true; sampleCount = 0; resetReason = "bvh"; },
       setLights: (lights: PathTracerLightInput[]) => { setLights(lights); sampleCount = 0; resetReason = "lights"; },
       loadDenoiseWeights,
-      resetAccumulation: () => { sampleCount = 0; resetReason = "manual"; },
+      resetAccumulation: (reason = "manual", countReset = false) => {
+        if (countReset && sampleCount > 0) resets++;
+        sampleCount = 0;
+        resetReason = reason;
+      },
       render,
       resize: (width: number, height: number) => {
         if (disposed) return;
@@ -2360,7 +2364,8 @@ interface PathTracerController {
 
     if (ctx.reset === true) state.controller.resetAccumulation();
 
-    const prevResets = state.controller.getStats().resets;
+    const previousStats = state.controller.getStats();
+    const prevResets = previousStats.resets;
     const ownEncoder = !ctx.encoder;
     const encoder = ctx.encoder || device.createCommandEncoder({ label: "gosx-pt-frame" });
     const cam = ctx.camera || {};
@@ -2397,6 +2402,10 @@ interface PathTracerController {
       timestampWrites: ctx.timestampWrites,
     };
 
+    const geometryHashAvailable = typeof frameInput.geometryHash === "string" && frameInput.geometryHash.length > 0;
+    if (geometryHashAvailable && !previousStats.geometryHash && previousStats.sampleCount > 0) {
+      state.controller.resetAccumulation("geometry", true);
+    }
     const rendered = state.controller.render(encoder, frameInput);
     if (ownEncoder && rendered && device.queue && typeof device.queue.submit === "function") {
       device.queue.submit([encoder.finish()]);

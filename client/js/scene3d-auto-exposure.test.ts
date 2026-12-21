@@ -64,7 +64,7 @@ test("WebGPU measures luminance in one compute workgroup and multiplies the scen
     assert.match(kernel, /select\(params\.speedDown, params\.speedUp, best > current\)/, "brightening and darkening rates differ");
     assert.match(kernel, /1\.0 - exp\(-max\(params\.dt, 0\.0\) \* rate\)/, "exponential steps never overshoot, so adaptation cannot oscillate");
     // The first frame resets (adapts at once); the next frames carry dt.
-    const params = h.fake.state.writeBufferCalls.filter((call) => call.data && call.data.length === 8 && Math.abs(call.data[1] - 0.25) < 1e-6 && Math.abs(call.data[3] - 0.18) < 1e-6);
+    const params = h.fake.state.writeBufferCalls.filter((call) => call.data && call.data.length === 12 && Math.abs(call.data[1] - 0.25) < 1e-6 && Math.abs(call.data[3] - 0.18) < 1e-6);
     assert.equal(params[0].data[7], 1, "first frame resets");
     assert.ok(params.at(-1).data[7] === 0 && params.at(-1).data[0] > 0, "later frames adapt over dt");
   } finally { h.renderer.dispose(); }

@@ -60,6 +60,9 @@ test("frame telemetry reports retained pass and memory totals", () => {
     logicalBytes: 48,
     allocatedBytes: 32,
     aliasedBytesSaved: 16,
+    peakBytesWithoutAliasing: 48,
+    peakBytesWithAliasing: 32,
+    savedBytes: 16,
     allocationCount: 1,
   });
 });

@@ -80,13 +80,25 @@
     ]);
   }
 
-  function quaternionToEuler(q: Quaternion): [number, number, number] {
+  function wrapAngle(angle: number): number { return Math.atan2(Math.sin(angle), Math.cos(angle)); }
+
+  function quaternionToEuler(q: Quaternion, reference: [number, number, number]): [number, number, number] {
     var x = q[0], y = q[1], z = q[2], w = q[3];
-    return [
+    var euler: [number, number, number] = [
       Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + y * y)),
       Math.asin(Math.max(-1, Math.min(1, 2 * (x * z + y * w)))),
       Math.atan2(2 * (w * z - x * y), 1 - 2 * (y * y + z * z)),
     ];
+    if (!Number.isFinite(reference[0]) || !Number.isFinite(reference[1]) || !Number.isFinite(reference[2])) return euler;
+    var alternate: [number, number, number] = [euler[0] + Math.PI, Math.PI - euler[1], euler[2] + Math.PI];
+    var canonicalDistance = 0, alternateDistance = 0;
+    for (var i = 0; i < 3; i++) {
+      euler[i] = reference[i] + wrapAngle(euler[i] - reference[i]);
+      alternate[i] = reference[i] + wrapAngle(alternate[i] - reference[i]);
+      canonicalDistance += (euler[i] - reference[i]) * (euler[i] - reference[i]);
+      alternateDistance += (alternate[i] - reference[i]) * (alternate[i] - reference[i]);
+    }
+    return alternateDistance < canonicalDistance ? alternate : euler;
   }
 
   function nowMS() {
@@ -118,9 +130,14 @@
         var p = paired ? ba.instances[j] : null;
         if (!p || p.id !== q.id) { copyInstance(o, q); continue; }
         for (var k = 0; k < LINEAR.length; k++) o[LINEAR[k]] = p[LINEAR[k]] + (q[LINEAR[k]] - p[LINEAR[k]]) * t;
+        var reference: [number, number, number] = [
+          p.rotationX + wrapAngle(q.rotationX - p.rotationX) * t,
+          p.rotationY + wrapAngle(q.rotationY - p.rotationY) * t,
+          p.rotationZ + wrapAngle(q.rotationZ - p.rotationZ) * t,
+        ];
         var rotation = quaternionToEuler(quaternionSlerp(
           eulerToQuaternion(p.rotationX, p.rotationY, p.rotationZ),
-          eulerToQuaternion(q.rotationX, q.rotationY, q.rotationZ), t));
+          eulerToQuaternion(q.rotationX, q.rotationY, q.rotationZ), t), reference);
         o.rotationX = rotation[0];
         o.rotationY = rotation[1];
         o.rotationZ = rotation[2];

@@ -115,12 +115,28 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
   if (!spec || !mount || !renderer) return null;
   let state = sceneShaderWarmups.get(mount);
   if (!state || state.renderer !== renderer) {
+    if (state && state.readyHandler && typeof state.mount.removeEventListener === "function") {
+      state.mount.removeEventListener("gosx:scene3d:program-ready", state.readyHandler);
+    }
     state = {
       renderer, phase: "compiling", published: "", backend: String(renderer.kind || ""),
       source: spec, plan: sceneShaderWarmupPlan(spec), cursor: 0, budget: sceneShaderWarmupBudget(spec),
       currentBundle: null, currentBatchSize: 0, mount, started: Date.now(),
     };
     sceneShaderWarmups.set(mount, state);
+    if (typeof mount.addEventListener === "function") {
+      state.readyHandler = function() {
+        if (sceneShaderWarmups.get(mount) !== state || state.phase === "ready" || !state.currentBundle) return;
+        state.cursor += state.currentBatchSize;
+        state.currentBatchSize = 0;
+        state.currentBundle = null;
+        if (state.cursor >= state.plan.length) state.phase = "ready";
+        const counts = sceneShaderWarmupCounts(renderer);
+        counts.pending = 0;
+        sceneShaderWarmupPublish(mount, state, counts);
+      };
+      mount.addEventListener("gosx:scene3d:program-ready", state.readyHandler);
+    }
   }
   if (state.phase === "ready") return null;
   if (!state.currentBundle) {
@@ -136,6 +152,7 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
     state.currentBundle.warmupState = state;
   }
   sceneShaderWarmupPublish(mount, state, sceneShaderWarmupCounts(renderer));
+  sceneShaderWarmupPoll(state);
   return state.currentBundle;
 }
 
@@ -166,15 +183,23 @@ function sceneShaderWarmupFinish(meta: any, outcome: any): any {
 function sceneShaderWarmupPoll(state: any) {
   const next = typeof requestAnimationFrame === "function"
     ? requestAnimationFrame
-    : function(callback: any) { return setTimeout(callback, 50); };
+    : typeof setTimeout === "function" ? function(callback: any) { return setTimeout(callback, 50); } : null;
+  if (!next) return;
   state.poll = true;
   next(function() {
     state.poll = false;
     // A disposed or stuck mount stops polling after two minutes; the boot
     // gate's own stall timer reports a warm-up that never finishes.
     if (state.phase === "ready" || sceneShaderWarmups.get(state.mount) !== state || state.mount.isConnected === false || Date.now() - state.started > 120000) return;
-    sceneShaderWarmupPublish(state.mount, state, sceneShaderWarmupCounts(state.renderer));
-    sceneShaderWarmupPoll(state);
+    const counts = sceneShaderWarmupCounts(state.renderer);
+    if (state.backend === "webgl" && state.currentBundle && counts.total > 0 && counts.pending === 0) {
+      state.cursor += state.currentBatchSize;
+      state.currentBatchSize = 0;
+      state.currentBundle = null;
+      if (state.cursor >= state.plan.length) state.phase = "ready";
+    }
+    sceneShaderWarmupPublish(state.mount, state, counts);
+    if (state.phase !== "ready") sceneShaderWarmupPoll(state);
   });
 }
 

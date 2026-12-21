@@ -1854,7 +1854,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
           fullscreenPass(encoder, getPipeline(name, src, pl, outF), postCachedBindGroup(postKeyOwner("param:" + key), pl, [{ binding: 0, resource: inV }, { binding: 1, resource: linearSampler }, { binding: 2, resource: { buffer: buf } }]), outV, null);
         };
         const runPostDepthPass = (name: string, src: string, data: any, outV: any, key = name + ":" + activePostIndex, sz = 32) => {
-          var sl = getSSAOLayout(), buf = getParamBuffer(key, sz);
+          var sl = getSSAOLayout(), buf = getParamBuffer(key, Math.max(sz, data?.byteLength || 0));
           device.queue.writeBuffer(buf, 0, postParamScratch(key, data));
           fullscreenPass(encoder, getPipeline(name, src, sl), postCachedBindGroup(postKeyOwner("depth:" + key), sl, [{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: depthTexView }, { binding: 3, resource: { buffer: buf } }]), outV, null);
           currentTexView = outV;

@@ -17,6 +17,7 @@
   "include": [
     "generated/scene-chunks.ts",
     "scene3d/**/*.ts",
+    "scene3d/**/*.mts",
     "../js/bootstrap-src/scene3d-*.ts"
   ]
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"os"
 	"sync"
 
 	"m31labs.dev/gosx/physics"
@@ -168,4 +169,15 @@ func LoopbackSnapshot(ctx context.Context, payload []byte) ([]byte, error) {
 		return nil, err
 	}
 	return link.RecvSnapshot(ctx)
+}
+
+// main serves the scene showcase over HTTP.
+func main() {
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	if err := http.ListenAndServe(addr, NewHandler()); err != nil {
+		panic(err)
+	}
 }

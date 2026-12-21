@@ -354,19 +354,19 @@ test("Live 16km Floating Origin & World Stream: rebaseFrame shifts origin with h
   foApi.rebaseFrame({ owner, dispose: true });
 });
 
-test("Live Pipeline IDB Cache: recordPipelines and warmFromCache persist/restore manifests in IDB and gracefully noop when IDB is absent", async () => {
-  // 1. Absent IDB -> graceful noop without throwing
+test("Live Pipeline IDB Cache: recordPipelines and warmFromCache persist/restore manifests in IDB and fall back to memory when IDB is absent", async () => {
+  // 1. Absent IDB -> graceful in-memory fallback without throwing
   const noopCtx = makeSandbox({ indexedDB: undefined });
   vm.runInContext(transpile("client/runtime/scene3d/pipeline-idb-cache.ts"), noopCtx, { filename: "pipeline-idb-cache.ts" });
   const noopApi = noopCtx.window.__gosx_scene3d_pipeline_idb_cache_api;
   const noopRec = await noopApi.recordPipelines("boot", [{ label: "tri", wgsl: "fn main() {}" }]);
-  assert.equal(noopRec.backend, "noop");
-  assert.equal(noopRec.persisted, false);
+  assert.equal(noopRec.backend, "memory");
+  assert.equal(noopRec.persisted, true);
   const { device: noopDev } = makeMockWebGPU();
   const noopWarm = await noopApi.warmFromCache(noopDev, "boot");
-  assert.equal(noopWarm.backend, "noop");
-  assert.equal(noopWarm.found, false);
-  assert.equal(noopWarm.warmed, 0);
+  assert.equal(noopWarm.backend, "memory");
+  assert.equal(noopWarm.found, true);
+  assert.equal(noopWarm.warmed, 1);
 
   // 2. With IndexedDB -> persists warmup manifest and restores shader modules + render/compute pipelines across cache instances
   const dbStore = new Map();

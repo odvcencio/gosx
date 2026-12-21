@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const ts: any = require("../runtime/node_modules/typescript");
+const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function transpile(source: string, fileName: string): string {
@@ -19,6 +20,30 @@ function transpile(source: string, fileName: string): string {
 
 function readRepoFile(relativePath: string): string {
   return fs.readFileSync(path.join(repoRoot, relativePath), "utf8");
+}
+
+const sceneRendererModules: string[] = [];
+
+function rendererModules(): string[] {
+  if (sceneRendererModules.length === 0) {
+    readSceneRendererBackendSrc("webgpu", {
+      readSource(sourcePath: string): string {
+        const relativePath = sourcePath.startsWith("../runtime/")
+          ? path.join("client/runtime", sourcePath.slice("../runtime/".length))
+          : path.join("client/js", sourcePath);
+        const source = readRepoFile(relativePath);
+        sceneRendererModules.push(source);
+        return source;
+      },
+    });
+  }
+  return sceneRendererModules;
+}
+
+function findRendererModule(match: (source: string) => boolean): string {
+  const source = rendererModules().find(match);
+  if (source === undefined) throw new Error("renderer module is registered in the WebGPU source set");
+  return source;
 }
 
 test("lazy GI and path tracer outputs are handed through transparency and post processing", () => {
@@ -35,8 +60,8 @@ test("lazy GI and path tracer outputs are handed through transparency and post p
     },
   };
   const context = vm.createContext({ window, Array, Boolean, Object, Promise });
-  const dispatchPath = "client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts";
-  vm.runInContext(transpile(readRepoFile(dispatchPath), dispatchPath), context);
+  const dispatchSource = findRendererModule((source) => source.includes("function wgpuLazyPostFrame"));
+  vm.runInContext(transpile(dispatchSource, "renderer-dispatch.ts"), context);
   const state = { device: {}, postProcessor: {} };
   const frame = {
     bundle: { environment: { gi: true, pathTracer: true }, lights: [] },
@@ -52,22 +77,21 @@ test("lazy GI and path tracer outputs are handed through transparency and post p
   assert.equal(calls.pathTracer?.outputView, hdrView);
   assert.equal(output, pathView);
 
-  const renderer = readRepoFile("client/runtime/scene3d/webgpu.ts");
+  const renderer = readSceneRendererBackendSrc("webgpu");
   assert.match(renderer, /var lazyColor = wgpuLazyPostFrame\(s, encoder, f\) \|\| f\.postTarget\.colorView/);
   assert.match(renderer, /wgpuCompositeFrameTransparency\(pp, encoder, lazyColor, f\)/);
   assert.match(renderer, /ta\.resolve\(encoder, effects, \{ colorView: hdrColor/);
 });
 
 test("material prep stamps reuse unchanged state and invalidate nested material or texture edits", () => {
-  const passesPath = "client/runtime/scene3d/webgpu-passes.ts";
-  const passes = readRepoFile(passesPath);
+  const passes = findRendererModule((source) => source.includes("var WGPU_MATERIAL_PREP_FIELDS"));
   const start = passes.indexOf("  var WGPU_MATERIAL_PREP_FIELDS");
   const end = passes.indexOf("  function wgpuMaterialTextureGeneration", start);
   assert.ok(start >= 0 && end > start, "material prep helper block is present");
   const helperSource = passes.slice(start, end) + "\nglobalThis.__wgpuMaterialPrep = wgpuMaterialPrepSignature;";
   const poisonedJSON = { stringify() { throw new Error("material prep must not serialize on the hot path"); } };
   const context = vm.createContext({ JSON: poisonedJSON });
-  vm.runInContext(transpile(helperSource, passesPath), context);
+  vm.runInContext(transpile(helperSource, "renderer-passes.ts"), context);
   const prep = (context as any).__wgpuMaterialPrep as (material: any) => number;
   const material: any = {
     color: [1, 0.5, 0.25],
@@ -94,7 +118,8 @@ test("material prep stamps reuse unchanged state and invalidate nested material 
 // The fast path is revision-stamped and intentionally avoids per-call arrays and serialization.
 
 test("material prep implementation preserves the tracked PBR property list", () => {
-  const passes = readRepoFile("client/runtime/scene3d/webgpu-passes.ts");
+  const passes = findRendererModule((source) => source.includes("var WGPU_MATERIAL_PREP_FIELDS"));
   assert.match(passes, /var WGPU_MATERIAL_PREP_FIELDS = \[.*?"clearcoatRoughness".*?"anisotropyRotation".*?"neuralBRDF"/);
   assert.match(passes, /WGPU_MATERIAL_PREP_CACHE = new WeakMap\(\)/);
 });
+

@@ -12,24 +12,36 @@ function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
   const cacheKey = typeof configured.cacheKey === "string" && configured.cacheKey.trim()
     ? configured.cacheKey
     : descriptors.length > 0 ? undefined : "gosx-scene3d-default";
-  const keyTask = typeof api.prewarmKey === "function"
-    ? api.prewarmKey(cacheKey, descriptors, configured.adapterTag)
-    : Promise.resolve(cacheKey || "gosx-scene3d-default");
-  Promise.resolve(keyTask)
-    .then((key: string) => api.warmFromCache(s.device, key, { owner: s }))
-    .then((result: any) => {
-      const telemetry = {
-        key: result?.key || cacheKey || "gosx-scene3d-default",
-        hit: result?.manifestHit === true || result?.cacheHit === true,
-        miss: result?.manifestMiss === true || result?.found === false,
-        warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
-      };
-      s._gosxPipelineIDBCacheTelemetry = telemetry;
-      if (typeof window !== "undefined" && typeof CustomEvent === "function") {
-        window.dispatchEvent(new CustomEvent("gosx:scene3d:pipeline-cache", { detail: telemetry }));
-      }
-    })
-    .catch(() => { s._gosxPipelineIDBCacheTelemetry = { key: cacheKey || "gosx-scene3d-default", hit: false, miss: true, warmed: 0, backend: "error" }; });
+  const needsKey = typeof api.prewarmKey === "function" && !cacheKey;
+  const publish = (result: any) => {
+    const telemetry = {
+      key: result?.key || cacheKey || "gosx-scene3d-default",
+      hit: result?.manifestHit === true || result?.cacheHit === true,
+      miss: result?.manifestMiss === true || result?.found === false,
+      warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
+    };
+    s._gosxPipelineIDBCacheTelemetry = telemetry;
+    if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("gosx:scene3d:pipeline-cache", { detail: telemetry }));
+    }
+  };
+  const fail = () => {
+    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey || "gosx-scene3d-default", hit: false, miss: true, warmed: 0, backend: "error" };
+  };
+  try {
+    if (needsKey) {
+      Promise.resolve(api.prewarmKey(cacheKey, descriptors, configured.adapterTag))
+        .then((key: string) => api.warmFromCache(s.device, key, { owner: s }))
+        .then(publish)
+        .catch(fail);
+      return;
+    }
+    api.warmFromCache(s.device, cacheKey || "gosx-scene3d-default", { owner: s })
+      .then(publish)
+      .catch(fail);
+  } catch (_error) {
+    fail();
+  }
 }
 function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
   if (!wgpuLazyFlag(env.floatingOrigin) && !wgpuLazyFlag(env.worldStream)) return;

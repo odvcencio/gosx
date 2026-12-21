@@ -193,7 +193,7 @@ fn gosxEvalSensitivity(opd: f32, shift: vec3f) -> vec3f {
     );
     return xyzToRgb * xyz;
 }
-fn gosxThinFilmSpectral(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32) -> vec3f {
+fn gosxThinFilm(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32) -> vec3f {
     let filmIOR = max(eta2, 1.0);
     let sinTheta2Sq = (outsideIOR / filmIOR) * (outsideIOR / filmIOR) * max(1.0 - cosTheta1 * cosTheta1, 0.0);
     let cosTheta2Sq = 1.0 - sinTheta2Sq;
@@ -225,10 +225,6 @@ fn gosxThinFilmSpectral(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, base
         I += Cm * Sm;
     }
     return clamp(I, vec3f(0.0), vec3f(1.0));
-}
-fn gosxThinFilm(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32) -> vec3f {
-    // Preserve the original material call while exposing the spectral model explicitly.
-    return gosxThinFilmSpectral(outsideIOR, eta2, thinFilmThickness, baseF0, cosTheta1);
 }
 fn ltcEdgeVectorFormFactor(v1: vec3f, v2: vec3f) -> vec3f {
     let x = dot(v1, v2);
@@ -429,17 +425,10 @@ fn gosxSetupLobes(
     if ((lobeMask & 64u) != 0u) { trans *= gosxLobeMap(6, uv).r; }
     return vec3f(clamp(cr, 0.04, 1.0), trans, iriThick);
 }
-fn gosxKullaContyCompensation(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
+fn gosxMultiscatter(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
     let Ems = 1.0 - dfg.x - dfg.y;
     let Favg = F0 + (vec3f(1.0) - F0) / 21.0;
     return Ems * FssEss * Favg / (vec3f(1.0) - Ems * Favg);
-}
-fn gosxMultiscatter(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
-    // Preserve the legacy helper and its result for existing callers.
-    return gosxKullaContyCompensation(FssEss, F0, dfg);
-}
-fn gosxEnergyCompensatedGGX(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
-    return FssEss + gosxKullaContyCompensation(FssEss, F0, dfg);
 }
 fn gosxDiffuseTransmission(uv: vec2f, tint: vec3f, mask: u32) -> vec4f {
     var factor = f32((mask >> 12u) & 4095u) / 4095.0;
@@ -523,5 +512,49 @@ fn gosxImageLight(N: vec3f, V: vec3f, NoV: f32, albedo: vec3f, metalness: f32, r
     let Rc = rotateEnvY(reflect(-V, gosxCoatNormal), env.envRotation);
     let NcDotV = max(dot(gosxCoatNormal, V), 0.0);
     return gosxCoatOver(lit, textureSampleLevel(iblRadiance, iblSampler, Rc, 0, layer.coatRoughness * maxLod).rgb, NcDotV, layer);
+}
+`;
+
+const WGSL_PBR_BRDF_MULTISCATTER = `
+fn gosxThinFilmSpectral(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32) -> vec3f {
+    let filmIOR = max(eta2, 1.0);
+    let sinTheta2Sq = (outsideIOR / filmIOR) * (outsideIOR / filmIOR) * max(1.0 - cosTheta1 * cosTheta1, 0.0);
+    let cosTheta2Sq = 1.0 - sinTheta2Sq;
+    if (cosTheta2Sq <= 0.0) { return vec3f(1.0); }
+    let cosTheta2 = sqrt(cosTheta2Sq);
+    let R0 = gosxIorToF0(outsideIOR, filmIOR);
+    let R12 = R0 + (1.0 - R0) * pow(clamp(1.0 - cosTheta1, 0.0, 1.0), 5.0);
+    let T121 = 1.0 - R12;
+    let phi12 = select(0.0, PI, filmIOR < outsideIOR);
+    let phi21 = PI - phi12;
+    let baseIOR = gosxF0ToIor(baseF0);
+    let R1 = gosxIorToF0Vec3(baseIOR, filmIOR);
+    let R23 = fresnelSchlick(cosTheta2, R1, 1.0);
+    let phi23 = vec3f(
+        select(0.0, PI, baseIOR.x < filmIOR),
+        select(0.0, PI, baseIOR.y < filmIOR),
+        select(0.0, PI, baseIOR.z < filmIOR)
+    );
+    let opd = 2.0 * filmIOR * max(thinFilmThickness, 0.0) * cosTheta2;
+    let phi = vec3f(phi21) + phi23;
+    let R123 = clamp(vec3f(R12) * R23, vec3f(1e-5), vec3f(0.9999));
+    let r123 = sqrt(R123);
+    let Rs = (T121 * T121) * R23 / (vec3f(1.0) - R123);
+    var I = vec3f(R12) + Rs;
+    var Cm = Rs - vec3f(T121);
+    for (var m = 1; m <= 2; m++) {
+        Cm *= r123;
+        let Sm = 2.0 * gosxEvalSensitivity(f32(m) * opd, f32(m) * phi);
+        I += Cm * Sm;
+    }
+    return clamp(I, vec3f(0.0), vec3f(1.0));
+}
+fn gosxKullaContyCompensation(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
+    let Ems = 1.0 - dfg.x - dfg.y;
+    let Favg = F0 + (vec3f(1.0) - F0) / 21.0;
+    return Ems * FssEss * Favg / (vec3f(1.0) - Ems * Favg);
+}
+fn gosxEnergyCompensatedGGX(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
+    return FssEss + gosxKullaContyCompensation(FssEss, F0, dfg);
 }
 `;

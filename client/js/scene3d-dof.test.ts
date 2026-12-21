@@ -32,7 +32,7 @@ test("WebGPU DOF uploads the focus distance and the camera clip planes", async (
     bundle.camera = { x: 0, y: 0, z: 5, fov: 60, near: 0.25, far: 300 };
     bundle.postEffects = [{ kind: "dof", focusDistance: 6, aperture: 0.08, maxBlur: 12 }];
     for (let i = 0; i < 3; i++) { h.renderer.render(bundle, { width: 320, height: 180 }); await flushAsyncWork(); }
-    const write = h.fake.state.writeBufferCalls.filter((c: {data?: Float32Array}) => c.data && c.data.length === 8 && Math.abs(c.data[0]! - 6) < 1e-6).at(-1);
+    const write = h.fake.state.writeBufferCalls.filter((c: {data?: Float32Array}) => c.data && c.data.length === 16 && Math.abs(c.data[0]! - 6) < 1e-6).at(-1);
     assert.ok(write, "a DOF parameter upload");
     const d = Array.from(write.data as Float32Array);
     assert.deepEqual([d[0], Math.round(d[1]! * 100) / 100, d[2], d[3], d[6]], [6, 0.08, 12, 0.25, 300]);

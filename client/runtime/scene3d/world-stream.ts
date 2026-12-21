@@ -633,9 +633,8 @@ interface ImpostorSelectionResult {
         if (cell.objects[i].importance > maxImp) maxImp = cell.objects[i].importance;
       }
     }
-    const geometricError = Math.max(0, finiteNum(cell.radius, 0), finiteNum(cell.hlodError, 0));
-    const screenError = 1000 * geometricError / Math.max(1, cDist, distance);
-    return screenError + viewBoost + maxImp * 0.1;
+    const priority = 1000 / (1 + distance);
+    return priority + viewBoost + maxImp * 0.1;
   }
 
   function compareCoord(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {

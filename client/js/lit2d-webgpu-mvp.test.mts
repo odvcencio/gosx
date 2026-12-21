@@ -166,6 +166,7 @@ function createMockWebGPU(opts: { maxTextureDimension2D?: number; format?: strin
   const textures: { label?: string; destroyed: boolean }[] = [];
   const draws: { vertexCount: number; bindGroupIndex: number }[] = [];
   const writeTextures: { origin?: { x?: number; y?: number }; bytes: number }[] = [];
+  const writeTexturePixels: number[][] = [];
   const writeBuffers: { buffer: MockBufferRecord; offset: number; byteLength: number }[] = [];
   const bindGroups: { entries: number }[] = [];
   let submits = 0;
@@ -189,6 +190,7 @@ function createMockWebGPU(opts: { maxTextureDimension2D?: number; format?: strin
     queue: {
       writeTexture(destination: { origin?: { x?: number; y?: number } }, data: Uint8Array) {
         writeTextures.push({ origin: destination.origin, bytes: data.byteLength });
+        writeTexturePixels.push(Array.from(data));
       },
       writeBuffer(buffer: LitGPUBuffer, offset: number, data: ArrayBuffer) {
         const rec = bufferRecords.get(buffer);
@@ -293,6 +295,7 @@ function createMockWebGPU(opts: { maxTextureDimension2D?: number; format?: strin
     textures,
     draws,
     writeTextures,
+    writeTexturePixels,
     writeBuffers,
     bindGroups,
     get submits() { return submits; },
@@ -455,17 +458,19 @@ test("renderer encodes WebGPU commands, grows storage buffers, and uploads UI re
   assert.equal(mock.pipelineSet, 1);
   assert.deepEqual(mock.clearValue, { r: 0.1, g: 0.2, b: 0.3, a: 1 });
   assert.deepEqual(mock.draws.map((d) => d.vertexCount), [6, 24, 24, 12, 12]);
-  assert.equal(mock.writeTextures.length, 1);
-  assert.deepEqual(mock.writeTextures[0], { origin: { x: 4, y: 2 }, bytes: 24 });
+  assert.equal(mock.writeTextures.length, 2);
+  assert.equal(mock.writeTextures[0].bytes, 4, "fallback atlas upload is one RGBA texel");
+  assert.deepEqual(mock.writeTexturePixels[0], [255, 255, 255, 255], "fallback atlas texel is white");
+  assert.deepEqual(mock.writeTextures[1], { origin: { x: 4, y: 2 }, bytes: 24 });
   assert.ok(mock.buffers.some((b) => b.label === "lit2d/sprites" && b.destroyed), "initial sprite buffer destroyed on growth");
 
-  // Second frame reuses grown buffers and bind groups without growing.
+  // The fallback texture is uploaded up front; its bind group is created lazily on use.
   const bindGroupsBefore = mock.bindGroups.length;
   const res2 = renderer.renderFrame(buildPacket({ index: 2, sprites: [{ atlas: 1 }] }));
   assert.equal(res2.rendered, true);
   assert.equal(res2.drawCalls, 1);
   assert.equal(mock.submits, 2);
-  assert.equal(mock.bindGroups.length, bindGroupsBefore);
+  assert.equal(mock.bindGroups.length, bindGroupsBefore + 1, "creates the cached fallback-atlas bind group");
 
   // Empty frame still encodes clear pass and submits.
   const res3 = renderer.renderFrame(emptyBytes);

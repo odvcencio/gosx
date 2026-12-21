@@ -3442,7 +3442,7 @@
     } catch (_err) { jobs.delete(stamp); }
   }
   function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) {
-    wgpuRecordPipelinePrewarmManifest(s, bundle, warmup);
+    if (typeof wgpuRecordPipelinePrewarmManifest === "function") wgpuRecordPipelinePrewarmManifest(s, bundle, warmup);
     if (warmup) { var wfx = Array.isArray(warmup.postEffects) ? warmup.postEffects : []; prepareBundlePipelines(s, device, warmup, warmup.prepared, wfx, wfx.length > 0); wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx); if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask)); }
     s.pipeState._lp = !wgpuBundleNeedsFullLayouts(bundle, s.pipeState);
     var materials = bundle.materials || [];

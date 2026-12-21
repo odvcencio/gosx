@@ -58,6 +58,9 @@ test("classic RenderGraph keeps its API and reports pass, lifetime, aliasing, an
     logicalBytes: 512,
     allocatedBytes: 256,
     aliasedBytesSaved: 256,
+    peakBytesWithoutAliasing: 512,
+    peakBytesWithAliasing: 256,
+    savedBytes: 256,
     allocationCount: 1,
   });
 

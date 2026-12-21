@@ -382,9 +382,35 @@ test("Runtime surface warmup and cache telemetry counters work on both WebGL2 an
   const resources = wgpu.sceneWebGPUSelenaSurfaceResources();
   const fragBase = vm.runInContext("WGSL_PBR_FRAGMENT", wgpu);
   const gWarm = wgpu.sceneWebGPUWarmupSelenaSurfaces(device, resources, [matDisplace, { kind: "standard" }], "frame", "material", fragBase);
-  assert.deepEqual({ ...gWarm }, { hits: 0, misses: 0, warmups: 1, variants: 1, states: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(gWarm)), {
+    hits: 0,
+    misses: 0,
+    warmups: 1,
+    variants: 1,
+    states: 0,
+    capabilityNegotiation: {
+      checks: 1,
+      fallbacks: 0,
+      lastRequired: [],
+      lastMissing: [],
+      selected: "selena-surface",
+    },
+  });
 
   wgpu.sceneWebGPUSelenaSurfaceVariant(device, resources, matDisplace, "frame", "material", fragBase);
   wgpu.sceneWebGPUSelenaSurfaceVariant(device, resources, coldMat, "frame", "material", fragBase);
-  assert.deepEqual({ ...wgpu.sceneWebGPUSelenaSurfaceStats(resources) }, { hits: 1, misses: 1, warmups: 1, variants: 2, states: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(wgpu.sceneWebGPUSelenaSurfaceStats(resources))), {
+    hits: 1,
+    misses: 1,
+    warmups: 1,
+    variants: 2,
+    states: 0,
+    capabilityNegotiation: {
+      checks: 2,
+      fallbacks: 0,
+      lastRequired: [],
+      lastMissing: [],
+      selected: "selena-surface",
+    },
+  });
 });

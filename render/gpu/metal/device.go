@@ -209,4 +209,3 @@ func textureFormatName(format gpu.TextureFormat) string {
 
 // FormatName maps the gpu format enum to the canonical WebGPU format name.
 func FormatName(format gpu.TextureFormat) string { return textureFormatName(format) }
-

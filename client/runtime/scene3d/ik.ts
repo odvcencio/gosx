@@ -46,19 +46,6 @@
     return true;
   }
 
-  function ikWorldAxisToLocal(mat: ArrayLike<number>, base: number, x: number, y: number, z: number, out: Float64Array, o: number): boolean {
-    const a00 = mat[base], a10 = mat[base + 1], a20 = mat[base + 2];
-    const a01 = mat[base + 4], a11 = mat[base + 5], a21 = mat[base + 6];
-    const a02 = mat[base + 8], a12 = mat[base + 9], a22 = mat[base + 10];
-    const det = a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20);
-    const scaleProduct = ikLen3(a00, a10, a20) * ikLen3(a01, a11, a21) * ikLen3(a02, a12, a22);
-    if (!(scaleProduct > 0) || !Number.isFinite(scaleProduct) || !Number.isFinite(det) || Math.abs(det) <= IK_EPS * scaleProduct) return false;
-    out[o] = ((a11 * a22 - a12 * a21) * x + (a12 * a20 - a10 * a22) * y + (a10 * a21 - a11 * a20) * z) / det;
-    out[o + 1] = ((a02 * a21 - a01 * a22) * x + (a00 * a22 - a02 * a20) * y + (a01 * a20 - a00 * a21) * z) / det;
-    out[o + 2] = ((a01 * a12 - a02 * a11) * x + (a02 * a10 - a00 * a12) * y + (a00 * a11 - a01 * a10) * z) / det;
-    return true;
-  }
-
   // World position of a node (translation column of its world matrix).
   function ikPos(m: any, node: number, out: Float64Array, o: number) {
     const w = m.world, b = node * 16;
@@ -114,8 +101,8 @@
     out[o] = x * k; out[o + 1] = y * k; out[o + 2] = z * k; out[o + 3] = Math.cos(half);
   }
 
-  // Apply world rotation R (ikQ[0..4)) to node. The inverse-transpose maps
-  // its world axis into the parent's local covector basis. Singular parents skip.
+  // Map a world rotation axis to the parent's local basis. The inverse linear
+  // map gives P^-1 for uniform scale and handles non-uniform parent scale.
   function ikRotateNode(m: any, node: number, R: Float64Array, ro: number) {
     const p = m.parent[node];
     const matrix = p >= 0 && m.reached[p] ? m.world : m.root;
@@ -125,7 +112,7 @@
     x /= sinHalf; y /= sinHalf; z /= sinHalf;
     if (matrix) {
       const base = p >= 0 && m.reached[p] ? p * 16 : 0;
-      if (!ikWorldAxisToLocal(matrix, base, x, y, z, ikV, 0)) return;
+      if (!ikWorldVectorToLocal(matrix, base, x, y, z, ikV, 0)) return;
       const length = ikLen3(ikV[0], ikV[1], ikV[2]);
       if (!(length > IK_EPS)) return;
       x = ikV[0] / length; y = ikV[1] / length; z = ikV[2] / length;

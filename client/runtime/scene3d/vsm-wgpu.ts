@@ -673,7 +673,7 @@ interface VSMController {
         poolU: (s.physX + localU) / poolPagesPerAxis,
         poolV: (s.physY + localV) / poolPagesPerAxis,
         dirty: s.dirty,
-        staticCached: s.staticCached,
+        staticCached: s.staticCached && !s.dirty,
       };
     }
 
@@ -1180,7 +1180,7 @@ interface VSMController {
           ],
         });
       }
-      const pass = encoder.beginComputePass({ label: labelPrefix + "vsm-mark" });
+      const pass = encoder.beginComputePass({ label: labelPrefix + "mark-pages" });
       pass.setPipeline(markPipeline);
       pass.setBindGroup(0, cachedMarkBG);
       pass.dispatchWorkgroups(Math.ceil(Math.max(1, width) / 8), Math.ceil(Math.max(1, height) / 8), 1);

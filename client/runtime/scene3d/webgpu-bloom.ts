@@ -99,7 +99,7 @@ function runSceneWebGPUBloomChain(opts: {
   pass("bloomComposite", host.compositeSource, args.input, args.output, intensity, smaller.view, { bufName: "bloom" + tag + "Composite-" + idx });
 }
 
-function bloomNumber(value: any, fallback: any) {
+function number(value: any, fallback: any) {
   return typeof value === "number" && isFinite(value) ? value : fallback;
 }
 
@@ -199,11 +199,11 @@ function createSceneWebGPUMipBloom(host: any) {
       var width = Math.max(1, Math.floor(args.width * scale)), height = Math.max(1, Math.floor(args.height * scale));
       var dualKawase = effect.mode === "dual-kawase" || effect.bloomMode === "dual-kawase" || effect.dualKawase === true;
       if (dualKawase) kawaseLevels = ensureKawaseBloomChain(kawaseChains, target, width, height, idx); else ensureLevels(width, height, idx);
-      var radius = Math.min(2, Math.max(0.25, (effect.radius > 0 ? bloomNumber(effect.radius, 5) : 5) / 5));
+      var radius = Math.min(2, Math.max(0.25, (effect.radius > 0 ? number(effect.radius, 5) : 5) / 5));
       curEnc = args.encoder;
       var calibration = bloomCalibration(effect.paperWhite !== undefined ? effect.paperWhite : args.paperWhite,
         effect.edrHeadroom !== undefined ? effect.edrHeadroom : args.edrHeadroom);
-      var threshold = Math.min(65504, Math.max(0, bloomNumber(effect.threshold, 0.8)) * calibration.paperWhite);
+      var threshold = Math.min(65504, Math.max(0, number(effect.threshold, 0.8)) * calibration.paperWhite);
       runSceneWebGPUBloomChain({
         pass: pass,
         host: host,
@@ -213,7 +213,7 @@ function createSceneWebGPUMipBloom(host: any) {
         threshold: threshold,
         calibration: calibration,
         radius: radius,
-        intensity: bloomNumber(effect.intensity, 0.5),
+        intensity: number(effect.intensity, 0.5),
         dualKawase: dualKawase,
         prefilterSource: prefilterSource,
         downsampleSource: downsampleSource,
