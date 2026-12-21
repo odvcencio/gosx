@@ -1,3 +1,9 @@
+export interface InitEnvelope<T = unknown> {
+  type: "init";
+  canvas: OffscreenCanvas | object;
+  options?: T;
+}
+
 export interface FrameEnvelope<T = unknown> {
   type: "frame";
   sequence: number;
@@ -29,12 +35,23 @@ export interface FrameAckEnvelope {
   sequence: number;
 }
 
+export interface WorkerReadyEnvelope {
+  type: "ready";
+}
+
+export interface WorkerErrorEnvelope {
+  type: "error";
+  phase: string;
+  sequence?: number;
+  error: { name: string; message: string; stack?: string };
+}
+
 export interface WorkerDisposedEnvelope {
   type: "disposed";
 }
 
-export type OffscreenWorkerEnvelope = FrameEnvelope | ResizeEnvelope | InputEnvelope | ControlEnvelope;
-export type OffscreenWorkerResponse = FrameAckEnvelope | WorkerDisposedEnvelope;
+export type OffscreenWorkerEnvelope = InitEnvelope | FrameEnvelope | ResizeEnvelope | InputEnvelope | ControlEnvelope;
+export type OffscreenWorkerResponse = FrameAckEnvelope | WorkerReadyEnvelope | WorkerErrorEnvelope | WorkerDisposedEnvelope;
 export type OffscreenWorkerMessage = OffscreenWorkerEnvelope | OffscreenWorkerResponse;
 
 export interface WorkerPort {
@@ -46,6 +63,7 @@ export interface WorkerPort {
 
 export interface OffscreenWorkerTransportOptions {
   terminateOnDispose?: boolean;
+  onError?: (error: WorkerErrorEnvelope) => void;
 }
 
 type QueuedFrame<T> = { message: FrameEnvelope<T>; transfer: Transferable[] };
@@ -64,6 +82,10 @@ export class OffscreenWorkerTransport {
     this.worker = worker;
     this.options = options;
     worker.addEventListener("message", this.onMessage);
+  }
+
+  sendInit<T>(canvas: OffscreenCanvas | object, options?: T, transfer: Transferable[] = [canvas as Transferable]): boolean {
+    return this.post({ type: "init", canvas, options }, transfer);
   }
 
   sendFrame<T>(payload: T, timestamp = Date.now(), transfer: Transferable[] = []): number | null {
@@ -99,9 +121,9 @@ export class OffscreenWorkerTransport {
     this.inFlight = null;
   }
 
-  private post(message: OffscreenWorkerEnvelope): boolean {
+  private post(message: OffscreenWorkerEnvelope, transfer: Transferable[] = []): boolean {
     if (this.disposed) return false;
-    this.worker.postMessage(message);
+    this.worker.postMessage(message, transfer);
     return true;
   }
 
@@ -118,6 +140,16 @@ export class OffscreenWorkerTransport {
   private receive(value: unknown): void {
     if (!value || typeof value !== "object") return;
     const message = value as Partial<OffscreenWorkerResponse>;
+    if (message.type === "error") {
+      try { this.options.onError?.(message as WorkerErrorEnvelope); } catch (_) {}
+      if (message.sequence === this.inFlight) {
+        this.inFlight = null;
+        const next = this.pendingFrame;
+        this.pendingFrame = null;
+        if (next && !this.disposed) this.postFrame(next);
+      }
+      return;
+    }
     if (message.type === "disposed") {
       this.dispose();
       return;

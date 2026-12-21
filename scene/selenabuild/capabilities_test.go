@@ -71,6 +71,8 @@ func TestFrontierPacks(t *testing.T) {
 		{Name: "volumetrics", Module: materiallib.Module("volumetrics")},
 		{Name: "splats", Module: materiallib.Module("splats")},
 		{Name: "hair", Module: materiallib.Module("hair")},
+		{Name: "layers", Module: materiallib.Module("layers")},
+		{Name: "clouds", Module: materiallib.Module("clouds")},
 	}
 	if got := FrontierPacks(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("FrontierPacks() = %+v, want %+v", got, want)

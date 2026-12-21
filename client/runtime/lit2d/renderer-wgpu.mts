@@ -141,15 +141,27 @@ struct FxRec {
   reserved: u32,
 };
 
+struct CasterRec {
+  bounds: vec4<i32>,
+};
+
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(0) @binding(1) var<uniform> batch: BatchUniforms;
 @group(0) @binding(2) var<storage, read> sprites: array<SpriteRec>;
 @group(0) @binding(3) var<storage, read> lights: array<LightRec>;
 @group(0) @binding(4) var<storage, read> effects: array<FxRec>;
+@group(0) @binding(5) var spriteAtlas: texture_2d<f32>;
+@group(0) @binding(6) var spriteSampler: sampler;
+@group(0) @binding(7) var<storage, read> casters: array<CasterRec>;
 
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) color: vec4<f32>,
+  @location(1) uv: vec2<f32>,
+  @location(2) world: vec2<f32>,
+  @location(3) @interpolate(flat) kind: u32,
+  @location(4) @interpolate(flat) occluder: u32,
+  @location(5) @interpolate(flat) emission: f32,
 };
 
 fn unpackRGBA8(v: u32) -> vec4<f32> {
@@ -183,6 +195,11 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     let ndc = corner * 2.0 - vec2<f32>(1.0, 1.0);
     out.pos = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
     out.color = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    out.uv = vec2<f32>(0.0, 0.0);
+    out.world = vec2<f32>(0.0, 0.0);
+    out.kind = kind;
+    out.occluder = 0u;
+    out.emission = 0.0;
     return out;
   }
   if (kind == 1u) {
@@ -192,6 +209,18 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     let px = (vec2<f32>(sp.pos) + corner * vec2<f32>(sw, sh) - frame.camera + frame.shake) * frame.zoomAndTime.x;
     let ndc = (px / vp) * 2.0 - vec2<f32>(1.0, 1.0);
     out.pos = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
+    let sx = f32(sp.srcPacked0 & 65535u);
+    let sy = f32((sp.srcPacked0 >> 16u) & 65535u);
+    var sourceCorner = corner;
+    let flip = (sp.flags0 >> 8u) & 3u;
+    if ((flip & 1u) != 0u) { sourceCorner.x = 1.0 - sourceCorner.x; }
+    if ((flip & 2u) != 0u) { sourceCorner.y = 1.0 - sourceCorner.y; }
+    let atlasSize = vec2<f32>(textureDimensions(spriteAtlas));
+    out.uv = (vec2<f32>(sx, sy) + sourceCorner * vec2<f32>(sw, sh)) / max(atlasSize, vec2<f32>(1.0, 1.0));
+    out.world = vec2<f32>(sp.pos) + corner * vec2<f32>(sw, sh);
+    out.kind = kind;
+    out.occluder = (sp.flags1 >> 8u) & 255u;
+    out.emission = f32((sp.flags0 >> 24u) & 255u) / 255.0;
     out.color = unpackRGBA8(sp.tint);
     return out;
   }
@@ -201,12 +230,61 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
   let ndc = (px / vp) * 2.0 - vec2<f32>(1.0, 1.0);
   out.pos = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
   out.color = unpackRGBA8(fx.color);
+  out.uv = vec2<f32>(0.0, 0.0);
+  out.world = vec2<f32>(fx.x, fx.y);
+  out.kind = kind;
+  out.occluder = 0u;
+  out.emission = 0.0;
   return out;
+}
+
+fn segmentHitsRect(start: vec2<f32>, delta: vec2<f32>, rect: vec4<i32>) -> bool {
+  let lo = vec2<f32>(rect.xy);
+  let hi = lo + vec2<f32>(rect.zw);
+  var nearT = 0.0;
+  var farT = 1.0;
+  for (var axis = 0u; axis < 2u; axis++) {
+    let origin = start[axis];
+    let direction = delta[axis];
+    if (abs(direction) < 0.00001) {
+      if (origin < lo[axis] || origin > hi[axis]) { return false; }
+    } else {
+      let a = (lo[axis] - origin) / direction;
+      let b = (hi[axis] - origin) / direction;
+      nearT = max(nearT, min(a, b));
+      farT = min(farT, max(a, b));
+    }
+  }
+  return nearT <= farT && farT >= 0.0 && nearT <= 1.0;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-  return in.color;
+  if (in.kind != 1u) { return in.color; }
+  let texel = textureSample(spriteAtlas, spriteSampler, in.uv);
+  var illumination = vec3<f32>(0.18, 0.18, 0.18);
+  if (frame.counts0.y > 0u) {
+    for (var i = 0u; i < frame.counts0.y; i++) {
+      let light = lights[i];
+      let directional = light.kindGiFlags.x >= 2.0;
+      let offset = light.posRadInt.xy - in.world;
+      let distance = length(offset * vec2<f32>(1.0 / max(light.rgbAspect.w, 0.125), 1.0));
+      let ray = select(offset, normalize(light.posRadInt.xy + vec2<f32>(0.00001, 0.00001)) * light.posRadInt.z, directional);
+      let attenuation = select(pow(max(0.0, 1.0 - distance / light.posRadInt.z), 2.0), 1.0, directional);
+      var shadowed = false;
+      if (attenuation > 0.0) {
+        for (var c = 0u; c < frame.counts0.w; c++) {
+          if (in.occluder != 0u && c + 1u == in.occluder) { continue; }
+          if (segmentHitsRect(in.world, ray, casters[c].bounds)) { shadowed = true; break; }
+        }
+      }
+      let soft = (u32(light.kindGiFlags.z) & 1u) != 0u;
+      let shadow = select(1.0, select(0.0, 0.62, soft), shadowed);
+      illumination += light.rgbAspect.xyz * light.posRadInt.w * attenuation * shadow;
+    }
+  }
+  illumination += vec3<f32>(in.emission);
+  return vec4<f32>(texel.rgb * in.color.rgb * illumination, texel.a * in.color.a);
 }
 `;
 
@@ -574,6 +652,13 @@ interface StorageBufferSlot {
   capacity: number;
 }
 
+interface AtlasBinding {
+  texture: LitTexture;
+  width: number;
+  height: number;
+  version: number;
+}
+
 function defaultGPU(): LitGPU | null {
   const nav = (globalThis as { navigator?: { gpu?: LitGPU } }).navigator;
   return nav?.gpu ?? null;
@@ -603,8 +688,14 @@ export class Lit2DWebGPURenderer {
   private spriteStorage: StorageBufferSlot | null = null;
   private lightStorage: StorageBufferSlot | null = null;
   private fxStorage: StorageBufferSlot | null = null;
+  private casterStorage: StorageBufferSlot | null = null;
+  private fallbackAtlas: LitTexture | null = null;
+  private atlasSampler: object | null = null;
+  private readonly atlases = new Map<number, AtlasBinding>();
+  private nextAtlasVersion = 1;
   private readonly batchUniformBuffers: LitGPUBuffer[] = [];
   private readonly batchBindGroups: object[] = [];
+  private readonly batchBindGroupKeys: string[] = [];
   private uiTexture: LitTexture | null = null;
   private framesSubmitted = 0;
   private lastFrameIndex: number | null = null;
@@ -747,6 +838,9 @@ export class Lit2DWebGPURenderer {
           { binding: 2, visibility: GPU_STAGE_VERTEX | GPU_STAGE_FRAGMENT, buffer: { type: "read-only-storage" } },
           { binding: 3, visibility: GPU_STAGE_FRAGMENT, buffer: { type: "read-only-storage" } },
           { binding: 4, visibility: GPU_STAGE_VERTEX | GPU_STAGE_FRAGMENT, buffer: { type: "read-only-storage" } },
+          { binding: 5, visibility: GPU_STAGE_VERTEX | GPU_STAGE_FRAGMENT, texture: { sampleType: "float", viewDimension: "2d" } },
+          { binding: 6, visibility: GPU_STAGE_FRAGMENT, sampler: { type: "filtering" } },
+          { binding: 7, visibility: GPU_STAGE_FRAGMENT, buffer: { type: "read-only-storage" } },
         ],
       });
       const shaderModule = device.createShaderModule({ code: LIT2D_MVP_WGSL });
@@ -783,6 +877,14 @@ export class Lit2DWebGPURenderer {
       this.spriteStorage = this.createStorageSlot(device, "lit2d/sprites", MIN_STORAGE_BYTES);
       this.lightStorage = this.createStorageSlot(device, "lit2d/lights", MIN_STORAGE_BYTES);
       this.fxStorage = this.createStorageSlot(device, "lit2d/fx", MIN_STORAGE_BYTES);
+      this.casterStorage = this.createStorageSlot(device, "lit2d/casters", MIN_STORAGE_BYTES);
+      this.fallbackAtlas = device.createTexture({
+        label: "lit2d/white-atlas-fallback",
+        size: [1, 1, 1], format: "rgba8unorm", usage: GPU_USAGE_TEXTURE_BINDING | GPU_USAGE_COPY_DST,
+      });
+      device.queue.writeTexture({ texture: this.fallbackAtlas }, new Uint8Array([255, 255, 255, 255]),
+        { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1 });
+      this.atlasSampler = device.createSampler({ addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", minFilter: "nearest", magFilter: "nearest" });
       this.status = "ready";
       this.fallbackReason = null;
       this.message = null;
@@ -799,6 +901,14 @@ export class Lit2DWebGPURenderer {
     } catch (error) {
       return this.enterFallback("device-failed", String(error));
     }
+  }
+
+  setAtlasTexture(index: number, texture: LitTexture | null, width = 1, height = 1): void {
+    if (!Number.isSafeInteger(index) || index < 0) throw new RangeError("lit2d: invalid atlas index");
+    if (texture === null) { this.atlases.delete(index); return; }
+    if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1) throw new RangeError("lit2d: invalid atlas dimensions");
+    this.atlases.set(index, { texture, width, height, version: this.nextAtlasVersion++ });
+    this.batchBindGroupKeys.length = 0;
   }
 
   private createStorageSlot(device: LitGPUDevice, label: string, minBytes: number): StorageBufferSlot {
@@ -875,7 +985,7 @@ export class Lit2DWebGPURenderer {
     const pipeline = this.pipeline;
     const frameUniformBuffer = this.frameUniformBuffer;
     const bgl = this.bindGroupLayout;
-    if (!device || !context || !pipeline || !frameUniformBuffer || !bgl || !this.spriteStorage || !this.lightStorage || !this.fxStorage) {
+    if (!device || !context || !pipeline || !frameUniformBuffer || !bgl || !this.spriteStorage || !this.lightStorage || !this.fxStorage || !this.casterStorage) {
       throw new Error("lit2d: renderer resources missing");
     }
 
@@ -893,7 +1003,11 @@ export class Lit2DWebGPURenderer {
     this.fxStorage = fxResult.slot;
     resized = resized || fxResult.resized;
 
-    if (resized) this.batchBindGroups.length = 0;
+    const casterResult = this.ensureStorage(device, this.casterStorage, "lit2d/casters", frame.casters.byteLength);
+    this.casterStorage = casterResult.slot;
+    resized = resized || casterResult.resized;
+
+    if (resized) { this.batchBindGroups.length = 0; this.batchBindGroupKeys.length = 0; }
 
     // Upload frame uniforms and raw borrowed wire sections.
     device.queue.writeBuffer(frameUniformBuffer, 0, encodeFrameUniforms(frame, this.width, this.height));
@@ -905,6 +1019,9 @@ export class Lit2DWebGPURenderer {
     }
     if (frame.effects.byteLength > 0) {
       device.queue.writeBuffer(this.fxStorage.buffer, 0, toArrayBuffer(frame.effects));
+    }
+    if (frame.casters.byteLength > 0) {
+      device.queue.writeBuffer(this.casterStorage.buffer, 0, toArrayBuffer(frame.casters));
     }
     if (plan.hasUI) {
       const uiTexture = this.ensureUITexture(device);
@@ -938,8 +1055,12 @@ export class Lit2DWebGPURenderer {
       const batch = plan.batches[i]!;
       const batchBuffer = this.ensureBatchBuffer(device, i);
       device.queue.writeBuffer(batchBuffer, 0, encodeBatchUniforms(batch));
+      const atlas = batch.kind === "sprite" ? this.atlases.get(batch.atlas) : undefined;
+      const atlasTexture = atlas?.texture ?? this.fallbackAtlas;
+      if (!atlasTexture || !this.atlasSampler) throw new Error("lit2d: atlas fallback unavailable");
+      const groupKey = batch.kind === "sprite" ? `sprite:${batch.atlas}:${atlas?.version ?? 0}` : batch.kind;
       let group = this.batchBindGroups[i];
-      if (!group) {
+      if (!group || this.batchBindGroupKeys[i] !== groupKey) {
         group = device.createBindGroup({
           layout: bgl,
           entries: [
@@ -948,9 +1069,13 @@ export class Lit2DWebGPURenderer {
             { binding: 2, resource: { buffer: this.spriteStorage.buffer } },
             { binding: 3, resource: { buffer: this.lightStorage.buffer } },
             { binding: 4, resource: { buffer: this.fxStorage.buffer } },
+            { binding: 5, resource: atlasTexture.createView() },
+            { binding: 6, resource: this.atlasSampler },
+            { binding: 7, resource: { buffer: this.casterStorage.buffer } },
           ],
         });
         this.batchBindGroups[i] = group;
+        this.batchBindGroupKeys[i] = groupKey;
       }
       pass.setBindGroup(0, group);
       pass.draw(batch.vertexCount);
@@ -986,9 +1111,15 @@ export class Lit2DWebGPURenderer {
     this.lightStorage = null;
     this.fxStorage?.buffer.destroy();
     this.fxStorage = null;
+    this.casterStorage?.buffer.destroy();
+    this.casterStorage = null;
+    this.fallbackAtlas?.destroy();
+    this.fallbackAtlas = null;
+    this.atlasSampler = null;
     for (const buffer of this.batchUniformBuffers) buffer.destroy();
     this.batchUniformBuffers.length = 0;
     this.batchBindGroups.length = 0;
+    this.batchBindGroupKeys.length = 0;
     this.uiTexture?.destroy();
     this.uiTexture = null;
     this.bindGroupLayout = null;

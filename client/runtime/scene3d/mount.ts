@@ -370,6 +370,59 @@
     if (!mount.style.position) {
       mount.style.position = "relative";
     }
+    function sceneWorkerBackendSelection() {
+      if (props.offscreenWorker !== true && props.scene?.offscreenWorker !== true) return null;
+      const prefs = {
+        requireWebGL: sceneRequiresWebGL(props),
+        forceWebGL: sceneForcesWebGL(props),
+        preferCanvas: sceneBool(props.preferCanvas, false),
+        preferWebGPU: sceneCapabilityWebGPUPreference(props, capability) === "prefer",
+        offscreenWorker: true,
+      };
+      return chooseSceneBackend(sceneBackendCapsOf(props), prefs, {
+        webgpu: sceneMountWebGPUAvailable(capability), webgl: true,
+      });
+    }
+    function sceneCreateOffscreenWorkerRoute(canvas: any, selectedBackend: any): { canvas: any; worker: any; backend: string; fallbackReason: string; error?: unknown } {
+      const backend = selectedBackend?.backend;
+      if (backend !== "webgpu-worker" && backend !== "webgl2-worker") {
+        return { canvas, worker: null, backend: backend || "main-thread", fallbackReason: "" };
+      }
+      const mainThreadBackend = backend === "webgpu-worker" ? "webgpu" : "webgl";
+      let worker: any = null;
+      let transferred = false;
+      try {
+        const WorkerConstructor = typeof Worker === "undefined" ? null : Worker;
+        const transferCanvas = canvas && canvas.transferControlToOffscreen;
+        const workerURL = props.offscreenWorkerURL || (window as any).__gosx_runtime_api?.scene3DOffscreenWorkerURL;
+        if (!WorkerConstructor || typeof transferCanvas !== "function" || !workerURL) {
+          return { canvas, worker: null, backend: mainThreadBackend, fallbackReason: "offscreen-worker-unavailable" };
+        }
+        worker = new WorkerConstructor(workerURL, { type: "module", name: "gosx-scene3d-offscreen" });
+        const offscreenCanvas = transferCanvas.call(canvas);
+        transferred = true;
+        worker.postMessage({ type: "init", canvas: offscreenCanvas, options: { backend } }, [offscreenCanvas]);
+        return { canvas, worker, backend, fallbackReason: "" };
+      } catch (error) {
+        try { worker?.terminate(); } catch (_terminateError) {}
+        const fallbackCanvas = transferred ? createSceneMountCanvas() : canvas;
+        return {
+          canvas: fallbackCanvas,
+          worker: null,
+          backend: mainThreadBackend,
+          fallbackReason: "offscreen-worker-init-failed",
+          error,
+        };
+      }
+    }
+    function sceneDisposeOffscreenWorker() {
+      const worker = sceneWorkerRoute.worker;
+      if (!worker) return;
+      try { worker.postMessage({ type: "control", command: "dispose" }); } catch (_postError) {}
+      try { worker.terminate?.(); } catch (_terminateError) {}
+      if (mount.__gosxScene3DOffscreenWorker === worker) delete mount.__gosxScene3DOffscreenWorker;
+      sceneWorkerRoute.worker = null;
+    }
     function createSceneMountCanvas() {
       const nextCanvas = document.createElement("canvas");
       nextCanvas.setAttribute(sceneAttr("canvas"), "true");
@@ -384,7 +437,11 @@
       return nextCanvas;
     }
 
-    let canvas = createSceneMountCanvas(); canvas.addEventListener("click", (ev: any) => { if (latestBundle?.splats?.length) (window as any).__gosx_scene3d_splat_api?.handleCanvasClick?.(mount?.id || canvas?.id || "", ev, canvas); });
+    let canvas = createSceneMountCanvas();
+    const sceneWorkerRoute = sceneCreateOffscreenWorkerRoute(canvas, sceneWorkerBackendSelection());
+    canvas = sceneWorkerRoute.canvas;
+    if (sceneWorkerRoute.worker) mount.__gosxScene3DOffscreenWorker = sceneWorkerRoute.worker;
+    canvas.addEventListener("click", (ev: any) => { if (latestBundle?.splats?.length) (window as any).__gosx_scene3d_splat_api?.handleCanvasClick?.(mount?.id || canvas?.id || "", ev, canvas); });
     // Submit the two measured cold-start programs on the final canvas/context
     // while the initial GLB hydration above continues. Do this before attaching
     // mount layers so a superseded factory has only private state to release.
@@ -455,6 +512,7 @@
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
     }
     if (!initialRenderer || !initialRenderer.renderer) {
+      sceneDisposeOffscreenWorker();
       // Fence model hydration before returning the unsupported handle so a late
       // asset can only finish as stale and release its staged resources.
       invalidateSceneModelHydration(sceneState);
@@ -3739,6 +3797,7 @@
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
 
     function disposeMountedScene() { if (disposed) return;
+      sceneDisposeOffscreenWorker();
       pendingFrameRequest = null;
       const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;
       disposed = true; sceneFrameOwnerDispose(frameOwner, sceneNowMilliseconds());

@@ -449,11 +449,11 @@ function sceneWebGPUSelenaSurfaceTextures(material: any): void {
   material._gosxSurfaceTextures = list;
 }
 
-function sceneWebGPUSelenaSurfaceResources(): { variants: Map<string, any>; modules: Map<string, any>; states: Set<any>; frame: number; stats: { hits: number; misses: number; warmups: number } } {
-  return { variants: new Map(), modules: new Map(), states: new Set(), frame: 0, stats: { hits: 0, misses: 0, warmups: 0 } };
+function sceneWebGPUSelenaSurfaceResources(): { variants: Map<string, any>; modules: Map<string, any>; states: Set<any>; frame: number; stats: { hits: number; misses: number; warmups: number; capabilityNegotiation: { checks: number; fallbacks: number; lastRequired: string[]; lastMissing: string[]; selected: string } } } {
+  return { variants: new Map(), modules: new Map(), states: new Set(), frame: 0, stats: { hits: 0, misses: 0, warmups: 0, capabilityNegotiation: { checks: 0, fallbacks: 0, lastRequired: [], lastMissing: [], selected: "none" } } };
 }
 
-function sceneWebGPUSelenaSurfaceStats(resources: any): { hits: number; misses: number; warmups: number; variants: number; states: number } {
+function sceneWebGPUSelenaSurfaceStats(resources: any): { hits: number; misses: number; warmups: number; variants: number; states: number; capabilityNegotiation: { checks: number; fallbacks: number; lastRequired: string[]; lastMissing: string[]; selected: string } } {
   const stats = resources && resources.stats ? resources.stats : { hits: 0, misses: 0, warmups: 0 };
   return {
     hits: stats.hits,
@@ -461,6 +461,7 @@ function sceneWebGPUSelenaSurfaceStats(resources: any): { hits: number; misses: 
     warmups: stats.warmups,
     variants: resources && resources.variants ? resources.variants.size : 0,
     states: resources && resources.states ? resources.states.size : 0,
+    capabilityNegotiation: stats.capabilityNegotiation || { checks: 0, fallbacks: 0, lastRequired: [], lastMissing: [], selected: "none" },
   };
 }
 
@@ -469,7 +470,59 @@ function sceneWebGPUSelenaSurfaceFields(material: any): any[] {
   return block && Array.isArray(block.fields) ? block.fields : [];
 }
 
+function sceneWebGPUSelenaWGSLRequirements(sources: any): string[] {
+  const sourceList = Array.isArray(sources) ? sources : [sources];
+  const code = sourceList.filter(function(source: any) { return typeof source === "string"; }).join("\n");
+  const required = new Set<string>();
+  if (/^[ \t]*enable[ \t]+f16[ \t]*;/m.test(code)) required.add("shader-f16");
+  if (/^[ \t]*enable[ \t]+subgroups[ \t]*;/m.test(code)) required.add("subgroups");
+  const bindingArrays = /\bvar\s*(?:<([^>]+)>)?\s+[A-Za-z_]\w*\s*:\s*binding_array\s*<([^>]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = bindingArrays.exec(code))) {
+    const addressSpace = match[1] || "";
+    const elementType = match[2] || "";
+    required.add(/storage/i.test(addressSpace) || /storage/i.test(elementType) ? "storage-resource-binding-array" : "texture-binding-array");
+  }
+  return Array.from(required);
+}
+
+function sceneWebGPUSelenaMissingFeatures(device: any, resources: any, required: string[]): string[] {
+  const deviceFeatures = device && device.features;
+  const adapter = resources && (resources.adapter || resources.gpuAdapter || (resources.capabilities && resources.capabilities.adapter)) || device && device.adapter;
+  const features = deviceFeatures && typeof deviceFeatures.has === "function" ? deviceFeatures : adapter && adapter.features;
+  return required.filter(function(feature: string) { return !features || typeof features.has !== "function" || !features.has(feature); });
+}
+
+function sceneWebGPUSelenaCapabilityDecision(device: any, resources: any, sources: any): { required: string[]; missing: string[]; supported: boolean } {
+  const required = sceneWebGPUSelenaWGSLRequirements(sources);
+  const missing = sceneWebGPUSelenaMissingFeatures(device, resources, required);
+  const stats = resources.stats || (resources.stats = { hits: 0, misses: 0, warmups: 0 });
+  const telemetry = stats.capabilityNegotiation || (stats.capabilityNegotiation = { checks: 0, fallbacks: 0, lastRequired: [], lastMissing: [], selected: "none" });
+  telemetry.checks++;
+  telemetry.lastRequired = required.slice();
+  telemetry.lastMissing = missing.slice();
+  telemetry.selected = missing.length ? "standard-pbr-fallback" : "selena-surface";
+  if (missing.length) telemetry.fallbacks++;
+  return { required: required, missing: missing, supported: missing.length === 0 };
+}
+
+function sceneWebGPUSelenaFallbackVariant(material: any, surface: any, constsKey: string, resources: any, missing: string[]): null {
+  material._gosxWGPUSurfaceVariant = {
+    hook: material.customFragmentWGSL,
+    vertexHook: material.customVertexWGSL,
+    surface: surface,
+    constsKey: constsKey,
+    resources: resources,
+    variant: null,
+    fallbackVariant: "standard-pbr",
+    missingFeatures: missing.slice(),
+  };
+  return null;
+}
+
 function sceneWebGPUSelenaModule(device: any, resources: any, label: string, code: string): any {
+  const missing = sceneWebGPUSelenaMissingFeatures(device, resources, sceneWebGPUSelenaWGSLRequirements(code));
+  if (missing.length) throw new Error("[gosx] refusing Selena WGSL requiring unavailable WebGPU features: " + missing.join(", "));
   const modules = resources.modules || (resources.modules = new Map());
   const cacheKey = label + "\n" + code;
   let mod = modules.get(cacheKey);
@@ -478,6 +531,52 @@ function sceneWebGPUSelenaModule(device: any, resources: any, label: string, cod
     modules.set(cacheKey, mod);
   }
   return mod;
+}
+
+function sceneWebGPUSelenaBuildVariant(opts: {
+  device: any;
+  resources: any;
+  material: any;
+  surface: any;
+  constsKey: string;
+  layouts: any[];
+  sources: { fragment: string; vertex: string; instanced: string };
+  vHook: string;
+  consts: { fragment: Record<string, number> | undefined; vertex: Record<string, number> | undefined };
+}): any {
+  const { device, resources, material, surface, constsKey, layouts, sources, vHook, consts } = opts;
+  const fields = sceneWebGPUSelenaSurfaceFields(material);
+  const hasDisplace = vHook !== "";
+  const hasTime = fields.some(function(f: any) { return f && f.name === "time"; });
+  const params = fields.length > 0 || hasDisplace;
+  const visibility = hasDisplace ? (GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) : GPUShaderStage.FRAGMENT;
+  const staticVertexSrc = hasDisplace ? (sources.vertex || (typeof WGSL_PBR_VERTEX === "string" ? WGSL_PBR_VERTEX : "")) : "";
+  const instVertexSrc = hasDisplace ? (sources.instanced || (typeof WGSL_PBR_INSTANCED_VERTEX === "string" ? WGSL_PBR_INSTANCED_VERTEX : "")) : "";
+  const cullVertexSrc = hasDisplace && typeof WGSL_PBR_INSTANCED_CULL_VERTEX === "string" ? WGSL_PBR_INSTANCED_CULL_VERTEX : "";
+  const fragmentCode = sceneWebGPUSelenaSurfaceFragment(sources.fragment, material);
+  const vertexCode = staticVertexSrc ? sceneWebGPUSelenaSurfaceVertex(staticVertexSrc, material) : "";
+  const instancedVertexCode = instVertexSrc ? sceneWebGPUSelenaSurfaceVertex(instVertexSrc, material) : "";
+  const cullVertexCode = cullVertexSrc ? sceneWebGPUSelenaSurfaceVertex(cullVertexSrc, material) : "";
+  const capabilities = sceneWebGPUSelenaCapabilityDecision(device, resources, [fragmentCode, vertexCode, instancedVertexCode, cullVertexCode]);
+  if (!capabilities.supported) return sceneWebGPUSelenaFallbackVariant(material, surface, constsKey, resources, capabilities.missing);
+  const group = params ? device.createBindGroupLayout({ label: "gosx-selena-surface", entries: [
+    { binding: 0, visibility: visibility, buffer: { type: "uniform" } }] }) : null;
+  const variant: any = {
+    key: "surface" + resources.variants.size,
+    groupLayout: group,
+    displaceExtraTime: hasDisplace && !hasTime,
+    pipelineLayout: device.createPipelineLayout({ bindGroupLayouts: group ? [layouts[0], layouts[1], group] : [layouts[0], layouts[1]] }),
+    fragment: sceneWebGPUSelenaModule(device, resources, "selena-surface-frag", fragmentCode),
+    vertex: vertexCode ? sceneWebGPUSelenaModule(device, resources, "selena-surface-vert", vertexCode) : null,
+    instancedVertex: instancedVertexCode ? sceneWebGPUSelenaModule(device, resources, "selena-surface-instanced-vert", instancedVertexCode) : null,
+    instancedCullVertex: cullVertexCode ? sceneWebGPUSelenaModule(device, resources, "selena-surface-instanced-cull-vert", cullVertexCode) : null,
+    constants: constsKey ? consts : null,
+    overrideSpecs: sceneWebGPUSelenaOverrideSpecs(material),
+    stageOptions: function(stage: "fragment" | "vertex" | "instancedVertex" | "instancedCullVertex", entryPoint: string, extra?: Record<string, any>) {
+      return sceneWebGPUSelenaStageOptions(variant, stage, entryPoint, extra);
+    },
+  };
+  return variant;
 }
 
 function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, material: any, layouts: any[], sources: { fragment: string; vertex: string; instanced: string }, warmup: boolean): any {
@@ -494,7 +593,6 @@ function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, mate
   if (memo && memo.hook === material.customFragmentWGSL && memo.vertexHook === material.customVertexWGSL && memo.surface === surface && memo.constsKey === constsKey && memo.resources === resources) {
     sceneWebGPUSelenaSurfaceTextures(material); stats.hits++; return memo.variant;
   }
-  const frameLayout = layouts[0], materialLayout = layouts[1], base = sources.fragment, vertexBase = sources.vertex, instancedVertexBase = sources.instanced;
   const hook = sceneWebGPUSelenaSurfaceHook(material); if (!hook) return null;
   const vHook = sceneWebGPUSelenaSurfaceVertexHook(material);
   sceneWebGPUSelenaSurfaceTextures(material);
@@ -505,32 +603,8 @@ function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, mate
   } else {
     if (warmup) stats.warmups++;
     else stats.misses++;
-    const fields = sceneWebGPUSelenaSurfaceFields(material);
-    const hasDisplace = vHook !== "";
-    const hasTime = fields.some(function(f: any) { return f && f.name === "time"; });
-    const params = fields.length > 0 || hasDisplace;
-    const visibility = hasDisplace ? (GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT) : GPUShaderStage.FRAGMENT;
-    const group = params ? device.createBindGroupLayout({ label: "gosx-selena-surface", entries: [
-      { binding: 0, visibility: visibility, buffer: { type: "uniform" } }] }) : null;
-    const staticVertexSrc = hasDisplace ? (vertexBase || (typeof WGSL_PBR_VERTEX === "string" ? WGSL_PBR_VERTEX : "")) : "";
-    const instVertexSrc = hasDisplace ? (instancedVertexBase || (typeof WGSL_PBR_INSTANCED_VERTEX === "string" ? WGSL_PBR_INSTANCED_VERTEX : "")) : "";
-    const cullVertexSrc = hasDisplace && typeof WGSL_PBR_INSTANCED_CULL_VERTEX === "string" ? WGSL_PBR_INSTANCED_CULL_VERTEX : "";
-    const constants = constsKey ? { fragment: fragConsts, vertex: vertConsts } : null;
-    variant = {
-      key: "surface" + resources.variants.size,
-      groupLayout: group,
-      displaceExtraTime: hasDisplace && !hasTime,
-      pipelineLayout: device.createPipelineLayout({ bindGroupLayouts: group ? [frameLayout, materialLayout, group] : [frameLayout, materialLayout] }),
-      fragment: sceneWebGPUSelenaModule(device, resources, "selena-surface-frag", sceneWebGPUSelenaSurfaceFragment(base, material)),
-      vertex: staticVertexSrc ? sceneWebGPUSelenaModule(device, resources, "selena-surface-vert", sceneWebGPUSelenaSurfaceVertex(staticVertexSrc, material)) : null,
-      instancedVertex: instVertexSrc ? sceneWebGPUSelenaModule(device, resources, "selena-surface-instanced-vert", sceneWebGPUSelenaSurfaceVertex(instVertexSrc, material)) : null,
-      instancedCullVertex: cullVertexSrc ? sceneWebGPUSelenaModule(device, resources, "selena-surface-instanced-cull-vert", sceneWebGPUSelenaSurfaceVertex(cullVertexSrc, material)) : null,
-      constants: constants,
-      overrideSpecs: sceneWebGPUSelenaOverrideSpecs(material),
-      stageOptions: function(stage: "fragment" | "vertex" | "instancedVertex" | "instancedCullVertex", entryPoint: string, extra?: Record<string, any>) {
-        return sceneWebGPUSelenaStageOptions(variant, stage, entryPoint, extra);
-      },
-    };
+    variant = sceneWebGPUSelenaBuildVariant({ device, resources, material, surface, constsKey, layouts, sources, vHook, consts: { fragment: fragConsts, vertex: vertConsts } });
+    if (!variant) return null;
     resources.variants.set(key, variant);
   }
   material._gosxWGPUSurfaceVariant = { hook: material.customFragmentWGSL, vertexHook: material.customVertexWGSL, surface, constsKey, resources, variant };

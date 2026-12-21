@@ -11,7 +11,7 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
   if (entry.thread === "worker") throw new Error("lit2d: main-thread engines only");
   const config = litParseConfig(entry.litSurface), fallback = Array.from(mount.childNodes);
   let canvas: HTMLCanvasElement, driver: LitDriver, targets: LitTargets;
-  let unlit = litNewUnlit(), presented: "image" | "frame" = "image";
+  let unlit = litNewUnlit(), presented: "image" | "frame" | "lit" = "image", liveFrameBytes: Uint8Array | null = null;
   let disposed = false, lastImage = "image", observer: ResizeObserver | undefined;
   let tail: Promise<unknown> = Promise.resolve();
   const live = { status: "preparing" } as LitLiveSurface;
@@ -67,7 +67,15 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
       litPresentUniforms(frame, view, config.clearColor.map(value => value / 255)));
     presented = "frame";
   }
-  function redraw(): Promise<void> { return presented === "frame" ? drawFrame() : draw(lastImage); }
+  async function drawLiveFrame(): Promise<void> {
+    if (!liveFrameBytes) throw new Error("lit2d: no live frame submitted");
+    const submit = (driver as LitDriver & { submitLitFrame?: (bytes: Uint8Array) => Promise<void> }).submitLitFrame;
+    if (!submit) throw new Error("lit2d: live textured renderer unavailable");
+    resize();
+    await submit(liveFrameBytes);
+    presented = "lit";
+  }
+  function redraw(): Promise<void> { return presented === "frame" ? drawFrame() : presented === "lit" ? drawLiveFrame() : draw(lastImage); }
   function publish(): void {
     mount.replaceChildren(canvas);
     mount.setAttribute("data-gosx-lit2d-mounted", "true");
@@ -119,8 +127,19 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
     setPalette(input) { return queue(async () => { litUnlitSetPalette(unlitContext(), unlit, input); }); },
     setGrade(options) { return queue(async () => { litUnlitSetGrade(unlit, options); }); },
     submit(bytes) {
-      const frame = litReadFrame(bytes.slice());
-      return queue(async () => { await litUnlitSubmit(unlitContext(), unlit, frame); await drawFrame(); });
+      const copy = bytes.slice();
+      const frame = litReadFrame(copy);
+      return queue(async () => {
+        const liveSubmit = (driver as LitDriver & { submitLitFrame?: (bytes: Uint8Array) => Promise<void> }).submitLitFrame;
+        if ((frame.spriteCount > 0 || frame.lightCount > 0) && driver.facts.backend === "webgpu" && liveSubmit) {
+          liveFrameBytes = copy;
+          await drawLiveFrame();
+          return;
+        }
+        liveFrameBytes = null;
+        await litUnlitSubmit(unlitContext(), unlit, frame);
+        await drawFrame();
+      });
     },
     capture(name) {
       return queue(async () => {
