@@ -402,14 +402,14 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
     },
   });
   assert.equal(ok, true);
-  assert.equal(calls.computePasses.length, 3);
+  assert.equal(calls.computePasses.length, 4);
   for (const cp of calls.computePasses) {
     assert.equal(cp.hasTimestampWrites, false, `compute pass ${cp.label} must not attach timestampWrites when host.inlineTiming is active`);
     assert.equal(cp.ended, true);
   }
-  assert.deepEqual(Array.from(calls.computePasses[0].dispatches[0]), [16, 9, 8]);
   assert.deepEqual(Array.from(calls.computePasses[1].dispatches[0]), [16, 9, 8]);
-  assert.deepEqual(Array.from(calls.computePasses[2].dispatches[0]), [8, 5, 1]);
+  assert.deepEqual(Array.from(calls.computePasses[2].dispatches[0]), [16, 9, 8]);
+  assert.deepEqual(Array.from(calls.computePasses[3].dispatches[0]), [8, 5, 1]);
   assert.equal(calls.copies.length, 0, "temporal pass writes history ping-pong directly without 3D copy");
   assert.notEqual(vol.historyView(), histBefore, "history ping-pong index advances each frame");
 
@@ -420,7 +420,7 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
 
   vol.dispose();
   assert.equal(vol.isDisposed(), true);
-  assert.equal(calls.destroyed.length, 8, "4 3D textures + 2 fallback textures + 2 GPU buffers destroyed on dispose");
+  assert.equal(calls.destroyed.length, 10, "4 3D textures + 2 fallback textures + 2 cloud-shadow textures + 2 GPU buffers destroyed on dispose");
 });
 
 test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated across non-overlapping lifetimes", () => {

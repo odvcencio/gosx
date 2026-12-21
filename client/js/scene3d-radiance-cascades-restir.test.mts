@@ -157,8 +157,9 @@ test("GI and path-tracer hand ReSTIR reservoirs, secondary samples, and cascade 
   for (const source of [gi, pathTracer]) {
     assert.match(source, /reservoirs: frame\?\.radianceReservoirs, visBuffer: frame\?\.visBuffer/);
     assert.match(source, /secondaryVertices: frame\?\.radianceSecondaryVertices \|\| frame\?\.radianceSamples/);
-    assert.match(source, /cascadeView: frame\?\.radianceCascadeView/);
   }
+  assert.match(gi, /transport\.consumeCascades\(encoder, cascadeView\)/);
+  assert.match(pathTracer, /cascadeView: frame\?\.radianceCascadeView/);
   assert.match(gi, /radianceCascadeView: state\.controller\.rcResolvedView\(\)/);
   assert.match(pathTracer, /radianceCascadeView: ctx\.radianceCascadeView/);
   assert.match(nrc, /input\.secondaryVertices \|\| input\.samples \|\| input\.sample/);

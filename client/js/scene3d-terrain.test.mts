@@ -218,7 +218,8 @@ test("the shipped renderer fragments still carry every patch anchor", () => {
   const gpu = readSceneRendererBackendSrc("webgpu"), gl = readSceneRendererBackendSrc("webgl");
   for (const anchor of ["@fragment fn fragmentMain(in: VertexOutput)", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", "    let V = normalize(frame.cameraPos - in.worldPos);"]) assert.ok(gpu.includes(anchor), anchor);
   for (const anchor of ["void main() {", "    vec3 V = normalize(u_cameraPosition - v_worldPosition);"]) assert.ok(gl.includes(anchor), anchor);
-  assert.match(gpu, /wgpuDrawTerrain\(s, mainPass, /);
+  assert.match(gpu, /wgpuDrawActiveEnv\(s, mainPass,/);
+  assert.match(gpu, /function wgpuDrawActiveEnv\([^)]*\)[\s\S]*?wgpuDrawTerrain\(s, pass, /);
   assert.match(gpu, /function wgpuDrawTerrain\([^)]*\)[\s\S]*?window\.__gosx_scene3d_terrain_api[\s\S]*?terrain\.webgpu\(s\.terrainResources, pass, o\)/);
   assert.match(gl, /window\.__gosx_scene3d_terrain_api\?\.webgl\(terrainResources, gl/);
 });

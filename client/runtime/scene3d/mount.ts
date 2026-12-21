@@ -3802,9 +3802,9 @@
     }
     (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
-    async function disposeMountedScene() { if (disposed) return;
+    function disposeMountedScene(): Promise<void> { if (disposed) return Promise.resolve();
       disposed = true;
-      await sceneDisposeOffscreenWorker();
+      const workerDispose = sceneDisposeOffscreenWorker();
       pendingFrameRequest = null;
       const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;
       sceneFrameOwnerDispose(frameOwner, sceneNowMilliseconds());
@@ -3921,6 +3921,7 @@
           mount.removeAttribute(sceneAttr("command-applied-revision"));
         }
       }
+      return workerDispose;
     }
     // Mirror the returned handle directly on the mount element. The
     // window.__gosx.engines registry entry for this engine is written by the

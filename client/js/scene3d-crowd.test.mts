@@ -667,7 +667,7 @@ test("the GLSL crowd pass compiles against the renderer's PBR fragment", { skip:
 test("renderer hooks stay single statements on existing lines", () => {
   const gl = readSceneRendererBackendSrc("webgl"), gpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
   assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.webgl\(gl, Object\.assign\(\{/g).length, 1);
-  assert.equal(gpu.match(/window\.__gosx_scene3d_crowd_api\?\.webgpu\(mainPass, \{/g).length, 1);
+  assert.equal(gpu.match(/if \(c\) c\.webgpu\(pass, \{/g).length, 1);
   assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(gl\)/g).length, 1);
   assert.equal(gpu.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(s\.device\)/g).length, 1);
   // The anchors the fragment patches need.

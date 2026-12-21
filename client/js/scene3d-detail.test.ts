@@ -94,7 +94,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   const c = detailContext("webgpu"); const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
   assert.equal(c.sceneWebGPUDetailFragment(base, null), base);
   // Keep the full PBR program stable when the detail atlas is absent.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "cd51a42ad6c7bf47a89300d91ce94867dfc337b2b8864a9b3bb9bc4f05ea9ecf");
+  // Wave 45 updates the base WGSL PBR source; nil detail still leaves it byte-identical.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "1927b38fecc668198425d6b4a3bed20be59034117ca8b76bd8667f6788a4f78f");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);
