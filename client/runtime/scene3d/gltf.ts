@@ -1785,6 +1785,65 @@
   // and the live vertices hold the body followed by the pieces. An empty list
   // restores the body alone.
   const GLTF_MERGE_STREAMS = [["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4], ["joints", 4], ["weights", 4], ["uvs1", 2], ["colors", 4]] as const;
+  const GLTF_MERGED_STATIC_LIMIT = 1024 * 1024;
+  const gltfMergedStaticIds = new WeakMap<object, number>();
+  let gltfMergedStaticNextId = 1;
+  function gltfMergedStaticId(value: any) {
+    if (!value || (typeof value !== "object" && typeof value !== "function")) return 0;
+    let id = gltfMergedStaticIds.get(value);
+    if (!id) gltfMergedStaticIds.set(value, id = gltfMergedStaticNextId++);
+    return id;
+  }
+  function gltfMergedStaticKey(v: any, parts: any[]) {
+    if (v?.immutable !== true || !Number.isFinite(v.revision) || parts.length < 2) return null;
+    const key: number[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part || typeof part !== "object" || !Number.isSafeInteger(part.count) || part.count < 0) return null;
+      if (i > 0 && (part.immutable !== true || !Number.isFinite(part.revision))) return null;
+      key.push(gltfMergedStaticId(part), part.count);
+      if (i > 0) key.push(part.revision);
+      for (const [name, stride] of [["uvs", 2], ["uvs1", 2], ["joints", 4], ["weights", 4], ["colors", 4]] as const) {
+        const stream = part[name], needed = part.count * stride;
+        if (!Number.isSafeInteger(needed) || (stream != null && (!(stream instanceof Float32Array) || !Number.isSafeInteger(stream.length) || stream.length < needed))) return null;
+        key.push(gltfMergedStaticId(stream));
+      }
+      const indices = part.indices;
+      if (indices != null && (!(indices instanceof Uint16Array || indices instanceof Uint32Array) || !Number.isSafeInteger(indices.length))) return null;
+      key.push(gltfMergedStaticId(indices));
+    }
+    return JSON.stringify(key);
+  }
+  function gltfCaptureMergedStatic(v: any, parts: any[]) {
+    const streams: any = {};
+    let total = 0, length = 0, hasIndices = false, bytes = 0;
+    for (const part of parts) {
+      total += part.count;
+      if (!Number.isSafeInteger(total)) return null;
+      if (part.indices?.length) { length += part.indices.length; hasIndices = true; }
+      else length += part.count;
+      if (!Number.isSafeInteger(length)) return null;
+    }
+    for (const [name, stride] of [["uvs", 2], ["uvs1", 2], ["joints", 4], ["weights", 4], ["colors", 4]] as const) {
+      const absent = name === "uvs1" && !parts[0].uvs1 || name === "colors" && !parts.some(part => part.colors);
+      const stream = v[name];
+      if (absent) {
+        if (stream != null) return null;
+        streams[name] = undefined;
+        continue;
+      }
+      if (!(stream instanceof Float32Array) || stream.length !== total * stride) return null;
+      streams[name] = stream;
+      bytes += stream.byteLength;
+    }
+    const indices = v.indices;
+    if (hasIndices) {
+      if (!(indices instanceof Uint32Array) || indices.length !== length) return null;
+    } else if (indices !== parts[0].indices) return null;
+    streams.indices = indices;
+    if (ArrayBuffer.isView(indices)) bytes += indices.byteLength;
+    return Number.isSafeInteger(bytes) && bytes <= GLTF_MERGED_STATIC_LIMIT ? { streams, bytes } : null;
+  }
   function gltfDetachMergedMorphBody(entry: any) {
     var v = entry.vertices, body = entry.body, detached: any = {};
     if (!body) return detached;
@@ -1802,10 +1861,17 @@
     if (!entry.body) {
       entry.body = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, uvs1: v.uvs1, colors: v.colors, tangents: v.tangents, joints: v.joints, weights: v.weights, indices: v.indices };
     }
+    var body = entry.body, oldParts: any[] = [body].concat(entry.tail || []), nextTail = pieces || [], nextParts: any[] = [body].concat(nextTail);
+    var oldKey = entry.mergedStaticKey, nextKey = gltfMergedStaticKey(v, nextParts);
+    var outgoing = oldKey && oldKey === gltfMergedStaticKey(v, oldParts) ? gltfCaptureMergedStatic(v, oldParts) : null;
+    var cache = entry.mergedStaticCache;
+    var reuse = nextKey && cache?.key === nextKey && cache.bytes <= GLTF_MERGED_STATIC_LIMIT ? cache.streams : null;
+    entry.mergedStaticCache = nextKey && oldKey && outgoing ? { key: oldKey, streams: outgoing.streams, bytes: outgoing.bytes } : null;
     var detached = gltfDetachMergedMorphBody(entry);
-    entry.tail = pieces || [];
-    gltfRebuildMerged(entry);
-    var body = entry.body, last = entry.lastFolded, rebasedLast: any = null;
+    entry.tail = nextTail;
+    gltfRebuildMerged(entry, reuse);
+    entry.mergedStaticKey = nextKey;
+    var last = entry.lastFolded, rebasedLast: any = null;
     for (const [name, stride] of [["positions", 3], ["normals", 3], ["tangents", 4]] as any) {
       var oldBuffer = detached[name], stream = body[name];
       if (!oldBuffer || !stream) continue;
@@ -1838,7 +1904,7 @@
     return out;
   }
 
-  function gltfRebuildMerged(entry: any) {
+  function gltfRebuildMerged(entry: any, staticReuse?: any) {
     var v = entry.vertices, body = entry.body, parts: any[] = [body].concat(entry.tail || []);
     let total = 0, length = 0;
     for (const part of parts) {
@@ -1846,11 +1912,21 @@
       length += part.indices?.length || part.count;
     }
     for (const [name, stride] of GLTF_MERGE_STREAMS) {
-      if (name === "uvs1" && !body.uvs1 || name === "colors" && !parts.some(part => part.colors)) continue;
+      if (name === "positions" || name === "normals" || name === "tangents") {
+        if (parts.length === 1) { v[name] = body[name]; continue; }
+        v[name] = gltfBuildMergedStream(parts, total, name, stride);
+        continue;
+      }
+      if (staticReuse) {
+        v[name] = staticReuse[name];
+        continue;
+      }
+      if (name === "uvs1" && !body.uvs1 || name === "colors" && !parts.some(part => part.colors)) { v[name] = undefined; continue; }
       if (parts.length === 1) { v[name] = body[name]; continue; }
       v[name] = gltfBuildMergedStream(parts, total, name, stride);
     }
-    if (parts.length === 1 || !parts.some(part => part.indices?.length)) v.indices = body.indices;
+    if (staticReuse) v.indices = staticReuse.indices;
+    else if (parts.length === 1 || !parts.some(part => part.indices?.length)) v.indices = body.indices;
     else {
       const idx = new Uint32Array(length);
       let at = 0, base = 0;

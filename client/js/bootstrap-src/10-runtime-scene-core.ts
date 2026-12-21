@@ -3176,6 +3176,7 @@
     return {
       occlusion: sceneBool(raw.occlusion, false),
       shadowCulling: sceneBool(raw.shadowCulling, true),
+      ...(raw.skinnedFrustum === true ? { skinnedFrustum: true } : {}),
     };
   }
 

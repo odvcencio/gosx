@@ -2122,3 +2122,139 @@
             webGPUInstancedCacheOwner(drawState, device, mesh.id) || mesh, lean);
     };
   }
+
+  function webGPUSkinIndirectDisposeArgs(meshState: any, slot: any) {
+    const args = slot?.args;
+    if (args && meshState.pointsEntryGPUBuffers?.has(args)) {
+      meshState.pointsEntryGPUBuffers.delete(args);
+      try { args.destroy(); } catch (_) {}
+    }
+    if (!slot) return;
+    slot.args = slot.bindGroup = slot.output = slot.frameBuffer = null;
+    slot.positionSize = slot.bindArgs = slot.device = null;
+  }
+
+  function webGPUSkinIndirectRetire(meshState: any, slotsByRecord: Map<any, any>, free: number[], slots: any[], index: number) {
+    const slot = slots[index];
+    if (!slot?.record) return;
+    webGPUSkinIndirectDisposeArgs(meshState, slot);
+    if (slotsByRecord.get(slot.record) === slot) slotsByRecord.delete(slot.record);
+    slot.record = null;
+    slot.frame = 0;
+    free.push(index);
+  }
+
+  function webGPUSkinIndirectEligible(meshState: any, device: any, obj: any) {
+    if (!obj || obj.viewCulled || !webGPUObjectIsSkinned(obj)) return null;
+    const record = webGPUObjectSkinOutputRecord(meshState, obj);
+    if (!record || record.device !== device || record.count !== obj.vertexCount || !(record.count > 0) ||
+        !meshState.pointsEntryGPUBuffers?.has(record.outputBuffer)) return null;
+    return record;
+  }
+
+  function webGPUSkinIndirectSlot(meshState: any, device: any, record: any, indexed: boolean, count: number,
+      slots: any[], slotsByRecord: Map<any, any>, free: number[]) {
+    let slot = slotsByRecord.get(record);
+    if (!slot) {
+      const index = free.length ? free.pop()! : slots.length;
+      if (index >= 256) return null;
+      slot = slots[index] ?? (slots[index] = {});
+      slot.record = record;
+      slotsByRecord.set(record, slot);
+    }
+    const tracked = meshState.pointsEntryGPUBuffers;
+    const healthy = slot.args && tracked?.has(slot.args) && slot.device === device &&
+      wgpuTrackedBufferSize(slot.args) === (indexed ? 20 : 16) && slot.indexed === indexed && slot.count === count;
+    if (!healthy) {
+      webGPUSkinIndirectDisposeArgs(meshState, slot);
+      slot.args = wgpuCreateTrackedBuffer(meshState, device,
+        GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        new Uint32Array(indexed ? [count, 1, 0, 0, 0] : [count, 1, 0, 0]));
+      slot.device = device;
+      slot.indexed = indexed;
+      slot.count = count;
+    }
+    return slot.args && tracked?.has(slot.args) ? slot : null;
+  }
+
+  function webGPUSkinIndirectPipeline(meshState: any, device: any) {
+    if (meshState.skinIndirectPipelineDevice !== device) {
+      meshState.skinIndirectPipeline = null;
+      meshState.skinIndirectPipelineDevice = device;
+    }
+    const pipeline = meshState.skinIndirectPipeline ??= wgpuCreateValidatedPipeline(device, "compute", {
+      label: "gosx-skin-frustum", layout: "auto",
+      compute: { module: device.createShaderModule({ code: SCENE_SKIN_FRUSTUM_WGSL }), entryPoint: "skinFrustum" },
+    });
+    return wgpuRequirePipeline(pipeline);
+  }
+
+  function webGPUSkinIndirectBindEncode(meshState: any, pass: any, device: any,
+      pipeline: any, obj: any, record: any, slot: any, frameBuffer: any) {
+    if (!slot.args || !meshState.pointsEntryGPUBuffers?.has(slot.args)) return;
+    const positionSize = record.count * 12;
+    if (!slot.bindGroup || slot.frameBuffer !== frameBuffer || slot.output !== record.outputBuffer ||
+        slot.positionSize !== positionSize || slot.bindArgs !== slot.args) {
+      slot.bindGroup = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: frameBuffer } },
+          { binding: 1, resource: { buffer: record.outputBuffer, size: positionSize } },
+          { binding: 2, resource: { buffer: slot.args } },
+        ],
+      });
+      slot.frameBuffer = frameBuffer;
+      slot.output = record.outputBuffer;
+      slot.positionSize = positionSize;
+      slot.bindArgs = slot.args;
+    }
+    meshState.skinIndirectCurrent.set(obj, slot);
+    pass.setBindGroup(0, slot.bindGroup);
+    pass.dispatchWorkgroups(1);
+  }
+
+  function webGPUSkinIndirectCleanup(meshState: any, slotsByRecord: Map<any, any>, free: number[], slots: any[], frame: number) {
+    for (let i = 0; i < slots.length; i++) {
+      if (slots[i]?.record && slots[i].frame !== frame) webGPUSkinIndirectRetire(meshState, slotsByRecord, free, slots, i);
+    }
+  }
+
+  function prepareSkinnedIndirect(s: any, bundle: any, encoder: any) {
+    const meshState = s.meshState;
+    const enabled = bundle?.gpuDriven?.skinnedFrustum === true &&
+      typeof GPUBufferUsage !== "undefined" && !!GPUBufferUsage.INDIRECT;
+    if (!enabled && !meshState.skinIndirectSlots) return;
+    const current = meshState.skinIndirectCurrent ??= new Map();
+    const slots = meshState.skinIndirectSlots ??= [];
+    const slotsByRecord = meshState.skinIndirectSlotsByRecord ??= new Map();
+    const free = meshState.skinIndirectFreeSlots ??= [];
+    current.clear();
+    const frame = meshState.skinIndirectFrame = (meshState.skinIndirectFrame ?? 0) + 1;
+    const device = s.device;
+    let pass: any = null;
+    let pipeline: any = null;
+    if (enabled) {
+      const objects = Array.isArray(bundle?.meshObjects) ? bundle.meshObjects : [];
+      for (let i = 0; i < objects.length; i++) {
+        const obj = objects[i];
+        const record = webGPUSkinIndirectEligible(meshState, device, obj);
+        if (!record) continue;
+        const indices = obj.vertices?.indices;
+        const indexed = indices instanceof Uint32Array && indices.length >= 3 && indices.length % 3 === 0;
+        const count = indexed ? indices.length : obj.vertexCount;
+        if (slotsByRecord.get(record)?.frame === frame) continue;
+        const slot = webGPUSkinIndirectSlot(meshState, device, record, indexed, count, slots, slotsByRecord, free);
+        if (!slot || slot.frame === frame) continue;
+        slot.frame = frame;
+        if (!pipeline) {
+          pipeline = webGPUSkinIndirectPipeline(meshState, device);
+          pass = encoder.beginComputePass({ label: "gosx-skin-frustum" });
+          pass.setPipeline(pipeline);
+        }
+        webGPUSkinIndirectBindEncode(meshState, pass, device, pipeline, obj, record, slot,
+          s.gpuRes.frameUniformBuffer);
+      }
+    }
+    webGPUSkinIndirectCleanup(meshState, slotsByRecord, free, slots, frame);
+    if (pass) pass.end();
+  }

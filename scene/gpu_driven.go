@@ -25,8 +25,12 @@ package scene
 // Occlusion the crowd gets its own Hi-Z pyramid, built from the frame's depth
 // after the early pass, so agents behind decks and walls are not drawn.
 type GPUDriven struct {
-	// Occlusion turns on two-phase hierarchical-Z occlusion culling for the
-	// camera. The main pass first draws what was visible last frame, builds a
+	// SkinnedFrustum opts eligible skinned draws into camera-frustum culling.
+	// Skinned positions must be world-space, use the scene camera projection,
+	// and have no custom vertex displacement. Only opaque depth-writing main
+	// color draws are culled; shadow passes are unchanged.
+	SkinnedFrustum bool
+	// Occlusion turns on two-phase hierarchical-Z occlusion culling for the camera. The main pass first draws what was visible last frame, builds a
 	// depth pyramid from that depth, then culls again and draws only the
 	// instances that just became visible. For ordinary instanced meshes, the
 	// renderer builds up to four depth levels in each compute dispatch. The
@@ -40,8 +44,9 @@ type GPUDriven struct {
 // GPUDrivenIR is the wire form of GPUDriven. ShadowCulling is always resolved,
 // so the client never has to know the default.
 type GPUDrivenIR struct {
-	Occlusion     bool `json:"occlusion,omitempty"`
-	ShadowCulling bool `json:"shadowCulling"`
+	Occlusion      bool `json:"occlusion,omitempty"`
+	ShadowCulling  bool `json:"shadowCulling"`
+	SkinnedFrustum bool `json:"skinnedFrustum,omitempty"`
 }
 
 // sceneIR lowers the authored mode. A nil receiver means the scene did not opt
@@ -54,7 +59,7 @@ func (g *GPUDriven) sceneIR() *GPUDrivenIR {
 	if g.ShadowCulling != nil {
 		shadowCulling = *g.ShadowCulling
 	}
-	return &GPUDrivenIR{Occlusion: g.Occlusion, ShadowCulling: shadowCulling}
+	return &GPUDrivenIR{Occlusion: g.Occlusion, ShadowCulling: shadowCulling, SkinnedFrustum: g.SkinnedFrustum}
 }
 
 // legacyProps mirrors the reflection marshal of GPUDrivenIR for the map-tree
@@ -63,6 +68,9 @@ func (g *GPUDrivenIR) legacyProps() map[string]any {
 	out := map[string]any{"shadowCulling": g.ShadowCulling}
 	if g.Occlusion {
 		out["occlusion"] = true
+	}
+	if g.SkinnedFrustum {
+		out["skinnedFrustum"] = true
 	}
 	return out
 }

@@ -556,7 +556,7 @@
         return;
       }
       Object.keys(gpuDriven).forEach(function(key) {
-        if (key === "occlusion" || key === "shadowCulling") {
+        if (key === "occlusion" || key === "shadowCulling" || key === "skinnedFrustum") {
           if (typeof gpuDriven[key] !== "boolean") {
             pushSceneStrictDiagnostic(diagnostics, "error", "scene.gpu_driven.invalid_flag", "gpuDriven." + key + " must be a boolean", "gpuDriven." + key);
           }
@@ -564,7 +564,7 @@
           pushSceneStrictDiagnostic(diagnostics, "warn", "scene.gpu_driven.unknown_field", "gpuDriven field is not recognized", "gpuDriven." + key, "", { field: key });
         }
       });
-      if (instancedCount === 0) {
+      if (instancedCount === 0 && gpuDriven.skinnedFrustum !== true) {
         pushSceneStrictDiagnostic(diagnostics, "warn", "scene.gpu_driven.no_instanced_meshes", "gpuDriven has no effect: the scene declares no instancedMeshes", "gpuDriven");
       }
     }

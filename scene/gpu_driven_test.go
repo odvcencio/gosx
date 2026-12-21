@@ -66,6 +66,65 @@ func TestGPUDrivenLowersExplicitFlags(t *testing.T) {
 	}
 }
 
+func TestGPUDrivenLowersSkinnedFrustum(t *testing.T) {
+	t.Run("enabled", func(t *testing.T) {
+		ir := gpuDrivenTestProps(&GPUDriven{SkinnedFrustum: true}).SceneIR()
+		want := &GPUDrivenIR{ShadowCulling: true, SkinnedFrustum: true}
+		if !reflect.DeepEqual(ir.GPUDriven, want) {
+			t.Fatalf("GPUDriven = %#v, want %#v", ir.GPUDriven, want)
+		}
+		directBytes, err := json.Marshal(ir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(directBytes), `"gpuDriven":{"shadowCulling":true,"skinnedFrustum":true}`) {
+			t.Fatalf("wire = %s, want skinnedFrustum opt-in", directBytes)
+		}
+		legacyBytes, err := json.Marshal(ir.legacyProps())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var direct, legacy any
+		if err := json.Unmarshal(directBytes, &direct); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(legacyBytes, &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(direct, legacy) {
+			t.Fatalf("direct vs legacy mismatch\n direct: %s\n legacy: %s", directBytes, legacyBytes)
+		}
+	})
+
+	t.Run("disabled is omitted", func(t *testing.T) {
+		ir := gpuDrivenTestProps(&GPUDriven{}).SceneIR()
+		if ir.GPUDriven.SkinnedFrustum {
+			t.Fatalf("SkinnedFrustum = true, want false by default")
+		}
+		directBytes, err := json.Marshal(ir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(directBytes), "skinnedFrustum") {
+			t.Fatalf("wire carries disabled skinnedFrustum: %s", directBytes)
+		}
+		legacyBytes, err := json.Marshal(ir.legacyProps())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var direct, legacy any
+		if err := json.Unmarshal(directBytes, &direct); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(legacyBytes, &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(direct, legacy) {
+			t.Fatalf("direct vs legacy mismatch\n direct: %s\n legacy: %s", directBytes, legacyBytes)
+		}
+	})
+}
+
 // The map-tree path (LegacyProps) and the reflection path (MarshalJSON) must
 // agree, as TestSceneIRDirectMarshalMatchesLegacy requires for every field.
 func TestGPUDrivenDirectMarshalMatchesLegacy(t *testing.T) {

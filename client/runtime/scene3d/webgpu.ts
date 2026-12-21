@@ -450,6 +450,49 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "}",
   ].join("\n");
 
+  var SCENE_SKIN_FRUSTUM_WGSL = [
+    "struct SkinFrustumFrame { viewMatrix : mat4x4f, projMatrix : mat4x4f };",
+    "@group(0) @binding(0) var<uniform> frame : SkinFrustumFrame;",
+    "@group(0) @binding(1) var<storage, read> positions : array<f32>;",
+    "@group(0) @binding(2) var<storage, read_write> args : array<u32>;",
+    "var<workgroup> commonOutsideMask : atomic<u32>;",
+    "",
+    "fn skinFrustumFinite(value : f32) -> bool {",
+    "  return value == value && abs(value) <= 3.402823e38;",
+    "}",
+    "",
+    "@compute @workgroup_size(64)",
+    "fn skinFrustum(@builtin(local_invocation_id) local : vec3<u32>) {",
+    "  let lane = local.x;",
+    "  let vertexCount = arrayLength(&positions) / 3u;",
+    "  if (lane == 0u) { atomicStore(&commonOutsideMask, select(0xffffffffu, 0u, vertexCount == 0u)); }",
+    "  workgroupBarrier();",
+    "  var laneMask = 0xffffffffu;",
+    "  var vertex = lane;",
+    "  loop {",
+    "    if (vertex >= vertexCount || laneMask == 0u) { break; }",
+    "    let point = vec3f(positions[vertex * 3u], positions[vertex * 3u + 1u], positions[vertex * 3u + 2u]);",
+    "    if (!skinFrustumFinite(point.x) || !skinFrustumFinite(point.y) || !skinFrustumFinite(point.z)) { laneMask = 0u; break; }",
+    "    let clip = frame.projMatrix * frame.viewMatrix * vec4f(point, 1.0);",
+    "    if (!skinFrustumFinite(clip.x) || !skinFrustumFinite(clip.y) || !skinFrustumFinite(clip.z) || !skinFrustumFinite(clip.w)) { laneMask = 0u; break; }",
+    "    let margin = 0.02 * abs(clip.w) + 1e-3;",
+    "    if (clip.w <= margin) { laneMask = 0u; break; }",
+    "    var vertexMask = 0u;",
+    "    if (clip.x < -clip.w - margin) { vertexMask |= 1u; }",
+    "    if (clip.x > clip.w + margin) { vertexMask |= 2u; }",
+    "    if (clip.y < -clip.w - margin) { vertexMask |= 4u; }",
+    "    if (clip.y > clip.w + margin) { vertexMask |= 8u; }",
+    "    if (clip.z < -margin) { vertexMask |= 16u; }",
+    "    if (clip.z > clip.w + margin) { vertexMask |= 32u; }",
+    "    laneMask &= vertexMask;",
+    "    vertex += 64u;",
+    "  }",
+    "  atomicAnd(&commonOutsideMask, laneMask);",
+    "  workgroupBarrier();",
+    "  if (lane == 0u) { args[1] = select(0u, 1u, atomicLoad(&commonOutsideMask) == 0u); }",
+    "}",
+  ].join("\n");
+
   var SCENE_COMPUTED_MORPH_SOURCE = [
     WGSL_AFFINE_NORMAL,
     "",
@@ -3945,7 +3988,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     selenaState.frame.time = frameMeta?.sceneTime ?? frameTimeSeconds; selenaState.frame.cameraProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0))); wgpuSyncSelenaFrameState(selenaState, s.autoExposure, bundle, null, null, null);
     var computeParticleRecords = updateComputeParticleSystems(drawState, s.device, bundle.computeParticles, encoder, frameTimeSeconds);
     var computedMorphStats = updateComputedMorphMeshes(meshState, s.device, bundle, encoder);
-    s.temporalAA.capturePreviousSkins(encoder, bundle.meshObjects); var elioSkinSubmission = { submitted: false }; var elioSkinStats = updateElioSkinnedMeshes(meshState, s.device, bundle, encoder, function() { return gpuPassTimestampWrites(timingState, "skin"); }, elioSkinSubmission); wgpuSyncElioSceneGraphs(s, encoder, bundle, cam, selenaState.frame.time, frameMeta, selenaState, false);
+    s.temporalAA.capturePreviousSkins(encoder, bundle.meshObjects); var elioSkinSubmission = { submitted: false }; var elioSkinStats = updateElioSkinnedMeshes(meshState, s.device, bundle, encoder, function() { return gpuPassTimestampWrites(timingState, "skin"); }, elioSkinSubmission); prepareSkinnedIndirect(s, bundle, encoder); wgpuSyncElioSceneGraphs(s, encoder, bundle, cam, selenaState.frame.time, frameMeta, selenaState, false);
     var pbrSceneBuffers = hasPBRData ? ensurePBRSceneAttributeBuffers(meshState, s.device, bundle) : null;
     drawState.activePickMeshPositions = pbrSceneBuffers;
     if (incomingWaterShaderSourcesByID && Object.keys(incomingWaterShaderSourcesByID).length > 0) {
@@ -4433,7 +4476,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       lastError: telemetryState.webGPULastError, frameErrorStreak: telemetryState.webGPUConsecutiveFrameErrors, frameCleanStreak: telemetryState.webGPUConsecutiveCleanFrames,
       postFXDisabled: s.postFXForceDisabled, gpuPicking: true,
     });
-    for (const k of ["frameAt", "waterSimulationTickSeq", "waterSolverSubstepSeq", "waterDroppedTicks", "waterNormalDispatchSeq", "waterSampledStateSyncSeq", "customMaterialFallbacks", "skinnedMeshObjects", "computedMorphDispatches", "computedMorphVertices", "elioSkinningDispatches", "elioSkinningVertices"]) out[k] = ls[k] || 0;
+    for (const k of ["frameAt", "waterSimulationTickSeq", "waterSolverSubstepSeq", "waterDroppedTicks", "waterNormalDispatchSeq", "waterSampledStateSyncSeq", "customMaterialFallbacks", "skinnedMeshObjects", "computedMorphDispatches", "computedMorphVertices", "elioSkinningDispatches", "elioSkinningVertices", "elioSkinningIndirectDraws"]) out[k] = ls[k] || 0;
     pipelineGuard.snapshot(out);
     if (drawState.scenePicker) Object.assign(out, drawState.scenePicker.diagnostics());
     Object.assign(out, {

@@ -4326,7 +4326,28 @@ function makeFakeGPUDevice(options) {
     },
     createComputePipeline(desc) {
       validateComputePipelineDesc(desc);
-      const pipeline = { __kind: "computePipeline", label: desc && desc.label, desc };
+      const autoBindGroupLayouts = new Map();
+      const pipeline = { __kind: "computePipeline", label: desc && desc.label, desc, getBindGroupLayout(index) {
+        if (desc.layout !== "auto") {
+          const bindGroupLayouts = desc.layout.bindGroupLayouts || (desc.layout.desc && desc.layout.desc.bindGroupLayouts) || [];
+          return bindGroupLayouts[index];
+        }
+        if (autoBindGroupLayouts.has(index)) return autoBindGroupLayouts.get(index);
+        const declarations = parseWGSLBindingKinds(desc.compute && desc.compute.module && desc.compute.module.code);
+        const entries = [];
+        for (const [key, kind] of declarations) {
+          const [group, binding] = key.split(":").map(Number);
+          if (group !== index) continue;
+          const entry = { binding, visibility: 4 };
+          if (kind === "texture") entry.texture = {};
+          else if (kind === "sampler") entry.sampler = {};
+          else entry.buffer = { type: kind === "uniform" ? "uniform" : kind === "storage-read" ? "read-only-storage" : "storage" };
+          entries.push(entry);
+        }
+        const layout = device.createBindGroupLayout({ entries });
+        autoBindGroupLayouts.set(index, layout);
+        return layout;
+      } };
       state.computePipelines.push(pipeline);
       return pipeline;
     },

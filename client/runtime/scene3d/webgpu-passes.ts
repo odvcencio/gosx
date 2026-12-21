@@ -2005,7 +2005,7 @@
           // when any declared attribute could not be bound.
           if (!allBound) continue;
           if (defRec) defRec.draw(pass, true);
-          else { var selenaIndexCount = webGPUSelenaIndexCount(drawState.meshState, device, pass, obj); if (selenaIndexCount > 0) pass.drawIndexed(selenaIndexCount); else pass.draw(count); }
+          else webGPUDrawMaybeIndirect(drawState, device, pass, obj, webGPUSelenaIndexCount(drawState.meshState, device, pass, obj), isSkinned && objectDepthWrite, blendMode, stats);
           recDraw(); continue;
         }
       }
@@ -2021,7 +2021,7 @@
         if (defRec) { defRec.draw(pass); recDraw(); }
         else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count)) {
           var sIdx = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
-          if (sIdx > 0) pass.drawIndexed(sIdx); else pass.draw(count);
+          webGPUDrawMaybeIndirect(drawState, device, pass, obj, sIdx, objectDepthWrite, blendMode, stats);
           recDraw();
         }
         continue;
@@ -2053,6 +2053,27 @@
       uv1Key ? (worldBuffersBound = false, uv1.gpuDraw(device, pass, obj, offset, count, webGPUBindSceneMeshVertexBuffer, pbrBuffers, drawState.pipeState._owner)) : pass.draw(count, 1, offset);
       recDraw();
     }
+  }
+
+  function webGPUDrawMaybeIndirect(drawState: any, device: any, pass: any, obj: any, indexCount: any, objectDepthWrite: any, blendMode: any, stats: any) {
+    if (objectDepthWrite && webGPUDrawElioSkinIndirect(drawState, device, pass, obj, indexCount, objectDepthWrite, blendMode, stats)) return;
+    if (indexCount > 0) pass.drawIndexed(indexCount); else pass.draw(obj.vertexCount);
+  }
+
+  function webGPUDrawElioSkinIndirect(drawState: any, device: any, pass: any, obj: any, indexCount: number, objectDepthWrite: any, blendMode: any, stats: any) {
+    var meshState = drawState.meshState, indexed = indexCount > 0, drawCount = indexed ? indexCount : obj.vertexCount;
+    if (!objectDepthWrite || blendMode !== "opaque" || drawState.pipeState._nrP || !(drawCount > 0)) return false;
+    var entry = meshState.skinIndirectCurrent?.get(obj);
+    if (!entry || entry.output !== obj._gosxWGPUElioSkinOutputBuffer || entry.device !== device || entry.indexed !== indexed || entry.count !== drawCount || !entry.args || !meshState.pointsEntryGPUBuffers?.has(entry.args)) return false;
+    if (indexed) {
+      if (typeof pass.drawIndexedIndirect !== "function") return false;
+      pass.drawIndexedIndirect(entry.args, 0);
+    } else {
+      if (typeof pass.drawIndirect !== "function") return false;
+      pass.drawIndirect(entry.args, 0);
+    }
+    if (stats) stats.elioSkinningIndirectDraws = (stats.elioSkinningIndirectDraws || 0) + 1;
+    return true;
   }
 
   function instancedMeshTransformData(drawState: any, device: any, mesh: any, count: any) {
@@ -3352,7 +3373,7 @@
       ["data-gosx-scene3d-webgpu-frame-shaders-created", "frameShadersCreated", 0], ["data-gosx-scene3d-webgpu-frame-pipelines-created", "framePipelinesCreated", 0],
       ["data-gosx-scene3d-webgpu-computed-morph-dispatches", "computedMorphDispatches", 0], ["data-gosx-scene3d-webgpu-computed-morph-vertices", "computedMorphVertices", 0],
       ["data-gosx-scene3d-webgpu-computed-morph-kernel", "computedMorphKernel", ""], ["data-gosx-scene3d-webgpu-elio-skinning-dispatches", "elioSkinningDispatches", 0],
-      ["data-gosx-scene3d-webgpu-elio-skinning-vertices", "elioSkinningVertices", 0], ["data-gosx-scene3d-webgpu-elio-skinning-output-bytes", "elioSkinningOutputBytes", 0],
+      ["data-gosx-scene3d-webgpu-elio-skinning-vertices", "elioSkinningVertices", 0], ["data-gosx-scene3d-webgpu-elio-skinning-indirect-draws", "elioSkinningIndirectDraws", 0], ["data-gosx-scene3d-webgpu-elio-skinning-output-bytes", "elioSkinningOutputBytes", 0],
       ["data-gosx-scene3d-webgpu-elio-skinning-kernel", "elioSkinningKernel", ""],
     ] as [string, string, any][]) {
       queueWebGPUAttribute(telemetryState, a, String(published[p] || d));

@@ -118,10 +118,10 @@ func validateParentMatricesRawDocument(report *Report, data []byte) {
 }
 
 // validateGPUDriven checks the optional gpuDriven renderer mode. The runtime
-// reads two booleans. A value of the wrong type is an error, because the
+// reads three boolean flags. A value of the wrong type is an error, because the
 // author asked for a mode that will not engage as written. An unknown key is
-// a warning, and so is a mode on a scene with no instanced mesh, because the
-// mode has nothing to act on there.
+// a warning, and so is a mode on a scene with no instanced mesh, unless
+// skinnedFrustum is enabled.
 func validateGPUDriven(report *Report, raw json.RawMessage, instancedMeshes int) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -133,22 +133,25 @@ func validateGPUDriven(report *Report, raw json.RawMessage, instancedMeshes int)
 		return
 	}
 	keys := make([]string, 0, len(fields))
+	var skinnedFrustum bool
 	for key := range fields {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
 		switch key {
-		case "occlusion", "shadowCulling":
+		case "occlusion", "shadowCulling", "skinnedFrustum":
 			var value *bool
 			if json.Unmarshal(fields[key], &value) != nil || value == nil {
 				report.add(Error, "scene.gpu_driven.invalid_flag", "gpuDriven."+key+" must be a boolean", "gpuDriven."+key, "", nil)
+			} else if key == "skinnedFrustum" && *value {
+				skinnedFrustum = true
 			}
 		default:
 			report.add(Warn, "scene.gpu_driven.unknown_field", "gpuDriven field is not recognized", "gpuDriven."+key, "", map[string]any{"field": key})
 		}
 	}
-	if instancedMeshes == 0 {
+	if instancedMeshes == 0 && !skinnedFrustum {
 		report.add(Warn, "scene.gpu_driven.no_instanced_meshes", "gpuDriven has no effect: the scene declares no instancedMeshes", "gpuDriven", "", nil)
 	}
 }

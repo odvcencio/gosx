@@ -1186,6 +1186,76 @@ test("a body morph fold reuses unchanged merged gear streams but replaces them f
   assert.equal(r.removed.revision, 5);
 });
 
+test("immutable gear morph merges reuse only matching static streams across A-B-A", () => {
+  const { context } = createLoaderContext();
+  loadFixture(context, { mesh: [0.5, 0.25], node: null });
+  const r = plain(call(context, `
+    morphDoc.meshes[0].extras = { targetNames: ["mass", "belly"] };
+    var meta = gltfExtractScene(morphDoc, buffer, true).objects[0]._morphAnim;
+    var body = gltfFoldAnimatedMorphStreams(meta, meta.defaults), n = body.positions.length / 3;
+    var vertices = { count: n, positions: body.positions, normals: body.normals, tangents: body.tangents,
+      uvs: new Float32Array(n * 2).fill(0.1), joints: new Float32Array(n * 4).fill(0),
+      weights: new Float32Array(n * 4).fill(1), indices: new Uint16Array([1, 2, 0]), immutable: true, revision: 0 };
+    var entry = { meta: meta, vertices: vertices, skinned: true, lastWeights: meta.defaults.slice() };
+    function piece(uv, joint, weight, index, position) {
+      return { count: 3, positions: new Float32Array(9).fill(position), normals: new Float32Array(9).fill(position / 10),
+        uvs: new Float32Array(6).fill(uv), joints: new Float32Array(12).fill(joint), weights: new Float32Array(12).fill(weight),
+        indices: new Uint16Array(index), immutable: true, revision: 0 };
+    }
+    var A = piece(0.25, 2, 0.5, [2, 0, 1], 10), B = piece(0.75, 5, 0.75, [1, 2, 0], 20);
+    function streams() { return [vertices.uvs, vertices.joints, vertices.weights, vertices.indices]; }
+    function values(xs) { return xs.map(function(x) { return Array.from(x); }); }
+    function snapshot() { return { streams: streams(), values: values(streams()), positions: vertices.positions, positionValues: Array.from(vertices.positions) }; }
+    gltfMergeGear(entry, [A]); var firstA = snapshot();
+    gltfMergeGear(entry, [B]); var atB = snapshot();
+    gltfMergeGear(entry, [A]); var returnedA = snapshot();
+    var returnedAStaticReused = returnedA.streams.every(function(x, i) { return x === firstA.streams[i]; });
+    var returnedANewPositions = returnedA.positions !== firstA.positions && returnedA.positions !== atB.positions;
+    var returnedAStreamAliasesB = returnedA.streams.some(function(stream) { return atB.streams.some(function(other) { return stream === other; }); });
+    A.revision = 1; A.joints[0] = 9; A.uvs[0] = 0.4; A.indices[0] = 0; A.indices[1] = 2;
+    gltfMergeGear(entry, [B]); gltfMergeGear(entry, [A]); var bumpedA = snapshot();
+    var revisionInvalidated = bumpedA.streams.every(function(x, i) { return x !== returnedA.streams[i]; });
+    A.immutable = false; A.revision = 2; A.weights[0] = 0.25;
+    gltfMergeGear(entry, [B]); gltfMergeGear(entry, [A]); var mutableA = snapshot();
+    var mutableInvalidated = mutableA.streams.every(function(x, i) { return x !== bumpedA.streams[i]; });
+    A.immutable = true; A.revision = 3;
+    gltfMergeGear(entry, [A]); var identityBase = snapshot();
+    A.uvs = new Float32Array(6).fill(0.6);
+    gltfMergeGear(entry, [B]); gltfMergeGear(entry, [A]); var identityA = snapshot();
+    var identityInvalidated = identityA.streams.every(function(x, i) { return x !== identityBase.streams[i]; });
+    function unchanged(s) { return JSON.stringify(Array.from(s.positions)) === JSON.stringify(s.positionValues) &&
+      s.streams.every(function(x, i) { return JSON.stringify(Array.from(x)) === JSON.stringify(s.values[i]); }); }
+    ({ n: n, firstA: firstA, atB: atB, returnedA: returnedA, returnedAStaticReused: returnedAStaticReused,
+      returnedANewPositions: returnedANewPositions, returnedAStreamAliasesB: returnedAStreamAliasesB, revisionInvalidated: revisionInvalidated, bumpedA: bumpedA,
+      mutableInvalidated: mutableInvalidated, mutableA: mutableA, identityInvalidated: identityInvalidated,
+      identityA: identityA, snapshotsUntouched: [firstA, atB, returnedA, bumpedA, mutableA, identityBase].every(unchanged), body: Array.from(body.positions) });
+  `));
+  assert.equal(r.returnedAStaticReused, true, "returning from B to immutable A reuses A's exact static stream arrays");
+  assert.equal(r.returnedANewPositions, true, "positions are rebuilt rather than reused from either published merge");
+  assert.equal(r.returnedAStreamAliasesB, false, "returning to A does not alias B's current static streams");
+  assert.deepEqual(r.returnedA.positionValues.slice(0, r.n * 3), r.body);
+  assert.deepEqual(r.returnedA.positionValues.slice(r.n * 3), Array(9).fill(10));
+  assert.deepEqual(r.atB.positionValues.slice(r.n * 3), Array(9).fill(20));
+  assert.deepEqual(r.returnedA.values[0], Array(r.n * 2).fill(Math.fround(0.1)).concat(Array(6).fill(Math.fround(0.25))));
+  assert.deepEqual(r.returnedA.values[1], Array(r.n * 4).fill(0).concat(Array(12).fill(2)));
+  assert.deepEqual(r.returnedA.values[2], Array(r.n * 4).fill(1).concat(Array(12).fill(0.5)));
+  assert.deepEqual(r.returnedA.values[3], [1, 2, 0, 5, 3, 4]);
+  assert.notDeepEqual(r.atB.values[1].slice(r.n * 4), r.returnedA.values[1].slice(r.n * 4));
+  assert.deepEqual(r.atB.values[0], Array(r.n * 2).fill(Math.fround(0.1)).concat(Array(6).fill(Math.fround(0.75))));
+  assert.deepEqual(r.atB.values[1], Array(r.n * 4).fill(0).concat(Array(12).fill(5)));
+  assert.deepEqual(r.atB.values[2], Array(r.n * 4).fill(1).concat(Array(12).fill(0.75)));
+  assert.deepEqual(r.atB.values[3], [1, 2, 0, 4, 5, 3]);
+  assert.equal(r.revisionInvalidated, true, "bumping A's revision invalidates cached static streams");
+  assert.deepEqual(r.bumpedA.values[0].slice(r.n * 2), [Math.fround(0.4), ...Array(5).fill(Math.fround(0.25))]);
+  assert.deepEqual(r.bumpedA.values[1].slice(r.n * 4), [9, ...Array(11).fill(2)]);
+  assert.deepEqual(r.bumpedA.values[3], [1, 2, 0, 3, 5, 4]);
+  assert.equal(r.mutableInvalidated, true, "mutable gear streams are not reused as immutable cache entries");
+  assert.deepEqual(r.mutableA.values[2].slice(r.n * 4), [Math.fround(0.25), ...Array(11).fill(Math.fround(0.5))]);
+  assert.equal(r.identityInvalidated, true, "changing an immutable stream identity invalidates the cached merge");
+  assert.deepEqual(r.identityA.values[0].slice(r.n * 2), Array(6).fill(Math.fround(0.6)));
+  assert.equal(r.snapshotsUntouched, true, "A/B published position and static snapshots remain unchanged");
+});
+
 test("a frame folds at most four skinned morph entries and the rest fold on the next pose", () => {
   const { context } = createLoaderContext();
   loadFixture(context, { mesh: [0.5, 0.25], node: null });

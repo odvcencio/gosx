@@ -123,6 +123,60 @@ test("WebGPU Elio skin reuses only submitted immutable poses and invalidates pal
   }
 });
 
+test("WebGPU Elio skin uses GPU frustum culling only when opted in", async () => {
+  const harness = await createBoardWebGPUHarness({ fresh: true });
+  const bundle = skinBundle();
+  bundle.gpuDriven = { skinnedFrustum: true, shadowCulling: true };
+  bundle.meshObjects[0].vertices.indices = new Uint32Array([0, 1, 2]);
+  const framePasses = async () => {
+    const renderStart = harness.fake.state.renderPasses.length;
+    const computeStart = harness.fake.state.computePasses.length;
+    await draw(harness, bundle);
+    return {
+      render: harness.fake.state.renderPasses.slice(renderStart),
+      compute: harness.fake.state.computePasses.slice(computeStart),
+    };
+  };
+  const mainDrawPasses = (passes) => passes.filter((pass) => pass.descriptor && pass.descriptor.colorAttachments && pass.descriptor.colorAttachments.length && pass.descriptor.depthStencilAttachment);
+  const indirectDraws = (passes) => passes.flatMap((pass) => [...pass.drawIndirects, ...pass.drawIndexedIndirects]);
+  try {
+    const first = await framePasses();
+    const cull = first.compute.find((pass) => pass.descriptor && pass.descriptor.label === "gosx-skin-frustum");
+    assert.ok(cull, "opted-in skinned meshes use the separate skin-frustum compute pass");
+    assert.equal(cull.dispatches.length, 2, "the skin-frustum pass dispatches once per mesh");
+    assert.ok(cull.dispatches.every((dispatch) => dispatch.pipeline.desc.compute.entryPoint === "skinFrustum"), "the pass selects the skinFrustum WGSL entry point");
+    const firstMain = mainDrawPasses(first.render);
+    assert.ok(firstMain.length > 0, "the main opaque pass has color and depth attachments");
+    const firstIndirect = indirectDraws(firstMain);
+    assert.equal(firstIndirect.length, 2, "both the indexed and plain skinned mesh use indirect draws in the main opaque pass");
+    assert.deepEqual(firstIndirect.map((draw) => draw.buffer.size).sort((a, b) => a - b), [16, 20], "indirect args use exact unpadded draw and indexed-draw sizes");
+    assert.ok(firstIndirect.some((draw) => draw.indexBuffer), "the indexed skinned mesh uses drawIndexedIndirect");
+    const bufferCount = harness.fake.state.buffers.length;
+    const stableIndirectBuffers = firstIndirect.map((draw) => draw.buffer);
+
+    const stable = await framePasses();
+    const stableCull = stable.compute.find((pass) => pass.descriptor && pass.descriptor.label === "gosx-skin-frustum");
+    assert.ok(stableCull && stableCull.dispatches.length === 2, "unchanged camera and pose are frustum-tested again");
+    assert.deepEqual(indirectDraws(mainDrawPasses(stable.render)).map((draw) => draw.buffer), stableIndirectBuffers, "stable frames reuse the indirect argument buffers");
+    assert.equal(harness.fake.state.buffers.length, bufferCount, "stable frames allocate no new GPU buffers");
+
+    bundle.camera.x += 1;
+    bundle.meshObjects[0].skin.jointMatrices[12] = 0.5;
+    const changed = await framePasses();
+    const changedCull = changed.compute.find((pass) => pass.descriptor && pass.descriptor.label === "gosx-skin-frustum");
+    assert.ok(changedCull && changedCull.dispatches.length === 2, "camera and pose changes are frustum-tested again");
+    assert.equal(harness.fake.state.buffers.length, bufferCount, "camera and pose reculling reuses stable resources");
+
+    bundle.gpuDriven = { skinnedFrustum: false, shadowCulling: true };
+    const fallback = await framePasses();
+    assert.equal(fallback.compute.some((pass) => pass.descriptor && pass.descriptor.label === "gosx-skin-frustum"), false, "opting out disables skin-frustum compute");
+    assert.equal(indirectDraws(fallback.render).length, 0, "opted-out skinned meshes return to direct draws");
+    assert.equal(fallback.render.reduce((total, pass) => total + pass.draws.length + pass.drawIndexeds.length, 0), 2, "direct fallback draws the plain and indexed mesh");
+  } finally {
+    harness.renderer.dispose();
+  }
+});
+
 test("WebGPU Elio skin does not validate outputs from an aborted queue submission", async () => {
   let abortNext = false;
   let submitAttempts = 0;
