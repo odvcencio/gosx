@@ -138,6 +138,11 @@ type Environment struct {
 	SWRaster         *SWRasterConfig         `json:"swRaster,omitempty"`
 	RadianceCascades *RadianceCascadesConfig `json:"radianceCascades,omitempty"`
 	Optics           *OpticsConfig           `json:"optics,omitempty"`
+	StudioIBL        *StudioIBLConfig        `json:"studioIBL,omitempty"`
+	PlanarReflector  *PlanarReflectorConfig  `json:"planarReflector,omitempty"`
+	SelenaEffect     *SelenaEffectConfig     `json:"selenaEffect,omitempty"`
+	SelenaPostChain  *SelenaPostChainConfig  `json:"selenaPostChain,omitempty"`
+	FrameGraph       *FrameGraphConfig       `json:"frameGraph,omitempty"`
 	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 	Transition       Transition
 	InState          *EnvironmentProps

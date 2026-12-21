@@ -29,6 +29,9 @@ const (
 	LazyChunkVisBufferTile    = scenechunks.VisBufferTile
 	LazyChunkRadianceCascades = scenechunks.RadianceCascades
 	LazyChunkOptics           = scenechunks.Optics
+	LazyChunkStudioIBL        = scenechunks.StudioIBL
+	LazyChunkPlanarReflector  = scenechunks.PlanarReflector
+	LazyChunkSelenaEffect     = scenechunks.SelenaEffect
 )
 
 // LazyChunkSpec describes one content-gated v0.70 Scene3D lazy feature chunk.

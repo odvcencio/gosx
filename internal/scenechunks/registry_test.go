@@ -31,8 +31,21 @@ func TestRegistryBrowserAndBuildContracts(t *testing.T) {
 			t.Errorf("missing demand order %d", i)
 		}
 	}
-	if len(Legacy()) != 16 || Legacy()[11].Key != NeuralML || Legacy()[15].Key != Optics {
+	if len(Legacy()) != 19 || Legacy()[11].Key != NeuralML || Legacy()[15].Key != Optics || Legacy()[16].Key != StudioIBL || Legacy()[17].Key != PlanarReflector || Legacy()[18].Key != SelenaEffect {
 		t.Fatalf("public flag contract changed: %d entries", len(Legacy()))
+	}
+	for _, tc := range []struct {
+		key, api, wgpu, bridge string
+		legacy, demand         int
+	}{
+		{StudioIBL, "__gosx_scene3d_studio_ibl_api", "../runtime/scene3d/studio-ibl-wgpu.mts", "../runtime/scene3d/studio-ibl-bridge.ts", 17, 26},
+		{PlanarReflector, "__gosx_scene3d_planar_reflector_api", "../runtime/scene3d/planar-reflector-wgpu.mts", "../runtime/scene3d/planar-reflector-bridge.ts", 18, 27},
+		{SelenaEffect, "__gosx_scene3d_selena_effect_api", "../runtime/scene3d/selena-effect-wgpu.mts", "../runtime/scene3d/selena-effect-bridge.ts", 19, 28},
+	} {
+		spec, ok := Lookup(tc.key)
+		if !ok || spec.APIKey != tc.api || spec.LegacyOrder != tc.legacy || spec.DemandOrder != tc.demand || len(spec.Sources) != 2 || spec.Sources[0] != tc.wgpu || spec.Sources[1] != tc.bridge {
+			t.Errorf("%s chunk contract = %+v, ok=%v", tc.key, spec, ok)
+		}
 	}
 }
 

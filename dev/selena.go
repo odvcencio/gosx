@@ -2,6 +2,7 @@ package dev
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -30,6 +31,52 @@ func isSelenaChange(paths []string) bool {
 	return true
 }
 
+func readChangedSelenaSource(dir, source string, paths []string) ([]byte, bool) {
+	sourceClean := filepath.Clean(source)
+	sourceFull := sourceClean
+	if !filepath.IsAbs(sourceClean) && dir != "" {
+		sourceFull = filepath.Join(dir, sourceClean)
+	}
+	matched, basenameMatch := "", ""
+	ambiguousBasename := false
+	for _, path := range paths {
+		if !strings.EqualFold(filepath.Ext(path), ".sel") {
+			continue
+		}
+		pathClean := filepath.Clean(path)
+		pathFull := pathClean
+		if !filepath.IsAbs(pathClean) && dir != "" {
+			pathFull = filepath.Join(dir, pathClean)
+		}
+		if pathClean == sourceClean || filepath.Clean(pathFull) == filepath.Clean(sourceFull) {
+			matched = path
+			break
+		}
+		if filepath.Base(pathClean) == filepath.Base(sourceClean) {
+			if basenameMatch != "" {
+				ambiguousBasename = true
+			}
+			basenameMatch = path
+		}
+	}
+	if matched == "" && !ambiguousBasename {
+		matched = basenameMatch
+	}
+	if matched == "" {
+		return nil, false
+	}
+	candidates := []string{matched}
+	if !filepath.IsAbs(matched) && dir != "" {
+		candidates = []string{filepath.Join(dir, matched), matched}
+	}
+	for _, candidate := range candidates {
+		if source, err := os.ReadFile(candidate); err == nil {
+			return source, true
+		}
+	}
+	return nil, false
+}
+
 // emitSelena handles a change to .sel sources only. SelenaChange rebuilds
 // their artifacts; each result goes to the page as a "selena" event, and the
 // dev script swaps the shaders of all live Scene3D consumers (objects,
@@ -43,6 +90,13 @@ func (s *Server) emitSelena(paths []string) {
 	updates, err := s.SelenaChange(append([]string(nil), paths...))
 	if err == nil {
 		err = ValidateSelenaBatch(updates)
+	}
+	if err == nil {
+		for i := range updates {
+			if source, ok := readChangedSelenaSource(s.Dir, updates[i].Source, paths); ok {
+				_ = EnrichSelenaUpdateWithParamUI(&updates[i], source)
+			}
+		}
 	}
 	compileMs := float64(time.Since(start).Microseconds()) / 1000.0
 	if err != nil {

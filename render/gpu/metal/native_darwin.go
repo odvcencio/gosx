@@ -305,13 +305,6 @@ func (d *nativeDevice) CreateBuffer(desc gpu.BufferDesc) (gpu.Buffer, error) {
 	return &nativeBuffer{object: buffer, framework: framework, size: desc.Size, usage: desc.Usage, queue: d.queue}, nil
 }
 
-func (*nativeDevice) CreateTexture(gpu.TextureDesc) (gpu.Texture, error) {
-	return nil, metalUnavailable("native texture resource API is not implemented")
-}
-func (*nativeDevice) CreateSampler(gpu.SamplerDesc) (gpu.Sampler, error) {
-	return nil, metalUnavailable("native sampler API is not implemented")
-}
-
 func (d *nativeDevice) CreateShaderModule(desc gpu.ShaderDesc) (gpu.ShaderModule, error) {
 	source, err := metalShaderSource(desc.SourceWGSL)
 	if err != nil {
@@ -402,16 +395,6 @@ func (d *nativeDevice) CreateComputePipeline(desc gpu.ComputePipelineDesc) (gpu.
 	return &nativeComputePipeline{pipeline: pipeline, framework: framework}, nil
 }
 
-func (*nativeDevice) CreateRenderPipeline(gpu.RenderPipelineDesc) (gpu.RenderPipeline, error) {
-	return nil, metalUnavailable("native render pipeline API is not implemented")
-}
-func (*nativeDevice) CreateBindGroup(gpu.BindGroupDesc) (gpu.BindGroup, error) {
-	return nil, metalUnavailable("native bind-group API is not implemented")
-}
-func (*nativeDevice) CreateCommandEncoder() gpu.CommandEncoder { return nil }
-func (*nativeDevice) AcquireSurfaceView(gpu.Surface) (gpu.TextureView, error) {
-	return nil, metalUnavailable("native render surface API is not implemented")
-}
 func (*nativeDevice) OnLost(callback func(reason, message string)) {
 	if callback != nil {
 		callback("unavailable", "Metal device-loss notifications are not implemented")
@@ -615,7 +598,3 @@ func (q *nativeQueue) WriteBuffer(buffer gpu.Buffer, offset int, data []byte) {
 	destination := unsafe.Slice((*byte)(unsafe.Pointer(contents)), native.size)
 	copy(destination[offset:offset+len(data)], data)
 }
-func (*nativeQueue) WriteTexture(gpu.Texture, []byte, int, int, int)                          {}
-func (*nativeQueue) WriteTextureLevel(gpu.Texture, int, []byte, int, int, int)                {}
-func (*nativeQueue) WriteTextureLevelLayer(gpu.Texture, int, int, []byte, int, int, int, int) {}
-func (*nativeQueue) Submit(...gpu.CommandBuffer)                                              {}

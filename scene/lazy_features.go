@@ -26,6 +26,9 @@ const (
 	LazyFeatureVisBufferTile    = scenechunks.VisBufferTile
 	LazyFeatureRadianceCascades = scenechunks.RadianceCascades
 	LazyFeatureOptics           = scenechunks.Optics
+	LazyFeatureStudioIBL        = scenechunks.StudioIBL
+	LazyFeaturePlanarReflector  = scenechunks.PlanarReflector
+	LazyFeatureSelenaEffect     = scenechunks.SelenaEffect
 )
 
 // AllLazyFeatureKeys returns the canonical ordered content-gated feature keys.
@@ -92,6 +95,46 @@ type OpticsConfig struct {
 func (c *OpticsConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
+
+// StudioIBLConfig opts into generated studio image-based lighting.
+type StudioIBLConfig struct {
+	Enabled bool   `json:"enabled,omitempty"`
+	Preset  string `json:"preset,omitempty"`
+}
+
+func (c *StudioIBLConfig) IsEnabled() bool { return c != nil && c.Enabled }
+
+// PlanarReflectorConfig opts into planar reflection rendering.
+type PlanarReflectorConfig struct {
+	Enabled    bool    `json:"enabled,omitempty"`
+	BlurPasses int     `json:"blurPasses,omitempty"`
+	Roughness  float64 `json:"roughness,omitempty"`
+}
+
+func (c *PlanarReflectorConfig) IsEnabled() bool { return c != nil && c.Enabled }
+
+// SelenaEffectConfig opts into Selena curl-particle effects.
+type SelenaEffectConfig struct {
+	Enabled       bool `json:"enabled,omitempty"`
+	ParticleCount int  `json:"particleCount,omitempty"`
+}
+
+func (c *SelenaEffectConfig) IsEnabled() bool { return c != nil && c.Enabled }
+
+// SelenaPostChainConfig opts into the Selena post-processing chain.
+type SelenaPostChainConfig struct {
+	Enabled   bool `json:"enabled,omitempty"`
+	PassCount int  `json:"passCount,omitempty"`
+}
+
+func (c *SelenaPostChainConfig) IsEnabled() bool { return c != nil && c.Enabled }
+
+// FrameGraphConfig opts into an explicit frame graph built from Selena passes.
+type FrameGraphConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+func (c *FrameGraphConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
 // VSMConfig opts a Scene3D into Virtual Shadow Maps with physical page-table
 // allocation, virtual address translation, and static-page cache invalidation.
@@ -305,6 +348,9 @@ type LazyFeatureFlags struct {
 	SWRaster         bool `json:"sw-raster,omitempty"`
 	RadianceCascades bool `json:"radiance-cascades,omitempty"`
 	Optics           bool `json:"optics,omitempty"`
+	StudioIBL        bool `json:"studio-ibl,omitempty"`
+	PlanarReflector  bool `json:"planar-reflector,omitempty"`
+	SelenaEffect     bool `json:"selena-effect,omitempty"`
 }
 
 // Any reports whether any Lazy feature flag is enabled.
@@ -324,7 +370,10 @@ func (f LazyFeatureFlags) Any() bool {
 		f.VisBufferTile ||
 		f.SWRaster ||
 		f.RadianceCascades ||
-		f.Optics
+		f.Optics ||
+		f.StudioIBL ||
+		f.PlanarReflector ||
+		f.SelenaEffect
 }
 
 // Has reports whether the named Lazy feature key is enabled.
@@ -362,6 +411,12 @@ func (f LazyFeatureFlags) Has(key string) bool {
 		return f.RadianceCascades
 	case LazyFeatureOptics:
 		return f.Optics
+	case LazyFeatureStudioIBL:
+		return f.StudioIBL
+	case LazyFeaturePlanarReflector:
+		return f.PlanarReflector
+	case LazyFeatureSelenaEffect:
+		return f.SelenaEffect
 	default:
 		return false
 	}
@@ -386,6 +441,9 @@ func (f LazyFeatureFlags) Merge(other LazyFeatureFlags) LazyFeatureFlags {
 		SWRaster:         f.SWRaster || other.SWRaster,
 		RadianceCascades: f.RadianceCascades || other.RadianceCascades,
 		Optics:           f.Optics || other.Optics,
+		StudioIBL:        f.StudioIBL || other.StudioIBL,
+		PlanarReflector:  f.PlanarReflector || other.PlanarReflector,
+		SelenaEffect:     f.SelenaEffect || other.SelenaEffect,
 	}
 }
 
@@ -423,6 +481,9 @@ func (f LazyFeatureFlags) Map() map[string]bool {
 		LazyFeatureVisBufferTile:    f.VisBufferTile,
 		LazyFeatureRadianceCascades: f.RadianceCascades,
 		LazyFeatureOptics:           f.Optics,
+		LazyFeatureStudioIBL:        f.StudioIBL,
+		LazyFeaturePlanarReflector:  f.PlanarReflector,
+		LazyFeatureSelenaEffect:     f.SelenaEffect,
 	}
 }
 
@@ -445,6 +506,11 @@ type LazyFeatures struct {
 	SWRaster         *SWRasterConfig         `json:"swRaster,omitempty"`
 	RadianceCascades *RadianceCascadesConfig `json:"radianceCascades,omitempty"`
 	Optics           *OpticsConfig           `json:"optics,omitempty"`
+	StudioIBL        *StudioIBLConfig        `json:"studioIBL,omitempty"`
+	PlanarReflector  *PlanarReflectorConfig  `json:"planarReflector,omitempty"`
+	SelenaEffect     *SelenaEffectConfig     `json:"selenaEffect,omitempty"`
+	SelenaPostChain  *SelenaPostChainConfig  `json:"selenaPostChain,omitempty"`
+	FrameGraph       *FrameGraphConfig       `json:"frameGraph,omitempty"`
 	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 }
 
@@ -521,6 +587,11 @@ type rawLazyEnvelope struct {
 	SWRaster              json.RawMessage `json:"swRaster"`
 	RadianceCascades      json.RawMessage `json:"radianceCascades"`
 	Optics                json.RawMessage `json:"optics"`
+	StudioIBL             json.RawMessage `json:"studioIBL"`
+	PlanarReflector       json.RawMessage `json:"planarReflector"`
+	SelenaEffect          json.RawMessage `json:"selenaEffect"`
+	SelenaPostChain       json.RawMessage `json:"selenaPostChain"`
+	FrameGraph            json.RawMessage `json:"frameGraph"`
 	VSM                   json.RawMessage `json:"vsm"`
 	TAAU                  json.RawMessage `json:"taau"`
 	HairSSS               json.RawMessage `json:"hairSSS"`
@@ -580,6 +651,26 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 	if cfg, ok := decodeOptInConfig[OpticsConfig](env.Optics, func(c *OpticsConfig) { c.Enabled = true }); ok && cfg.Enabled {
 		out.Optics = cfg
 		out.Flags.Optics = true
+	}
+	if cfg, ok := decodeOptInConfig[StudioIBLConfig](env.StudioIBL, func(c *StudioIBLConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.StudioIBL = cfg
+		out.Flags.StudioIBL = true
+	}
+	if cfg, ok := decodeOptInConfig[PlanarReflectorConfig](env.PlanarReflector, func(c *PlanarReflectorConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.PlanarReflector = cfg
+		out.Flags.PlanarReflector = true
+	}
+	if cfg, ok := decodeOptInConfig[SelenaEffectConfig](env.SelenaEffect, func(c *SelenaEffectConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.SelenaEffect = cfg
+		out.Flags.SelenaEffect = true
+	}
+	if cfg, ok := decodeOptInConfig[SelenaPostChainConfig](env.SelenaPostChain, func(c *SelenaPostChainConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.SelenaPostChain = cfg
+		out.Flags.SelenaEffect = true
+	}
+	if cfg, ok := decodeOptInConfig[FrameGraphConfig](env.FrameGraph, func(c *FrameGraphConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.FrameGraph = cfg
+		out.Flags.SelenaEffect = true
 	}
 	if toneMappingEnablesOptics(env.ToneMapping) {
 		if out.Optics == nil {
@@ -795,6 +886,11 @@ func mergeLazyFeatures(a, b LazyFeatures) LazyFeatures {
 		SWRaster:         a.SWRaster,
 		RadianceCascades: a.RadianceCascades,
 		Optics:           a.Optics,
+		StudioIBL:        a.StudioIBL,
+		PlanarReflector:  a.PlanarReflector,
+		SelenaEffect:     a.SelenaEffect,
+		SelenaPostChain:  a.SelenaPostChain,
+		FrameGraph:       a.FrameGraph,
 		AreaLights:       a.AreaLights,
 	}
 	if out.VisBuffer == nil {
@@ -841,6 +937,21 @@ func mergeLazyFeatures(a, b LazyFeatures) LazyFeatures {
 	}
 	if out.Optics == nil {
 		out.Optics = b.Optics
+	}
+	if out.StudioIBL == nil {
+		out.StudioIBL = b.StudioIBL
+	}
+	if out.PlanarReflector == nil {
+		out.PlanarReflector = b.PlanarReflector
+	}
+	if out.SelenaEffect == nil {
+		out.SelenaEffect = b.SelenaEffect
+	}
+	if out.SelenaPostChain == nil {
+		out.SelenaPostChain = b.SelenaPostChain
+	}
+	if out.FrameGraph == nil {
+		out.FrameGraph = b.FrameGraph
 	}
 	if len(out.AreaLights) == 0 && len(b.AreaLights) > 0 {
 		out.AreaLights = b.AreaLights

@@ -265,6 +265,17 @@ func MirrorFloor(opts MirrorFloorOptions) Mesh {
 	}
 }
 
+// EnableMirrorFloor enables the planar-reflector chunk and returns the floor mesh.
+func EnableMirrorFloor(props *Props, opts MirrorFloorOptions) Mesh {
+	if props != nil {
+		if props.Environment.PlanarReflector == nil {
+			props.Environment.PlanarReflector = &PlanarReflectorConfig{}
+		}
+		props.Environment.PlanarReflector.Enabled = true
+	}
+	return MirrorFloor(opts)
+}
+
 // LightRig returns a balanced three-light arrangement for a named art direction.
 // Unknown presets intentionally fall back to the neutral studio setup.
 func LightRig(preset LightRigPreset) []any {

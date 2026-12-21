@@ -182,6 +182,9 @@ func ApplyStagePreset(props *Props, preset StagePreset) {
 	props.Environment.AmbientColor = config.AmbientColor
 	props.Environment.AmbientIntensity = config.AmbientIntensity
 	props.Environment.Sky = &config.Sky
+	if props.Environment.EnvironmentMap == "" {
+		props.Environment.StudioIBL = &StudioIBLConfig{Enabled: true, Preset: string(preset)}
+	}
 
 	// Replacing only our reserved stage nodes makes repeated preset application
 	// deterministic while preserving application-authored scene content.
