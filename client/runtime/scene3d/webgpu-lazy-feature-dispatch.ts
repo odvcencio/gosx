@@ -226,7 +226,7 @@ function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   const env = bundle && bundle.environment;
   if (!s || !s.device || !env) return null;
   wgpuLazyWarmIDB(s, env, frame?.pipelineManifest || bundle?.pipelineWarmupManifest || env?.pipelineIDBCache?.manifest || s._gosxPipelineManifestForWarmup); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
-  wgpuLazySWRasterPreFrame(s, encoder, bundle, env, frame); if (wgpuLazyFlag(env.studioIBL)) wgpuLazyGlobal("studio_ibl_api")?.renderStudioIBLFrame?.(wgpuLazyCtx(s, encoder, env, frame, null)); if (wgpuLazyFlag(env.planarReflector)) wgpuLazyGlobal("planar_reflector_api")?.renderPlanarReflectorFrame?.(wgpuLazyCtx(s, encoder, env, frame, null));
+  wgpuLazySWRasterPreFrame(s, encoder, bundle, env, frame); if (wgpuLazyFlag(env.studioIBL)) wgpuLazyGlobal("studio_ibl_api")?.renderStudioIBLFrame?.(wgpuLazyCtx(s, encoder, env, frame, null)); if (wgpuLazyFlag(env.planarReflector)) wgpuLazyGlobal("planar_reflector_api")?.renderPlanarReflectorFrame?.(wgpuLazyCtx(s, encoder, env, frame, null)); if (wgpuLazyFlag(env.gpuDriven)) wgpuLazyGlobal("gpu_driven_api")?.renderGPUDrivenFrame?.(wgpuLazyCtx(s, encoder, env, frame, null));
   const vis = wgpuLazyVisVSM(s, encoder, bundle, env, frame);
   return wgpuLazyVisBufferTileShade(s, encoder, bundle, env, frame, vis);
 }
@@ -270,7 +270,7 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   if (elioVFX) wgpuLazyElioVFX(s, encoder, f, env, hdr, active);
   const opticsOutput = f.opticsOutputView ? wgpuLazyOpticsTonemap(s, encoder, f, active, f.opticsOutputView) : null;
   if (opticsOutput) active = opticsOutput;
-  if (wgpuLazyFlag(env.selenaEffect) || wgpuLazyFlag(env.selenaPostChain)) wgpuLazyGlobal("selena_effect_api")?.renderSelenaFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.frameGraph)) wgpuLazyGlobal("frame_graph_api")?.runAliasedFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); wgpuLazyFrameGraphTelemetry(s, f, env);
+  if (wgpuLazyFlag(env.selenaEffect) || wgpuLazyFlag(env.selenaPostChain)) wgpuLazyGlobal("selena_effect_api")?.renderSelenaFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.frameGraph)) wgpuLazyGlobal("frame_graph_api")?.runAliasedFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.foliage)) wgpuLazyGlobal("foliage_api")?.renderFoliageFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.waterWakes)) wgpuLazyGlobal("water_wakes_api")?.renderWaterWakesFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); wgpuLazyFrameGraphTelemetry(s, f, env);
   return elioVFX ? (opticsOutput || hdr) : active;
 }
 function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocityView: any): any {
@@ -301,7 +301,7 @@ function wgpuLazyDispose(owner: any): void {
   for (const s of ["visbuffer", "vsm", "wboit"]) call(s + "_wgpu_api", "dispose", owner);
   for (const [s, m] of [["gi", "GI"], ["pathtracer", "PathTracer"]]) call(s + "_wgpu_api", "dispose" + m + "Resources", owner);
   call("taau_wgpu_api", "disposeTAAUResources", owner); call("hair_sss_wgpu_api", "disposeHairSSSResources", owner);
-  call("pipeline_idb_cache_api", "dispose", owner); call("studio_ibl_api", "disposeStudioIBL", owner); call("planar_reflector_api", "disposePlanarReflector", owner); call("selena_effect_api", "disposeSelenaEffect", owner);
+  call("pipeline_idb_cache_api", "dispose", owner); call("studio_ibl_api", "disposeStudioIBL", owner); call("planar_reflector_api", "disposePlanarReflector", owner); call("selena_effect_api", "disposeSelenaEffect", owner); call("gpu_driven_api", "disposeGPUDriven", owner); call("foliage_api", "disposeFoliage", owner); call("water_wakes_api", "disposeWaterWakes", owner);
   for (const [s, m] of [["elio_vfx_api", "disposeDevice"], ["elio_synth_api", "disposeDevice"]]) call(s, m, owner);
   call("floating_origin_api", "rebaseFrame", { owner, dispose: true }); call("world_stream_api", "disposeOwner", owner);
   for (const f of ["_gosxSWRasterController", "_gosxRadianceCascadesController"]) {

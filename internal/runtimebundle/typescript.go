@@ -292,6 +292,12 @@ func sceneModuleEntry(name string) string {
 		return "visbuffer-bridge.ts"
 	case "bootstrap-feature-scene3d-selena-effect.js":
 		return "selena-effect-entry.ts"
+	case "bootstrap-feature-scene3d-gpu-driven.js":
+		return "gpu-driven-entry.ts"
+	case "bootstrap-feature-scene3d-foliage.js":
+		return "foliage-entry.ts"
+	case "bootstrap-feature-scene3d-water-wakes.js":
+		return "water-wakes-entry.ts"
 	}
 	return ""
 }

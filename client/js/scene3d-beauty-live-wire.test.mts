@@ -97,3 +97,24 @@ test("beauty hooks stay inert when disabled and feature disposers run", () => {
   dispatch.wgpuLazyDispose(owner);
   assert.deepEqual(calls, ["owner:studio", "owner:planar", "owner:selena"]);
 });
+
+test("beauty W46 hooks match the live lazy feature dispatch", () => {
+  const calls: string[] = [];
+  const api = (name: string, render: string, dispose: string) => ({
+    [render]() { calls.push(name); },
+    [dispose]() { calls.push(name + ":dispose"); },
+  });
+  const window: any = {
+    __gosx_scene3d_gpu_driven_api: api("gpu-driven", "renderGPUDrivenFrame", "disposeGPUDriven"),
+    __gosx_scene3d_foliage_api: api("foliage", "renderFoliageFrame", "disposeFoliage"),
+    __gosx_scene3d_water_wakes_api: api("water-wakes", "renderWaterWakesFrame", "disposeWaterWakes"),
+  };
+  const dispatch = loadDispatch(window);
+  const bundle = { environment: { gpuDriven: true, foliage: true, waterWakes: true } };
+  const hdr = { id: "hdr" };
+  dispatch.wgpuLazyPreFrame({ device: {} }, {}, bundle, { bundle });
+  dispatch.wgpuLazyPostFrame({ device: {} }, {}, { bundle, postTarget: { colorView: hdr } });
+  assert.deepEqual(calls, ["gpu-driven", "foliage", "water-wakes"]);
+  dispatch.wgpuLazyDispose({ device: {} });
+  assert.deepEqual(calls, ["gpu-driven", "foliage", "water-wakes", "gpu-driven:dispose", "foliage:dispose", "water-wakes:dispose"]);
+});

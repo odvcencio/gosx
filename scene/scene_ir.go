@@ -1328,6 +1328,9 @@ type EnvironmentIR struct {
 	StudioIBL         *StudioIBLConfig        `json:"studioIBL,omitempty"`
 	PlanarReflector   *PlanarReflectorConfig  `json:"planarReflector,omitempty"`
 	SelenaEffect      *SelenaEffectConfig     `json:"selenaEffect,omitempty"`
+	GPUDriven         *GPUDrivenConfig        `json:"gpuDriven,omitempty"`
+	Foliage           *FoliageConfig          `json:"foliage,omitempty"`
+	WaterWakes        *WaterWakesConfig       `json:"waterWakes,omitempty"`
 	SelenaPostChain   *SelenaPostChainConfig  `json:"selenaPostChain,omitempty"`
 	FrameGraph        *FrameGraphConfig       `json:"frameGraph,omitempty"`
 	AreaLights        []AreaLight             `json:"areaLights,omitempty"`
@@ -4088,6 +4091,9 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		StudioIBL:         cloneEnabledConfig(environment.StudioIBL, (*StudioIBLConfig).IsEnabled),
 		PlanarReflector:   cloneEnabledConfig(environment.PlanarReflector, (*PlanarReflectorConfig).IsEnabled),
 		SelenaEffect:      cloneEnabledConfig(environment.SelenaEffect, (*SelenaEffectConfig).IsEnabled),
+		GPUDriven:         cloneEnabledConfig(environment.GPUDriven, (*GPUDrivenConfig).IsEnabled),
+		Foliage:           cloneEnabledConfig(environment.Foliage, (*FoliageConfig).IsEnabled),
+		WaterWakes:        cloneEnabledConfig(environment.WaterWakes, (*WaterWakesConfig).IsEnabled),
 		SelenaPostChain:   cloneEnabledConfig(environment.SelenaPostChain, (*SelenaPostChainConfig).IsEnabled),
 		FrameGraph:        cloneEnabledConfig(environment.FrameGraph, (*FrameGraphConfig).IsEnabled),
 		AreaLights:        normalizeAreaLights(environment.AreaLights),

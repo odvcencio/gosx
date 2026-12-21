@@ -29,7 +29,31 @@ const (
 	LazyFeatureStudioIBL        = scenechunks.StudioIBL
 	LazyFeaturePlanarReflector  = scenechunks.PlanarReflector
 	LazyFeatureSelenaEffect     = scenechunks.SelenaEffect
+	LazyFeatureGPUDriven        = scenechunks.GPUDriven
+	LazyFeatureFoliage          = scenechunks.Foliage
+	LazyFeatureWaterWakes       = scenechunks.WaterWakes
 )
+
+// GPUDrivenConfig opts a Scene3D into the optional GPU-driven subgroup path.
+type GPUDrivenConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+func (c *GPUDrivenConfig) IsEnabled() bool { return c != nil && c.Enabled }
+
+// FoliageConfig opts a Scene3D into procedural WebGPU foliage.
+type FoliageConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+func (c *FoliageConfig) IsEnabled() bool { return c != nil && c.Enabled }
+
+// WaterWakesConfig opts a Scene3D into WebGPU water wake simulation.
+type WaterWakesConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+func (c *WaterWakesConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
 // AllLazyFeatureKeys returns the canonical ordered content-gated feature keys.
 func AllLazyFeatureKeys() []string {
@@ -351,6 +375,9 @@ type LazyFeatureFlags struct {
 	StudioIBL        bool `json:"studio-ibl,omitempty"`
 	PlanarReflector  bool `json:"planar-reflector,omitempty"`
 	SelenaEffect     bool `json:"selena-effect,omitempty"`
+	GPUDriven        bool `json:"gpu-driven,omitempty"`
+	Foliage          bool `json:"foliage,omitempty"`
+	WaterWakes       bool `json:"water-wakes,omitempty"`
 }
 
 // Any reports whether any Lazy feature flag is enabled.
@@ -373,7 +400,10 @@ func (f LazyFeatureFlags) Any() bool {
 		f.Optics ||
 		f.StudioIBL ||
 		f.PlanarReflector ||
-		f.SelenaEffect
+		f.SelenaEffect ||
+		f.GPUDriven ||
+		f.Foliage ||
+		f.WaterWakes
 }
 
 // Has reports whether the named Lazy feature key is enabled.
@@ -417,6 +447,12 @@ func (f LazyFeatureFlags) Has(key string) bool {
 		return f.PlanarReflector
 	case LazyFeatureSelenaEffect:
 		return f.SelenaEffect
+	case LazyFeatureGPUDriven:
+		return f.GPUDriven
+	case LazyFeatureFoliage:
+		return f.Foliage
+	case LazyFeatureWaterWakes:
+		return f.WaterWakes
 	default:
 		return false
 	}
@@ -444,6 +480,9 @@ func (f LazyFeatureFlags) Merge(other LazyFeatureFlags) LazyFeatureFlags {
 		StudioIBL:        f.StudioIBL || other.StudioIBL,
 		PlanarReflector:  f.PlanarReflector || other.PlanarReflector,
 		SelenaEffect:     f.SelenaEffect || other.SelenaEffect,
+		GPUDriven:        f.GPUDriven || other.GPUDriven,
+		Foliage:          f.Foliage || other.Foliage,
+		WaterWakes:       f.WaterWakes || other.WaterWakes,
 	}
 }
 
@@ -484,6 +523,9 @@ func (f LazyFeatureFlags) Map() map[string]bool {
 		LazyFeatureStudioIBL:        f.StudioIBL,
 		LazyFeaturePlanarReflector:  f.PlanarReflector,
 		LazyFeatureSelenaEffect:     f.SelenaEffect,
+		LazyFeatureGPUDriven:        f.GPUDriven,
+		LazyFeatureFoliage:          f.Foliage,
+		LazyFeatureWaterWakes:       f.WaterWakes,
 	}
 }
 
@@ -509,6 +551,9 @@ type LazyFeatures struct {
 	StudioIBL        *StudioIBLConfig        `json:"studioIBL,omitempty"`
 	PlanarReflector  *PlanarReflectorConfig  `json:"planarReflector,omitempty"`
 	SelenaEffect     *SelenaEffectConfig     `json:"selenaEffect,omitempty"`
+	GPUDriven        *GPUDrivenConfig        `json:"gpuDriven,omitempty"`
+	Foliage          *FoliageConfig          `json:"foliage,omitempty"`
+	WaterWakes       *WaterWakesConfig       `json:"waterWakes,omitempty"`
 	SelenaPostChain  *SelenaPostChainConfig  `json:"selenaPostChain,omitempty"`
 	FrameGraph       *FrameGraphConfig       `json:"frameGraph,omitempty"`
 	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
@@ -590,6 +635,9 @@ type rawLazyEnvelope struct {
 	StudioIBL             json.RawMessage `json:"studioIBL"`
 	PlanarReflector       json.RawMessage `json:"planarReflector"`
 	SelenaEffect          json.RawMessage `json:"selenaEffect"`
+	GPUDriven             json.RawMessage `json:"gpuDriven"`
+	Foliage               json.RawMessage `json:"foliage"`
+	WaterWakes            json.RawMessage `json:"waterWakes"`
 	SelenaPostChain       json.RawMessage `json:"selenaPostChain"`
 	FrameGraph            json.RawMessage `json:"frameGraph"`
 	VSM                   json.RawMessage `json:"vsm"`
@@ -663,6 +711,18 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 	if cfg, ok := decodeOptInConfig[SelenaEffectConfig](env.SelenaEffect, func(c *SelenaEffectConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
 		out.SelenaEffect = cfg
 		out.Flags.SelenaEffect = true
+	}
+	if cfg, ok := decodeOptInConfig[GPUDrivenConfig](env.GPUDriven, func(c *GPUDrivenConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.GPUDriven = cfg
+		out.Flags.GPUDriven = true
+	}
+	if cfg, ok := decodeOptInConfig[FoliageConfig](env.Foliage, func(c *FoliageConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.Foliage = cfg
+		out.Flags.Foliage = true
+	}
+	if cfg, ok := decodeOptInConfig[WaterWakesConfig](env.WaterWakes, func(c *WaterWakesConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+		out.WaterWakes = cfg
+		out.Flags.WaterWakes = true
 	}
 	if cfg, ok := decodeOptInConfig[SelenaPostChainConfig](env.SelenaPostChain, func(c *SelenaPostChainConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
 		out.SelenaPostChain = cfg
@@ -889,6 +949,9 @@ func mergeLazyFeatures(a, b LazyFeatures) LazyFeatures {
 		StudioIBL:        a.StudioIBL,
 		PlanarReflector:  a.PlanarReflector,
 		SelenaEffect:     a.SelenaEffect,
+		GPUDriven:        a.GPUDriven,
+		Foliage:          a.Foliage,
+		WaterWakes:       a.WaterWakes,
 		SelenaPostChain:  a.SelenaPostChain,
 		FrameGraph:       a.FrameGraph,
 		AreaLights:       a.AreaLights,
@@ -946,6 +1009,15 @@ func mergeLazyFeatures(a, b LazyFeatures) LazyFeatures {
 	}
 	if out.SelenaEffect == nil {
 		out.SelenaEffect = b.SelenaEffect
+	}
+	if out.GPUDriven == nil {
+		out.GPUDriven = b.GPUDriven
+	}
+	if out.Foliage == nil {
+		out.Foliage = b.Foliage
+	}
+	if out.WaterWakes == nil {
+		out.WaterWakes = b.WaterWakes
 	}
 	if out.SelenaPostChain == nil {
 		out.SelenaPostChain = b.SelenaPostChain

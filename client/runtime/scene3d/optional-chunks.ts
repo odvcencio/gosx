@@ -31,6 +31,12 @@ interface SceneLazyLoadOptions {
   resolveChunk?: (spec: SceneLazyChunkSpec) => { url?: string; integrity?: string } | string | null | undefined;
 }
 
+const sceneLazyChunkSpecs: readonly SceneLazyChunkSpec[] = [...SCENE_LAZY_CHUNK_SPECS,
+  { key: "gpu-driven", datasetKey: "gosxScene3dGpuDrivenUrl", integrityKey: "gosxScene3dGpuDrivenIntegrity", urlAttr: "data-gosx-scene3d-gpu-driven-url", integrityAttr: "data-gosx-scene3d-gpu-driven-integrity", apiKey: "__gosx_scene3d_gpu_driven_api" },
+  { key: "foliage", datasetKey: "gosxScene3dFoliageUrl", integrityKey: "gosxScene3dFoliageIntegrity", urlAttr: "data-gosx-scene3d-foliage-url", integrityAttr: "data-gosx-scene3d-foliage-integrity", apiKey: "__gosx_scene3d_foliage_api" },
+  { key: "water-wakes", datasetKey: "gosxScene3dWaterWakesUrl", integrityKey: "gosxScene3dWaterWakesIntegrity", urlAttr: "data-gosx-scene3d-water-wakes-url", integrityAttr: "data-gosx-scene3d-water-wakes-integrity", apiKey: "__gosx_scene3d_water_wakes_api" },
+].filter((spec, index, all) => all.findIndex(candidate => candidate.key === spec.key) === index);
+
 const sceneLazyInFlight: Record<string, Promise<any>> = Object.create(null);
 const sceneLazyReported: Record<string, boolean> = Object.create(null);
 const sceneLazyTelemetryEntries: Record<string, SceneLazyTelemetryEntry> = Object.create(null);
@@ -115,6 +121,9 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
   if (on("worldStream") || on("world-stream") || on("floatingOrigin") || on("floating-origin")) flags["world-stream"] = true;
   if (on("pipelineIDBCache") || on("pipeline-idb-cache")) flags["pipeline-idb-cache"] = true;
   if (on("wboit") || ["wboit", "gtao", "ssr", "taau"].some(fx)) flags["postfx-webgpu"] = true;
+  if (on("gpuDriven")) flags["gpu-driven"] = true;
+  if (on("foliage")) flags["foliage"] = true;
+  if (on("waterWakes")) flags["water-wakes"] = true;
   if (on("studioIBL")) flags["studio-ibl"] = true;
   if (on("planarReflector")) flags["planar-reflector"] = true;
   if (on("selenaEffect") || on("selenaPostChain") || on("frameGraph")) flags["selena-effect"] = true;
@@ -132,13 +141,13 @@ function sceneDetectLazyChunks(bundle: any): string[] {
     collectLazyFlagsFromSource(bundle.scene, flags);
     if (bundle.scene.environment) collectLazyFlagsFromSource(bundle.scene.environment, flags);
   }
-  const keys = SCENE_LAZY_CHUNK_SPECS.filter(s => flags[s.key]).map(s => s.key);
+  const keys = sceneLazyChunkSpecs.filter(s => flags[s.key]).map(s => s.key);
   return keys.concat(Object.keys(flags).filter(k => flags[k] && !keys.includes(k)));
 }
 
 function findLazyChunkSpec(key: string): SceneLazyChunkSpec | null {
   const norm = typeof key === "string" ? key.trim().toLowerCase() : "";
-  return SCENE_LAZY_CHUNK_SPECS.find(s => s.key === norm) || null;
+  return sceneLazyChunkSpecs.find(s => s.key === norm) || null;
 }
 
 function publishedLazyChunkAPI(spec: SceneLazyChunkSpec): any {
@@ -347,7 +356,7 @@ sceneApiRef.detectLazyChunks = sceneDetectLazyChunks;
 sceneApiRef.loadLazyChunks = sceneLoadLazyChunks;
 sceneApiRef.ensureLazyChunkLoaded = sceneEnsureLazyChunkLoaded;
 sceneApiRef.getLazyChunkTelemetry = sceneGetLazyChunkTelemetry;
-sceneApiRef.lazyChunkSpecs = SCENE_LAZY_CHUNK_SPECS;
+sceneApiRef.lazyChunkSpecs = sceneLazyChunkSpecs;
 
 // Keep revisions in the base so invalidation works before the first HTML surface.
 function sceneCreateHTMLTextureRevisions() {

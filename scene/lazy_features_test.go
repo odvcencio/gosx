@@ -343,6 +343,9 @@ func TestLazyFeaturesMergeOrderAndDeterminism(t *testing.T) {
 		"studioIBL":        StudioIBLConfig{Enabled: true},
 		"planarReflector":  PlanarReflectorConfig{Enabled: true},
 		"selenaEffect":     SelenaEffectConfig{Enabled: true},
+		"gpuDriven":        GPUDrivenConfig{Enabled: true},
+		"foliage":          FoliageConfig{Enabled: true},
+		"waterWakes":       WaterWakesConfig{Enabled: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -431,6 +434,9 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 			StudioIBL:        &StudioIBLConfig{Enabled: true},
 			PlanarReflector:  &PlanarReflectorConfig{Enabled: true},
 			SelenaEffect:     &SelenaEffectConfig{Enabled: true},
+			GPUDriven:        &GPUDrivenConfig{Enabled: true},
+			Foliage:          &FoliageConfig{Enabled: true},
+			WaterWakes:       &WaterWakesConfig{Enabled: true},
 			AreaLights: []AreaLight{
 				{
 					ID:         "key-panel",
@@ -556,6 +562,20 @@ func TestPipelineWarmupDescriptorsOnlyEmitWhenSet(t *testing.T) {
 	}
 	if got, ok := decoded["pipelineWarmup"].([]any); !ok || len(got) != 1 {
 		t.Fatalf("pipeline warmup descriptors did not round-trip: %s", data)
+	}
+}
+
+func TestNewEnvironmentLazyConfigs(t *testing.T) {
+	features := ParseLazyFeatures([]byte(`{"environment":{"gpuDriven":{"enabled":true},"foliage":{"enabled":true},"waterWakes":{"enabled":true}}}`))
+	if !features.Flags.Has(LazyFeatureGPUDriven) || !features.Flags.Has(LazyFeatureFoliage) || !features.Flags.Has(LazyFeatureWaterWakes) {
+		t.Fatalf("new environment lazy flags missing: %+v", features.Flags)
+	}
+	if !features.GPUDriven.IsEnabled() || !features.Foliage.IsEnabled() || !features.WaterWakes.IsEnabled() {
+		t.Fatalf("new environment configs not preserved: %+v", features)
+	}
+	disabled := ParseLazyFeatures([]byte(`{"environment":{"gpuDriven":{"enabled":false},"foliage":false,"waterWakes":{}}}`))
+	if disabled.Flags.Has(LazyFeatureGPUDriven) || disabled.Flags.Has(LazyFeatureFoliage) || disabled.Flags.Has(LazyFeatureWaterWakes) {
+		t.Fatalf("disabled environment configs requested lazy chunks: %+v", disabled.Flags)
 	}
 }
 
