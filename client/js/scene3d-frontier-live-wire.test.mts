@@ -201,7 +201,7 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
   assert.equal(fbDispatch.wgpuLazyPostFrame(fbState, encoder, postFrame), opticsFallbackView);
   assert.equal(calls.rcRender.input.sourceView, hdrView);
   assert.equal(postFrame.radianceCascadeView, rcFallbackView);
-  assert.deepEqual({ ...calls.opticsWGSL }, { mapper: "agx", gamut: "display-p3" });
+  assert.deepEqual({ ...calls.opticsWGSL }, { mapper: "agx", gamut: "display-p3", look: "default" });
   assert.equal(calls.renderDraw, 3);
   assert.equal(calls.renderEnded, true);
   assert.equal(calls.renderPassDesc.colorAttachments[0].view, opticsFallbackView);
@@ -214,7 +214,7 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
   fbDispatch.wgpuLazyOpticsTonemap(fbState, encoder, cachedFrame, cachedSourceView, opticsFallbackView);
   assert.equal(calls.bindGroups.length, bindGroupCount + 1, "optics reuses the bind group for a stable source view");
   assert.equal(calls.renderBindGroup.g, cachedGroup, "cached bind group is rebound on the next frame");
-  const firstUniformBuffer = (fbState as any)._gosxOpticsTonemapPipeline.uniforms;
+  const firstUniformBuffer = (fbState as any)._gosxOpticsBridgeState.uniformBuffer;
   fbDispatch.wgpuLazyOpticsTonemap(fbState, encoder, { ...cachedFrame, bundle: { environment: { toneMapping: "pbr-neutral" } } }, cachedSourceView, opticsFallbackView);
   assert.equal(firstUniformBuffer.destroyed, true, "pipeline changes release the previous uniforms buffer");
 

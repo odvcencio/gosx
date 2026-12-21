@@ -72,7 +72,7 @@ test('exports Gaussian splat WGSL and WebGL2 shader sources', () => {
   assert.match(SPLAT_GL_VERT, /vConic/);
   assert.match(SPLAT_GL_FRAG, /exp\(-0\.5\*q\)/);
   assert.match(SPLAT_RENDER_WGSL, /var<storage, read> order: array<u32>/);
-  assert.match(SPLAT_RENDER_WGSL, /shRest: array<vec4f>/);
+  assert.match(SPLAT_RENDER_WGSL, /shRest: array<f32>/);
   assert.match(SPLAT_RENDER_WGSL, /camera.shBands/);
   assert.match(SPLAT_RENDER_SPECULAR_WGSL, /@location\(1\) specular: vec4f/);
   assert.match(SPLAT_RENDER_SPECULAR_WGSL, /out.specular = vec4f\(0\.0\)/);
@@ -194,6 +194,6 @@ test('splat buffer reuse, non-power-of-two radix capacity and lower SH bands', (
   shRest.set([1,2,3,4,5,6,7,8,9]);
   pass.updateCloud({ ...cloud, shRest, shBands: 1 });
   assert.equal(pass.getSHBands(), 1);
-  assert.deepEqual(Array.from(writes.get('gaussian-splat-sh-rest').slice(0, 12)), [1,4,7,0,2,5,8,0,3,6,9,0]);
+  assert.deepEqual(Array.from(writes.get('gaussian-splat-sh-rest').slice(0, 9)), [1,4,7,2,5,8,3,6,9]);
   pass.dispose();
 });

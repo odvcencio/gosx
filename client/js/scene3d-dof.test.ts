@@ -14,11 +14,12 @@ test("both DOF shaders gather over a fixed golden-angle spiral with the same cir
   for (const name of ["dof-gl.ts", "dof-wgpu.ts"]) {
     const source = read(name);
     assert.match(source, /GOLDEN_ANGLE[^=]*= 2\.39996323/, name);
-    assert.match(source, /DOF_TAPS[^=]*= 48/, name);
+    if (name === "dof-wgpu.ts") assert.match(source, /tapCount[^=]*= select\(16, 48,/, name + ": adaptive gather remains capped at 48 taps");
+    else assert.match(source, /DOF_TAPS[^=]*= 48/, name);
     assert.match(source, /abs\(depth - (u_focusDistance|params\.focusDistance)\) \* (u_aperture|params\.aperture) \* maxBlur, 0\.0, maxBlur\)/, name + ": CoC grows with distance from focus, capped at MaxBlur");
     assert.match(source, /if \(sampleDepth > centerDepth\) \{? ?sampleCoC = min\(sampleCoC, centerCoC \* 2\.0\);/, name + ": background taps cannot spread past twice this pixel's CoC");
     assert.match(source, /smoothstep\(radius - 0\.5, radius \+ 0\.5, sampleCoC\)/, name + ": a tap counts only where its own CoC reaches this pixel");
-    assert.match(source, /maxBlur \* sqrt\(\(.*i\) \+ 0\.5\) \/ .*\(DOF_TAPS\)\)/, name);
+    assert.match(source, /maxBlur \* sqrt\(\(.*i\) \+ 0\.5\) \/ .*(?:DOF_TAPS|tapCount)\)/, name);
     assert.match(source, /bokW \* catEye \* depthReject/, name);
     assert.match(source, /sampleDepth < centerDepth && centerCoC < sampleCoC/, name);
     assert.match(source, /\(2\.0 \* (u_near|params\.near) \* (u_far|params\.far)\) \/ max\(0\.0001, /, name + ": linear view depth");

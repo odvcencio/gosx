@@ -143,8 +143,8 @@ test("mount worker routing retains main-thread fallback for unavailable and thro
   const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount.ts"), "utf8");
   assert.match(source, /function sceneCreateOffscreenWorkerRoute\(canvas: any, selectedBackend: any\)/);
   assert.match(source, /typeof Worker === "undefined"/);
-  assert.match(source, /typeof transferCanvas !== "function"/);
-  assert.match(source, /transferCanvas\.call\(canvas\)/);
+  assert.match(source, /typeof transfer !== "function"/);
+  assert.match(source, /transfer\.call\(canvas\)/);
   assert.match(source, /catch \(error\) \{[\s\S]*worker\?\.terminate\(\)[\s\S]*backend: mainThreadBackend/);
-  assert.match(source, /const fallbackCanvas = transferred \? createSceneMountCanvas\(\) : canvas/);
+  assert.match(source, /canvas: route\.ownsCanvas \? createSceneMountCanvas\(\) : canvas/);
 });

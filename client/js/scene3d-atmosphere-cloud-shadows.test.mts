@@ -76,7 +76,7 @@ test("cloud WGSL contains Bayer jitter, opt-in history blending, and projected s
   assert.match(shader, /gosxCloudShadowTransmittance/);
   assert.match(shader, /cloudShadow\*exp/);
   assert.match(shader, /historyWeight=clamp\(cloud\.p\[6\]\.w/);
-  assert.match(shader, /if\(historyWeight>0\.0\)/);
+  assert.match(shader, /select\(0\.0,1\.0,historyWeight>0\.0\)/);
   assert.match(String(ctx.SCENE_CLOUD_WGSL), /fn gosxCloudShadowTransmittance\(worldXZ:vec2f/);
 
   const schedule = ctx.sceneCloudSubsampleSchedule(0, { divisor: 4 });

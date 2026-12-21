@@ -987,14 +987,14 @@ test('VSM page-table packing scales with light count and includes requested page
 
   for (const k of [1, 4, 16, 1]) {
     const packed = alloc.packPageTable(k);
-    assert.equal(packed.byteLength, k * 8 * 8 * 4);
+    assert.equal(packed.byteLength, k * 8 * 8 * 4 * 4);
     assert.equal(alloc.packPageTable(k), packed);
   }
 
   alloc.requestPage(3, 0, 1, 1, 1);
-  assert.notEqual(alloc.packPageTable(4)[3 * 64 + 9], 0);
+  assert.notEqual(alloc.packPageTable(4)[3 * 4 * 64 + 9], 0);
   for (const [request, count] of [[-1, 0], [NaN, 0], [3.75, 3], [17, 16], [Infinity, 16]] as const) {
-    assert.equal(alloc.packPageTable(request).length, count * 64);
+    assert.equal(alloc.packPageTable(request).length, count * 8 * 8 * 4);
   }
 });
 

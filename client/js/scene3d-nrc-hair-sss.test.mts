@@ -45,8 +45,8 @@ function loadClassic(relPath: string): any {
   return win;
 }
 
-function makeMockDevice(hasF16: boolean): { device: any; shaderCodes: string[] } {
-  const shaderCodes: string[] = [];
+function makeMockDevice(hasF16: boolean): { device: any; shaderCodes: { label: string; code: string }[] } {
+  const shaderCodes: { label: string; code: string }[] = [];
   const device = {
     features: { has: (name: string) => hasF16 && name === "shader-f16" },
     queue: { writeBuffer() {}, writeTexture() {} },
@@ -54,7 +54,7 @@ function makeMockDevice(hasF16: boolean): { device: any; shaderCodes: string[] }
     createBindGroupLayout(desc: any) { return { desc }; },
     createPipelineLayout(desc: any) { return { desc }; },
     createBindGroup(desc: any) { return { desc }; },
-    createShaderModule(desc: any) { shaderCodes.push(String(desc.code)); return { code: desc.code }; },
+    createShaderModule(desc: any) { shaderCodes.push({ label: String(desc.label), code: String(desc.code) }); return { code: desc.code }; },
     createComputePipeline(desc: any) { return { desc, getBindGroupLayout: () => ({}) }; },
   };
   return { device, shaderCodes };
@@ -67,9 +67,11 @@ test("NRC gates shader-f16 by device feature, uses 2-level coarse+fine hash, and
 
   const f32 = makeMockDevice(false);
   const nrc32 = api.createNeuralRadianceCache(f32.device, { hashSize: 256, lossClamp: 1.5 });
-  assert.equal(f32.shaderCodes[0].startsWith("enable f16;"), false);
-  assert.match(f32.shaderCodes[0], /coarseSlot/);
-  assert.match(f32.shaderCodes[0], /fineSlot/);
+  const f32Query = f32.shaderCodes.find((shader) => shader.label === "nrc-query");
+  assert.ok(f32Query);
+  assert.equal(f32Query.code.startsWith("enable f16;"), false);
+  assert.match(f32Query.code, /coarseSlot/);
+  assert.match(f32Query.code, /fineSlot/);
   assert.equal(nrc32.getStats().hashLevels, 2);
   assert.equal(nrc32.getStats().shaderF16, false);
 
@@ -89,8 +91,10 @@ test("NRC gates shader-f16 by device feature, uses 2-level coarse+fine hash, and
 
   const f16 = makeMockDevice(true);
   const nrc16 = api.createNeuralRadianceCache(f16.device, { hashSize: 256 });
-  assert.equal(f16.shaderCodes[0].startsWith("enable f16;"), true);
-  assert.match(f16.shaderCodes[0], /f32\(f16\(x\)\)/);
+  const f16Query = f16.shaderCodes.find((shader) => shader.label === "nrc-query");
+  assert.ok(f16Query);
+  assert.equal(f16Query.code.startsWith("enable f16;"), true);
+  assert.match(f16Query.code, /f32\(f16\(x\)\)/);
   assert.equal(nrc16.getStats().shaderF16, true);
 });
 

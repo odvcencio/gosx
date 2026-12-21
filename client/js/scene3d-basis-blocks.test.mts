@@ -162,7 +162,7 @@ test("duplicate Basis texture references reuse one source and retain the legacy 
   (context as any).__doc = { json: doc, binaryBuffer: new Uint8Array([1, 2, 3, 4]).buffer };
   await vm.runInContext(`gltfPrepareCodecs(__doc, 'https://example.test/model.gltf', { basis: () => __module }, null)`, context);
   assert.equal(doc.textures[0].source, doc.textures[1].source);
-  assert.equal(doc.images.length, 2);
+  assert.equal(doc.images.length, 1);
   const key = Symbol.for("gosx.scene3d.gltf.basis.v1");
   assert.equal(typeof (doc.images[0] as any)[key].blocks, "function");
   const rgba = vm.runInContext(`gltfDecodeBasisImage(__module, __input)`, context);

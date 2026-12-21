@@ -36,11 +36,11 @@ test('WebGPU streamed splat pages upload, select, sort, and dispose', () => {
   pass.uploadPage(16, page(16, 2));
   assert.equal(writes.length, 2);
   assert.deepEqual(writes.map(w => [w.label, w.offset, w.size]), [
-    ['gaussian-splats', 16 * 64, 2 * 64], ['gaussian-splat-sh-rest', 16 * 48, 2 * 48],
+    ['gaussian-splats', 16 * 64, 2 * 64], ['gaussian-splat-sh-rest', 16 * 36, 2 * 36],
   ]);
   assert.deepEqual(writes[0]!.data, Array.from({length:32}, (_,i) => i%16 === 15 ? 1 : 0));
-  assert.deepEqual(writes[1]!.data.slice(0, 8), [16000,16003,16006,0,16001,16004,16007,0]);
-  assert.equal(writes[1]!.data.length, 2 * 12);
+  assert.deepEqual(writes[1]!.data.slice(0, 8), [16000,16003,16006,16001,16004,16007,16002,16005]);
+  assert.equal(writes[1]!.data.length, 2 * 9);
 
   const encoder: any = { beginComputePass() { return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups(n: number) { dispatches.push(n); }, end() {} }; } };
   const matrix = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
