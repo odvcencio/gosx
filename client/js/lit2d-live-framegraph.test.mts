@@ -61,7 +61,8 @@ test("live renderer binds a safe atlas fallback, samples sprites, and uploads li
   assert.equal(result.rendered, true);
   assert.ok(mock.draws.length > 0);
   assert.ok(mock.bindGroups.length > 0);
-  assert.ok(mock.bindGroups.every((group) => group.entries.length === 8));
+  assert.ok(mock.bindGroups.some((group) => group.entries.length === 8));
+  assert.ok(mock.bindGroups.every((group) => group.entries.length === 8 || group.entries.length === 2));
   assert.equal(mock.textures.some((texture) => texture.label === "lit2d/white-atlas-fallback"), true);
   assert.equal(mock.writes.some((write) => write.bytes === 4), true, "the 1x1 white fallback is initialized");
   assert.ok(mock.buffers.some((buffer) => buffer.label === "lit2d/casters"));

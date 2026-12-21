@@ -18,9 +18,10 @@ test("mount submits lit sprites and lights through the shared WebGPU renderer", 
   const mount = readFileSync(new URL("./mount.ts", import.meta.url), "utf8");
   const types = readFileSync(new URL("./types.ts", import.meta.url), "utf8");
 
-  assert.match(gpu, /await import\("\.\/renderer-wgpu\.mts"\)/);
-  assert.match(gpu, /canvas: canvas as unknown as import\("\.\/renderer-wgpu\.mts"\)\.Lit2DCanvasLike, gpu, device: d, format/);
-  assert.match(gpu, /submitLitFrame\(bytes\)[\s\S]*?liveRenderer\.renderFrame\(bytes\)/);
+  assert.doesNotMatch(gpu, /import\("\.\/renderer-wgpu\.mts"\)/);
+  assert.match(gpu, /__gosxLit2DRendererWGPU\?\.Lit2DWebGPURenderer/);
+  assert.match(gpu, /new Ctor\(\{ width: canvas\.width, height: canvas\.height, canvas, gpu: g, device: d, format, clearColor \}\)/);
+  assert.match(gpu, /submitLitFrame\(bytes\)[\s\S]*?renderer\.renderFrame\(bytes\)/);
   assert.match(gpu, /liveRenderer\?\.dispose\(\)/);
   assert.match(types, /submitLitFrame\?\(bytes: Uint8Array\): Promise<void>/);
   assert.match(mount, /const liveSubmit = driver\.submitLitFrame/);

@@ -244,7 +244,9 @@ function createMockWebGPU(opts: { maxTextureDimension2D?: number; format?: strin
       return {
         beginRenderPass(descriptor: { colorAttachments: { clearValue: unknown }[] }) {
           passStarted++;
-          clearValue = descriptor.colorAttachments[0]?.clearValue ?? null;
+          if (descriptor.colorAttachments[0]?.clearValue !== undefined) {
+            clearValue = descriptor.colorAttachments[0].clearValue;
+          }
           let activeGroup = -1;
           return {
             setPipeline() { pipelineSet++; },
@@ -453,11 +455,11 @@ test("renderer encodes WebGPU commands, grows storage buffers, and uploads UI re
   assert.equal(res1.drawCalls, 5); // 1 layer + 3 sprite batches (4,4,2) + 1 fx batch (2)
   assert.equal(res1.vertexCount, (1 + 10 + 2) * 6);
   assert.equal(mock.submits, 1);
-  assert.equal(mock.passStarted, 1);
-  assert.equal(mock.passEnded, 1);
-  assert.equal(mock.pipelineSet, 1);
+  assert.equal(mock.passStarted, 2);
+  assert.equal(mock.passEnded, 2);
+  assert.equal(mock.pipelineSet, 2);
   assert.deepEqual(mock.clearValue, { r: 0.1, g: 0.2, b: 0.3, a: 1 });
-  assert.deepEqual(mock.draws.map((d) => d.vertexCount), [6, 24, 24, 12, 12]);
+  assert.deepEqual(mock.draws.map((d) => d.vertexCount), [6, 24, 24, 12, 12, 3]);
   assert.equal(mock.writeTextures.length, 2);
   assert.equal(mock.writeTextures[0].bytes, 4, "fallback atlas upload is one RGBA texel");
   assert.deepEqual(mock.writeTexturePixels[0], [255, 255, 255, 255], "fallback atlas texel is white");

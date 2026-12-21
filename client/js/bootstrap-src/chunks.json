@@ -254,6 +254,7 @@
         "../runtime/lit2d/readback.ts",
         "../runtime/lit2d/screen-uniforms.ts",
         "../runtime/lit2d/materials.ts",
+        "../runtime/lit2d/renderer-wgpu-bundle.ts",
         "../runtime/lit2d/gpu.ts",
         "../runtime/lit2d/webgl2.ts",
         "../runtime/lit2d/frame.ts",

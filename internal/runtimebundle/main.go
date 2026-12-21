@@ -418,6 +418,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/lit2d/readback.ts"),
 			sourceFile("../runtime/lit2d/screen-uniforms.ts"),
 			sourceFile("../runtime/lit2d/materials.ts"),
+			sourceFile("../runtime/lit2d/renderer-wgpu-bundle.ts"),
 			sourceFile("../runtime/lit2d/gpu.ts"),
 			sourceFile("../runtime/lit2d/webgl2.ts"),
 			sourceFile("../runtime/lit2d/frame.ts"),
@@ -1308,7 +1309,13 @@ func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool
 	buildSources := make([]string, len(raws))
 	for i, raw := range raws {
 		buildSources[i] = raw
-		if entry.name == "bootstrap-feature-scene3d-webgl.js" {
+		if entry.sources[i].rel == "../runtime/lit2d/renderer-wgpu-bundle.ts" {
+			bundled, err := bundleLit2DRendererModule()
+			if err != nil {
+				return builtBundle{}, err
+			}
+			buildSources[i] = bundled
+		} else if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 			buildSources[i] = compactBrowserSource(entry.sources[i], raw)
 		}
 	}

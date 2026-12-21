@@ -3188,6 +3188,13 @@
       }
       scheduleNextAnimationFrame();
     }
+    function syncMountedViewport() {
+      if (!viewportDirty) return;
+      const nextViewport = sceneViewportFromMount(mount, props, viewportBase, canvas, capability, adaptiveQuality);
+      viewport = applySceneViewport(mount, canvas, labelLayer, nextViewport, viewportBase);
+      if (sceneWorkerRoute.ownsCanvas && sceneWorkerRoute.sendResize) sceneWorkerRoute.sendResize(viewport.cssWidth, viewport.cssHeight, Number(window.devicePixelRatio) || 1);
+      viewportDirty = false;
+    }
     function renderFrame(now: any, reason?: any) {
       if (initPending) {
         initReason = reason || initReason || "refresh";
@@ -3198,17 +3205,7 @@
       const frameStart = sceneFrameNowMS();
       const perfEnabled = typeof window !== "undefined" && window.__gosx_scene3d_perf === true;
       recordScenePerfCounter("render:" + (reason || "animation"));
-      // Only re-measure the viewport when something has actually
-      // invalidated it. Static frames (the common case during continuous
-      // animation without DOM changes) reuse the cached `viewport` and
-      // skip the 4 getBoundingClientRect layout flushes that used to
-      // run every frame.
-      if (viewportDirty) {
-        const nextViewport = sceneViewportFromMount(mount, props, viewportBase, canvas, capability, adaptiveQuality);
-        viewport = applySceneViewport(mount, canvas, labelLayer, nextViewport, viewportBase);
-        if (sceneWorkerRoute.ownsCanvas) sceneWorkerRoute.sendResize?.(viewport.cssWidth, viewport.cssHeight, Number(window.devicePixelRatio) || 1);
-        viewportDirty = false;
-      }
+      syncMountedViewport();
       if (!sceneCanRender()) {
         frameOwner.lastMS = NaN; cancelFrame();
         return;

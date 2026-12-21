@@ -36,7 +36,7 @@ test("VisBuffer hybrid mode partitions survivors and dispatches the <=4px microc
   const hybridDispatch = source.indexOf("visBufferExecuteHybridSWRaster(st, device, encoder, frame)");
   assert.ok(earlyCull >= 0 && lateCull > earlyCull && hybridDispatch > lateCull, "early/late Hi-Z culling remains shared and precedes SW dispatch");
   assert.match(source, /st\.opts\?\.hybridSW/);
-  assert.match(source, /scene\.partitionSurvivingClusters\(clusters, threshold\)/);
+  assert.match(source, /ctx\.scene\.partitionSurvivingClusters\(ctx\.clusters, threshold\)/);
   assert.match(source, /scene\.dispatchSWRaster\(pass, controller\)/);
 
   const calls: string[] = [];

@@ -45,6 +45,8 @@ const VOL_LIGHTING_EXTRA_FLOATS = 12;
 const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS + VOL_LIGHTING_EXTRA_FLOATS;
 const VOL_DENOISE_FLOATS = 8;
 const VOL_PARALLEL_BLOCK_SIZE = 64;
+
+
 (function () {
   const WGSL_FROXEL_COMMON = [
     "struct FroxelParams { invViewProj: mat4x4f, prevViewProj: mat4x4f, cameraPos: vec4f, sunDir: vec4f, sunColor: vec4f, ambientColor: vec4f, fogParams: vec4f, gridParams: vec4f, depthParams: vec4f, albedoParams: vec4f, };",
@@ -306,7 +308,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       return [texture, texture.createView({ dimension: "3d" })];
     }
     function dropVols() {
-      for (const t of [rawT, intT, dnT, hT[0], hT[1]]) if (t && t.destroy) t.destroy();
+      volDestroyResources([rawT, intT, dnT, hT[0], hT[1]]);
       rawT = rawV = intT = intV = dnT = dnV = null; hT = [null, null]; hV = [null, null]; clearBGs();
     }
     function ensureVols(device: any, g: [number, number, number]) {
@@ -436,8 +438,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       dispose: () => {
         if (disposed) return;
         disposed = true; dropVols();
-        for (const r of [pBuf, lBuf, dBuf, fbS, fbK, fbD, cloudT, cloudFallbackT]) r?.destroy?.();
-        lSamp?.destroy?.(); sSamp?.destroy?.(); kSamp?.destroy?.(); cloudSamp?.destroy?.();
+        volDestroyResources([pBuf, lBuf, dBuf, fbS, fbK, fbD, cloudT, cloudFallbackT, lSamp, sSamp, kSamp, cloudSamp]);
         pBuf = lBuf = dBuf = dBufBinding = fbS = fbSV = fbK = fbKV = fbD = fbDV = cloudL = cloudP = cloudT = cloudV = cloudFallbackT = cloudFallbackV = activeCloudView = iP = tP = rP = rpP = dP = dL = cP = cloudSamp = null;
       },
       isDisposed: () => disposed,
@@ -467,6 +468,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     createVolumetrics,
   };
 })();
+function volDestroyResources(items: any[]): void { for (const r of items) if (r && r.destroy) r.destroy(); }
 function volClamp(v: unknown, lo: number, hi: number, def: number): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return def;

@@ -112,11 +112,23 @@ interface LitSurfaceHandle {
   capture(name?: string): Promise<Uint8Array>;
   dispose(): void;
 }
+interface LitLiveRendererHandle {
+  init(): Promise<{ status: string }>;
+  renderFrame(bytes: Uint8Array): { rendered: boolean };
+  dispose(): void;
+}
+type LitLiveRendererCtor = new (options: {
+  width: number; height: number; canvas: HTMLCanvasElement;
+  gpu: LitGPU; device: LitGPUDevice; format: string;
+  clearColor: readonly [number, number, number, number];
+}) => LitLiveRendererHandle;
+declare const __gosxLit2DRendererWGPU: { Lit2DWebGPURenderer?: LitLiveRendererCtor } | undefined;
 interface LitEngineEntry { id: string; capabilities?: readonly string[]; litSurface?: unknown; thread?: string }
 interface LitRuntimeWindow extends Window {
   __gosx_prepare_engine_surface?: (entry: LitEngineEntry, mount: HTMLElement | null) => Promise<LitSurfaceHandle | undefined>;
   __gosx_scene3d_webgpu_probe_ready?: () => Promise<boolean>;
   __gosx_scene3d_webgpu_probe?: () => { ready: boolean; device: LitGPUDevice | null | false };
+  __gosx_lit2d_webgpu_renderer?: LitLiveRendererCtor;
   __gosx_lit2d_debug?: {
     surfaces(): string[];
     inspect(id: string): { facts: LitFacts; config: LitConfig; gpuBytes: number; status: string };

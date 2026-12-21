@@ -331,6 +331,33 @@ func bundleSceneModule(name, entry string, needMap bool) (string, string, error)
 	return code, rawMap, nil
 }
 
+func bundleLit2DRendererModule() (string, error) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", fmt.Errorf("bundle lit2d renderer: unable to resolve source root")
+	}
+	entryPoint := filepath.Join(filepath.Dir(file), "..", "..", "client", "runtime", "lit2d", "renderer-wgpu.mts")
+	result := esbuild.Build(esbuild.BuildOptions{
+		EntryPoints:      []string{entryPoint},
+		Bundle:           true,
+		Write:            false,
+		Format:           esbuild.FormatIIFE,
+		GlobalName:       "__gosxLit2DRendererWGPU",
+		Platform:         esbuild.PlatformBrowser,
+		Target:           esbuild.ES2020,
+		MinifyWhitespace: true,
+		LegalComments:    esbuild.LegalCommentsNone,
+		Loader:           map[string]esbuild.Loader{".ts": esbuild.LoaderTS, ".mts": esbuild.LoaderTS},
+	})
+	if len(result.Errors) > 0 {
+		return "", fmt.Errorf("bundle lit2d renderer: %s", result.Errors[0].Text)
+	}
+	if len(result.OutputFiles) == 0 {
+		return "", fmt.Errorf("bundle lit2d renderer produced no code")
+	}
+	return strings.TrimRight(string(result.OutputFiles[0].Contents), "\r\n"), nil
+}
+
 func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
 	if module := sceneModuleEntry(entry.name); module != "" {
 		code, _, err := bundleSceneModule(entry.name, module, false)
@@ -347,6 +374,19 @@ func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
 		return "", err
 	}
 	if allTypeScript {
+		if entry.name == "bootstrap-feature-lit2d.js" {
+			copied := append([]string(nil), sourceBodies...)
+			for i, src := range entry.sources {
+				if src.rel == "../runtime/lit2d/renderer-wgpu-bundle.ts" {
+					bundled, err := bundleLit2DRendererModule()
+					if err != nil {
+						return "", err
+					}
+					copied[i] = bundled
+				}
+			}
+			sourceBodies = copied
+		}
 		joined, starts := joinChunkSources(sourceBodies)
 		labels := make([]string, 0, len(entry.sources))
 		for _, src := range entry.sources {

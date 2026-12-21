@@ -2,6 +2,7 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement, clearColor: readonly [
   const host = window as LitRuntimeWindow;
   const gpu = (navigator as Navigator & { gpu?: LitGPU }).gpu;
   if (!gpu) return null;
+  const g: LitGPU = gpu;
   // Scene3D negotiates and caches a device before touching a canvas. Reuse
   // that exact device when its probe is installed; never destroy its device.
   let device: LitGPUDevice | null = null, owned = false;
@@ -20,18 +21,31 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement, clearColor: readonly [
   const format = gpu.getPreferredCanvasFormat();
   try { context.configure({ device: d, format, alphaMode: "premultiplied", usage: 16 | 1 }); }
   catch (error) { if (owned) d.destroy(); throw error; }
-  let liveRenderer: { renderFrame(bytes: Uint8Array): { rendered: boolean }; dispose(): void } | null = null;
-  try {
-    const { Lit2DWebGPURenderer } = await import("./renderer-wgpu.mts");
-    const renderer = new Lit2DWebGPURenderer({ width: canvas.width, height: canvas.height, canvas: canvas as unknown as import("./renderer-wgpu.mts").Lit2DCanvasLike, gpu, device: d, format, clearColor });
-    liveRenderer = renderer;
-    const state = await renderer.init();
-    if (state.status !== "ready") {
-      renderer.dispose(); liveRenderer = null; context.unconfigure(); if (owned) d.destroy(); return null;
-    }
-    liveRenderer = renderer;
-  } catch (error) {
-    liveRenderer?.dispose(); context.unconfigure(); if (owned) d.destroy(); throw error;
+  let liveRenderer: LitLiveRendererHandle | null = null;
+  let liveRendererPromise: Promise<LitLiveRendererHandle | null> | null = null;
+  async function ensureLiveRenderer(): Promise<LitLiveRendererHandle | null> {
+    if (liveRenderer) return liveRenderer;
+    if (liveRendererPromise) return liveRendererPromise;
+    const Ctor = (typeof __gosxLit2DRendererWGPU !== "undefined" ? __gosxLit2DRendererWGPU?.Lit2DWebGPURenderer : undefined) ?? host.__gosx_lit2d_webgpu_renderer;
+    if (!Ctor) return null;
+    liveRendererPromise = (async () => {
+      const renderer = new Ctor({ width: canvas.width, height: canvas.height, canvas, gpu: g, device: d, format, clearColor });
+      try {
+        const state = await renderer.init();
+        if (closed || state.status !== "ready") {
+          renderer.dispose();
+          liveRendererPromise = null;
+          return null;
+        }
+        liveRenderer = renderer;
+        return renderer;
+      } catch (error) {
+        renderer.dispose();
+        liveRendererPromise = null;
+        throw error;
+      }
+    })();
+    return liveRendererPromise;
   }
   const facts: LitFacts = { backend: "webgpu", floatTargets: true, maxTextureSize: d.limits.maxTextureDimension2D,
     maxTextures: d.limits.maxSampledTexturesPerShaderStage, rg11b10Renderable: d.features.has("rg11b10ufloat-renderable") };
@@ -109,8 +123,9 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement, clearColor: readonly [
   return {
     facts,
     async submitLitFrame(bytes) {
-      if (!liveRenderer) throw new Error("lit2d: live textured renderer unavailable");
-      if (!liveRenderer.renderFrame(bytes).rendered) throw new Error("lit2d: live textured renderer unavailable");
+      const renderer = await ensureLiveRenderer();
+      if (!renderer) throw new Error("lit2d: live textured renderer unavailable");
+      if (!renderer.renderFrame(bytes).rendered) throw new Error("lit2d: live textured renderer unavailable");
     },
     createTarget(name, spec) {
       // COPY_SRC | COPY_DST | TEXTURE_BINDING | RENDER_ATTACHMENT. Depth
@@ -193,6 +208,6 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement, clearColor: readonly [
         buffer.unmap(); return bytes;
       } finally { buffer.destroy(); }
     },
-    dispose() { closed = true; liveRenderer?.dispose(); liveRenderer = null; for (const buffer of buffers) buffer.destroy(); buffers.clear(); pipelines.clear(); bindGroups.clear(); textureViews = new WeakMap(); textureBindings = new WeakMap(); viewIDs = new WeakMap(); context.unconfigure(); if (owned) d.destroy(); },
+    dispose() { closed = true; liveRenderer?.dispose(); liveRenderer = null; liveRendererPromise = null; for (const buffer of buffers) buffer.destroy(); buffers.clear(); pipelines.clear(); bindGroups.clear(); textureViews = new WeakMap(); textureBindings = new WeakMap(); viewIDs = new WeakMap(); context.unconfigure(); if (owned) d.destroy(); },
   };
 }
