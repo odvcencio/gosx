@@ -20,9 +20,8 @@ const SCENE_CLOUD_SHADER_WGSL = [
  " let p=vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0; var o: Out; o.position=vec4f(p,1,1);o.ndc=p;return o; }",
  WGSL_ENCODE_SRGB, "//SKY", "//CLOUD",
  "@fragment fn fragmentMain(in: Out) -> @location(0) vec4f {",
- " let ray=normalize(cloud.p[2].xyz+cloud.p[0].xyz*in.ndc.x*cloud.p[0].w+cloud.p[1].xyz*in.ndc.y*cloud.p[1].w);",
+ " let historyWeight=clamp(cloud.p[6].w,0.0,1.0); let jitterScale=select(0.0,1.0,historyWeight>0.0); let ndc=in.ndc+cloud.p[6].yz*fwidth(in.ndc)*jitterScale; let ray=normalize(cloud.p[2].xyz+cloud.p[0].xyz*ndc.x*cloud.p[0].w+cloud.p[1].xyz*ndc.y*cloud.p[1].w);",
  " var c=gosxClouds(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let v=gosxVolumetricCloud(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); c=vec4f(v.rgb+c.rgb*(1.0-v.a),v.a+c.a*(1.0-v.a));",
- " let historyWeight=clamp(cloud.p[6].w,0.0,1.0); if(historyWeight>0.0){ let jitterNdc=in.ndc+cloud.p[6].yz*fwidth(in.ndc); let jitterRay=normalize(cloud.p[2].xyz+cloud.p[0].xyz*jitterNdc.x*cloud.p[0].w+cloud.p[1].xyz*jitterNdc.y*cloud.p[1].w); let jitterCloud=gosxClouds(jitterRay,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let jitterVolume=gosxVolumetricCloud(jitterRay,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let jittered=vec4f(jitterVolume.rgb+jitterCloud.rgb*(1.0-jitterVolume.a),jitterVolume.a+jitterCloud.a*(1.0-jitterVolume.a)); c=mix(c,jittered,historyWeight); }",
  " if(cloud.p[6].x==0.0) {c=vec4f(gosxEncodeSRGB(c.rgb/max(c.a,1e-5))*c.a,c.a);} return c; }",
 ].join("\n");
 interface SceneCloudSubsampleSchedule {

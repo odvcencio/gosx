@@ -39,6 +39,35 @@ test("WGSL selects either mapper and carries optional chromatic/anamorphic EDR g
   assert.equal(opticsTonemapParams({ mapper: "pbr-neutral", edrHeadroom: 4 }).length, 8);
 });
 
+test("optics glare has a soft-knee eight-tap radial kernel and anamorphic horizontal streak", () => {
+  const glare = createOpticsTonemapWGSL({ glare: true });
+  assert.equal((glare.match(/let tap[1-8] = opticsGlareTap/g) ?? []).length, 8);
+  assert.match(glare, /let knee = max\(threshold \* 0\.5, 1e-4\)/);
+  assert.match(glare, /let soft = clamp\(\(luma - threshold \+ knee\) \/ \(2\.0 \* knee\)/);
+  assert.match(glare, /let spread = texelSize \* vec2f\(max\(anamorphic, 0\.05\), 1\.0\) \* 3\.0/);
+  assert.match(glare, /spread \* vec2f\(2\.0, 0\.0\)/);
+  assert.match(glare, /let spectral = mix\(vec3f\(luma\), safe, clamp\(chromatic, 0\.0, 1\.0\)\)/);
+});
+
+test("AgX emits each requested look grade while default options remain compatible", () => {
+  const grades = [
+    ["default", "opticsAgx"],
+    ["punchy", "opticsAgxPunchy"],
+    ["golden", "opticsAgxGolden"],
+    ["noir", "opticsAgxNoir"],
+  ] as const;
+  for (const [look, functionName] of grades) {
+    const shader = createOpticsTonemapWGSL({ look });
+    assert.match(shader, new RegExp(`let mapped = ${functionName}\\(scene\\);`));
+  }
+  assert.equal(createOpticsTonemapWGSL(), createOpticsTonemapWGSL({ look: "default" }));
+  assert.deepEqual(
+    toneMapOptics([4, 1, 0.5], { gamut: "srgb" }),
+    toneMapOptics([4, 1, 0.5], { gamut: "srgb", look: "default" }),
+  );
+  assert.equal(opticsTonemapParams().length, 8);
+});
+
 test("dual-Kawase bloom uses normalized downsample and upsample kernels beside legacy mip bloom", () => {
   const bloom = sceneSource("../runtime/scene3d/webgpu-bloom.ts");
   assert.match(bloom, /WGSL_BLOOM_KAWASE_DOWNSAMPLE/);

@@ -4,6 +4,7 @@ export type OpticsOutputGamut = "display-p3" | "srgb";
 
 export interface OpticsTonemapOptions {
   mapper?: OpticsToneMapper;
+  look?: "default" | "punchy" | "golden" | "noir";
   gamut?: OpticsOutputGamut;
   paperWhite?: number;
   edrHeadroom?: number;
@@ -45,6 +46,13 @@ fn opticsAgx(color: vec3f) -> vec3f {
 }
 `;
 
+const agxLookWGSL = (name: string, body: string) => `fn ${name}(color:vec3f)->vec3f{let mapped=opticsAgx(color);let luma=dot(mapped,vec3f(0.2126,0.7152,0.0722));${body}}`;
+const AGX_LOOK_TABLE: Record<string, [string, string]> = {
+  punchy: ["opticsAgxPunchy", "return clamp(vec3f(luma)+(mapped-vec3f(luma))*1.2,vec3f(0.0),vec3f(1.0));"],
+  golden: ["opticsAgxGolden", "return clamp(mapped+vec3f(luma*0.08,luma*0.03,-luma*0.06),vec3f(0.0),vec3f(1.0));"],
+  noir: ["opticsAgxNoir", "let contrast=clamp((luma-0.18)*1.25+0.18,0.0,1.0);return vec3f(contrast);"],
+};
+
 /** Khronos glTF PBR Neutral hue-preserving highlight compression. */
 export const WGSL_PBR_NEUTRAL_TONEMAP = /* wgsl */ `
 fn opticsPbrNeutral(colorIn: vec3f) -> vec3f {
@@ -65,16 +73,31 @@ fn opticsPbrNeutral(colorIn: vec3f) -> vec3f {
 }
 `;
 
-export const WGSL_OPTICS_GLARE = /* wgsl */ `
-fn opticsSafeRadiance(color: vec3f) -> vec3f {
-  return min(max(color, vec3f(0.0)), vec3f(65504.0));
+export const WGSL_OPTICS_GLARE = `
+fn opticsSafeRadiance(color: vec3f) -> vec3f { return min(max(color, vec3f(0.0)), vec3f(65504.0)); }
+fn opticsSoftKneeHighlight(color: vec3f, threshold: f32, chromatic: f32) -> vec3f {
+  let safe = opticsSafeRadiance(color);
+  let luma = dot(safe, vec3f(0.2126, 0.7152, 0.0722));
+  let knee = max(threshold * 0.5, 1e-4);
+  let soft = clamp((luma - threshold + knee) / (2.0 * knee), 0.0, 1.0);
+  let spectral = mix(vec3f(luma), safe, clamp(chromatic, 0.0, 1.0));
+  return spectral * max(luma - threshold, soft * soft * knee) / max(luma, 1e-4);
+}
+fn opticsGlareTap(uv: vec2f, offset: vec2f, threshold: f32, chromatic: f32) -> vec3f {
+  return opticsSoftKneeHighlight(textureSampleLevel(inputTex, inputSamp, uv + offset, 0.0).rgb, threshold, chromatic);
 }
 fn opticsGlare(uv: vec2f, center: vec3f, texelSize: vec2f, strength: f32, chromatic: f32, anamorphic: f32, paperWhite: f32) -> vec3f {
   let spread = texelSize * vec2f(max(anamorphic, 0.05), 1.0) * 3.0;
-  let r = textureSampleLevel(inputTex, inputSamp, uv + spread * vec2f(1.0 + chromatic, 0.0), 0.0).r;
-  let g = textureSampleLevel(inputTex, inputSamp, uv + spread * vec2f(0.0, 1.0), 0.0).g;
-  let b = textureSampleLevel(inputTex, inputSamp, uv - spread * vec2f(1.0 + chromatic, 0.0), 0.0).b;
-  let glare = max(vec3f(r, g, b) - vec3f(max(paperWhite, 1e-4)), vec3f(0.0));
+  let threshold = max(paperWhite, 1e-4);
+  let tap1 = opticsGlareTap(uv, spread * vec2f(1.0, 0.0), threshold, chromatic);
+  let tap2 = opticsGlareTap(uv, spread * vec2f(-1.0, 0.0), threshold, chromatic);
+  let tap3 = opticsGlareTap(uv, spread * vec2f(2.0, 0.0), threshold, chromatic);
+  let tap4 = opticsGlareTap(uv, spread * vec2f(-2.0, 0.0), threshold, chromatic);
+  let tap5 = opticsGlareTap(uv, spread * vec2f(1.0, 1.0), threshold, chromatic);
+  let tap6 = opticsGlareTap(uv, spread * vec2f(-1.0, 1.0), threshold, chromatic);
+  let tap7 = opticsGlareTap(uv, spread * vec2f(1.0, -1.0), threshold, chromatic);
+  let tap8 = opticsGlareTap(uv, spread * vec2f(-1.0, -1.0), threshold, chromatic);
+  let glare = (tap1 + tap2 + tap3 + tap4) * 0.14 + (tap5 + tap6 + tap7 + tap8) * 0.11;
   return opticsSafeRadiance(center + glare * max(strength, 0.0));
 }
 `;
@@ -106,8 +129,11 @@ fn opticsExtendEdr(mapped: vec3f, scene: vec3f, headroomIn: f32) -> vec3f {
 export function createOpticsTonemapWGSL(options: OpticsTonemapOptions = {}): string {
   const mapper = options.mapper === "pbr-neutral" ? "pbr-neutral" : "agx";
   const gamut = options.gamut === "srgb" ? "srgb" : "display-p3";
-  const mapperSource = mapper === "agx" ? WGSL_AGX_TONEMAP : WGSL_PBR_NEUTRAL_TONEMAP;
-  const mapperCall = mapper === "agx" ? "opticsAgx(scene)" : "opticsPbrNeutral(scene)";
+  const look = options.look && AGX_LOOK_TABLE[options.look];
+  const mapperSource = mapper === "agx"
+    ? (look ? `${WGSL_AGX_TONEMAP}\n${agxLookWGSL(look[0], look[1])}` : WGSL_AGX_TONEMAP)
+    : WGSL_PBR_NEUTRAL_TONEMAP;
+  const mapperCall = mapper === "agx" ? `${look ? look[0] : "opticsAgx"}(scene)` : "opticsPbrNeutral(scene)";
   const output = gamut === "display-p3" ? "opticsLinearSrgbToP3(edr)" : "edr";
   return `${WGSL_OPTICS_HEADER}\n${mapperSource}\n${WGSL_OPTICS_GLARE}\n@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {\n  let source = opticsSafeRadiance(textureSampleLevel(inputTex, inputSamp, uv, 0.0).rgb);\n  let texelSize = vec2f(1.0) / vec2f(textureDimensions(inputTex));\n  let radiance = select(source, opticsGlare(uv, source, texelSize, optics.glareStrength, optics.chromaticGlare, optics.anamorphicGlare, optics.paperWhite), optics.glareEnabled > 0.5);\n  let scene = max(radiance * max(optics.exposure, 0.0) / max(optics.paperWhite, 1e-4), vec3f(0.0));\n  let mapped = ${mapperCall};\n  let edr = opticsExtendEdr(mapped, scene, optics.edrHeadroom);\n  return vec4f(${output}, 1.0);\n}`;
 }
@@ -160,12 +186,22 @@ export function pbrNeutralToneMap(color: readonly number[]): [number, number, nu
   return scaled.map((value) => Math.max(0, Math.min(1, value + (newPeak - value) * desaturation * (1 - saturation)))) as [number, number, number];
 }
 
+function applyAgxLook(color: [number, number, number], look: NonNullable<OpticsTonemapOptions["look"]>): [number, number, number] {
+  if (look === "default") return color;
+  const c01 = (v: number) => Math.max(0, Math.min(1, v));
+  const l = dot3([0.2126, 0.7152, 0.0722], color);
+  if (look === "noir") { const k = c01((l - 0.18) * 1.25 + 0.18); return [k, k, k]; }
+  if (look === "golden") return [c01(color[0] + l * 0.08), c01(color[1] + l * 0.03), c01(color[2] - l * 0.06)];
+  return color.map((v) => c01(l + (v - l) * 1.2)) as [number, number, number];
+}
+
 /** CPU linear-RGB reference, optionally converted to linear display-P3. */
 export function toneMapOptics(color: readonly number[], options: OpticsTonemapOptions = {}): [number, number, number] {
   const paperWhite = options.paperWhite !== undefined && Number.isFinite(options.paperWhite) && options.paperWhite > 0 ? options.paperWhite : 1;
   const exposure = options.exposure !== undefined && Number.isFinite(options.exposure) ? Math.max(0, options.exposure) : 1;
   const scene = color.map((value) => Math.max(0, (Number.isFinite(value) ? value : 0) * exposure / paperWhite));
-  const mapped = options.mapper === "pbr-neutral" ? pbrNeutralToneMap(scene) : agxToneMap(scene);
+  const baseMapped = options.mapper === "pbr-neutral" ? pbrNeutralToneMap(scene) : agxToneMap(scene);
+  const mapped = options.mapper === "pbr-neutral" ? baseMapped : applyAgxLook(baseMapped, options.look ?? "default");
   if (options.gamut === "srgb") return mapped;
   return [
     0.82259287 * mapped[0] + 0.17753395 * mapped[1],

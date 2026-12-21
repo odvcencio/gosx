@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"syscall/js"
@@ -135,7 +134,13 @@ func hydrateRuntimeFunc(b *bridge.Bridge) js.Func {
 	})
 }
 
-var marshalHydrateEnvelope = json.Marshal
+var marshalHydrateEnvelope = func(output any) ([]byte, error) {
+	envelope, ok := output.(*bridge.HydrateEnvelope)
+	if !ok {
+		return nil, errors.New("marshal hydrate output: unexpected envelope type")
+	}
+	return marshalHydrateEnvelopeJSON(envelope)
+}
 
 func hydrateEnvelopeJSValue(output *bridge.HydrateEnvelope) (value js.Value, err error) {
 	data, err := marshalHydrateEnvelope(output)

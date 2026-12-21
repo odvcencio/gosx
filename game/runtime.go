@@ -1001,6 +1001,37 @@ func (r *Runtime) Snapshot() []byte {
 	return r.defaultState(true)
 }
 
+// SnapshotAndState returns a restorable checkpoint and broadcast state captured
+// together. The default physics encodings share one physics serialization while
+// retaining independent, caller-owned result slices.
+func (r *Runtime) SnapshotAndState() (snapshot, state []byte) {
+	if r == nil {
+		return nil, nil
+	}
+	if r.snapshot != nil {
+		snapshot = copyRuntimeSnapshotBytes(r.snapshot.Snapshot(r))
+		state = copyRuntimeSnapshotBytes(r.snapshot.State(r))
+		return snapshot, state
+	}
+	if r.physics != nil && !r.jsonSnapshots {
+		return r.defaultBinaryStates()
+	}
+	if r.physics != nil {
+		physicsState := r.physics.StateSnapshot()
+		return r.defaultJSONStateWithPhysics(true, &physicsState), r.defaultJSONStateWithPhysics(false, &physicsState)
+	}
+	return r.defaultState(true), r.defaultState(false)
+}
+
+func copyRuntimeSnapshotBytes(data []byte) []byte {
+	if data == nil {
+		return nil
+	}
+	copied := make([]byte, len(data))
+	copy(copied, data)
+	return copied
+}
+
 // Restore applies a previously captured checkpoint. It is the sim.Simulation
 // method, which has no result, so it drops a snapshot that is empty, does not
 // decode or does not fit this runtime, and says nothing. Call RestoreSnapshot to
@@ -1246,7 +1277,42 @@ func (r *Runtime) defaultJSONState(restorable bool) []byte {
 	return data
 }
 
+func (r *Runtime) defaultJSONStateWithPhysics(restorable bool, physicsState *physics.WorldState) []byte {
+	data, err := json.Marshal(r.runtimeStateWithPhysics(restorable, physicsState))
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
 func (r *Runtime) defaultBinaryState(restorable bool) []byte {
+	buf, lenOff, physStart := r.defaultBinaryStatePrefix(restorable)
+	var err error
+	buf, err = r.physics.AppendBinary(buf)
+	if err != nil {
+		return nil
+	}
+	binary.LittleEndian.PutUint32(buf[lenOff:lenOff+4], uint32(len(buf)-physStart))
+	return buf
+}
+
+func (r *Runtime) defaultBinaryStates() (snapshot, state []byte) {
+	snapshotBuf, lenOff, physStart := r.defaultBinaryStatePrefix(true)
+	var err error
+	snapshotBuf, err = r.physics.AppendBinary(snapshotBuf)
+	if err != nil {
+		return nil, nil
+	}
+	physicsState := snapshotBuf[physStart:]
+	binary.LittleEndian.PutUint32(snapshotBuf[lenOff:lenOff+4], uint32(len(physicsState)))
+
+	stateBuf, stateLenOff, statePhysStart := r.defaultBinaryStatePrefix(false)
+	stateBuf = append(stateBuf, physicsState...)
+	binary.LittleEndian.PutUint32(stateBuf[stateLenOff:stateLenOff+4], uint32(len(stateBuf)-statePhysStart))
+	return snapshotBuf, stateBuf
+}
+
+func (r *Runtime) defaultBinaryStatePrefix(restorable bool) (buf []byte, lenOff, physStart int) {
 	nanos := int64(r.frame.Time)
 	var flags uint8
 	if restorable {
@@ -1272,7 +1338,7 @@ func (r *Runtime) defaultBinaryState(restorable bool) []byte {
 		cadence = r.cadenceStates()
 	}
 	physSize := r.physics.BinarySize()
-	buf := make([]byte, 0, 64+len(cadence)*32+physSize)
+	buf = make([]byte, 0, 64+len(cadence)*32+physSize)
 	buf = append(buf, magic...)
 	buf = append(buf, flags)
 	buf = binary.LittleEndian.AppendUint64(buf, r.frame.Index)
@@ -1311,16 +1377,10 @@ func (r *Runtime) defaultBinaryState(restorable bool) []byte {
 			buf = binary.LittleEndian.AppendUint64(buf, uint64(c.GatheredNanos))
 		}
 	}
-	lenOff := len(buf)
+	lenOff = len(buf)
 	buf = binary.LittleEndian.AppendUint32(buf, 0)
-	physStart := len(buf)
-	var err error
-	buf, err = r.physics.AppendBinary(buf)
-	if err != nil {
-		return nil
-	}
-	binary.LittleEndian.PutUint32(buf[lenOff:lenOff+4], uint32(len(buf)-physStart))
-	return buf
+	physStart = len(buf)
+	return buf, lenOff, physStart
 }
 
 func appendBinString(dst []byte, s string) []byte {
@@ -1501,6 +1561,10 @@ func decodeBinaryRuntimeState(data []byte) (RuntimeState, []byte, error) {
 // restorable state adds the version, the fixed step, the clock remainder and the
 // cadence accumulators.
 func (r *Runtime) runtimeState(restorable bool) RuntimeState {
+	return r.runtimeStateWithPhysics(restorable, nil)
+}
+
+func (r *Runtime) runtimeStateWithPhysics(restorable bool, physicsState *physics.WorldState) RuntimeState {
 	nanos := int64(r.frame.Time)
 	state := RuntimeState{
 		Frame:       r.frame.Index,
@@ -1525,9 +1589,12 @@ func (r *Runtime) runtimeState(restorable bool) RuntimeState {
 		state.Cadence = r.cadenceStates()
 	}
 	if r.physics != nil {
-		physicsState := r.physics.StateSnapshot()
+		if physicsState == nil {
+			captured := r.physics.StateSnapshot()
+			physicsState = &captured
+		}
 		if len(physicsState.Bodies) > 0 {
-			state.Physics = &physicsState
+			state.Physics = physicsState
 		}
 	}
 	return state

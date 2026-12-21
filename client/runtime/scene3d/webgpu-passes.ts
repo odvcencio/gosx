@@ -2344,7 +2344,7 @@
     var uniformData = sceneSelenaUniformData({ customUniforms: uniforms, shaderLayout: layout }, null, null, drawState.selenaState.frame);
     if (!uniformData || uniformData.byteLength === 0) {
       // No user uniforms — create a minimal 16-byte placeholder so group(1) is always bound.
-      uniformData = new Float32Array(4);
+      uniformData = (drawState.pointsAuthoredUniformScratch ||= new Float32Array(4));
     }
     var cacheOwner = entry;
     var buffer = wgpuCachedTrackedBuffer(drawState.meshState, device,
