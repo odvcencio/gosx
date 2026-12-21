@@ -1,0 +1,16 @@
+// Opt-in MSDF glyph rendering for canvas-board labels. Unlike BoardText's
+// coverage atlas, this material reconstructs a signed distance from RGB and
+// converts it to antialiased coverage using screen-space derivatives.
+material BoardTextMSDF {
+    param atlas     : texture2d
+    param textColor : color = rgb(0.902, 0.929, 0.953)
+
+    surface(geo) -> color {
+        let field = sample(atlas, geo.uv).rgb
+        let median = max(min(field.r, field.g), min(max(field.r, field.g), field.b))
+        let signedDistance = median - 0.5
+        let pixelWidth = max(fwidth(signedDistance), 0.00001)
+        let coverage = clamp(signedDistance / pixelWidth + 0.5, 0.0, 1.0)
+        return rgb(textColor.r, textColor.g, textColor.b, coverage)
+    }
+}
