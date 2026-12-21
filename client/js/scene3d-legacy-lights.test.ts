@@ -1,12 +1,10 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 const { stripTypeScriptTypes } = require("node:module");
 
-const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/webgl.ts"), "utf8");
+const source = require("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgl");
 const start = source.indexOf("function scenePBRUploadLights");
 const end = source.indexOf("const scenePBRLegacyLightTypes", start);
 assert.ok(start >= 0 && end > start, "legacy-light upload function boundaries exist");

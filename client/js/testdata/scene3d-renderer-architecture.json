@@ -384,6 +384,7 @@
     {"file": "internal/runtimebundle/main.go", "source": "webgpu-textures.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgpu-textures.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-timing.ts", "count": 2},
+    {"file": "client/js/scene3d-webgpu-frame-overhead.test.ts", "source": "webgpu-timing.ts", "count": 2},
     {"file": "client/runtime/bundle.lock.json", "source": "webgpu-timing.ts", "count": 1},
     {"file": "internal/runtimebundle/main.go", "source": "webgpu-timing.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgpu-timing.ts", "count": 1},
@@ -1460,11 +1461,9 @@
       "drawnPostEffects",
       "shaderPrograms",
       "startTextureRefinements",
-      "getGPUPassTiming"
+      "getGPUPassTiming", "recordBackpressure"
     ],
-    "experimental": [
-      "queuePick"
-    ],
+    "experimental": ["queuePick"],
     "implementationDetail": [
       "type"
     ],
@@ -1509,6 +1508,7 @@
         "prepareCrowdAtlas",
         "prepareCrowdMotionShaders",
         "queuePick",
+        "recordBackpressure",
         "render",
         "setLifecycle",
         "shaderPrograms",

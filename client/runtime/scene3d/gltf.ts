@@ -1864,9 +1864,10 @@
     var body = entry.body, oldParts: any[] = [body].concat(entry.tail || []), nextTail = pieces || [], nextParts: any[] = [body].concat(nextTail);
     var oldKey = entry.mergedStaticKey, nextKey = gltfMergedStaticKey(v, nextParts);
     var outgoing = oldKey && oldKey === gltfMergedStaticKey(v, oldParts) ? gltfCaptureMergedStatic(v, oldParts) : null;
-    var cache = entry.mergedStaticCache;
+    // Keep the spare merge snapshot weak so inactive model streams can be collected.
+    var cache = typeof WeakRef !== "undefined" ? entry.mergedStaticCache?.deref() : null;
     var reuse = nextKey && cache?.key === nextKey && cache.bytes <= GLTF_MERGED_STATIC_LIMIT ? cache.streams : null;
-    entry.mergedStaticCache = nextKey && oldKey && outgoing ? { key: oldKey, streams: outgoing.streams, bytes: outgoing.bytes } : null;
+    entry.mergedStaticCache = typeof WeakRef !== "undefined" && nextKey && oldKey && outgoing ? new WeakRef({ key: oldKey, streams: outgoing.streams, bytes: outgoing.bytes }) : null;
     var detached = gltfDetachMergedMorphBody(entry);
     entry.tail = nextTail;
     gltfRebuildMerged(entry, reuse);

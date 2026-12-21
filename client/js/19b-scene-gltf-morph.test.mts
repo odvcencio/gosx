@@ -1256,6 +1256,59 @@ test("immutable gear morph merges reuse only matching static streams across A-B-
   assert.equal(r.snapshotsUntouched, true, "A/B published position and static snapshots remain unchanged");
 });
 
+test("immutable gear stream cache rebuilds deterministically after simulated WeakRef eviction", () => {
+  const { context } = createLoaderContext();
+  loadFixture(context, { mesh: [0.5, 0.25], node: null });
+  const r = plain(call(context, `
+    morphDoc.meshes[0].extras = { targetNames: ["mass", "belly"] };
+    var meta = gltfExtractScene(morphDoc, buffer, true).objects[0]._morphAnim;
+    var body = gltfFoldAnimatedMorphStreams(meta, meta.defaults), n = body.positions.length / 3;
+    var vertices = { count: n, positions: body.positions, normals: body.normals, tangents: body.tangents,
+      uvs: new Float32Array(n * 2).fill(0.1), joints: new Float32Array(n * 4).fill(0),
+      weights: new Float32Array(n * 4).fill(1), indices: new Uint16Array([1, 2, 0]), immutable: true, revision: 0 };
+    var entry = { meta: meta, vertices: vertices, skinned: true, lastWeights: meta.defaults.slice() };
+    function cachedStreams(s) { return [s.uvs, s.joints, s.weights, s.indices]; }
+    function piece(uv, joint, weight, index, position) {
+      return { count: 3, positions: new Float32Array(9).fill(position), normals: new Float32Array(9).fill(position / 10),
+        uvs: new Float32Array(6).fill(uv), joints: new Float32Array(12).fill(joint), weights: new Float32Array(12).fill(weight),
+        indices: new Uint16Array(index), immutable: true, revision: 0 };
+    }
+    var A = piece(0.25, 2, 0.5, [2, 0, 1], 10), B = piece(0.75, 5, 0.75, [1, 2, 0], 20);
+    function streams() { return [vertices.uvs, vertices.joints, vertices.weights, vertices.indices]; }
+    function values(xs) { return xs.map(function(x) { return Array.from(x); }); }
+    function snapshot() { return { streams: streams(), values: values(streams()), positions: Array.from(vertices.positions) }; }
+    function unchanged(s) { return JSON.stringify(values(s.streams)) === JSON.stringify(s.values); }
+    gltfMergeGear(entry, [A]); var firstA = snapshot();
+    gltfMergeGear(entry, [B]); var atB = snapshot();
+    var cacheRef = entry.mergedStaticCache;
+    var derefCallable = !!cacheRef && typeof cacheRef.deref === "function";
+    var hot = derefCallable ? cacheRef.deref() : null;
+    var hotShape = !!hot && typeof hot.key === "string" && hot.streams && cachedStreams(hot.streams).every(function(x) { return ArrayBuffer.isView(x); }) && typeof hot.bytes === "number";
+    gltfMergeGear(entry, [A]); var warmA = snapshot();
+    var warmReused = !!hot && warmA.streams.every(function(stream, i) { return stream === cachedStreams(hot.streams)[i] && stream === firstA.streams[i]; });
+    gltfMergeGear(entry, [B]); var secondB = snapshot();
+    var cachedAlternative = entry.mergedStaticCache && typeof entry.mergedStaticCache.deref === "function" ? entry.mergedStaticCache.deref() : null;
+    var cachedAlternativeIsA = !!cachedAlternative && cachedStreams(cachedAlternative.streams).every(function(stream, i) { return stream === warmA.streams[i]; });
+    entry.mergedStaticCache = { deref: function() { return undefined; } };
+    gltfMergeGear(entry, [A]); var coldA = snapshot();
+    ({ n: n, derefCallable: derefCallable, hotShape: hotShape, warmReused: warmReused,
+      coldRebuilt: !!cachedAlternative && coldA.streams.every(function(stream, i) { return stream !== cachedStreams(cachedAlternative.streams)[i]; }),
+      cachedAlternativeIsA: cachedAlternativeIsA, firstA: firstA, atB: atB, warmA: warmA, secondB: secondB, coldA: coldA,
+      snapshotsUntouched: [firstA, atB, warmA, secondB].every(unchanged) });
+  `));
+  assert.equal(r.derefCallable, true, "the static cache holds a WeakRef-like deref handle");
+  assert.equal(r.hotShape, true, "deref returns a live { key, streams, bytes } snapshot");
+  assert.equal(r.warmReused, true, "a hot cache snapshot reuses the exact A streams");
+  assert.equal(r.cachedAlternativeIsA, true, "the alternative A snapshot is cached before eviction");
+  assert.equal(r.coldRebuilt, true, "an evicted snapshot causes new static stream identities");
+  assert.deepEqual(r.coldA.values[0], Array(r.n * 2).fill(Math.fround(0.1)).concat(Array(6).fill(Math.fround(0.25))));
+  assert.deepEqual(r.coldA.values[1], Array(r.n * 4).fill(0).concat(Array(12).fill(2)));
+  assert.deepEqual(r.coldA.values[2], Array(r.n * 4).fill(1).concat(Array(12).fill(0.5)));
+  assert.deepEqual(r.coldA.values[3], [1, 2, 0, 5, 3, 4]);
+  assert.deepEqual(r.coldA.positions.slice(r.n * 3), Array(9).fill(10), "the rebuilt A position tail has exact content");
+  assert.equal(r.snapshotsUntouched, true, "warm, B, and prior A snapshots remain immutable after cold rebuilding");
+});
+
 test("a frame folds at most four skinned morph entries and the rest fold on the next pose", () => {
   const { context } = createLoaderContext();
   loadFixture(context, { mesh: [0.5, 0.25], node: null });

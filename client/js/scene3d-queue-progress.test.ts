@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 
 function tracker() {
-  const source = fs.readFileSync(path.join(__dirname, '../runtime/scene3d/webgpu.ts'), 'utf8');
+  const source = require('./scene3d-renderer-source-set.ts').readSceneRendererBackendSrc('webgpu');
   const start = source.indexOf('  function wgpuTrackInFlight');
   const end = source.indexOf('  function wgpuTrimTransientTargets', start);
   assert.notEqual(start, -1);

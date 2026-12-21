@@ -443,8 +443,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-gltf.js",
-      "sha256": "c16ba7d02865c5212ef10513197ff46c753e70da9f6d807578e47a1d8c0c57cf",
-      "size": 107141,
+      "sha256": "6aa103f713326228e11dfdee8dad39789b7684f536b8d0bca6850b9ce5d0c1ca",
+      "size": 107207,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -914,8 +914,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "439043971600f67e969d969c920041552511f1e725ae4d5490ddd10b8c412a29",
-      "size": 2610749,
+      "sha256": "b177bb56c4c64d1ba331a349e8034140cf04ac705e95646506a8800ea386c4c7",
+      "size": 2610815,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1280,7 +1280,7 @@
     "client/runtime/scene3d/gltf-codecs.ts": "9afd47e63134c4642f3ae546bd2c19534786b7f56f3d6a61b4088629010d9218",
     "client/runtime/scene3d/gltf-decode-worker.ts": "9021d8ecba5df549c74067659850b57e9b4c6843f3c39f69c2bdc4c7a75809bd",
     "client/runtime/scene3d/gltf-draco.ts": "554a239bd9e0a3446923a5e4c25fcd49ad2571beddbfa9d96bd02f16edb5a7a8",
-    "client/runtime/scene3d/gltf.ts": "ef6eee5819fed4cfb628777e4cf67d65c7da40c84f075e6cf627a7fea08779ab",
+    "client/runtime/scene3d/gltf.ts": "e87c2f95ced6631e8f87425cecfd245b84668ff0edec77bc36b4283c5752c7d0",
     "client/runtime/scene3d/gpu-bvh-wgpu.ts": "4a9d6edb5d777f17058d0a28e526e94fe97e6991caa6102b042c0cb172985a32",
     "client/runtime/scene3d/gpu-scene-wgpu.ts": "d0054759acff877bb5f15dbf67e27d3923c1d3192bc58378166506bbfd15935a",
     "client/runtime/scene3d/gtao-wgpu.ts": "0cfe2b64396b19c405b5f39f9d9edf5dc82a3d2ba6f6369893425c331d049781",

@@ -16,6 +16,7 @@ import (
 
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"m31labs.dev/gosx/internal/scene3drenderersource"
 )
 
 func TestSkinnedFrustumGPU(t *testing.T) {
@@ -30,7 +31,7 @@ func TestSkinnedFrustumGPU(t *testing.T) {
 		t.Skip("the GPU browser test requires a desktop Go test runner")
 	}
 
-	shader, err := readSkinFrustumWGSL()
+	shader, err := readSkinFrustumWGSL(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,18 +157,34 @@ func skinnedFrustumGPUCases() []skinnedFrustumGPUCase {
 	}
 }
 
-func readSkinFrustumWGSL() (string, error) {
-	path := os.Getenv("GOSX_SKIN_FRUSTUM_SOURCE")
-	if path == "" {
-		path = filepath.Join("..", "client", "runtime", "scene3d", "webgpu.ts")
-	}
-	contents, err := os.ReadFile(path)
+func TestReadSkinFrustumWGSLDefaultSource(t *testing.T) {
+	t.Setenv("GOSX_SKIN_FRUSTUM_SOURCE", "")
+	shader, err := readSkinFrustumWGSL(t)
 	if err != nil {
-		return "", fmt.Errorf("read skin-frustum shader source %q: %w", path, err)
+		t.Fatal(err)
+	}
+	if !strings.Contains(shader, "fn skinFrustum") {
+		t.Fatal("default WebGPU renderer source did not yield the skin-frustum shader")
+	}
+}
+
+func readSkinFrustumWGSL(t testing.TB) (string, error) {
+	t.Helper()
+	path := os.Getenv("GOSX_SKIN_FRUSTUM_SOURCE")
+	var contents string
+	if path == "" {
+		contents = scene3drenderersource.ReadBackend(t, "webgpu")
+		path = "webgpu backend source"
+	} else {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("read skin-frustum shader source %q: %w", path, err)
+		}
+		contents = string(data)
 	}
 	const marker = "var SCENE_SKIN_FRUSTUM_WGSL = ["
 	const terminator = `].join("\n");`
-	lines := strings.Split(string(contents), "\n")
+	lines := strings.Split(contents, "\n")
 	inArray, closed := false, false
 	var shader strings.Builder
 	for _, sourceLine := range lines {
