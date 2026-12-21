@@ -18,13 +18,25 @@ func appendSection(dst []byte, id byte, payload []byte) []byte {
 	return append(dst, payload...)
 }
 
-func signatureKey(s Signature) string {
-	key := make([]byte, len(s.Params)+1)
-	for i, typ := range s.Params {
-		key[i] = byte(typ)
+func signatureKeyBytes(dst []byte, s Signature) []byte {
+	n := len(s.Params) + 1
+	if cap(dst) < n {
+		dst = make([]byte, n)
+	} else {
+		dst = dst[:n]
 	}
-	key[len(s.Params)] = byte(s.Result)
-	return string(key)
+	for i, typ := range s.Params {
+		dst[i] = byte(typ)
+	}
+	dst[len(s.Params)] = byte(s.Result)
+	return dst
+}
+
+func signatureIndex(indices map[string]uint32, s Signature, scratch []byte) (uint32, []byte) {
+	scratch = signatureKeyBytes(scratch, s)
+	// Conversion for a map lookup is optimized by the compiler to avoid
+	// allocating a string copy. The same scratch bytes are reused next time.
+	return indices[string(scratch)], scratch
 }
 
 func compareSignatures(a, b Signature) int {
@@ -43,10 +55,13 @@ func compareSignatures(a, b Signature) int {
 func (m Module) signatureTable() ([]Signature, map[string]uint32) {
 	types := []Signature{}
 	seen := map[string]bool{}
+	var stackKey [16]byte
+	keyScratch := stackKey[:0]
 	add := func(s Signature) {
-		key := signatureKey(s)
-		if !seen[key] {
-			seen[key] = true
+		keyScratch = signatureKeyBytes(keyScratch, s)
+		if !seen[string(keyScratch)] {
+			// New map keys must own their bytes; duplicate lookups above do not.
+			seen[string(keyScratch)] = true
 			types = append(types, s)
 		}
 	}
@@ -59,7 +74,8 @@ func (m Module) signatureTable() ([]Signature, map[string]uint32) {
 	slices.SortFunc(types, compareSignatures)
 	indices := make(map[string]uint32, len(types))
 	for i, typ := range types {
-		indices[signatureKey(typ)] = uint32(i)
+		keyScratch = signatureKeyBytes(keyScratch, typ)
+		indices[string(keyScratch)] = uint32(i)
 	}
 	return types, indices
 }
@@ -72,6 +88,9 @@ func Encode(m Module) ([]byte, error) {
 	}
 	types, indices := m.signatureTable()
 	module := append([]byte{}, header[:]...)
+	var stackKey [16]byte
+	keyScratch := stackKey[:0]
+	var index uint32
 	b := AppendU32(nil, uint32(len(types)))
 	for _, typ := range types {
 		b = append(b, 0x60)
@@ -91,12 +110,14 @@ func Encode(m Module) ([]byte, error) {
 		b = appendName(b, imp.Module)
 		b = appendName(b, imp.Name)
 		b = append(b, 0) // Function import, followed by type index.
-		b = AppendU32(b, indices[signatureKey(imp.Signature)])
+		index, keyScratch = signatureIndex(indices, imp.Signature, keyScratch)
+		b = AppendU32(b, index)
 	}
 	module = appendSection(module, 2, b)
 	b = AppendU32(nil, uint32(len(m.Functions)))
 	for _, fn := range m.Functions {
-		b = AppendU32(b, indices[signatureKey(fn.Signature)])
+		index, keyScratch = signatureIndex(indices, fn.Signature, keyScratch)
+		b = AppendU32(b, index)
 	}
 	module = appendSection(module, 3, b)
 	module = appendSection(module, 5, []byte{1, 1, MemoryPages, MemoryPages})

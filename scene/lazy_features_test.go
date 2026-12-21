@@ -340,6 +340,9 @@ func TestLazyFeaturesMergeOrderAndDeterminism(t *testing.T) {
 		"pipelineIDBCache": PipelineIDBCacheConfig{Enabled: true, MaxEntries: 64},
 		"swRaster":         SWRasterConfig{Enabled: true},
 		"optics":           OpticsConfig{Enabled: true},
+		"studioIBL":        StudioIBLConfig{Enabled: true},
+		"planarReflector":  PlanarReflectorConfig{Enabled: true},
+		"selenaEffect":     SelenaEffectConfig{Enabled: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -425,6 +428,9 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 			PipelineIDBCache: &PipelineIDBCacheConfig{Enabled: true, DBName: "gosx-pipelines", MaxEntries: 128},
 			SWRaster:         &SWRasterConfig{Enabled: true},
 			RadianceCascades: &RadianceCascadesConfig{Enabled: true, CascadeCount: 6},
+			StudioIBL:        &StudioIBLConfig{Enabled: true},
+			PlanarReflector:  &PlanarReflectorConfig{Enabled: true},
+			SelenaEffect:     &SelenaEffectConfig{Enabled: true},
 			AreaLights: []AreaLight{
 				{
 					ID:         "key-panel",

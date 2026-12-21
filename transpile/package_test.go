@@ -3,10 +3,12 @@ package transpile
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/ir"
 )
 
 func packageTestFile(t *testing.T, name, source string) PackageFile {
@@ -179,5 +181,59 @@ component Page(props: PageProps) {
 	}
 	if err := ValidateStrictPackageBoundaries(files); err != nil {
 		t.Fatalf("ValidateStrictPackageBoundaries treated compiler conditional as cross-file If call: %v", err)
+	}
+}
+
+func TestPackageCompileCacheEvictsLeastRecentlyUsedEntries(t *testing.T) {
+	dir := t.TempDir()
+	paths := make([]string, packageCompileCacheLimit+1)
+	calls := make(map[string]int, len(paths))
+	for i := range paths {
+		paths[i] = filepath.Join(dir, strconv.Itoa(i)+".gsx")
+	}
+	t.Cleanup(func() {
+		packageCompileCache.Lock()
+		defer packageCompileCache.Unlock()
+		for _, path := range paths {
+			abs, err := filepath.Abs(path)
+			if err != nil {
+				continue
+			}
+			if entry, ok := packageCompileCache.files[abs]; ok {
+				packageCompileCache.lru.Remove(entry.lru)
+				delete(packageCompileCache.files, abs)
+			}
+		}
+	})
+
+	for _, path := range paths {
+		_, err := cachedPackageCompile(path, []byte("same source"), [32]byte{}, func() (*ir.Program, error) {
+			calls[path]++
+			return &ir.Program{}, nil
+		})
+		if err != nil {
+			t.Fatalf("cachedPackageCompile(%s): %v", path, err)
+		}
+	}
+	packageCompileCache.Lock()
+	cacheLen := len(packageCompileCache.files)
+	firstAbs, _ := filepath.Abs(paths[0])
+	_, firstPresent := packageCompileCache.files[firstAbs]
+	packageCompileCache.Unlock()
+	if cacheLen > packageCompileCacheLimit {
+		t.Fatalf("package compile cache has %d entries, limit is %d", cacheLen, packageCompileCacheLimit)
+	}
+	if firstPresent {
+		t.Fatalf("oldest entry %s was not evicted", paths[0])
+	}
+
+	if _, err := cachedPackageCompile(paths[0], []byte("same source"), [32]byte{}, func() (*ir.Program, error) {
+		calls[paths[0]]++
+		return &ir.Program{}, nil
+	}); err != nil {
+		t.Fatalf("recompile evicted entry: %v", err)
+	}
+	if calls[paths[0]] != 2 {
+		t.Fatalf("evicted entry compile count = %d, want 2", calls[paths[0]])
 	}
 }

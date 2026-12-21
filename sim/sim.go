@@ -16,6 +16,12 @@ import (
 	"m31labs.dev/gosx/hub"
 )
 
+// SnapshotStateProvider is an optional Simulation interface for producing a
+// restorable snapshot and its broadcast state together from one serialization.
+type SnapshotStateProvider interface {
+	SnapshotAndState() (snapshot, state []byte)
+}
+
 // Options configures a Runner.
 type Options struct {
 	// TickRate is the number of simulation ticks per second. Zero defaults to 60.
@@ -73,22 +79,23 @@ type Options struct {
 
 // Runner drives a Simulation at a fixed tick rate over a hub.
 type Runner struct {
-	hub        *hub.Hub
-	sim        Simulation
-	tickRate   int
-	mu         sync.Mutex
-	simMu      sync.Mutex // serializes every call into sim
-	runMu      sync.Mutex
-	stop, done chan struct{}
-	inputs     map[string]Input
-	queued     map[string][]queuedInput
-	queueOn    bool
-	queueDepth int
-	period     time.Duration
-	catchUp    time.Duration
-	bcastEvery time.Duration
-	paused     atomic.Bool
-	speedBits  atomic.Uint64
+	hub           *hub.Hub
+	sim           Simulation
+	snapshotState SnapshotStateProvider
+	tickRate      int
+	mu            sync.Mutex
+	simMu         sync.Mutex // serializes every call into sim
+	runMu         sync.Mutex
+	stop, done    chan struct{}
+	inputs        map[string]Input
+	queued        map[string][]queuedInput
+	queueOn       bool
+	queueDepth    int
+	period        time.Duration
+	catchUp       time.Duration
+	bcastEvery    time.Duration
+	paused        atomic.Bool
+	speedBits     atomic.Uint64
 	// Tick-goroutine state, touched only by wake and tickOnce.
 	owed        float64
 	lastWake    time.Duration
@@ -141,24 +148,26 @@ func New(h *hub.Hub, s Simulation, opts Options) *Runner {
 	if depth <= 0 {
 		depth = 64
 	}
+	snapshotState, _ := s.(SnapshotStateProvider)
 	r := &Runner{
-		queued:     make(map[string][]queuedInput),
-		queueOn:    opts.InputQueue,
-		queueDepth: depth,
-		catchUp:    opts.CatchUpBudget,
-		bcastEvery: opts.BroadcastEvery,
-		period:     time.Second / time.Duration(rate),
-		hub:        h,
-		sim:        s,
-		tickRate:   rate,
-		inputs:     make(map[string]Input),
-		snapshots:  ring,
-		snapEvery:  uint64(max(opts.SnapshotEvery, 1)),
-		bcast:      opts.Broadcaster,
-		recorder:   recorder,
-		encoding:   normalizeStateEncoding(opts.StateEncoding),
-		observer:   opts.Observer,
-		clock:      c,
+		queued:        make(map[string][]queuedInput),
+		queueOn:       opts.InputQueue,
+		queueDepth:    depth,
+		catchUp:       opts.CatchUpBudget,
+		bcastEvery:    opts.BroadcastEvery,
+		period:        time.Second / time.Duration(rate),
+		hub:           h,
+		sim:           s,
+		snapshotState: snapshotState,
+		tickRate:      rate,
+		inputs:        make(map[string]Input),
+		snapshots:     ring,
+		snapEvery:     uint64(max(opts.SnapshotEvery, 1)),
+		bcast:         opts.Broadcaster,
+		recorder:      recorder,
+		encoding:      normalizeStateEncoding(opts.StateEncoding),
+		observer:      opts.Observer,
+		clock:         c,
 	}
 	r.speedBits.Store(math.Float64bits(1))
 	return r
@@ -281,11 +290,17 @@ func (r *Runner) DrainInputs() map[string]Input {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.queueOn {
+		if len(r.queued) == 0 {
+			return nil
+		}
 		next := r.frame.Load() + 1
-		out := make(map[string]Input)
+		var out map[string]Input
 		for id, q := range r.queued {
 			if len(q) == 0 || q[0].frame > next {
 				continue
+			}
+			if out == nil {
+				out = make(map[string]Input)
 			}
 			out[id] = q[0].input
 			if len(q) == 1 {
@@ -295,6 +310,9 @@ func (r *Runner) DrainInputs() map[string]Input {
 			}
 		}
 		return out
+	}
+	if len(r.inputs) == 0 {
+		return nil
 	}
 	out := cloneInputs(r.inputs)
 	r.inputs = make(map[string]Input)

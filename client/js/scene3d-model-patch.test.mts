@@ -132,7 +132,7 @@ test('a visibility patch hides and shows an animated model\'s objects', () => {
 
 // --- attachments (scene.Attachment) -------------------------------------------
 
-function attachFixture() {
+function attachFixture(realMesh = false) {
   const context = vm.createContext({ window: {}, console: { warn: (...a: any[]) => context.warnings.push(a.join(' ')) }, Float32Array, Map, Set, WeakMap, Promise });
   context.warnings = [];
   for (const name of ['10-runtime-primitives.ts', '10-runtime-scene-utils.ts', '11-scene-math.ts']) {
@@ -144,9 +144,38 @@ function attachFixture() {
     { id: 'visor-prim-0', vertices: { count: 2, positions: new Float32Array(6) } },
   ] };
   context.loadSceneModelAsset = async () => context.gear;
-  context.sceneInstantiateModelObject = (raw: any, model: any, prefix: any, index: any, skins: any) => Object.assign({}, raw, {
-    id: prefix + '/' + index, skin: skins[raw.skinIndex], owner: model,
-    _modelHidden: context.sceneModelEffectivelyHidden(model, raw) });
+  context.boundInputs = [];
+  context.sceneModelTransformMatrix = () => new Float32Array(16);
+  context.sceneAffineNormalMatrix = () => new Float32Array(9);
+  context.sceneAffineDeterminant = () => 1;
+  context.sceneTypedFloatArray = (value: any) => value instanceof Float32Array ? new Float32Array(value) : new Float32Array(value || 0);
+  context.sceneCloneModelMeshIndices = () => new Uint32Array();
+  context.sceneApplyModelObjectHiddenState = () => {};
+  context.sceneApplyModelMaterialName = () => {};
+  context.sceneApplyModelRenderFlags = () => {};
+  context.sceneApplyModelLOD = () => {};
+  context.normalizeSceneObject = (object: any) => object;
+  vm.runInContext(hydrationFunctions('sceneModelMeshObject', 'sceneInstantiateModelLabel'), context);
+  if (realMesh) {
+    context.sceneApplyMaterialOverride = (raw: any) => Object.assign({}, raw);
+    context.sceneSkinnedBindIdentityBySource = new WeakMap();
+    vm.runInContext(hydrationFunctions('sceneInstantiateModelObject', 'sceneModelMeshObject'), context);
+    vm.runInContext([
+      'var sceneInstantiateModelObjectReal = sceneInstantiateModelObject;',
+      'sceneInstantiateModelObject = function(raw, model, prefix, index, skins) {',
+      '  boundInputs.push({ joints: raw.vertices.joints, weights: raw.vertices.weights });',
+      '  return sceneInstantiateModelObjectReal(raw, model, prefix, index, skins);',
+      '};',
+    ].join('\n'), context);
+  } else {
+    context.sceneInstantiateModelObject = (raw: any, model: any, prefix: any, index: any, skins: any) => {
+      context.boundInputs.push({ joints: raw.vertices.joints, weights: raw.vertices.weights });
+      raw.skin = skins[raw.skinIndex];
+      const object = context.sceneModelMeshObject(raw, model, prefix, null, null, null, null);
+      return Object.assign(object, { id: prefix + '/' + index, owner: model,
+        _modelHidden: context.sceneModelEffectivelyHidden(model, raw) });
+    };
+  }
   context.sceneModelMaxScale = () => 1;
   context.sceneModelZeroOpacityHidesObject = () => false;
   vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneApplyModelObjectHiddenState') + looks +
@@ -162,6 +191,38 @@ function attachFixture() {
   ].join('\n'), context);
   return (expression: any) => vm.runInContext(expression, context);
 }
+
+test('attachments reuse temporary bind streams but keep each actor mesh writable and independent', async () => {
+  const run = attachFixture();
+  run("model.attachments = ["
+    + "{ name: 'mask', src: '/gear.glb', mesh: 'mask-cage', joint: 'head' },"
+    + "{ name: 'mask-copy', src: '/gear.glb', mesh: 'mask-cage', joint: 'head' },"
+    + "{ name: 'chest-mask', src: '/gear.glb', mesh: 'mask-cage', joint: 'chest' }] ");
+  await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+  assert.deepEqual([...run('ids')], ['home-00/mask/0', 'home-00/mask-copy/0', 'home-00/chest-mask/0']);
+  assert.equal(run('boundInputs[0].joints === boundInputs[1].joints'), true, 'same primitive and bind reuse the temporary joints');
+  assert.equal(run('boundInputs[0].weights === boundInputs[1].weights'), true, 'same primitive and bind reuse the temporary weights');
+  assert.equal(run('boundInputs[0].joints === boundInputs[2].joints'), false, 'a changed slot gets a newly generated pair');
+  assert.deepEqual([...run('staged.objects[0].vertices.joints').slice(0, 4)], [2, 0, 0, 0]);
+  assert.deepEqual([...run('staged.objects[2].vertices.joints').slice(0, 4)], [1, 0, 0, 0], 'the chest uses its own slot');
+  assert.equal(run('staged.objects[0].vertices.joints === boundInputs[0].joints'), false, 'the actor owns a copied stream');
+  assert.equal(run('staged.objects[0].vertices.joints === staged.objects[1].vertices.joints'), false);
+  run('staged.objects[0].vertices.joints[0] = 99');
+  assert.equal(run('staged.objects[1].vertices.joints[0]'), 2, 'mutating one actor cannot change another');
+});
+
+test('attachments reuse temporary bind streams through the real mesh instancer', async () => {
+  const run = attachFixture(true);
+  run("model.attachments = ["
+    + "{ name: 'mask', src: '/gear.glb', mesh: 'mask-cage', joint: 'head' },"
+    + "{ name: 'mask-copy', src: '/gear.glb', mesh: 'mask-cage', joint: 'head' }] ");
+  await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+  assert.equal(run('boundInputs[0].joints === boundInputs[1].joints'), true, 'same primitive and bind reuse temporary joints');
+  assert.equal(run('boundInputs[0].weights === boundInputs[1].weights'), true, 'same primitive and bind reuse temporary weights');
+  assert.equal(run('staged.objects[0].vertices.joints === staged.objects[1].vertices.joints'), false, 'real mesh instances own writable streams');
+  run('staged.objects[0].vertices.joints[0] = 99');
+  assert.equal(run('staged.objects[1].vertices.joints[0]'), 2, 'mutating one real mesh cannot change the other');
+});
 
 test('attachments bind their meshes wholly to one joint of the host skin', async () => {
   const run = attachFixture();

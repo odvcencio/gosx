@@ -1244,15 +1244,31 @@ function createSceneModelHydration(host: any, ...values: any[]) {
   }
 
   // A copy of an attachment's primitive bound wholly to one joint.
+  // One temporary bind-stream pair per decoded primitive; the mesh instancer
+  // copies it into each actor's writable vertex snapshot.
+  const sceneAttachmentBoundCache = new WeakMap<object, any>();
   function sceneAttachmentBound(raw: any, bind: any) {
-    const count = Math.max(0, Math.floor(sceneNumber(raw.vertices.count, 0)));
-    const joints = new Float32Array(count * 4);
-    const weights = new Float32Array(count * 4);
-    for (let v = 0; v < count; v += 1) {
-      joints[v * 4] = bind.slot;
-      weights[v * 4] = 1;
+    const vertices = raw && raw.vertices;
+    const count = Math.max(0, Math.floor(sceneNumber(vertices && vertices.count, 0)));
+    const cacheable = vertices && typeof vertices === "object" && bind && typeof bind === "object" &&
+      Object.prototype.hasOwnProperty.call(vertices, "count") &&
+      Object.prototype.hasOwnProperty.call(bind, "slot") && Object.prototype.hasOwnProperty.call(bind, "skin");
+    const prior = cacheable ? sceneAttachmentBoundCache.get(vertices) : null;
+    let joints: Float32Array;
+    let weights: Float32Array;
+    if (prior && prior.count === count && prior.slot === bind.slot && prior.skin === bind.skin) {
+      joints = prior.joints;
+      weights = prior.weights;
+    } else {
+      joints = new Float32Array(count * 4);
+      weights = new Float32Array(count * 4);
+      for (let v = 0; v < count; v += 1) {
+        joints[v * 4] = bind.slot;
+        weights[v * 4] = 1;
+      }
+      if (cacheable) sceneAttachmentBoundCache.set(vertices, { count, slot: bind.slot, skin: bind.skin, joints, weights });
     }
-    return Object.assign({}, raw, { skinIndex: bind.skin, vertices: Object.assign({}, raw.vertices, { joints, weights }) });
+    return Object.assign({}, raw, { skinIndex: bind.skin, vertices: Object.assign({}, vertices, { joints, weights }) });
   }
 
   async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any) {

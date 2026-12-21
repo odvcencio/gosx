@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -28,12 +29,13 @@ type oracleCacheEntry struct {
 	dirStamp   string
 	session    *typeoracle.Session
 	failed     bool
+	lru        *list.Element
 }
 
 var (
 	oracleCacheMu    sync.Mutex
 	oracleCache      = make(map[string]oracleCacheEntry)
-	oracleCacheOrder []string
+	oracleCacheOrder = list.New()
 	stdlibFailUntil  = make(map[string]time.Time)
 	stdlibImportWait = 400 * time.Millisecond
 	stdlibImportFn   = func(path string) (*types.Package, error) {
@@ -51,6 +53,7 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 	}
 	dir := filepath.Dir(abs)
 	if !hasGoModAncestor(dir) {
+		invalidateOracleDocument(abs)
 		return nil
 	}
 	// Hash and check the same snapshot. A completion request commonly
@@ -59,6 +62,7 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 	if source == nil || !gsx {
 		disk, err := os.ReadFile(abs)
 		if err != nil || source != nil && !bytes.Equal(disk, source) {
+			invalidateOracleDocument(abs)
 			return nil
 		}
 		source = disk
@@ -68,11 +72,26 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 
 	oracleCacheMu.Lock()
 	if cached, ok := oracleCache[abs]; ok && cached.sourceHash == sum && cached.dirStamp == stamp {
+		if cached.lru != nil && oracleCacheOrder != nil {
+			oracleCacheOrder.MoveToFront(cached.lru)
+		}
 		oracleCacheMu.Unlock()
 		if cached.failed {
 			return nil
 		}
 		return cached.session
+	}
+	if cached, ok := oracleCache[abs]; ok {
+		if cached.dirStamp != stamp {
+			invalidateOracleDirLocked(dir)
+		} else {
+			removeOracleCacheEntryLocked(abs)
+		}
+	}
+	for cachedPath, cached := range oracleCache {
+		if filepath.Dir(cachedPath) == dir && cached.dirStamp != stamp {
+			removeOracleCacheEntryLocked(cachedPath)
+		}
 	}
 	oracleCacheMu.Unlock()
 
@@ -104,16 +123,62 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 
 const oracleCacheLimit = 64
 
-// cacheOracleEntryLocked maintains FIFO order while oracleCacheMu is held.
+// cacheOracleEntryLocked maintains an LRU list while oracleCacheMu is held.
 func cacheOracleEntryLocked(path string, entry oracleCacheEntry) {
-	if _, exists := oracleCache[path]; !exists {
-		oracleCacheOrder = append(oracleCacheOrder, path)
+	if oracleCacheOrder == nil {
+		oracleCacheOrder = list.New()
+	}
+	if existing, exists := oracleCache[path]; exists && existing.lru != nil {
+		entry.lru = existing.lru
+		oracleCacheOrder.MoveToFront(entry.lru)
+	} else {
+		entry.lru = oracleCacheOrder.PushFront(path)
 	}
 	oracleCache[path] = entry
-	for len(oracleCacheOrder) > oracleCacheLimit {
-		oldest := oracleCacheOrder[0]
-		oracleCacheOrder = oracleCacheOrder[1:]
-		delete(oracleCache, oldest)
+	for oracleCacheOrder.Len() > oracleCacheLimit {
+		oldest := oracleCacheOrder.Back()
+		oldestPath := oldest.Value.(string)
+		oracleCacheOrder.Remove(oldest)
+		delete(oracleCache, oldestPath)
+	}
+}
+
+func invalidateOracleDocument(path string) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return
+	}
+	oracleCacheMu.Lock()
+	removeOracleCacheEntryLocked(abs)
+	oracleCacheMu.Unlock()
+}
+
+func invalidateOracleDir(dir string) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+	oracleCacheMu.Lock()
+	invalidateOracleDirLocked(abs)
+	oracleCacheMu.Unlock()
+}
+
+func invalidateOracleDirLocked(dir string) {
+	for path := range oracleCache {
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		removeOracleCacheEntryLocked(path)
+	}
+}
+
+func removeOracleCacheEntryLocked(path string) {
+	if entry, ok := oracleCache[path]; ok {
+		delete(oracleCache, path)
+		if entry.lru != nil && oracleCacheOrder != nil {
+			oracleCacheOrder.Remove(entry.lru)
+		}
 	}
 }
 

@@ -1,6 +1,9 @@
 // Horizon-Based GTAO (Jimenez et al. 2016) + ambient/IBL-only modulation for WebGPU.
 const WGSL_GTAO_FULLSCREEN_VERTEX = "struct GTAOVertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f }; @vertex fn vertexMain(@builtin(vertex_index) i: u32) -> GTAOVertexOut { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return GTAOVertexOut(vec4f(p[i], 0.0, 1.0), vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5)); }";
 
+const WGSL_GTAO_OCT_ENCODE = "fn gtaoEncodeOct(n0: vec3f) -> vec2f { let n = n0 / max(abs(n0.x) + abs(n0.y) + abs(n0.z), 1e-5); var p = n.xy; if (n.z < 0.0) { p = (1.0 - abs(p.yx)) * sign(p); } return p * 0.5 + vec2f(0.5); }";
+const WGSL_GTAO_OCT_DECODE = "fn gtaoDecodeOct(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * sign(n.xy), n.z); } return normalize(n); }";
+
 const WGSL_POST_GTAO_FRAGMENT = [
   "struct GTAOParams { invProj: mat4x4f, proj: mat4x4f, viewMat: mat4x4f, settings0: vec4f, settings1: vec4f, settings2: vec4f, };",
   "@group(0) @binding(0) var depthTex: texture_depth_2d; @group(0) @binding(1) var<uniform> params: GTAOParams; @group(0) @binding(2) var normalTex: texture_2d<f32>;",
@@ -11,8 +14,7 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "let t = 1.0 / vec2f(dims); let pl = gtaoViewPos(uv - vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(-1, 0), dims)); let pr = gtaoViewPos(uv + vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(1, 0), dims)); let pt = gtaoViewPos(uv - vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, -1), dims)); let pb = gtaoViewPos(uv + vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, 1), dims));",
   "let n = cross(select(p - pl, pr - p, abs(pr.z - p.z) < abs(p.z - pl.z)), select(p - pb, pt - p, abs(pt.z - p.z) < abs(p.z - pb.z))); let len = length(n); if (len < 1e-6) { return vec3f(0.0, 0.0, 1.0); }",
   "var nn = n / len; if (dot(nn, select(p, vec3f(0.0, 0.0, -1.0), params.proj[2][3] == 0.0)) > 0.0) { nn = -nn; } return nn; }",
-  "fn gtaoEncodeOct(n0: vec3f) -> vec2f { let n = n0 / max(abs(n0.x) + abs(n0.y) + abs(n0.z), 1e-5); var p = n.xy; if (n.z < 0.0) { p = (1.0 - abs(p.yx)) * sign(p); } return p * 0.5 + vec2f(0.5); }",
-  "fn gtaoDecodeOct(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * sign(n.xy), n.z); } return normalize(n); }",
+  WGSL_GTAO_OCT_ENCODE,
   "fn gtaoIGN(px: vec2f, frame: f32) -> f32 { return fract(52.9829189 * fract(dot(px + vec2f(5.588238 * frame, 5.588238 * frame), vec2f(0.06711056, 0.00583715)))); }",
   "fn gtaoIntegrateArc(h: f32, n: f32) -> f32 { return 0.25 * (-cos(2.0 * h - n) + cos(n) + 2.0 * h * sin(n)); }",
   "fn gtaoTap(uv: vec2f, off: vec2f, dims: vec2i, vp: vec3f, V: vec3f, bias: f32, vr: f32, fo: f32, cur: f32) -> f32 {",
@@ -38,30 +40,30 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "m1 = gtaoTap(uv, so, dims, vp, V, bs, vr, fo, m1); m2 = gtaoTap(uv, -so, dims, vp, V, bs, vr, fo, m2); }",
   "let h1 = na + max(-acos(clamp(m2, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m1, -1.0, 1.0)) - na, HP);",
   "let uo = gtaoIntegrateArc(na - HP, na) + gtaoIntegrateArc(na + HP, na);",
-  "let accessibility = clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0); vs = vs + accessibility * pl; horizonConfidence = horizonConfidence + accessibility; bent = bent + normalize(vn + av) * accessibility; }",
+  "let accessibility = clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0); vs = vs + accessibility * pl; horizonConfidence = horizonConfidence + accessibility; let hb = (h1 + h2) * 0.5; bent = bent + normalize(V * cos(hb) + normalize(cross(V, av)) * sin(hb)) * accessibility; }",
   "let ao = clamp(1.0 - (1.0 - clamp(vs / f32(slices), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); let horizonWeight = clamp(horizonConfidence / f32(slices), 0.0, 1.0); let bentOct = gtaoEncodeOct(normalize(mix(vn, normalize(bent), horizonWeight))); return vec4f(ao, bentOct, -vp.z); }",
 ].join("\n");
 
 const WGSL_POST_GTAO_TEMPORAL_FRAGMENT = [
   "struct GTAOTemporalParams { invProj: mat4x4f, previousVP: mat4x4f, valid: vec4f, };",
   "@group(0) @binding(0) var currentTex: texture_2d<f32>; @group(0) @binding(1) var historyTex: texture_2d<f32>; @group(0) @binding(2) var linearSamp: sampler; @group(0) @binding(3) var<uniform> params: GTAOTemporalParams;",
-  "fn decodeOct(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * sign(n.xy), n.z); } return normalize(n); }",
-  "fn encodeOct(n0: vec3f) -> vec2f { let n = n0 / max(abs(n0.x) + abs(n0.y) + abs(n0.z), 1e-5); var p = n.xy; if (n.z < 0.0) { p = (1.0 - abs(p.yx)) * sign(p); } return p * 0.5 + vec2f(0.5); }",
+  WGSL_GTAO_OCT_DECODE,
+  WGSL_GTAO_OCT_ENCODE,
   "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f { let cdims = vec2i(textureDimensions(currentTex)); let cpx = clamp(vec2i(pos.xy), vec2i(0), cdims - vec2i(1)); let cur = textureLoad(currentTex, cpx, 0); let clip = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0, 1.0); let ray4 = params.invProj * clip; let ray = ray4.xyz / max(abs(ray4.w), 1e-6) * sign(ray4.w); let viewPos = ray * (cur.a / max(-ray.z, 1e-5)); let oldClip = params.previousVP * vec4f(viewPos, 1.0); let oldUv = vec2f(oldClip.x / max(abs(oldClip.w), 1e-6) * sign(oldClip.w) * 0.5 + 0.5, 0.5 - oldClip.y / max(abs(oldClip.w), 1e-6) * sign(oldClip.w) * 0.5);",
-  "var result = cur; if (params.valid.x > 0.5 && oldClip.w > 0.0 && all(oldUv >= vec2f(0.0)) && all(oldUv <= vec2f(1.0))) { let hdims = vec2i(textureDimensions(historyTex)); let hpx = clamp(vec2i(oldUv * vec2f(hdims)), vec2i(0), hdims - vec2i(1)); let hist = textureLoad(historyTex, hpx, 0); let depthDelta = abs(hist.a - cur.a); let depthExpansion = clamp(depthDelta / max(cur.a, 0.1), 0.0, 1.0); let depthOk = depthDelta <= max(0.03, cur.a * max(params.valid.w, 0.025)); let normalConfidence = clamp((dot(decodeOct(hist.gb), decodeOct(cur.gb)) - 0.5) * 2.0, 0.0, 1.0); if (depthOk && normalConfidence > 0.0) { var localMin = cur.r; var localMax = cur.r; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { let neighbor = textureLoad(currentTex, clamp(cpx + vec2i(x, y), vec2i(0), cdims - vec2i(1)), 0).r; localMin = min(localMin, neighbor); localMax = max(localMax, neighbor); } } let clipRadius = max(params.valid.z, 0.0) * (1.0 + depthExpansion); let clippedHistory = clamp(hist.r, max(0.04, localMin - clipRadius), min(1.0, localMax + clipRadius)); let blend = clamp(params.valid.y, 0.0, 0.99) * normalConfidence * (1.0 - depthExpansion * 0.75); result = vec4f(mix(cur.r, clippedHistory, blend), encodeOct(normalize(mix(decodeOct(cur.gb), decodeOct(hist.gb), blend))), cur.a); } } return result; }",
+  "var result = cur; if (params.valid.x > 0.5 && oldClip.w > 0.0 && all(oldUv >= vec2f(0.0)) && all(oldUv <= vec2f(1.0))) { let hdims = vec2i(textureDimensions(historyTex)); let hpx = clamp(vec2i(oldUv * vec2f(hdims)), vec2i(0), hdims - vec2i(1)); let hist = textureLoad(historyTex, hpx, 0); let depthDelta = abs(hist.a - cur.a); let depthExpansion = clamp(depthDelta / max(cur.a, 0.1), 0.0, 1.0); let depthOk = depthDelta <= max(0.03, cur.a * max(params.valid.w, 0.025)); let normalConfidence = clamp((dot(gtaoDecodeOct(hist.gb), gtaoDecodeOct(cur.gb)) - 0.5) * 2.0, 0.0, 1.0); if (depthOk && normalConfidence > 0.0) { var localMin = cur.r; var localMax = cur.r; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { let neighbor = textureLoad(currentTex, clamp(cpx + vec2i(x, y), vec2i(0), cdims - vec2i(1)), 0).r; localMin = min(localMin, neighbor); localMax = max(localMax, neighbor); } } let clipRadius = max(params.valid.z, 0.0) * (1.0 + depthExpansion); let clippedHistory = clamp(hist.r, max(0.04, localMin - clipRadius), min(1.0, localMax + clipRadius)); let blend = clamp(params.valid.y, 0.0, 0.99) * normalConfidence * (1.0 - depthExpansion * 0.75); result = vec4f(mix(cur.r, clippedHistory, blend), gtaoEncodeOct(normalize(mix(gtaoDecodeOct(cur.gb), gtaoDecodeOct(hist.gb), blend))), cur.a); } } return result; }",
 ].join("\n");
 
 const WGSL_POST_GTAO_DENOISE_FRAGMENT = [
   "struct GTAODenoiseParams { settings: vec4f, ambientColor: vec4f, };",
-  "@group(0) @binding(0) var aoTex: texture_2d<f32>; @group(0) @binding(1) var inputTex: texture_2d<f32>; @group(0) @binding(2) var linearSamp: sampler; @group(0) @binding(3) var<uniform> params: GTAODenoiseParams;",
-  "fn gtaoDecodeBent(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n = vec3f((1.0 - abs(n.yx)) * sign(n.xy), n.z); } return normalize(n); }",
+  "@group(0) @binding(0) var aoTex: texture_2d<f32>; @group(0) @binding(1) var inputTex: texture_2d<f32>; @group(0) @binding(2) var linearSamp: sampler; @group(0) @binding(3) var<uniform> params: GTAODenoiseParams; @group(0) @binding(4) var nrTex: texture_2d<f32>;",
+  WGSL_GTAO_OCT_DECODE,
   "fn gosxGTAOMultiBounce(ao: f32, albedo: vec3f) -> vec3f { let a = 2.0404 * albedo - 0.3324; let b = -4.7951 * albedo + 0.6417; let c = 2.7552 * albedo + 0.6903; return clamp(((ao * a + b) * ao + c) * ao, vec3f(0.04), vec3f(1.0)); }",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
-  "let ca = textureSampleLevel(aoTex, linearSamp, uv, 0.0); let sc = textureSampleLevel(inputTex, linearSamp, uv, 0.0);",
-  "let cd = ca.a; let centerBent = gtaoDecodeBent(ca.gb); let blur = clamp(params.settings.z, 0.0, 2.0); var os = ca.r; var bs = ca.gb; var ws = 1.0;",
-  "if (blur > 0.01) { let su = params.settings.xy * blur; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { if (x == 0 && y == 0) { continue; } let s = textureSampleLevel(aoTex, linearSamp, clamp(uv + vec2f(f32(x), f32(y)) * su, vec2f(0.0), vec2f(1.0)), 0.0); let depthDiff = abs(s.a - cd) / max(cd, 0.25); let w = exp(-0.5 * f32(x * x + y * y)) * exp(-depthDiff * 24.0) * pow(max(dot(gtaoDecodeBent(s.gb), centerBent), 0.0), 4.0); os += s.r * w; bs += s.gb * w; ws += w; } } }",
-  "let ao = clamp(os / max(ws, 1e-4), 0.04, 1.0); let bent = gtaoDecodeBent(bs / max(ws, 1e-4)); let ac = max(params.ambientColor.rgb, vec3f(0.0)); let ae = min(sc.rgb, ac); let direct = max(sc.rgb - ae, vec3f(0.0)); let directProtection = clamp(params.ambientColor.w, 0.0, 1.0);",
-  "let directional = clamp(0.5 + 0.5 * bent, vec3f(0.0), vec3f(1.0)); let alb = clamp(ae * directional, vec3f(0.0), vec3f(0.95)); let mb = gosxGTAOMultiBounce(ao, alb); let occludedAmbient = mix(ae, ae * mb, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
+  "let ca = textureSampleLevel(aoTex, linearSamp, uv, 0.0); let sc = textureSampleLevel(inputTex, linearSamp, uv, 0.0); let nr = textureSampleLevel(nrTex, linearSamp, uv, 0.0);",
+  "let cd = ca.a; let centerBent = gtaoDecodeOct(ca.gb); let blur = clamp(params.settings.z, 0.0, 2.0); var os = ca.r; var bs = ca.gb; var ws = 1.0;",
+  "if (blur > 0.01) { let su = params.settings.xy * blur; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { if (x == 0 && y == 0) { continue; } let s = textureSampleLevel(aoTex, linearSamp, clamp(uv + vec2f(f32(x), f32(y)) * su, vec2f(0.0), vec2f(1.0)), 0.0); let depthDiff = abs(s.a - cd) / max(cd, 0.25); let w = exp(-0.5 * f32(x * x + y * y)) * exp(-depthDiff * 24.0) * pow(max(dot(gtaoDecodeOct(s.gb), centerBent), 0.0), 4.0); os += s.r * w; bs += s.gb * w; ws += w; } } }",
+  "let ao = clamp(os / max(ws, 1e-4), 0.04, 1.0); let bent = gtaoDecodeOct(bs / max(ws, 1e-4)); let ac = max(params.ambientColor.rgb, vec3f(0.0)); let ae = min(sc.rgb, ac); let direct = max(sc.rgb - ae, vec3f(0.0)); let directProtection = clamp(params.ambientColor.w, 0.0, 1.0);",
+  "let directional = clamp(0.5 + 0.5 * bent, vec3f(0.0), vec3f(1.0)); let alb = clamp(ae * directional, vec3f(0.0), vec3f(0.95)); let mb = gosxGTAOMultiBounce(ao, alb); let NoV = clamp(centerBent.z, 0.0, 1.0); let rough = select(1.0, nr.a, params.ambientColor.w > 1.5); let specAO = clamp(pow(NoV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0); let specProtect = min(1.0, specAO / max(ao, 0.04)); let occludedAmbient = mix(ae, ae * mb, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient * specProtect, sc.a); }",
 ].join("\n");
 
 function wgpuPostCachedBG(c: any, k: string, dev: any, l: any, res: any[]) {
@@ -92,21 +94,22 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       fnv = fn.createView();
     }
     const F = GPUShaderStage.FRAGMENT;
+    const bgl = (label: string, t: string[]) => device.createBindGroupLayout({ label, entries: t.map((k, binding) => ({ binding, visibility: F, ...(k === "u" ? { buffer: { type: "uniform" } } : k === "s" ? { sampler: {} } : { texture: { sampleType: k } }) })) });
     const mk = (label: string, bgl: any, code: string, tfmt: string) => {
       const mod = device.createShaderModule({ label, code: WGSL_GTAO_FULLSCREEN_VERTEX + "\n" + code });
       return createPipe("render", { label, layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }), vertex: { module: mod, entryPoint: "vertexMain" }, fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: tfmt }] }, primitive: { topology: "triangle-list" } });
     };
     if (!il) {
-      il = device.createBindGroupLayout({ label: "gosx-gtao-integrate", entries: [{ binding: 0, visibility: F, texture: { sampleType: "depth" } }, { binding: 1, visibility: F, buffer: { type: "uniform" } }, { binding: 2, visibility: F, texture: { sampleType: "float" } }] });
+      il = bgl("gosx-gtao-integrate", ["depth", "u", "float"]);
       ip = mk("gosx-gtao-integrate", il, WGSL_POST_GTAO_FRAGMENT, "rgba16float");
       pb = device.createBuffer({ label: "gosx-gtao-params", size: 240, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      tl = device.createBindGroupLayout({ label: "gosx-gtao-temporal", entries: [{ binding: 0, visibility: F, texture: { sampleType: "float" } }, { binding: 1, visibility: F, texture: { sampleType: "float" } }, { binding: 2, visibility: F, sampler: {} }, { binding: 3, visibility: F, buffer: { type: "uniform" } }] });
+      tl = bgl("gosx-gtao-temporal", ["float", "float", "s", "u"]);
       tp = mk("gosx-gtao-temporal", tl, WGSL_POST_GTAO_TEMPORAL_FRAGMENT, "rgba16float");
       tb = device.createBuffer({ label: "gosx-gtao-temporal-params", size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
     if (!dl || dFmt !== fmt) {
       if (!dl) {
-        dl = device.createBindGroupLayout({ label: "gosx-gtao-denoise", entries: [{ binding: 0, visibility: F, texture: { sampleType: "float" } }, { binding: 1, visibility: F, texture: { sampleType: "float" } }, { binding: 2, visibility: F, sampler: {} }, { binding: 3, visibility: F, buffer: { type: "uniform" } }] });
+        dl = bgl("gosx-gtao-denoise", ["float", "float", "s", "u", "float"]);
         db = device.createBuffer({ label: "gosx-gtao-denoise-params", size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       }
       dp = mk("gosx-gtao-denoise", dl, WGSL_POST_GTAO_DENOISE_FRAGMENT, fmt);
@@ -153,7 +156,7 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       const historyOut = 1 - hi;
       const ibg = wgpuPostCachedBG(bgs, "i", device, il, [depthView, { buffer: pb }, nr]);
       const tbg = wgpuPostCachedBG(bgs, "t", device, tl, [av, hv[hi], ls, { buffer: tb }]);
-      const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [hv[historyOut], inputView, ls, { buffer: db }]);
+      const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [hv[historyOut], inputView, ls, { buffer: db }, nr]);
       const runPass = (label: string, pipe: any, bg: any, view: any) => {
         const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "clear", storeOp: "store" }] });
         pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
@@ -190,7 +193,7 @@ function wgpuGTAOPackDenoiseParams(denoiseFloats: Float32Array, effect: any, opt
   denoiseFloats[0] = 1 / w; denoiseFloats[1] = 1 / h;
   denoiseFloats[2] = sn(effect?.bilateralBlur, 1.0); denoiseFloats[3] = sn(effect?.indirectStrength, 1.0);
   for (let i = 0; i < 3; i++) denoiseFloats[4 + i] = Math.max(0, sn(ambRgb[i], defAmb[i]!)) * ambScale;
-  denoiseFloats[7] = 1.0;
+  denoiseFloats[7] = opts?.normalRoughnessView ? 2.0 : 1.0;
 }
 
 function wgpuGTAOPackTemporalParams(temporalFloats: Float32Array, opts: any, historyValid: boolean): void {

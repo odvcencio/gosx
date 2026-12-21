@@ -178,16 +178,21 @@ jobs:
           printf 'GOSX_TINYGO_GOROOT=%s\n' "${compat_root}" >>"${GITHUB_ENV}"
           tinygo version
 
-      # Run the same exhaustive CLI partitions as CI. Each shard retains
-      # real TinyGo production builds and the 25-minute package timeout;
-      # publish requires every shard, even if another shard fails.
-      - name: CLI partition verification and production-build tests
+      # Keep the full partition suite and host CLI build once per matrix, while
+      # every shard still runs its own exhaustive CLI subset.
+      - name: Shared CLI validation and host build
+        if: matrix.shard == 0
         working-directory: source
         run: |
           set -euo pipefail
           make test-ci-partitions
-          make test-cli CLI_SHARD=${{ matrix.shard }}
           CGO_ENABLED=0 go build ./cmd/gosx
+
+      - name: CLI shard verification
+        working-directory: source
+        run: |
+          set -euo pipefail
+          make test-cli CLI_SHARD=${{ matrix.shard }}
 
   # build-runtime-release builds this release's prebuilt runtime WASM
   # variants with a real TinyGo toolchain and publishes them, plus a hashed

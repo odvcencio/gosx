@@ -11,6 +11,7 @@
 package hub
 
 import (
+	"bytes"
 	"compress/flate"
 	"crypto/rand"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 	"m31labs.dev/gosx/internal/clock"
@@ -807,33 +809,100 @@ func (h *Hub) disconnect(clientID string, code int, reason string) bool {
 
 // encodeMessage serializes a hub Message into a single JSON byte slice.
 //
-// The previous implementation encoded Data with json.Marshal into a
-// json.RawMessage, then encoded the outer Message with a second
-// json.Marshal call — two marshal passes, two intermediate byte buffers,
-// and an interface boxing of the RawMessage each call.
-//
-// Using a single json.Encoder over a pre-sized bytes.Buffer encodes the
-// full message in one walk, one allocation for the payload buffer, and
-// one for the final byte slice copy.
+// The event and envelope are appended directly into one pre-sized buffer, and
+// a single json.Encoder writes the data value into that same buffer. The event
+// string escaping mirrors encoding/json's default HTML-safe escaping. A
+// top-level null data value is omitted, as it was by the original wire encoder.
 func encodeMessage(event string, data any) ([]byte, error) {
-	payload, err := json.Marshal(data)
-	if err != nil {
+	capacity := 32 + len(event)*6
+	switch value := data.(type) {
+	case nil:
+	case string:
+		capacity += 2 + len(value)*6
+	case []byte:
+		capacity += 2 + (len(value)+2)/3*4
+	case json.RawMessage:
+		capacity += len(value)
+	default:
+		capacity += 64
+	}
+
+	encoded := make([]byte, 0, capacity)
+	encoded = append(encoded, `{"event":`...)
+	encoded = appendJSONString(encoded, event)
+	buf := bytes.NewBuffer(encoded)
+	dataFieldStart := buf.Len()
+	buf.WriteString(`,"data":`)
+	dataStart := buf.Len()
+	encoder := json.NewEncoder(buf)
+	if err := encoder.Encode(data); err != nil {
 		return nil, err
 	}
-	// `{"event":"","data":}` + event + payload + envelope headroom.
-	buf := make([]byte, 0, 16+len(event)+len(payload))
-	buf = append(buf, `{"event":`...)
-	eventJSON, err := json.Marshal(event)
-	if err != nil {
-		return nil, err
+	dataEnd := buf.Len() - 1 // Encode appends a newline.
+	if dataEnd-dataStart == len("null") && bytes.Equal(buf.Bytes()[dataStart:dataEnd], []byte("null")) {
+		buf.Truncate(dataFieldStart)
+	} else {
+		buf.Truncate(dataEnd)
 	}
-	buf = append(buf, eventJSON...)
-	if len(payload) > 0 && string(payload) != "null" {
-		buf = append(buf, `,"data":`...)
-		buf = append(buf, payload...)
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// appendJSONString appends a string using encoding/json's default escaping.
+func appendJSONString(dst []byte, value string) []byte {
+	const hexDigits = "0123456789abcdef"
+
+	dst = append(dst, '"')
+	for i := 0; i < len(value); {
+		c := value[i]
+		if c < utf8.RuneSelf {
+			switch c {
+			case '"', '\\':
+				dst = append(dst, '\\', c)
+			case '\b':
+				dst = append(dst, '\\', 'b')
+			case '\f':
+				dst = append(dst, '\\', 'f')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			case '<':
+				dst = append(dst, '\\', 'u', '0', '0', '3', 'c')
+			case '>':
+				dst = append(dst, '\\', 'u', '0', '0', '3', 'e')
+			case '&':
+				dst = append(dst, '\\', 'u', '0', '0', '2', '6')
+			default:
+				if c < 0x20 {
+					dst = append(dst, '\\', 'u', '0', '0', hexDigits[c>>4], hexDigits[c&0x0f])
+				} else {
+					dst = append(dst, c)
+				}
+			}
+			i++
+			continue
+		}
+
+		r, size := utf8.DecodeRuneInString(value[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			dst = append(dst, '\\', 'u', 'f', 'f', 'f', 'd')
+			i++
+		case r == 0x2028:
+			dst = append(dst, '\\', 'u', '2', '0', '2', '8')
+			i += size
+		case r == 0x2029:
+			dst = append(dst, '\\', 'u', '2', '0', '2', '9')
+			i += size
+		default:
+			dst = append(dst, value[i:i+size]...)
+			i += size
+		}
 	}
-	buf = append(buf, '}')
-	return buf, nil
+	return append(dst, '"')
 }
 
 // Presence returns the hub's presence tracker.

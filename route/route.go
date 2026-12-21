@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"runtime"
 	"strings"
@@ -369,8 +370,10 @@ func (r *Router) BuildChecked() (http.Handler, error) {
 	}
 	root := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		for _, candidate := range muxes {
-			if _, pattern := candidate.Handler(req); pattern != "" {
-				candidate.ServeHTTP(w, req)
+			handler, pattern := candidate.Handler(req)
+			if pattern != "" {
+				setMuxRequestPattern(req, pattern)
+				handler.ServeHTTP(w, req)
 				return
 			}
 
@@ -629,6 +632,56 @@ func (r *Router) renderError(w http.ResponseWriter, ctx *RouteContext, layouts [
 // names. Returns nil when the route has no parameters at all — reads from
 // a nil string map in Go return the zero value, so handlers calling
 // ctx.Param("x") still work without a per-request map allocation.
+func setMuxRequestPattern(req *http.Request, pattern string) {
+	if req == nil {
+		return
+	}
+	req.Pattern = pattern
+	if req.URL == nil {
+		return
+	}
+	path := req.URL.EscapedPath()
+	var pathSegments []string
+	if path != "" && path != "/" {
+		pathSegments = strings.Split(strings.TrimPrefix(path, "/"), "/")
+	}
+	pathIndex := 0
+	for _, segment := range patternSegments(matchedPatternPath(pattern)) {
+		if isCatchAllPatternSegment(segment) {
+			name, ok := patternSegmentName(segment)
+			if ok && pathIndex <= len(pathSegments) {
+				if value, err := url.PathUnescape(strings.Join(pathSegments[pathIndex:], "/")); err == nil {
+					req.SetPathValue(name, value)
+				}
+			}
+			return
+		}
+		if pathIndex >= len(pathSegments) {
+			return
+		}
+		if name, ok := patternSegmentName(segment); ok {
+			if value, err := url.PathUnescape(pathSegments[pathIndex]); err == nil {
+				req.SetPathValue(name, value)
+			}
+		}
+		pathIndex++
+	}
+}
+
+func matchedPatternPath(pattern string) string {
+	fields := strings.Fields(strings.TrimSpace(pattern))
+	if len(fields) == 2 {
+		pattern = fields[1]
+	}
+	if !strings.HasPrefix(pattern, "/") {
+		if slash := strings.IndexByte(pattern, '/'); slash >= 0 {
+			return pattern[slash:]
+		}
+		return "/"
+	}
+	return pattern
+}
+
 func extractParamsByNames(req *http.Request, names []string) map[string]string {
 	if len(names) == 0 {
 		return nil

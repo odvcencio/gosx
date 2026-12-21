@@ -181,6 +181,40 @@ func (r *Runner) tickOnce() (uint64, int, int) {
 	r.sim.Tick(inputs)
 
 	frame := r.frame.Add(1)
+	if r.snapshots != nil && frame%r.snapEvery == 0 && r.snapshotState != nil {
+		// Decide broadcast timing before serialization so both payloads can be
+		// produced together when this tick needs a ring snapshot and state.
+		broadcast := true
+		if r.bcastEvery > 0 {
+			now := r.clock.Now().Monotonic
+			if r.haveBcast && now-r.lastBcastAt < r.bcastEvery {
+				broadcast = false
+			} else {
+				r.lastBcastAt, r.haveBcast = now, true
+			}
+		}
+		if broadcast {
+			snapshot, state := r.snapshotState.SnapshotAndState()
+			r.snapshots.Push(frame, snapshot)
+			if r.recorder != nil {
+				r.recorder.Record(frame, replayInputs)
+			}
+			r.simMu.Unlock()
+			if r.bcast != nil {
+				r.bcast.Broadcast(r.hub, frame, state)
+			} else {
+				r.hub.Broadcast("sim:tick", r.tickPayload(frame, state))
+			}
+			return frame, len(state), inputCount
+		}
+		r.snapshots.Push(frame, r.sim.Snapshot())
+		if r.recorder != nil {
+			r.recorder.Record(frame, replayInputs)
+		}
+		r.simMu.Unlock()
+		return frame, 0, inputCount
+	}
+
 	if r.snapshots != nil && frame%r.snapEvery == 0 {
 		r.snapshots.Push(frame, r.sim.Snapshot())
 	}

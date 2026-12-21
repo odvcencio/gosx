@@ -796,6 +796,7 @@ test("nedo_global_mean uses bounded ordered 32-read blocks with scalar f32 tails
   );
   if (!module) throw new Error("missing nedo_global_mean shader module");
   const code = module.desc.code as string;
+  assert.ok(code.includes('@workgroup_size(32, 1, 1)\nfn nedo_global_mean'));
   const body = code.match(/fn nedo_global_mean\([\s\S]*?\n\}/)?.[0];
   assert.ok(body, "expected the actual compiled nedo_global_mean WGSL source");
   assert.match(body, /if \(c >= u\.latent_dim \|\| u\.num_verts == 0u\) \{ return; \}/);
@@ -1518,6 +1519,7 @@ const NEDO_V4_FINAL_LATENT = "nedo-v0";
 type CapturedDispatch = {
   entryPoint: string | undefined;
   bindGroupLabels: string[];
+  x: number;
   bufferLabels: string[];
   buffersByBinding: Record<number, string | undefined>;
 };
@@ -1561,6 +1563,7 @@ function recordComputeDispatches(mock: ReturnType<typeof makeMockWebGPUDevice>) 
           }
           captured.push({
             entryPoint: pipeline?.entryPoint,
+            x,
             bindGroupLabels: boundGroups.map((bg) => String(bg?.desc?.label ?? "")),
             bufferLabels,
             buffersByBinding,
@@ -1633,11 +1636,12 @@ function runNeDOV4Scenario(
   captured: CapturedDispatch[],
   meshKind: "cloth" | "tet",
   fusedFastPath: boolean,
+  latentDim = 32,
 ) {
   const ctx = `nedo_v4/${meshKind}/fusedFastPath=${fusedFastPath}`;
-  const weights = api.buildDefaultNeDOWeights(32);
+  const weights = api.buildDefaultNeDOWeights(latentDim);
   assert.equal(weights.config.arch, "nedo_v4", `${ctx}: synthetic weights must be nedo_v4`);
-  assert.equal(weights.config.latent_dim, 32, `${ctx}: synthetic weights latent_dim`);
+  assert.equal(weights.config.latent_dim, latentDim, `${ctx}: synthetic weights latent_dim`);
   assert.equal(
     weights.offsets.extraAgg?.length,
     NEDO_V4_AGG_LAYERS - 1,
@@ -1649,7 +1653,7 @@ function runNeDOV4Scenario(
     iterations: 1,
     solverMode: "nedo",
     collisionMode: "dat",
-    latentDim: 32,
+    latentDim,
     weights,
     batchComputePass: true,
     fusedFastPath,
@@ -1667,6 +1671,21 @@ function runNeDOV4Scenario(
   sys.dispose();
   return { caps, writes, entries: caps.map((c) => c.entryPoint), ctx };
 }
+
+test("nedo_global_mean dispatch workgroups scale with latent dimension", () => {
+  const { api, mock } = loadDeformableChunk();
+  const captured = recordComputeDispatches(mock);
+  const latent32 = runNeDOV4Scenario(api, mock, captured, "cloth", true, 32);
+  const latent96 = runNeDOV4Scenario(api, mock, captured, "cloth", true, 96);
+  assert.deepEqual(
+    latent32.caps.filter((c) => c.entryPoint === "nedo_global_mean").map((c) => c.x),
+    [1, 1, 1, 1],
+  );
+  assert.deepEqual(
+    latent96.caps.filter((c) => c.entryPoint === "nedo_global_mean").map((c) => c.x),
+    [3, 3, 3, 3],
+  );
+});
 
 function assertCommonNeDOV4Dispatch(scenario: ReturnType<typeof runNeDOV4Scenario>) {
   const { caps, entries, ctx } = scenario;

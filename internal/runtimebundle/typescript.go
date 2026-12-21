@@ -290,6 +290,8 @@ func sceneModuleEntry(name string) string {
 		return "xr-session.ts"
 	case "bootstrap-feature-scene3d-visbuffer.js":
 		return "visbuffer-bridge.ts"
+	case "bootstrap-feature-scene3d-selena-effect.js":
+		return "selena-effect-entry.ts"
 	}
 	return ""
 }
@@ -307,7 +309,7 @@ func bundleSceneModule(name, entry string, needMap bool) (string, string, error)
 		Format:      esbuild.FormatIIFE,
 		Platform:    esbuild.PlatformBrowser,
 		Target:      esbuild.ES2020,
-		Loader:      map[string]esbuild.Loader{".ts": esbuild.LoaderTS},
+		Loader:      map[string]esbuild.Loader{".ts": esbuild.LoaderTS, ".mts": esbuild.LoaderTS},
 	}
 	if needMap {
 		opts.Sourcemap = esbuild.SourceMapExternal

@@ -177,6 +177,7 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 					t.Fatal("original differs from source-span oracle", err)
 				}
 				failures := 0
+				changed := bytes.Clone(item.body)
 				assertChanged := func(body []byte, kind string, offset int) {
 					result, err := measureHTML(body, opts, normalizationIdentity)
 					if err == nil && VerifyHTMLRenders(original, result) == nil {
@@ -192,13 +193,14 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 					if mask[offset] {
 						// An opaque alphanumeric substitution stays within the value;
 						// changing a delimiter would change the attribute's syntax.
-						changed := bytes.Clone(item.body)
+						orig := changed[offset]
 						changed[offset] = 'Z'
 						if changed[offset] == item.body[offset] {
 							changed[offset] = 'Y'
 						}
 						c.ignored++
 						result, err := measureHTML(changed, opts, normalizationIdentity)
+						changed[offset] = orig
 						if err != nil || VerifyHTMLRenders(original, result) != nil {
 							t.Fatalf("ignored value mutation at byte %d changed identity: %v", offset, err)
 						}
@@ -210,10 +212,11 @@ func TestInlineNormalizationPreservesGeneratedDocuments(t *testing.T) {
 						if replacement == item.body[offset] {
 							continue
 						}
-						changed := bytes.Clone(item.body)
+						orig := changed[offset]
 						changed[offset] = replacement
 						c.mutations++
 						assertChanged(changed, "mutation", offset)
+						changed[offset] = orig
 					}
 				}
 				if failures > 0 {

@@ -161,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /gosx/dev/ws", s.handleWebSocket)
 	mux.HandleFunc("GET /gosx/dev/info", s.handleInfo)
 	mux.HandleFunc("POST /gosx/dev/elio/uniforms", s.handleElioUniformPatch)
+	mux.HandleFunc("POST /gosx/dev/selena/export-preset", HandleSelenaPresetExport)
 
 	for _, route := range []struct {
 		pattern     string

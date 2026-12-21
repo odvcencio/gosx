@@ -896,7 +896,7 @@ fn nedo_v4_encode_mlp(
 @group(0) @binding(0) var<uniform> u: NeDOUniforms;
 @group(0) @binding(1) var<storage, read> v_in: array<f32>;
 @group(0) @binding(2) var<storage, read_write> g_mean: array<f32>;
-@compute @workgroup_size(128, 1, 1)
+@compute @workgroup_size(32, 1, 1)
 fn nedo_global_mean(@builtin(global_invocation_id) gid: vec3<u32>) {
   let c = gid.x;
   if (c >= u.latent_dim || u.num_verts == 0u) { return; }
@@ -5899,7 +5899,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
                   enqueue("nedo-v4-encode-" + tag, pipeV4Enc, bgV4Enc, wgPerVertX, wgPerVertY, 1);
                 for (let l = 0; l < NEDO_V4_AGG_LAYERS; l++) {
                   if (bgGlobalMean[l]) {
-                    enqueue("nedo-global-mean-l" + l + "-" + tag, pipeNedoGlobalMean, bgGlobalMean[l], 1);
+                    enqueue("nedo-global-mean-l" + l + "-" + tag, pipeNedoGlobalMean, bgGlobalMean[l], Math.ceil(latentDimNow / 32));
                   }
                   enqueue("nedo-v4-agg-l" + l + "-" + tag, pipeNedoV4Agg, bgV4Agg[l], wgPerVertX, wgPerVertY, 1);
                 }

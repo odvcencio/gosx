@@ -6,6 +6,7 @@ import {parseScenePatch, serializeScenePatch} from './presets.mts';
 import {mountProfiler} from './profiler.mts';
 import {projectPath, saveSource} from './project.mts';
 import {sessionStore, buildPreviewBundle} from './session.mts';
+import {buildParamPanelModel,updateParamValue,applyPreset,buildLiveUniformPatch,formatPresetCode,formatGoSceneSnippet,LOOK_PRESETS,MATERIAL_FINISH_PRESETS,summarizeModifiedParams} from './selena_params.mts';
 import {createPreview,defaultGraph} from './shader.mts';
 import {drawSpatial} from './spatial.mts';
 import {selectSplats,editSplats,encodePLY} from './splat-edit.mts';
@@ -75,6 +76,10 @@ const history=new StudioHistory(200),files=new LocalAssets();
 const profiler=mountProfiler($('profiler'));
 const params=new URLSearchParams(location.search);
 const fieldUI=new Map();
+const selenaParamModels=new Map();
+const selenaPresentationPresets=new Map();
+const devEvents=window.__gosxDevEvents||new EventSource('/gosx/dev/events');
+const ownsDevEvents=!window.__gosxDevEvents;
 let mode='scene', scene=null, rows=study(), original=structuredClone(rows), selected='knot', project='', sourceFile='';
 let preview=null,stage=null, graph=null,compiled=null,previewTick=0, previewTime=0;
 let activeMesh=null, sourceMesh=null, assetURL='', collection=[], joined=null, workspaceChanged=false;
@@ -123,6 +128,19 @@ function setMode(name) {
     if(!graph)setupGraph();else startPreview();
   } else if(name==='frame')profile();
   switchPane(name==='frame'?'properties':'stage');
+}
+function receiveSelenaUpdate(event) {
+  let payload;
+  try { payload=JSON.parse(event.data||'{}'); } catch { return; }
+  for(const material of payload.materials||[]) {
+    if(!material||typeof material.material!=='string'||!material.paramUI)continue;
+    const previous=selenaParamModels.get(material.material);
+    const model=buildParamPanelModel(material.paramUI,previous?.values||{});
+    model.material=material.material;
+    if(model.controls.length||model.presets.length)selenaParamModels.set(material.material,model);
+    else selenaParamModels.delete(material.material);
+  }
+  renderSelenaParams();
 }
 function receiveFrameGraph(event) {
   frameGraphSnapshot=event.detail?.snapshot||event.detail||null;
@@ -377,7 +395,7 @@ function inspect() {
   fieldUI.clear();
   $('params').replaceChildren();
   const item=row(selected);
-  if(!item) { $('params').append(el('p','object-head','Select an object')); return; }
+  if(!item) { $('params').append(el('p','object-head','Select an object'));renderSelenaParams();return; }
   const f=item.fields, target=el('div','object-head'),title=el('div');
   title.append(el('strong','',item.name),el('small','',String(item.kind)));
   target.append(iconBox(nodeIcon(item)),title);
@@ -414,6 +432,183 @@ function inspect() {
   }
   const numeric=Number.isFinite(f[channel])?channel:Object.keys(f).find(k=>Number.isFinite(f[k]));
   if(numeric){channel=numeric;timeline.target(item.id,numeric,valueOf(item,numeric));}
+  renderSelenaParams();
+}
+function pushLiveUniformPatch(material,patch) {
+  if(!scene||!frameGraphFrame||!patch||!Object.keys(patch).length)return;
+  const win=frameGraphFrame, snapshot=scene.telemetry()?.snapshot;
+  const mounts=Array.from(win.document?.querySelectorAll?.('[data-gosx-scene3d-mounted]')||[]);
+  const mount=mounts.find(item=>item.id===(snapshot?.mountID||scene.id))||(mounts.length===1?mounts[0]:null);
+  const state=mount?.__gosxScene3DState, api=win.__gosx?.scene3d;
+  if(!state||typeof api?.dispatchCommands!=='function')return;
+  const commands=[];
+  const merge=(entry,layoutKey,uniformKey)=>{
+    if(!entry||entry[layoutKey]?.material!==material)return entry;
+    return {...entry,[uniformKey]:{...(entry[uniformKey]&&typeof entry[uniformKey]==='object'?entry[uniformKey]:{}),...patch}};
+  };
+  if(state.objects?.forEach)state.objects.forEach((entry,id)=>{
+    if(entry?.shaderLayout?.material===material)commands.push({kind:3,objectId:entry.id||id,data:{customUniforms:{...(entry.customUniforms||{}),...patch}}});
+  });
+  const materials=Array.isArray(state._materialSource)&&state._materialSource.length?state._materialSource:state.materials;
+  if(Array.isArray(materials)) {
+    let hit=false;
+    const next=materials.map(entry=>{const out=merge(entry,'shaderLayout','customUniforms');if(out!==entry)hit=true;return out;});
+    if(hit)commands.push({kind:9,data:{materials:next}});
+  }
+  if(Array.isArray(state.instancedMeshes)) {
+    let hit=false;
+    const next=state.instancedMeshes.map(entry=>{const out=merge(entry,'shaderLayout','customUniforms');if(out!==entry)hit=true;return out;});
+    if(hit)commands.push({kind:8,data:{instancedMeshes:next}});
+  }
+  const points=Array.isArray(state.points)?state.points:[];
+  const computeParticles=Array.isArray(state.computeParticles)?state.computeParticles:[];
+  let pointsHit=false,particlesHit=false;
+  const nextPoints=points.map(entry=>{const out=merge(entry,'shaderLayout','customUniforms');if(out!==entry)pointsHit=true;return out;});
+  const nextParticles=computeParticles.map(entry=>{const out=merge(entry,'renderShaderLayout','renderUniforms');if(out!==entry)particlesHit=true;return out;});
+  if(pointsHit||particlesHit)commands.push({kind:6,data:{points:nextPoints,computeParticles:nextParticles,waterSystems:state.waterSystems||[]}});
+  if(Array.isArray(state.postEffects)) {
+    let hit=false;
+    const next=state.postEffects.map(entry=>{const out=merge(entry,'shaderLayout','uniforms');if(out!==entry)hit=true;return out;});
+    if(hit)commands.push({kind:7,data:{postEffects:next,postFXMaxPixels:state.postFXMaxPixels||0}});
+  }
+  if(Array.isArray(state.models)) {
+    let hit=false;
+    const next=state.models.map(model=>{
+      const override=model?.materialOverride;
+      const patched=merge(override,'shaderLayout','customUniforms');
+      if(patched===override)return model;
+      hit=true;return {...model,materialOverride:patched};
+    });
+    if(hit)commands.push({kind:10,data:{models:next}});
+  }
+  if(Array.isArray(state.instancedGLBMeshes)) {
+    let hit=false;
+    const next=state.instancedGLBMeshes.map(entry=>{const out=merge(entry,'shaderLayout','customUniforms');if(out!==entry)hit=true;return out;});
+    if(hit)commands.push({kind:11,data:{instancedGLBMeshes:next}});
+  }
+  if(commands.length) {
+    try { Promise.resolve(api.dispatchCommands.call(api,mount,commands)).catch(problem); }
+    catch(error) { problem(error); }
+  }
+}
+function refreshSelenaParamBadge(material,model) {
+  const active=activeSelenaPresets(material),summary=summarizeModifiedParams(model,[active.look,active.finish]);
+  for(const panel of $('params').querySelectorAll('[data-selena-param-panel]')) {
+    if(panel.dataset.selenaMaterial!==material)continue;
+    const badge=panel.querySelector('[data-modified-param-badge]');
+    if(!badge)continue;
+    badge.textContent=summary.count?`${summary.count} modified · ${summary.groups.join(', ')}`:'No modified parameters';
+    badge.dataset.modifiedParamBadge='true';
+    badge.dataset.modifiedParamSummary=String(summary.count);
+    badge.setAttribute('aria-label',summary.count?`${summary.count} modified parameters in ${summary.groups.join(', ')}`:'No modified parameters');
+    badge.title=summary.count?`Changed groups: ${summary.groups.join(', ')}`:'All parameters match the active look and finish';
+  }
+}
+function updateLiveParams(material,changes) {
+  const current=selenaParamModels.get(material);
+  if(!current)return null;
+  let next=current;
+  for(const [name,value] of Object.entries(changes))next=updateParamValue(next,name,value);
+  selenaParamModels.set(material,next);
+  pushLiveUniformPatch(material,buildLiveUniformPatch(next,changes));
+  refreshSelenaParamBadge(material,next);
+  return next;
+}
+function activeSelenaPresets(material) {
+  const active=selenaPresentationPresets.get(material);
+  if(active)return active;
+  const initial={look:null,finish:null};
+  selenaPresentationPresets.set(material,initial);
+  return initial;
+}
+function applySelenaPresentationPreset(material,kind,preset) {
+  const current=selenaParamModels.get(material);
+  if(!current)return;
+  const next=applyPreset(current,preset),changes={};
+  for(const [name,value] of Object.entries(next.values||{}))if(current.values?.[name]!==value)changes[name]=value;
+  selenaParamModels.set(material,next);
+  selenaPresentationPresets.set(material,{...activeSelenaPresets(material),[kind]:preset});
+  if(Object.keys(changes).length)pushLiveUniformPatch(material,buildLiveUniformPatch(next,changes));
+  renderSelenaParams();
+}
+function renderSelenaParams() {
+  $('params').querySelectorAll('[data-selena-param-panel]').forEach(panel=>panel.remove());
+  for(const [material,model] of selenaParamModels) {
+    const panel=section('Live Selena · '+material,'material',true);
+    panel.dataset.selenaParamPanel='true';
+    panel.dataset.selenaMaterial=material;
+    for(const control of model.controls) {
+      const row=line(panel,control.label),value=control.value;
+      if(control.kind==='range') {
+        const input=el('input'),output=el('output','dim',String(value));
+        input.type='range';input.min=control.min;input.max=control.max;input.step=Number.isFinite(control.step)&&control.step>0?control.step:'any';input.value=value;
+        input.setAttribute('aria-label',control.label);
+        input.oninput=()=>{
+          const next=updateLiveParams(material,{[control.name]:input.valueAsNumber});
+          const number=next?.values?.[control.name];
+          if(Number.isFinite(number)){output.value=String(number);output.textContent=String(number);input.value=number;}
+        };
+        row.append(input,output);
+      } else if(control.kind==='color') {
+        const swatch=el('input'),hex=el('span','hex',String(control.swatch||value||''));
+        swatch.type='color';swatch.setAttribute('aria-label',control.label);
+        if(/^#[0-9a-f]{6}$/i.test(String(control.swatch||'')))swatch.value=control.swatch;
+        else swatch.disabled=true;
+        swatch.oninput=()=>{
+          const next=updateLiveParams(material,{[control.name]:swatch.value});
+          hex.textContent=String(next?.values?.[control.name]||swatch.value).toUpperCase();
+        };
+        row.append(swatch,hex);
+      } else {
+        row.append(el('output','dim',String(value??'')));
+      }
+    }
+    const active=activeSelenaPresets(material);
+    const summary=summarizeModifiedParams(model,[active.look,active.finish]);
+    const badge=el('span','dim',summary.count?`${summary.count} modified · ${summary.groups.join(', ')}`:'No modified parameters');
+    badge.dataset.modifiedParamBadge='true';
+    badge.dataset.modifiedParamSummary=String(summary.count);
+    badge.setAttribute('aria-label',summary.count?`${summary.count} modified parameters in ${summary.groups.join(', ')}`:'No modified parameters');
+    badge.title=summary.count?`Changed groups: ${summary.groups.join(', ')}`:'All parameters match the active look and finish';
+    badge.style.cssText='display:inline-block;padding:3px 8px;border:1px solid currentColor;border-radius:999px;margin:4px 0;font-size:11px';
+    panel.append(badge);
+    const addPresetButtons=(label,presets,kind)=>{
+      panel.append(el('small','dim',label));
+      for(const preset of presets) {
+        const button=action(preset.label,()=>applySelenaPresentationPreset(material,kind,preset),'section-btn');
+        button.title=preset.description;
+        button.setAttribute('aria-pressed',String(active[kind]?.id===preset.id));
+        panel.append(button);
+      }
+    };
+    addPresetButtons('Look',LOOK_PRESETS,'look');
+    addPresetButtons('Material finish',MATERIAL_FINISH_PRESETS,'finish');
+    for(const preset of model.presets)panel.append(action(preset.name,()=>{
+      const current=selenaParamModels.get(material),next=applyPreset(current,preset),changes={};
+      for(const [name,value] of Object.entries(next.values||{}))if(current.values?.[name]!==value)changes[name]=value;
+      selenaParamModels.set(material,next);
+      if(Object.keys(changes).length)pushLiveUniformPatch(material,buildLiveUniformPatch(next,changes));
+      renderSelenaParams();
+    },'section-btn'));
+    panel.append(action('Copy preset',async()=>{
+      const current=selenaParamModels.get(material);
+      let code=formatPresetCode(material,current?.values||{});
+      try {
+        const response=await fetch('/gosx/dev/selena/export-preset?format=selena',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({material,values:current?.values||{}})});
+        if(response.ok)code=await response.text();
+      } catch {}
+      if(!navigator.clipboard?.writeText)throw new Error('Clipboard access is unavailable');
+      await navigator.clipboard.writeText(code);
+      status('Copied '+material+' Selena preset');
+    },'section-btn'));
+    panel.append(action('Copy Go Snippet',async()=>{
+      const current=selenaParamModels.get(material),selection=activeSelenaPresets(material);
+      const code=formatGoSceneSnippet(current,selection.look,selection.finish);
+      if(!navigator.clipboard?.writeText)throw new Error('Clipboard access is unavailable');
+      await navigator.clipboard.writeText(code);
+      status('Copied '+material+' Go scene snippet');
+    },'section-btn'));
+  }
 }
 function pointTools() {
   const group=section('Point selection','frame');
@@ -840,6 +1035,7 @@ const observer=new ResizeObserver(resize);
 observer.observe($('viewport'));
 window.addEventListener('pagehide',e=>{
   if(e.persisted)return;
+  if(ownsDevEvents)devEvents.close();
   observer.disconnect();clearInterval(profileTimer);cancelAnimationFrame(commandFrame);
   stopPreview();files.dispose();timeline.dispose();graph?.dispose();preview?.dispose();stage?.dispose();profiler.dispose();joined?.close();
 });
@@ -849,5 +1045,6 @@ refreshScene('Material study');
 if(!stage){$('backend').textContent='No WebGL2';status('Local preview unavailable',true);}
 guard(refreshAssets);
 window.addEventListener('gosx:scene3d:frame-graph',receiveFrameGraph);
+devEvents.addEventListener('selena',receiveSelenaUpdate);
 profileTimer=setInterval(profile,400);
 if(params.has('project'))guard(()=>loadProject(params.get('project'),params.get('surface')||'',params.get('file')||''));

@@ -28,3 +28,24 @@ test("a shadow-casting crowd batch counts as a dynamic caster, so cached atlas t
   const rigid = hash({ meshObjects: [{ id: "wall", castShadow: true, static: true, skin: null, vertexOffset: 0, vertexCount: 36 }] });
   assert.equal(rigid.hasDynamicCasters, false, "a plain rigid caster stays static");
 });
+
+test("WebGPU shadow atlas computes view depth only for a matched directional cascade light", () => {
+  const src = readSceneRendererBackendSrc("webgpu");
+  const start = src.indexOf('"fn gosxSampleShadowAtlas(');
+  const end = src.indexOf('",', start);
+  assert.ok(start >= 0 && end > start, "atlas sampling function located");
+  const sampler = src.slice(start + 1, end);
+  const matchedLight = sampler.indexOf("if (al.lightIndex == lightIdx)");
+  const cascadeGate = sampler.indexOf("if (al.kind == 0u && al.tileCount > 1u)");
+  const viewDepth = sampler.indexOf("vd = length(worldPos - frame.cameraPos)");
+  const factorCall = sampler.indexOf("return shadowAtlasFactor(");
+  assert.ok(matchedLight >= 0 && matchedLight < cascadeGate, "match the light before checking cascades");
+  assert.ok(cascadeGate < viewDepth && viewDepth < factorCall, "compute view depth only inside the matched cascade path");
+  assert.match(sampler, /if \(al\.lightIndex == lightIdx\) \{ var vd = 0\.0; if \(al\.kind == 0u && al\.tileCount > 1u\) \{ vd = length\(worldPos - frame\.cameraPos\); \} return shadowAtlasFactor\(shadowMap1, shadowSampler1, al, shadowAtlas\.tiles, worldPos, vd, shadowAtlas\.atlasTexel\); \} \} return 1\.0; \}$/);
+  assert.match(sampler, /shadowAtlasFactor\(shadowMap1, shadowSampler1, al, shadowAtlas\.tiles, worldPos, vd, shadowAtlas\.atlasTexel\)/);
+  assert.match(sampler, /return 1\.0; \}$/);
+
+  // The assembled renderer includes the atlas module's factor/PCF path and calls it above.
+  assert.match(src, /fn shadowAtlasFactor\([^)]*viewDepth: f32/);
+  assert.match(src, /return shadowAtlasPCF4\(atlas, samp, bUV, tile, atlasTexel, 1\.0, receiver\);/);
+});

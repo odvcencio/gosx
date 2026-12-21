@@ -1,6 +1,7 @@
 package transpile
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"fmt"
 	"go/build"
@@ -91,11 +92,15 @@ func LoadPackageWithBuildContext(path string, ctx build.Context) ([]PackageFile,
 var packageCompileCache = struct {
 	sync.Mutex
 	files map[string]packageCompileEntry
-}{files: make(map[string]packageCompileEntry)}
+	lru   *list.List
+}{files: make(map[string]packageCompileEntry), lru: list.New()}
+
+const packageCompileCacheLimit = 256
 
 type packageCompileEntry struct {
 	fingerprint [32]byte
 	program     *ir.Program
+	lru         *list.Element
 }
 
 func cachedPackageCompile(path string, source []byte, schemaFingerprint [32]byte, compile func() (*ir.Program, error)) (*ir.Program, error) {
@@ -108,6 +113,7 @@ func cachedPackageCompile(path string, source []byte, schemaFingerprint [32]byte
 	packageCompileCache.Lock()
 	entry, ok := packageCompileCache.files[abs]
 	if ok && entry.fingerprint == fingerprint {
+		packageCompileCache.lru.MoveToFront(entry.lru)
 		packageCompileCache.Unlock()
 		return entry.program, nil
 	}
@@ -118,7 +124,24 @@ func cachedPackageCompile(path string, source []byte, schemaFingerprint [32]byte
 		return nil, err
 	}
 	packageCompileCache.Lock()
-	packageCompileCache.files[abs] = packageCompileEntry{fingerprint: fingerprint, program: program}
+	if existing, exists := packageCompileCache.files[abs]; exists {
+		if existing.fingerprint == fingerprint {
+			packageCompileCache.lru.MoveToFront(existing.lru)
+			packageCompileCache.Unlock()
+			return existing.program, nil
+		}
+		packageCompileCache.lru.Remove(existing.lru)
+		delete(packageCompileCache.files, abs)
+	}
+	entry = packageCompileEntry{fingerprint: fingerprint, program: program}
+	entry.lru = packageCompileCache.lru.PushFront(abs)
+	packageCompileCache.files[abs] = entry
+	for len(packageCompileCache.files) > packageCompileCacheLimit {
+		oldest := packageCompileCache.lru.Back()
+		oldestPath := oldest.Value.(string)
+		packageCompileCache.lru.Remove(oldest)
+		delete(packageCompileCache.files, oldestPath)
+	}
 	packageCompileCache.Unlock()
 	return program, nil
 }

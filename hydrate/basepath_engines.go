@@ -1,6 +1,7 @@
 package hydrate
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"m31labs.dev/gosx/internal/urlpath"
@@ -91,6 +92,11 @@ func enginePropsWithBasePath(prefix string, entry EngineEntry) json.RawMessage {
 	case entry.Component == "GoSXScene3D":
 		shape = sceneEngineURLs
 	default:
+		return entry.Props
+	}
+	if bytes.IndexByte(entry.Props, '/') < 0 &&
+		!bytes.Contains(entry.Props, []byte(`\u002f`)) &&
+		!bytes.Contains(entry.Props, []byte(`\u002F`)) {
 		return entry.Props
 	}
 	props, _ := prefixEngineURLJSON(prefix, entry.Props, shape)

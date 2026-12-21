@@ -108,7 +108,9 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/gpu/headless` | experimental | yes | A server-side, pure-Go implementation of gpu.Device that renders into a CPU-backed RGBA framebuffer instead of a real GPU. |
 | `render/gpu/jsgpu` | experimental | yes | The WebGPU backend for render/gpu, implemented against syscall/js and navigator.gpu. |
 | `render/gpu/metal` | experimental | yes | Adapts native Metal devices to render/gpu.Device. |
+| `render/gpu/scenehost` | experimental | yes | Adapts SceneIR and Selena material bindings to the backend-neutral render/gpu interfaces. |
 | `render/gpu/stub` | experimental | no | Provides a non-WASM implementation of gpu.Device that returns ErrUnsupported from every constructor. |
+| `render/gpu/vulkan` | experimental | yes | Provides a pure-Go, cgo-free Vulkan backend model for render/gpu. |
 | `render/lit2d` | experimental | yes | Defines the scene contract for a lit pixel-art renderer with depth, parallax, sunlight, global illumination, and palette presentation. |
 | `render/lit2d/ref` | experimental | yes | The CPU reference ("oracle") of the lit2d G-buffer pass and the unlit path (mode D). |
 | `render/palette` | experimental | yes | Snaps sRGB framebuffers to a caller-supplied palette, with ordered dither anchored to world pixels. |

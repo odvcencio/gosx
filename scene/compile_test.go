@@ -201,6 +201,18 @@ func TestCheckedSpreadPropsReportsSerializationFailure(t *testing.T) {
 	}
 }
 
+func TestCompileDiscardedWireValidationMatchesRetainedErrors(t *testing.T) {
+	invalid := SceneIR{AdaptiveCooldownMS: math.NaN()}
+	_, retainedErr := invalid.marshalWire()
+	discardedErr := validateWireDiscard(invalid)
+	if retainedErr == nil || discardedErr == nil {
+		t.Fatalf("serialization errors = retained %v, discarded %v; want both to reject NaN", retainedErr, discardedErr)
+	}
+	if retainedErr.Error() != discardedErr.Error() {
+		t.Fatalf("serialization errors differ: retained %q, discarded %q", retainedErr, discardedErr)
+	}
+}
+
 func TestCompilePreservesConvenienceEntryPoints(t *testing.T) {
 	props := Props{
 		Width: 320,

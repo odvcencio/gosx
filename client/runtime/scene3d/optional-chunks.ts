@@ -115,6 +115,9 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
   if (on("worldStream") || on("world-stream") || on("floatingOrigin") || on("floating-origin")) flags["world-stream"] = true;
   if (on("pipelineIDBCache") || on("pipeline-idb-cache")) flags["pipeline-idb-cache"] = true;
   if (on("wboit") || ["wboit", "gtao", "ssr", "taau"].some(fx)) flags["postfx-webgpu"] = true;
+  if (on("studioIBL")) flags["studio-ibl"] = true;
+  if (on("planarReflector")) flags["planar-reflector"] = true;
+  if (on("selenaEffect") || on("selenaPostChain") || on("frameGraph")) flags["selena-effect"] = true;
 }
 
 // sceneDetectLazyChunks inspects a Props, SceneIR, or SceneRenderBundle
@@ -129,7 +132,8 @@ function sceneDetectLazyChunks(bundle: any): string[] {
     collectLazyFlagsFromSource(bundle.scene, flags);
     if (bundle.scene.environment) collectLazyFlagsFromSource(bundle.scene.environment, flags);
   }
-  return SCENE_LAZY_CHUNK_SPECS.filter(s => flags[s.key]).map(s => s.key);
+  const keys = SCENE_LAZY_CHUNK_SPECS.filter(s => flags[s.key]).map(s => s.key);
+  return keys.concat(Object.keys(flags).filter(k => flags[k] && !keys.includes(k)));
 }
 
 function findLazyChunkSpec(key: string): SceneLazyChunkSpec | null {

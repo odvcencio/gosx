@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -286,5 +287,60 @@ func TestImportStdlibBoundedDoesNotStallSerialLSP(t *testing.T) {
 	}
 	if elapsed := time.Since(start2); elapsed > 10*time.Millisecond {
 		t.Fatalf("negative-cached import waited %v", elapsed)
+	}
+}
+
+func TestOracleCacheDocumentAndDirectoryInvalidationStaysBounded(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "pkg")
+	doc := filepath.Join(dir, "page.gsx")
+	sibling := filepath.Join(dir, "types.go")
+	otherDirDoc := filepath.Join(root, "other", "page.gsx")
+	t.Cleanup(func() { invalidateOracleDir(root) })
+
+	addEntry := func(path string) {
+		t.Helper()
+		oracleCacheMu.Lock()
+		cacheOracleEntryLocked(path, oracleCacheEntry{dirStamp: "stamp", failed: true})
+		oracleCacheMu.Unlock()
+	}
+	contains := func(path string) bool {
+		t.Helper()
+		oracleCacheMu.Lock()
+		defer oracleCacheMu.Unlock()
+		_, ok := oracleCache[path]
+		return ok
+	}
+	addEntry(doc)
+	addEntry(sibling)
+	addEntry(otherDirDoc)
+
+	invalidateOracleDocument(doc)
+	if contains(doc) {
+		t.Fatalf("document invalidation retained %s", doc)
+	}
+	invalidateOracleDir(dir)
+	if contains(sibling) {
+		t.Fatalf("directory invalidation retained %s", sibling)
+	}
+	if !contains(otherDirDoc) {
+		t.Fatalf("directory invalidation removed unrelated document %s", otherDirDoc)
+	}
+
+	for i := 0; i < oracleCacheLimit+8; i++ {
+		addEntry(filepath.Join(root, "many", strconv.Itoa(i)+".gsx"))
+	}
+	oracleCacheMu.Lock()
+	cacheLen, orderLen := len(oracleCache), oracleCacheOrder.Len()
+	wellFormed := true
+	for path, entry := range oracleCache {
+		if entry.lru == nil || entry.lru.Value != path {
+			wellFormed = false
+			break
+		}
+	}
+	oracleCacheMu.Unlock()
+	if cacheLen > oracleCacheLimit || orderLen != cacheLen || !wellFormed {
+		t.Fatalf("oracle cache is not strictly bounded/consistent: entries=%d order=%d limit=%d wellFormed=%t", cacheLen, orderLen, oracleCacheLimit, wellFormed)
 	}
 }

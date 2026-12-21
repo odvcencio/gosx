@@ -258,6 +258,57 @@ func TestRouterSpecificityAcrossStaticDynamicAndCatchAll(t *testing.T) {
 	}
 }
 
+func TestRouterResolvedHandlerPreservesPatternMiddlewareAndMethodBehavior(t *testing.T) {
+	router := NewRouter()
+	middlewareCalls := 0
+	router.Handle("GET /items/{id}", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("X-Matched-Pattern", req.Pattern)
+		w.Header().Set("X-Path-ID", req.PathValue("id"))
+	}), func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			middlewareCalls++
+			next.ServeHTTP(w, req)
+		})
+	})
+	router.Handle("example.test/accounts/{id}", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("X-Matched-Pattern", req.Pattern)
+		w.Header().Set("X-Path-ID", req.PathValue("id"))
+	}))
+	handler := router.Build()
+
+	matched := httptest.NewRecorder()
+	handler.ServeHTTP(matched, httptest.NewRequest(http.MethodGet, "/items/42", nil))
+	if matched.Code != http.StatusOK {
+		t.Fatalf("matched status = %d, want %d", matched.Code, http.StatusOK)
+	}
+	if got := matched.Header().Get("X-Matched-Pattern"); got != "GET /items/{id}" {
+		t.Fatalf("request pattern = %q, want GET /items/{id}", got)
+	}
+	if got := matched.Header().Get("X-Path-ID"); got != "42" {
+		t.Fatalf("path id = %q, want 42", got)
+	}
+
+	hostMatched := httptest.NewRecorder()
+	handler.ServeHTTP(hostMatched, httptest.NewRequest(http.MethodGet, "http://example.test/accounts/99", nil))
+	if hostMatched.Code != http.StatusOK || hostMatched.Header().Get("X-Path-ID") != "99" {
+		t.Fatalf("host pattern match = status %d pattern %q id %q", hostMatched.Code, hostMatched.Header().Get("X-Matched-Pattern"), hostMatched.Header().Get("X-Path-ID"))
+	}
+
+	methodMismatch := httptest.NewRecorder()
+	handler.ServeHTTP(methodMismatch, httptest.NewRequest(http.MethodPost, "/items/42", nil))
+	if methodMismatch.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("method mismatch status = %d, want %d", methodMismatch.Code, http.StatusMethodNotAllowed)
+	}
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/missing", nil))
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing status = %d, want %d", missing.Code, http.StatusNotFound)
+	}
+	if middlewareCalls != 1 {
+		t.Fatalf("middleware calls = %d, want one matched request", middlewareCalls)
+	}
+}
+
 func TestRouterCustomNotFoundWinsOverRootRoute(t *testing.T) {
 	router := NewRouter()
 	router.Add(Route{

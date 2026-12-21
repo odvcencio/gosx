@@ -239,6 +239,11 @@ type Probe struct {
 	Environment                                                                                                                                      struct {
 		LazyFields
 		Optics            json.RawMessage `json:"optics"`
+		StudioIBL         json.RawMessage `json:"studioIBL"`
+		PlanarReflector   json.RawMessage `json:"planarReflector"`
+		SelenaEffect      json.RawMessage `json:"selenaEffect"`
+		SelenaPostChain   json.RawMessage `json:"selenaPostChain"`
+		FrameGraph        json.RawMessage `json:"frameGraph"`
 		EnvMap            string
 		IBL               IBLTextures
 		Probes            []struct{ IBL IBLTextures }
@@ -817,8 +822,17 @@ func (p *Probe) finalizeDerived() {
 	}
 	scanLazy(&p.LazyFields)
 	scanLazy(&p.Environment.LazyFields)
-	if probeLazyFieldEnabled(p.Optics) || probeLazyFieldEnabled(p.Environment.Optics) {
+	if probeLazyFieldEnabled(p.Environment.Optics) || probeLazyFieldEnabled(p.Optics) {
 		addLazy(scenechunks.Optics)
+	}
+	if probeLazyFieldEnabled(p.Environment.StudioIBL) {
+		addLazy(scenechunks.StudioIBL)
+	}
+	if probeLazyFieldEnabled(p.Environment.PlanarReflector) {
+		addLazy(scenechunks.PlanarReflector)
+	}
+	if probeLazyFieldEnabled(p.Environment.SelenaEffect) || probeLazyFieldEnabled(p.Environment.SelenaPostChain) || probeLazyFieldEnabled(p.Environment.FrameGraph) {
+		addLazy(scenechunks.SelenaEffect)
 	}
 	for _, rec := range p.Materials {
 		if probeLazyFieldTwo(rec.HairSSS, rec.HairSSSKebab) {

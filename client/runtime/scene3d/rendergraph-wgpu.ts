@@ -559,26 +559,13 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     return { texture, view: texture.createView({ dimension }) };
   }
 
-  interface RenderGraphBundleCache {
-    pipeline: object;
-    layout: object;
-    revision: string | number;
-    bundle: any;
-    bundles: any[];
-  }
-
+  interface RenderGraphBundleCache { pipeline: object; layout: object; revision: string | number; bundle: any; bundles: any[]; }
   interface ExecutorState {
-    disposed: boolean;
-    prefix: string;
-    plan: CompiledRenderGraphPlan;
-    textures: { texture: any; view: any }[];
-    owned: Set<unknown>;
-    protectsHistory: boolean;
-    bindings: Record<string, { texture: any; view: any }>;
-    externalTargets: Record<string, ExternalTargetBinding>;
-    bundleCache: Map<string, RenderGraphBundleCache>;
-    executionReport: RenderGraphExecutionReport;
-    frameContext: RenderGraphFrameContext;
+    disposed: boolean; prefix: string; plan: CompiledRenderGraphPlan;
+    textures: { texture: any; view: any }[]; owned: Set<unknown>; protectsHistory: boolean;
+    bindings: Record<string, { texture: any; view: any }>; externalTargets: Record<string, ExternalTargetBinding>;
+    bundleCache: Map<string, RenderGraphBundleCache>; pd: Map<string, RenderPassDescriptorScratch>;
+    executionReport: RenderGraphExecutionReport; frameContext: RenderGraphFrameContext;
   }
 
   function rgAllocateAll(state: ExecutorState, device: any): void {
@@ -604,7 +591,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
   function rgReleaseOwned(state: ExecutorState): void {
     for (const binding of state.textures) binding.texture.destroy?.();
     state.textures.length = 0;
-    state.owned.clear();
+    state.owned.clear(); state.pd.clear();
     state.bindings = Object.create(null);
   }
 
@@ -636,39 +623,8 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     };
   }
 
-  function rgBuildRenderPassDesc(
-    state: ExecutorState,
-    pass: RenderGraphPassSpec,
-    frameExt: Record<string, ExternalTargetBinding> | undefined, frameCtx: RenderGraphFrameContext | undefined, inlineTiming: boolean
-  ): Record<string, unknown> {
-    const colorAttachments: any[] = [];
-    let depthStencilAttachment: any = undefined;
-    for (const edge of pass.edges || []) {
-      if (edge.access === "read") continue;
-      const desc = state.plan.targets[edge.target];
-      const binding = rgLookupBinding(state, edge.target, frameExt);
-      if (!desc || !binding?.view) throw new Error("missing attachment: " + edge.target);
-      if (desc.kind === "depth") {
-        depthStencilAttachment = {
-          view: binding.view,
-          depthLoadOp: edge.loadOp || "clear",
-          depthStoreOp: edge.storeOp || "store",
-          depthClearValue: typeof desc.clearDepth === "number" ? desc.clearDepth : 1.0,
-        };
-      } else {
-        const [r = 0, g = 0, b = 0, a = 1] = desc.clearColor || [];
-        colorAttachments.push({
-          view: binding.view,
-          loadOp: edge.loadOp || "clear",
-          storeOp: edge.storeOp || "store",
-          clearValue: { r, g, b, a },
-        });
-      }
-    }
-    const passDesc: Record<string, unknown> = { label: pass.label || (state.prefix + pass.name), colorAttachments };
-    const writes = rgOwnValue(frameCtx?.timestampWrites, pass.name) || pass.timestampWrites; if (writes && !inlineTiming) passDesc.timestampWrites = writes;
-    if (depthStencilAttachment) passDesc.depthStencilAttachment = depthStencilAttachment;
-    return passDesc;
+  function rgBuildRenderPassDesc(state: ExecutorState, pass: RenderGraphPassSpec, frameExt: Record<string, ExternalTargetBinding> | undefined, frameCtx: RenderGraphFrameContext | undefined, inlineTiming: boolean): Record<string, unknown> {
+    return rgRefreshPassDescriptor(state, pass, frameExt, frameCtx, inlineTiming);
   }
 
   function rgBundleDescriptor(state: ExecutorState, pass: RenderGraphPassSpec): Record<string, unknown> {
@@ -748,7 +704,6 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
 
   function createExecutor(deviceOrResources: any, initialPlan: CompiledRenderGraphPlan, opts?: RenderGraphExecutorOptions): RenderGraphExecutor {
     const resolveDevice = (): any => (typeof deviceOrResources === "function" ? deviceOrResources().device : (deviceOrResources.device || deviceOrResources));
-
     const plan = executorPlan(initialPlan);
     const state: ExecutorState = {
       disposed: false,
@@ -760,6 +715,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
       bindings: Object.create(null),
       externalTargets: Object.create(null),
       bundleCache: new Map(),
+      pd: new Map(),
       executionReport: { executedPasses: [], skippedPasses: [], passCount: 0, telemetry: plan.telemetry },
       frameContext: {},
     };
@@ -871,12 +827,37 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     };
   }
 
-  (window as any).__gosx_scene3d_rendergraph_wgpu_api = {
-    compile,
-    validateAcyclicOrder,
-    createExecutor,
-  };
+  (window as any).__gosx_scene3d_rendergraph_wgpu_api = { compile, validateAcyclicOrder, createExecutor };
 })();
+interface RenderPassDescriptorScratch { descriptor: Record<string, unknown>; colorAttachments: any[]; da: Record<string, unknown>; }
+interface RgPassState { prefix: string; plan: CompiledRenderGraphPlan; bindings: Record<string, { texture: any; view: any }>; externalTargets: Record<string, ExternalTargetBinding>; pd: Map<string, RenderPassDescriptorScratch>; }
+function rgRefreshPassDescriptor(state: RgPassState, pass: RenderGraphPassSpec, frameExt: Record<string, ExternalTargetBinding> | undefined, frameCtx: RenderGraphFrameContext | undefined, inlineTiming: boolean): Record<string, unknown> {
+  let s = state.pd.get(pass.name);
+  if (!s) {
+    const colorAttachments: any[] = [];
+    s = { descriptor: { label: pass.label || (state.prefix + pass.name), colorAttachments }, colorAttachments, da: { view: null, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 1 } };
+    state.pd.set(pass.name, s);
+  }
+  let ci = 0, hd = false;
+  for (const e of pass.edges || []) {
+    if (e.access === "read") continue;
+    const t = state.plan.targets[e.target], b = rgOwnValue(frameExt, e.target) || rgOwnValue(state.externalTargets, e.target) || state.bindings[e.target];
+    if (!t || !b?.view) throw new Error("missing attachment: " + e.target);
+    if (t.kind === "depth") {
+      const d = s.da; d.view = b.view; d.depthLoadOp = e.loadOp || "clear"; d.depthStoreOp = e.storeOp || "store"; d.depthClearValue = typeof t.clearDepth === "number" ? t.clearDepth : 1; hd = true;
+    } else {
+      let a = s.colorAttachments[ci] as any;
+      if (!a) s.colorAttachments[ci] = a = { view: null, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } };
+      const c = t.clearColor; a.view = b.view; a.loadOp = e.loadOp || "clear"; a.storeOp = e.storeOp || "store";
+      a.clearValue.r = c?.[0] ?? 0; a.clearValue.g = c?.[1] ?? 0; a.clearValue.b = c?.[2] ?? 0; a.clearValue.a = c?.[3] ?? 1; ci++;
+    }
+  }
+  s.colorAttachments.length = ci; s.descriptor.label = pass.label || (state.prefix + pass.name); delete s.descriptor.timestampWrites;
+  const w = rgOwnValue(frameCtx?.timestampWrites, pass.name) || pass.timestampWrites;
+  if (w && !inlineTiming) s.descriptor.timestampWrites = w;
+  if (hd) s.descriptor.depthStencilAttachment = s.da; else delete s.descriptor.depthStencilAttachment;
+  return s.descriptor;
+}
 
 // Detach descriptors before validation. The timestamp dictionary is shallow
 // so the device's GPUQuerySet stays live and retains its identity.

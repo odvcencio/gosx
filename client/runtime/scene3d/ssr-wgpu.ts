@@ -102,7 +102,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let depthNormal = ssrViewNormal(uv, px, dims, viewPos); let encodedNormal = nr.xyz * 2.0 - 1.0; let viewNormal = normalize(select(depthNormal, encodedNormal, params.settings2.w > 0.5 && length(nr.xyz) > 1e-4));",
   "    let V = normalize(viewPos);",
   "    let R = normalize(reflect(V, viewNormal));",
-  "    if (R.z > 0.35) { return vec4f(0.0, 0.0, 0.0, 0.0); }",
+  "    if (R.z >= 0.45) { return vec4f(0.0, 0.0, 0.0, 0.0); }",
   "    let maxDist = clamp(params.settings0.x, 0.5, 256.0);",
   "    let thickness = max(params.settings0.y, 0.005);",
   "    let maxSteps = i32(clamp(params.settings1.x, 4.0, 64.0));",
@@ -174,7 +174,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let distW = 1.0 - smoothstep(maxDist * 0.65, maxDist, hitT);",
   "    let NoV = clamp(dot(viewNormal, -V), 0.0, 1.0);",
   "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
-  "    let rFade = 1.0 - smoothstep(params.settings0.z * 0.7, max(params.settings0.z, 0.05), surfRough); let confidence = clamp(edgeW * distW * fresnel * rFade, 0.0, 1.0);",
+  "    let rFade = 1.0 - smoothstep(params.settings0.z * 0.7, max(params.settings0.z, 0.05), surfRough); let confidence = clamp(edgeW * distW * fresnel * rFade * smoothstep(0.45, 0.15, R.z), 0.0, 1.0);",
   "    return vec4f(hitUV.x, hitUV.y, surfRough, confidence);",
   "}",
 ].join("\n");

@@ -413,6 +413,93 @@ func DefaultScope() Scope {
 	}
 }
 
+const inventoryCacheLimit = 4
+
+var inventoryResultCache = struct {
+	sync.Mutex
+	entries map[string]*Inventory
+	order   []string
+}{entries: make(map[string]*Inventory)}
+
+// repositoryInventoryStamp fingerprints filesystem metadata rather than file
+// contents. Inventory collection itself hashes/parses the inputs; the stamp is
+// only a cheap way to know whether a completed immutable result is reusable.
+func repositoryInventoryStamp(root string) (string, error) {
+	h := sha256.New()
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00%d\x00%d\x00", rel, info.Mode(), info.Size(), info.ModTime().UnixNano())
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			io.WriteString(h, target)
+			io.WriteString(h, "\x00")
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func cachedInventory(key string) *Inventory {
+	inventoryResultCache.Lock()
+	defer inventoryResultCache.Unlock()
+	inv := inventoryResultCache.entries[key]
+	if inv == nil {
+		return nil
+	}
+	return cloneCachedInventory(inv)
+}
+
+func cacheInventory(key string, inv *Inventory) {
+	immutable := cloneCachedInventory(inv)
+	inventoryResultCache.Lock()
+	defer inventoryResultCache.Unlock()
+	if _, exists := inventoryResultCache.entries[key]; !exists {
+		inventoryResultCache.order = append(inventoryResultCache.order, key)
+	}
+	inventoryResultCache.entries[key] = immutable
+	for len(inventoryResultCache.order) > inventoryCacheLimit {
+		oldest := inventoryResultCache.order[0]
+		copy(inventoryResultCache.order, inventoryResultCache.order[1:])
+		inventoryResultCache.order[len(inventoryResultCache.order)-1] = ""
+		inventoryResultCache.order = inventoryResultCache.order[:len(inventoryResultCache.order)-1]
+		delete(inventoryResultCache.entries, oldest)
+	}
+}
+
+func cloneCachedInventory(inv *Inventory) *Inventory {
+	data, err := json.Marshal(inv)
+	if err != nil {
+		panic(fmt.Sprintf("clone inventory: %v", err))
+	}
+	var clone Inventory
+	if err := json.Unmarshal(data, &clone); err != nil {
+		panic(fmt.Sprintf("clone inventory: %v", err))
+	}
+	return &clone
+}
+
+func setInventoryGeneratedAt(inv *Inventory, generatedAt time.Time) {
+	stamp := generatedAt.UTC().Format(time.RFC3339)
+	inv.GeneratedAt = stamp
+	inv.Manifest.GeneratedAt = stamp
+}
+
 func Collect(ctx context.Context, opts CollectOptions) (*Inventory, error) {
 	root := opts.RepoRoot
 	if root == "" {
@@ -422,9 +509,18 @@ func Collect(ctx context.Context, opts CollectOptions) (*Inventory, error) {
 	if err != nil {
 		return nil, err
 	}
+	stamp, err := repositoryInventoryStamp(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	cacheKey := fmt.Sprintf("%s\x00%s\x00%t\x00%t", absRoot, stamp, opts.Git, opts.Canopy)
 	generatedAt := opts.GeneratedAt
 	if generatedAt.IsZero() {
 		generatedAt = time.Now().UTC()
+	}
+	if cached := cachedInventory(cacheKey); cached != nil {
+		setInventoryGeneratedAt(cached, generatedAt)
+		return cached, nil
 	}
 
 	inv := &Inventory{
@@ -496,6 +592,7 @@ func Collect(ctx context.Context, opts CollectOptions) (*Inventory, error) {
 		fillCanopy(ctx, absRoot, inv)
 	}
 	fillDrift(inv)
+	cacheInventory(cacheKey, inv)
 	return inv, nil
 }
 

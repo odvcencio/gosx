@@ -1,0 +1,201 @@
+package scene
+
+import (
+	"math"
+	"strings"
+)
+
+const cycloramaNodeID = "__gosx_cyclorama"
+
+// CycloramaOptions configures the studio sweep produced by CycloramaFloor.
+// Radius is the flat floor's radial extent and the cove's bend radius; Height
+// is the total height of the back sweep. FadeStart and FadeEnd are normalized
+// radial-fade controls, and are retained as material uniforms for renderers
+// that provide the soft shadow-catcher treatment.
+type CycloramaOptions struct {
+	Radius          float64
+	Height          float64
+	CurveSegments   int
+	BackgroundColor string
+	ShadowStrength  float64
+	FadeStart       float64
+	FadeEnd         float64
+	Roughness       float64
+}
+
+// CycloramaFloor returns a smooth, radial studio cyclorama. The floor, cove,
+// and back wall share a single indexed surface so the studio sweep has no seam.
+// It receives (but does not cast) shadows, and carries the fade controls as
+// uniforms alongside its standard PBR finish.
+func CycloramaFloor(opts CycloramaOptions) Mesh {
+	opts = normalizeCycloramaOptions(opts)
+	geometry := cycloramaGeometry(opts)
+	material := CustomMaterial{
+		StandardMaterial: StandardMaterial{
+			Color:       opts.BackgroundColor,
+			Roughness:   opts.Roughness,
+			DoubleSided: Bool(true),
+		},
+		Uniforms: map[string]any{
+			"shadowStrength": opts.ShadowStrength,
+			"fadeStart":      opts.FadeStart,
+			"fadeEnd":        opts.FadeEnd,
+		},
+	}
+	return Mesh{
+		ID:            cycloramaNodeID,
+		Geometry:      geometry,
+		Material:      material,
+		ReceiveShadow: true,
+		CastShadow:    false,
+	}
+}
+
+// ApplyStudioCyclorama replaces only the reserved cyclorama mesh in props.
+// Calling it repeatedly with the same options is deterministic; every other
+// authored graph node and every non-graph Props field is left untouched.
+func ApplyStudioCyclorama(props *Props, opts CycloramaOptions) {
+	if props == nil {
+		return
+	}
+	nodes := props.Graph.Nodes[:0]
+	for _, node := range props.Graph.Nodes {
+		if mesh, ok := node.(Mesh); ok && mesh.ID == cycloramaNodeID {
+			continue
+		}
+		if mesh, ok := node.(*Mesh); ok && mesh != nil && mesh.ID == cycloramaNodeID {
+			continue
+		}
+		nodes = append(nodes, node)
+	}
+	props.Graph.Nodes = append(nodes, CycloramaFloor(opts))
+}
+
+func normalizeCycloramaOptions(opts CycloramaOptions) CycloramaOptions {
+	if !positiveFinite(opts.Radius) {
+		opts.Radius = 2.5
+	}
+	if !positiveFinite(opts.Height) {
+		opts.Height = 4
+	}
+	if opts.CurveSegments <= 0 {
+		opts.CurveSegments = 24
+	}
+	if opts.CurveSegments < 4 {
+		opts.CurveSegments = 4
+	} else if opts.CurveSegments > 128 {
+		opts.CurveSegments = 128
+	}
+	if strings.TrimSpace(opts.BackgroundColor) == "" {
+		opts.BackgroundColor = "#f4f1eb"
+	}
+	if !positiveFinite(opts.Roughness) {
+		opts.Roughness = 0.92
+	}
+	if opts.Roughness > 1 {
+		opts.Roughness = 1
+	}
+	if !cycloramaFinite(opts.ShadowStrength) || opts.ShadowStrength <= 0 {
+		opts.ShadowStrength = 0.28
+	}
+	if opts.ShadowStrength > 1 {
+		opts.ShadowStrength = 1
+	}
+	if !cycloramaFinite(opts.FadeStart) || opts.FadeStart <= 0 {
+		opts.FadeStart = 0.62
+	}
+	if !cycloramaFinite(opts.FadeEnd) || opts.FadeEnd <= 0 {
+		opts.FadeEnd = 1
+	}
+	if opts.FadeStart > 1 {
+		opts.FadeStart = 1
+	}
+	if opts.FadeEnd > 1 {
+		opts.FadeEnd = 1
+	}
+	if opts.FadeEnd <= opts.FadeStart {
+		opts.FadeStart = 0.62
+		opts.FadeEnd = 1
+	}
+	return opts
+}
+
+type cycloramaProfile struct {
+	radius  float64
+	height  float64
+	normalR float64
+	normalY float64
+}
+
+func cycloramaGeometry(opts CycloramaOptions) BufferGeometry {
+	// Extend the flat deck radially to Radius, then make a quarter-circle cove
+	// of that radius before rising into the upright. A shorter Height trims the
+	// curve at the requested top rather than creating a discontinuous ledge.
+	floorSegments := max(8, opts.CurveSegments)
+	profiles := make([]cycloramaProfile, 0, floorSegments+opts.CurveSegments+1)
+	for i := 0; i <= floorSegments; i++ {
+		r := opts.Radius * float64(i) / float64(floorSegments)
+		profiles = append(profiles, cycloramaProfile{radius: r, normalY: 1})
+	}
+	curveHeight := math.Min(opts.Radius, opts.Height)
+	curveAngle := math.Acos(clamp(1-curveHeight/opts.Radius, -1, 1))
+	for i := 1; i <= opts.CurveSegments; i++ {
+		angle := curveAngle * float64(i) / float64(opts.CurveSegments)
+		profiles = append(profiles, cycloramaProfile{
+			radius:  opts.Radius + opts.Radius*math.Sin(angle),
+			height:  opts.Radius * (1 - math.Cos(angle)),
+			normalR: -math.Sin(angle),
+			normalY: math.Cos(angle),
+		})
+	}
+	wallRadius := profiles[len(profiles)-1].radius
+	if opts.Height > curveHeight {
+		profiles = append(profiles, cycloramaProfile{radius: wallRadius, height: opts.Height, normalR: -1})
+	}
+
+	angularSegments := min(256, max(32, opts.CurveSegments*4))
+	count := len(profiles) * angularSegments
+	geometry := BufferGeometry{
+		Positions: make([]float64, 0, count*3),
+		Normals:   make([]float64, 0, count*3),
+		UVs:       make([]float64, 0, count*2),
+		Indices:   make([]int, 0, (len(profiles)-1)*angularSegments*6),
+	}
+	uvDenominator := opts.Radius*2 + opts.Height
+	for _, profile := range profiles {
+		for segment := 0; segment < angularSegments; segment++ {
+			angle := 2 * math.Pi * float64(segment) / float64(angularSegments)
+			cosAngle, sinAngle := math.Cos(angle), math.Sin(angle)
+			geometry.Positions = append(geometry.Positions,
+				profile.radius*cosAngle, profile.height, profile.radius*sinAngle,
+			)
+			geometry.Normals = append(geometry.Normals,
+				profile.normalR*cosAngle, profile.normalY, profile.normalR*sinAngle,
+			)
+			geometry.UVs = append(geometry.UVs,
+				float64(segment)/float64(angularSegments), (profile.radius+profile.height)/uvDenominator,
+			)
+		}
+	}
+	for profileIndex := 0; profileIndex < len(profiles)-1; profileIndex++ {
+		for segment := 0; segment < angularSegments; segment++ {
+			next := (segment + 1) % angularSegments
+			a := profileIndex*angularSegments + segment
+			b := (profileIndex+1)*angularSegments + segment
+			c := profileIndex*angularSegments + next
+			d := (profileIndex+1)*angularSegments + next
+			// Profile × azimuth ordering gives outward-facing (interior-side)
+			// normals for a floor that is viewed from inside the sweep.
+			geometry.Indices = append(geometry.Indices, a, c, b, c, d, b)
+		}
+	}
+	return geometry
+}
+
+func positiveFinite(v float64) bool {
+	return cycloramaFinite(v) && v > 0
+}
+
+func cycloramaFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}

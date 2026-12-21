@@ -1325,6 +1325,11 @@ type EnvironmentIR struct {
 	FloatingOrigin    *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
 	WorldStream       *WorldStreamConfig      `json:"worldStream,omitempty"`
 	PipelineIDBCache  *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	StudioIBL         *StudioIBLConfig        `json:"studioIBL,omitempty"`
+	PlanarReflector   *PlanarReflectorConfig  `json:"planarReflector,omitempty"`
+	SelenaEffect      *SelenaEffectConfig     `json:"selenaEffect,omitempty"`
+	SelenaPostChain   *SelenaPostChainConfig  `json:"selenaPostChain,omitempty"`
+	FrameGraph        *FrameGraphConfig       `json:"frameGraph,omitempty"`
 	AreaLights        []AreaLight             `json:"areaLights,omitempty"`
 	Transition        TransitionIR            `json:"transition,omitzero"`
 	InState           map[string]any          `json:"inState,omitempty"`
@@ -3919,6 +3924,11 @@ func (item EnvironmentIR) IsZero() bool {
 		item.FloatingOrigin == nil &&
 		item.WorldStream == nil &&
 		item.PipelineIDBCache == nil &&
+		item.StudioIBL == nil &&
+		item.PlanarReflector == nil &&
+		item.SelenaEffect == nil &&
+		item.SelenaPostChain == nil &&
+		item.FrameGraph == nil &&
 		len(item.AreaLights) == 0 &&
 		item.Transition.IsZero() &&
 		len(item.InState) == 0 &&
@@ -4014,6 +4024,21 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 	if item.PipelineIDBCache != nil {
 		record["pipelineIDBCache"] = item.PipelineIDBCache
 	}
+	if item.StudioIBL != nil {
+		record["studioIBL"] = item.StudioIBL
+	}
+	if item.PlanarReflector != nil {
+		record["planarReflector"] = item.PlanarReflector
+	}
+	if item.SelenaEffect != nil {
+		record["selenaEffect"] = item.SelenaEffect
+	}
+	if item.SelenaPostChain != nil {
+		record["selenaPostChain"] = item.SelenaPostChain
+	}
+	if item.FrameGraph != nil {
+		record["frameGraph"] = item.FrameGraph
+	}
 	if len(item.AreaLights) > 0 {
 		record["areaLights"] = item.AreaLights
 	}
@@ -4060,6 +4085,11 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		FloatingOrigin:    normalizeFloatingOriginConfig(environment.FloatingOrigin),
 		WorldStream:       normalizeWorldStreamConfig(environment.WorldStream),
 		PipelineIDBCache:  cloneEnabledConfig(environment.PipelineIDBCache, (*PipelineIDBCacheConfig).IsEnabled),
+		StudioIBL:         cloneEnabledConfig(environment.StudioIBL, (*StudioIBLConfig).IsEnabled),
+		PlanarReflector:   cloneEnabledConfig(environment.PlanarReflector, (*PlanarReflectorConfig).IsEnabled),
+		SelenaEffect:      cloneEnabledConfig(environment.SelenaEffect, (*SelenaEffectConfig).IsEnabled),
+		SelenaPostChain:   cloneEnabledConfig(environment.SelenaPostChain, (*SelenaPostChainConfig).IsEnabled),
+		FrameGraph:        cloneEnabledConfig(environment.FrameGraph, (*FrameGraphConfig).IsEnabled),
 		AreaLights:        normalizeAreaLights(environment.AreaLights),
 		Transition:        lowerTransition(environment.Transition),
 		InState:           environment.InState.legacyProps(),

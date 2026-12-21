@@ -84,11 +84,10 @@ type HTMLResponse struct {
 // WriteHTML writes an HTML response and, when possible, streams deferred
 // fragments after the initial shell has been flushed.
 //
-// It renders the node before it touches the response headers, so the ETag can
-// describe the body. A conditional request that matches the validator returns
-// 304 and no body. That costs one render, which is the price of an honest
-// content-derived validator: the server cannot know the body is unchanged
-// without producing it.
+// It renders the node before it touches the response headers when deriving a
+// body validator. A conditional request that matches the validator returns 304
+// and no body. Ordinary non-cacheable responses without a base path can render
+// directly to the writer because they need no complete-body validator.
 func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 	if res.StreamShell || !res.Head.IsZero() || !res.Shell.IsZero() || res.BodyFunc != nil {
 		StreamShell(w, res)
@@ -106,13 +105,26 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 		res.Cache.SetPolicy(NoStoreCache())
 	}
 
-	html := basepath.HTML(basepath.FromRequest(res.Request), gosx.RenderHTML(res.Node))
+	basePath := basepath.FromRequest(res.Request)
 	streaming := res.Deferred != nil && res.Deferred.HasDeferred()
 	if streaming {
 		disableCompressedBodyCache(w)
 	}
+	cacheShouldApply, sharedCacheable := false, false
+	if res.Cache != nil {
+		cacheShouldApply = res.Cache.shouldApply()
+		sharedCacheable = res.Cache.SharedCacheable()
+	}
+	if !streaming && basePath == "" && !cacheShouldApply && !sharedCacheable {
+		copyHeaders(w.Header(), res.Headers)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		_ = markup.RenderHTMLTo(w, res.Node)
+		return
+	}
 
-	if res.Cache.SharedCacheable() {
+	html := basepath.HTML(basePath, gosx.RenderHTML(res.Node))
+	if sharedCacheable {
 		// Handler and layout nodes can capture the request nonce before they mark
 		// the response shared-cacheable. Remove that exact rendered attribute
 		// from the completed document before hashing or writing it; the remaining
@@ -126,7 +138,7 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 
 	// Run before copyHeaders, which snapshots res.Headers, and before the
 	// Content-Type set, which a 304 must not carry.
-	if res.Cache.shouldApply() {
+	if cacheShouldApply {
 		// A streamed response has no complete body yet, so report no body and
 		// keep the request-derived validator. See ApplyCacheHeadersForBody.
 		if !streaming {
@@ -162,7 +174,7 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 
 	ctx := res.streamContext()
 	blocks := res.Deferred.snapshot()
-	drainDeferredChunks(ctx, w, flusher, res.Nonce, basepath.FromRequest(res.Request), startDeferredBlocks(ctx, blocks), nil, len(blocks))
+	drainDeferredChunks(ctx, w, flusher, res.Nonce, basePath, startDeferredBlocks(ctx, blocks), nil, len(blocks))
 	if marked && ctx.Err() == nil {
 		io.WriteString(w, suffix)
 	}
@@ -369,6 +381,9 @@ func stripResponseNonceAttribute(markup, nonce string) string {
 		return markup
 	}
 	nonceAttr := gosx.RenderAttrs(gosx.Attrs(gosx.Attr("nonce", nonce)))
+	if !strings.Contains(markup, nonceAttr) {
+		return markup
+	}
 	return strings.ReplaceAll(markup, nonceAttr, "")
 }
 

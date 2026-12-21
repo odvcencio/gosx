@@ -307,3 +307,18 @@ func TestStreamCancellationStopsDeferredWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestStripResponseNonceAttributeAvoidsAbsentAndPreservesEscapedNonces(t *testing.T) {
+	unchanged := "<main>unchanged</main>"
+	got := stripResponseNonceAttribute(unchanged, "missing")
+	if got != unchanged {
+		t.Fatal("absent nonce should return the original markup")
+	}
+
+	nonce := `n&"once`
+	nonceAttr := gosx.RenderAttrs(gosx.Attrs(gosx.Attr("nonce", nonce)))
+	got = stripResponseNonceAttribute("<script"+nonceAttr+">x</script>", nonce)
+	if got != "<script>x</script>" {
+		t.Fatalf("escaped nonce attribute was not stripped: %q", got)
+	}
+}

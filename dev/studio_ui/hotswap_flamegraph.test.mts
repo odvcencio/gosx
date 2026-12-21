@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {normalizeFrame} from './profiler.mts';
+import {normalizeFrame, buildGPUFlamegraphModel, renderGPUFlamegraphHTML, mapTimestampSlotsToPasses} from './profiler.mts';
 import {evaluateTracks, buildPreviewBundle} from './session.mts';
 import {trackDuration} from './timeline.mts';
 import {serializeScenePatch} from './presets.mts';
@@ -51,4 +51,20 @@ test('Selena compiler responses remain guarded by the app generation check', asy
 // Make sure the test patch schema remains compatible with the live preview bundle.
 test('empty session patch can be serialized for a connected scene', () => {
   assert.match(serializeScenePatch({sceneId: 'scene', edits: [], graph: null, tracks: []}), /"sceneId":"scene"/);
+});
+
+test('live hot-swap waterfall consumes mapped GPU timestamps and renders safely', () => {
+  const passes = mapTimestampSlotsToPasses([0, 2500000, 2500000, 9000000]);
+  const model = buildGPUFlamegraphModel(passes, Array.from({length: 75}, (_, i) => i + 1));
+  assert.deepEqual(model.bars.map(bar => bar.stage), ['Skin', 'Shadow/VSM']);
+  assert.deepEqual(model.sparkline, Array.from({length: 60}, (_, i) => i + 16));
+  assert.equal(model.bars[1].startMs, 2.5);
+  const html = renderGPUFlamegraphHTML({...model, bars: [...model.bars, {
+    stage: 'Selena <script>alert("x")</script>', startMs: 9, durationMs: 1, overBudget: false,
+  }]});
+  assert.match(html, /pf-flamegraph pf-gpu-waterfall/);
+  assert.match(html, /pf-budget-120hz/);
+  assert.match(html, /pf-budget-60hz/);
+  assert.match(html, /&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>alert/);
 });

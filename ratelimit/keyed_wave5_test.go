@@ -24,8 +24,8 @@ func TestKeyedMinExpiresTracksCapacityAndReclaimsExpired(t *testing.T) {
 	if !limiter.Allow("c", 1, time.Second) {
 		t.Fatal("expected c to succeed after a expired")
 	}
-	if len(limiter.entries) != 2 {
-		t.Fatalf("entries = %d, want 2", len(limiter.entries))
+	if limiter.entryCount() != 2 {
+		t.Fatalf("entries = %d, want 2", limiter.entryCount())
 	}
 
 	big := NewKeyed(100, func() time.Time { return now })

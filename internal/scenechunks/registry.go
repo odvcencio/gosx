@@ -27,6 +27,9 @@ const (
 	VisBufferTile    = "visbuffer-tile"
 	RadianceCascades = "radiance-cascades"
 	Optics           = "optics"
+	StudioIBL        = "studio-ibl"
+	PlanarReflector  = "planar-reflector"
+	SelenaEffect     = "selena-effect"
 )
 
 // Spec describes a chunk, its browser contract and the scene content using it.
@@ -265,6 +268,19 @@ func specs() []Spec {
 			chunk(Optics, "__gosx_scene3d_optics_tonemap_api", "", "optics.enabled or toneMapping agx/pbr-neutral", 16, 25, true,
 				"../runtime/scene3d/optics-tonemap-wgpu.mts",
 				"../runtime/scene3d/optics-tonemap-bridge.ts"),
+			chunk("selena-effect", "__gosx_scene3d_selena_effect_api", "", "environment.selenaEffect, environment.selenaPostChain or environment.frameGraph", 19, 28, true,
+				"../runtime/scene3d/selena-effect-wgpu.mts",
+				"../runtime/scene3d/selena-effect-bridge.ts",
+				"../runtime/scene3d/webgpu-frame-graph.mts",
+				"../runtime/scene3d/flagship-pipeline.mts",
+				"../runtime/scene3d/flagship-pipeline-bridge.ts",
+				"../runtime/scene3d/selena-effect-entry.ts"),
+			chunk("planar-reflector", "__gosx_scene3d_planar_reflector_api", "", "environment.planarReflector.enabled", 18, 27, true,
+				"../runtime/scene3d/planar-reflector-wgpu.mts",
+				"../runtime/scene3d/planar-reflector-bridge.ts"),
+			chunk("studio-ibl", "__gosx_scene3d_studio_ibl_api", "", "environment.studioIBL.enabled", 17, 26, true,
+				"../runtime/scene3d/studio-ibl-wgpu.mts",
+				"../runtime/scene3d/studio-ibl-bridge.ts"),
 			chunk("model-preparation", "__gosx_scene3d_model_preparation_api", "", "modelPreparation", 0, 0, false,
 				"../runtime/scene3d/model-preparation.ts"),
 			chunk("timeline", "__gosx_scene3d_api.timeline", "", "timelines", 0, 0, false,

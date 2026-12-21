@@ -321,6 +321,10 @@ export function createWebGPUSplatPass(
   let sortDirty = true, lastSortedCount = -1, useRelit = false;
   const lastSortKey = new Float32Array(36);
   lastSortKey.fill(Number.NaN);
+  const latestCullViewProj = new Float64Array(16);
+  const latestCullView = new Float64Array(16);
+  const latestCullFocal = new Float64Array(2);
+  const latestCullViewport = new Float64Array(2);
   let latestCullInput: { viewProj: Float64Array; view: Float64Array; focal: Float64Array; viewport: Float64Array; count: number; ranges?: SplatPageRange[] } | null = null;
 
   const visibleCountBuffer = makeBuffer('gaussian-splat-visible-count', 4, storage | copyDst | usage('COPY_SRC', 4));
@@ -620,11 +624,19 @@ export function createWebGPUSplatPass(
       }
       sortDirty = false; lastSortedCount = n;
       for (let i = 0; i < lastSortKey.length; i++) lastSortKey[i] = keyParams[i + 4]!;
+      for (let i = 0; i < 16; i++) {
+        latestCullViewProj[i] = Number(viewProj[i] ?? 0);
+        latestCullView[i] = Number(view[i] ?? 0);
+      }
+      for (let i = 0; i < 2; i++) {
+        latestCullFocal[i] = Number(camera.focal[i] ?? 0);
+        latestCullViewport[i] = Number(camera.viewport[i] ?? 0);
+      }
       latestCullInput = {
-        viewProj: Float64Array.from({ length: 16 }, (_, i) => Number(viewProj[i] ?? 0)),
-        view: Float64Array.from({ length: 16 }, (_, i) => Number(view[i] ?? 0)),
-        focal: Float64Array.from({ length: 2 }, (_, i) => Number(camera.focal[i] ?? 0)),
-        viewport: Float64Array.from({ length: 2 }, (_, i) => Number(camera.viewport[i] ?? 0)),
+        viewProj: latestCullViewProj,
+        view: latestCullView,
+        focal: latestCullFocal,
+        viewport: latestCullViewport,
         count: n,
         ...(slots && selectedRanges ? { ranges: selectedRanges.map(({ start, count }) => ({ start, count })) } : {}),
       };

@@ -16,6 +16,10 @@ import (
 func TestLazyChunkSpecRegistry(t *testing.T) {
 	specs := LazyChunkSpecs()
 	wantKeys := scene.AllLazyFeatureKeys()
+	if len(specs) != 19 {
+		t.Fatalf("got %d lazy chunks, want 19", len(specs))
+	}
+
 	if len(specs) != len(wantKeys) {
 		t.Fatalf("len(LazyChunkSpecs()) = %d, want %d", len(specs), len(wantKeys))
 	}
@@ -63,7 +67,7 @@ func TestLazyZeroRegressionWireRuleForSimpleAndWaterScenes(t *testing.T) {
 	}{
 		{"nil", nil},
 		{"empty", map[string]bool{}},
-		{"all false", map[string]bool{"visbuffer": false, "vsm": false, "taau": false, "hair-sss": false, "gi": false, "pathtracer": false, "elio-vfx": false, "elio-synth": false}},
+		{"all false", map[string]bool{"visbuffer": false, "vsm": false, "taau": false, "hair-sss": false, "gi": false, "pathtracer": false, "elio-vfx": false, "elio-synth": false, "studio-ibl": false, "planar-reflector": false, "selena-effect": false}},
 		{"unknown key only", map[string]bool{"not-a-lazy-feature": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

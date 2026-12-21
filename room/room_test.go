@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -509,10 +510,16 @@ func TestStepAllocations(t *testing.T) {
 			defer r.mu.Unlock()
 			for range 5 {
 				r.stepLocked()
+				r.broadcasts = r.broadcasts[:0]
+				r.broadcastLinks = r.broadcastLinks[:0]
+				r.broadcastSpatial = r.broadcastSpatial[:0]
 			}
 			n := testing.AllocsPerRun(200, func() {
 				r.receiveInputLocked(p.conn.clientID, &in)
 				r.stepLocked()
+				r.broadcasts = r.broadcasts[:0]
+				r.broadcastLinks = r.broadcastLinks[:0]
+				r.broadcastSpatial = r.broadcastSpatial[:0]
 				in.First = r.tick + 1
 				_ = frame
 			})
@@ -536,6 +543,129 @@ func TestInputDecodeAllocations(t *testing.T) {
 	frame := in.Append(nil)
 	if n := testing.AllocsPerRun(200, func() { r.onFrame(p.conn.clientID, frame) }); n != 0 {
 		t.Fatalf("input frame handling allocates %v times", n)
+	}
+}
+
+type snapshotGateLink struct {
+	name       string
+	entered    chan struct{}
+	release    chan struct{}
+	releaseOne sync.Once
+	mu         sync.Mutex
+	blockNext  bool
+	ticks      []uint64
+}
+
+func (l *snapshotGateLink) id() string                      { return l.name }
+func (l *snapshotGateLink) sendReliable([]byte)             {}
+func (l *snapshotGateLink) local() *LocalConn               { return nil }
+func (l *snapshotGateLink) offerSupplemental([]byte)        {}
+func (l *snapshotGateLink) close(int, string)               {}
+func (l *snapshotGateLink) roomDirectSendReliable(f []byte) { l.sendReliable(f) }
+func (l *snapshotGateLink) roomDirectOfferSupplemental(f []byte) {
+	l.offerSupplemental(f)
+}
+func (l *snapshotGateLink) roomDirectOfferSnapshot(epoch uint64, baseline, delta []byte) {
+	l.offerSnapshot(epoch, baseline, delta)
+}
+
+func (l *snapshotGateLink) offerSnapshot(_ uint64, baseline, delta []byte) {
+	frame := delta
+	if len(frame) == 0 {
+		frame = baseline
+	}
+	var snapshot wire.Snapshot
+	valid := snapshot.Decode(frame) == nil
+
+	l.mu.Lock()
+	if valid {
+		l.ticks = append(l.ticks, snapshot.Tick)
+	}
+	block := l.blockNext
+	l.blockNext = false
+	l.mu.Unlock()
+	if block {
+		close(l.entered)
+		<-l.release
+	}
+}
+
+func (l *snapshotGateLink) arm() {
+	l.mu.Lock()
+	l.ticks = nil
+	l.blockNext = true
+	l.mu.Unlock()
+}
+
+func (l *snapshotGateLink) unblock() {
+	l.releaseOne.Do(func() { close(l.release) })
+}
+
+func TestSnapshotFanoutDoesNotBlockInputAndPreservesTickOrder(t *testing.T) {
+	s, clock := manualServer(t, Config{SnapshotEvery: 1, KeyframeEvery: 1})
+	p := connect(t, s, JoinRequest{})
+	advance(s, clock, 1100*time.Millisecond)
+	r, ok := s.Room(p.welcome.Code)
+	if !ok {
+		t.Fatal("room disappeared")
+	}
+
+	gate := &snapshotGateLink{name: "snapshot-gate", entered: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(gate.unblock)
+	r.attach(gate, -1, "")
+	gate.arm()
+
+	r.mu.Lock()
+	firstTick := r.tick + 1
+	firstAt := r.runStart + time.Duration(firstTick)*r.period
+	r.mu.Unlock()
+
+	firstDone := make(chan struct{})
+	go func() {
+		r.AdvanceTo(firstAt)
+		close(firstDone)
+	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("snapshot fanout did not reach the blocking link")
+	}
+
+	secondDone := make(chan struct{})
+	go func() {
+		r.AdvanceTo(firstAt + r.period)
+		close(secondDone)
+	}()
+	inputDone := make(chan struct{})
+	go func() {
+		in := &wire.Input{First: firstTick + 1, Count: 1}
+		in.Inputs[0] = []byte{7}
+		r.receiveInput(p.conn.clientID, in)
+		close(inputDone)
+	}()
+	select {
+	case <-inputDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("player input waited for snapshot fanout")
+	}
+
+	gate.unblock()
+	select {
+	case <-firstDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first tick did not finish after fanout was released")
+	}
+	select {
+	case <-secondDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second tick did not finish")
+	}
+
+	gate.mu.Lock()
+	ticks := append([]uint64(nil), gate.ticks...)
+	gate.mu.Unlock()
+	if len(ticks) != 2 || ticks[0] != firstTick || ticks[1] != firstTick+1 {
+		t.Fatalf("snapshot tick order = %v, want [%d %d]", ticks, firstTick, firstTick+1)
 	}
 }
 

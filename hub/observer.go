@@ -356,19 +356,36 @@ type enqueueBatch struct {
 	sampled bool
 }
 
+var fanoutClientsPool = sync.Pool{
+	New: func() any {
+		s := make([]*Client, 0, 32)
+		return &s
+	},
+}
+
 func (h *Hub) fanout(payload []byte, binary bool, predicate func(*Client) bool) (sent, dropped int) {
-	h.mu.RLock()
-	clients := make([]*Client, 0, len(h.clients))
-	for _, c := range h.clients {
-		if predicate == nil || predicate(c) {
-			clients = append(clients, c)
+	bufPtr := fanoutClientsPool.Get().(*[]*Client)
+	clients := (*bufPtr)[:0]
+	defer func() {
+		clear(clients)
+		if cap(clients) <= 4096 {
+			*bufPtr = clients[:0]
+			fanoutClientsPool.Put(bufPtr)
 		}
+	}()
+
+	h.mu.RLock()
+	for _, c := range h.clients {
+		clients = append(clients, c)
 	}
 	observed := h.observers.Load() != nil
 	h.mu.RUnlock()
 
 	if !observed {
 		for _, c := range clients {
+			if predicate != nil && !predicate(c) {
+				continue
+			}
 			accepted, full := c.enqueue(payload, binary, nil)
 			if accepted {
 				sent++
@@ -381,6 +398,9 @@ func (h *Hub) fanout(payload []byte, binary bool, predicate func(*Client) bool) 
 	}
 	var batch enqueueBatch
 	for _, c := range clients {
+		if predicate != nil && !predicate(c) {
+			continue
+		}
 		accepted, full := c.enqueue(payload, binary, &batch)
 		if accepted {
 			sent++

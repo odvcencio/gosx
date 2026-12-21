@@ -4,6 +4,7 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"reflect"
 	"strconv"
@@ -123,12 +124,12 @@ func (c *Composition) AnchorFrame(id string) (Vector3, string, bool) {
 // After validation the lowered IR is serialized once; a serialization
 // failure is returned as an error rather than dropping the scene.
 func Compile(p Props) (CompiledScene, error) {
-	compiled, _, err := compileScene(p, nil)
+	compiled, _, err := compileScene(p, nil, false)
 	return compiled, err
 }
 
 // Keep the temporary wire bytes separate from the public, retainable IR.
-func compileScene(p Props, composition *Composition) (CompiledScene, json.RawMessage, error) {
+func compileScene(p Props, composition *Composition, retainWire bool) (CompiledScene, json.RawMessage, error) {
 	validation, err := validateGraph(p.Graph.Nodes)
 	if err != nil {
 		return CompiledScene{}, nil, err
@@ -159,11 +160,26 @@ func compileScene(p Props, composition *Composition) (CompiledScene, json.RawMes
 	if p.GeometryAssets != nil {
 		delivery = p.GeometryAssets.externalize(ir)
 	}
-	wire, err := delivery.marshalWire()
+	var wire json.RawMessage
+	if retainWire {
+		wire, err = delivery.marshalWire()
+	} else {
+		err = validateWireDiscard(delivery)
+	}
 	if err != nil {
 		return CompiledScene{}, nil, fmt.Errorf("scene: serialization failed: %w", err)
 	}
 	return CompiledScene{IR: ir}, wire, nil
+}
+
+func validateWireDiscard(ir SceneIR) error {
+	type sceneIRAlias SceneIR
+	if shaderLibNeedsHoist(&ir) {
+		cloneShaderLibCollections(&ir)
+		hoistShaderLib(&ir)
+	}
+	hoistModelTemplates(&ir)
+	return json.NewEncoder(io.Discard).Encode(sceneIRAlias(ir))
 }
 
 // CheckedSpreadProps is the checked counterpart of GoSXSpreadProps: it
@@ -187,7 +203,7 @@ func CompileSpread(p Props) (map[string]any, *Composition, error) {
 }
 
 func (p Props) checkedSpreadProps(composition *Composition) (map[string]any, error) {
-	compiled, wire, err := compileScene(p, composition)
+	compiled, wire, err := compileScene(p, composition, true)
 	if err != nil {
 		return nil, err
 	}

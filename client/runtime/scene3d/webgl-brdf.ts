@@ -8,9 +8,9 @@
 // gosxDirectBRDF returns the per-light BRDF (times NdotL by the caller) and
 // writes the specular part for selective bloom; gosxImageLight returns the
 // split-sum image light. Both read the per-pixel GosxLayer and gosx* globals
-// set up once in main.
+// set up once in main. u_relief packs height source (x), UV depth (y), ORM (z).
+// Rect edges integrate in world/fitted space; LTC columns pack inv matrix + Fresnel.
 const GLSL_BRDF = `
-// x is the bound height source, y the UV depth, z selects packed ORM.
 uniform vec3 u_relief;
 float gosxDepthAt(vec2 uv, vec2 dx, vec2 dy, int source) {
     if (source == 1) return 1.0 - textureGrad(u_roughnessMap, uv, dx, dy).a;
@@ -286,8 +286,6 @@ vec4 gosxDiffuseTransmission(vec2 uv, vec4 thin, int mask) {
     return thin;
 }
 
-// Integrate the four spherical edges of a one-sided rectangle. The vector
-// stays in world space for diffuse light and in the fitted basis for GGX.
 vec3 gosxRectEdge(vec3 a, vec3 b) {
     float x = dot(a, b), y = abs(x);
     float t = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.417594 + (4.1616724 + y) * y);
@@ -303,7 +301,6 @@ float gosxRectForm(vec3 edges, vec3 n) {
     return max((l*l + dot(edges,n)) / (l + 1.0), 0.0);
 }
 #ifdef GOSX_RECT_LTC
-// Columns hold the inverse matrix coefficients and the two Fresnel weights.
 mat3x2 gosxRectFit(int index) {
     highp uvec4 fit = gosxRectLTC[index];
     return mat3x2(unpackHalf2x16(fit.x), unpackHalf2x16(fit.y), unpackHalf2x16(fit.z));

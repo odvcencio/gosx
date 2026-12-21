@@ -21,20 +21,28 @@ func (m *Manifest) WithBasePath(prefix string) *Manifest {
 	out.basePath = prefix
 	out.basePathSource = m
 	out.Runtime.Path = urlpath.URL(prefix, out.Runtime.Path)
-	out.Islands = append([]IslandEntry(nil), m.Islands...)
+	if len(m.Islands) > 0 {
+		out.Islands = append([]IslandEntry(nil), m.Islands...)
+	}
 	for i := range out.Islands {
 		out.Islands[i].ProgramRef = urlpath.URL(prefix, out.Islands[i].ProgramRef)
 	}
-	out.ComputeIslands = append([]ComputeIslandEntry(nil), m.ComputeIslands...)
+	if len(m.ComputeIslands) > 0 {
+		out.ComputeIslands = append([]ComputeIslandEntry(nil), m.ComputeIslands...)
+	}
 	for i := range out.ComputeIslands {
 		out.ComputeIslands[i].ProgramRef = urlpath.URL(prefix, out.ComputeIslands[i].ProgramRef)
 	}
-	out.Engines = append([]EngineEntry(nil), m.Engines...)
+	if len(m.Engines) > 0 {
+		out.Engines = append([]EngineEntry(nil), m.Engines...)
+	}
 	for i := range out.Engines {
 		out.Engines[i].ProgramRef = urlpath.URL(prefix, out.Engines[i].ProgramRef)
 		out.Engines[i].Props = enginePropsWithBasePath(prefix, out.Engines[i])
 	}
-	out.Hubs = append([]HubEntry(nil), m.Hubs...)
+	if len(m.Hubs) > 0 {
+		out.Hubs = append([]HubEntry(nil), m.Hubs...)
+	}
 	for i := range out.Hubs {
 		if out.Hubs[i].Path != "" {
 			out.Hubs[i].Path = urlpath.URL(prefix, out.Hubs[i].Path)
@@ -48,32 +56,41 @@ func (m *Manifest) WithBasePath(prefix string) *Manifest {
 			out.Hubs[i].Input = &copy
 		}
 	}
-	if m.Bundles != nil {
+	if len(m.Bundles) > 0 {
 		out.Bundles = make(map[string]BundleRef, len(m.Bundles))
 		for key, ref := range m.Bundles {
 			ref.Path = urlpath.URL(prefix, ref.Path)
 			out.Bundles[key] = ref
 		}
 	}
-	out.Features = append([]string(nil), m.Features...)
-	if m.LazyChunks != nil {
+	if len(m.LazyChunks) > 0 {
 		out.LazyChunks = make(map[string]string, len(m.LazyChunks))
 		for name, value := range m.LazyChunks {
 			out.LazyChunks[name] = urlpath.URL(prefix, value)
 		}
 	}
-	out.Controllers = append([]ControllerEntry(nil), m.Controllers...)
+	if len(m.Features) > 0 {
+		out.Features = append([]string(nil), m.Features...)
+	}
+	if len(m.Controllers) > 0 {
+		out.Controllers = append([]ControllerEntry(nil), m.Controllers...)
+	}
 	for i := range out.Controllers {
-		out.Controllers[i].Config.Resources = append([]controller.FetchResource(nil), m.Controllers[i].Config.Resources...)
+		if len(m.Controllers[i].Config.Resources) > 0 {
+			out.Controllers[i].Config.Resources = append([]controller.FetchResource(nil), m.Controllers[i].Config.Resources...)
+		}
 		for j := range out.Controllers[i].Config.Resources {
 			r := &out.Controllers[i].Config.Resources[j]
 			r.URL = urlpath.URL(prefix, r.URL)
 		}
 	}
-	if m.TextureVariants != nil {
+	if len(m.TextureVariants) > 0 {
 		out.TextureVariants = make(map[string][]ManifestVariantRef, len(m.TextureVariants))
 		for key, refs := range m.TextureVariants {
-			copies := append([]ManifestVariantRef(nil), refs...)
+			copies := refs
+			if len(refs) > 0 {
+				copies = append([]ManifestVariantRef(nil), refs...)
+			}
 			for i := range copies {
 				copies[i].URI = urlpath.URL(prefix, copies[i].URI)
 			}

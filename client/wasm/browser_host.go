@@ -357,10 +357,27 @@ func (r *browserHostReceiver) focusMove(selector string, direction int) bool {
 }
 
 func (r *browserHostReceiver) activate(selector string) {
-	candidates := r.visibleElements(selector, "click")
-	if len(candidates) > 0 {
-		candidates[0].Call("click")
+	if element, ok := r.firstVisibleElement(selector, "click"); ok {
+		element.Call("click")
 	}
+}
+
+func (r *browserHostReceiver) firstVisibleElement(selector, method string) (js.Value, bool) {
+	root, ok := r.root()
+	if !ok || root.Get("querySelectorAll").Type() != js.TypeFunction {
+		return js.Undefined(), false
+	}
+	if browserMatchingElement(root, selector, method) {
+		return root, true
+	}
+	list := root.Call("querySelectorAll", selector)
+	for i := 0; i < list.Get("length").Int(); i++ {
+		element := list.Index(i)
+		if browserElementOwnedByRoot(element, root) && browserElementVisible(element) && element.Get(method).Type() == js.TypeFunction {
+			return element, true
+		}
+	}
+	return js.Undefined(), false
 }
 
 func (r *browserHostReceiver) visibleElements(selector, method string) []js.Value {

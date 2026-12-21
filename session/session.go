@@ -139,10 +139,16 @@ type Options struct {
 type Manager struct {
 	secret          []byte
 	previousSecrets [][]byte
+	v3Keys          []sessionV3Keys // immutable key material derived once for current and previous secrets
 	opts            Options
 	now             func() time.Time
 	startedAt       time.Time
 	origin          *originPolicy
+}
+
+type sessionV3Keys struct {
+	encryption []byte
+	signing    []byte
 }
 
 type sessionEnvelope struct {
@@ -225,9 +231,24 @@ func New(secret string, opts Options) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	secretBytes := []byte(secret)
+	previousSecrets := normalizePreviousSecrets(opts.PreviousSecrets)
+	v3Keys := make([]sessionV3Keys, 1+len(previousSecrets))
+	for i := range v3Keys {
+		keySecret := secretBytes
+		if i > 0 {
+			keySecret = previousSecrets[i-1]
+		}
+		keys, err := deriveSessionV3Keys(keySecret)
+		if err != nil {
+			return nil, err
+		}
+		v3Keys[i] = keys
+	}
 	return &Manager{
-		secret:          []byte(secret),
-		previousSecrets: normalizePreviousSecrets(opts.PreviousSecrets),
+		secret:          secretBytes,
+		previousSecrets: previousSecrets,
+		v3Keys:          v3Keys,
 		opts:            opts,
 		now:             time.Now,
 		startedAt:       time.Now(),
@@ -550,8 +571,11 @@ func (s *Store) Set(key string, value any) {
 
 // Delete removes a session value.
 func (s *Store) Delete(key string) {
-	if s == nil || s.values == nil {
+	if s == nil {
 		return
+	}
+	if s.values == nil {
+		s.values = make(map[string]any)
 	}
 	delete(s.values, key)
 	s.dirty = true
@@ -698,10 +722,7 @@ func (s *Store) ensureCSRFToken() string {
 
 func (m *Manager) load(r *http.Request) *Store {
 	store := &Store{
-		manager:         m,
-		values:          make(map[string]any),
-		incomingFlashes: make(map[string][]any),
-		outgoingFlashes: make(map[string][]any),
+		manager: m,
 	}
 
 	if r == nil {
@@ -722,13 +743,7 @@ func (m *Manager) load(r *http.Request) *Store {
 	}
 	store.existing = true
 	store.values = envelope.Values
-	if store.values == nil {
-		store.values = make(map[string]any)
-	}
 	store.incomingFlashes = envelope.Flashes
-	if store.incomingFlashes == nil {
-		store.incomingFlashes = make(map[string][]any)
-	}
 	if len(store.incomingFlashes) > 0 {
 		store.dirty = true
 	}
@@ -756,16 +771,12 @@ func (m *Manager) encode(store *Store) (string, error) {
 		return "", err
 	}
 	if m.opts.Encrypt {
-		encrypted, err := encryptSessionPayloadV3(m.secret, m.opts.CookieName, payload)
+		encrypted, err := encryptSessionPayloadV3WithKey(m.v3Keys[0].encryption, m.opts.CookieName, payload)
 		if err != nil {
 			return "", err
 		}
 		body := base64.RawURLEncoding.EncodeToString(encrypted)
-		signingKey, err := deriveSessionV3SigningKey(m.secret)
-		if err != nil {
-			return "", err
-		}
-		signature := sessionSignature(signingKey, []byte("v3."+body))
+		signature := sessionSignature(m.v3Keys[0].signing, []byte("v3."+body))
 		return "v3." + body + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 	}
 	body := base64.RawURLEncoding.EncodeToString(payload)
@@ -910,7 +921,7 @@ func (m *Manager) decodeEncryptedV3Cookie(bodyPart, signaturePart string) (sessi
 	if !ok {
 		return sessionEnvelope{}, false, fmt.Errorf("invalid session signature")
 	}
-	payload, err := decryptSessionPayloadV3(m.secretAt(keyIndex), m.opts.CookieName, ciphertext)
+	payload, err := decryptSessionPayloadV3WithKey(m.v3Keys[keyIndex].encryption, m.opts.CookieName, ciphertext)
 	if err != nil {
 		return sessionEnvelope{}, false, err
 	}
@@ -936,15 +947,11 @@ func (m *Manager) matchingSecret(message []byte, signature []byte) (int, bool) {
 }
 
 // matchingV3Secret reports which secret (current first, then
-// PreviousSecrets in order) produced a v3 signature, deriving the
-// signing key for each candidate.
+// PreviousSecrets in order) produced a v3 signature, using the cached signing
+// key for each candidate.
 func (m *Manager) matchingV3Secret(message []byte, signature []byte) (int, bool) {
-	for i := 0; i < 1+len(m.previousSecrets); i++ {
-		signingKey, err := deriveSessionV3SigningKey(m.secretAt(i))
-		if err != nil {
-			continue
-		}
-		if subtle.ConstantTimeCompare(sessionSignature(signingKey, message), signature) == 1 {
+	for i := range m.v3Keys {
+		if subtle.ConstantTimeCompare(sessionSignature(m.v3Keys[i].signing, message), signature) == 1 {
 			return i, true
 		}
 	}
@@ -1023,6 +1030,18 @@ func deriveSessionV3SigningKey(secret []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, secret, nil, sessionV3SigningHKDFInfo, 32)
 }
 
+func deriveSessionV3Keys(secret []byte) (sessionV3Keys, error) {
+	encryption, err := deriveSessionV3EncryptionKey(secret)
+	if err != nil {
+		return sessionV3Keys{}, err
+	}
+	signing, err := deriveSessionV3SigningKey(secret)
+	if err != nil {
+		return sessionV3Keys{}, err
+	}
+	return sessionV3Keys{encryption: encryption, signing: signing}, nil
+}
+
 // encryptSessionPayloadV3 seals payload with the HKDF-derived AES-256-GCM
 // key, binding []byte(cookieName+":v3") as AAD. The returned bytes are
 // nonce || sealed payload, matching the v2 layout.
@@ -1031,6 +1050,10 @@ func encryptSessionPayloadV3(secret []byte, cookieName string, payload []byte) (
 	if err != nil {
 		return nil, err
 	}
+	return encryptSessionPayloadV3WithKey(encryptionKey, cookieName, payload)
+}
+
+func encryptSessionPayloadV3WithKey(encryptionKey []byte, cookieName string, payload []byte) ([]byte, error) {
 	block, err := aes.NewCipher(encryptionKey)
 	if err != nil {
 		return nil, err
@@ -1056,6 +1079,10 @@ func decryptSessionPayloadV3(secret []byte, cookieName string, ciphertext []byte
 	if err != nil {
 		return nil, err
 	}
+	return decryptSessionPayloadV3WithKey(encryptionKey, cookieName, ciphertext)
+}
+
+func decryptSessionPayloadV3WithKey(encryptionKey []byte, cookieName string, ciphertext []byte) ([]byte, error) {
 	block, err := aes.NewCipher(encryptionKey)
 	if err != nil {
 		return nil, err

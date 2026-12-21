@@ -1026,7 +1026,7 @@ interface VSMController {
     "}",
   ].join("\n");
 
-  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; staticHash: string; lightHashes: Map<number, string>; frameSeq: number }>();
+  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; staticHash: string | number; lightHashes: Map<number, string>; frameSeq: number }>();
   const allVSMControllers = new Set<VSMController>();
 
   function resolveVSMOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
@@ -1702,10 +1702,61 @@ interface VSMController {
     return Boolean(object?.isDynamic || object?.skin || object?.computedMorph || object?.dynamic || object?._crowdBatch || object?._crowdSkin);
   }
 
-  function vsmCasterHash(bundle: any): string {
-    return (bundle.meshObjects || []).filter((object: any) => object?.castShadow && !isVSMDynamicCaster(object)).map((object: any) =>
-      [object.id, object.geometryRevision, object.vertexOffset, object.vertexCount,
-        object.bounds && Object.values(object.bounds), object.modelMatrix && Array.from(object.modelMatrix)].join(":")).join("|");
+  const vsmHashNumberView = new DataView(new ArrayBuffer(8));
+  function vsmHashWord(hash: number, word: number): number {
+    return Math.imul(hash ^ word, 16777619) >>> 0;
+  }
+  function vsmHashNumber(hash: number, value: number): number {
+    vsmHashNumberView.setFloat64(0, value === 0 ? 0 : value, true);
+    return vsmHashWord(vsmHashWord(hash, vsmHashNumberView.getUint32(0, true)), vsmHashNumberView.getUint32(4, true));
+  }
+  function vsmHashText(hash: number, value: string): number {
+    hash = vsmHashWord(hash, value.length);
+    for (let i = 0; i < value.length; i++) hash = vsmHashWord(hash, value.charCodeAt(i));
+    return hash;
+  }
+  function vsmHashScalar(hash: number, value: any): number {
+    if (typeof value === "number") return vsmHashNumber(vsmHashWord(hash, 1), value);
+    if (typeof value === "string") return vsmHashText(vsmHashWord(hash, 2), value);
+    if (value === null) return vsmHashWord(hash, 3);
+    if (value === undefined) return vsmHashWord(hash, 4);
+    if (typeof value === "boolean") return vsmHashWord(hash, value ? 5 : 6);
+    return vsmHashText(vsmHashWord(hash, 7), String(value));
+  }
+  function vsmCasterHash(bundle: any): number {
+    const objects = bundle.meshObjects;
+    if (!objects) return vsmHashWord(2166136261, 0);
+    let hash = 2166136261, casterCount = 0;
+    for (let i = 0; i < objects.length; i++) {
+      const object = objects[i];
+      if (!object?.castShadow || isVSMDynamicCaster(object)) continue;
+      casterCount++;
+      hash = vsmHashWord(hash, 0x51a7);
+      hash = vsmHashScalar(hash, object.id);
+      hash = vsmHashScalar(hash, object.geometryRevision);
+      hash = vsmHashScalar(hash, object.vertexOffset);
+      hash = vsmHashScalar(hash, object.vertexCount);
+      const bounds = object.bounds;
+      if (bounds) {
+        let boundCount = 0;
+        hash = vsmHashWord(hash, 8);
+        for (const key in bounds) if (Object.prototype.hasOwnProperty.call(bounds, key)) {
+          const values = bounds[key];
+          if (values && typeof values.length === "number") {
+            hash = vsmHashWord(hash, values.length);
+            for (let j = 0; j < values.length; j++) hash = vsmHashScalar(hash, values[j]);
+          } else hash = vsmHashScalar(hash, values);
+          boundCount++;
+        }
+        hash = vsmHashWord(hash, boundCount);
+      } else hash = vsmHashWord(hash, 9);
+      const matrix = object.modelMatrix;
+      if (matrix) {
+        hash = vsmHashWord(hash, matrix.length);
+        for (let j = 0; j < matrix.length; j++) hash = vsmHashScalar(hash, matrix[j]);
+      } else hash = vsmHashWord(hash, 10);
+    }
+    return vsmHashWord(hash, casterCount);
   }
 
   function vsmRendererFrameInputs(ctx: any, buffers: any, host: any): any {
@@ -1771,60 +1822,146 @@ interface VSMController {
     return inputs;
   }
 
-  function visiblePageRequests(invViewProj: ArrayLike<number>, bounds: VSMAABB, lights: VSMVirtualLight[], stats: any): VSMPageRequest[] {
-    const corners: number[][] = [], receivers: number[][] = [];
+  interface VSMPageCandidate extends VSMPageRequest { distance: number; priority: number; order: number; poolIndex: number; }
+  interface VSMVisibleRequestScratch {
+    corners: number[][]; receivers: number[][]; projected: number[]; viewRect: number[]; sceneRect: number[]; rect: number[];
+    candidates: VSMPageCandidate[]; heap: VSMPageCandidate[]; capacity: number; count: number; order: number;
+    priorityInput: VSMPageRequestMeta & { lastUsedFrame: number; currentFrame: number };
+  }
+  function vsmCreateVisibleRequestScratch(): VSMVisibleRequestScratch {
+    return {
+      corners: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+      receivers: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+      projected: [0, 0, 0, 0], viewRect: [0, 0, 0, 0], sceneRect: [0, 0, 0, 0], rect: [0, 0, 0, 0],
+      candidates: [], heap: [], capacity: 0, count: 0, order: 0,
+      priorityInput: { screenCoverage: 0, distance: 0, clipmapLevel: 0, isDirectional: false, lastUsedFrame: 0, currentFrame: 0 },
+    };
+  }
+  const vsmVisibleRequestScratch = vsmCreateVisibleRequestScratch();
+  function vsmEnsureVisibleCandidateCapacity(scratch: VSMVisibleRequestScratch, capacity: number): void {
+    if (scratch.capacity >= capacity) return;
+    for (let i = scratch.capacity; i <= capacity; i++) {
+      scratch.candidates[i] = { lightId: 0, mip: 0, vx: 0, vy: 0, distance: 0, screenCoverage: 0, clipmapLevel: 0, isDirectional: false, priority: 0, order: 0, poolIndex: i };
+    }
+    scratch.capacity = capacity;
+  }
+  function vsmProjectPointInto(m: ArrayLike<number>, x: number, y: number, z: number, out: number[]): void {
+    out[0] = (m[0] || 0) * x + (m[4] || 0) * y + (m[8] || 0) * z + (m[12] || 0);
+    out[1] = (m[1] || 0) * x + (m[5] || 0) * y + (m[9] || 0) * z + (m[13] || 0);
+    out[2] = (m[2] || 0) * x + (m[6] || 0) * y + (m[10] || 0) * z + (m[14] || 0);
+    out[3] = (m[3] || 0) * x + (m[7] || 0) * y + (m[11] || 0) * z + (m[15] || 0);
+  }
+  function vsmFillVisiblePoints(scratch: VSMVisibleRequestScratch, matrix: ArrayLike<number>, bounds: VSMAABB): void {
     for (let i = 0; i < 8; i++) {
-      const [x, y, z, w] = projectWorldPoint(invViewProj, i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : 0);
-      corners.push([x / w, y / w, z / w]);
-      receivers.push([bounds[i & 1 ? "max" : "min"][0], bounds[i & 2 ? "max" : "min"][1], bounds[i & 4 ? "max" : "min"][2]]);
+      vsmProjectPointInto(matrix, i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : 0, scratch.projected);
+      const w = scratch.projected[3]!, corner = scratch.corners[i]!, receiver = scratch.receivers[i]!;
+      corner[0] = scratch.projected[0]! / w; corner[1] = scratch.projected[1]! / w; corner[2] = scratch.projected[2]! / w;
+      receiver[0] = bounds[i & 1 ? "max" : "min"][0]; receiver[1] = bounds[i & 2 ? "max" : "min"][1]; receiver[2] = bounds[i & 4 ? "max" : "min"][2];
     }
-    const axis = stats.virtualPagesPerAxis;
-    const requests: (VSMPageRequest & { distance: number; priority: number })[] = [];
-    for (const light of lights) {
-      const view = vsmProjectedRect(light.viewProj, corners), scene = vsmProjectedRect(light.viewProj, receivers);
-      let minX = Math.max(0, Math.floor(Math.max(view[0]!, scene[0]!) * axis));
-      let minY = Math.max(0, Math.floor(Math.max(view[1]!, scene[1]!) * axis));
-      let maxX = Math.min(axis - 1, Math.floor(Math.min(view[2]!, scene[2]!) * axis));
-      let maxY = Math.min(axis - 1, Math.floor(Math.min(view[3]!, scene[3]!) * axis));
-      // Bound generation by what the physical pool can retain: shrink an
-      // oversized rect proportionally around its centre (the nearest pages
-      // by the distance below always lie inside the shrunk rect), instead
-      // of enumerating and sorting every candidate page.
-      const rectW = maxX - minX + 1, rectH = maxY - minY + 1;
-      const limit = stats.totalPhysicalPages > 0 ? stats.totalPhysicalPages : 0;
-      if (limit > 0 && rectW > 0 && rectH > 0 && rectW * rectH > 4 * limit) {
-        const scale = Math.sqrt((4 * limit) / (rectW * rectH));
-        const newW = Math.max(1, Math.floor(rectW * scale)), newH = Math.max(1, Math.floor(rectH * scale));
-        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-        minX = Math.max(0, Math.round(cx - newW / 2)); maxX = Math.min(axis - 1, minX + newW - 1);
-        minY = Math.max(0, Math.round(cy - newH / 2)); maxY = Math.min(axis - 1, minY + newH - 1);
-      }
-      const isDirectional = light.kind !== "spot" && light.kind !== "point";
-      const clipmapLevel = light.mipLevel || 0;
-      const spanX = Math.max(1, maxX - minX + 1);
-      const spanY = Math.max(1, maxY - minY + 1);
-      const pageCoverage = Math.min(1, 1 / Math.max(1, Math.sqrt(spanX * spanY)));
-      for (let vy = minY; vy <= maxY; vy++) {
-        for (let vx = minX; vx <= maxX; vx++) {
-          const distance = Math.hypot((vx - (minX + maxX) / 2) / spanX, (vy - (minY + maxY) / 2) / spanY);
-          const screenCoverage = Math.max(0.05, Math.min(1, pageCoverage * (1 - Math.min(0.85, distance))));
-          const priority = computeVSMPagePriority({
-            screenCoverage,
-            distance,
-            clipmapLevel,
-            isDirectional,
-            lastUsedFrame: 0,
-            currentFrame: 0,
-          });
-          requests.push({ lightId: light.lightId, mip: light.mipLevel, vx, vy, distance, screenCoverage, clipmapLevel, isDirectional, priority });
-        }
-      }
+  }
+  function vsmProjectedRectInto(matrix: ArrayLike<number>, points: number[][], projected: number[], rect: number[]): void {
+    rect[0] = Infinity; rect[1] = Infinity; rect[2] = -Infinity; rect[3] = -Infinity;
+    for (const point of points) {
+      vsmProjectPointInto(matrix, point[0]!, point[1]!, point[2]!, projected);
+      const w = projected[3]!;
+      if (w <= 1e-5) { rect[0] = 0; rect[1] = 0; rect[2] = 1; rect[3] = 1; return; }
+      const u = projected[0]! / w * 0.5 + 0.5, v = 0.5 - projected[1]! / w * 0.5;
+      rect[0] = Math.min(rect[0]!, u); rect[1] = Math.min(rect[1]!, v);
+      rect[2] = Math.max(rect[2]!, u); rect[3] = Math.max(rect[3]!, v);
     }
-    return requests.sort((a, b) => (b.priority - a.priority) || (a.distance - b.distance)).slice(0, stats.totalPhysicalPages);
+  }
+  function vsmClampVisibleRect(scratch: VSMVisibleRequestScratch, axis: number, capacity: number): void {
+    let minX = Math.max(0, Math.floor(Math.max(scratch.viewRect[0]!, scratch.sceneRect[0]!) * axis));
+    let minY = Math.max(0, Math.floor(Math.max(scratch.viewRect[1]!, scratch.sceneRect[1]!) * axis));
+    let maxX = Math.min(axis - 1, Math.floor(Math.min(scratch.viewRect[2]!, scratch.sceneRect[2]!) * axis));
+    let maxY = Math.min(axis - 1, Math.floor(Math.min(scratch.viewRect[3]!, scratch.sceneRect[3]!) * axis));
+    const rectW = maxX - minX + 1, rectH = maxY - minY + 1;
+    if (capacity > 0 && rectW > 0 && rectH > 0 && rectW * rectH > 4 * capacity) {
+      const scale = Math.sqrt((4 * capacity) / (rectW * rectH));
+      const newW = Math.max(1, Math.floor(rectW * scale)), newH = Math.max(1, Math.floor(rectH * scale));
+      const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+      minX = Math.max(0, Math.round(cx - newW / 2)); maxX = Math.min(axis - 1, minX + newW - 1);
+      minY = Math.max(0, Math.round(cy - newH / 2)); maxY = Math.min(axis - 1, minY + newH - 1);
+    }
+    scratch.rect[0] = minX; scratch.rect[1] = minY; scratch.rect[2] = maxX; scratch.rect[3] = maxY;
+  }
+  function vsmComparePageCandidate(a: VSMPageCandidate, b: VSMPageCandidate): number {
+    return (b.priority - a.priority) || (a.distance - b.distance) || (a.order - b.order);
+  }
+  function vsmOfferPageCandidate(scratch: VSMVisibleRequestScratch, candidate: VSMPageCandidate, capacity: number): void {
+    const heap = scratch.heap, count = scratch.count;
+    if (count < capacity) {
+      let index = count;
+      while (index > 0) {
+        const parent = (index - 1) >> 1;
+        if (vsmComparePageCandidate(heap[parent]!, candidate) <= 0) break;
+        heap[index] = heap[parent]!; index = parent;
+      }
+      heap[index] = candidate; scratch.count = count + 1; return;
+    }
+    if (capacity === 0 || vsmComparePageCandidate(candidate, heap[0]!) >= 0) return;
+    const evicted = heap[0]!;
+    let index = 0;
+    while (index * 2 + 1 < count) {
+      let child = index * 2 + 1;
+      if (child + 1 < count && vsmComparePageCandidate(heap[child + 1]!, heap[child]!) > 0) child++;
+      if (vsmComparePageCandidate(candidate, heap[child]!) >= 0) break;
+      heap[index] = heap[child]!; index = child;
+    }
+    const evictedIndex = evicted.poolIndex;
+    heap[index] = candidate;
+    scratch.candidates[evictedIndex] = candidate;
+    scratch.candidates[capacity] = evicted;
+    candidate.poolIndex = evictedIndex;
+    evicted.poolIndex = capacity;
+  }
+  function vsmCollectVisibleLight(scratch: VSMVisibleRequestScratch, light: VSMVirtualLight, axis: number, capacity: number): void {
+    if (capacity === 0) return;
+    vsmProjectedRectInto(light.viewProj, scratch.corners, scratch.projected, scratch.viewRect);
+    vsmProjectedRectInto(light.viewProj, scratch.receivers, scratch.projected, scratch.sceneRect);
+    vsmClampVisibleRect(scratch, axis, capacity);
+    const minX = scratch.rect[0]!, minY = scratch.rect[1]!, maxX = scratch.rect[2]!, maxY = scratch.rect[3]!;
+    const isDirectional = light.kind !== "spot" && light.kind !== "point", clipmapLevel = light.mipLevel || 0;
+    const spanX = Math.max(1, maxX - minX + 1), spanY = Math.max(1, maxY - minY + 1);
+    const pageCoverage = Math.min(1, 1 / Math.max(1, Math.sqrt(spanX * spanY)));
+    for (let vy = minY; vy <= maxY; vy++) for (let vx = minX; vx <= maxX; vx++) {
+      const distance = Math.hypot((vx - (minX + maxX) / 2) / spanX, (vy - (minY + maxY) / 2) / spanY);
+      const screenCoverage = Math.max(0.05, Math.min(1, pageCoverage * (1 - Math.min(0.85, distance))));
+      const candidate = scratch.candidates[scratch.count < capacity ? scratch.count : capacity]!;
+      candidate.lightId = light.lightId; candidate.mip = light.mipLevel; candidate.vx = vx; candidate.vy = vy;
+      candidate.distance = distance; candidate.screenCoverage = screenCoverage; candidate.clipmapLevel = clipmapLevel;
+      candidate.isDirectional = isDirectional; candidate.order = scratch.order++;
+      scratch.priorityInput.screenCoverage = screenCoverage; scratch.priorityInput.distance = distance;
+      scratch.priorityInput.clipmapLevel = clipmapLevel; scratch.priorityInput.isDirectional = isDirectional;
+      candidate.priority = computeVSMPagePriority(scratch.priorityInput);
+      vsmOfferPageCandidate(scratch, candidate, capacity);
+    }
+  }
+  function vsmCopyVisibleRequests(scratch: VSMVisibleRequestScratch): VSMPageRequest[] {
+    scratch.heap.sort(vsmComparePageCandidate);
+    const result: VSMPageRequest[] = [];
+    for (const candidate of scratch.heap) result.push({
+      lightId: candidate.lightId, mip: candidate.mip, vx: candidate.vx, vy: candidate.vy,
+      distance: candidate.distance, screenCoverage: candidate.screenCoverage, clipmapLevel: candidate.clipmapLevel,
+      isDirectional: candidate.isDirectional, priority: candidate.priority,
+    });
+    return result;
   }
 
-  function computeStaticGeoHash(ctx: any): string {
-    if (ctx.staticGeometryHash !== undefined) return String(ctx.staticGeometryHash);
+  function visiblePageRequests(invViewProj: ArrayLike<number>, bounds: VSMAABB, lights: VSMVirtualLight[], stats: any): VSMPageRequest[] {
+    const scratch = vsmVisibleRequestScratch;
+    const capacity = stats.totalPhysicalPages > 0 ? stats.totalPhysicalPages : 0;
+    vsmEnsureVisibleCandidateCapacity(scratch, capacity);
+    scratch.heap.length = 0;
+    scratch.count = 0;
+    scratch.order = 0;
+    vsmFillVisiblePoints(scratch, invViewProj, bounds);
+    for (const light of lights) vsmCollectVisibleLight(scratch, light, stats.virtualPagesPerAxis, capacity);
+    return vsmCopyVisibleRequests(scratch);
+  }
+
+  function computeStaticGeoHash(ctx: any): string | number {
+    if (ctx.staticGeometryHash !== undefined) return ctx.staticGeometryHash;
     if (ctx.geometryHash !== undefined) return String(ctx.geometryHash);
     const b = ctx.bundle || ctx.scene || ctx;
     if (b && b.worldMeshPositions) {
@@ -2028,6 +2165,7 @@ interface VSMController {
     renderVSMFrame,
     visiblePageRequests,
     rendererFrameInputs: vsmRendererFrameInputs,
+    vsmCasterHash,
     dispose: disposeVSM,
   };
 })();

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/internal/scenechunks"
 )
 
 func TestProbeSkipsGeometryAndRecordsPresence(t *testing.T) {
@@ -368,6 +370,36 @@ func TestSelenaGatesInspectNestedRecords(t *testing.T) {
 		}
 		if p.NeedsSelenaDataTexture() != tc.data {
 			t.Errorf("%s: NeedsSelenaDataTexture = %v, want %v", tc.raw, p.NeedsSelenaDataTexture(), tc.data)
+		}
+	}
+}
+
+func TestProbeDetectsNewEnvironmentLazyChunks(t *testing.T) {
+	for _, tc := range []struct {
+		raw string
+		key string
+	}{
+		{`{"environment":{"studioIBL":{"enabled":true}}}`, scenechunks.StudioIBL},
+		{`{"scene":{"environment":{"planarReflector":{"enabled":true}}}}`, scenechunks.PlanarReflector},
+		{`{"environment":{"selenaEffect":{"enabled":true}}}`, scenechunks.SelenaEffect},
+		{`{"environment":{"selenaPostChain":{"enabled":true}}}`, scenechunks.SelenaEffect},
+		{`{"environment":{"frameGraph":{"enabled":true}}}`, scenechunks.SelenaEffect},
+	} {
+		p := Decode(json.RawMessage(tc.raw))
+		if p.Err != nil {
+			t.Fatalf("%s: decode: %v", tc.raw, p.Err)
+		}
+		if !p.LazyChunkFlags()[tc.key] {
+			t.Errorf("%s: lazy chunk %q was not detected: %v", tc.raw, tc.key, p.LazyChunkFlags())
+		}
+	}
+	for _, raw := range []string{
+		`{"environment":{"studioIBL":{"enabled":false}}}`,
+		`{"environment":{"planarReflector":{"enabled":false}}}`,
+		`{"environment":{"selenaEffect":{"enabled":false},"selenaPostChain":null,"frameGraph":{}}}`,
+	} {
+		if flags := Decode(json.RawMessage(raw)).LazyChunkFlags(); len(flags) != 0 {
+			t.Errorf("%s: disabled chunk got flags %v", raw, flags)
 		}
 	}
 }
