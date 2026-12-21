@@ -16,8 +16,8 @@ import (
 func TestLazyChunkSpecRegistry(t *testing.T) {
 	specs := LazyChunkSpecs()
 	wantKeys := scene.AllLazyFeatureKeys()
-	if len(specs) != 19 {
-		t.Fatalf("got %d lazy chunks, want 19", len(specs))
+	if len(specs) != 22 {
+		t.Fatalf("got %d lazy chunks, want 22", len(specs))
 	}
 
 	if len(specs) != len(wantKeys) {

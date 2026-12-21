@@ -32,6 +32,9 @@ const (
 	LazyChunkStudioIBL        = scenechunks.StudioIBL
 	LazyChunkPlanarReflector  = scenechunks.PlanarReflector
 	LazyChunkSelenaEffect     = scenechunks.SelenaEffect
+	LazyChunkGPUDriven        = scenechunks.GPUDriven
+	LazyChunkFoliage          = scenechunks.Foliage
+	LazyChunkWaterWakes       = scenechunks.WaterWakes
 )
 
 // LazyChunkSpec describes one content-gated v0.70 Scene3D lazy feature chunk.

@@ -30,6 +30,9 @@ const (
 	StudioIBL        = "studio-ibl"
 	PlanarReflector  = "planar-reflector"
 	SelenaEffect     = "selena-effect"
+	GPUDriven        = "gpu-driven"
+	Foliage          = "foliage"
+	WaterWakes       = "water-wakes"
 )
 
 // Spec describes a chunk, its browser contract and the scene content using it.
@@ -371,6 +374,19 @@ func specs() []Spec {
 				"../runtime/scene3d/ik.ts",
 				"../runtime/scene3d/animation-graph.ts",
 				"bootstrap-src/26n-feature-scene3d-animation-graph-suffix.ts"),
+			chunk(GPUDriven, "__gosx_scene3d_gpu_driven_api", "", "environment.gpuDriven.enabled", 20, 29, true,
+				"../runtime/scene3d/gpu-driven-subgroups.mts",
+				"../runtime/scene3d/sab-transform-ring.mts",
+				"../runtime/scene3d/gpu-driven-bridge.ts",
+				"../runtime/scene3d/gpu-driven-entry.ts"),
+			chunk(Foliage, "__gosx_scene3d_foliage_api", "", "environment.foliage.enabled", 21, 30, true,
+				"../runtime/scene3d/foliage-wgpu.mts",
+				"../runtime/scene3d/foliage-bridge.ts",
+				"../runtime/scene3d/foliage-entry.ts"),
+			chunk(WaterWakes, "__gosx_scene3d_water_wakes_api", "", "environment.waterWakes.enabled", 22, 31, true,
+				"../runtime/scene3d/water-wakes-wgpu.mts",
+				"../runtime/scene3d/water-wakes-bridge.ts",
+				"../runtime/scene3d/water-wakes-entry.ts"),
 		}
 	})
 	return registry

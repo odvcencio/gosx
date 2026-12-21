@@ -141,6 +141,9 @@ type Environment struct {
 	StudioIBL        *StudioIBLConfig        `json:"studioIBL,omitempty"`
 	PlanarReflector  *PlanarReflectorConfig  `json:"planarReflector,omitempty"`
 	SelenaEffect     *SelenaEffectConfig     `json:"selenaEffect,omitempty"`
+	GPUDriven        *GPUDrivenConfig        `json:"gpuDriven,omitempty"`
+	Foliage          *FoliageConfig          `json:"foliage,omitempty"`
+	WaterWakes       *WaterWakesConfig       `json:"waterWakes,omitempty"`
 	SelenaPostChain  *SelenaPostChainConfig  `json:"selenaPostChain,omitempty"`
 	FrameGraph       *FrameGraphConfig       `json:"frameGraph,omitempty"`
 	AreaLights       []AreaLight             `json:"areaLights,omitempty"`

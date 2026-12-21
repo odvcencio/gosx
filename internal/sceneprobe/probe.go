@@ -205,6 +205,9 @@ type LazyFields struct {
 	SWRasterKebab         json.RawMessage `json:"sw-raster"`
 	RadianceCascades      json.RawMessage `json:"radianceCascades"`
 	RadianceCascadesKebab json.RawMessage `json:"radiance-cascades"`
+	GPUDriven             json.RawMessage `json:"gpuDriven"`
+	Foliage               json.RawMessage `json:"foliage"`
+	WaterWakes            json.RawMessage `json:"waterWakes"`
 	ToneMapping           string          `json:"toneMapping"`
 }
 
@@ -818,6 +821,15 @@ func (p *Probe) finalizeDerived() {
 		}
 		if probeLazyFieldTwo(lf.PipelineIDBCache, lf.PipelineIDBCacheKebab) {
 			addLazy(scenechunks.PipelineIDBCache)
+		}
+		if probeLazyFieldEnabled(lf.GPUDriven) {
+			addLazy(scenechunks.GPUDriven)
+		}
+		if probeLazyFieldEnabled(lf.Foliage) {
+			addLazy(scenechunks.Foliage)
+		}
+		if probeLazyFieldEnabled(lf.WaterWakes) {
+			addLazy(scenechunks.WaterWakes)
 		}
 	}
 	scanLazy(&p.LazyFields)

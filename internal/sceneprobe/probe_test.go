@@ -384,6 +384,9 @@ func TestProbeDetectsNewEnvironmentLazyChunks(t *testing.T) {
 		{`{"environment":{"selenaEffect":{"enabled":true}}}`, scenechunks.SelenaEffect},
 		{`{"environment":{"selenaPostChain":{"enabled":true}}}`, scenechunks.SelenaEffect},
 		{`{"environment":{"frameGraph":{"enabled":true}}}`, scenechunks.SelenaEffect},
+		{`{"environment":{"gpuDriven":{"enabled":true}}}`, scenechunks.GPUDriven},
+		{`{"environment":{"foliage":{"enabled":true}}}`, scenechunks.Foliage},
+		{`{"environment":{"waterWakes":{"enabled":true}}}`, scenechunks.WaterWakes},
 	} {
 		p := Decode(json.RawMessage(tc.raw))
 		if p.Err != nil {
@@ -397,6 +400,7 @@ func TestProbeDetectsNewEnvironmentLazyChunks(t *testing.T) {
 		`{"environment":{"studioIBL":{"enabled":false}}}`,
 		`{"environment":{"planarReflector":{"enabled":false}}}`,
 		`{"environment":{"selenaEffect":{"enabled":false},"selenaPostChain":null,"frameGraph":{}}}`,
+		`{"environment":{"gpuDriven":{"enabled":false},"foliage":false,"waterWakes":{}}}`,
 	} {
 		if flags := Decode(json.RawMessage(raw)).LazyChunkFlags(); len(flags) != 0 {
 			t.Errorf("%s: disabled chunk got flags %v", raw, flags)
