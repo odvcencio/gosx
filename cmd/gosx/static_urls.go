@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/net/html"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -306,8 +307,18 @@ func writeStaticZip(dir, zipPath string) (int, error) {
 	zw := zip.NewWriter(out)
 	var files []string
 	err = filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil {
 			return err
+		}
+		modeInfo, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if modeInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("static ZIP refuses symlink %s", p)
+		}
+		if info.IsDir() {
+			return nil
 		}
 		if isPrecompressedCopy(p) {
 			return nil
@@ -330,9 +341,33 @@ func writeStaticZip(dir, zipPath string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		fullPath := filepath.Join(dir, filepath.FromSlash(rel))
+		before, err := os.Lstat(fullPath)
 		if err != nil {
 			return 0, err
+		}
+		if before.Mode()&os.ModeSymlink != 0 {
+			return 0, fmt.Errorf("static ZIP refuses symlink %s", fullPath)
+		}
+		file, err := os.Open(fullPath)
+		if err != nil {
+			return 0, err
+		}
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(before, opened) {
+			file.Close()
+			if err != nil {
+				return 0, err
+			}
+			return 0, fmt.Errorf("static ZIP source changed while opening %s", fullPath)
+		}
+		data, err := io.ReadAll(file)
+		closeErr := file.Close()
+		if err != nil {
+			return 0, err
+		}
+		if closeErr != nil {
+			return 0, closeErr
 		}
 		if _, err := w.Write(data); err != nil {
 			return 0, err

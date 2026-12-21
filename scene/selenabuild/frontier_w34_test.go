@@ -135,6 +135,23 @@ func TestVisBufferTileEmittersAndNaga(t *testing.T) {
 	}
 }
 
+func TestShaderEntryPoint(t *testing.T) {
+	cases := []struct {
+		name, source, stage, target, want string
+	}{
+		{"wgsl fragment", "@fragment fn shade() {}", "fragment", "wgsl", "shade"},
+		{"wgsl skips another stage", "@vertex fn vert() {}\n@fragment fn frag() {}", "fragment", "wgsl", "frag"},
+		{"msl fragment", "fragment float4 shade(float2 uv) { return 0; }", "fragment", "metal", "shade"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shaderEntryPoint(tc.source, tc.stage, tc.target); got != tc.want {
+				t.Fatalf("shaderEntryPoint() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPipelineManifestAndWarmupJSON(t *testing.T) {
 	art1 := artifact.Artifact{
 		Schema:  artifact.Schema,
@@ -188,6 +205,39 @@ func TestPipelineManifestAndWarmupJSON(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Material != "hero" || got[0].Target != string(result.TargetWGSL) {
 		t.Fatalf("unexpected warmup descriptors: %+v", got)
+	}
+
+	entries, err := BuildWarmupManifest(art2, string(result.TargetWGSL))
+	if err != nil {
+		t.Fatalf("BuildWarmupManifest: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("len(BuildWarmupManifest) = %d; want 1", len(entries))
+	}
+	entry := entries[0]
+	if entry.WGSL != art2.Materials[0].Shaders[0].Source || entry.EntryPoint != "fs" {
+		t.Fatalf("warmup shader source/entry point/stage = %q/%q/%q", entry.WGSL, entry.EntryPoint, entry.Stage)
+	}
+	if entry.Hash == "" || entry.Hash != entry.ShaderSHA256 || entry.Stage != "fragment" {
+		t.Fatalf("incomplete warmup metadata: %+v", entry)
+	}
+	if entry.Kind != "shader-module" {
+		t.Fatalf("warmup kind = %q, want cache-compatible shader-module", entry.Kind)
+	}
+	if filtered, err := BuildWarmupManifest(art2, "msl"); err != nil || len(filtered) != 0 {
+		t.Fatalf("unmatched target filter = %v, %v; want empty result", filtered, err)
+	}
+
+	raw, err = ManifestToWarmupJSON(m2, art2)
+	if err != nil {
+		t.Fatalf("ManifestToWarmupJSON with source: %v", err)
+	}
+	var sourceEntries []WarmupEntry
+	if err := json.Unmarshal(raw, &sourceEntries); err != nil {
+		t.Fatalf("unmarshal source-bearing warmup JSON: %v", err)
+	}
+	if len(sourceEntries) != 1 || sourceEntries[0].WGSL == "" || sourceEntries[0].Descriptor.EntryPoint != "fs" {
+		t.Fatalf("source-bearing warmup JSON lacks concrete shader descriptor: %+v", sourceEntries)
 	}
 }
 

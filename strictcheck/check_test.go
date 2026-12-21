@@ -81,6 +81,26 @@ func TestCheckFileUsesRealGoTypesAndAllowsPackageMainWithoutMain(t *testing.T) {
 	}
 }
 
+func TestStrictGoCheckCacheInvalidatesWhenLocalImportChanges(t *testing.T) {
+	dir := newTestModule(t)
+	libDir := filepath.Join(dir, "lib")
+	mustMkdir(t, libDir)
+	mustWrite(t, filepath.Join(libDir, "value.go"), "package lib\ntype Value string\n")
+	mustWrite(t, filepath.Join(dir, "props.go"), `package main
+import "example.test/app/lib"
+var importedValue lib.Value = "Docs"
+`)
+	path := filepath.Join(dir, "page.gsx")
+	mustWrite(t, path, strictFixture(`<Link label="Docs" htmlFor="field" url="/docs" />`))
+	if err := CheckFile(context.Background(), path); err != nil {
+		t.Fatalf("initial CheckFile: %v", err)
+	}
+	mustWrite(t, filepath.Join(libDir, "value.go"), "package lib\ntype Value int\n")
+	if err := CheckFile(context.Background(), path); err == nil || !strings.Contains(err.Error(), "cannot use") {
+		t.Fatalf("CheckFile after imported package edit = %v, want type error", err)
+	}
+}
+
 func TestCheckTreeChecksEachPackageClauseInOneDirectory(t *testing.T) {
 	dir := newTestModule(t)
 	mustWrite(t, filepath.Join(dir, "a.gsx"), `package legacy

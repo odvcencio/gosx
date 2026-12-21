@@ -136,6 +136,9 @@ func bestParseAttempt(
 			}
 			best = spec
 			bestScore = score
+			if score == 0 && attempt.source == source {
+				break
+			}
 			continue
 		}
 		tree.Release()

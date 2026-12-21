@@ -1228,12 +1228,23 @@ func (m *MotionMatcher) Step(dt float64, desiredTrajPos, desiredTrajDir [][2]flo
 	}
 	db := m.DB
 	sampleRate := db.SampleRate
-	if !(sampleRate > 0) || math.IsInf(sampleRate, 0) {
+	if !(sampleRate > 0) || math.IsNaN(sampleRate) || math.IsInf(sampleRate, 0) {
 		sampleRate = 30
 	}
+	if sampleRate < 1 {
+		sampleRate = 1
+	} else if sampleRate > 240 {
+		sampleRate = 240
+	}
 	sampleDt := 1.0 / sampleRate
-	if !(dt > 0) || math.IsInf(dt, 0) {
+	if !(dt > 0) || math.IsNaN(dt) || math.IsInf(dt, 0) {
 		dt = sampleDt
+	}
+	const maxCatchUpSteps = 8
+	// Drop excessive elapsed time rather than walking an unbounded number of
+	// frames (or subtracting sampleDt repeatedly from an enormous float).
+	if dt > sampleDt*maxCatchUpSteps {
+		dt = sampleDt * maxCatchUpSteps
 	}
 	n := len(m.currT)
 	if m.CurrentFrame < 0 || m.CurrentFrame >= len(db.Frames) {
@@ -1246,13 +1257,20 @@ func (m *MotionMatcher) Step(dt float64, desiredTrajPos, desiredTrajDir [][2]flo
 		return ""
 	}
 
-	m.frameAccum += dt
+	totalAccum := m.frameAccum + dt
 	steps := 0
-	for m.frameAccum+1e-9 >= sampleDt {
-		steps++
-		m.frameAccum -= sampleDt
+	if totalAccum+1e-9 >= sampleDt {
+		steps = int(math.Floor((totalAccum + 1e-9) / sampleDt))
 	}
-	if m.frameAccum < 0 {
+	if steps > maxCatchUpSteps {
+		steps = maxCatchUpSteps
+		// Keep only fractional phase after the capped catch-up; the dropped
+		// whole frames cannot be represented as useful future work.
+		m.frameAccum = math.Mod(totalAccum, sampleDt)
+	} else {
+		m.frameAccum = totalAccum - float64(steps)*sampleDt
+	}
+	if m.frameAccum < 0 || math.IsNaN(m.frameAccum) || math.IsInf(m.frameAccum, 0) {
 		m.frameAccum = 0
 	}
 

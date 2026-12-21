@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,8 @@ var (
 	ErrOAuthStateExpired     = fmt.Errorf("oauth state expired")
 	ErrOAuthCodeMissing      = fmt.Errorf("oauth code is missing")
 )
+
+const maxOAuthPendingStates = 16
 
 // OAuthToken is the exchanged token payload returned by an OAuth provider.
 type OAuthToken struct {
@@ -329,7 +332,23 @@ func (o *OAuth) saveState(r *http.Request, state oauthState) error {
 	if store == nil {
 		return fmt.Errorf("session middleware required before oauth")
 	}
-	store.Set(o.sessionKey, state)
+	pending := make(map[string]oauthState)
+	store.Decode(o.sessionKey, &pending)
+	now := o.now()
+	for digest, item := range pending {
+		if !item.ExpiresAt.IsZero() && !now.Before(item.ExpiresAt) {
+			delete(pending, digest)
+		}
+	}
+	if len(pending) >= maxOAuthPendingStates {
+		return fmt.Errorf("oauth pending state limit reached")
+	}
+	digest := oauthStateDigest(state.State)
+	if _, exists := pending[digest]; exists {
+		return fmt.Errorf("oauth state collision")
+	}
+	pending[digest] = state
+	store.Set(o.sessionKey, pending)
 	return nil
 }
 
@@ -338,20 +357,34 @@ func (o *OAuth) consumeState(r *http.Request, providerName, stateParam string) (
 	if store == nil {
 		return oauthState{}, fmt.Errorf("session middleware required before oauth")
 	}
-	var state oauthState
-	if !store.Decode(o.sessionKey, &state) {
+	stateParam = strings.TrimSpace(stateParam)
+	if stateParam == "" {
 		return oauthState{}, ErrOAuthStateInvalid
 	}
-	store.Delete(o.sessionKey)
-	stateValue := strings.TrimSpace(state.State)
-	stateParam = strings.TrimSpace(stateParam)
-	if state.Provider != providerName || stateValue == "" || !constantTimeStringEqual(stateValue, stateParam) {
+	var pending map[string]oauthState
+	if !store.Decode(o.sessionKey, &pending) || len(pending) == 0 {
 		return oauthState{}, ErrOAuthStateInvalid
+	}
+	digest := oauthStateDigest(stateParam)
+	state, ok := pending[digest]
+	if !ok || state.Provider != providerName || !constantTimeStringEqual(strings.TrimSpace(state.State), stateParam) {
+		return oauthState{}, ErrOAuthStateInvalid
+	}
+	delete(pending, digest)
+	if len(pending) == 0 {
+		store.Delete(o.sessionKey)
+	} else {
+		store.Set(o.sessionKey, pending)
 	}
 	if !state.ExpiresAt.IsZero() && o.now().After(state.ExpiresAt) {
 		return oauthState{}, ErrOAuthStateExpired
 	}
 	return state, nil
+}
+
+func oauthStateDigest(state string) string {
+	digest := sha256.Sum256([]byte(state))
+	return hex.EncodeToString(digest[:])
 }
 
 func exchangeOAuthCode(ctx context.Context, client *http.Client, provider OAuthProvider, code, verifier string) (OAuthToken, error) {

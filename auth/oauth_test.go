@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/session"
@@ -162,4 +164,112 @@ func TestOAuthCallbackRejectsInvalidState(t *testing.T) {
 	if res.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 failure redirect, got %d", res.Code)
 	}
+}
+
+func TestOAuthMismatchedProviderDoesNotConsumePendingState(t *testing.T) {
+	sessions, oauth, closeServer := newOAuthStateTestFlow(t)
+	defer closeServer()
+
+	cookie, state := beginOAuthTestFlow(t, sessions, oauth, "demo", "/after", nil)
+	mismatch := callbackOAuthTestFlow(t, sessions, oauth, "other", state, cookie)
+	if mismatch.Code != http.StatusSeeOther || mismatch.Header().Get("Location") == "/after" {
+		t.Fatalf("mismatched provider callback unexpectedly succeeded: %d %q", mismatch.Code, mismatch.Header().Get("Location"))
+	}
+
+	valid := callbackOAuthTestFlow(t, sessions, oauth, "demo", state, cookie)
+	if valid.Code != http.StatusSeeOther || valid.Header().Get("Location") != "/after" {
+		t.Fatalf("valid callback after mismatch failed: %d %q", valid.Code, valid.Header().Get("Location"))
+	}
+}
+
+func TestOAuthParallelLoginFlowsKeepIndependentStates(t *testing.T) {
+	sessions, oauth, closeServer := newOAuthStateTestFlow(t)
+	defer closeServer()
+
+	cookie, firstState := beginOAuthTestFlow(t, sessions, oauth, "demo", "/first", nil)
+	cookie, secondState := beginOAuthTestFlow(t, sessions, oauth, "demo", "/second", cookie)
+	if firstState == secondState {
+		t.Fatal("parallel login flows received the same state")
+	}
+
+	results := make([]*httptest.ResponseRecorder, 2)
+	states := []string{firstState, secondState}
+	wantTargets := []string{"/first", "/second"}
+	var wg sync.WaitGroup
+	for i := range states {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = callbackOAuthTestFlow(t, sessions, oauth, "demo", states[i], cookie)
+		}(i)
+	}
+	wg.Wait()
+	for i, result := range results {
+		if result.Code != http.StatusSeeOther || result.Header().Get("Location") != wantTargets[i] {
+			t.Errorf("callback %d got status %d location %q, want %q", i, result.Code, result.Header().Get("Location"), wantTargets[i])
+		}
+	}
+}
+
+func newOAuthStateTestFlow(t *testing.T) (*session.Manager, *OAuth, func()) {
+	t.Helper()
+	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"test-token","token_type":"Bearer"}`))
+	}))
+	sessions := session.MustNew("oauth-state-map-secret", session.Options{})
+	authn := New(sessions, Options{})
+	providers := make([]OAuthProvider, 0, 2)
+	for _, name := range []string{"demo", "other"} {
+		providers = append(providers, OAuthProvider{
+			Name:         name,
+			ClientID:     "client-id",
+			ClientSecret: "client-secret",
+			AuthorizeURL: providerServer.URL + "/authorize",
+			TokenURL:     providerServer.URL + "/token",
+			RedirectURL:  "http://localhost/auth/oauth/" + name + "/callback",
+			Resolver: OAuthUserResolverFunc(func(_ context.Context, provider OAuthProvider, _ *http.Client, _ OAuthToken) (User, error) {
+				return User{ID: provider.Name, Email: provider.Name + "@example.com", EmailVerified: true}, nil
+			}),
+		})
+	}
+	oauth := authn.OAuth(OAuthOptions{HTTPClient: providerServer.Client(), Providers: providers})
+	return sessions, oauth, providerServer.Close
+}
+
+func beginOAuthTestFlow(t *testing.T, sessions *session.Manager, oauth *OAuth, provider, next string, cookie *http.Cookie) (*http.Cookie, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/"+provider+"?next="+url.QueryEscape(next), nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	res := httptest.NewRecorder()
+	sessions.Middleware(oauth.BeginHandler(provider)).ServeHTTP(res, req)
+	if res.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("begin %s returned %d: %s", provider, res.Code, res.Body.String())
+	}
+	parsed, err := url.Parse(res.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := parsed.Query().Get("state")
+	if state == "" {
+		t.Fatal("begin returned empty state")
+	}
+	return firstCookie(res), state
+}
+
+func callbackOAuthTestFlow(t *testing.T, sessions *session.Manager, oauth *OAuth, provider, state string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/"+provider+"/callback?code=test-code&state="+url.QueryEscape(state), nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	res := httptest.NewRecorder()
+	sessions.Middleware(oauth.CallbackHandler(provider)).ServeHTTP(res, req)
+	return res
 }

@@ -21,10 +21,20 @@ export function normalizeFrame(raw) {
   const timing = source.frameTiming || {};
   const identity = timing.frameSeq ?? timing.timestamp ?? timing.frameTimestamp ?? snapshot.frameSeq ?? snapshot.timestamp ?? null;
   const passes = normalized.passes;
+  const liveGraph = snapshot.frameGraph || snapshot.frameGraphSnapshot || envelope.frameGraph || envelope.frameGraphSnapshot || {};
+  const frameGraph = liveGraph.frameGraph || liveGraph;
+  const gpuSnapshot = liveGraph.gpuPassTimingSnapshot || liveGraph;
+  const gpuPasses = timing.gpuPassTimings || timing.gpuPasses || timing.passTimings || snapshot.gpuPassTimings || snapshot.gpuPasses || snapshot.passTimings || gpuSnapshot.gpuPassTimings || gpuSnapshot.gpuPasses || gpuSnapshot.passTimings || gpuSnapshot.passes;
+  const passTimings = Array.isArray(gpuPasses) ? gpuPasses.map((pass, index) => ({
+    name: String(pass?.name ?? pass?.label ?? pass?.pass ?? `GPU pass ${index + 1}`),
+    ms: finite(pass?.gpuMS ?? pass?.gpuDurationMS ?? pass?.durationMS ?? pass?.duration ?? pass?.ms),
+  })) : passes;
+  const graphData = frameGraph.graph || frameGraph.renderGraph || frameGraph;
   const graph = Array.isArray(snapshot.renderGraph) ? snapshot.renderGraph :
-    Array.isArray(source.frameTiming?.renderGraph) ? source.frameTiming.renderGraph : [];
+    Array.isArray(source.frameTiming?.renderGraph) ? source.frameTiming.renderGraph :
+    Array.isArray(graphData) ? graphData : Array.isArray(graphData.edges) ? graphData.edges : [];
   const spans = normalizeSpans(source.frameTiming || {}, snapshot);
-  return {...normalized, identity, passes, graph, spans};
+  return {...normalized, identity, passes: passTimings, graph, spans};
 }
 
 const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;

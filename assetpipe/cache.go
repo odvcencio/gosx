@@ -166,7 +166,10 @@ func (s filesystemBlobStore) Get(key string) ([]byte, bool, error) {
 func (s filesystemBlobStore) Put(key string, data []byte) error {
 	dst := s.blobPath(key)
 	if info, err := os.Stat(dst); err == nil && info.Size() == int64(len(data)) {
-		return nil
+		expected := sha256.Sum256(data)
+		if existing, err := os.ReadFile(dst); err == nil && expected == sha256.Sum256(existing) && hex.EncodeToString(expected[:]) == key {
+			return nil
+		}
 	}
 	return writeFileAtomic(dst, data)
 }

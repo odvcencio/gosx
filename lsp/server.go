@@ -2,10 +2,12 @@ package lsp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 
@@ -59,6 +61,18 @@ type server struct {
 	writer            io.Writer
 	shutdownRequested bool
 	exited            bool
+	projectCheckCancels map[string]context.CancelFunc
+	projectCheckSeq     map[string]uint64
+	projectCheckResults chan projectCheckResult
+	projectAnalyzer     func(context.Context, string) []Diagnostic
+}
+
+type projectCheckResult struct {
+	uri         string
+	version     int
+	hasVersion  bool
+	sequence    uint64
+	diagnostics []Diagnostic
 }
 
 type semanticSnapshot struct {
@@ -169,9 +183,12 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 		semanticSnapshots: make(map[string]semanticSnapshot),
 		schemaDirs:        make(map[string]*goSchemaDir),
 		goBuffers:         make(map[string]strictcomponent.GoSchemaFile),
-		watcher:           watcher,
-		selena:            sellsp.NewSession(sellsp.Options{}),
-		writer:            stdout,
+		watcher:             watcher,
+		selena:              sellsp.NewSession(sellsp.Options{}),
+		writer:              stdout,
+		projectCheckCancels: make(map[string]context.CancelFunc),
+		projectCheckSeq:     make(map[string]uint64),
+		projectCheckResults: make(chan projectCheckResult, 16),
 	}
 
 	type message struct {
@@ -182,6 +199,7 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 	nextRequest := make(chan struct{}, 1)
 	done := make(chan struct{})
 	defer close(done)
+	defer s.cancelProjectChecks()
 	go func() {
 		reader := bufio.NewReader(stdin)
 		for {
@@ -222,6 +240,10 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 			}
 			if !s.exited {
 				nextRequest <- struct{}{}
+			}
+		case result := <-s.projectCheckResults:
+			if err := s.publishProjectCheckResult(result); err != nil {
+				return err
 			}
 		case event, ok := <-events:
 			if !ok {
@@ -286,6 +308,9 @@ func (s *server) handle(req request) error {
 		return nil
 	case "shutdown":
 		s.shutdownRequested = true
+		if err := s.waitProjectChecks(); err != nil {
+			return err
+		}
 		return s.respond(req.ID, nil)
 	case "exit":
 		s.exited = true
@@ -350,12 +375,13 @@ func (s *server) handle(req request) error {
 		if path, ok := goDocumentPath(params.TextDocument.URI); ok {
 			return s.updateGoFile(path)
 		}
-		return s.publishProjectDiagnostics(params.TextDocument.URI)
+		return s.scheduleProjectDiagnostics(params.TextDocument.URI)
 	case "textDocument/didClose":
 		var params didCloseParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return s.respondError(req.ID, -32602, err.Error())
 		}
+		s.cancelProjectDiagnostic(params.TextDocument.URI)
 		if path, ok := goDocumentPath(params.TextDocument.URI); ok {
 			if err := s.updateGoFile(path); err != nil {
 				return err
@@ -496,6 +522,7 @@ func (s *server) setDocumentVersion(uri string, version int) {
 		s.docVersions = make(map[string]int)
 	}
 	if s.docVersions[uri] != version {
+		s.cancelProjectDiagnostic(uri)
 		s.clearDocumentSnapshot(uri)
 	}
 	s.docVersions[uri] = version
@@ -549,18 +576,103 @@ func (s *server) publishDiagnostics(uri string) error {
 // keystroke replaces this combined set with the fast half alone -- the
 // project findings go stale until the next save, a deliberate trade
 // against re-running file I/O on every keystroke.
-func (s *server) publishProjectDiagnostics(uri string) error {
-	source := s.docs[uri]
+func (s *server) scheduleProjectDiagnostics(uri string) error {
+	if s.projectCheckCancels == nil {
+		s.projectCheckCancels = make(map[string]context.CancelFunc)
+	}
+	if s.projectCheckSeq == nil {
+		s.projectCheckSeq = make(map[string]uint64)
+	}
+	if s.projectCheckResults == nil {
+		s.projectCheckResults = make(chan projectCheckResult, 16)
+	}
+	s.cancelProjectDiagnostic(uri)
+	version, hasVersion := s.docVersions[uri]
+	sequence := s.projectCheckSeq[uri]
+	ctx, cancel := context.WithCancel(context.Background())
+	s.projectCheckCancels[uri] = cancel
 	path := URIToPath(uri)
 	if dir, ok := gsxDocumentDir(uri); ok && s.schemaDirs[dir] != nil {
-		// Refresh on save as a fallback for directories that cannot be watched.
+		// Keep the save-time schema refresh, but run the expensive project check
+		// outside the serialized request loop.
 		s.schemaDirs[dir].reload(dir)
 	}
-	_, diags := s.indexDocument(uri, source)
-	diags = append(diags, AnalyzeProject(path)...)
+	analyze := s.projectAnalyzer
+	if analyze == nil {
+		analyze = AnalyzeProjectContext
+	}
+	go func() {
+		diagnostics := analyze(ctx, path)
+		result := projectCheckResult{uri: uri, version: version, hasVersion: hasVersion, sequence: sequence, diagnostics: diagnostics}
+		select {
+		case s.projectCheckResults <- result:
+		case <-ctx.Done():
+		}
+	}()
+	return nil
+}
+
+func (s *server) cancelProjectDiagnostic(uri string) {
+	if cancel := s.projectCheckCancels[uri]; cancel != nil {
+		cancel()
+		delete(s.projectCheckCancels, uri)
+	}
+	if s.projectCheckSeq == nil {
+		s.projectCheckSeq = make(map[string]uint64)
+	}
+	s.projectCheckSeq[uri]++
+}
+
+func (s *server) cancelProjectChecks() {
+	for uri, cancel := range s.projectCheckCancels {
+		cancel()
+		delete(s.projectCheckCancels, uri)
+	}
+}
+
+// waitProjectChecks gives already-scheduled saves a chance to publish before
+// shutdown responds. Normal request dispatch never waits for these checks.
+func (s *server) waitProjectChecks() error {
+	if len(s.projectCheckCancels) == 0 {
+		return nil
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for len(s.projectCheckCancels) > 0 {
+		select {
+		case result := <-s.projectCheckResults:
+			if err := s.publishProjectCheckResult(result); err != nil {
+				return err
+			}
+		case <-timer.C:
+			s.cancelProjectChecks()
+			return nil
+		}
+	}
+	return nil
+}
+
+func (s *server) publishProjectCheckResult(result projectCheckResult) error {
+	if s.projectCheckSeq[result.uri] != result.sequence {
+		return nil
+	}
+	version, hasVersion := s.docVersions[result.uri]
+	if version != result.version || hasVersion != result.hasVersion {
+		return nil
+	}
+	if cancel := s.projectCheckCancels[result.uri]; cancel != nil {
+		cancel()
+		delete(s.projectCheckCancels, result.uri)
+	}
+	source, open := s.docs[result.uri]
+	if !open {
+		return nil
+	}
+	_, diagnostics := s.indexDocument(result.uri, source)
+	diagnostics = append(diagnostics, result.diagnostics...)
 	return s.notify("textDocument/publishDiagnostics", map[string]any{
-		"uri":         uri,
-		"diagnostics": diags,
+		"uri":         result.uri,
+		"diagnostics": diagnostics,
 	})
 }
 

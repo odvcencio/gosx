@@ -1,4 +1,4 @@
-async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | null> {
+async function litCreateWebGPU(canvas: HTMLCanvasElement, clearColor: readonly [number, number, number, number] = [0, 0, 0, 0]): Promise<LitDriver | null> {
   const host = window as LitRuntimeWindow;
   const gpu = (navigator as Navigator & { gpu?: LitGPU }).gpu;
   if (!gpu) return null;
@@ -20,6 +20,19 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
   const format = gpu.getPreferredCanvasFormat();
   try { context.configure({ device: d, format, alphaMode: "premultiplied", usage: 16 | 1 }); }
   catch (error) { if (owned) d.destroy(); throw error; }
+  let liveRenderer: { renderFrame(bytes: Uint8Array): { rendered: boolean }; dispose(): void } | null = null;
+  try {
+    const { Lit2DWebGPURenderer } = await import("./renderer-wgpu.mts");
+    const renderer = new Lit2DWebGPURenderer({ width: canvas.width, height: canvas.height, canvas: canvas as unknown as import("./renderer-wgpu.mts").Lit2DCanvasLike, gpu, device: d, format, clearColor });
+    liveRenderer = renderer;
+    const state = await renderer.init();
+    if (state.status !== "ready") {
+      renderer.dispose(); liveRenderer = null; context.unconfigure(); if (owned) d.destroy(); return null;
+    }
+    liveRenderer = renderer;
+  } catch (error) {
+    liveRenderer?.dispose(); context.unconfigure(); if (owned) d.destroy(); throw error;
+  }
   const facts: LitFacts = { backend: "webgpu", floatTargets: true, maxTextureSize: d.limits.maxTextureDimension2D,
     maxTextures: d.limits.maxSampledTexturesPerShaderStage, rg11b10Renderable: d.features.has("rg11b10ufloat-renderable") };
   interface Pipeline { pipeline: LitGPUPipeline; buffer: LitGPUBuffer | null; samplers: readonly object[] }
@@ -95,6 +108,10 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
   }
   return {
     facts,
+    async submitLitFrame(bytes) {
+      if (!liveRenderer) throw new Error("lit2d: live textured renderer unavailable");
+      if (!liveRenderer.renderFrame(bytes).rendered) throw new Error("lit2d: live textured renderer unavailable");
+    },
     createTarget(name, spec) {
       // COPY_SRC | COPY_DST | TEXTURE_BINDING | RENDER_ATTACHMENT. Depth
       // textures cannot receive queue.writeTexture; R1 never uploads them.
@@ -176,6 +193,6 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
         buffer.unmap(); return bytes;
       } finally { buffer.destroy(); }
     },
-    dispose() { closed = true; for (const buffer of buffers) buffer.destroy(); buffers.clear(); pipelines.clear(); bindGroups.clear(); textureViews = new WeakMap(); textureBindings = new WeakMap(); viewIDs = new WeakMap(); context.unconfigure(); if (owned) d.destroy(); },
+    dispose() { closed = true; liveRenderer?.dispose(); liveRenderer = null; for (const buffer of buffers) buffer.destroy(); buffers.clear(); pipelines.clear(); bindGroups.clear(); textureViews = new WeakMap(); textureBindings = new WeakMap(); viewIDs = new WeakMap(); context.unconfigure(); if (owned) d.destroy(); },
   };
 }

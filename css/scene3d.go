@@ -27,6 +27,7 @@ type Scene3DUniformBinding struct {
 	Selector     string    `json:"selector"`
 	BaseSelector string    `json:"baseSelector,omitempty"`
 	Media        string    `json:"media,omitempty"`
+	Conditions   []string  `json:"conditions,omitempty"`
 	States       []string  `json:"states,omitempty"`
 	Hover        bool      `json:"hover,omitempty"`
 	Scroll       bool      `json:"scroll,omitempty"`
@@ -44,17 +45,23 @@ type Scene3DUniformBinding struct {
 // Browser CSS never sees these rules; route lowering applies them to Scene3D
 // props before the runtime manifest is emitted.
 type Scene3DStylesheet struct {
-	Rules []Scene3DStyleRule
+	Rules       []Scene3DStyleRule
+	Diagnostics []Scene3DDiagnostic
 }
 
 // Merge appends stylesheet rules while preserving cascade order.
 func (s Scene3DStylesheet) Merge(next Scene3DStylesheet) Scene3DStylesheet {
-	if len(next.Rules) == 0 {
+	if len(next.Rules) == 0 && len(next.Diagnostics) == 0 {
 		return s
 	}
-	out := Scene3DStylesheet{Rules: make([]Scene3DStyleRule, 0, len(s.Rules)+len(next.Rules))}
+	out := Scene3DStylesheet{
+		Rules:       make([]Scene3DStyleRule, 0, len(s.Rules)+len(next.Rules)),
+		Diagnostics: make([]Scene3DDiagnostic, 0, len(s.Diagnostics)+len(next.Diagnostics)),
+	}
 	out.Rules = append(out.Rules, s.Rules...)
 	out.Rules = append(out.Rules, next.Rules...)
+	out.Diagnostics = append(out.Diagnostics, s.Diagnostics...)
+	out.Diagnostics = append(out.Diagnostics, next.Diagnostics...)
 	return out
 }
 
@@ -91,8 +98,17 @@ type Scene3DStyleRule struct {
 	Selector     string
 	BaseSelector string
 	Media        string
+	Conditions   []string
 	States       []string
 	Declarations []Scene3DDeclaration
+}
+
+// Scene3DDiagnostic reports an unsupported or malformed @scene3d construct.
+// Start and End are byte offsets into the original CSS source (End exclusive).
+type Scene3DDiagnostic struct {
+	Message string
+	Start   int
+	End     int
 }
 
 // Scene3DDeclaration is one property/value pair inside a Scene3D style rule.
@@ -116,17 +132,27 @@ func ExtractScene3DStyles(source string) (string, Scene3DStylesheet) {
 		}
 		brace := skipScene3DSpaces(source, idx+len("@scene3d"))
 		if brace >= len(source) || source[brace] != '{' {
+			sheet.Diagnostics = append(sheet.Diagnostics, Scene3DDiagnostic{
+				Message: "malformed @scene3d block: expected '{'",
+				Start:   idx,
+				End:     idx + len("@scene3d"),
+			})
 			out.WriteString(source[pos : idx+len("@scene3d")])
 			pos = idx + len("@scene3d")
 			continue
 		}
 		end := findScene3DMatchingBrace(source, brace)
 		if end < 0 {
+			sheet.Diagnostics = append(sheet.Diagnostics, Scene3DDiagnostic{
+				Message: "malformed @scene3d block: missing closing '}'",
+				Start:   idx,
+				End:     len(source),
+			})
 			out.WriteString(source[pos:])
 			break
 		}
 		out.WriteString(source[pos:idx])
-		sheet.Rules = append(sheet.Rules, parseScene3DRulesWithMedia(source[brace+1:end], "")...)
+		sheet.Rules = append(sheet.Rules, parseScene3DRulesWithContext(source[brace+1:end], "", nil, brace+1, &sheet.Diagnostics)...)
 		pos = end + 1
 	}
 	return MirrorScene3DNativeProperties(out.String()), sheet
@@ -266,6 +292,10 @@ func parseScene3DRules(body string) []Scene3DStyleRule {
 }
 
 func parseScene3DRulesWithMedia(body, media string) []Scene3DStyleRule {
+	return parseScene3DRulesWithContext(body, media, nil, 0, nil)
+}
+
+func parseScene3DRulesWithContext(body, media string, conditions []string, sourceOffset int, diagnostics *[]Scene3DDiagnostic) []Scene3DStyleRule {
 	rules := []Scene3DStyleRule{}
 	for pos := 0; pos < len(body); {
 		pos = skipScene3DTrivia(body, pos)
@@ -274,6 +304,13 @@ func parseScene3DRulesWithMedia(body, media string) []Scene3DStyleRule {
 		}
 		boundary := findScene3DBlockBoundary(body, pos)
 		if boundary < 0 {
+			if strings.TrimSpace(stripScene3DComments(body[pos:])) != "" {
+				appendScene3DDiagnostic(diagnostics, Scene3DDiagnostic{
+					Message: "malformed @scene3d rule: expected a block",
+					Start:   sourceOffset + pos,
+					End:     sourceOffset + len(body),
+				})
+			}
 			break
 		}
 		if body[boundary] == ';' {
@@ -282,27 +319,68 @@ func parseScene3DRulesWithMedia(body, media string) []Scene3DStyleRule {
 		}
 		end := findScene3DMatchingBrace(body, boundary)
 		if end < 0 {
+			appendScene3DDiagnostic(diagnostics, Scene3DDiagnostic{
+				Message: "malformed @scene3d rule: missing closing '}'",
+				Start:   sourceOffset + pos,
+				End:     sourceOffset + len(body),
+			})
 			break
 		}
 		selector := strings.TrimSpace(body[pos:boundary])
 		block := body[boundary+1 : end]
-		if strings.HasPrefix(strings.TrimSpace(selector), "@") {
-			nestedMedia := extractScene3DMediaQuery(selector)
-			combinedMedia := joinScene3DMediaQueries(media, nestedMedia)
-			rules = append(rules, parseScene3DRulesWithMedia(block, combinedMedia)...)
-		} else if declarations := parseScene3DDeclarations(block); selector != "" && len(declarations) > 0 {
+		if strings.HasPrefix(selector, "@") {
+			if len(strings.Fields(selector)) == 0 {
+				appendScene3DDiagnostic(diagnostics, Scene3DDiagnostic{
+					Message: "malformed @scene3d grouping rule",
+					Start:   sourceOffset + pos,
+					End:     sourceOffset + boundary,
+				})
+				pos = end + 1
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(selector), "@media") && (len(selector) == len("@media") || isScene3DSpace(rune(selector[len("@media")]))) {
+				nestedMedia := extractScene3DMediaQuery(selector)
+				if nestedMedia == "" {
+					appendScene3DDiagnostic(diagnostics, Scene3DDiagnostic{
+						Message: "malformed @scene3d @media condition",
+						Start:   sourceOffset + pos,
+						End:     sourceOffset + boundary,
+					})
+				}
+				combinedMedia := joinScene3DMediaQueries(media, nestedMedia)
+				rules = append(rules, parseScene3DRulesWithContext(block, combinedMedia, conditions, sourceOffset+boundary+1, diagnostics)...)
+			} else {
+				// Keep grouping headers verbatim so supports/container conditions
+				// survive flattening into compiler-owned rules and runtime bindings.
+				nestedConditions := append(append([]string(nil), conditions...), selector)
+				rules = append(rules, parseScene3DRulesWithContext(block, media, nestedConditions, sourceOffset+boundary+1, diagnostics)...)
+			}
+		} else if declarations := parseScene3DDeclarationsWithDiagnostics(block, sourceOffset+boundary+1, diagnostics); selector != "" && len(declarations) > 0 {
 			baseSelector, states, _ := parseScene3DSelectorStates(selector)
 			rules = append(rules, Scene3DStyleRule{
 				Selector:     selector,
 				BaseSelector: baseSelector,
 				Media:        media,
+				Conditions:   append([]string(nil), conditions...),
 				States:       states,
 				Declarations: declarations,
+			})
+		} else if selector == "" {
+			appendScene3DDiagnostic(diagnostics, Scene3DDiagnostic{
+				Message: "malformed @scene3d rule: missing selector",
+				Start:   sourceOffset + pos,
+				End:     sourceOffset + boundary,
 			})
 		}
 		pos = end + 1
 	}
 	return rules
+}
+
+func appendScene3DDiagnostic(target *[]Scene3DDiagnostic, diagnostic Scene3DDiagnostic) {
+	if target != nil {
+		*target = append(*target, diagnostic)
+	}
 }
 
 func extractScene3DMediaQuery(atRuleHeader string) string {
@@ -358,6 +436,7 @@ func compileScene3DUniformBinding(rule Scene3DStyleRule, baseSelector string, st
 		Selector:     rule.Selector,
 		BaseSelector: baseSelector,
 		Media:        rule.Media,
+		Conditions:   append([]string(nil), rule.Conditions...),
 		States:       bindingStates,
 		Hover:        hover,
 		Scroll:       scroll,
@@ -567,6 +646,10 @@ func parseScene3DHexColor(raw string) ([]float64, bool) {
 }
 
 func parseScene3DDeclarations(block string) []Scene3DDeclaration {
+	return parseScene3DDeclarationsWithDiagnostics(block, 0, nil)
+}
+
+func parseScene3DDeclarationsWithDiagnostics(block string, sourceOffset int, diagnostics *[]Scene3DDiagnostic) []Scene3DDeclaration {
 	out := []Scene3DDeclaration{}
 	start := 0
 	for pos := 0; pos <= len(block); pos++ {
@@ -583,12 +666,65 @@ func parseScene3DDeclarations(block string) []Scene3DDeclaration {
 				continue
 			}
 		}
-		if declaration, ok := parseScene3DDeclaration(block[start:pos]); ok {
-			out = append(out, declaration)
+		raw := block[start:pos]
+		clean := strings.TrimSpace(stripScene3DComments(raw))
+		if clean != "" {
+			leading := len(raw) - len(strings.TrimLeft(raw, " \t\r\n"))
+			trailing := len(raw) - len(strings.TrimRight(raw, " \t\r\n"))
+			span := Scene3DDiagnostic{Start: sourceOffset + start + leading, End: sourceOffset + pos - trailing}
+			declaration, ok := parseScene3DDeclaration(raw)
+			if !ok {
+				span.Message = "malformed @scene3d declaration"
+				appendScene3DDiagnostic(diagnostics, span)
+			} else if !validScene3DPropertyName(declaration.Name) {
+				span.Message = "malformed @scene3d property name " + declaration.Name
+				appendScene3DDiagnostic(diagnostics, span)
+			} else {
+				if !strings.HasPrefix(declaration.Name, "--") && !knownScene3DProperty(declaration.Name) {
+					span.Message = "unknown @scene3d property " + declaration.Name
+					appendScene3DDiagnostic(diagnostics, span)
+				}
+				out = append(out, declaration)
+			}
 		}
 		start = pos + 1
 	}
 	return out
+}
+
+func validScene3DPropertyName(name string) bool {
+	if name == "" || name == "--" {
+		return false
+	}
+	for i, r := range name {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+			if i == 0 && unicode.IsDigit(r) {
+				return false
+			}
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func knownScene3DProperty(name string) bool {
+	for _, exact := range []string{"color", "opacity", "visible", "visibility", "blend-mode", "wireframe", "cast-shadow", "receive-shadow"} {
+		if name == exact {
+			return true
+		}
+	}
+	for _, prefix := range []string{
+		"camera-", "environment-", "scene-", "postfx-", "shader-uniform-", "uniform-",
+		"material-", "point-", "mesh-", "model-", "light-", "sun-", "fog-", "spin-",
+		"transform-", "translate-", "rotate-", "rotation-", "position-", "scale-",
+		"texture-", "shadow-", "geometry-", "vertex-", "fragment-", "normal-",
+	} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseScene3DDeclaration(source string) (Scene3DDeclaration, bool) {

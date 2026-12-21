@@ -2,6 +2,8 @@ package assetpipe
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -187,6 +189,33 @@ func TestBuildModelsIncrementalCacheRestoresCleanOutputDir(t *testing.T) {
 				t.Fatalf("cached texture %s missing from out2: %v", v.URI, err)
 			}
 		}
+	}
+}
+
+func TestFilesystemBlobStoreRepairsSameSizeCorruption(t *testing.T) {
+	store := filesystemBlobStore{dir: t.TempDir()}
+	original := []byte("content addressed bytes")
+	sum := sha256.Sum256(original)
+	key := hex.EncodeToString(sum[:])
+	if err := store.Put(key, original); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := bytes.Repeat([]byte("x"), len(original))
+	if bytes.Equal(corrupt, original) {
+		t.Fatal("test corruption unexpectedly matches the original")
+	}
+	if err := os.WriteFile(store.blobPath(key), corrupt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(key, original); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(store.blobPath(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatalf("Put left same-size corrupt blob %q, want %q", got, original)
 	}
 }
 

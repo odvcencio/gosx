@@ -25,8 +25,21 @@ import (
 // SeverityError Diagnostic so strict Go type/import mistakes appear in the
 // editor on save rather than being silently dropped.
 func AnalyzeProject(path string) []Diagnostic {
+	return AnalyzeProjectContext(context.Background(), path)
+}
+
+// AnalyzeProjectContext runs the disk-backed project checks until ctx is
+// canceled. The LSP uses this for save-time work so newer saves can supersede
+// an in-flight analysis without blocking request dispatch.
+func AnalyzeProjectContext(ctx context.Context, path string) []Diagnostic {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var warnings []ir.Diagnostic
-	err := strictcheck.CheckFileWithOptions(context.Background(), path, strictcheck.Options{Warnings: &warnings})
+	err := strictcheck.CheckFileWithOptions(ctx, path, strictcheck.Options{Warnings: &warnings})
+	if ctx.Err() != nil {
+		return nil
+	}
 	sourceBytes, _ := os.ReadFile(path)
 	source := string(sourceBytes)
 

@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,19 +25,23 @@ func TestKeyedWindowCapacityAndIsolation(t *testing.T) {
 		t.Fatal("invalid policy")
 	}
 }
-func TestKeyedConcurrentAdmission(t *testing.T) {
-	l := NewKeyed(1, time.Now)
+func TestKeyedConcurrentAdmissionAcrossShardsRespectsCapacity(t *testing.T) {
+	const capacity = 73
+	l := NewKeyed(capacity, time.Now)
 	var accepted atomic.Int32
 	var wg sync.WaitGroup
-	for range 100 {
+	start := make(chan struct{})
+	for i := range 1000 {
 		wg.Go(func() {
-			if l.Allow("a", 17, time.Hour) {
+			<-start
+			if l.Allow(fmt.Sprintf("identity-%d", i), 1, time.Hour) {
 				accepted.Add(1)
 			}
 		})
 	}
+	close(start)
 	wg.Wait()
-	if accepted.Load() != 17 {
-		t.Fatal(accepted.Load())
+	if got := accepted.Load(); got != capacity {
+		t.Fatalf("accepted %d distinct keys, want capacity %d", got, capacity)
 	}
 }

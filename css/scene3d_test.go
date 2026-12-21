@@ -91,6 +91,76 @@ func TestExtractScene3DStylesMirrorsSceneLightingAndCameraProperties(t *testing.
 	}
 }
 
+func TestScene3DGroupingConditionsArePreserved(t *testing.T) {
+	source := `@scene3d {
+  @supports (display: grid) {
+    @container hero (min-width: 400px) {
+      Mesh.primary { material-color: #8de1ff; }
+    }
+  }
+}`
+	_, sheet, bindings := ExtractScene3DUniformBindings(source)
+	want := []string{"@supports (display: grid)", "@container hero (min-width: 400px)"}
+	if len(sheet.Rules) != 1 || strings.Join(sheet.Rules[0].Conditions, "|") != strings.Join(want, "|") {
+		t.Fatalf("grouping conditions = %#v, want %#v", sheet.Rules, want)
+	}
+	if len(bindings) != 1 || strings.Join(bindings[0].Conditions, "|") != strings.Join(want, "|") {
+		t.Fatalf("binding conditions = %#v, want %#v", bindings, want)
+	}
+}
+
+func TestScene3DDeclarationDiagnosticsHaveSourceSpansAndKeepCustomProperties(t *testing.T) {
+	source := `@scene3d {
+  Mesh.primary {
+    material-color: red;
+    mystery: 1;
+    broken;
+    bad name: x;
+    --theme-color: var(--color);
+  }
+}`
+	_, sheet := ExtractScene3DStyles(source)
+	if len(sheet.Diagnostics) != 3 {
+		t.Fatalf("diagnostics = %#v, want unknown plus two malformed declarations", sheet.Diagnostics)
+	}
+	for _, want := range []struct {
+		text    string
+		message string
+	}{
+		{text: "mystery: 1", message: "unknown @scene3d property mystery"},
+		{text: "broken", message: "malformed @scene3d declaration"},
+		{text: "bad name", message: "malformed @scene3d property name bad name"},
+	} {
+		found := false
+		for _, diagnostic := range sheet.Diagnostics {
+			if diagnostic.Message == want.message {
+				start := strings.Index(source, want.text)
+				if diagnostic.Start != start || diagnostic.End < start+len(want.text) {
+					t.Errorf("%q span = [%d,%d), want source span containing [%d,%d)", want.message, diagnostic.Start, diagnostic.End, start, start+len(want.text))
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing diagnostic %q: %#v", want.message, sheet.Diagnostics)
+		}
+	}
+	if len(sheet.Rules) != 1 || len(sheet.Rules[0].Declarations) != 3 {
+		t.Fatalf("valid declarations were not preserved: %#v", sheet.Rules)
+	}
+	if decl := sheet.Rules[0].Declarations[2]; decl.Name != "--theme-color" {
+		t.Fatalf("custom property was dropped: %#v", decl)
+	}
+}
+
+func TestMalformedScene3DBlockHasSourceSpan(t *testing.T) {
+	source := "@scene3d { Mesh.primary { material-color: red; }"
+	_, sheet := ExtractScene3DStyles(source)
+	if len(sheet.Diagnostics) != 1 || sheet.Diagnostics[0].Start != 0 || sheet.Diagnostics[0].End != len(source) {
+		t.Fatalf("malformed block diagnostics = %#v", sheet.Diagnostics)
+	}
+}
+
 func TestScene3DCommentsAreDeclarationTrivia(t *testing.T) {
 	plain := ".a { scene-cam-x: 2; }\n@scene3d { Scene3D.hero { camera-x: 2; } }"
 	commented := ".a { /* note */ scene-cam-x: 2; }\n@scene3d { Scene3D.hero { /* note */ camera-x: 2; } }"

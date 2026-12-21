@@ -1,7 +1,11 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -176,6 +180,20 @@ func processImagePipeSource(srcPath, source, ext, imagesDir string, candidates [
 }
 
 func processImagePipeSourceWithBudget(srcPath, source, ext, imagesDir string, candidates []int, budget *imagepipe.WorkerBudget) (buildmanifest.ImageAsset, bool, error) {
+	file, err := os.Open(srcPath)
+	if err != nil {
+		return buildmanifest.ImageAsset{}, false, err
+	}
+	sourceHasher := sha256.New()
+	if _, err := io.Copy(sourceHasher, file); err != nil {
+		file.Close()
+		return buildmanifest.ImageAsset{}, false, err
+	}
+	if err := file.Close(); err != nil {
+		return buildmanifest.ImageAsset{}, false, err
+	}
+	sourceSHA := hex.EncodeToString(sourceHasher.Sum(nil))
+
 	dims, _, err := imagepipe.Probe(srcPath)
 	if err != nil {
 		return buildmanifest.ImageAsset{}, false, err
@@ -183,7 +201,6 @@ func processImagePipeSourceWithBudget(srcPath, source, ext, imagesDir string, ca
 	if dims.Width <= 0 || dims.Height <= 0 {
 		return buildmanifest.ImageAsset{}, false, fmt.Errorf("unusable dimensions %dx%d", dims.Width, dims.Height)
 	}
-
 	widths := imagepipe.Ladder(dims.Width, candidates)
 	if len(widths) == 0 {
 		return buildmanifest.ImageAsset{}, false, nil
@@ -202,47 +219,170 @@ func processImagePipeSourceWithBudget(srcPath, source, ext, imagesDir string, ca
 		return buildmanifest.ImageAsset{}, false, nil
 	}
 
+	encodeOptions := imagepipe.EncodeOptions{}
+	cacheRoot := imagePipeVariantCacheRoot()
+	cacheKey := imagePipeVariantCacheKey(sourceSHA, widths, formats, encodeOptions)
+	if cacheRoot != "" && cacheKey != "" {
+		if asset, ok, err := loadImagePipeVariantCache(cacheRoot, cacheKey, source, dims.Width, dims.Height, widths, formats, imagesDir); err != nil {
+			return buildmanifest.ImageAsset{}, false, err
+		} else if ok {
+			return asset, true, nil
+		}
+	}
+
 	baseName := imageAssetBaseName(source)
 	variantAssets := make([]buildmanifest.ImageVariantAsset, 0, len(widths)*len(formats))
+	cachedVariants := make([]imagePipeCachedVariant, 0, len(widths)*len(formats))
+	cacheWriteFailed := false
+	emit := func(variant imagepipe.Variant) error {
+		name := fmt.Sprintf("%s-%dw", baseName, variant.Width)
+		hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, name, variant.Format.Ext(), variant.Data)
+		if err != nil {
+			return fmt.Errorf("write %s variant: %w", variant.Format, err)
+		}
+		variantAssets = append(variantAssets, buildmanifest.ImageVariantAsset{
+			Width: variant.Width, Format: string(variant.Format), HashedAsset: hashed,
+		})
+		if cacheRoot != "" {
+			hash, err := storeImagePipeVariantBlob(cacheRoot, variant.Data)
+			if err != nil {
+				cacheWriteFailed = true
+			} else {
+				cachedVariants = append(cachedVariants, imagePipeCachedVariant{Width: variant.Width, Format: string(variant.Format), SHA256: hash})
+			}
+		}
+		return nil
+	}
 	if budget == nil {
-		_, err = imagepipe.ProcessEach(srcPath, widths, formats, imagepipe.EncodeOptions{}, func(variant imagepipe.Variant) error {
-			name := fmt.Sprintf("%s-%dw", baseName, variant.Width)
-			hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, name, variant.Format.Ext(), variant.Data)
-			if err != nil {
-				return fmt.Errorf("write %s variant: %w", variant.Format, err)
-			}
-			variantAssets = append(variantAssets, buildmanifest.ImageVariantAsset{
-				Width:       variant.Width,
-				Format:      string(variant.Format),
-				HashedAsset: hashed,
-			})
-			return nil
-		})
+		_, err = imagepipe.ProcessEach(srcPath, widths, formats, encodeOptions, emit)
 	} else {
-		_, err = imagepipe.ProcessEachWithBudgetSlot(srcPath, widths, formats, imagepipe.EncodeOptions{}, budget, func(variant imagepipe.Variant) error {
-			name := fmt.Sprintf("%s-%dw", baseName, variant.Width)
-			hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, name, variant.Format.Ext(), variant.Data)
-			if err != nil {
-				return fmt.Errorf("write %s variant: %w", variant.Format, err)
-			}
-			variantAssets = append(variantAssets, buildmanifest.ImageVariantAsset{
-				Width:       variant.Width,
-				Format:      string(variant.Format),
-				HashedAsset: hashed,
-			})
-			return nil
-		})
+		_, err = imagepipe.ProcessEachWithBudgetSlot(srcPath, widths, formats, encodeOptions, budget, emit)
 	}
 	if err != nil {
 		return buildmanifest.ImageAsset{}, false, err
 	}
 
-	return buildmanifest.ImageAsset{
-		Source:   source,
-		Width:    dims.Width,
-		Height:   dims.Height,
-		Variants: variantAssets,
-	}, true, nil
+	asset := buildmanifest.ImageAsset{Source: source, Width: dims.Width, Height: dims.Height, Variants: variantAssets}
+	if cacheRoot != "" && cacheKey != "" && !cacheWriteFailed && len(cachedVariants) == len(variantAssets) {
+		entry, err := json.Marshal(imagePipeVariantCacheEntry{Version: imagePipeVariantCacheVersion, Key: cacheKey, Width: dims.Width, Height: dims.Height, Variants: cachedVariants})
+		if err == nil {
+			_ = writeImagePipeCacheFile(filepath.Join(cacheRoot, "entries", cacheKey+".json"), entry)
+		}
+	}
+	return asset, true, nil
+}
+
+const imagePipeVariantCacheVersion = 1
+const imagePipeVariantCacheEncoderVersion = "gosx-imagepipe-encoder-v1"
+const imagePipeVariantCacheQuality = "default"
+
+type imagePipeCachedVariant struct {
+	Width  int    `json:"width"`
+	Format string `json:"format"`
+	SHA256 string `json:"sha256"`
+}
+
+type imagePipeVariantCacheEntry struct {
+	Version  int                     `json:"version"`
+	Key      string                  `json:"key"`
+	Width    int                     `json:"width"`
+	Height   int                     `json:"height"`
+	Variants []imagePipeCachedVariant `json:"variants"`
+}
+
+func imagePipeVariantCacheRoot() string {
+	base, err := os.UserCacheDir()
+	if err != nil || strings.TrimSpace(base) == "" {
+		return ""
+	}
+	return filepath.Join(base, "gosx", "imagepipe-stage")
+}
+
+func imagePipeVariantCacheKey(sourceSHA string, widths []int, formats []imagepipe.Format, options imagepipe.EncodeOptions) string {
+	formatNames := make([]string, len(formats))
+	for i, format := range formats {
+		formatNames[i] = string(format)
+	}
+	payload, err := json.Marshal(struct {
+		SourceSHA256   string                 `json:"sourceSha256"`
+		Widths         []int                  `json:"widths"`
+		Formats        []string               `json:"formats"`
+		Quality        string                 `json:"quality"`
+		EncoderVersion string                 `json:"encoderVersion"`
+		Options        imagepipe.EncodeOptions `json:"options"`
+	}{sourceSHA, widths, formatNames, imagePipeVariantCacheQuality, imagePipeVariantCacheEncoderVersion, options})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+func writeImagePipeCacheFile(target string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".imagepipe-cache-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, target)
+}
+
+func storeImagePipeVariantBlob(root string, data []byte) (string, error) {
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	target := filepath.Join(root, "blobs", hash[:2], hash)
+	if existing, err := os.ReadFile(target); err == nil && sha256.Sum256(existing) == sum {
+		return hash, nil
+	}
+	return hash, writeImagePipeCacheFile(target, data)
+}
+
+func loadImagePipeVariantCache(root, key, source string, width, height int, widths []int, formats []imagepipe.Format, imagesDir string) (buildmanifest.ImageAsset, bool, error) {
+	var entry imagePipeVariantCacheEntry
+	raw, err := os.ReadFile(filepath.Join(root, "entries", key+".json"))
+	if err != nil || json.Unmarshal(raw, &entry) != nil || entry.Version != imagePipeVariantCacheVersion || entry.Key != key || entry.Width != width || entry.Height != height || len(entry.Variants) != len(widths)*len(formats) {
+		return buildmanifest.ImageAsset{}, false, nil
+	}
+	baseName := imageAssetBaseName(source)
+	asset := buildmanifest.ImageAsset{Source: source, Width: width, Height: height, Variants: make([]buildmanifest.ImageVariantAsset, 0, len(entry.Variants))}
+	for _, cached := range entry.Variants {
+		validWidth, validFormat := false, false
+		for _, candidate := range widths {
+			if cached.Width == candidate { validWidth = true; break }
+		}
+		for _, format := range formats {
+			if cached.Format == string(format) { validFormat = true; break }
+		}
+		if !validWidth || !validFormat || len(cached.SHA256) != 64 {
+			return buildmanifest.ImageAsset{}, false, nil
+		}
+		data, err := os.ReadFile(filepath.Join(root, "blobs", cached.SHA256[:2], cached.SHA256))
+		if err != nil {
+			return buildmanifest.ImageAsset{}, false, nil
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != cached.SHA256 {
+			return buildmanifest.ImageAsset{}, false, nil
+		}
+		format := imagepipe.Format(cached.Format)
+		hashed, err := writeHashedWithoutCompressedSidecars(imagesDir, fmt.Sprintf("%s-%dw", baseName, cached.Width), format.Ext(), data)
+		if err != nil {
+			return buildmanifest.ImageAsset{}, false, err
+		}
+		asset.Variants = append(asset.Variants, buildmanifest.ImageVariantAsset{Width: cached.Width, Format: cached.Format, HashedAsset: hashed})
+	}
+	return asset, true, nil
 }
 
 // imageAssetBaseName turns a root-relative source path such as

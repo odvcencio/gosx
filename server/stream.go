@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/internal/basepath"
@@ -14,6 +15,16 @@ import (
 )
 
 const streamTailMarker = "<!--gosx-stream-tail-->"
+
+const (
+	// MaxGlobalDeferredWorkers bounds concurrent deferred resolvers across all
+	// StreamShell responses in this process.
+	MaxGlobalDeferredWorkers = 64
+	maxDeferredWorkers      = 8
+	maxDeferredBlocks       = 256
+)
+
+var globalDeferredWorkerSlots = make(chan struct{}, MaxGlobalDeferredWorkers)
 
 // HTMLResponse describes an HTML page response, optionally including deferred
 // fragments that should be streamed into place after the initial shell flushes.
@@ -211,7 +222,8 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
-	ctx := res.streamContext()
+	ctx, cancel := context.WithCancel(res.streamContext())
+	defer cancel()
 	if ctx.Err() != nil {
 		return
 	}
@@ -250,7 +262,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	// Structured Head/Shell/BodyFunc streaming: flush <head> + shell first so
 	// stylesheets, preloads, and chrome arrive before BodyFunc or deferred work.
 	if !res.Head.IsZero() || !res.Shell.IsZero() || res.BodyFunc != nil {
-		shellBlocks := res.Deferred.snapshot()
+		shellBlocks := limitDeferredBlocks(res.Deferred.snapshot())
 		shellChunks := startDeferredBlocks(ctx, shellBlocks)
 
 		w.WriteHeader(status)
@@ -290,7 +302,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 			}
 		}
 
-		allBlocks := res.Deferred.snapshot()
+		allBlocks := limitDeferredBlocks(res.Deferred.snapshot())
 		var bodyChunks <-chan deferredChunk
 		bodyCount := 0
 		if len(allBlocks) > len(shellBlocks) {
@@ -312,8 +324,19 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 
 	// Node-based early shell streaming: launch already-registered deferred
 	// goroutines immediately while rendering/flushing the shell prefix.
-	blocks := res.Deferred.snapshot()
+	blocks := limitDeferredBlocks(res.Deferred.snapshot())
 	chunks := startDeferredBlocks(ctx, blocks)
+
+	if len(blocks) == 0 && bpPrefix == "" && !sharedCacheable {
+		w.WriteHeader(status)
+		if err := markup.RenderHTMLTo(w, res.Node); err != nil {
+			return
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return
+	}
 
 	html, err := renderPart(res.Node)
 	if err != nil {
@@ -379,51 +402,69 @@ func splitStreamTail(html string) (string, string, bool) {
 	return before, after, true
 }
 
-const maxDeferredWorkers = 8
+func limitDeferredBlocks(blocks []deferredBlock) []deferredBlock {
+	if len(blocks) > maxDeferredBlocks {
+		return blocks[:maxDeferredBlocks]
+	}
+	return blocks
+}
 
 func startDeferredBlocks(ctx context.Context, blocks []deferredBlock) <-chan deferredChunk {
 	if len(blocks) == 0 || ctx.Err() != nil {
 		return nil
 	}
-	chunks := make(chan deferredChunk, len(blocks))
-	workerCount := len(blocks)
-	if workerCount > maxDeferredWorkers {
-		workerCount = maxDeferredWorkers
+	workerLimit := min(len(blocks), maxDeferredWorkers)
+	workerCount := 0
+	for workerCount < workerLimit {
+		select {
+		case globalDeferredWorkerSlots <- struct{}{}:
+			workerCount++
+		default:
+			goto launchWorkers
+		}
 	}
-	jobs := make(chan deferredBlock)
-	for worker := 0; worker < workerCount; worker++ {
+
+launchWorkers:
+	if workerCount == 0 {
+		chunks := make(chan deferredChunk, 1)
 		go func() {
-			for {
+			select {
+			case globalDeferredWorkerSlots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-globalDeferredWorkerSlots }()
+			for _, block := range blocks {
+				chunk := deferredChunk{slotID: block.id, html: resolveDeferredHTML(block)}
 				select {
+				case chunks <- chunk:
 				case <-ctx.Done():
 					return
-				case block, ok := <-jobs:
-					if !ok {
-						return
-					}
-					if ctx.Err() != nil {
-						return
-					}
-					chunk := deferredChunk{slotID: block.id, html: resolveDeferredHTML(block)}
-					select {
-					case chunks <- chunk:
-					case <-ctx.Done():
-						return
-					}
+				}
+			}
+		}()
+		return chunks
+	}
+	chunks := make(chan deferredChunk, workerCount)
+	var next atomic.Int64
+	for worker := 0; worker < workerCount; worker++ {
+		go func() {
+			defer func() { <-globalDeferredWorkerSlots }()
+			for ctx.Err() == nil {
+				index := int(next.Add(1) - 1)
+				if index >= len(blocks) {
+					return
+				}
+				block := blocks[index]
+				chunk := deferredChunk{slotID: block.id, html: resolveDeferredHTML(block)}
+				select {
+				case chunks <- chunk:
+				case <-ctx.Done():
+					return
 				}
 			}
 		}()
 	}
-	go func() {
-		defer close(jobs)
-		for _, block := range blocks {
-			select {
-			case jobs <- block:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 	return chunks
 }
 

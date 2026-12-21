@@ -82,6 +82,7 @@ export interface LitGPU {
 }
 
 // WebGPU usage bit flags (avoids requiring @webgpu/types with types: []).
+const GPU_USAGE_COPY_SRC = 1;
 const GPU_USAGE_COPY_DST = 8;
 const GPU_USAGE_TEXTURE_BINDING = 4;
 const GPU_USAGE_UNIFORM = 64;
@@ -266,11 +267,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   if (frame.counts0.y > 0u) {
     for (var i = 0u; i < frame.counts0.y; i++) {
       let light = lights[i];
-      let directional = light.kindGiFlags.x >= 2.0;
       let offset = light.posRadInt.xy - in.world;
       let distance = length(offset * vec2<f32>(1.0 / max(light.rgbAspect.w, 0.125), 1.0));
-      let ray = select(offset, normalize(light.posRadInt.xy + vec2<f32>(0.00001, 0.00001)) * light.posRadInt.z, directional);
-      let attenuation = select(pow(max(0.0, 1.0 - distance / light.posRadInt.z), 2.0), 1.0, directional);
+      let ray = offset;
+      let attenuation = pow(max(0.0, 1.0 - distance / light.posRadInt.z), 2.0);
       var shadowed = false;
       if (attenuation > 0.0) {
         for (var c = 0u; c < frame.counts0.w; c++) {
@@ -285,6 +285,31 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   }
   illumination += vec3<f32>(in.emission);
   return vec4<f32>(texel.rgb * in.color.rgb * illumination, texel.a * in.color.a);
+}
+`;
+
+export const LIT2D_UI_COMPOSITE_WGSL = `
+@group(0) @binding(0) var uiTexture: texture_2d<f32>;
+@group(0) @binding(1) var uiSampler: sampler;
+
+struct UiVertexOut {
+  @builtin(position) position: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn ui_vs_main(@builtin(vertex_index) vertexIndex: u32) -> UiVertexOut {
+  let corners = array<vec2<f32>, 3>(vec2<f32>(0.0, 0.0), vec2<f32>(2.0, 0.0), vec2<f32>(0.0, 2.0));
+  let corner = corners[vertexIndex];
+  var out: UiVertexOut;
+  out.position = vec4<f32>(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0, 0.0, 1.0);
+  out.uv = corner;
+  return out;
+}
+
+@fragment
+fn ui_fs_main(in: UiVertexOut) -> @location(0) vec4<f32> {
+  return textureSample(uiTexture, uiSampler, in.uv);
 }
 `;
 
@@ -684,6 +709,10 @@ export class Lit2DWebGPURenderer {
   private context: LitGPUCanvas | null = null;
   private bindGroupLayout: object | null = null;
   private pipeline: LitGPUPipeline | null = null;
+  private uiBindGroupLayout: object | null = null;
+  private uiPipeline: LitGPUPipeline | null = null;
+  private uiBindGroup: object | null = null;
+  private uiSampler: object | null = null;
   private frameUniformBuffer: LitGPUBuffer | null = null;
   private spriteStorage: StorageBufferSlot | null = null;
   private lightStorage: StorageBufferSlot | null = null;
@@ -813,7 +842,7 @@ export class Lit2DWebGPURenderer {
         device,
         format,
         alphaMode: "premultiplied",
-        usage: GPU_USAGE_RENDER_ATTACHMENT | GPU_USAGE_COPY_DST,
+        usage: GPU_USAGE_RENDER_ATTACHMENT | GPU_USAGE_COPY_SRC | GPU_USAGE_COPY_DST,
       });
     } catch (error) {
       return this.enterFallback("configure-failed", String(error));
@@ -863,12 +892,30 @@ export class Lit2DWebGPURenderer {
         },
         primitive: { topology: "triangle-list", cullMode: "none" },
       });
+      const uiBgl = device.createBindGroupLayout({ entries: [
+        { binding: 0, visibility: GPU_STAGE_FRAGMENT, texture: { sampleType: "float", viewDimension: "2d" } },
+        { binding: 1, visibility: GPU_STAGE_FRAGMENT, sampler: { type: "filtering" } },
+      ] });
+      const uiSampler = device.createSampler({ addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", minFilter: "nearest", magFilter: "nearest" });
+      const uiShader = device.createShaderModule({ code: LIT2D_UI_COMPOSITE_WGSL });
+      const uiPipeline = await device.createRenderPipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [uiBgl] }),
+        vertex: { module: uiShader, entryPoint: "ui_vs_main" },
+        fragment: { module: uiShader, entryPoint: "ui_fs_main", targets: [{ format, blend: {
+          color: { operation: "add", srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
+          alpha: { operation: "add", srcFactor: "one", dstFactor: "one-minus-src-alpha" },
+        } }] },
+        primitive: { topology: "triangle-list", cullMode: "none" },
+      });
       if (this.disposed) {
         this.releaseGPUResources();
         return this.getState();
       }
       this.bindGroupLayout = bgl;
       this.pipeline = pipeline;
+      this.uiBindGroupLayout = uiBgl;
+      this.uiPipeline = uiPipeline;
+      this.uiSampler = uiSampler;
       this.frameUniformBuffer = device.createBuffer({
         label: "lit2d/frame-uniforms",
         size: FRAME_UNIFORM_BYTES,
@@ -1084,6 +1131,21 @@ export class Lit2DWebGPURenderer {
     }
 
     pass.end();
+    if (this.uiTexture) {
+      const uiBindGroupLayout = this.uiBindGroupLayout;
+      const uiPipeline = this.uiPipeline;
+      const uiSampler = this.uiSampler;
+      if (!uiBindGroupLayout || !uiPipeline || !uiSampler) throw new Error("lit2d: UI compositor unavailable");
+      this.uiBindGroup ??= device.createBindGroup({ layout: uiBindGroupLayout, entries: [
+        { binding: 0, resource: this.uiTexture.createView() },
+        { binding: 1, resource: uiSampler },
+      ] });
+      const uiPass = encoder.beginRenderPass({ colorAttachments: [{ view: targetTexture.createView(), loadOp: "load", storeOp: "store" }] });
+      uiPass.setPipeline(uiPipeline);
+      uiPass.setBindGroup(0, this.uiBindGroup);
+      uiPass.draw(3);
+      uiPass.end();
+    }
     device.queue.submit([encoder.finish()]);
 
     this.framesSubmitted++;
@@ -1122,6 +1184,10 @@ export class Lit2DWebGPURenderer {
     this.batchBindGroupKeys.length = 0;
     this.uiTexture?.destroy();
     this.uiTexture = null;
+    this.uiBindGroupLayout = null;
+    this.uiPipeline = null;
+    this.uiBindGroup = null;
+    this.uiSampler = null;
     this.bindGroupLayout = null;
     this.pipeline = null;
     if (this.context) {

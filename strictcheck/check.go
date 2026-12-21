@@ -497,20 +497,22 @@ func strictGoCheckCacheKey(files []transpile.PackageFile, generated, sharedOverl
 		Source []byte
 	}
 	inputs := struct {
-		Files       []sourceFile
-		Generated   map[string]string
-		Shared      map[string]string
-		Environment []string
-		GOWORK      string
-		GOFLAGS     string
-		GoSources   map[string][]byte
+		Files        []sourceFile
+		Generated    map[string]string
+		Shared       map[string]string
+		Environment  []string
+		GOWORK       string
+		GOFLAGS      string
+		GoSources    map[string][]byte
+		LocalSources map[string][]byte
 	}{
-		Generated:   generated,
-		Shared:      sharedOverlay,
-		Environment: commandEnv(opts),
-		GOWORK:      opts.GOWORK,
-		GOFLAGS:     opts.GOFLAGS,
-		GoSources:   make(map[string][]byte),
+		Generated:    generated,
+		Shared:       sharedOverlay,
+		Environment:  commandEnv(opts),
+		GOWORK:       opts.GOWORK,
+		GOFLAGS:      opts.GOFLAGS,
+		GoSources:    make(map[string][]byte),
+		LocalSources: make(map[string][]byte),
 	}
 	for _, file := range files {
 		inputs.Files = append(inputs.Files, sourceFile{Path: file.Path, Source: file.Source})
@@ -540,12 +542,178 @@ func strictGoCheckCacheKey(files []transpile.PackageFile, generated, sharedOverl
 			}
 			inputs.GoSources[entry.Name()] = data
 		}
+		sources, ok := localGoSourceSnapshot(dir)
+		if !ok {
+			return [32]byte{}, false
+		}
+		inputs.LocalSources = sources
 	}
 	data, err := json.Marshal(inputs)
 	if err != nil {
 		return [32]byte{}, false
 	}
 	return sha256.Sum256(data), true
+}
+
+// localGoSourceSnapshot fingerprints module and workspace sources, not just the
+// checked directory. The cache only stores successful type checks, so a local
+// package edit must invalidate a previous success even when the .gsx package is
+// unchanged.
+func localGoSourceSnapshot(dir string) (map[string][]byte, bool) {
+	findModuleRoot := func(from string) string {
+		for cur := from; cur != ""; cur = filepath.Dir(cur) {
+			if _, err := os.Stat(filepath.Join(cur, "go.mod")); err == nil {
+				return cur
+			}
+			if filepath.Dir(cur) == cur {
+				break
+			}
+		}
+		return from
+	}
+	root := findModuleRoot(dir)
+	roots := map[string]struct{}{root: {}}
+	addLocalPaths := func(file, base string, workspace bool) bool {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return true
+			}
+			return false
+		}
+		inUse, inReplace := false, false
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(strings.SplitN(line, "//", 2)[0])
+			if line == "" {
+				continue
+			}
+			if workspace {
+				if line == "use (" {
+					inUse = true
+					continue
+				}
+				if inUse && line == ")" {
+					inUse = false
+					continue
+				}
+				if strings.HasPrefix(line, "use ") {
+					line = strings.TrimSpace(strings.TrimPrefix(line, "use "))
+				} else if !inUse {
+					continue
+				}
+				fields := strings.Fields(line)
+				if len(fields) > 0 {
+					candidate := fields[0]
+					if !filepath.IsAbs(candidate) {
+						candidate = filepath.Join(base, candidate)
+					}
+					abs, err := filepath.Abs(candidate)
+					if err != nil {
+						return false
+					}
+					roots[filepath.Clean(abs)] = struct{}{}
+				}
+				continue
+			}
+			if line == "replace (" {
+				inReplace = true
+				continue
+			}
+			if inReplace && line == ")" {
+				inReplace = false
+				continue
+			}
+			if strings.HasPrefix(line, "replace ") {
+				line = strings.TrimSpace(strings.TrimPrefix(line, "replace "))
+			} else if !inReplace {
+				continue
+			}
+			fields := strings.Fields(line)
+			for i, field := range fields {
+				if field != "=>" || i+1 >= len(fields) {
+					continue
+				}
+				candidate := strings.Trim(fields[i+1], "\"`")
+				if filepath.IsAbs(candidate) || strings.HasPrefix(candidate, ".") {
+					if !filepath.IsAbs(candidate) {
+						candidate = filepath.Join(base, candidate)
+					}
+					abs, err := filepath.Abs(candidate)
+					if err != nil {
+						return false
+					}
+					roots[filepath.Clean(abs)] = struct{}{}
+				}
+				break
+			}
+		}
+		return true
+	}
+	if !addLocalPaths(filepath.Join(root, "go.mod"), root, false) {
+		return nil, false
+	}
+	for cur := root; cur != ""; cur = filepath.Dir(cur) {
+		work := filepath.Join(cur, "go.work")
+		if _, err := os.Stat(work); err == nil {
+			if !addLocalPaths(work, cur, true) {
+				return nil, false
+			}
+			if !addLocalPaths(work, cur, false) {
+				return nil, false
+			}
+			break
+		}
+		if filepath.Dir(cur) == cur {
+			break
+		}
+	}
+	processedModules := make(map[string]bool)
+	for {
+		var pending []string
+		for sourceRoot := range roots {
+			if !processedModules[sourceRoot] {
+				pending = append(pending, sourceRoot)
+			}
+		}
+		if len(pending) == 0 {
+			break
+		}
+		sort.Strings(pending)
+		for _, sourceRoot := range pending {
+			processedModules[sourceRoot] = true
+			if !addLocalPaths(filepath.Join(sourceRoot, "go.mod"), sourceRoot, false) {
+				return nil, false
+			}
+		}
+	}
+	sources := make(map[string][]byte)
+	for sourceRoot := range roots {
+		err := filepath.WalkDir(sourceRoot, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				if entry.Name() == ".git" || entry.Name() == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := entry.Name()
+			if filepath.Ext(name) != ".go" && filepath.Ext(name) != ".gsx" && name != "go.mod" && name != "go.sum" && name != "go.work" && name != "go.work.sum" {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			sources[filepath.Clean(path)] = data
+			return nil
+		})
+		if err != nil {
+			return nil, false
+		}
+	}
+	return sources, true
 }
 
 func uniqueVirtualGoPath(dir string, index int, used map[string]struct{}) string {

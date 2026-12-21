@@ -21,7 +21,8 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
       // a fresh one, as Scene3D's backend negotiation requires.
       const candidate = document.createElement("canvas");
       candidate.width = config.width; candidate.height = config.height;
-      const next = backend === "webgpu" ? await litCreateWebGPU(candidate) : litCreateWebGL2(candidate);
+      const clearColor = config.clearColor.map(value => value / 255) as [number, number, number, number];
+      const next = backend === "webgpu" ? await litCreateWebGPU(candidate, clearColor) : litCreateWebGL2(candidate);
       if (!next) return null;
       if (config.width > next.facts.maxTextureSize || config.height > next.facts.maxTextureSize) { next.dispose(); throw new Error("lit2d: surface exceeds device texture limit"); }
       return { canvas: candidate, driver: next };
@@ -69,7 +70,7 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
   }
   async function drawLiveFrame(): Promise<void> {
     if (!liveFrameBytes) throw new Error("lit2d: no live frame submitted");
-    const submit = (driver as LitDriver & { submitLitFrame?: (bytes: Uint8Array) => Promise<void> }).submitLitFrame;
+    const submit = driver.submitLitFrame;
     if (!submit) throw new Error("lit2d: live textured renderer unavailable");
     resize();
     await submit(liveFrameBytes);
@@ -130,7 +131,7 @@ async function litMount(entry: LitEngineEntry, mount: HTMLElement): Promise<LitS
       const copy = bytes.slice();
       const frame = litReadFrame(copy);
       return queue(async () => {
-        const liveSubmit = (driver as LitDriver & { submitLitFrame?: (bytes: Uint8Array) => Promise<void> }).submitLitFrame;
+        const liveSubmit = driver.submitLitFrame;
         if ((frame.spriteCount > 0 || frame.lightCount > 0) && driver.facts.backend === "webgpu" && liveSubmit) {
           liveFrameBytes = copy;
           await drawLiveFrame();

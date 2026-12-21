@@ -166,10 +166,12 @@ type World struct {
 	islandConstraintWork []int
 
 	// Dynamic CCD broadphase scratch buffers.
-	ccdTree   dbvh
-	ccdBodies []*RigidBody
-	ccdBoxes  []AABB
-	ccdHits   []TOIResult
+	ccdTree     dbvh
+	ccdBodies   []*RigidBody
+	ccdBoxes    []AABB
+	ccdHits     []TOIResult
+	ccdInitial  []ccdSavedPose
+	ccdInvolved []bool
 }
 
 func DefaultWorldConfig() WorldConfig {

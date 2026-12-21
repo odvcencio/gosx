@@ -158,11 +158,13 @@ func DecodeBinarySnapshot(frame, baseline []byte) (epoch, simFrame uint64, state
 			return 0, 0, nil, ErrBinarySnapshot
 		}
 		base := baseline[binaryHeaderLen:]
-		p := int(binary.BigEndian.Uint32(frame[binaryHeaderLen:]))
-		s := int(binary.BigEndian.Uint32(frame[binaryHeaderLen+4:]))
-		if p+s > len(base) {
+		prefixLen := uint64(binary.BigEndian.Uint32(frame[binaryHeaderLen:]))
+		suffixLen := uint64(binary.BigEndian.Uint32(frame[binaryHeaderLen+4:]))
+		baseLen := uint64(len(base))
+		if prefixLen > baseLen || suffixLen > baseLen-prefixLen {
 			return 0, 0, nil, ErrBinarySnapshot
 		}
+		p, s := int(prefixLen), int(suffixLen)
 		out := append([]byte(nil), base[:p]...)
 		out = append(out, frame[binaryHeaderLen+8:]...)
 		out = append(out, base[len(base)-s:]...)

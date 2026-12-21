@@ -3,6 +3,9 @@ package highlight
 import (
 	"strings"
 	"testing"
+
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestGoKeywordHighlighting(t *testing.T) {
@@ -159,6 +162,27 @@ func stripHighlightTags(t *testing.T, htmlText string) string {
 		i++
 	}
 	return b.String()
+}
+
+func TestBestParseAttemptSkipsFallbackAfterCleanOriginal(t *testing.T) {
+	lang := grammars.GoLanguage()
+	pool := gotreesitter.NewParserPool(lang)
+	calls := 0
+	result, err := bestParseAttempt("package main\n", classifyGoNode, func(source string) (*gotreesitter.Tree, *gotreesitter.Language, error) {
+		calls++
+		tree, err := pool.Parse([]byte(source))
+		return tree, lang, err
+	}, []parseAttempt{{source: "package main\n"}, {source: "package demo\nfunc _snippet() {}"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil {
+		t.Fatal("bestParseAttempt returned nil")
+	}
+	defer result.release()
+	if calls != 1 {
+		t.Fatalf("parse attempts = %d, want 1", calls)
+	}
 }
 
 func TestGoHighlightPreservesNonASCIIIdentifiers(t *testing.T) {

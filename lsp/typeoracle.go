@@ -133,23 +133,160 @@ func hasGoModAncestor(dir string) bool {
 }
 
 func directoryStamp(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
+	moduleRoot := dir
+	for cur := dir; cur != ""; cur = filepath.Dir(cur) {
+		if _, err := os.Stat(filepath.Join(cur, "go.mod")); err == nil {
+			moduleRoot = cur
+			break
+		}
+		if filepath.Dir(cur) == cur {
+			break
+		}
 	}
-	var b strings.Builder
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".gsx") {
+	roots := map[string]struct{}{moduleRoot: {}}
+	addReplacements := func(data []byte, base string) {
+		inReplace := false
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(strings.SplitN(line, "//", 2)[0])
+			if line == "replace (" {
+				inReplace = true
+				continue
+			}
+			if inReplace && line == ")" {
+				inReplace = false
+				continue
+			}
+			if strings.HasPrefix(line, "replace ") {
+				line = strings.TrimSpace(strings.TrimPrefix(line, "replace "))
+			} else if !inReplace {
+				continue
+			}
+			fields := strings.Fields(line)
+			for i, field := range fields {
+				if field != "=>" || i+1 >= len(fields) {
+					continue
+				}
+				candidate := strings.Trim(fields[i+1], "\"`")
+				if filepath.IsAbs(candidate) || strings.HasPrefix(candidate, ".") {
+					if !filepath.IsAbs(candidate) {
+						candidate = filepath.Join(base, candidate)
+					}
+					if abs, err := filepath.Abs(candidate); err == nil {
+						roots[filepath.Clean(abs)] = struct{}{}
+					}
+				}
+				break
+			}
+		}
+	}
+	for cur := moduleRoot; cur != ""; cur = filepath.Dir(cur) {
+		workPath := filepath.Join(cur, "go.work")
+		data, err := os.ReadFile(workPath)
+		if err == nil {
+			roots[workPath] = struct{}{}
+			inUse := false
+			for _, line := range strings.Split(string(data), "\n") {
+				line = strings.TrimSpace(strings.SplitN(line, "//", 2)[0])
+				if line == "use (" {
+					inUse = true
+					continue
+				}
+				if inUse && line == ")" {
+					inUse = false
+					continue
+				}
+				if strings.HasPrefix(line, "use ") {
+					line = strings.TrimSpace(strings.TrimPrefix(line, "use "))
+				} else if !inUse {
+					continue
+				}
+				fields := strings.Fields(line)
+				if len(fields) == 0 {
+					continue
+				}
+				root := fields[0]
+				if !filepath.IsAbs(root) {
+					root = filepath.Join(cur, root)
+				}
+				if abs, err := filepath.Abs(root); err == nil {
+					roots[filepath.Clean(abs)] = struct{}{}
+				}
+			}
+			addReplacements(data, cur)
+			break
+		}
+		if !os.IsNotExist(err) {
+			return fmt.Sprintf("unavailable:%d", time.Now().UnixNano())
+		}
+		if filepath.Dir(cur) == cur {
+			break
+		}
+	}
+	processedModules := make(map[string]bool)
+	for {
+		var pending []string
+		for root := range roots {
+			if filepath.Ext(root) != ".work" && !processedModules[root] {
+				pending = append(pending, root)
+			}
+		}
+		if len(pending) == 0 {
+			break
+		}
+		sort.Strings(pending)
+		for _, root := range pending {
+			processedModules[root] = true
+			data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+			if err != nil {
+				if !os.IsNotExist(err) {
+					return fmt.Sprintf("unavailable:%d", time.Now().UnixNano())
+				}
+				continue
+			}
+			addReplacements(data, root)
+		}
+	}
+	var stamp strings.Builder
+	rootPaths := make([]string, 0, len(roots))
+	for root := range roots {
+		rootPaths = append(rootPaths, root)
+	}
+	sort.Strings(rootPaths)
+	for _, root := range rootPaths {
+		if filepath.Ext(root) == ".work" {
+			data, err := os.ReadFile(root)
+			if err != nil {
+				return fmt.Sprintf("unavailable:%d", time.Now().UnixNano())
+			}
+			fmt.Fprintf(&stamp, "%s:%x;", root, sha256.Sum256(data))
 			continue
 		}
-		info, err := e.Info()
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				if entry.Name() == ".git" || entry.Name() == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := entry.Name()
+			if filepath.Ext(name) != ".go" && filepath.Ext(name) != ".gsx" && name != "go.mod" && name != "go.sum" && name != "go.work.sum" {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&stamp, "%s:%x;", path, sha256.Sum256(data))
+			return nil
+		})
 		if err != nil {
-			continue
+			return fmt.Sprintf("unavailable:%d", time.Now().UnixNano())
 		}
-		fmt.Fprintf(&b, "%s:%d:%d;", name, info.Size(), info.ModTime().UnixNano())
 	}
-	return b.String()
+	return stamp.String()
 }
 
 func pathToURI(path string) string {

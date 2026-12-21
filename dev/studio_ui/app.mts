@@ -79,7 +79,7 @@ let mode='scene', scene=null, rows=study(), original=structuredClone(rows), sele
 let preview=null,stage=null, graph=null,compiled=null,previewTick=0, previewTime=0;
 let activeMesh=null, sourceMesh=null, assetURL='', collection=[], joined=null, workspaceChanged=false;
 let textureLabel='', textureRequest=0;
-let visual={wireframe:false}, frameId=0, stageFrame={}, transient=new Map(), channel='rotationY';
+let visual={wireframe:false}, frameId=0, stageFrame={}, frameGraphSnapshot=null, frameGraphFrame=null, transient=new Map(), channel='rotationY';
 let drawing=0,resizePending=0, navigation=0, profileTimer=0;
 const row=id=>rows.find(item=>item.id===id);
 const sceneID=()=>scene?.id || (assetURL?'asset:'+row('knot')?.name:'study');
@@ -124,9 +124,20 @@ function setMode(name) {
   } else if(name==='frame')profile();
   switchPane(name==='frame'?'properties':'stage');
 }
+function receiveFrameGraph(event) {
+  frameGraphSnapshot=event.detail?.snapshot||event.detail||null;
+  profile();
+}
+function attachFrameGraphFrame(frame) {
+  if(frameGraphFrame)frameGraphFrame.removeEventListener('gosx:scene3d:frame-graph',receiveFrameGraph);
+  frameGraphFrame=frame;
+  if(frameGraphFrame)frameGraphFrame.addEventListener('gosx:scene3d:frame-graph',receiveFrameGraph);
+}
 function profile() {
   if(mode!=='frame'||document.hidden)return;
-  profiler.update(scene?scene.telemetry():stageFrame);
+  const raw=scene?scene.telemetry():stageFrame;
+  const snapshot=raw?.snapshot&&typeof raw.snapshot==='object'?raw.snapshot:raw||{};
+  profiler.update(frameGraphSnapshot?{...raw,snapshot:{...snapshot,frameGraph:frameGraphSnapshot}}:raw);
 }
 function valueOf(item,field) { return transient.get(item.id+'|'+field)??item.fields[field]; }
 function scheduleDraw() { if(!drawing)drawing=requestAnimationFrame(draw); }
@@ -151,7 +162,7 @@ function draw() {
   stage.draw(settings);
   const elapsed=performance.now()-t;
   const {drawCalls,triangles,points,textureBytes,bufferBytes}=stage.stats();
-  stageFrame={snapshot:{backend:'WebGL2',counts:{drawCalls,triangles},gpuResources:{textureBytes,bufferBytes},
+  stageFrame={snapshot:{backend:'WebGL2 fallback preview',counts:{drawCalls,triangles},gpuResources:{textureBytes,bufferBytes},
     frameTiming:{frameSeq:++frameId,cpuSubmitMS:elapsed}}};
   const count=(points||triangles).toLocaleString()+(points?' points':' triangles');
   $('counts').textContent=count+'   ·   '+drawCalls+' draws';
@@ -451,6 +462,7 @@ function gridState() {
   $('grid').setAttribute('aria-pressed',String(!!row('floor')?.fields.visible));
 }
 function refreshScene(name) {
+  frameGraphSnapshot=null;
   original=structuredClone(rows);
   history.clear();transient.clear();pending.clear();workspaceChanged=false;
   if(joined){joined.close();joined=null;$('peers').textContent='';$('share').setAttribute('aria-pressed','false');}
@@ -475,7 +487,7 @@ function refreshScene(name) {
   gridState();viewChanged();tree();inspect();assets();updateButtons();
   const tel=scene?.telemetry()?.snapshot;
   $('counts').textContent='';
-  $('backend').textContent=scene?String(tel?.backend||tel?.renderer||'Project'):'WebGL2';
+  $('backend').textContent=scene?String(tel?.backend||tel?.renderer||'Project'):'WebGL2 fallback preview';
   setMode('scene');
   const saved=(()=>{try{return storage().load();}catch{return null;}})();
   if(saved) guard(()=>restore(saved));
@@ -490,6 +502,7 @@ function localStudy() {
   rows=study();
   textureRequest++;textureLabel='';
   stage?.geometry(null);stage?.texture(null);
+  attachFrameGraphFrame(null);
   refreshScene('Material study');
 }
 async function loadProject(input,id='',file='') {
@@ -519,6 +532,7 @@ async function loadProject(input,id='',file='') {
     activeMesh=sourceMesh=null;
     rows=scene.rows();
     refreshScene(scene.id);
+    attachFrameGraphFrame(frame.contentWindow);
   } finally {
     if(seq===navigation)$('load').hidden=true;
   }
@@ -810,7 +824,7 @@ document.addEventListener('keydown',e=>{
   if(mod&&key==='s'){e.preventDefault();guard(save);return;}
   if(e.target.matches('input,textarea,select,[contenteditable]'))return;
   if(mod&&key==='z'){e.preventDefault();moveHistory(e.shiftKey?'redo':'undo');}
-  if(!mod&&key==='f'&&!scene) $('fit').click();
+  if (!mod && key === 'f' && !scene) $('fit').click();
 });
 window.addEventListener('dragover',event=>{
   if(!event.dataTransfer.types.includes('Files'))return;
@@ -834,5 +848,6 @@ catch(err) { $('load').textContent=err.message;$('load').hidden=false;problem(er
 refreshScene('Material study');
 if(!stage){$('backend').textContent='No WebGL2';status('Local preview unavailable',true);}
 guard(refreshAssets);
+window.addEventListener('gosx:scene3d:frame-graph',receiveFrameGraph);
 profileTimer=setInterval(profile,400);
 if(params.has('project'))guard(()=>loadProject(params.get('project'),params.get('surface')||'',params.get('file')||''));

@@ -302,7 +302,7 @@ func (d *nativeDevice) CreateBuffer(desc gpu.BufferDesc) (gpu.Buffer, error) {
 		metalCloseLibrary(framework)
 		return nil, fmt.Errorf("metal: native buffer allocation failed")
 	}
-	return &nativeBuffer{object: buffer, framework: framework, size: desc.Size, usage: desc.Usage}, nil
+	return &nativeBuffer{object: buffer, framework: framework, size: desc.Size, usage: desc.Usage, queue: d.queue}, nil
 }
 
 func (*nativeDevice) CreateTexture(gpu.TextureDesc) (gpu.Texture, error) {
@@ -468,6 +468,7 @@ type nativeBuffer struct {
 	framework uintptr
 	size      int
 	usage     gpu.BufferUsage
+	queue     *nativeQueue
 }
 
 func (b *nativeBuffer) Size() int {
@@ -507,6 +508,24 @@ func (b *nativeBuffer) ReadAsync(size int) ([]byte, error) {
 	defer b.mu.Unlock()
 	if b.object == 0 {
 		return nil, metalUnavailable("Metal buffer has been destroyed")
+	}
+	if b.queue != nil {
+		pool := metalAutoreleasePoolPush()
+		defer metalAutoreleasePoolPop(pool)
+		b.queue.mu.Lock()
+		queue := b.queue.commandQueue
+		if queue == 0 {
+			b.queue.mu.Unlock()
+			return nil, metalUnavailable("Metal command queue has been destroyed")
+		}
+		commandBuffer := metalSend0(queue, metalSelector("commandBuffer"))
+		if commandBuffer == 0 {
+			b.queue.mu.Unlock()
+			return nil, metalUnavailable("Metal could not create a readback synchronization command buffer")
+		}
+		metalSend0(commandBuffer, metalSelector("commit"))
+		metalSend0(commandBuffer, metalSelector("waitUntilCompleted"))
+		b.queue.mu.Unlock()
 	}
 	contents := metalSend0(b.object, metalSelector("contents"))
 	if contents == 0 && size != 0 {

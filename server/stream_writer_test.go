@@ -182,6 +182,55 @@ func TestStreamShellBoundsConcurrentDeferredResolvers(t *testing.T) {
 	}
 }
 
+func TestStreamShellBoundsGlobalDeferredResolvers(t *testing.T) {
+	const requests = MaxGlobalDeferredWorkers * 2
+	started := make(chan struct{}, requests)
+	release := make(chan struct{})
+	var active atomic.Int32
+	var peak atomic.Int32
+	var wg sync.WaitGroup
+
+	for range requests {
+		wg.Go(func() {
+			block := deferredBlock{resolve: func() (gosx.Node, error) {
+				current := active.Add(1)
+				for old := peak.Load(); current > old; old = peak.Load() {
+					if peak.CompareAndSwap(old, current) {
+						break
+					}
+				}
+				started <- struct{}{}
+				<-release
+				active.Add(-1)
+				return gosx.Text("done"), nil
+			}}
+			chunks := startDeferredBlocks(context.Background(), []deferredBlock{block})
+			if chunks != nil {
+				<-chunks
+			}
+		})
+	}
+	for range MaxGlobalDeferredWorkers {
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			close(release)
+			wg.Wait()
+			t.Fatal("global deferred worker slots did not become active")
+		}
+	}
+	if got := peak.Load(); got != MaxGlobalDeferredWorkers {
+		close(release)
+		wg.Wait()
+		t.Fatalf("peak active deferred resolvers = %d, want global limit %d", got, MaxGlobalDeferredWorkers)
+	}
+	close(release)
+	wg.Wait()
+	if got := peak.Load(); got > MaxGlobalDeferredWorkers {
+		t.Fatalf("peak active deferred resolvers = %d, exceeds global limit %d", got, MaxGlobalDeferredWorkers)
+	}
+}
+
 func TestStreamShellEscapingMatchesBufferedWriteHTML(t *testing.T) {
 	resolved := gosx.El("p", gosx.Text(`<img src=x onerror=alert(1)>&`))
 	buffered := httptest.NewRecorder()

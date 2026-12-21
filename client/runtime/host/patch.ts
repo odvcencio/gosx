@@ -1169,7 +1169,19 @@
       selectionStart: null,
       selectionEnd: null,
       path: null,
+      range: null,
     };
+
+    // Capture an editable selection as paths so replacement and reordering do
+    // not leave the browser's Range pointing at detached nodes.
+    if (active.isContentEditable && typeof window.getSelection === "function") {
+      var selection = window.getSelection();
+      if (selection && selection.anchorNode && selection.focusNode && islandRoot.contains(selection.anchorNode) && islandRoot.contains(selection.focusNode)) {
+        var anchorPath = buildPathFromRoot(islandRoot, selection.anchorNode);
+        var focusPath = buildPathFromRoot(islandRoot, selection.focusNode);
+        if (anchorPath && focusPath) state.range = {anchorPath: anchorPath, anchorOffset: selection.anchorOffset, focusPath: focusPath, focusOffset: selection.focusOffset};
+      }
+    }
 
     // Capture selection/cursor position if the element supports it.
     try {
@@ -1212,6 +1224,14 @@
         target.selectionEnd = state.selectionEnd;
       } catch (e) {
         // Not all focusable elements support selection (e.g. <button>).
+      }
+    }
+    if (state.range && typeof window.getSelection === "function") {
+      var selection = window.getSelection();
+      var anchor = walkPath(state.root, state.range.anchorPath);
+      var focus = walkPath(state.root, state.range.focusPath);
+      if (selection && anchor && focus && typeof selection.setBaseAndExtent === "function") {
+        try { selection.setBaseAndExtent(anchor, state.range.anchorOffset, focus, state.range.focusOffset); } catch (e) {}
       }
     }
   }

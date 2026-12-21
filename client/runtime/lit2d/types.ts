@@ -90,6 +90,8 @@ interface LitDriver {
   facts: LitFacts;
   createTarget(name: string, spec: LitTargetSpec): LitTarget;
   upload(target: LitTarget, bytes: Uint8Array): void;
+  /** Submit a render/lit2d wire v1 frame directly to the live WebGPU renderer. */
+  submitLitFrame?(bytes: Uint8Array): Promise<void>;
   /** Write a tightly packed rectangle; row 0 of the target is the top row. */
   uploadRect(target: LitTarget, bytes: Uint8Array, x: number, y: number, width: number, height: number): void;
   run(material: LitScreenMaterial, target: LitTarget | null, inputs: Readonly<Record<string, LitTarget>>, uniforms?: LitUniforms, depth?: LitTarget): Promise<void>;

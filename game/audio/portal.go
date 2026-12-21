@@ -330,3 +330,33 @@ func (g *AcousticGraph) BlendReverbSends(sourceRoom string, base ReverbZoneParam
 }
 
 func finiteAcoustic(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+// SpatialVoiceParams is the portal-derived portion of a spatial voice's mixer
+// state. Occlusion is the inverse of linear amplitude transmission.
+type SpatialVoiceParams struct {
+	Path         []string
+	Transmission float64
+	Occlusion    float64
+	Reverb       ReverbBlendResult
+	Reachable    bool
+}
+
+// EvaluatePortalPath combines route transmission with the source room's
+// reverb sends into parameters suitable for updating a live spatial voice.
+// An unreachable listener receives zero transmission and full occlusion.
+func (g *AcousticGraph) EvaluatePortalPath(sourceRoom, listenerRoom string, base ReverbZoneParams) SpatialVoiceParams {
+	params := SpatialVoiceParams{Occlusion: 1, Reverb: g.BlendReverbSends(sourceRoom, base)}
+	if g == nil {
+		return params
+	}
+	path, transmission, ok := g.Path(sourceRoom, listenerRoom)
+	if !ok {
+		return params
+	}
+	transmission = clamp01(transmission)
+	params.Path = path
+	params.Transmission = transmission
+	params.Occlusion = 1 - transmission
+	params.Reachable = true
+	return params
+}

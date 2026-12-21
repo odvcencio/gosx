@@ -1460,24 +1460,36 @@ func applyDynamicCCDImpulse(hit TOIResult) bool {
 // iteratively to each earliest TOI, exchanges the normal impulse with
 // restitution, and advances involved bodies through the remaining fraction of
 // dt. Returns the number of resolved impacts.
+type ccdSavedPose struct {
+	pos Vec3
+	rot Quat
+}
+
 func (w *World) ResolveDynamicCCD(dt float64) int {
 	if w == nil || dt <= 0 {
 		return 0
-	}
-	type savedPose struct {
-		pos Vec3
-		rot Quat
 	}
 	n := len(w.bodies)
 	if n == 0 {
 		return 0
 	}
-	initial := make([]savedPose, n)
-	involved := make([]bool, n)
+	if cap(w.ccdInitial) < n {
+		w.ccdInitial = make([]ccdSavedPose, n)
+	} else {
+		w.ccdInitial = w.ccdInitial[:n]
+	}
+	if cap(w.ccdInvolved) < n {
+		w.ccdInvolved = make([]bool, n)
+	} else {
+		w.ccdInvolved = w.ccdInvolved[:n]
+		clear(w.ccdInvolved)
+	}
+	initial := w.ccdInitial
+	involved := w.ccdInvolved
 	for i, b := range w.bodies {
 		if b != nil {
 			b.islandPos = i
-			initial[i] = savedPose{pos: b.Position, rot: b.Rotation}
+			initial[i] = ccdSavedPose{pos: b.Position, rot: b.Rotation}
 		}
 	}
 
@@ -1490,7 +1502,7 @@ func (w *World) ResolveDynamicCCD(dt float64) int {
 	for pass := 0; pass < maxDynamicTOIPasses && rem > 1e-6; pass++ {
 		passes = pass + 1
 		remDT := float64(dt * rem)
-		hits := w.SweepDynamicPairs(remDT)
+		hits := w.sweepDynamicPairsScratch(remDT)
 		if len(hits) == 0 {
 			terminatedEarly = true
 			break

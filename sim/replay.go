@@ -2,6 +2,9 @@ package sim
 
 import "sync"
 
+// DefaultMaxReplayFrames bounds replay memory when no per-run cap is set.
+const DefaultMaxReplayFrames = 100_000
+
 // ReplayFrame records the inputs for a single simulation tick.
 type ReplayFrame struct {
 	Frame  uint64

@@ -186,6 +186,18 @@ func TestWriteStaticZipPutsIndexAtRootWithoutSidecars(t *testing.T) {
 	}
 }
 
+func TestWriteStaticZipRejectsSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	mustWriteFile(t, outside, "must not be archived")
+	if err := os.Symlink(outside, filepath.Join(dir, "outside.txt")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := writeStaticZip(dir, filepath.Join(t.TempDir(), "out.zip")); err == nil {
+		t.Fatal("writeStaticZip accepted a symlink")
+	}
+}
+
 func TestStaticOnlyReportsSkippedPagesInsteadOfDroppingThem(t *testing.T) {
 	h := http.Header{}
 	h.Set("X-GoSX-Prerender-Reason", "actions")

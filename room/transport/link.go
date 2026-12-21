@@ -14,7 +14,12 @@ var (
 	ErrClosed = errors.New("room transport: link closed")
 	// ErrInvalidAdapter indicates that a required adapter operation is missing.
 	ErrInvalidAdapter = errors.New("room transport: incomplete adapter")
+	// ErrDatagramTooLarge indicates that a snapshot exceeds the configured cap.
+	ErrDatagramTooLarge = errors.New("room transport: datagram exceeds maximum size")
 )
+
+// DefaultMaxDatagramBytes is the default bound for sent and received snapshots.
+const DefaultMaxDatagramBytes = 64 * 1024
 
 // Stream is the reliable, ordered byte-stream contract used for room
 // lifecycle and control messages. A WebTransport stream can be adapted to it
@@ -37,6 +42,9 @@ type Adapter struct {
 	RecvDatagram func(context.Context) ([]byte, error)
 	Close        func() error
 	Closed       <-chan struct{}
+	// MaxDatagramBytes bounds snapshot payloads. Zero uses
+	// DefaultMaxDatagramBytes; a negative value is invalid.
+	MaxDatagramBytes int
 }
 
 // RoomLink carries reliable streams and latest-wins snapshots over unreliable
@@ -62,7 +70,8 @@ type RoomLink struct {
 	inPending bool
 	inWake    chan struct{}
 
-	errCh chan error
+	errCh            chan error
+	maxDatagramBytes int
 }
 
 // NewRoomLink validates the adapter and starts bounded snapshot send/receive
@@ -70,18 +79,23 @@ type RoomLink struct {
 func NewRoomLink(adapter Adapter) (*RoomLink, error) {
 	if adapter.OpenStream == nil || adapter.AcceptStream == nil ||
 		adapter.SendDatagram == nil || adapter.RecvDatagram == nil ||
-		adapter.Close == nil || adapter.Closed == nil {
+		adapter.Close == nil || adapter.Closed == nil || adapter.MaxDatagramBytes < 0 {
 		return nil, ErrInvalidAdapter
+	}
+	maxDatagramBytes := adapter.MaxDatagramBytes
+	if maxDatagramBytes == 0 {
+		maxDatagramBytes = DefaultMaxDatagramBytes
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	link := &RoomLink{
-		adapter: adapter,
-		ctx:     ctx,
-		cancel:  cancel,
-		closed:  make(chan struct{}),
-		outWake: make(chan struct{}, 1),
-		inWake:  make(chan struct{}, 1),
-		errCh:   make(chan error, 1),
+		adapter:          adapter,
+		ctx:              ctx,
+		cancel:           cancel,
+		closed:           make(chan struct{}),
+		outWake:          make(chan struct{}, 1),
+		inWake:           make(chan struct{}, 1),
+		errCh:            make(chan error, 1),
+		maxDatagramBytes: maxDatagramBytes,
 	}
 	link.wg.Add(3)
 	go func() {
@@ -125,12 +139,15 @@ func (l *RoomLink) SendSnapshot(ctx context.Context, snapshot []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if len(snapshot) > l.maxDatagramBytes {
+		return ErrDatagramTooLarge
+	}
+	l.outMu.Lock()
 	if l.isClosed() {
+		l.outMu.Unlock()
 		return ErrClosed
 	}
-	copyOfSnapshot := append([]byte(nil), snapshot...)
-	l.outMu.Lock()
-	l.outPending = copyOfSnapshot
+	l.outPending = append(l.outPending[:0], snapshot...)
 	l.outMu.Unlock()
 	select {
 	case l.outWake <- struct{}{}:
@@ -182,7 +199,16 @@ func (l *RoomLink) Close() error {
 
 func (l *RoomLink) markClosed() {
 	l.markOnce.Do(func() {
+		l.outMu.Lock()
 		close(l.closed)
+		clear(l.outPending)
+		l.outPending = nil
+		l.outMu.Unlock()
+		l.inMu.Lock()
+		clear(l.inLatest)
+		l.inLatest = nil
+		l.inPending = false
+		l.inMu.Unlock()
 		l.cancel()
 	})
 }
@@ -240,7 +266,18 @@ func (l *RoomLink) recvLoop() {
 			}
 			return
 		}
+		if len(snapshot) > l.maxDatagramBytes {
+			select {
+			case l.errCh <- ErrDatagramTooLarge:
+			default:
+			}
+			continue
+		}
 		l.inMu.Lock()
+		if l.isClosed() {
+			l.inMu.Unlock()
+			return
+		}
 		l.inLatest = append(l.inLatest[:0], snapshot...)
 		l.inPending = true
 		l.inMu.Unlock()

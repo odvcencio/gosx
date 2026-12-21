@@ -29,9 +29,10 @@ type Options struct {
 	// Seed is stored in the ReplayLog so a replay can rebuild the simulation's
 	// RNG. The runner does not use it otherwise.
 	Seed uint64
-	// ReplayMaxFrames bounds the replay log. Once the log holds this many
-	// frames, recording stops and ReplayLog.Truncated is set; the kept frames
-	// still replay exactly from ReplayLog.Initial. Zero means unbounded.
+	// ReplayMaxFrames bounds the replay log. Zero uses DefaultMaxReplayFrames;
+	// a positive value sets a custom cap and a negative value explicitly opts
+	// into unbounded recording. Once the cap is reached, recording stops and
+	// ReplayLog.Truncated is set; kept frames still replay from ReplayLog.Initial.
 	ReplayMaxFrames int
 	// Broadcaster replaces the per-tick "sim:tick" JSON broadcast. Nil keeps
 	// the historical behavior (and StateEncoding applies). See
@@ -119,7 +120,11 @@ func New(h *hub.Hub, s Simulation, opts Options) *Runner {
 	var recorder *replayRecorder
 	if !opts.DisableReplay {
 		recorder = newReplayRecorder()
-		recorder.seed, recorder.max = opts.Seed, opts.ReplayMaxFrames
+		maxFrames := opts.ReplayMaxFrames
+		if maxFrames == 0 {
+			maxFrames = DefaultMaxReplayFrames
+		}
+		recorder.seed, recorder.max = opts.Seed, maxFrames
 	}
 	var ring *snapshotRing
 	switch {
