@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyPreset, buildLiveUniformPatch, buildParamPanelModel, formatGoSceneSnippet, formatPresetCode, LOOK_PRESETS, MATERIAL_FINISH_PRESETS, summarizeModifiedParams, updateParamValue, type SelenaParamPanelModel, type StudioLookPresetId, type MaterialFinishPresetId} from './selena_params.mts';
+import {AGX_LOOK_OPTIONS, applyPreset, buildLiveUniformPatch, buildParamPanelModel, formatGoSceneSnippet, formatPresetCode, LOOK_PRESETS, MATERIAL_FINISH_PRESETS, summarizeModifiedParams, updateParamValue, type SelenaParamPanelModel, type StudioLookPresetId, type MaterialFinishPresetId} from './selena_params.mts';
 
 const schema = {
   material: 'Lava',
@@ -45,12 +45,35 @@ test('preset changes produce a compact immediate uniform patch', () => {
 test('presentation and finish presets expose the curated, typed preset identifiers', () => {
   const lookIDs: readonly StudioLookPresetId[] = LOOK_PRESETS.map(({id}) => id);
   const finishIDs: readonly MaterialFinishPresetId[] = MATERIAL_FINISH_PRESETS.map(({id}) => id);
-  assert.deepEqual(lookIDs, ['studio', 'showroom', 'sunset', 'dramatic-rim', 'golden-hour', 'cyber-neon']);
+  assert.deepEqual(lookIDs, ['studio', 'showroom', 'flagship-showroom', 'sunset', 'dramatic-rim', 'golden-hour', 'cyber-neon']);
   assert.deepEqual(finishIDs, ['chrome', 'car-paint', 'crystal', 'brushed-metal', 'jade', 'velvet', 'obsidian', 'matte-clay']);
   assert.ok(LOOK_PRESETS.every(preset => preset.label && preset.description && preset.values));
   assert.ok(MATERIAL_FINISH_PRESETS.every(preset => preset.label && preset.description && preset.values));
 });
 
+test('flagship showroom exposes AgX look choices and calibrated EDR/glare defaults', () => {
+  assert.deepEqual(AGX_LOOK_OPTIONS, ['default', 'punchy', 'golden', 'noir']);
+  const preset = LOOK_PRESETS.find(item => item.id === 'flagship-showroom');
+  assert.ok(preset);
+  assert.equal(preset.name, 'Flagship Showroom');
+  assert.equal(preset.values.agxLook, 'default');
+  assert.equal(preset.values.edrHeadroom, 1.5);
+  assert.equal(preset.values.glareStrength, .16);
+
+  const model = buildParamPanelModel({
+    material: 'Flagship Showroom',
+    controls: [
+      {name:'agxLook', type:'select', default:'default'},
+      {name:'edrHeadroom', type:'float', min:0, max:4, step:.1, default:1.5},
+      {name:'glareStrength', type:'float', min:0, max:2, step:.01, default:.16},
+    ],
+    presets: [preset],
+  });
+  const applied = applyPreset(model, 'Flagship Showroom');
+  assert.equal(applied.values.agxLook, 'default');
+  assert.equal(applied.values.edrHeadroom, 1.5);
+  assert.equal(applied.values.glareStrength, .16);
+});
 test('modified parameter summary compares to the active finish and reports changed groups', () => {
   const model = buildParamPanelModel(schema);
   const finish = MATERIAL_FINISH_PRESETS.find(preset => preset.id === 'chrome');

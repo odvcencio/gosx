@@ -117,7 +117,7 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
   if (on("wboit") || ["wboit", "gtao", "ssr", "taau"].some(fx)) flags["postfx-webgpu"] = true;
   if (on("studioIBL")) flags["studio-ibl"] = true;
   if (on("planarReflector")) flags["planar-reflector"] = true;
-  if (on("selenaEffect") || on("selenaPostChain")) flags["selena-effect"] = true;
+  if (on("selenaEffect") || on("selenaPostChain") || on("frameGraph")) flags["selena-effect"] = true;
 }
 
 // sceneDetectLazyChunks inspects a Props, SceneIR, or SceneRenderBundle

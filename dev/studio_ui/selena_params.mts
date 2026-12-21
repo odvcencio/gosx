@@ -148,6 +148,7 @@ export interface StudioLookPresetDefinition {
 export const LOOK_PRESETS = [
   {id:'studio', name:'Studio', label:'Studio', description:'Balanced soft-box key, fill and rim lighting.', background:'#151922', values:{exposure:1, environmentIntensity:.42, ambientIntensity:.35, keyLightIntensity:1.2, fillLightIntensity:.62, rimLightIntensity:.38, backgroundColor:'#151922'}},
   {id:'showroom', name:'Showroom', label:'Showroom', description:'Bright, even reflections with a clean neutral backdrop.', background:'#CDD4DE', values:{exposure:1.08, environmentIntensity:.82, ambientIntensity:.58, keyLightIntensity:1.4, fillLightIntensity:.86, rimLightIntensity:.9, backgroundColor:'#CDD4DE'}},
+  {id:'flagship-showroom', name:'Flagship Showroom', label:'Flagship Showroom', description:'Wave 44 product stage with mirror floor, calibrated AgX, and softbox reflections.', background:'#E6E4DF', values:{exposure:1.02, environmentIntensity:.9, ambientIntensity:.14, keyLightIntensity:3, fillLightIntensity:16, rimLightIntensity:1.15, backgroundColor:'#E6E4DF', agxLook:'default', edrHeadroom:1.5, glareStrength:.16}},
   {id:'sunset', name:'Sunset', label:'Sunset', description:'Warm low-angle key light and a soft rose fill.', background:'#3A2332', values:{exposure:1.04, environmentIntensity:.48, ambientIntensity:.24, keyLightIntensity:1.1, fillLightIntensity:.34, rimLightIntensity:.92, lightColor:'#FF9A67', backgroundColor:'#3A2332'}},
   {id:'dramatic-rim', name:'Dramatic Rim', label:'Dramatic Rim', description:'Low-key contrast with a bright sculpting edge light.', background:'#080B12', values:{exposure:1.12, environmentIntensity:.24, ambientIntensity:.14, keyLightIntensity:.52, fillLightIntensity:.12, rimLightIntensity:1.85, backgroundColor:'#080B12'}},
   {id:'golden-hour', name:'Golden Hour', label:'Golden Hour', description:'Warm golden key light with gentle shadow detail.', background:'#59452F', values:{exposure:1.06, environmentIntensity:.58, ambientIntensity:.3, keyLightIntensity:1.28, fillLightIntensity:.38, rimLightIntensity:.7, lightColor:'#FFC66D', backgroundColor:'#59452F'}},
@@ -158,6 +159,10 @@ export type StudioLookPreset = typeof LOOK_PRESETS[number];
 export type StudioLookPresetId = StudioLookPreset['id'];
 export type LookPreset = StudioLookPreset;
 export const STUDIO_LOOK_PRESETS = LOOK_PRESETS;
+
+export const AGX_LOOK_OPTIONS = ['default', 'punchy', 'golden', 'noir'] as const;
+export const AGX_LOOKS = AGX_LOOK_OPTIONS;
+export type AgXLook = typeof AGX_LOOK_OPTIONS[number];
 
 export interface MaterialFinishPresetDefinition {
   readonly id: string;

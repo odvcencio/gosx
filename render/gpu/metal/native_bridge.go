@@ -273,6 +273,117 @@ func ToMetalTextureDescriptor(desc gpu.TextureDesc) (MetalTextureDescriptor, err
 	}, nil
 }
 
+// SelenaShaderStage identifies shader stages visible to a binding. Values are
+// flags so one WGSL binding may be visible to multiple Metal stages.
+type SelenaShaderStage uint8
+
+const (
+	SelenaStageVertex SelenaShaderStage = 1 << iota
+	SelenaStageFragment
+	SelenaStageCompute
+)
+
+// SelenaBindingKind identifies the Metal resource namespace used by a WGSL
+// binding. Metal buffer, texture, and sampler indices are independent spaces.
+type SelenaBindingKind uint8
+
+const (
+	SelenaBindingBuffer SelenaBindingKind = iota + 1
+	SelenaBindingTexture
+	SelenaBindingSampler
+)
+
+// SelenaBinding describes one WGSL-style group/binding slot and its visibility.
+type SelenaBinding struct {
+	Group      uint32
+	Binding    uint32
+	Kind       SelenaBindingKind
+	Visibility SelenaShaderStage
+}
+
+// SelenaBindingSlot is the source key for a SelenaBinding.
+type SelenaBindingSlot struct {
+	Group   uint32
+	Binding uint32
+}
+
+// SelenaMetalBinding is the Metal resource index assigned to a source slot.
+type SelenaMetalBinding struct {
+	Kind       SelenaBindingKind
+	Index      uint32
+	Visibility SelenaShaderStage
+}
+
+// SelenaMetalSlotMap holds deterministic, dense Metal indices keyed by source
+// WGSL slots. Indices are allocated independently per resource kind, in sorted
+// (group, binding) order, and are shared by all visible stages.
+type SelenaMetalSlotMap struct {
+	Slots        map[SelenaBindingSlot]SelenaMetalBinding
+	BufferCount  uint32
+	TextureCount uint32
+	SamplerCount uint32
+}
+
+const (
+	SelenaMetalMaxBufferSlots  = 31
+	SelenaMetalMaxTextureSlots = 128
+	SelenaMetalMaxSamplerSlots = 16
+)
+
+// MapSelenaBindingsToMetal assigns stable Metal buffer/texture/sampler indices
+// to WGSL-style Selena bindings. Duplicate source slots, invalid kinds or stage
+// visibility, and layouts exceeding Metal's per-resource index limits are
+// rejected. The input is not modified.
+func MapSelenaBindingsToMetal(bindings []SelenaBinding) (SelenaMetalSlotMap, error) {
+	ordered := append([]SelenaBinding(nil), bindings...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Group != ordered[j].Group {
+			return ordered[i].Group < ordered[j].Group
+		}
+		return ordered[i].Binding < ordered[j].Binding
+	})
+
+	const allStages = SelenaStageVertex | SelenaStageFragment | SelenaStageCompute
+	seen := make(map[SelenaBindingSlot]struct{}, len(ordered))
+	result := SelenaMetalSlotMap{Slots: make(map[SelenaBindingSlot]SelenaMetalBinding, len(ordered))}
+	for _, binding := range ordered {
+		slot := SelenaBindingSlot{Group: binding.Group, Binding: binding.Binding}
+		if _, exists := seen[slot]; exists {
+			return SelenaMetalSlotMap{}, fmt.Errorf("metal: duplicate Selena binding slot (%d, %d)", slot.Group, slot.Binding)
+		}
+		seen[slot] = struct{}{}
+		if binding.Visibility == 0 || binding.Visibility&^allStages != 0 {
+			return SelenaMetalSlotMap{}, fmt.Errorf("metal: invalid Selena stage visibility %#x for slot (%d, %d)", binding.Visibility, slot.Group, slot.Binding)
+		}
+
+		var index uint32
+		switch binding.Kind {
+		case SelenaBindingBuffer:
+			index = result.BufferCount
+			result.BufferCount++
+		case SelenaBindingTexture:
+			index = result.TextureCount
+			result.TextureCount++
+		case SelenaBindingSampler:
+			index = result.SamplerCount
+			result.SamplerCount++
+		default:
+			return SelenaMetalSlotMap{}, fmt.Errorf("metal: unknown Selena binding kind %d for slot (%d, %d)", binding.Kind, slot.Group, slot.Binding)
+		}
+		result.Slots[slot] = SelenaMetalBinding{Kind: binding.Kind, Index: index, Visibility: binding.Visibility}
+	}
+	if result.BufferCount > SelenaMetalMaxBufferSlots {
+		return SelenaMetalSlotMap{}, fmt.Errorf("metal: Selena layout uses %d buffer slots; maximum is %d", result.BufferCount, SelenaMetalMaxBufferSlots)
+	}
+	if result.TextureCount > SelenaMetalMaxTextureSlots {
+		return SelenaMetalSlotMap{}, fmt.Errorf("metal: Selena layout uses %d texture slots; maximum is %d", result.TextureCount, SelenaMetalMaxTextureSlots)
+	}
+	if result.SamplerCount > SelenaMetalMaxSamplerSlots {
+		return SelenaMetalSlotMap{}, fmt.Errorf("metal: Selena layout uses %d sampler slots; maximum is %d", result.SamplerCount, SelenaMetalMaxSamplerSlots)
+	}
+	return result, nil
+}
+
 // MetalFeature is a symbolic capability from a measured native device query.
 type MetalFeature string
 

@@ -8,22 +8,43 @@ type StudioIBLBridgeController = {
   prefilteredView(): any;
   irradianceView(): any;
   dispose(): void;
+  preset?(): string;
 };
 
 const studioIBLControllers = new Map<object, StudioIBLBridgeController>();
 
-function renderStudioIBLFrame(owner: object, device: any, encoder: any, preset?: string, options?: any): any {
-  let controller = studioIBLControllers.get(owner);
+function renderStudioIBLFrame(ownerOrContext: any, device?: any, encoder?: any, preset?: string, options?: any): any {
+  const isContext = arguments.length === 1 && ownerOrContext && ownerOrContext.owner && ownerOrContext.device && ownerOrContext.encoder;
+  const ctx = isContext ? ownerOrContext : null;
+  const actualOwner = ctx ? ctx.owner : ownerOrContext as object;
+  const actualDevice = ctx ? ctx.device : device;
+  const actualEncoder = ctx ? ctx.encoder : encoder;
+  const setting = ctx?.environment?.studioIBL;
+  const actualOptions = ctx
+    ? (setting && typeof setting === "object" ? setting : undefined)
+    : options;
+  const actualPreset = ctx
+    ? (setting && typeof setting === "object" ? setting.preset : undefined)
+    : preset;
+  if (!actualOwner || !actualDevice) return null;
+
+  let controller = studioIBLControllers.get(actualOwner);
   if (!controller) {
-    controller = createStudioIBLController(device, options) as StudioIBLBridgeController;
-    studioIBLControllers.set(owner, controller);
+    controller = createStudioIBLController(actualDevice, actualOptions) as StudioIBLBridgeController;
+    studioIBLControllers.set(actualOwner, controller);
   }
-  controller.generate(encoder, preset);
-  return {
+  if (actualEncoder && typeof actualEncoder.beginComputePass === "function") {
+    controller.generate(actualEncoder, actualPreset);
+  }
+  const result = {
     cubemap: controller.cubemapView(),
     prefiltered: controller.prefilteredView(),
     irradiance: controller.irradianceView(),
+    preset: controller.preset?.() ?? actualPreset ?? "studio",
   };
+  (actualOwner as any)._gosxStudioIBL = result;
+  if (ctx?.frame) ctx.frame.studioIBL = result;
+  return result;
 }
 
 function disposeStudioIBL(owner: object): void {

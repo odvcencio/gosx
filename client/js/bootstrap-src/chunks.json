@@ -899,7 +899,11 @@
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/selena-effect-wgpu.mts",
-        "../runtime/scene3d/selena-effect-bridge.ts"
+        "../runtime/scene3d/selena-effect-bridge.ts",
+        "../runtime/scene3d/webgpu-frame-graph.mts",
+        "../runtime/scene3d/flagship-pipeline.mts",
+        "../runtime/scene3d/flagship-pipeline-bridge.ts",
+        "../runtime/scene3d/selena-effect-entry.ts"
       ]
     },
     {

@@ -9,13 +9,30 @@ type PlanarReflectorBridgeController = {
 
 const planarReflectorControllers = new Map<object, PlanarReflectorBridgeController>();
 
-function renderPlanarReflectorFrame(owner: object, device: any, width: number, height: number, options?: any): any {
-  let controller = planarReflectorControllers.get(owner);
+function renderPlanarReflectorFrame(ownerOrContext: any, device?: any, width?: number, height?: number, options?: any): any {
+  const isContext = arguments.length === 1 && ownerOrContext && ownerOrContext.owner && ownerOrContext.device && ownerOrContext.encoder;
+  const ctx = isContext ? ownerOrContext : null;
+  const actualOwner = ctx ? ctx.owner : ownerOrContext as object;
+  const actualDevice = ctx ? ctx.device : device;
+  const setting = ctx?.environment?.planarReflector;
+  const actualOptions = ctx
+    ? (setting && typeof setting === "object" ? setting : undefined)
+    : options;
+  if (!actualOwner || !actualDevice) return null;
+
+  let controller = planarReflectorControllers.get(actualOwner);
   if (!controller) {
-    controller = createPlanarReflectorController(device, options) as PlanarReflectorBridgeController;
-    planarReflectorControllers.set(owner, controller);
+    controller = createPlanarReflectorController(actualDevice, actualOptions) as PlanarReflectorBridgeController;
+    planarReflectorControllers.set(actualOwner, controller);
   }
-  return controller.prepare(width, height);
+  const requestedWidth = ctx ? ctx.width ?? actualOptions?.width : width;
+  const requestedHeight = ctx ? ctx.height ?? actualOptions?.height : height;
+  const targetWidth = Number.isInteger(requestedWidth) && requestedWidth > 0 ? requestedWidth : 1;
+  const targetHeight = Number.isInteger(requestedHeight) && requestedHeight > 0 ? requestedHeight : 1;
+  const prepared = controller.prepare(targetWidth, targetHeight);
+  (actualOwner as any)._gosxPlanarReflector = prepared;
+  if (ctx?.frame) ctx.frame.planarReflector = prepared;
+  return prepared;
 }
 
 function disposePlanarReflector(owner: object): void {

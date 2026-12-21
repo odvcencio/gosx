@@ -1,7 +1,5 @@
-// Classic bridge: selena-effect-wgpu.mts is concatenated ahead of this file
-// in bootstrap-feature-scene3d-selena-effect.js.
-declare function createSelenaEffectController(...args: any[]): any;
-declare function createSelenaPostChainController(...args: any[]): any;
+// Module bridge bundled by bootstrap-feature-scene3d-selena-effect.js.
+import { createSelenaEffectController, createSelenaPostChainController } from "./selena-effect-wgpu.mts";
 
 type SelenaEffectBridgeController = {
   step(encoder: any, deltaSeconds: number): void;
@@ -16,14 +14,54 @@ type SelenaPostChainBridgeController = {
 const selenaEffectControllers = new Map<object, SelenaEffectBridgeController>();
 const selenaPostChainControllers = new Map<object, SelenaPostChainBridgeController>();
 
-function renderSelenaFrame(owner: object, device: any, encoder: any, renderPass: any, deltaSeconds: number, options?: any): void {
+function renderSelenaFrame(ownerOrContext: any, device?: any, encoder?: any, renderPass?: any, deltaSeconds?: number, options?: any): any {
+  const isContext = arguments.length === 1 && ownerOrContext && ownerOrContext.owner && ownerOrContext.device && ownerOrContext.encoder && ownerOrContext.environment;
+  if (isContext) {
+    const ctx = ownerOrContext;
+    const environment = ctx.environment;
+    const effectSetting = environment?.selenaEffect;
+    if (effectSetting && ctx.device) {
+      let controller = selenaEffectControllers.get(ctx.owner);
+      if (!controller) {
+        const effectOptions = typeof effectSetting === "object" ? effectSetting : undefined;
+        controller = createSelenaEffectController(ctx.device, effectOptions) as SelenaEffectBridgeController;
+        selenaEffectControllers.set(ctx.owner, controller);
+      }
+      const dt = ctx.deltaSeconds ?? ctx.dt ?? ctx.frame?.dt ?? 0;
+      if (ctx.encoder && typeof ctx.encoder.beginComputePass === "function") controller.step(ctx.encoder, dt);
+      if (ctx.renderPass) controller.draw(ctx.renderPass);
+    }
+
+    const postSetting = environment?.selenaPostChain;
+    if (postSetting && ctx.device && ctx.encoder && ctx.colorView) {
+      const postOptions = typeof postSetting === "object" ? postSetting : {};
+      const descriptor = Object.assign({}, postOptions, {
+        width: postOptions.width ?? ctx.width ?? 1,
+        height: postOptions.height ?? ctx.height ?? 1,
+      });
+      const outputView = renderSelenaPostChainFrame(
+        ctx.owner,
+        ctx.device,
+        ctx.encoder,
+        descriptor,
+        ctx.colorView,
+        ctx.depthView,
+      );
+      return { rendered: true, outputView };
+    }
+    return undefined;
+  }
+
+  const owner = ownerOrContext as object;
+  if (!owner || !device) return undefined;
   let controller = selenaEffectControllers.get(owner);
   if (!controller) {
     controller = createSelenaEffectController(device, options) as SelenaEffectBridgeController;
     selenaEffectControllers.set(owner, controller);
   }
-  controller.step(encoder, deltaSeconds);
+  controller.step(encoder, deltaSeconds ?? 0);
   controller.draw(renderPass);
+  return undefined;
 }
 
 function renderSelenaPostChainFrame(owner: object, device: any, encoder: any, descriptor: any, sceneColor?: any, sceneDepth?: any): any {
