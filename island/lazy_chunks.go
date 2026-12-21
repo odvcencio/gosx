@@ -25,6 +25,10 @@ const (
 	LazyChunkElioSynth        = scenechunks.ElioSynth
 	LazyChunkWorldStream      = scenechunks.WorldStream
 	LazyChunkPipelineIDBCache = scenechunks.PipelineIDBCache
+	LazyChunkSWRaster         = scenechunks.SWRaster
+	LazyChunkVisBufferTile    = scenechunks.VisBufferTile
+	LazyChunkRadianceCascades = scenechunks.RadianceCascades
+	LazyChunkOptics           = scenechunks.Optics
 )
 
 // LazyChunkSpec describes one content-gated v0.70 Scene3D lazy feature chunk.

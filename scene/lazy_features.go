@@ -34,7 +34,6 @@ func AllLazyFeatureKeys() []string {
 	for _, spec := range scenechunks.Legacy() {
 		out = append(out, spec.Key)
 	}
-	out = append(out, scenechunks.SWRaster, scenechunks.VisBufferTile, scenechunks.RadianceCascades, scenechunks.Optics)
 	return out
 }
 

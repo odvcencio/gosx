@@ -102,6 +102,7 @@ fn rasterize(@builtin(global_invocation_id) gid: vec3u) {
 
 export function generateSWRasterWGSL(options: { subgroups?: boolean; f16?: boolean } = {}): string {
   const enables: string[] = [];
+  if (options.subgroups) enables.push("enable subgroups;");
   if (options.f16) enables.push("enable f16;");
   return `${enables.join("\n")}\n${rasterBody(options.f16 === true)}`;
 }

@@ -667,8 +667,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-sw-raster.js",
-      "sha256": "beff864bec60d398ea8e5d08e631348430014398fe37762a9f44f0f63f698979",
-      "size": 3813,
+      "sha256": "88bf462520869a9ffd402ccfba32eb1893934ef2dd0668c1aa8ee925fd926f0e",
+      "size": 3854,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1341,7 +1341,7 @@
     "client/runtime/scene3d/splat-wgsl.ts": "7272c6e04ee16e6871f649005cc391bfcb0cc9cce460fe1be8c8f7a28efcac5b",
     "client/runtime/scene3d/ssr-wgpu.ts": "a7e99daaae1561e6193a8f8592ba3b41258ad409048030596c414e531a44c4cd",
     "client/runtime/scene3d/sw-raster-bridge.ts": "a8a5fe097a58f4cfee97c8cf06fd172e844a02e0f0ab6e60568bd73e429f1deb",
-    "client/runtime/scene3d/sw-raster-wgpu.mts": "6f9b8595e6b5a40899f20220b4b300b53f3d26bc4505aa00305c48894254cad5",
+    "client/runtime/scene3d/sw-raster-wgpu.mts": "bb1e3f1388b6ab96cd37e9fbe943d3e1079fbac0f867a68f5fcbb96e51f212d9",
     "client/runtime/scene3d/taa-gl.ts": "6f7a3ea552134fa9134f17de35a63aee677a904a87d340fc1c23beb00c0394c3",
     "client/runtime/scene3d/taa-motion-gl.ts": "509724c277d01c97540e53d6e457005577bd471f6f8449cb570b9b7448f0c799",
     "client/runtime/scene3d/taa-wgpu.ts": "24f3587aa676949c50a55ad39b452d152f25e4562752e8b544bec9dd4eade213",

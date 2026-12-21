@@ -37,7 +37,7 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 			if err != nil || entry.IsDir() {
 				return err
 			}
-			if !strings.HasSuffix(path, ".ts") && filepath.Base(path) != "bundle.lock.json" && filepath.Base(path) != "chunks.json" {
+			if !strings.HasSuffix(path, ".ts") && !strings.HasSuffix(path, ".mts") && filepath.Base(path) != "bundle.lock.json" && filepath.Base(path) != "chunks.json" {
 				return nil
 			}
 			rel, err := filepath.Rel(oracleRoot, path)

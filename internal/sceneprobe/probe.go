@@ -201,6 +201,11 @@ type LazyFields struct {
 	PipelineIDBCache      json.RawMessage `json:"pipelineIDBCache"`
 	PipelineIDBCacheKebab json.RawMessage `json:"pipeline-idb-cache"`
 	AreaLights            json.RawMessage `json:"areaLights"`
+	SWRaster              json.RawMessage `json:"swRaster"`
+	SWRasterKebab         json.RawMessage `json:"sw-raster"`
+	RadianceCascades      json.RawMessage `json:"radianceCascades"`
+	RadianceCascadesKebab json.RawMessage `json:"radiance-cascades"`
+	ToneMapping           string          `json:"toneMapping"`
 }
 
 type Probe struct {
@@ -233,6 +238,7 @@ type Probe struct {
 	Animations                                                                                                                                       []Clip
 	Environment                                                                                                                                      struct {
 		LazyFields
+		Optics            json.RawMessage `json:"optics"`
 		EnvMap            string
 		IBL               IBLTextures
 		Probes            []struct{ IBL IBLTextures }
@@ -718,6 +724,32 @@ func probeHasNonEmptyArray(raw json.RawMessage) bool {
 	return json.Unmarshal(trimmed, &items) == nil && len(items) > 0
 }
 
+func probeVisBufferSubflags(raw json.RawMessage) (hybridSW, tileClassify bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false, false
+	}
+	var opt struct {
+		HybridSW     bool `json:"hybridSW"`
+		TileClassify bool `json:"tileClassify"`
+	}
+	if json.Unmarshal(trimmed, &opt) != nil {
+		return false, false
+	}
+	return opt.HybridSW, opt.TileClassify
+}
+
+func probeGIRadianceCascades(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var opt struct {
+		RadianceCascades bool `json:"radianceCascades"`
+	}
+	return json.Unmarshal(trimmed, &opt) == nil && opt.RadianceCascades
+}
+
 func (p *Probe) finalizeDerived() {
 	if p == nil {
 		return
@@ -732,6 +764,17 @@ func (p *Probe) finalizeDerived() {
 	scanLazy := func(lf *LazyFields) {
 		if probeLazyFieldEnabled(lf.VisBuffer) {
 			addLazy(scenechunks.VisBuffer)
+		}
+		if hybridSW, tileClassify := probeVisBufferSubflags(lf.VisBuffer); hybridSW || tileClassify {
+			if hybridSW {
+				addLazy(scenechunks.SWRaster)
+			}
+			if tileClassify {
+				addLazy(scenechunks.VisBufferTile)
+			}
+		}
+		if probeLazyFieldTwo(lf.SWRaster, lf.SWRasterKebab) {
+			addLazy(scenechunks.SWRaster)
 		}
 		if probeLazyFieldEnabled(lf.VSM) {
 			addLazy(scenechunks.VSM)
@@ -748,6 +791,12 @@ func (p *Probe) finalizeDerived() {
 		if probeLazyFieldEnabled(lf.GI) {
 			addLazy(scenechunks.GI)
 			addLazy(scenechunks.GPUBVH)
+		}
+		if probeGIRadianceCascades(lf.GI) || probeLazyFieldTwo(lf.RadianceCascades, lf.RadianceCascadesKebab) {
+			addLazy(scenechunks.RadianceCascades)
+		}
+		if tm := strings.ToLower(strings.TrimSpace(lf.ToneMapping)); tm == "agx" || tm == "pbr-neutral" {
+			addLazy(scenechunks.Optics)
 		}
 		if probeLazyFieldEnabled(lf.PathTracer) {
 			addLazy(scenechunks.PathTracer)
@@ -768,6 +817,9 @@ func (p *Probe) finalizeDerived() {
 	}
 	scanLazy(&p.LazyFields)
 	scanLazy(&p.Environment.LazyFields)
+	if probeLazyFieldEnabled(p.Optics) || probeLazyFieldEnabled(p.Environment.Optics) {
+		addLazy(scenechunks.Optics)
+	}
 	for _, rec := range p.Materials {
 		if probeLazyFieldTwo(rec.HairSSS, rec.HairSSSKebab) {
 			addLazy(scenechunks.HairSSS)

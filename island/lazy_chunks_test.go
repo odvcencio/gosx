@@ -166,6 +166,10 @@ func TestLazyChunkResolutionParityAndManifestWiring(t *testing.T) {
 		{LazyChunkElioSynth, `{"scene":{"materials":[{"elioSynth":{"enabled":true}}]}}`, []string{LazyChunkElioSynth}},
 		{LazyChunkWorldStream, `{"scene":{"environment":{"worldStream":{"enabled":true}}}}`, []string{LazyChunkWorldStream}},
 		{LazyChunkPipelineIDBCache, `{"scene":{"environment":{"pipelineIDBCache":{"enabled":true}}}}`, []string{LazyChunkPipelineIDBCache}},
+		{LazyChunkSWRaster, `{"scene":{"swRaster":{"enabled":true}}}`, []string{LazyChunkSWRaster}},
+		{LazyChunkVisBufferTile, `{"scene":{"visBuffer":{"enabled":false,"tileClassify":true}}}`, []string{LazyChunkVisBufferTile}},
+		{LazyChunkRadianceCascades, `{"scene":{"radianceCascades":{"enabled":true}}}`, []string{LazyChunkRadianceCascades}},
+		{LazyChunkOptics, `{"scene":{"optics":{"enabled":true}}}`, []string{LazyChunkOptics}},
 	}
 
 	manifest := &buildmanifest.Manifest{}
