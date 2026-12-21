@@ -532,11 +532,7 @@
       if (cache?.buffer && meshState.pointsEntryGPUBuffers.has(cache.buffer)) continue;
       if ((meshState.hiddenSkinWarmBytes || 0) + 4608 > limit) return;
       var count = webGPUObjectVertexCount(obj), jointCount = Math.floor((obj.skin?.jointMatrices?.length || 0) / 16);
-      var positions = vertices.positions, normals = vertices.normals, weights = vertices.weights, tangents = vertices.tangents, joints = vertices.joints;
-      if (!(positions instanceof Float32Array) || !(normals instanceof Float32Array) || !(weights instanceof Float32Array) ||
-          !(tangents instanceof Float32Array) || !(joints instanceof Float32Array) || !Number.isSafeInteger(count) || count <= 0 || jointCount <= 0 ||
-          positions.length < count * 3 || normals.length < count * 3 || weights.length < count * 4 ||
-          tangents.length < count * 4 || joints.length < count * 4) continue;
+      if (webGPUHiddenSkinInputStreamsInvalid(vertices, count, jointCount)) continue;
       var paddedCount = Math.max(64, Math.ceil(count / 64) * 64), bytes = paddedCount * 72;
       if (bytes > 1.5 * 1024 * 1024 || (meshState.hiddenSkinWarmBytes || 0) + bytes > limit) continue;
       if (webGPUElioSkinVertexBuffer(meshState, device, { vertices: vertices, geometryRevision: obj.geometryRevision ?? vertices.revision }, count, paddedCount, jointCount)) {
@@ -3319,14 +3315,23 @@
     telemetryState.frameStats = telemetryState.lastWebGPUFrameStats || telemetryState.spareFrameStats;
     published.lastError = telemetryState.webGPULastError || undefined; published.frameErrorStreak = telemetryState.webGPUConsecutiveFrameErrors || undefined;
     published.frameSeq = telemetryState.timing.webGPUFrameSeq; published.frameAt = wgpuNowMS();
-    var frameProof = telemetryState.webGPUFrameProof || {};
+    webGPUApplyFrameProofStats(published, telemetryState.webGPUFrameProof || {});
+    telemetryState.lastWebGPUFrameStats = published; mount.__gosxScene3DWebGPUStats = published;
+    wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof); mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
+    mirrorWebGPUFrameAttributes(telemetryState);
+  }
+  function webGPUApplyFrameProofStats(published: any, frameProof: any) {
     for (const key of ["inFlight", "queueCompletionMS", "queueCompletions", "queueTotalMS", "slowCompletions", "busyTicks", "submissionGaps"]) {
       if (frameProof[key] !== undefined) published[key] = frameProof[key];
       else if (key !== "queueCompletionMS" && key !== "queueTotalMS") published[key] = 0;
     }
-    telemetryState.lastWebGPUFrameStats = published; mount.__gosxScene3DWebGPUStats = published;
-    wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof); mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
-    mirrorWebGPUFrameAttributes(telemetryState);
+  }
+  function webGPUHiddenSkinInputStreamsInvalid(vertices: any, count: any, jointCount: any) {
+    var positions = vertices.positions, normals = vertices.normals, weights = vertices.weights, tangents = vertices.tangents, joints = vertices.joints;
+    return !(positions instanceof Float32Array) || !(normals instanceof Float32Array) || !(weights instanceof Float32Array) ||
+      !(tangents instanceof Float32Array) || !(joints instanceof Float32Array) || !Number.isSafeInteger(count) || count <= 0 || jointCount <= 0 ||
+      positions.length < count * 3 || normals.length < count * 3 || weights.length < count * 4 ||
+      tangents.length < count * 4 || joints.length < count * 4;
   }
   function wgpuPopulatePublishedPassStats(published: any, telemetryState: any) {
     var guard = telemetryState.pipelineGuard;

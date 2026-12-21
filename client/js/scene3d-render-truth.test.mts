@@ -268,9 +268,48 @@ test("render truth: the WebGPU customPost dead path reports WHY it did not draw"
   const index = webgpuSource.indexOf(marker);
   assert.ok(index > 0, "customPost identity-passthrough branch not found");
   const branch = webgpuSource.slice(index, index + 1600);
-  assert.match(branch, /truth\.PIPELINE_PENDING/);
-  assert.match(branch, /truth\.PIPELINE_FAILED/);
-  assert.match(branch, /truth\.mark\(postChain, i, cpState, 0\)/);
+  assert.match(
+    branch,
+    /const cpState = wgpuPostCustomPipelineState\(cpRes, effect, customPostFailed, truth, customPostWGSLModuleSource\);\s*truth\.mark\(postChain, i, cpState, 0\)/,
+  );
+
+  const helperMatch = webgpuSource.match(/  function wgpuPostCustomPipelineState\([\s\S]*?\n  \}/);
+  assert.ok(helperMatch, "customPost pipeline-state helper not found");
+  const helperSource = helperMatch[0];
+  assert.match(helperSource, /truth\.PIPELINE_PENDING/);
+  assert.match(helperSource, /truth\.PIPELINE_FAILED/);
+  assert.match(helperSource, /truth\.PIPELINE_MISSING/);
+
+  const helperContext = vm.createContext({});
+  const helperTranspiled = ts.transpileModule(
+    helperSource + "\n;globalThis.__customPostPipelineStateTest = wgpuPostCustomPipelineState;\n",
+    {
+      fileName: "webgpu-post-custom-state.ts",
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    },
+  ).outputText;
+  vm.runInContext(helperTranspiled, helperContext, { filename: "webgpu-post-custom-state.ts" });
+  const pipelineState = (helperContext as any).__customPostPipelineStateTest;
+  const truth = {
+    PIPELINE_PENDING: "pending",
+    PIPELINE_FAILED: "failed",
+    PIPELINE_MISSING: "missing",
+  };
+  const customPostFailed = new Set(["remembered-failure"]);
+  let sourceLookups = 0;
+  const sourceLookup = (effect: any) => {
+    sourceLookups++;
+    return effect.name === "authored";
+  };
+  const state = (cpRes: any, effect: any, failed = customPostFailed) =>
+    pipelineState(cpRes, effect, failed, truth, sourceLookup);
+
+  assert.equal(state({ pending: true, failed: true }, { name: "authored" }), "pending", "pending takes precedence and avoids source lookup");
+  assert.equal(state({ failed: true }, { name: "authored" }), "failed", "explicit failure avoids source lookup");
+  assert.equal(state(null, { name: "remembered-failure" }), "failed", "remembered failure avoids source lookup");
+  assert.equal(state(null, { name: "authored" }, new Set()), "pending", "authored but uncompiled source is pending");
+  assert.equal(state(null, { name: "missing" }, new Set()), "missing", "missing source is reported as missing");
+  assert.equal(sourceLookups, 2, "only authored-source and missing-source cases look up WGSL");
 });
 
 test("render truth: authored Selena shader modules capture browser compilation info", () => {

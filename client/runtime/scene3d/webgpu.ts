@@ -1526,7 +1526,6 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
 
 
 
-
       }
       return selenaPostBGL;
     }
@@ -1870,7 +1869,6 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         var needDepth = atmosphereContext.samples <= 1 || atmosphereContext.depthResolved || !canSkipSceneDepth(effects, atmosphereContext.samples, forceDepth);
         ensureFBOs(scaledW, scaledH, needDepth);
         var didDepthResolve = !atmosphereContext.depthResolved && Boolean(resolveSceneDepth(encoder, atmosphereContext.depthView, effects, atmosphereContext.samples));
-
         var currentTexView = atmosphereContext.reconstructedColor || atmosphereContext.sceneColorView || sceneTexView;
         if (atmosphereContext.reconstructedColor) { scaledW = canvasW; scaledH = canvasH; }
         var rgActive = preparePostGraph(effects, scaledW, scaledH, canvasW, canvasH, atmosphereContext, currentTexView, finalView);
@@ -1960,15 +1958,14 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
                 // Distinguish missing source, pending compilation and browser
                 // rejection even if the shader passed offline validation.
                 if (postChain) {
-                  const cpName = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
-                  const cpState = cpRes?.pending ? truth.PIPELINE_PENDING : (cpRes?.failed || customPostFailed.has(cpName)) ? truth.PIPELINE_FAILED : customPostWGSLModuleSource(effect) ? truth.PIPELINE_PENDING : truth.PIPELINE_MISSING;
+                  const cpState = wgpuPostCustomPipelineState(cpRes, effect, customPostFailed, truth, customPostWGSLModuleSource);
                   truth.mark(postChain, i, cpState, 0);
                 }
                 break;
               }
               var cpUniformBuf = ensureCustomPostUniformBuffer(effect, i);
               var roi = scenePostDOMRegionPixelBounds(effect, passW, passH);
-              if (roi.mode === "union" && !roi.bounds) {
+              if (wgpuPostDOMRegionHasNoBounds(roi)) {
                 stats.postDOMRegionBoundedSkips += 1;
                 if (postChain) truth.mark(postChain, i, "skipped", 0);
                 break;
@@ -2015,6 +2012,15 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         selenaPostBGL = depthSampler = null;
       },
     };
+  }
+
+  function wgpuPostCustomPipelineState(cpRes: any, effect: any, customPostFailed: any, truth: any, customPostWGSLModuleSource: (effect: any) => any): any {
+    var cpName = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
+    return cpRes?.pending ? truth.PIPELINE_PENDING : (cpRes?.failed || customPostFailed.has(cpName)) ? truth.PIPELINE_FAILED : customPostWGSLModuleSource(effect) ? truth.PIPELINE_PENDING : truth.PIPELINE_MISSING;
+  }
+
+  function wgpuPostDOMRegionHasNoBounds(roi: any): boolean {
+    return roi.mode === "union" && !roi.bounds;
   }
 
   // Async ID picking narrows the CPU raycast to one draw.

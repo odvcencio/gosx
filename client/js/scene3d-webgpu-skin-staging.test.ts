@@ -10,8 +10,10 @@ function loadSection(start: string, end: string, globals: any = {}): any {
   const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
   const source = readSceneRendererBackendSrc("webgpu");
   const first = source.indexOf(start), last = source.indexOf(end, first);
-  assert.ok(first >= 0 && last > first);
-  const code = ts.transpileModule(source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const helperStart = source.indexOf("  function webGPUHiddenSkinInputStreamsInvalid");
+  const helperEnd = source.indexOf("  function wgpuPopulatePublishedPassStats", helperStart);
+  assert.ok(first >= 0 && last > first && helperStart >= 0 && helperEnd > helperStart);
+  const code = ts.transpileModule(source.slice(helperStart, helperEnd) + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = vm.createContext({ ...globals });
   vm.runInContext(code, context);
   return context;
