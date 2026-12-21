@@ -27,6 +27,29 @@ type spatialEntry struct {
 	infinite      bool
 	treeLeaf      int32
 	smallTreeLeaf int32
+	staticState   staticColliderState
+}
+
+// staticColliderState contains the inputs to Collider.AABB that can change
+// while a collider remains in the static census. Comparing this value lets a
+// rebuild skip AABB construction entirely for unchanged static colliders.
+type staticColliderState struct {
+	body          *RigidBody
+	bodyPosition  Vec3
+	bodyRotation  Quat
+	bodyInvMass   float64
+	bodyKinematic bool
+	shape         ColliderShape
+	offset        Vec3
+	rotation      Quat
+	width         float64
+	height        float64
+	depth         float64
+	radius        float64
+	localBounds   AABB
+	invalid       bool
+	cellSize      float64
+	skin          float64
 }
 
 // SpatialHash is a uniform-grid broadphase.
@@ -133,13 +156,25 @@ func (s *SpatialHash) Rebuild(colliders []*Collider) {
 		if collider == nil {
 			continue
 		}
-		aabb := collider.AABB().Expand(s.skin)
 
 		if immovableCollider(collider) && !collider.IsTrigger {
-			s.syncStatic(collider, aabb, build)
+			state := s.staticState(collider)
+			if slot, known := s.staticSlot[collider]; known {
+				entry := &s.staticEntries[slot]
+				if entry.collider == collider && entry.staticState == state {
+					if entry.touchedBuild != build {
+						s.staticVisited++
+					}
+					entry.touchedBuild = build
+					continue
+				}
+			}
+			aabb := collider.AABB().Expand(s.skin)
+			s.syncStatic(collider, aabb, state, build)
 			continue
 		}
 
+		aabb := collider.AABB().Expand(s.skin)
 		index := int32(len(s.entries))
 		s.entries = append(s.entries, spatialEntry{collider: collider, aabb: aabb, treeLeaf: dbvhNull, smallTreeLeaf: dbvhNull})
 
@@ -165,6 +200,30 @@ func (s *SpatialHash) Rebuild(colliders []*Collider) {
 	}
 
 	s.pruneStatic(build)
+}
+
+func (s *SpatialHash) staticState(collider *Collider) staticColliderState {
+	state := staticColliderState{
+		body:        collider.Body,
+		shape:       collider.Shape,
+		offset:      collider.Offset,
+		rotation:    collider.Rotation,
+		width:       collider.Width,
+		height:      collider.Height,
+		depth:       collider.Depth,
+		radius:      collider.Radius,
+		localBounds: collider.localBounds,
+		invalid:     collider.invalid != nil,
+		cellSize:    s.cellSize,
+		skin:        s.skin,
+	}
+	if body := collider.Body; body != nil {
+		state.bodyPosition = body.Position
+		state.bodyRotation = body.Rotation
+		state.bodyInvMass = body.InvMass
+		state.bodyKinematic = body.IsKinematic
+	}
+	return state
 }
 
 // Built reports how many times the grid was rebuilt. A caller compares it
@@ -215,12 +274,12 @@ func (s *SpatialHash) insert(cells map[cellKey][]int32, keys *[]cellKey, key cel
 // not changed since its last visit costs two Vec3 comparisons and nothing
 // else; only a new, moved, or reclassified collider pays for a cell
 // re-insertion.
-func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, build uint64) {
+func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, state staticColliderState, build uint64) {
 	slot, known := s.staticSlot[collider]
 	if !known {
 		slot = s.allocStaticSlot()
 		s.staticSlot[collider] = slot
-		s.staticEntries[slot] = spatialEntry{collider: collider, aabb: aabb, touchedBuild: build, treeLeaf: dbvhNull, smallTreeLeaf: dbvhNull}
+		s.staticEntries[slot] = spatialEntry{collider: collider, aabb: aabb, touchedBuild: build, treeLeaf: dbvhNull, smallTreeLeaf: dbvhNull, staticState: state}
 		s.staticVisited++
 		s.insertStatic(slot, aabb)
 		return
@@ -232,13 +291,15 @@ func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, build uint64) {
 	}
 	entry.touchedBuild = build
 	if entry.collider == collider && entry.aabb == aabb {
-		// Unchanged: skip the cell map entirely. This is the case a static
-		// scene hits on every step after the first.
+		// The source fields changed but the resulting bounds did not; keep the
+		// cached snapshot without perturbing cell order or tree structure.
+		entry.staticState = state
 		return
 	}
 	s.removeStatic(slot, entry.aabb, entry.infinite)
 	entry.collider = collider
 	entry.aabb = aabb
+	entry.staticState = state
 	s.insertStatic(slot, aabb)
 }
 

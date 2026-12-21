@@ -1,5 +1,6 @@
 import {parseScenePatch} from './presets.mts';
 import {projectPath} from './project.mts';
+import {sample} from './tracks.mts';
 
 const MAX_BYTES = 1024 * 1024;
 const byteLength = text => new TextEncoder().encode(text).length;
@@ -30,6 +31,14 @@ export function sessionStore(storage, projectPathValue, sceneId) {
   };
 }
 
+export function evaluateTracks(tracks, seconds) {
+  if (!Number.isFinite(seconds) || !Array.isArray(tracks)) return [];
+  return tracks.flatMap(track => {
+    const value = sample(track.keys || [], seconds, track.mode || 'linear');
+    return value === null ? [] : [{nodeId: track.nodeId, field: track.field, value}];
+  });
+}
+
 const htmlEscape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const scriptJSON = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
@@ -47,6 +56,6 @@ export function buildPreviewBundle({projectPath: projectPathValue, sceneId, patc
 const patch=${payload};
 const status=document.getElementById('status');
 const frame=document.getElementById('preview');
-frame.addEventListener('load',async()=>{try{const api=openScene(frame.contentWindow,patch.sceneId);if(!api){status.textContent='Scene runtime or debug API is unavailable.';return;}for(const edit of patch.edits){const row=api.rows().find(item=>item.id===edit.nodeId);if(!row||!Object.hasOwn(row.fields,edit.field)){status.textContent='Patch target is missing: '+edit.nodeId+'.';return;}await api.edit(edit.nodeId,edit.field,edit.value);}if(patch.tracks.length)status.textContent='Scene loaded; playback tracks are available in the session patch.';else status.remove();}catch(error){status.textContent='Preview could not apply patch: '+String(error?.message||error);}}, {once:true});
+frame.addEventListener('load',async()=>{try{const api=openScene(frame.contentWindow,patch.sceneId);if(!api){status.textContent='Scene runtime or debug API is unavailable.';return;}for(const edit of patch.edits){const row=api.rows().find(item=>item.id===edit.nodeId);if(!row||!Object.hasOwn(row.fields,edit.field)){status.textContent='Patch target is missing: '+edit.nodeId+'.';return;}await api.edit(edit.nodeId,edit.field,edit.value);}if(patch.tracks.length){const end=Math.max(6,...patch.tracks.flatMap(track=>track.keys.map(key=>key.time)));const started=performance.now();const sample=(keys,time,mode)=>{if(!keys.length)return null;if(time<=keys[0].time)return keys[0].value;const last=keys[keys.length-1];if(time>=last.time)return last.value;let i=0,hi=keys.length-1;while(hi-i>1){const mid=(hi+i)>>>1;if(keys[mid].time<=time)i=mid;else hi=mid;}const a=keys[i],b=keys[i+1];if(mode==='step')return a.value;const span=b.time-a.time,t=(time-a.time)/span;if(mode!=='smooth')return a.value+(b.value-a.value)*t;const slope=(b.value-a.value)/span,tangent=index=>{if(index===0||index===keys.length-1)return slope;const left=(keys[index].value-keys[index-1].value)/(keys[index].time-keys[index-1].time),right=(keys[index+1].value-keys[index].value)/(keys[index+1].time-keys[index].time);if(left*right<=0)return 0;const h0=keys[index].time-keys[index-1].time,h1=keys[index+1].time-keys[index].time,w1=2*h1+h0,w2=h1+2*h0;return(w1+w2)/(w1/left+w2/right);};let m0=tangent(i),m1=tangent(i+1);if(slope===0)m0=m1=0;else{const alpha=m0/slope,beta=m1/slope,magnitude=alpha*alpha+beta*beta;if(magnitude>9){const scale=3/Math.sqrt(magnitude);m0=scale*alpha*slope;m1=scale*beta*slope;}}const t2=t*t,t3=t2*t,result=(2*t3-3*t2+1)*a.value+(t3-2*t2+t)*span*m0+(-2*t3+3*t2)*b.value+(t3-t2)*span*m1;return Math.max(Math.min(a.value,b.value),Math.min(Math.max(a.value,b.value),result));};const tick=async now=>{const time=Math.min(end,(now-started)/1000);await Promise.all(patch.tracks.map(track=>{const value=sample(track.keys,time,track.mode);return value===null?null:api.edit(track.nodeId,track.field,value);}));if(time<end)setTimeout(()=>requestAnimationFrame(tick),33);else status.remove();};await tick(started);}else status.remove();}catch(error){status.textContent='Preview could not apply patch: '+String(error?.message||error);}}, {once:true});
 </script></body></html>`;
 }

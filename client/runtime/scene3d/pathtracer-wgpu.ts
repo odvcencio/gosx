@@ -8,6 +8,24 @@
 //
 // Exposed via window.__gosx_scene3d_pathtracer_wgpu_api.
 
+interface RadianceTransportBridge {
+  enabled?: boolean;
+  readonly generation?: number;
+  invalidate?: (snapshot?: any, reason?: string) => number;
+  query?: (encoder: any, batch: any) => boolean;
+  sample?: (encoder: any, batch: any) => boolean;
+  train?: (encoder: any, batch: any) => boolean;
+  schedule?: (encoder: any, input?: any) => any;
+  dispose?: () => void;
+}
+
+interface AccelerationStructureCapability {
+  traceBackend: "software-bvh" | "hardware-ray-query";
+  rayQueryReady: boolean;
+  softwareBVHFallback: true;
+  accelerationStructure: any;
+}
+
 interface PathTracerLightInput {
   kind?: string; // "directional" | "point" | "spot" | "rect-area"
   position?: [number, number, number];
@@ -57,6 +75,7 @@ interface PathTracerCreateOptions {
   host?: PathTracerHostOptions;
   bvh?: any;
   lights?: PathTracerLightInput[];
+  radianceTransport?: RadianceTransportBridge;
   labelPrefix?: string;
   onResourceReady?: () => void;
 }
@@ -82,6 +101,10 @@ interface PathTracerFrameInput {
   bvhFullReset?: boolean;
   dynamicHistoryRetention?: number;
   lights?: PathTracerLightInput[];
+  radianceTransport?: RadianceTransportBridge;
+  radianceQueries?: any;
+  radianceSamples?: any;
+  radianceGeneration?: number;
   skyColor?: [number, number, number];
   sunDirection?: [number, number, number];
   sunColor?: [number, number, number];
@@ -132,6 +155,7 @@ interface PathTracerController {
   indirectView: () => any;
   getConfig: () => PathTracerConfig;
   getStats: () => PathTracerStats;
+  getAccelerationStructureCapability: () => AccelerationStructureCapability;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -151,6 +175,13 @@ interface PathTracerController {
   const GI_RES_FLOATS = 16; // 64 bytes per reservoir
 
   const PT_PIXEL_BYTES = Math.max(GBUFFER_FLOATS, PATH_STATE_FLOATS, DI_RES_FLOATS, GI_RES_FLOATS) * 4;
+
+  function describeAccelerationStructure(bvh: any, device?: any): AccelerationStructureCapability {
+    const accelerationStructure = bvh?.accelerationStructure || bvh?.hardwareAccelerationStructure || null;
+    const hasRayQuery = Boolean(device?.features?.has?.("ray-query") || device?.features?.has?.("ray-tracing"));
+    const rayQueryReady = Boolean(accelerationStructure && hasRayQuery && accelerationStructure.ready !== false);
+    return { traceBackend: rayQueryReady ? "hardware-ray-query" : "software-bvh", rayQueryReady, softwareBVHFallback: true, accelerationStructure: rayQueryReady ? accelerationStructure : null };
+  }
 
   function pathTracerPixelLimit(limits: any): number {
     const bytes = Math.min(limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
@@ -1641,6 +1672,17 @@ interface PathTracerController {
       const bvhTopoEpoch: number = frame?.bvhTopologyEpoch ?? bvhSnap?.topologyEpoch ?? (typeof activeBVH.getTopologyEpoch === "function" ? activeBVH.getTopologyEpoch() : 0);
       const bvhInstEpoch: number = frame?.bvhInstanceEpoch ?? bvhSnap?.instanceEpoch ?? (typeof activeBVH.getInstanceEpoch === "function" ? activeBVH.getInstanceEpoch() : 0);
       const bvhDirtyEpoch: number = frame?.bvhDirtyEpoch ?? bvhSnap?.dirtyEpoch ?? (typeof activeBVH.getDirtyEpoch === "function" ? activeBVH.getDirtyEpoch() : (bvhTopoEpoch + bvhInstEpoch));
+      const transport = frame?.radianceTransport || opts?.radianceTransport;
+      if (transport && transport.enabled !== false && typeof transport.schedule === "function") {
+        const bvhState = { bvh: activeBVH, dirtyEpoch: bvhDirtyEpoch, topologyEpoch: bvhTopoEpoch, instanceEpoch: bvhInstEpoch, geometryHash: frame?.geometryHash };
+        if (frame?.bvhFullReset) transport.invalidate?.(bvhState, "bvh-full-reset");
+        transport.schedule(encoder, {
+          producer: "pathtracer", generation: frame?.radianceGeneration,
+          bvhState,
+          queries: frame?.radianceQueries, samples: frame?.radianceSamples,
+          accelerationStructure: describeAccelerationStructure(activeBVH, device),
+        });
+      }
       const bvhSnapMask: number = (frame?.bvhDirtyInstanceMask ?? bvhSnap?.dirtyInstanceMask ?? 0) >>> 0;
       const bvhSnapFullReset = Boolean(frame?.bvhFullReset ?? bvhSnap?.fullReset);
       const hasBVHEpochs = Boolean(
@@ -2156,6 +2198,7 @@ interface PathTracerController {
       indirectView: () => (indirectTex ? indirectTex.view : null),
       getConfig: () => cfg,
       getStats: buildStats,
+      getAccelerationStructureCapability: () => describeAccelerationStructure(bvhHandle, device),
       dispose: () => {
         if (disposed) return;
         disposed = true;
@@ -2329,6 +2372,10 @@ interface PathTracerController {
       dynamicHistoryRetention: ctx.dynamicHistoryRetention,
       bvh: activeBVH,
       lights,
+      radianceTransport: ctx.radianceTransport || rawCfg.radianceTransport,
+      radianceQueries: ctx.radianceQueries,
+      radianceSamples: ctx.radianceSamples,
+      radianceGeneration: ctx.radianceGeneration,
       skyColor: mergedCfg.skyColor,
       sunDirection: mergedCfg.sunDirection,
       sunColor: mergedCfg.sunColor,
@@ -2366,6 +2413,7 @@ interface PathTracerController {
     defaultConfig,
     packLights,
     createController,
+    describeAccelerationStructure,
     renderPathTracerFrame,
     disposePathTracerResources,
     WGSL_PT_TYPES,

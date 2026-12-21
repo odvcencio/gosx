@@ -39,7 +39,16 @@ var (
 	// A present entry with a nil value records a parse failure. Cache the
 	// failure so a malformed hole does not re-parse on every render.
 	fileExprCache = make(map[string]fileExprFunc, 128)
+	// fileProgramExprTables contains immutable, program-owned source-to-evaluator
+	// tables. The renderer fetches a table once when it establishes the root
+	// environment; expression evaluation then needs neither this sync.Map nor
+	// fileExprCacheMu, including inside loop bodies.
+	fileProgramExprTables = &sync.Map{}
 )
+
+type fileProgramExprTable struct {
+	bySource map[string]fileExprFunc
+}
 
 // compiledFileExpr returns the lowered form of a `{expr}` hole, or nil when
 // neither go/parser nor the GSX plain-value-ternary fallback (see
@@ -94,18 +103,42 @@ func prewarmFileProgramExprs(prog *ir.Program) {
 	if prog == nil {
 		return
 	}
+	if _, ok := fileProgramExprTables.Load(prog); ok {
+		return
+	}
+
+	table := &fileProgramExprTable{bySource: make(map[string]fileExprFunc)}
 	for i := range prog.Nodes {
 		node := &prog.Nodes[i]
 		if node.Kind == ir.NodeExpr {
-			compiledFileExpr(node.Text)
+			table.bySource[node.Text] = compiledFileExpr(node.Text)
 		}
 		for _, attr := range node.Attrs {
 			switch attr.Kind {
 			case ir.AttrExpr, ir.AttrSpread:
-				compiledFileExpr(attr.Expr)
+				table.bySource[attr.Expr] = compiledFileExpr(attr.Expr)
 			}
 		}
 	}
+	// Another concurrent prewarm may have won. Both candidates are complete
+	// before publication and no table is mutated after LoadOrStore.
+	fileProgramExprTables.LoadOrStore(prog, table)
+}
+
+// fileProgramExprTableFor returns a program's immutable pre-bound evaluator
+// table, warming it if needed. The table is looked up once at render setup and
+// attached to the render environment; per-expression evaluation uses only a
+// local immutable map read.
+func fileProgramExprTableFor(prog *ir.Program) *fileProgramExprTable {
+	if prog == nil {
+		return nil
+	}
+	if table, ok := fileProgramExprTables.Load(prog); ok {
+		return table.(*fileProgramExprTable)
+	}
+	prewarmFileProgramExprs(prog)
+	table, _ := fileProgramExprTables.Load(prog)
+	return table.(*fileProgramExprTable)
 }
 
 // resetFileExprCache clears the cache. Tests use it to measure a cold lowering.
@@ -113,6 +146,7 @@ func resetFileExprCache() {
 	fileExprCacheMu.Lock()
 	fileExprCache = make(map[string]fileExprFunc, 128)
 	fileExprCacheMu.Unlock()
+	fileProgramExprTables = &sync.Map{}
 }
 
 // fileExprCacheLen reports the current entry count. Tests use it to prove the

@@ -5,6 +5,24 @@
 //
 // Exposed via window.__gosx_scene3d_gi_wgpu_api.
 
+interface RadianceTransportBridge {
+  enabled?: boolean;
+  readonly generation?: number;
+  invalidate?: (snapshot?: any, reason?: string) => number;
+  query?: (encoder: any, batch: any) => boolean;
+  sample?: (encoder: any, batch: any) => boolean;
+  train?: (encoder: any, batch: any) => boolean;
+  schedule?: (encoder: any, input?: any) => any;
+  dispose?: () => void;
+}
+
+interface AccelerationStructureCapability {
+  traceBackend: "software-bvh" | "hardware-ray-query";
+  rayQueryReady: boolean;
+  softwareBVHFallback: true;
+  accelerationStructure: any;
+}
+
 interface GICascadeConfig {
   enabled: boolean;
   cascadeCount: number;
@@ -71,6 +89,7 @@ interface GICreateOptions {
   };
   host?: GIHostOptions;
   bvh?: any;
+  radianceTransport?: RadianceTransportBridge;
   labelPrefix?: string;
 }
 
@@ -99,6 +118,10 @@ interface GIFrameInput {
   sunIntensity?: number;
   geometryHash?: string | number;
   invalidateDDGI?: boolean;
+  radianceTransport?: RadianceTransportBridge;
+  radianceQueries?: any;
+  radianceSamples?: any;
+  radianceGeneration?: number;
   timestampWrites?: Record<string, unknown>;
 }
 
@@ -145,12 +168,20 @@ interface GIController {
   distanceAtlasView: () => any;
   getConfig: () => GIConfig;
   getStats: () => GIStats;
+  getAccelerationStructureCapability: () => AccelerationStructureCapability;
   dispose: () => void;
   isDisposed: () => boolean;
 }
 
 (function () {
   const GI_UNIFORM_FLOATS = 56; // Include GIParams.rcParams and GIParams.atlasParams.
+
+  function describeAccelerationStructure(bvh: any, device?: any): AccelerationStructureCapability {
+    const accelerationStructure = bvh?.accelerationStructure || bvh?.hardwareAccelerationStructure || null;
+    const hasRayQuery = Boolean(device?.features?.has?.("ray-query") || device?.features?.has?.("ray-tracing"));
+    const rayQueryReady = Boolean(accelerationStructure && hasRayQuery && accelerationStructure.ready !== false);
+    return { traceBackend: rayQueryReady ? "hardware-ray-query" : "software-bvh", rayQueryReady, softwareBVHFallback: true, accelerationStructure: rayQueryReady ? accelerationStructure : null };
+  }
 
   function octahedralSignNotZero(v: number): number {
     return v >= 0.0 ? 1.0 : -1.0;
@@ -1742,6 +1773,18 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       if (frame && frame.bvh) bvhHandle = frame.bvh;
       prepare();
       const activeBVH = ensureBVHHandle();
+      const transport = frame?.radianceTransport || opts?.radianceTransport;
+      if (transport && transport.enabled !== false && typeof transport.schedule === "function") {
+        const bvhEpochs = activeBVH?.getDirtyEpochs?.() || {};
+        const bvhState = { bvh: activeBVH, dirtyEpoch: bvhEpochs.dirtyEpoch ?? activeBVH?.getDirtyEpoch?.(), topologyEpoch: bvhEpochs.topologyEpoch ?? activeBVH?.getTopologyEpoch?.(), instanceEpoch: bvhEpochs.instanceEpoch ?? activeBVH?.getInstanceEpoch?.(), geometryHash: frame?.geometryHash };
+        if (frame?.invalidateDDGI) transport.invalidate?.(bvhState, "gi-explicit");
+        transport.schedule(encoder, {
+          producer: "gi", generation: frame?.radianceGeneration,
+          bvhState,
+          queries: frame?.radianceQueries, samples: frame?.radianceSamples,
+          accelerationStructure: describeAccelerationStructure(activeBVH, device),
+        });
+      }
       if (cfg.ddgi.enabled && activeBVH) {
         advanceDDGIScrollAndSchedule(frame, activeBVH);
       }
@@ -2052,6 +2095,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
           ddgiInvalidationCount,
         };
       },
+      getAccelerationStructureCapability: () => describeAccelerationStructure(bvhHandle, device),
       dispose: () => {
         if (disposed) return;
         disposed = true;
@@ -2224,6 +2268,10 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       sunColor: mergedCfg.sunColor,
       sunIntensity: mergedCfg.sunIntensity,
       geometryHash: bvhSyncStats ? bvhSyncStats.geometryHash : ctx.geometryHash,
+      radianceTransport: ctx.radianceTransport || rawCfg.radianceTransport,
+      radianceQueries: ctx.radianceQueries,
+      radianceSamples: ctx.radianceSamples,
+      radianceGeneration: ctx.radianceGeneration,
       invalidateDDGI: Boolean(ctx.invalidateDDGI || (bvhSyncStats && bvhSyncStats.updated)),
       timestampWrites: ctx.timestampWrites,
     };
@@ -2258,6 +2306,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     buildCascadeConfig,
     buildDDGIConfig,
     createController,
+    describeAccelerationStructure,
     renderGIFrame,
     disposeGIResources,
     WGSL_GI_COMMON,

@@ -17,6 +17,7 @@ import (
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/exprvalue"
+	"m31labs.dev/gosx/ir"
 	islandprogram "m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
@@ -25,6 +26,10 @@ import (
 type fileRenderEnv struct {
 	values map[string]any
 	funcs  map[string]any
+	// fileExprs is the immutable, pre-bound evaluator table for the current
+	// program. The root renderer installs it once, and scope copies retain it so
+	// loop iterations never consult the process-wide expression cache.
+	fileExprs *fileProgramExprTable
 	// scope holds the copy-on-write chain of loop and component bindings that
 	// shadow values. See fileRenderScope.
 	scope           *fileRenderScope
@@ -149,6 +154,14 @@ type fileScopeArena []fileRenderScope
 func (a *fileScopeArena) push(parent *fileRenderScope, name string, value any) *fileRenderScope {
 	*a = append(*a, fileRenderScope{parent: parent, name: name, value: value})
 	return &(*a)[len(*a)-1]
+}
+
+// withProgramExprs returns an env bound to one program's immutable expression
+// table. Call once at render setup; all derived loop/component scopes retain the
+// same table without further global cache access.
+func (env fileRenderEnv) withProgramExprs(prog *ir.Program) fileRenderEnv {
+	env.fileExprs = fileProgramExprTableFor(prog)
+	return env
 }
 
 // withScope returns an env whose shadowing chain ends at scope.
@@ -417,9 +430,17 @@ func registerBaseFileFuncs(env *fileRenderEnv, bindings fileRequestBindings) {
 }
 
 func evalFileExpr(expr string, env fileRenderEnv) any {
-	// Call the lowered closure. See route/exprlower.go for the lowering and
-	// route/exprcache.go for why sharing one lowered form across goroutines is
-	// safe.
+	// A program-bound environment is the hot path, especially for expressions
+	// inside Each. Its exact-source table avoids both TrimSpace and the global
+	// cache lock. Environments without a table retain the original fallback.
+	if env.fileExprs != nil {
+		if lowered, ok := env.fileExprs.bySource[expr]; ok {
+			if lowered == nil {
+				return nil
+			}
+			return lowered(env)
+		}
+	}
 	lowered := compiledFileExpr(expr)
 	if lowered == nil {
 		return nil

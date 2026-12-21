@@ -91,6 +91,7 @@ interface GPUSceneHostController {
   dispatchEarlyCull: (encoder: any, frame: GPUSceneCullFrameInput) => boolean;
   buildHiZ: (encoder: any, depthView: any, width: number, height: number, inlineTiming?: boolean) => boolean;
   dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => boolean;
+  selectDAGCut: (errThresh: number | null, revision?: string | number) => GPUSceneDAGCutResult | null;
   buffers: () => { vertexPool: any; indexPool: any; meshlets: any; instancesMaterials: any; drawArgsAndVis: any; viewUniforms: any; viewUniformsLate: any; };
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
@@ -801,6 +802,14 @@ interface GPUSceneHostController {
       lastMatCount: -1,
       lastTotalClusterDraws: -1,
       lastDispatchLayoutHash: null as string | null,
+      dagInput: null as GPUSceneUploadInput | null,
+      dagRevision: null as string | null,
+      dagCutCacheKey: null as string | null,
+      dagCutCache: null as GPUSceneDAGCutResult | null,
+      activeDAGThreshold: null as number | null,
+      activeDAGDispatchKey: null as string | null,
+      dagCutCacheHits: 0,
+      activeDAGClusterCount: 0,
       geometryUploads: 0,
       geometryCacheHits: 0,
       instanceUploads: 0,
@@ -828,8 +837,20 @@ interface GPUSceneHostController {
 
     const preparePipelines = (): void => gpuScenePrepareHostPipelines(st);
     const ensureHiZ = (width: number, height: number): void => gpuSceneEnsureHostHiZ(st, width, height);
-    const syncScene = (input: GPUSceneUploadInput): GPUSceneSyncResult => gpuSceneSyncBuffers(st, input);
+    const syncScene = (input: GPUSceneUploadInput): GPUSceneSyncResult => {
+      const result = gpuSceneSyncBuffers(st, input);
+      if (result.ok) {
+        st.dagInput = input;
+        const dagHash = input.dagNodes ? (input.dagHash !== undefined ? String(input.dagHash) : gpuSceneHashDAGInput(input.dagNodes, input.dagChildIDs)) : "none";
+        if (dagHash !== st.dagRevision) { st.dagRevision = dagHash; st.dagCutCacheKey = null; st.activeDAGDispatchKey = null; }
+        else if (result.materialsUploaded) st.activeDAGDispatchKey = null;
+        if (!input.dagNodes) { st.activeDAGThreshold = null; st.activeDAGClusterCount = st.totalClusterDraws; }
+        else if (st.activeDAGThreshold !== null) gpuSceneHostSelectDAGCut(st, st.activeDAGThreshold);
+      }
+      return result;
+    };
     const uploadScene = (input: GPUSceneUploadInput): boolean => syncScene(input).ok;
+    const selectDAGCut = (errThresh: number | null, revision?: string | number): GPUSceneDAGCutResult | null => gpuSceneHostSelectDAGCut(st, errThresh, revision);
 
     const host: GPUSceneHostController = {
       negotiate: () => negotiateGPUSceneSupport(gpuSceneResolveDevice(st)),
@@ -841,6 +862,7 @@ interface GPUSceneHostController {
       buildHiZ: (encoder: any, depthView: any, width: number, height: number, inlineTiming = false) =>
         gpuSceneBuildHostHiZ(st, encoder, depthView, width, height, inlineTiming),
       dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => gpuSceneRunCullPhase(st, encoder, frame, 1),
+      selectDAGCut,
       buffers: () => ({
         vertexPool: st.vertexPoolBuf,
         indexPool: st.indexPoolBuf,
@@ -1430,7 +1452,9 @@ function gpuSceneBuildHostHiZ(st: any, encoder: any, depthView: any, width: numb
 function gpuSceneHostStats(st: any): Record<string, unknown> {
   return {
     instanceCount: st.instanceCount, meshletCount: st.meshletCount, materialCount: st.materialCount,
-    totalClusterDraws: st.totalClusterDraws, dispatchVec4Offset: st.dispatchVec4Offset, cullDispatches: st.cullDispatches, hizBuilds: st.hizBuilds,
+    totalClusterDraws: st.totalClusterDraws, activeDAGClusterCount: st.activeDAGClusterCount,
+    dagRevision: st.dagRevision, dagCutCacheHits: st.dagCutCacheHits,
+    dispatchVec4Offset: st.dispatchVec4Offset, cullDispatches: st.cullDispatches, hizBuilds: st.hizBuilds,
     hizWidth: st.hizW, hizHeight: st.hizH, geometryUploads: st.geometryUploads, geometryCacheHits: st.geometryCacheHits,
     instanceUploads: st.instanceUploads, instanceCacheHits: st.instanceCacheHits, materialUploads: st.materialUploads,
     materialCacheHits: st.materialCacheHits, ssboBytesUploaded: st.ssboBytesUploaded, lastFrameUploadSkipped: st.lastFrameUploadSkipped,
@@ -2248,6 +2272,46 @@ function gpuSceneComputeScreenSpaceErrorThreshold(
   const wSlope = Math.hypot(viewProj[3] || 0, viewProj[7] || 0, viewProj[11] || 0);
   const front = Math.max(0, clipW - wSlope * Math.max(0, sphereRadius) * s);
   return (lodErrorPixels / focal) * front / s;
+}
+
+function gpuSceneHostSelectDAGCut(st: any, errThresh: number | null, revision?: string | number): GPUSceneDAGCutResult | null {
+  const input = st.dagInput as GPUSceneUploadInput | null;
+  if (!input || !input.dagNodes || !st.instancesMaterialsBuf) return null;
+  if (errThresh !== null && !Number.isFinite(errThresh)) return null;
+  st.activeDAGThreshold = errThresh;
+  const rev = revision === undefined ? st.dagRevision : String(revision);
+  const cacheKey = errThresh === null ? String(rev) + "|all" : String(rev) + "|" + errThresh;
+  let cut: GPUSceneDAGCutResult | null = null;
+  if (errThresh !== null) {
+    if (cacheKey === st.dagCutCacheKey && st.dagCutCache) st.dagCutCacheHits++;
+    else { cut = gpuSceneSelectDAGCut(input.dagNodes, input.dagChildIDs || [], errThresh); st.dagCutCacheKey = cacheKey; st.dagCutCache = cut; }
+    if (!cut) cut = st.dagCutCache;
+  }
+  const selected = cut ? new Set(cut.selected) : null;
+  const words: number[] = [];
+  for (let i = 0; i < input.instances.length; i++) {
+    const inst = input.instances[i]!;
+    for (let local = 0; local < Math.max(0, inst.meshletCount | 0); local++) {
+      if (!selected || selected.has((inst.firstMeshlet | 0) + local)) words.push(((i << 14) | (local & st.GPU_MAX_MESHLETS_PER_INSTANCE)) >>> 0);
+    }
+  }
+  const dispatchKey = String(rev) + "|" + words.join(",");
+  if (dispatchKey !== st.activeDAGDispatchKey) {
+    const device = gpuSceneResolveDevice(st);
+    if (device?.queue?.writeBuffer) {
+      device.queue.writeBuffer(st.instancesMaterialsBuf, 20, new Uint32Array([words.length]));
+      if (words.length) device.queue.writeBuffer(st.instancesMaterialsBuf, st.dispatchVec4Offset * 16, new Uint32Array(words));
+      const visibility = new Uint32Array(Math.max(1, Math.ceil(words.length / 32)));
+      visibility.fill(0xffffffff);
+      if (words.length & 31) visibility[visibility.length - 1] = (2 ** (words.length & 31) - 1) >>> 0;
+      if (st.drawArgsAndVisBuf) device.queue.writeBuffer(st.drawArgsAndVisBuf, 16, visibility);
+    }
+    st.activeDAGDispatchKey = dispatchKey;
+  }
+  st.totalClusterDraws = words.length;
+  st.activeDAGClusterCount = words.length;
+  st.drawArgsU32Offset = st.DRAW_ARGS_HEADER_U32S + Math.max(1, Math.ceil(Math.max(1, words.length) / 32));
+  return cut ? { selected: cut.selected.slice(), fallbackParents: cut.fallbackParents.slice(), skippedNonResident: cut.skippedNonResident.slice() } : null;
 }
 
 function gpuSceneSelectDAGCut(

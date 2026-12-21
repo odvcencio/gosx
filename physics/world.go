@@ -35,6 +35,17 @@ type bodyPairKey struct {
 	b int
 }
 
+type islandWork struct {
+	contactStart    int
+	contactEnd      int
+	contactNext     int
+	contactCount    int
+	constraintStart int
+	constraintEnd   int
+	constraintNext  int
+	constraintCount int
+}
+
 type contactCacheKey struct {
 	a int
 	b int
@@ -147,6 +158,12 @@ type World struct {
 	islandCanSleep []bool
 	islandSlow     []bool
 	islandMinTimer []float64
+
+	// Deterministic compact solver work grouped by dynamic-body islands.
+	islandWorks          []islandWork
+	islandRootWork       []int
+	islandContactWork    []int
+	islandConstraintWork []int
 
 	// Dynamic CCD broadphase scratch buffers.
 	ccdTree   dbvh
@@ -559,6 +576,143 @@ func (w *World) buildIslands() {
 	}
 }
 
+// buildIslandWork packs contacts and constraints into contiguous, deterministic
+// ranges. Island order follows the first dynamic body in World.bodies; work
+// within an island preserves the source contact/constraint order.
+func (w *World) buildIslandWork() {
+	w.buildIslands()
+	n := len(w.bodies)
+	if cap(w.islandRootWork) < n {
+		w.islandRootWork = make([]int, n)
+	} else {
+		w.islandRootWork = w.islandRootWork[:n]
+	}
+	for i := range w.islandRootWork {
+		w.islandRootWork[i] = -1
+	}
+	w.islandWorks = w.islandWorks[:0]
+
+	for i, body := range w.bodies {
+		if body == nil || !body.IsDynamic() {
+			continue
+		}
+		root := w.islandFind(i)
+		if w.islandRootWork[root] == -1 {
+			w.islandRootWork[root] = len(w.islandWorks)
+			w.islandWorks = append(w.islandWorks, islandWork{})
+		}
+	}
+
+	for i := range w.contacts {
+		manifold := &w.contacts[i]
+		if manifold.IsTrigger() {
+			continue
+		}
+		work := w.islandWorkForBody(manifold.BodyA)
+		if work < 0 {
+			work = w.islandWorkForBody(manifold.BodyB)
+		}
+		if work >= 0 {
+			w.islandWorks[work].contactCount++
+		}
+	}
+
+	orphanWork := -1
+	for _, c := range w.constraints {
+		if c == nil {
+			continue
+		}
+		a, b := constraintBodies(c)
+		work := w.islandWorkForBody(a)
+		if work < 0 {
+			work = w.islandWorkForBody(b)
+		}
+		if work < 0 {
+			if orphanWork < 0 {
+				orphanWork = len(w.islandWorks)
+				w.islandWorks = append(w.islandWorks, islandWork{})
+			}
+			work = orphanWork
+		}
+		w.islandWorks[work].constraintCount++
+	}
+
+	contactTotal, constraintTotal := 0, 0
+	for i := range w.islandWorks {
+		work := &w.islandWorks[i]
+		work.contactStart = contactTotal
+		work.contactEnd = contactTotal + work.contactCount
+		work.contactNext = work.contactStart
+		contactTotal = work.contactEnd
+		work.constraintStart = constraintTotal
+		work.constraintEnd = constraintTotal + work.constraintCount
+		work.constraintNext = work.constraintStart
+		constraintTotal = work.constraintEnd
+	}
+	if cap(w.islandContactWork) < contactTotal {
+		w.islandContactWork = make([]int, contactTotal)
+	} else {
+		w.islandContactWork = w.islandContactWork[:contactTotal]
+	}
+	if cap(w.islandConstraintWork) < constraintTotal {
+		w.islandConstraintWork = make([]int, constraintTotal)
+	} else {
+		w.islandConstraintWork = w.islandConstraintWork[:constraintTotal]
+	}
+
+	for i := range w.contacts {
+		manifold := &w.contacts[i]
+		if manifold.IsTrigger() {
+			continue
+		}
+		workIndex := w.islandWorkForBody(manifold.BodyA)
+		if workIndex < 0 {
+			workIndex = w.islandWorkForBody(manifold.BodyB)
+		}
+		if workIndex >= 0 {
+			work := &w.islandWorks[workIndex]
+			w.islandContactWork[work.contactNext] = i
+			work.contactNext++
+		}
+	}
+
+	orphanWork = -1
+	for i, c := range w.constraints {
+		if c == nil {
+			continue
+		}
+		a, b := constraintBodies(c)
+		workIndex := w.islandWorkForBody(a)
+		if workIndex < 0 {
+			workIndex = w.islandWorkForBody(b)
+		}
+		if workIndex < 0 {
+			if orphanWork < 0 {
+				orphanWork = len(w.islandWorks) - 1
+			}
+			workIndex = orphanWork
+		}
+		work := &w.islandWorks[workIndex]
+		w.islandConstraintWork[work.constraintNext] = i
+		work.constraintNext++
+	}
+}
+
+func (w *World) islandWorkForBody(body *RigidBody) int {
+	if body == nil || !body.IsDynamic() {
+		return -1
+	}
+	pos := body.islandPos
+	if pos < 0 || pos >= len(w.bodies) || w.bodies[pos] != body {
+		return -1
+	}
+	root := w.islandFind(pos)
+	if root < 0 || root >= len(w.islandRootWork) {
+		return -1
+	}
+	return w.islandRootWork[root]
+}
+
 func (w *World) unionIslandBodies(a, b *RigidBody) {
 	if a == nil || b == nil || a == b || !a.IsDynamic() || !b.IsDynamic() {
 		return
@@ -711,6 +865,7 @@ func (w *World) prepareConstraints(dt float64) {
 			c.Prepare(dt)
 		}
 	}
+	w.buildIslandWork()
 }
 
 // solveContactsAndConstraints runs the interleaved sequential-impulse solver
@@ -718,17 +873,22 @@ func (w *World) prepareConstraints(dt float64) {
 // iteration budget; each iteration runs all contact impulses then all
 // constraint impulses, which is the standard Box2D-style ordering.
 func (w *World) solveContactsAndConstraints(dt float64) {
+	if len(w.islandWorks) == 0 && (len(w.contacts) > 0 || len(w.constraints) > 0) {
+		w.buildIslandWork()
+	}
 	iterations := w.solverIterations
 	if iterations <= 0 {
 		iterations = 1
 	}
 	for iter := 0; iter < iterations; iter++ {
-		for i := range w.contacts {
-			solveContactVelocityState(&w.contacts[i], &w.solveState[i])
-		}
-		for _, c := range w.constraints {
-			if c != nil {
-				c.SolveVelocity()
+		w.solveIslandContactVelocities()
+		for workIndex := range w.islandWorks {
+			work := &w.islandWorks[workIndex]
+			for i := work.constraintStart; i < work.constraintEnd; i++ {
+				c := w.constraints[w.islandConstraintWork[i]]
+				if c != nil {
+					c.SolveVelocity()
+				}
 			}
 		}
 	}
@@ -738,31 +898,39 @@ func (w *World) solveContactsAndConstraints(dt float64) {
 		// position-iteration path. XPBD constraints (distance, hinge, fixed,
 		// prismatic, and cone-twist) opt into substepped projection; do not
 		// also apply their full-step NGS correction first.
-		for _, c := range w.constraints {
-			if c == nil {
-				continue
-			}
-			if xpbd, ok := c.(xpbdConstraint); ok {
-				xpbd.resetXPBD()
-			} else {
-				for iter := 0; iter < positionIterations; iter++ {
-					c.SolvePosition()
+		for workIndex := range w.islandWorks {
+			work := &w.islandWorks[workIndex]
+			for i := work.constraintStart; i < work.constraintEnd; i++ {
+				c := w.constraints[w.islandConstraintWork[i]]
+				if xpbd, ok := c.(xpbdConstraint); ok {
+					xpbd.resetXPBD()
+				} else {
+					for iter := 0; iter < positionIterations; iter++ {
+						c.SolvePosition()
+					}
 				}
 			}
 		}
 		dtSub := dt / float64(w.constraintSubsteps)
 		for step := 0; step < w.constraintSubsteps; step++ {
-			for _, c := range w.constraints {
-				if xpbd, ok := c.(xpbdConstraint); ok {
-					xpbd.solveXPBDPosition(dtSub)
+			for workIndex := range w.islandWorks {
+				work := &w.islandWorks[workIndex]
+				for i := work.constraintStart; i < work.constraintEnd; i++ {
+					if xpbd, ok := w.constraints[w.islandConstraintWork[i]].(xpbdConstraint); ok {
+						xpbd.solveXPBDPosition(dtSub)
+					}
 				}
 			}
 		}
 	} else {
 		for iter := 0; iter < positionIterations; iter++ {
-			for _, c := range w.constraints {
-				if c != nil {
-					c.SolvePosition()
+			for workIndex := range w.islandWorks {
+				work := &w.islandWorks[workIndex]
+				for i := work.constraintStart; i < work.constraintEnd; i++ {
+					c := w.constraints[w.islandConstraintWork[i]]
+					if c != nil {
+						c.SolvePosition()
+					}
 				}
 			}
 		}
@@ -780,9 +948,7 @@ func (w *World) solveContactPositions(dt float64) {
 	}
 	w.pseudoBodies = w.pseudoBodies[:0]
 	for iter := 0; iter < positionIterations; iter++ {
-		for i := range w.contacts {
-			w.pseudoBodies = solveContactPositionState(&w.contacts[i], &w.solveState[i], dt, w.pseudoBodies)
-		}
+		w.pseudoBodies = w.solveIslandContactPositions(dt, w.pseudoBodies)
 	}
 	for i, body := range w.pseudoBodies {
 		if body.pseudoVelocity.Len2() > 0 {

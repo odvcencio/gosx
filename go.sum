@@ -101,5 +101,7 @@ m31labs.dev/prism v0.1.3 h1:mRtbGQ0Ost7fkeGpmnDRu8OLtcwQd8lY9mk8zObcNpU=
 m31labs.dev/prism v0.1.3/go.mod h1:y3Eg5GDXRB6G0rNIPOOnmFXpmZGjy4eOjyDMORyWHf8=
 m31labs.dev/selena v0.10.1-0.20261220232506-d7c95daebd57 h1:UoaBWogV9idzK7Pls1ViX7cA9ol+O6CufJmEuY+iE6A=
 m31labs.dev/selena v0.10.1-0.20261220232506-d7c95daebd57/go.mod h1:0njoDXQXxyaJTZKflw+DwobfV7AYq5vc14wEqSOSm/E=
+m31labs.dev/selena v0.10.1-0.20261220235639-8118d1e8b6a3 h1:o2wiXj93Y1s6W0NIxsj1ys/CGm+ikiKIzH+Ldr5C6QE=
+m31labs.dev/selena v0.10.1-0.20261220235639-8118d1e8b6a3/go.mod h1:0njoDXQXxyaJTZKflw+DwobfV7AYq5vc14wEqSOSm/E=
 m31labs.dev/turboquant v0.2.1 h1:J6jY43qeZZkqjBcV0qASX9KA640uf5pAqbdfHWv+Hbo=
 m31labs.dev/turboquant v0.2.1/go.mod h1:7nkx3Sf/xgz/6V992ePuUpXTN6HyWL+2ueOGCEdlg84=

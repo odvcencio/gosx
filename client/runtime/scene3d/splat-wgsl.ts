@@ -38,7 +38,20 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   let center = splat.positionOpacity.xyz;
   let viewCenter = (camera.view * vec4f(center, 1.0)).xyz;
   let clip = camera.viewProj * vec4f(center, 1.0);
-  if (viewCenter.z >= -0.05 || clip.w <= 0.0001) {
+  let radiusWorld = 3.0 * max(max(abs(splat.scale.x), abs(splat.scale.y)), abs(splat.scale.z));
+  let safeDepth = max(-viewCenter.z, 1e-5);
+  let screenRadius = radiusWorld * max(camera.focal.x, camera.focal.y) / safeDepth;
+  let clipRadius = radiusWorld * vec3f(
+    length(vec3f(camera.viewProj[0].x, camera.viewProj[1].x, camera.viewProj[2].x)),
+    length(vec3f(camera.viewProj[0].y, camera.viewProj[1].y, camera.viewProj[2].y)),
+    length(vec3f(camera.viewProj[0].z, camera.viewProj[1].z, camera.viewProj[2].z))
+  );
+  let clipRadiusW = radiusWorld * length(vec3f(camera.viewProj[0].w, camera.viewProj[1].w, camera.viewProj[2].w));
+  let screenExtent = vec2f(2.0 * screenRadius / max(camera.viewport.x, 1.0), 2.0 * screenRadius / max(camera.viewport.y, 1.0));
+  if (viewCenter.z - radiusWorld >= -0.05 || clip.w + clipRadiusW <= 0.0 ||
+      clip.z + clipRadius.z < 0.0 || clip.z - clipRadius.z > clip.w + clipRadiusW ||
+      abs(clip.x) > clip.w + clipRadius.x + clipRadiusW + screenExtent.x * clip.w ||
+      abs(clip.y) > clip.w + clipRadius.y + clipRadiusW + screenExtent.y * clip.w || screenRadius < 0.5) {
     var culled: VertexOut;
     culled.position = vec4f(0.0, 0.0, 2.0, 1.0);
     return culled;
@@ -222,6 +235,37 @@ export const SPLAT_RENDER_SHADOW_RECEIVE_WGSL = SPLAT_RENDER_WGSL
 export const SPLAT_RENDER_SHADOW_RECEIVE_SPECULAR_WGSL = SPLAT_RENDER_SHADOW_RECEIVE_WGSL
   .replace('@fragment fn fs(input: VertexOut) -> @location(0) vec4f {', 'struct FragOut { @location(0) color: vec4f, @location(1) specular: vec4f }\n@fragment fn fs(input: VertexOut) -> FragOut {')
   .replace('return vec4f(input.color.rgb * shadowVis * alpha, alpha);', 'var out: FragOut; out.color = vec4f(input.color.rgb * shadowVis * alpha, alpha); out.specular = vec4f(0.0); return out;');
+
+export function cullSplatSortKeysWGSL(source: string): string {
+  return source
+    .replace(
+      'struct Params { count: u32, pageCount: u32, stride: u32, _pad: u32, view: mat4x4f };',
+      'struct Params { count: u32, pageCount: u32, stride: u32, _pad: u32, view: mat4x4f, viewProj: mat4x4f, focal: vec2f, viewport: vec2f };',
+    )
+    .replace(
+      '  let depth = -viewZ;',
+      `  let scale = splats[record * 4u + 1u].xyz;
+  let radiusWorld = 3.0 * max(max(abs(scale.x), abs(scale.y)), abs(scale.z));
+  let clip = params.viewProj * vec4f(p, 1.0);
+  let depth = -viewZ;
+  let screenRadius = radiusWorld * max(params.focal.x, params.focal.y) / max(depth, 1e-5);
+  let clipRadius = radiusWorld * vec3f(
+    length(vec3f(params.viewProj[0].x, params.viewProj[1].x, params.viewProj[2].x)),
+    length(vec3f(params.viewProj[0].y, params.viewProj[1].y, params.viewProj[2].y)),
+    length(vec3f(params.viewProj[0].z, params.viewProj[1].z, params.viewProj[2].z))
+  );
+  let clipRadiusW = radiusWorld * length(vec3f(params.viewProj[0].w, params.viewProj[1].w, params.viewProj[2].w));
+  let screenExtent = vec2f(2.0 * screenRadius / max(params.viewport.x, 1.0), 2.0 * screenRadius / max(params.viewport.y, 1.0));
+  if (viewZ - radiusWorld >= -0.05 || clip.w + clipRadiusW <= 0.0 ||
+      clip.z + clipRadius.z < 0.0 || clip.z - clipRadius.z > clip.w + clipRadiusW ||
+      abs(clip.x) > clip.w + clipRadius.x + clipRadiusW + screenExtent.x * clip.w ||
+      abs(clip.y) > clip.w + clipRadius.y + clipRadiusW + screenExtent.y * clip.w || screenRadius < 0.5) {
+    keys[i] = 0xffffffffu;
+    order[i] = record;
+    return;
+  }`,
+    );
+}
 
 /**
  * Select the WGSL shader module for a Gaussian splat pass.

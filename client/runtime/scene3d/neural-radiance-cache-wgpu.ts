@@ -3,6 +3,26 @@
 // in WGSL via clipped-gradient SGD on 1-spp path-tracer suffix samples.
 // Exposed via window.__gosx_scene3d_nrc_api.
 
+interface RadianceTransportBatch {
+  buffer?: any;
+  count: number;
+  generation?: number;
+  samplesBuf?: any;
+  queriesBuf?: any;
+  resultsBuf?: any;
+}
+
+interface RadianceTransportBridge {
+  enabled?: boolean;
+  readonly generation?: number;
+  invalidate?: (snapshot?: any, reason?: string) => number;
+  query?: (encoder: any, batch: any) => boolean;
+  sample?: (encoder: any, batch: any) => boolean;
+  train?: (encoder: any, batch: any) => boolean;
+  schedule?: (encoder: any, input?: any) => any;
+  dispose?: () => void;
+}
+
 const WGSL_NRC_COMMON = [
   "struct NRCParams {",
   "    sceneMin: vec4f,",    // xyz, sceneInvExtent
@@ -307,6 +327,59 @@ const WGSL_NRC_APPLY = [
     return { pred, mse };
   }
 
+  function createRadianceTransportBridge(cache: any, options: { enabled?: boolean } = {}): RadianceTransportBridge {
+    let enabled = options.enabled !== false && !!cache;
+    let generation = 0, initialized = false, invalidations = 0, queries = 0, trained = 0;
+    let previous: any = null;
+    const invalidate = (snapshot?: any, reason?: string): number => {
+      if (!enabled) return generation;
+      const next = snapshot && typeof snapshot === "object" ? snapshot : {};
+      const changed = initialized && (Boolean(reason) || next.bvh !== previous.bvh || next.dirtyEpoch !== previous.dirtyEpoch ||
+        next.topologyEpoch !== previous.topologyEpoch || next.instanceEpoch !== previous.instanceEpoch || next.geometryHash !== previous.geometryHash || next.generation !== previous.generation);
+      if (changed) {
+        generation = Math.max(generation + 1, Number(next.generation) || 0);
+        cache.reset?.();
+        invalidations++;
+      } else if (!initialized && Number.isFinite(Number(next.generation))) generation = Math.max(0, Number(next.generation));
+      initialized = true;
+      previous = { bvh: next.bvh, dirtyEpoch: next.dirtyEpoch, topologyEpoch: next.topologyEpoch, instanceEpoch: next.instanceEpoch, geometryHash: next.geometryHash, generation: next.generation };
+      return generation;
+    };
+    const batchIsCurrent = (batch: any): boolean => batch?.generation == null || batch.generation === generation;
+    const query = (encoder: any, batch: RadianceTransportBatch): boolean => {
+      if (!enabled || !batch || !batchIsCurrent(batch)) return false;
+      const queriesBuf = batch.queriesBuf || batch.buffer;
+      const resultsBuf = batch.resultsBuf;
+      if (!queriesBuf || !resultsBuf || batch.count <= 0) return false;
+      cache.encodeQuery(encoder, queriesBuf, resultsBuf, batch.count);
+      queries++;
+      return true;
+    };
+    const train = (encoder: any, batch: RadianceTransportBatch): boolean => {
+      if (!enabled || !batch || !batchIsCurrent(batch)) return false;
+      const samplesBuf = batch.samplesBuf || batch.buffer;
+      if (!samplesBuf || batch.count <= 0) return false;
+      cache.encodeTrain(encoder, samplesBuf, batch.count);
+      trained++;
+      return true;
+    };
+    const schedule = (encoder: any, input: any = {}): any => {
+      if (!enabled || !encoder) return { generation, queried: false, trained: false };
+      if (input.bvhState || input.generation != null) invalidate(input.bvhState || { generation: input.generation });
+      const queried = input.queries ? query(encoder, input.queries) : false;
+      const sampleBatch = input.samples || input.sample;
+      const trainedBatch = sampleBatch ? train(encoder, sampleBatch) : false;
+      return { generation, queried, trained: trainedBatch };
+    };
+    return {
+      get enabled() { return enabled; },
+      get generation() { return generation; },
+      invalidate, query, sample: train, train, schedule,
+      getStats: () => ({ enabled, generation, invalidations, queries, trained }),
+      dispose: () => { enabled = false; },
+    } as any;
+  }
+
   function createNeuralRadianceCache(device: any, config: { hashSize?: number; sceneMin?: [number, number, number]; sceneExtent?: number; learningRate?: number; lossClamp?: number } = {}) {
     const hashSize = Math.max(256, (config.hashSize ?? 4096) | 0);
     const sceneMin = config.sceneMin || [-16, -4, -16];
@@ -468,6 +541,7 @@ const WGSL_NRC_APPLY = [
     WGSL_NRC_APPLY,
     evalNRCStepJS,
     createNeuralRadianceCache,
+    createRadianceTransportBridge,
   };
   if (typeof window !== "undefined") (window as any).__gosx_scene3d_nrc_api = api;
   (globalThis as any).__gosx_scene3d_nrc_api = api;

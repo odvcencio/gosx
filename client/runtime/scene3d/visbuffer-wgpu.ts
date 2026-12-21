@@ -84,6 +84,10 @@ interface VisBufferFrameInput {
   skyColor?: [number, number, number]; groundColor?: [number, number, number]; iblStrength?: number; envIntensity?: number; vsm?: any;
   textureTableView?: any;
   textureTableSampler?: any;
+  materialTextureViews?: any[];
+  textureViews?: any[];
+  textureTableViews?: any[];
+  materials?: any[];
   halfResShadow?: boolean;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
@@ -483,6 +487,8 @@ interface VisBufferController {
       rasterLayout: null, rasterPipeline: null, shadeLayout: null, shadePipeline: null,
       shadeTexLayout: null, shadeTexPipeline: null, shadeTexMode: "none" as VisBufferTextureTableMode,
       shadeTexTableSize: 0, materialTexSampler: null, cachedShadeTexBG: null,
+      residentTableMode: "none", residentTableSource: null, residentTableViews: [], residentTableView: null,
+      residentTableTexture: null, residentTableSize: 0, residentTableBuilds: 0, residentTableCacheHits: 0,
       vsmEvalLayout: null, vsmEvalPipeline: null, vsmCompSampler: null, fallbackShadowTex: null, fallbackShadowView: null,
       visTex: null, visViewObj: null, depthTex: null, depthViewObj: null,
       colorTex: null, colorViewObj: null, normalRoughTex: null, normalRoughViewObj: null,
@@ -1109,6 +1115,7 @@ function visBufferEnsureShadeTexPipeline(
     {
       binding: 10,
       visibility: GPUShaderStage.COMPUTE,
+      ...(texMode === "bindless" ? { count: normalizedSize } : {}),
       texture: texMode === "array"
         ? { sampleType: "float", viewDimension: "2d-array" }
         : { sampleType: "float", viewDimension: "2d" },
@@ -1250,6 +1257,73 @@ function visBufferBuildCullArgs(frame: VisBufferFrameInput, hasVSM: boolean, com
   };
 }
 
+function visBufferCollectTextureSources(frame: VisBufferFrameInput): { sourceRef: any[]; sourceIdentity: any; views: any[] } | null {
+  const explicitSources = frame.materialTextureViews ?? frame.textureViews ?? frame.textureTableViews;
+  const sourceRef: any[] = explicitSources ?? (frame.materials || []).flatMap((m: any) => {
+    const views = m?.materialTextureViews ?? m?.textureViews;
+    return Array.isArray(views) ? views : [m?.albedoView, m?.baseColorView, m?.normalView, m?.mrView, m?.emissiveView].filter(Boolean);
+  });
+  if (!Array.isArray(sourceRef) || !sourceRef.length) return null;
+  const views = sourceRef.map((v: any) => v?.view ?? v?.textureView ?? v?.gpuView ?? v).filter(Boolean);
+  if (!views.length) return null;
+  return { sourceRef, sourceIdentity: explicitSources ?? frame.materials ?? sourceRef, views };
+}
+
+function visBufferPackTextureArray(
+  st: any, device: any, encoder: any, sourceRef: any[], cap: number
+): { view: any; size: number } | null {
+  const provided = sourceRef.find((v: any) => v?.arrayView)?.arrayView;
+  if (provided) return { view: provided, size: Math.min(cap, sourceRef.length) };
+  const descs = sourceRef.slice(0, cap).map((v: any) => v?.view ? v : { view: v });
+  const tex = descs.map((v: any) => v.texture ?? v.sourceTexture ?? v.view?.texture);
+  const w = descs[0]?.width ?? tex[0]?.width, h = descs[0]?.height ?? tex[0]?.height;
+  const format = descs[0]?.format ?? tex[0]?.format ?? "rgba8unorm";
+  if (!w || !h || !tex.every(Boolean) || !device.createTexture || !encoder?.copyTextureToTexture) return null;
+  if (descs.some((d: any, i: number) => (d.width && d.width !== w) || (d.height && d.height !== h) || (d.format && d.format !== format) || (tex[i]?.format && tex[i].format !== format))) return null;
+  const copySrc = typeof GPUTextureUsage !== "undefined" ? GPUTextureUsage.COPY_SRC : 1;
+  if (tex.some((t: any) => t.usage !== undefined && !(t.usage & copySrc))) return null;
+  const usage = (typeof GPUTextureUsage !== "undefined" ? GPUTextureUsage.TEXTURE_BINDING : 4) | (typeof GPUTextureUsage !== "undefined" ? GPUTextureUsage.COPY_DST : 2);
+  const packed = device.createTexture({ label: st.labelPrefix + "resident-material-table", size: { width: w, height: h, depthOrArrayLayers: tex.length }, format, usage });
+  for (let i = 0; i < tex.length; i++) encoder.copyTextureToTexture({ texture: tex[i], origin: { x: 0, y: 0, z: descs[i]?.layer || 0 } }, { texture: packed, origin: { x: 0, y: 0, z: i } }, { width: w, height: h, depthOrArrayLayers: 1 });
+  st.residentTableTexture = packed;
+  return { view: packed.createView({ dimension: "2d-array", baseArrayLayer: 0, arrayLayerCount: tex.length }), size: tex.length };
+}
+
+function visBufferBuildResidentMaterialTextureTable(
+  st: any, device: any, frame: VisBufferFrameInput, mode: Exclude<VisBufferTextureTableMode, "none">, encoder: any
+): { view: any; sampler: any; size: number } | null {
+  const sampler = frame.textureTableSampler ?? st.opts?.textureTableSampler;
+  const explicit = frame.textureTableView ?? st.opts?.textureTableView;
+  if (explicit) return { view: explicit, sampler, size: st.opts?.textureTableSize || 64 };
+  const collected = visBufferCollectTextureSources(frame);
+  if (!collected) return null;
+  const { sourceRef, sourceIdentity, views } = collected;
+  const requested = st.opts?.textureTableSize ? Math.max(1, Math.floor(st.opts.textureTableSize)) : 0;
+  const limit = mode === "bindless" ? device.limits?.maxSampledTexturesPerShaderStage : device.limits?.maxTextureArrayLayers;
+  const fallbackCap = mode === "bindless" ? Math.min(64, limit || 64) : Math.min(views.length, limit || views.length);
+  const cap = Math.max(1, requested ? Math.min(requested, limit || requested) : fallbackCap);
+  if (st.residentTableMode === mode && st.residentTableSource === sourceIdentity && st.residentTableViews?.length === views.length && views.every((v: any, i: number) => st.residentTableViews[i] === v)) {
+    st.residentTableCacheHits++;
+    return { view: st.residentTableView, sampler, size: st.residentTableSize };
+  }
+  if (st.residentTableTexture?.destroy) st.residentTableTexture.destroy();
+  st.residentTableTexture = null;
+  let tableView: any = null, size = Math.min(cap, views.length);
+  if (mode === "bindless") {
+    const resources = views.slice(0, cap);
+    while (resources.length < cap) resources.push(resources[0]);
+    tableView = resources; size = cap;
+  } else {
+    const packed = visBufferPackTextureArray(st, device, encoder, sourceRef, cap);
+    if (!packed) return null;
+    tableView = packed.view; size = packed.size;
+  }
+  if (!tableView) return null;
+  st.residentTableMode = mode; st.residentTableSource = sourceIdentity; st.residentTableViews = views.slice();
+  st.residentTableView = tableView; st.residentTableSize = size; st.residentTableBuilds++;
+  return { view: tableView, sampler, size };
+}
+
 function visBufferEncodeShadePass(opts: {
   st: any;
   device: any;
@@ -1261,8 +1335,10 @@ function visBufferEncodeShadePass(opts: {
   api: any;
 }): void {
   const { st, device, encoder, bufs, activeShadowView, frame, textureTableMode, api } = opts;
-  const activeTexView = frame.textureTableView ?? st.opts?.textureTableView ?? null;
-  const activeTexSampler = frame.textureTableSampler ?? st.opts?.textureTableSampler ?? null;
+  const explicitTexView = frame.textureTableView ?? st.opts?.textureTableView ?? null;
+  const activeTable = textureTableMode === "none" ? null : visBufferBuildResidentMaterialTextureTable(st, device, frame, textureTableMode, encoder);
+  const activeTexView = explicitTexView ?? activeTable?.view ?? null;
+  const activeTexSampler = frame.textureTableSampler ?? st.opts?.textureTableSampler ?? activeTable?.sampler ?? null;
   const useTexTable = Boolean(
     textureTableMode !== "none" &&
     activeTexView &&
@@ -1271,7 +1347,7 @@ function visBufferEncodeShadePass(opts: {
       device,
       api,
       textureTableMode,
-      st.opts?.textureTableSize || 64
+      activeTable?.size || st.opts?.textureTableSize || 64
     )
   );
   let shadePipeline = st.shadePipeline;
@@ -1337,31 +1413,7 @@ function visBufferEncodeShadePass(opts: {
   shadePass.end();
 }
 
-function visBufferRenderFrameInternal(
-  st: any,
-  negotiate: () => VisBufferNegotiation,
-  prepare: (w: number, h: number) => boolean,
-  encoder: any,
-  frame: VisBufferFrameInput
-): boolean {
-  if (st.disposed || !encoder || !frame) return false;
-  const neg = negotiate();
-  if (!neg.supported || !st.gpuScene) {
-    st.fallbackFrames++;
-    return st.opts && typeof st.opts.onForwardFallback === "function" ? st.opts.onForwardFallback(encoder, frame) : false;
-  }
-  const device = visBufferResolveDevice(st);
-  const counts = st.gpuScene.counts();
-  if (!device || counts.totalClusterDraws <= 0) return false;
-
-  st.halfResShadow = Boolean(frame.halfResShadow ?? st.opts?.halfResShadow);
-  prepare(frame.width, frame.height);
-  const bufs = st.gpuScene.buffers();
-  if (!bufs.vertexPool || !bufs.indexPool || !bufs.meshlets || !bufs.instancesMaterials || !bufs.drawArgsAndVis) {
-    return false;
-  }
-
-  const rasterIndices = st.compactRaster ? bufs.indexPool : bufs.meshlets;
+function visBufferEnsureRasterBindGroup(st: any, device: any, bufs: any, rasterIndices: any): any {
   let rasterBG = st.cachedRasterBG;
   if (!rasterBG || st.cachedRasterLayout !== st.rasterLayout || st.cachedRasterViewU !== bufs.viewUniforms || st.cachedRasterVP !== bufs.vertexPool || st.cachedRasterM !== rasterIndices || st.cachedRasterIM !== bufs.instancesMaterials) {
     rasterBG = device.createBindGroup({
@@ -1376,6 +1428,47 @@ function visBufferRenderFrameInternal(
     });
     st.cachedRasterBG = rasterBG; st.cachedRasterLayout = st.rasterLayout; st.cachedRasterViewU = bufs.viewUniforms; st.cachedRasterVP = bufs.vertexPool; st.cachedRasterM = rasterIndices; st.cachedRasterIM = bufs.instancesMaterials;
   }
+  return rasterBG;
+}
+
+function visBufferResolveEffectiveTexMode(frame: VisBufferFrameInput, neg: VisBufferNegotiation): VisBufferTextureTableMode {
+  const hasMaterialViews = Boolean(frame.materialTextureViews?.length || frame.textureViews?.length || frame.textureTableViews?.length || frame.materials?.length);
+  if ((frame.textureTableView || hasMaterialViews) && neg.textureTableMode === "none") {
+    return hasMaterialViews && !frame.textureTableView && neg.bindlessTextures ? "bindless" : "array";
+  }
+  return neg.textureTableMode;
+}
+
+function visBufferRenderFrameInternal(
+  st: any,
+  negotiate: () => VisBufferNegotiation,
+  prepare: (w: number, h: number) => boolean,
+  encoder: any,
+  frame: VisBufferFrameInput
+): boolean {
+  if (st.disposed || !encoder || !frame) return false;
+  const neg = negotiate();
+  if (!neg.supported || !st.gpuScene) {
+    st.fallbackFrames++;
+    return st.opts && typeof st.opts.onForwardFallback === "function" ? st.opts.onForwardFallback(encoder, frame) : false;
+  }
+  const device = visBufferResolveDevice(st);
+  if (!device) return false;
+  if (typeof st.gpuScene.selectDAGCut === "function") {
+    const threshold = Number.isFinite(frame.lodErrorThreshold) && !Number.isFinite(frame.lodErrorPixels) ? frame.lodErrorThreshold : null;
+    st.gpuScene.selectDAGCut(threshold);
+  }
+  const counts = st.gpuScene.counts();
+  if (counts.totalClusterDraws <= 0) return false;
+
+  st.halfResShadow = Boolean(frame.halfResShadow ?? st.opts?.halfResShadow);
+  prepare(frame.width, frame.height);
+  const bufs = st.gpuScene.buffers();
+  if (!bufs.vertexPool || !bufs.indexPool || !bufs.meshlets || !bufs.instancesMaterials || !bufs.drawArgsAndVis) {
+    return false;
+  }
+
+  const rasterBG = visBufferEnsureRasterBindGroup(st, device, bufs, st.compactRaster ? bufs.indexPool : bufs.meshlets);
 
   const vsmBindings = frame.vsm && frame.vsm.vsmPageTableView ? frame.vsm : null;
   const hasVSM = Boolean(vsmBindings && vsmBindings.vsmPageTableView && vsmBindings.vsmPhysicalPoolView && vsmBindings.vsmUniformBuffer && st.shadowMaskViewObj);
@@ -1392,10 +1485,7 @@ function visBufferRenderFrameInternal(
   visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true, multiDrawIndirect: neg.multiDrawIndirect });
 
   const activeShadowView = hasVSM ? visBufferEncodeVSMPass(st, device, encoder, vsmBindings) : st.fallbackShadowView;
-  const effectiveTexMode: VisBufferTextureTableMode = frame.textureTableView && neg.textureTableMode === "none"
-    ? "array"
-    : neg.textureTableMode;
-  visBufferEncodeShadePass({ st, device, encoder, bufs, activeShadowView, frame, textureTableMode: effectiveTexMode, api });
+  visBufferEncodeShadePass({ st, device, encoder, bufs, activeShadowView, frame, textureTableMode: visBufferResolveEffectiveTexMode(frame, neg), api });
   st.renderedFrames++;
   return true;
 }
@@ -1419,6 +1509,7 @@ function visBufferControllerStats(st: any, negotiate: () => VisBufferNegotiation
     textureTableMode: st.textureTableMode,
     textureTableActive: Boolean(st.textureTableActive),
     textureTableFallbackFrames: st.textureTableFallbackFrames,
+    residentTextureTableBuilds: st.residentTableBuilds, residentTextureTableCacheHits: st.residentTableCacheHits,
     vsmShadowPasses: st.vsmShadowPasses,
     width: st.curW,
     height: st.curH,
@@ -1431,6 +1522,9 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   st.disposed = true;
   visBufferDestroyTargets(st);
   visBufferDestroyTex(st.fallbackShadowTex);
+  visBufferDestroyTex(st.residentTableTexture);
+  st.residentTableTexture = st.residentTableView = st.residentTableSource = null;
+  st.residentTableViews = [];
   st.fallbackShadowTex = st.fallbackShadowView = st.vsmCompSampler = st.materialTexSampler = null;
   st.rasterLayout = st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.shadeTexLayout = st.shadeTexPipeline = st.vsmEvalLayout = st.vsmEvalPipeline = null;
   st.shadeTexMode = "none"; st.shadeTexTableSize = 0;
@@ -1595,6 +1689,8 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
     sunDir: lighting.sunDir, sunColor: lighting.sunColor, ambientColor: lighting.ambientColor,
     skyColor: lighting.skyColor, groundColor: lighting.groundColor, iblStrength: ctx.iblStrength,
     envIntensity: ctx.envIntensity, vsm: vsmBindings, inlineTiming: Boolean(ctx.inlineTiming), timestampWrites: ctx.timestampWrites,
+    materialTextureViews: ctx.materialTextureViews ?? ctx.textureTableViews ?? ctx.textureViews,
+    materials: ctx.materials,
   };
 }
 
@@ -1709,5 +1805,6 @@ Object.assign((window as any).__gosx_scene3d_visbuffer_wgpu_api, {
   seedForwardPass: visBufferSeedForwardPass,
   forwardOpaque: visBufferForwardOpaque,
   renderVisBufferFrame: visBufferRenderFrame,
+  buildResidentMaterialTextureTable: visBufferBuildResidentMaterialTextureTable,
   dispose: visBufferDisposeAll,
 });

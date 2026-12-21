@@ -23,7 +23,30 @@ export function normalizeFrame(raw) {
   const passes = normalized.passes;
   const graph = Array.isArray(snapshot.renderGraph) ? snapshot.renderGraph :
     Array.isArray(source.frameTiming?.renderGraph) ? source.frameTiming.renderGraph : [];
-  return {...normalized, identity, passes, graph};
+  const spans = normalizeSpans(source.frameTiming || {}, snapshot);
+  return {...normalized, identity, passes, graph, spans};
+}
+
+const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+function normalizeSpans(timing, snapshot = {}) {
+  const nested = (items, lane, prefix, parentStart = 0) => Array.isArray(items) ? items.flatMap((span, index) => {
+    if (!span || typeof span !== 'object') return [];
+    const start = finite(span.startMS ?? span.start ?? span.offsetMS) ?? parentStart;
+    const duration = finite(span.durationMS ?? span.duration ?? span[`${lane}MS`] ?? span.ms);
+    if (duration === null || duration < 0) return [];
+    const id = String(span.id ?? `${prefix}-${index}`);
+    const children = nested(span.children, lane, id, start);
+    return [{id, name: String(span.name ?? span.label ?? span.kind ?? `${lane.toUpperCase()} span`), startMS: Math.max(0, start), durationMS: duration, children}];
+  }) : [];
+  const gpu = timing.gpuSpans ?? snapshot.gpuSpans ?? (Array.isArray(timing.gpu) ? timing.gpu : null);
+  const cpu = timing.cpuSpans ?? snapshot.cpuSpans ?? (Array.isArray(timing.cpu) ? timing.cpu : null);
+  const generic = Array.isArray(timing.spans) ? timing.spans : Array.isArray(snapshot.spans) ? snapshot.spans : [];
+  const spans = {gpu: nested(gpu, 'gpu', 'gpu'), cpu: nested(cpu, 'cpu', 'cpu')};
+  for (const [index, span] of generic.entries()) {
+    const lane = /gpu/i.test(String(span?.queue ?? span?.category ?? span?.type ?? '')) ? 'gpu' : 'cpu';
+    spans[lane].push(...nested([span], lane, `span-${index}`));
+  }
+  return spans;
 }
 
 const el = (tag, cls, text) => {
@@ -42,7 +65,7 @@ export function mountProfiler(root) {
   const content = el('div', 'pf-content');
   panel.append(heading, content);
   root.append(panel);
-  let series = new FrameSeries(120), historyIdentities = [], lastIdentity = null, hasIdentity = false, disposed = false, order = false;
+  let series = new FrameSeries(120), historyIdentities = [], lastIdentity = null, hasIdentity = false, disposed = false, order = false, selectedSpan = null;
 
   const render = frame => {
     content.replaceChildren();
@@ -77,6 +100,39 @@ export function mountProfiler(root) {
     if (!passes.length) costs.append(el('p', 'pf-missing', 'No pass timings reported'));
     for (const pass of passes) { const row = el('div', 'pf-row'); row.append(el('span', '', `${pass.index + 1}. ${pass.name}`), el('span', '', pass.ms === null ? '— ms' : `${fmt(pass.ms)} ms`)); costs.append(row); }
     content.append(costs);
+
+    const flame = el('section', 'pf-section pf-flamegraph');
+    flame.append(el('h2', '', 'GPU / CPU spans'));
+    const spanEnds = [...frame.spans.gpu, ...frame.spans.cpu].map(span => span.startMS + span.durationMS);
+    const spanScale = Math.max(1, frame.frameMS ?? 0, frame.gpuMS ?? 0, frame.cpuMS ?? 0, ...spanEnds);
+    const drawSpans = (parent, spans, lane) => {
+      for (const span of spans) {
+        const line = el('div', 'pf-flame-line');
+        const bar = el('button', 'pf-flame-span' + (selectedSpan === lane + ':' + span.id ? ' selected' : ''));
+        bar.type = 'button';
+        bar.style.left = Math.min(100, span.startMS / spanScale * 100) + '%';
+        bar.style.width = Math.max(.5, Math.min(100, span.durationMS / spanScale * 100)) + '%';
+        bar.textContent = `${span.name} · ${fmt(span.durationMS)} ms`;
+        bar.title = `${span.name}: ${fmt(span.durationMS)} ms`;
+        bar.setAttribute('aria-label', `${lane.toUpperCase()} ${span.name}, ${fmt(span.durationMS)} milliseconds`);
+        bar.setAttribute('aria-pressed', String(selectedSpan === lane + ':' + span.id));
+        bar.onclick = () => { selectedSpan = lane + ':' + span.id; render(frame); };
+        line.append(bar); parent.append(line);
+        if (span.children.length) {
+          const children = el('div', 'pf-flame-children');
+          drawSpans(children, span.children, lane); parent.append(children);
+        }
+      }
+    };
+    for (const lane of ['gpu', 'cpu']) {
+      const section = el('div', 'pf-flame-lane');
+      section.append(el('strong', 'pf-flame-label', lane.toUpperCase()));
+      const track = el('div', 'pf-flame-track');
+      if (!frame.spans[lane].length) section.append(el('p', 'pf-missing', `No ${lane.toUpperCase()} spans reported`));
+      else drawSpans(track, frame.spans[lane], lane);
+      section.append(track); flame.append(section);
+    }
+    content.append(flame);
 
     const resources = el('section','pf-section'); resources.append(el('h2','','Resources'));
     resources.append(row('Textures', bytes(frame.textureBytes)), row('Buffers', bytes(frame.bufferBytes)));

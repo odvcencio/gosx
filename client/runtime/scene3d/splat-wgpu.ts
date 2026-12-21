@@ -2,6 +2,7 @@ import type { ParsedSplatCloud } from './splat-ply.ts';
 import type { SplatCameraUniforms } from './splat-gl.ts';
 import {
   selectSplatWGSL,
+  cullSplatSortKeysWGSL,
   type SplatShadowMode,
   type SplatShadowOptions,
 } from './splat-wgsl.ts';
@@ -42,6 +43,47 @@ export interface SplatRelightOptions {
   shadowFactor?: number;
 }
 
+function computeCullTelemetry(
+  cloud: ParsedSplatCloud,
+  viewProj: ArrayLike<number>,
+  view: ArrayLike<number>,
+  focal: ArrayLike<number>,
+  viewport: ArrayLike<number>,
+  count: number,
+  ranges?: readonly SplatPageRange[],
+): { visible: number; culled: number; total: number } {
+  let visible = 0;
+  const test = (index: number) => {
+    const p = index * 3;
+    const x = cloud.positions[p]!, y = cloud.positions[p + 1]!, z = cloud.positions[p + 2]!;
+    const viewZ = Number(view[2]) * x + Number(view[6]) * y + Number(view[10]) * z + Number(view[14]);
+    const clipX = Number(viewProj[0]) * x + Number(viewProj[4]) * y + Number(viewProj[8]) * z + Number(viewProj[12]);
+    const clipY = Number(viewProj[1]) * x + Number(viewProj[5]) * y + Number(viewProj[9]) * z + Number(viewProj[13]);
+    const clipZ = Number(viewProj[2]) * x + Number(viewProj[6]) * y + Number(viewProj[10]) * z + Number(viewProj[14]);
+    const clipW = Number(viewProj[3]) * x + Number(viewProj[7]) * y + Number(viewProj[11]) * z + Number(viewProj[15]);
+    const s = index * 3;
+    const radius = 3 * Math.max(Math.abs(cloud.scales[s]!), Math.abs(cloud.scales[s + 1]!), Math.abs(cloud.scales[s + 2]!));
+    const screenRadius = radius * Math.max(focal[0], focal[1]) / Math.max(-viewZ, 1e-5);
+    const vp = (row: number) => radius * Math.hypot(Number(viewProj[row]) , Number(viewProj[row + 4]), Number(viewProj[row + 8]));
+    const clipRadiusW = vp(3);
+    const clipRadiusX = vp(0), clipRadiusY = vp(1), clipRadiusZ = vp(2);
+    const extentX = 2 * screenRadius / Math.max(viewport[0], 1);
+    const extentY = 2 * screenRadius / Math.max(viewport[1], 1);
+    const culled = viewZ - radius >= -0.05 || clipW + clipRadiusW <= 0 ||
+      clipZ + clipRadiusZ < 0 || clipZ - clipRadiusZ > clipW + clipRadiusW ||
+      Math.abs(clipX) > clipW + clipRadiusX + clipRadiusW + extentX * clipW ||
+      Math.abs(clipY) > clipW + clipRadiusY + clipRadiusW + extentY * clipW || screenRadius < 0.5;
+    if (!culled) visible++;
+  };
+  if (ranges) {
+    for (const range of ranges) for (let i = range.start; i < range.start + range.count; i++) test(i);
+  } else {
+    for (let i = 0; i < count; i++) test(i);
+  }
+  const total = ranges ? ranges.reduce((sum, range) => sum + range.count, 0) : count;
+  return { visible, culled: total - visible, total };
+}
+
 function clampUnit(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   return Math.min(1, Math.max(0, value));
@@ -71,6 +113,8 @@ export function createWebGPUSplatPass(
   const pageBuffer = slots ? makeBuffer('gaussian-splat-pages', slots * 8, storage | copyDst) : null;
   const pageTable = new Uint32Array(slots * 2);
   let visible = slots ? 0 : cloud.count, highWater = visible;
+  let selectedRanges: SplatPageRange[] | undefined;
+  let cullStats = { visible, culled: 0, total: visible };
   const pageSH = slots ? new Float32Array(slotSize * 12) : null;
   // Pack only the authored SH bands, in bounded batches. An SH0 cloud
   // never allocates coefficient staging data.
@@ -224,7 +268,7 @@ export function createWebGPUSplatPass(
   let sortDirty = true, lastSortedCount = -1, useRelit = false;
   let lastFwdX = NaN, lastFwdY = 0, lastFwdZ = 0, lastPosX = NaN, lastPosY = NaN, lastPosZ = NaN;
 
-  const keyParams = new Float32Array(20);
+  const keyParams = new Float32Array(40);
   const keyWords = new Uint32Array(keyParams.buffer);
   let keyLayout: any;
   let keyParamsBuffer: any, keyPipeline: any, keyGroup: any, sortParamsBuffer: any, sortPipeline: any, sortGroup: any;
@@ -236,7 +280,7 @@ export function createWebGPUSplatPass(
   let radixPipelines: any, radixGroups: any[] = [];
   if (device.createComputePipeline && device.createBindGroupLayout) {
     const keyModule = device.createShaderModule({ label: 'gaussian-splat-sort-keys',
-      code: slots ? SPLAT_STREAM_KEYS_WGSL : SPLAT_SORT_KEYS_WGSL });
+      code: cullSplatSortKeysWGSL(slots ? SPLAT_STREAM_KEYS_WGSL : SPLAT_SORT_KEYS_WGSL) });
     keyLayout = device.createBindGroupLayout({ entries: [
       { binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } },
       { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -245,7 +289,7 @@ export function createWebGPUSplatPass(
       ...(slots ? [{ binding: 4, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }] : []),
     ] });
     keyPipeline = device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [keyLayout] }), compute: { module: keyModule, entryPoint: 'main' } });
-    keyParamsBuffer = makeBuffer('gaussian-splat-sort-key-params', 80, uniform | copyDst);
+    keyParamsBuffer = makeBuffer('gaussian-splat-sort-key-params', 160, uniform | copyDst);
     keyGroup = device.createBindGroup({ layout: keyLayout, entries: [
       { binding: 0, resource: { buffer: keyParamsBuffer } }, { binding: 1, resource: { buffer: activeSplats } },
       { binding: 2, resource: { buffer: keyBuffer } }, { binding: 3, resource: { buffer: orderBuffer } },
@@ -424,8 +468,10 @@ export function createWebGPUSplatPass(
       keyWords[2] = stride;
       highWater = end;
       visible = total;
+      selectedRanges = ranges.map(({ start, count }) => ({ start, count }));
       sortDirty = true;
     },
+    getCullStats() { return { ...cullStats }; },
     getSHBands() { return shBands; },
     setExternalSplatBuffer(buf: any) {
       if (slots) throw new Error('Streamed splats own their record buffer');
@@ -477,6 +523,10 @@ export function createWebGPUSplatPass(
       sortDirty = false; lastSortedCount = n; lastFwdX = fx; lastFwdY = fy; lastFwdZ = fz; lastPosX = viewTx; lastPosY = viewTy; lastPosZ = viewTz;
       keyWords[0] = n;
       keyParams.set(view as ArrayLike<number>, 4);
+      keyParams.set(viewProj as ArrayLike<number>, 20);
+      keyParams[36] = Number(camera.focal[0]); keyParams[37] = Number(camera.focal[1]);
+      keyParams[38] = Number(camera.viewport[0]); keyParams[39] = Number(camera.viewport[1]);
+      cullStats = computeCullTelemetry(cloud, viewProj, view, camera.focal, camera.viewport, n, slots ? selectedRanges : undefined);
       device.queue.writeBuffer(keyParamsBuffer, 0, keyParams);
       let pass = encoder.beginComputePass({ label: 'gaussian-splat-sort-keys' });
       const dispatchCount = groupsCount(slots ? n : paddedCount);

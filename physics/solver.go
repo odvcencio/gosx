@@ -290,6 +290,31 @@ func solveContactVelocityState(manifold *ContactManifold, state *contactSolveMan
 	}
 }
 
+// solveIslandContactVelocities visits the compact contact ranges built for the
+// current step. It keeps original order within each disconnected island.
+func (w *World) solveIslandContactVelocities() {
+	for workIndex := range w.islandWorks {
+		work := &w.islandWorks[workIndex]
+		for i := work.contactStart; i < work.contactEnd; i++ {
+			contactIndex := w.islandContactWork[i]
+			solveContactVelocityState(&w.contacts[contactIndex], &w.solveState[contactIndex])
+		}
+	}
+}
+
+// solveIslandContactPositions applies one position iteration over the packed
+// contact ranges and returns the bodies touched by pseudo impulses.
+func (w *World) solveIslandContactPositions(dt float64, touched []*RigidBody) []*RigidBody {
+	for workIndex := range w.islandWorks {
+		work := &w.islandWorks[workIndex]
+		for i := work.contactStart; i < work.contactEnd; i++ {
+			contactIndex := w.islandContactWork[i]
+			touched = solveContactPositionState(&w.contacts[contactIndex], &w.solveState[contactIndex], dt, touched)
+		}
+	}
+	return touched
+}
+
 // solveContactPositionState runs one iteration of the position pass over one
 // manifold. The pass moves pseudo velocities only; the caller integrates them
 // into positions and rotations after the last iteration.

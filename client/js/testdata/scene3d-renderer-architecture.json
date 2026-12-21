@@ -1132,7 +1132,7 @@
     },
     {
       "source": "../runtime/scene3d/gpu-scene-wgpu.ts",
-      "name": "anonymous@110:2",
+      "name": "anonymous@111:2",
       "lines": 910,
       "cyclomatic": 155,
       "cognitive": 181,
@@ -1142,7 +1142,7 @@
     },
     {
       "source": "../runtime/scene3d/visbuffer-wgpu.ts",
-      "name": "anonymous@107:2",
+      "name": "anonymous@111:2",
       "lines": 628,
       "cyclomatic": 65,
       "cognitive": 68,

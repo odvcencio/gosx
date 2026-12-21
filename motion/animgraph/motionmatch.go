@@ -1387,3 +1387,457 @@ func maxFloat64(a, b float64) float64 {
 	}
 	return b
 }
+
+const motionDBQuantizedVersion = uint32(2)
+
+// MarshalQuantizedMotionDatabase encodes a MotionDatabase using version 2 of
+// the GSMM format. Numeric streams are stored as 16-bit values with a
+// per-stream range; MarshalBinary remains the lossless version 1 codec.
+func MarshalQuantizedMotionDatabase(db *MotionDatabase) ([]byte, error) {
+	if db == nil {
+		return nil, errors.New("animgraph: nil MotionDatabase")
+	}
+	counts := []int{len(db.BoneNames), len(db.FeatureBones), len(db.TrajectoryHorizons), len(db.Clips), len(db.Frames), db.FeatureDim}
+	for _, count := range counts {
+		if count < 0 || uint64(count) > uint64(^uint32(0)) {
+			return nil, errors.New("animgraph: motion database count is not representable")
+		}
+	}
+	if db.FeatureDim < 0 || len(db.FeatureMean) != db.FeatureDim || len(db.FeatureInvStd) != db.FeatureDim {
+		return nil, errors.New("animgraph: motion database feature statistics mismatch")
+	}
+	featureCount, ok := motionDBProduct(len(db.Frames), db.FeatureDim)
+	if !ok || len(db.Features) != featureCount {
+		return nil, errors.New("animgraph: motion database feature matrix mismatch")
+	}
+	nBones := len(db.BoneNames)
+	nFeatureBones := len(db.FeatureBones)
+	nHorizons := len(db.TrajectoryHorizons)
+	for _, dims := range [][]int{{len(db.Frames), 3}, {len(db.Frames), nHorizons, 2}, {len(db.Frames), nFeatureBones, 3}, {len(db.Frames), nBones, 3}, {len(db.Frames), nBones, 4}} {
+		if _, ok := motionDBProduct(dims...); !ok {
+			return nil, errors.New("animgraph: motion database frame shape is not representable")
+		}
+	}
+	if err := db.validateClipRefs(); err != nil {
+		return nil, err
+	}
+	for fi := range db.Frames {
+		fr := &db.Frames[fi]
+		if len(fr.TrajPos) != nHorizons || len(fr.TrajDir) != nHorizons ||
+			len(fr.BonePos) != nFeatureBones || len(fr.BoneVel) != nFeatureBones ||
+			len(fr.LocalT) != nBones || len(fr.LocalR) != nBones {
+			return nil, fmt.Errorf("animgraph: frame %d feature shape mismatch", fi)
+		}
+	}
+	for _, list := range [][]string{db.BoneNames, db.FeatureBones} {
+		for _, name := range list {
+			if uint64(len(name)) > uint64(^uint32(0)) {
+				return nil, errors.New("animgraph: motion database string is too long")
+			}
+		}
+	}
+	for _, clip := range db.Clips {
+		if uint64(len(clip.Name)) > uint64(^uint32(0)) {
+			return nil, errors.New("animgraph: motion database string is too long")
+		}
+	}
+
+	buf := make([]byte, 0, 1024)
+	buf = append(buf, motionDBMagic...)
+	buf = binary.LittleEndian.AppendUint32(buf, motionDBQuantizedVersion)
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.BoneNames)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.FeatureBones)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(nHorizons))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.Clips)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(db.Frames)))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(db.FeatureDim))
+	var err error
+	buf, err = appendQ16Stream(buf, 1, func(int) float64 { return db.SampleRate })
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range db.BoneNames {
+		buf = appendLenString(buf, name)
+	}
+	for _, name := range db.FeatureBones {
+		buf = appendLenString(buf, name)
+	}
+	buf, err = appendQ16Slice(buf, db.TrajectoryHorizons)
+	if err != nil {
+		return nil, err
+	}
+	for _, clip := range db.Clips {
+		buf = appendLenString(buf, clip.Name)
+		if clip.StartFrame < 0 || clip.FrameCount < 0 || uint64(clip.StartFrame) > uint64(^uint32(0)) || uint64(clip.FrameCount) > uint64(^uint32(0)) {
+			return nil, errors.New("animgraph: clip range is not representable")
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(clip.StartFrame))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(clip.FrameCount))
+		if clip.Loop {
+			buf = append(buf, 1)
+		} else {
+			buf = append(buf, 0)
+		}
+	}
+	buf, err = appendQ16Stream(buf, len(db.Clips), func(i int) float64 { return db.Clips[i].Duration })
+	if err != nil {
+		return nil, err
+	}
+	for _, values := range [][]float64{db.FeatureMean, db.FeatureInvStd, db.Features} {
+		buf, err = appendQ16Slice(buf, values)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, fr := range db.Frames {
+		if fr.ClipIndex < 0 || uint64(fr.ClipIndex) > uint64(^uint32(0)) {
+			return nil, errors.New("animgraph: frame clip index is not representable")
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(fr.ClipIndex))
+	}
+	appendStream := func(count int, valueAt func(int) float64) error {
+		var streamErr error
+		buf, streamErr = appendQ16Stream(buf, count, valueAt)
+		return streamErr
+	}
+	if err = appendStream(len(db.Frames), func(i int) float64 { return db.Frames[i].Time }); err != nil {
+		return nil, err
+	}
+	rootCount, _ := motionDBProduct(len(db.Frames), 3)
+	if err = appendStream(rootCount, func(i int) float64 { return db.Frames[i/3].RootDeltaPos[i%3] }); err != nil {
+		return nil, err
+	}
+	if err = appendStream(len(db.Frames), func(i int) float64 { return db.Frames[i].RootDeltaYaw }); err != nil {
+		return nil, err
+	}
+	trajCount, _ := motionDBProduct(len(db.Frames), nHorizons, 2)
+	if err = appendStream(trajCount, func(i int) float64 { return db.Frames[i/(nHorizons*2)].TrajPos[(i%(nHorizons*2))/2][i%2] }); err != nil {
+		return nil, err
+	}
+	if err = appendStream(trajCount, func(i int) float64 { return db.Frames[i/(nHorizons*2)].TrajDir[(i%(nHorizons*2))/2][i%2] }); err != nil {
+		return nil, err
+	}
+	featureBoneCount, _ := motionDBProduct(len(db.Frames), nFeatureBones, 3)
+	if err = appendStream(featureBoneCount, func(i int) float64 { return db.Frames[i/(nFeatureBones*3)].BonePos[(i%(nFeatureBones*3))/3][i%3] }); err != nil {
+		return nil, err
+	}
+	if err = appendStream(featureBoneCount, func(i int) float64 { return db.Frames[i/(nFeatureBones*3)].BoneVel[(i%(nFeatureBones*3))/3][i%3] }); err != nil {
+		return nil, err
+	}
+	localTCount, _ := motionDBProduct(len(db.Frames), nBones, 3)
+	if err = appendStream(localTCount, func(i int) float64 { return db.Frames[i/(nBones*3)].LocalT[(i%(nBones*3))/3][i%3] }); err != nil {
+		return nil, err
+	}
+	localRCount, _ := motionDBProduct(len(db.Frames), nBones, 4)
+	if err = appendStream(localRCount, func(i int) float64 { return db.Frames[i/(nBones*4)].LocalR[(i%(nBones*4))/4][i%4] }); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+// UnmarshalQuantizedMotionDatabase decodes the version 2 16-bit motion
+// database format. It rejects malformed ranges, truncated streams and trailing
+// data rather than silently returning a partial database.
+func UnmarshalQuantizedMotionDatabase(data []byte) (*MotionDatabase, error) {
+	if len(data) < 32 || string(data[:4]) != motionDBMagic {
+		return nil, errors.New("animgraph: invalid quantized motion database header")
+	}
+	if binary.LittleEndian.Uint32(data[4:8]) != motionDBQuantizedVersion {
+		return nil, errors.New("animgraph: unsupported quantized motion database version")
+	}
+	off := 8
+	readU32 := func() (uint32, error) {
+		if off+4 > len(data) {
+			return 0, errors.New("animgraph: truncated quantized motion database")
+		}
+		value := binary.LittleEndian.Uint32(data[off : off+4])
+		off += 4
+		return value, nil
+	}
+	readString := func() (string, error) {
+		n, err := readU32()
+		if err != nil {
+			return "", err
+		}
+		if uint64(n) > uint64(len(data)-off) {
+			return "", errors.New("animgraph: truncated string in quantized motion database")
+		}
+		value := string(data[off : off+int(n)])
+		off += int(n)
+		return value, nil
+	}
+	readStream := func(count int) ([]float64, error) {
+		if count < 0 || off > len(data) || len(data)-off < 16 || count > (len(data)-off-16)/2 {
+			return nil, errors.New("animgraph: truncated quantized motion database stream")
+		}
+		if count == 0 {
+			return []float64{}, nil
+		}
+		lo := math.Float64frombits(binary.LittleEndian.Uint64(data[off : off+8]))
+		hi := math.Float64frombits(binary.LittleEndian.Uint64(data[off+8 : off+16]))
+		off += 16
+		if !finiteMotionDBValue(lo) || !finiteMotionDBValue(hi) || hi < lo || !finiteMotionDBValue(hi-lo) {
+			return nil, errors.New("animgraph: invalid quantized motion database range")
+		}
+		span := hi - lo
+		values := make([]float64, count)
+		for i := range values {
+			q := binary.LittleEndian.Uint16(data[off : off+2])
+			off += 2
+			values[i] = lo + float64(float64(q)/65535*span)
+		}
+		return values, nil
+	}
+
+	counts := [6]uint32{}
+	for i := range counts {
+		value, err := readU32()
+		if err != nil {
+			return nil, err
+		}
+		counts[i] = value
+	}
+	maxInt := uint64(int(^uint(0) >> 1))
+	for _, count := range counts {
+		if uint64(count) > maxInt {
+			return nil, errors.New("animgraph: quantized motion database count is not representable")
+		}
+	}
+	nBones, nFeatureBones := int(counts[0]), int(counts[1])
+	nHorizons, nClips := int(counts[2]), int(counts[3])
+	nFrames, featureDim := int(counts[4]), int(counts[5])
+	remaining := uint64(len(data) - off)
+	if uint64(nBones) > remaining/4 || uint64(nFeatureBones) > remaining/4 ||
+		uint64(nHorizons) > remaining/2 || uint64(featureDim) > remaining/2 ||
+		uint64(nClips) > remaining/13 || uint64(nFrames) > remaining/4 {
+		return nil, errors.New("animgraph: quantized motion database counts exceed remaining data")
+	}
+	featureCount, ok := motionDBProduct(nFrames, featureDim)
+	if !ok {
+		return nil, errors.New("animgraph: quantized feature count is not representable")
+	}
+	for _, dims := range [][]int{{nFrames, 3}, {nFrames, nHorizons, 2}, {nFrames, nFeatureBones, 3}, {nFrames, nBones, 3}, {nFrames, nBones, 4}} {
+		if _, ok := motionDBProduct(dims...); !ok {
+			return nil, errors.New("animgraph: quantized frame shape is not representable")
+		}
+	}
+
+	db := &MotionDatabase{
+		BoneNames:          make([]string, nBones),
+		FeatureBones:       make([]string, nFeatureBones),
+		TrajectoryHorizons: make([]float64, nHorizons),
+		Clips:              make([]MotionClipMeta, nClips),
+		Frames:             make([]MotionDBFrame, nFrames),
+		FeatureDim:         featureDim,
+	}
+	sampleRate, err := readStream(1)
+	if err != nil {
+		return nil, err
+	}
+	db.SampleRate = sampleRate[0]
+	for i := range db.BoneNames {
+		if db.BoneNames[i], err = readString(); err != nil {
+			return nil, err
+		}
+	}
+	for i := range db.FeatureBones {
+		if db.FeatureBones[i], err = readString(); err != nil {
+			return nil, err
+		}
+	}
+	values, err := readStream(nHorizons)
+	if err != nil {
+		return nil, err
+	}
+	copy(db.TrajectoryHorizons, values)
+	for i := range db.Clips {
+		name, readErr := readString()
+		if readErr != nil {
+			return nil, readErr
+		}
+		start, readErr := readU32()
+		if readErr != nil {
+			return nil, readErr
+		}
+		frameCount, readErr := readU32()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if uint64(start) > maxInt || uint64(frameCount) > maxInt || off >= len(data) {
+			return nil, errors.New("animgraph: invalid quantized clip metadata")
+		}
+		loopFlag := data[off]
+		off++
+		if loopFlag > 1 {
+			return nil, errors.New("animgraph: invalid quantized clip loop flag")
+		}
+		db.Clips[i] = MotionClipMeta{Name: name, StartFrame: int(start), FrameCount: int(frameCount), Loop: loopFlag != 0}
+	}
+	clipDurations, err := readStream(nClips)
+	if err != nil {
+		return nil, err
+	}
+	for i := range db.Clips {
+		db.Clips[i].Duration = clipDurations[i]
+	}
+	db.FeatureMean, err = readStream(featureDim)
+	if err != nil {
+		return nil, err
+	}
+	db.FeatureInvStd, err = readStream(featureDim)
+	if err != nil {
+		return nil, err
+	}
+	db.Features, err = readStream(featureCount)
+	if err != nil {
+		return nil, err
+	}
+	frameClips := make([]uint32, nFrames)
+	for i := range frameClips {
+		if frameClips[i], err = readU32(); err != nil {
+			return nil, err
+		}
+		if uint64(frameClips[i]) > maxInt {
+			return nil, errors.New("animgraph: quantized frame clip index is not representable")
+		}
+	}
+	readValues := func(count int) ([]float64, error) { return readStream(count) }
+	times, err := readValues(nFrames)
+	if err != nil {
+		return nil, err
+	}
+	rootCount, _ := motionDBProduct(nFrames, 3)
+	rootPos, err := readValues(rootCount)
+	if err != nil {
+		return nil, err
+	}
+	rootYaw, err := readValues(nFrames)
+	if err != nil {
+		return nil, err
+	}
+	trajCount, _ := motionDBProduct(nFrames, nHorizons, 2)
+	trajPos, err := readValues(trajCount)
+	if err != nil {
+		return nil, err
+	}
+	trajDir, err := readValues(trajCount)
+	if err != nil {
+		return nil, err
+	}
+	featureBoneCount, _ := motionDBProduct(nFrames, nFeatureBones, 3)
+	bonePos, err := readValues(featureBoneCount)
+	if err != nil {
+		return nil, err
+	}
+	boneVel, err := readValues(featureBoneCount)
+	if err != nil {
+		return nil, err
+	}
+	localTCount, _ := motionDBProduct(nFrames, nBones, 3)
+	localT, err := readValues(localTCount)
+	if err != nil {
+		return nil, err
+	}
+	localRCount, _ := motionDBProduct(nFrames, nBones, 4)
+	localR, err := readValues(localRCount)
+	if err != nil {
+		return nil, err
+	}
+	if off != len(data) {
+		return nil, fmt.Errorf("animgraph: unexpected %d trailing bytes in quantized motion database", len(data)-off)
+	}
+	for fi := range db.Frames {
+		fr := MotionDBFrame{
+			ClipIndex: int(frameClips[fi]), Time: times[fi],
+			TrajPos: make([][2]float64, nHorizons), TrajDir: make([][2]float64, nHorizons),
+			BonePos: make([][3]float64, nFeatureBones), BoneVel: make([][3]float64, nFeatureBones),
+			LocalT: make([][3]float64, nBones), LocalR: make([][4]float64, nBones),
+		}
+		copy(fr.RootDeltaPos[:], rootPos[fi*3:fi*3+3])
+		fr.RootDeltaYaw = rootYaw[fi]
+		for i := range fr.TrajPos {
+			copy(fr.TrajPos[i][:], trajPos[fi*nHorizons*2+i*2:fi*nHorizons*2+i*2+2])
+			copy(fr.TrajDir[i][:], trajDir[fi*nHorizons*2+i*2:fi*nHorizons*2+i*2+2])
+		}
+		for i := range fr.BonePos {
+			copy(fr.BonePos[i][:], bonePos[fi*nFeatureBones*3+i*3:fi*nFeatureBones*3+i*3+3])
+			copy(fr.BoneVel[i][:], boneVel[fi*nFeatureBones*3+i*3:fi*nFeatureBones*3+i*3+3])
+		}
+		for i := range fr.LocalT {
+			copy(fr.LocalT[i][:], localT[fi*nBones*3+i*3:fi*nBones*3+i*3+3])
+			copy(fr.LocalR[i][:], localR[fi*nBones*4+i*4:fi*nBones*4+i*4+4])
+		}
+		db.Frames[fi] = fr
+	}
+	if err := db.validateClipRefs(); err != nil {
+		return nil, err
+	}
+	db.BuildSearchIndex()
+	return db, nil
+}
+
+func appendQ16Slice(dst []byte, values []float64) ([]byte, error) {
+	return appendQ16Stream(dst, len(values), func(i int) float64 { return values[i] })
+}
+
+func appendQ16Stream(dst []byte, count int, valueAt func(int) float64) ([]byte, error) {
+	if count < 0 {
+		return nil, errors.New("animgraph: negative quantized stream length")
+	}
+	if count == 0 {
+		return dst, nil
+	}
+	lo, hi := valueAt(0), valueAt(0)
+	if !finiteMotionDBValue(lo) {
+		return nil, errors.New("animgraph: non-finite value in quantized motion database")
+	}
+	for i := 1; i < count; i++ {
+		value := valueAt(i)
+		if !finiteMotionDBValue(value) {
+			return nil, errors.New("animgraph: non-finite value in quantized motion database")
+		}
+		if value < lo {
+			lo = value
+		}
+		if value > hi {
+			hi = value
+		}
+	}
+	span := hi - lo
+	if !finiteMotionDBValue(span) {
+		return nil, errors.New("animgraph: quantized motion database range overflows")
+	}
+	dst = appendF64LE(dst, lo)
+	dst = appendF64LE(dst, hi)
+	for i := 0; i < count; i++ {
+		value := valueAt(i)
+		var q uint16
+		if span != 0 {
+			rounded := det.RoundToEven(float64(float64(value-lo) / span * 65535))
+			if rounded < 0 {
+				rounded = 0
+			} else if rounded > 65535 {
+				rounded = 65535
+			}
+			q = uint16(rounded)
+		}
+		dst = binary.LittleEndian.AppendUint16(dst, q)
+	}
+	return dst, nil
+}
+
+func motionDBProduct(values ...int) (int, bool) {
+	product := 1
+	maxInt := int(^uint(0) >> 1)
+	for _, value := range values {
+		if value < 0 || (value != 0 && product > maxInt/value) {
+			return 0, false
+		}
+		product *= value
+	}
+	return product, true
+}
+
+func finiteMotionDBValue(value float64) bool {
+	return !det.IsNaN(value) && !det.IsInf(value, 0)
+}

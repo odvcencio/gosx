@@ -10,6 +10,10 @@ export function nearestKey(tracks, time, direction) {
   const times = [...new Set(tracks.flatMap(track => track.keys.map(key => key.time)))].sort((a,b) => a-b);
   return direction < 0 ? [...times].reverse().find(value => value < time) ?? 0 : times.find(value => value > time) ?? time;
 }
+export function trackDuration(tracks) {
+  const last = tracks.flatMap(track => (track.keys || []).map(key => key.time)).filter(Number.isFinite);
+  return Math.max(6, ...last);
+}
 
 export function mountTimeline(root, {onSeek=()=>{}, onValue=()=>{}, onChange=()=>{}, onError=()=>{}}={}) {
   let data=[], selected=null, time=0, playing=false, frame=0, last=0, disposed=false;
@@ -21,34 +25,43 @@ export function mountTimeline(root, {onSeek=()=>{}, onValue=()=>{}, onChange=()=
   const ruler=el('div','tl-ruler'), canvas=el('div','tl-canvas'), lane=el('div','tl-lane'), head=el('div','tl-head'); canvas.append(lane,head); root.append(bar,ruler,canvas);
   const clone=tracks=>tracks.map(t=>({nodeId:t.nodeId,field:t.field,mode:t.mode||'linear',keys:(t.keys||[]).map(k=>({time:k.time,value:k.value})).sort((a,b)=>a.time-b.time)}));
   const serial = () => clone(data.filter(track => track.keys.length));
+  const timelineEnd = () => trackDuration(data);
   const targetTrack = () => selected && data.find(t => t.nodeId === selected.nodeId && t.field === selected.field);
   for (const [button, title] of [[play,'Play or pause'],[start,'Start'],[prev,'Previous key'],[next,'Next key'],[add,'Add key'],[del,'Remove key'],[mode,'Interpolation']]) {
     button.type === 'submit' && (button.type='button');
     button.title=title;
     button.setAttribute('aria-label',title);
   }
-  ruler.tabIndex = 0;
+  function renderRuler() {
+    const end=timelineEnd();
+    ruler.setAttribute('aria-valuemax',String(end));
+    ruler.replaceChildren();
+    const step=Math.max(1,Math.ceil(end/12));
+    for(let s=0;s<end;s+=step) {
+      const tick=el('span','tl-tick',s+'s');
+      tick.style.left=s/end*100+'%'; ruler.append(tick);
+    }
+    const last=el('span','tl-tick',Number.isInteger(end)?end+'s':end.toFixed(2)+'s');
+    last.style.left='100%'; ruler.append(last);
+  }
+  ruler.tabIndex=0;
   ruler.setAttribute('role','slider');
   ruler.setAttribute('aria-label','Scene time');
   ruler.setAttribute('aria-valuemin','0');
-  ruler.setAttribute('aria-valuemax','6');
-  for (let s=0;s<=6;s++) {
-    const tick=el('span','tl-tick',s+'s');
-    tick.style.left=s/6*100+'%';
-    ruler.append(tick);
-  }
   function showTime() {
     clock.textContent='00:'+time.toFixed(2).padStart(5,'0');
     ruler.setAttribute('aria-valuenow',time.toFixed(3));
-    head.style.left=time/6*100+'%';
+    head.style.left=time/timelineEnd()*100+'%';
     del.disabled=!targetTrack()?.keys.some(k=>k.time===quantizeTime(time));
   }
   function at(e) {
-    const rect=ruler.getBoundingClientRect();
-    return quantizeTime(Math.max(0,Math.min(6,(e.clientX-rect.left)/Math.max(1,rect.width)*6)));
+    const rect=ruler.getBoundingClientRect(),end=timelineEnd();
+    return quantizeTime(Math.max(0,Math.min(end,(e.clientX-rect.left)/Math.max(1,rect.width)*end)));
   }
   function redraw() {
     if (disposed) return;
+    time=Math.min(time,timelineEnd());
+    renderRuler();
     showTime();
     channel.textContent=selected ? selected.nodeId+' / '+selected.field : 'No channel';
     const track=targetTrack();
@@ -59,13 +72,13 @@ export function mountTimeline(root, {onSeek=()=>{}, onValue=()=>{}, onChange=()=
       const marker=el('button','tl-key');
       marker.type='button';
       marker.setAttribute('aria-label',selected.field+' key '+key.time.toFixed(2));
-      marker.style.left=key.time/6*100+'%';
+      marker.style.left=key.time/timelineEnd()*100+'%';
       marker.title=key.time.toFixed(2)+'s · '+key.value;
       marker.onclick=e=>{ if (!e.detail) seek(key.time); };
       marker.onpointerdown=e=>{
         e.stopPropagation();
         marker.setPointerCapture(e.pointerId);
-        marker.onpointermove=ev=>{ marker.style.left=at(ev)/6*100+'%'; };
+        marker.onpointermove=ev=>{ marker.style.left=at(ev)/timelineEnd()*100+'%'; };
         marker.onpointercancel=redraw;
         marker.onpointerup=ev=>{
           const to=at(ev);
@@ -81,7 +94,7 @@ export function mountTimeline(root, {onSeek=()=>{}, onValue=()=>{}, onChange=()=
   }
   function seek(value) {
     if (disposed||!Number.isFinite(value)) return;
-    time=Math.max(0,Math.min(6,value));
+    time=Math.max(0,Math.min(timelineEnd(),value));
     showTime();
     try {
       onSeek(time);
@@ -97,11 +110,11 @@ export function mountTimeline(root, {onSeek=()=>{}, onValue=()=>{}, onChange=()=
     if (disposed||!playing) return;
     if (last) seek(time+(now-last)/1000);
     last=now;
-    if (time>=6) pause(); else frame=requestAnimationFrame(tick);
+    if (time>=timelineEnd()) pause(); else frame=requestAnimationFrame(tick);
   }
   play.onclick=()=>{
     if (playing) { pause(); return; }
-    if (time>=6) seek(0);
+    if (time>=timelineEnd()) seek(0);
     playing=true; play.textContent='Ⅱ'; last=0; frame=requestAnimationFrame(tick);
   };
   start.onclick=()=>seek(0);
@@ -146,7 +159,7 @@ export function mountTimeline(root, {onSeek=()=>{}, onValue=()=>{}, onChange=()=
       if (selected?.nodeId===nodeId && selected.field===field) { selected.value=value; return; }
       selected={nodeId,field,value}; redraw();
     },
-    replace(tracks) { if(!disposed) {pause(); data=clone(tracks); redraw();} },
+    replace(tracks) { if(!disposed) {pause(); data=clone(tracks); time=Math.min(time,timelineEnd()); redraw();} },
     tracks:serial, seek, pause,
     dispose() { if(!disposed) {disposed=true; pause(); root.replaceChildren();root.classList.remove('tl-root');} },
   };

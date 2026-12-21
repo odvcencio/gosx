@@ -443,6 +443,119 @@ interface ImpostorSelectionResult {
     };
   }
 
+  function createLazyBinaryReader(input: ArrayBuffer | Uint8Array, verify = false): any {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (bytes.byteLength < 16) throw new Error("world-stream: binary manifest truncated");
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const payloadLen = bytes.byteLength - 8;
+    if (verify && fnv1a64(bytes.subarray(0, payloadLen)) !== view.getBigUint64(payloadLen, true)) {
+      throw new Error("world-stream: binary manifest checksum mismatch");
+    }
+    let off = 0;
+    const need = (size: number) => { if (off + size > payloadLen) throw new Error("world-stream: unexpected EOF in lazy directory"); };
+    const reader: any = {
+      bytes, view, payloadLen,
+      get offset() { return off; },
+      set offset(next: number) { off = next; },
+      u32() { need(4); const value = view.getUint32(off, true); off += 4; return value; },
+      i32() { need(4); const value = view.getInt32(off, true); off += 4; return value; },
+      i64() { need(8); const value = Number(view.getBigInt64(off, true)); off += 8; return value; },
+      f32() { need(4); const value = view.getFloat32(off, true); off += 4; return value; },
+      f64() { need(8); const value = view.getFloat64(off, true); off += 8; return value; },
+      str(keep = true) {
+        const len = reader.u32();
+        if (len > 16 * 1024 * 1024) throw new Error("world-stream: invalid string length");
+        need(len);
+        const start = off;
+        off += len;
+        return keep ? decodeUTF8(bytes.subarray(start, off)) : "";
+      },
+    };
+    return reader;
+  }
+
+  function readLazyBinaryCell(reader: any, includeObjects: boolean): WorldStreamCell {
+    const key = reader.str();
+    const cx = reader.i32(), cy = reader.i32(), cz = reader.i32();
+    const origin: [number, number, number] = [reader.f64(), reader.f64(), reader.f64()];
+    const center: [number, number, number] = [reader.f64(), reader.f64(), reader.f64()];
+    const boundsMin: [number, number, number] = [reader.f64(), reader.f64(), reader.f64()];
+    const boundsMax: [number, number, number] = [reader.f64(), reader.f64(), reader.f64()];
+    const radius = reader.f64();
+    const hlodMeshUri = reader.str(includeObjects);
+    const hlodError = reader.f64();
+    const impostorAtlasUri = reader.str(includeObjects);
+    const totalTriangles = reader.u32();
+    const totalBytes = reader.i64();
+    const priority = reader.f64();
+    const objectCount = reader.u32();
+    if (objectCount > 100000 || objectCount > Math.floor((reader.payloadLen - reader.offset) / 56)) throw new Error("world-stream: invalid object count");
+    const objects: WorldStreamCellObject[] = includeObjects ? new Array(objectCount) : [];
+    let maxImportance = 0;
+    for (let i = 0; i < objectCount; i++) {
+      const id = reader.str(includeObjects);
+      const assetUri = reader.str(includeObjects);
+      const cellOffset: [number, number, number] = [reader.f32(), reader.f32(), reader.f32()];
+      const objectRadius = reader.f32();
+      const importance = reader.f64();
+      if (importance > maxImportance) maxImportance = importance;
+      const triangleCount = reader.u32();
+      const byteSize = reader.i64();
+      const hlodLevel = reader.i32();
+      const objectImpostor = reader.str(includeObjects);
+      const tagCount = reader.u32();
+      if (tagCount > 1024 || tagCount > Math.floor((reader.payloadLen - reader.offset) / 4)) throw new Error("world-stream: invalid tag count");
+      const tags: string[] = includeObjects ? new Array(tagCount) : [];
+      for (let tag = 0; tag < tagCount; tag++) tags[tag] = reader.str(includeObjects);
+      if (includeObjects) objects[i] = {
+        id, assetUri, cellOffset, radius: objectRadius, importance, triangleCount, byteSize,
+        hlodLevel, impostorAtlasUri: objectImpostor, tags,
+      };
+    }
+    if (!includeObjects) objects.push({ importance: maxImportance } as WorldStreamCellObject);
+    return {
+      key, coord: { x: cx, y: cy, z: cz }, origin, center, boundsMin, boundsMax, radius, objects,
+      hlodMeshUri: hlodMeshUri || undefined, hlodError: hlodError || undefined,
+      impostorAtlasUri: impostorAtlasUri || undefined, totalTriangles, totalBytes, priority,
+    };
+  }
+
+  function scanLazyBinaryManifest(input: ArrayBuffer | Uint8Array): { manifest: WorldStreamManifest; offsets: Map<string, number>; bytes: Uint8Array } {
+    const reader = createLazyBinaryReader(input, true);
+    const bytes = reader.bytes as Uint8Array;
+    const u32 = () => reader.u32(), i64 = () => reader.i64(), f64 = () => reader.f64();
+    if (u32() !== MANIFEST_MAGIC) throw new Error("world-stream: invalid binary manifest magic");
+    const schemaVersion = u32();
+    if (schemaVersion !== SCHEMA_VERSION) throw new Error("world-stream: unsupported manifest schema version " + schemaVersion);
+    const flags = u32();
+    const cellCount = u32();
+    if (cellCount > 1000000 || cellCount > Math.floor((reader.payloadLen - reader.offset) / 160)) throw new Error("world-stream: invalid cell count");
+    const cellSize = f64(), loadRadius = f64(), unloadRadius = f64(), hlodDistance = f64(), impostorDistance = f64();
+    const worldMin: [number, number, number] = [f64(), f64(), f64()];
+    const worldMax: [number, number, number] = [f64(), f64(), f64()];
+    const totalObjects = u32(), totalTriangles = u32(), totalBytes = i64(), digestHex = reader.str();
+    const cells: WorldStreamCell[] = new Array(cellCount);
+    const offsets = new Map<string, number>();
+    for (let i = 0; i < cellCount; i++) {
+      const start = reader.offset;
+      const cell = readLazyBinaryCell(reader, false);
+      cells[i] = cell;
+      offsets.set(cell.key, start);
+    }
+    if (reader.offset !== reader.payloadLen) throw new Error("world-stream: trailing bytes in binary manifest");
+    return {
+      manifest: { schemaVersion, cellSize, partition3d: (flags & 1) !== 0, loadRadius, unloadRadius,
+        hlodDistance, impostorDistance, worldMin, worldMax, cells, totalObjects, totalTriangles, totalBytes, digestHex },
+      offsets, bytes,
+    };
+  }
+
+  function decodeLazyBinaryCell(bytes: Uint8Array, start: number): WorldStreamCell {
+    const reader = createLazyBinaryReader(bytes);
+    reader.offset = start;
+    return readLazyBinaryCell(reader, true);
+  }
+
   function normalizeManifest(input: WorldStreamManifest | ArrayBuffer | Uint8Array): WorldStreamManifest {
     if (input instanceof ArrayBuffer || input instanceof Uint8Array) {
       return decodeBinaryManifest(input);
@@ -1359,6 +1472,30 @@ interface ImpostorSelectionResult {
     };
   }
 
+  function createLazyWorldStreamController(options: WorldStreamControllerOptions): any {
+    const input = options.manifest as any;
+    if (!(input instanceof Uint8Array) && !(input instanceof ArrayBuffer)) {
+      throw new TypeError("world-stream: lazy controller requires a binary manifest");
+    }
+    const directory = scanLazyBinaryManifest(input);
+    let decodedCellCount = 0;
+    const originalLoad = options.loadCell;
+    const controller = createWorldStreamController({
+      ...options,
+      manifest: directory.manifest,
+      loadCell: async (metadataCell: WorldStreamCell, tier: WorldStreamLODTier, context: WorldStreamLoadContext) => {
+        const offset = directory.offsets.get(metadataCell.key);
+        if (offset === undefined) throw new Error("world-stream: missing lazy cell directory entry " + metadataCell.key);
+        const cell = decodeLazyBinaryCell(directory.bytes, offset);
+        decodedCellCount++;
+        return typeof originalLoad === "function"
+          ? await originalLoad(cell, tier, context)
+          : { cellKey: cell.key, tier, objects: cell.objects };
+      },
+    });
+    return { ...controller, getDecodedCellCount: () => decodedCellCount };
+  }
+
   const ownerStreamControllers = new WeakMap<object, WorldStreamController>();
   let defaultStreamController: WorldStreamController | null = null;
   let defaultStreamManifest: any = null;
@@ -1513,6 +1650,7 @@ interface ImpostorSelectionResult {
     createOctahedralGrid,
     selectImpostorViews,
     createWorldStreamController,
+    createLazyWorldStreamController,
     stepFrame,
     disposeOwner,
     rebaseFrame,
