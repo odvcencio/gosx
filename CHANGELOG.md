@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## v0.68.0
+
+### Added
+
+- **Scene3D WebGPU Frontier (`client/runtime/scene3d`):**
+  - Added client lazy-chunk detection for the four Wave 37 frontier chunks (`sw-raster`, `visbuffer-tile`, `radiance-cascades`, `optics`), live `OffscreenCanvas` worker `ready`/frame/resize/input/error-fallback/ack-dispose transport, `sourceView`-keyed optics bind-group caching, and lazy controller cleanup on disposal.
+  - Wired hybrid software compute raster routing for sub-4px microtriangle clusters sharing Hi-Z occlusion, plus parallel workgroup shared-memory VisBuffer tile deduplication/compaction with a bounded per-tile unique-material budget.
+  - Added 2-slot async ring-buffered VSM GPU feedback readback and compaction feeding the page allocator and LRU eviction, mip-aware page-table indexing, parent-mip fallback sampling, and clipmap overlap blending.
+  - Added live Neural Radiance Cache reservoir-exchange and cascade-input WGSL compute pipelines with epoch validation, direct Radiance Cascades to GI/NRC handoff, idempotent Radiance Cascades disposal, and a 2D volumetric cloud shadow transmittance compute pass with 1x1 white fallback.
+  - Upgraded Gaussian splats with a GPU atomic visible-splat counter and 2-slot async staging readback ring, and denser SH coefficient packing (~25% lower VRAM).
+  - Added lazy Basis PNG fallback decoding, direct GPU-compressed texture block uploads, worker Draco/Basis task routing with Transferables and inline fallback, and TAAU object-motion validity with history cut/topology invalidation.
+- **Lit2D Live WebGPU & Studio/Host Ergonomics (`client/runtime/lit2d`, `client/runtime/host`, `dev/studio_ui`):**
+  - Wired live WebGPU sprite and lighting frame submission into Lit2D mount/driver with positional light radius attenuation (`plain`/`point`/`spark`/`glow`) and an alpha-composited `uiTexture` overlay pass.
+  - Restored `contenteditable` DOM Range anchor/focus selection across host patches.
+  - Wired live `gosx:scene3d:frame-graph` GPU timings and clarified WebGL2 fallback labeling in GoSX Studio.
+- **Selena Warmup, Native Metal, Compiler/LSP/CSS, Server/Auth/Resumability, Game/Physics/Audio/Net & Asset Pipeline (`scene/selenabuild`, `render/gpu/metal`, `strictcheck`, `lsp`, `css`, `highlight`, `auth`, `ratelimit`, `server`, `island`, `sim`, `physics`, `motion`, `room`, `game/audio`, `assetpipe`, `cmd/gosx`):**
+  - Added source-bearing WGSL/MSL Selena warmup manifests (`WarmupEntry`, `BuildWarmupManifest`, updated `ManifestToWarmupJSON`).
+  - Implemented synchronized Darwin Metal `ReadAsync` buffer readback (`commandBuffer` `commit` + `waitUntilCompleted`).
+  - Added transitive local dependency fingerprinting in `strictcheck`, dependency-safe LSP oracle invalidation with cancellable version-coalesced async `didSave`, `@supports`/`@container` grouping preservation plus `@scene3d` diagnostics in `css`, and a zero-problem single-parse fast path in `highlight`.
+  - Replaced single-slot OAuth pending state with a multi-entry digest-keyed state set, sharded FNV-1a keyed rate limiter locks with incremental expiry, added global deferred SSR worker semaphore (`MaxGlobalDeferredWorkers`) and writer-direct non-cacheable streaming, and wired `hydrate.ResumablePolicy` (`data-gosx-hydrate`/`-media`) into island rendering.
+  - Added bounded replay history cap options in `sim`, zero-alloc scratch buffers in dynamic CCD (`physics`), bounded close-safe `RoomLink` datagrams (`MaxDatagramBytes`), and live `EvaluatePortalPath`/`SpatialVoiceParams` helpers in `game/audio`.
+  - Added SHA-256 verification and auto-repair for corrupt same-size `assetpipe` cache blobs, symlink rejection at the static export ZIP writer boundary, and content-addressed incremental `imagepipe` variant caching.
+
+### Fixed
+
+- **WGSL Certification & Correctness Fixes (`client/runtime/scene3d`, `sim`, `motion`, `room`, `dev/studio_ui`):**
+  - Fixed two WGSL bugs caught by Naga certification: replaced an illegal storage-pointer function parameter in the VSM fallback helper with module-scope page-table access, and renamed reserved keywords in the Neural Radiance Cache compute shader.
+  - Fixed packed-f16 Gaussian splat culling WGSL 8-word stride decoding (`unpack2x16float`) and included full camera orientation, roll, focal length, and viewport in the sort-cache key.
+  - Fixed 32-bit negative-slice panics in `sim` binary snapshot bounds validation using `uint64` prefix/suffix checks, clamped the motion-matching catch-up loop, restored `closed` channel and context cancellation under `outMu` in `room/transport`, and fixed the unreachable `!key==='f'` fit shortcut in Studio.
+
 ## v0.67.0
 
 ### Added
