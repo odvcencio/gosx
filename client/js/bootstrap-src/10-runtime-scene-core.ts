@@ -6089,6 +6089,7 @@
     const resolvedEnvironment = sceneResolveLightingEnvironment(environment, Array.isArray(lights) && lights.length > 0);
     const renderCamera = sceneRenderCamera(camera);
     const bundle = {
+      _hiddenSkinInputs: null,
       bundleVersion: 1,
       background: background,
       timeSeconds: sceneNumber(timeSeconds, 0),
@@ -8219,6 +8220,14 @@
   }
 
   function appendSceneMeshObjectToBundle(bundle, materialLookup, camera, width, height, object, lights, environment, timeSeconds) {
+    const hiddenVertices = object && object.vertices;
+    if (bundle && bundle.retainedGeometryEnabled === true && object && object._modelHidden && object.skin &&
+        hiddenVertices && hiddenVertices.immutable === true &&
+        typeof hiddenVertices.revision === "number" && hiddenVertices.revision > 0 &&
+        hiddenVertices.dynamic !== true && !hiddenVertices.dirty && !hiddenVertices.needsUpdate && !object.computedMorph) {
+      const hiddenInputs = bundle._hiddenSkinInputs || (bundle._hiddenSkinInputs = []);
+      if (hiddenInputs.length < 64) hiddenInputs.push(object);
+    }
     // Explicit visibility wins even over selection. A hidden mesh needs
     // no material validation until it can contribute to the bundle again.
     if (object && object.visible === false) return;

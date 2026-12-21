@@ -52,7 +52,7 @@ func RunExportWithOptions(dir string, opts ExportOptions) error {
 	if err := env.LoadDir(absDir, ""); err != nil {
 		return fmt.Errorf("load env: %w", err)
 	}
-	buildOpts := BuildOptions{StaticOnly: true, GoTags: opts.GoTags}
+	buildOpts := BuildOptions{StaticOnly: true, GoTags: opts.GoTags, SkipWASMSidecars: !opts.keepPrecompressed()}
 	zipPath := ""
 	if z := strings.TrimSpace(opts.Zip); z != "" {
 		if z == "-" || z == "auto" {

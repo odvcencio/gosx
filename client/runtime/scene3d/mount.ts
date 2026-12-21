@@ -855,6 +855,9 @@
     let renderWatchdogLastSeq = -1;
     let renderWatchdogLastAt = 0;
     let renderWatchdogLastAdvanceAt = 0;
+    let renderWatchdogShaderProgramsRenderer: any = null;
+    let renderWatchdogShaderProgramsHighWater: number | null = null;
+    let renderWatchdogShaderProgressStopped = false;
     let renderWatchdogRecoveries = 0;
     let renderWatchdogFallbacks = 0, renderWatchdogStallRetries = 0;
     let renderWatchdogSawHidden = false;
@@ -1223,6 +1226,7 @@
         renderWatchdogLastSeq = -1;
         renderWatchdogLastAt = 0;
         renderWatchdogLastAdvanceAt = 0;
+        renderWatchdogShaderProgramsHighWater = null;
         publishSceneRenderWatchdogState("", 0);
         return;
       }
@@ -1242,6 +1246,7 @@
         renderWatchdogLastSeq = hiddenProgress.seq;
         renderWatchdogLastAt = hiddenProgress.at;
         renderWatchdogLastAdvanceAt = now; renderWatchdogStallRetries = 0;
+        renderWatchdogShaderProgramsHighWater = null;
         publishSceneRenderWatchdogState("", 0);
         return;
       }
@@ -1254,6 +1259,32 @@
       }
       if (checkSceneWebGPUFrameErrorResilience(diagnostics)) {
         return;
+      }
+      if (renderWatchdogShaderProgramsRenderer !== renderer) {
+        renderWatchdogShaderProgramsRenderer = renderer;
+        renderWatchdogShaderProgramsHighWater = null;
+        renderWatchdogShaderProgressStopped = false;
+      }
+      if (progress.seq !== 0 || progress.at !== 0) {
+        renderWatchdogShaderProgressStopped = true;
+      } else if (!renderWatchdogShaderProgressStopped && typeof renderer.shaderPrograms === "function") {
+        let total = NaN, pending = NaN;
+        try {
+          const counts = renderer.shaderPrograms();
+          total = Number(counts?.total);
+          pending = Number(counts?.pending);
+        } catch (_e) {}
+        const completed = total - pending;
+        if (Number.isFinite(completed)) {
+          if (renderWatchdogShaderProgramsHighWater === null) {
+            renderWatchdogShaderProgramsHighWater = completed;
+          } else if (completed > renderWatchdogShaderProgramsHighWater) {
+            renderWatchdogShaderProgramsHighWater = completed;
+            renderWatchdogLastAdvanceAt = now;
+            publishSceneRenderWatchdogState("", 0);
+            return;
+          }
+        }
       }
       if (progress.seq > renderWatchdogLastSeq || progress.at > renderWatchdogLastAt) {
         renderWatchdogLastSeq = progress.seq;
@@ -1620,6 +1651,7 @@
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
         const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "hub-motion" || lastRenderReason === "css");
+        if (scheduledRender && !passiveScheduled && animation.reason === "frame-hook" && sceneWebGPUInFlightBusy(renderer)) { renderHandle = -1; scheduleNextAnimationFrame(); return; }
         if (scheduledRender && !passiveScheduled) { if (typeof now === "number") lastAnimationFrameAt = now; renderFrame(now, lastRenderReason || "refresh"); return; }
         if (sceneWebGPUInFlightBusy(renderer)) { scheduleNextAnimationFrame(); return; }
         if (animation.wants && framePacingEnabled) {
@@ -3763,6 +3795,9 @@
         }
         const bindings = sceneDOMRegionBindings(partial);
         if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
+        if (Object.prototype.hasOwnProperty.call(partial, "holdQualityPromotion") && adaptiveQuality.mode === "ladder") {
+          adaptiveQuality.holdQualityPromotion = partial.holdQualityPromotion === true;
+        }
         if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {
           const rung = Math.floor(sceneNumber(partial.qualityRung, -1));
           const now = sceneNowMilliseconds();
@@ -3804,10 +3839,11 @@
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
     async function disposeMountedScene() { if (disposed) return;
       disposed = true;
-      await sceneDisposeOffscreenWorker();
-      pendingFrameRequest = null;
-      const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;
+      // Stop frame submissions before worker teardown can yield.
       sceneFrameOwnerDispose(frameOwner, sceneNowMilliseconds());
+      pendingFrameRequest = null;
+      await sceneDisposeOffscreenWorker();
+      const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;
       disposePresentation();
       if (dayCycle) dayCycle.dispose();
       if (exploration) exploration.dispose();
@@ -4072,5 +4108,7 @@ function sceneFramePacingAdvanceOnTick(vsyncSampleMS = 0, vsyncEstimateMS = 0, c
 }
 function sceneWebGPUInFlightBusy(r: any): boolean {
   const fp = r && typeof r.getFrameProgress === "function" ? r.getFrameProgress() : null;
-  return Boolean(fp && fp.inFlight >= 2 && (Date.now() - fp.inFlightAt) < 1500);
+  const busy = Boolean(fp && fp.inFlight >= 2);
+  if (busy && typeof r.recordBackpressure === "function") r.recordBackpressure();
+  return busy;
 }

@@ -184,9 +184,13 @@ function sceneCrowdGLShader(gl: any, type: number, source: string): any {
 // Without shade the text comes back untouched.
 function sceneCrowdShadeGLSL(text: string, shade: boolean): string {
   if (!shade) return text;
-  const anchor = "  v_instanceColor = vec4(color, 1.0);";
-  if (text.indexOf(anchor) < 0) throw new Error("crowd: vertex colour anchor missing");
-  return text.replace(anchor, "  float shadeV = u_crowd[4].z;\n  float shadeH = fract(sin(seed * 91.7 + 3.1) * 43758.5453);\n  v_instanceColor = vec4(color * (1.0 - shadeV + 1.5 * shadeV * shadeH), 1.0);");
+  // The shipped bundle strips indentation and renames locals. Match the full
+  // assignment and seed expression, requiring one of each before patching.
+  const color = /\bv_instanceColor\s*=\s*vec4\s*\(\s*([A-Za-z_]\w*)\s*,\s*1(?:\.0+)?\s*\)\s*;/g;
+  const seeds = /\bfloat\s+([A-Za-z_]\w*)\s*=\s*float\s*\(\s*[A-Za-z_]\w*\.y\s*\)\s*\/\s*65536\.0\s*;/g;
+  const colorMatch = color.exec(text), seedMatch = seeds.exec(text);
+  if (!colorMatch || color.exec(text) || !seedMatch || seeds.exec(text)) throw new Error("crowd: vertex colour anchor missing");
+  return text.slice(0, colorMatch.index) + "float shadeV = u_crowd[4].z;\n  float shadeH = fract(sin(" + seedMatch[1] + " * 91.7 + 3.1) * 43758.5453);\n  v_instanceColor = vec4(" + colorMatch[1] + " * (1.0 - shadeV + 1.5 * shadeV * shadeH), 1.0);" + text.slice(colorMatch.index + colorMatch[0].length);
 }
 
 function sceneCrowdGLProgram(res: any, gl: any, o: any, tier: number, material: any, start = false, shade = false): any {

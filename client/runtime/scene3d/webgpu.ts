@@ -1400,7 +1400,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     const res = () => ({ device });
     return { gtaoPost: wgpuPostfxGTAO(res), ssrPost: wgpuPostfxSSR(res), wboitPass: wgpuPostfxWBOIT(res) };
   }
-  function wgpuPrepareExtendedPostEffect(effect: any, getPipeline: any, getPostParamsLayout: any) {
+  function wgpuPrepareExtendedPostEffect(effect: any, getPipeline: any, getPostParamsLayout: () => any) {
     if (effect && effect.kind === "sharpen") getPipeline("sharpen", wgpuPostfxRCASFragment(), getPostParamsLayout());
   }
   function wgpuPostfxApplySSAOOrGTAO(ext: any, effect: any, encoder: any, currentTexView: any, outputView: any, depthTexView: any, opts: any) {
@@ -1669,13 +1669,33 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       return postColors.next(source, width, height, nativeSize ? sceneTexView : null);
     }
 
-    function ensureFBOs(width: any, height: any) {
-      if (width === currentWidth && height === currentHeight && sceneTex) return;
-      // Destroy old.
-      mipBloom.dispose(); atmospherePost.dispose();
-      if (sceneTex) sceneTex.destroy();
-      postColors.release();
-      if (depthTex) depthTex.destroy();
+    function canSkipSceneDepth(effects: any[], samples: number, force: boolean) {
+      if (samples <= 1 || force) return false;
+      var found = false;
+      for (var i = 0; effects && i < effects.length; i++) {
+        var effect = effects[i];
+        if (!effect) continue;
+        found = true;
+        if (effect.kind !== "sharpen") return false;
+      }
+      return found;
+    }
+    function ensureFBOs(width: any, height: any, needDepth = true) {
+      var sameSize = width === currentWidth && height === currentHeight && sceneTex;
+      if (sameSize && Boolean(depthTex) === Boolean(needDepth)) return;
+      if (sameSize && !needDepth) {
+        depthTex.destroy(); depthTex = depthTexView = null;
+        return;
+      }
+      // Destroy old size-dependent targets. Depth can also be toggled in-place
+      // when sample count/effects change without a resize.
+      if (!sameSize) {
+        mipBloom.dispose(); atmospherePost.dispose();
+        if (sceneTex) sceneTex.destroy();
+        postColors.release();
+        if (depthTex) depthTex.destroy();
+        sceneTex = sceneTexView = depthTex = depthTexView = null;
+      }
 
       // A failed allocation returns an invalid texture. Catch OOM separately
       // from frame validation so the next frame can invalidate it and retry.
@@ -1684,14 +1704,18 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         try { device.pushErrorScope("out-of-memory"); } catch (_err) { scopedAlloc = false; }
       }
 
-      sceneTex = device.createTexture({ size: [width, height, 1], format: targetFormat, usage: texUsage });
-      sceneTexView = sceneTex.createView();
-      depthTex = device.createTexture({
-        size: [width, height, 1],
-        format: "depth24plus",
-        usage: texUsage,
-      });
-      depthTexView = depthTex.createView();
+      if (!sameSize) {
+        sceneTex = device.createTexture({ size: [width, height, 1], format: targetFormat, usage: texUsage });
+        sceneTexView = sceneTex.createView();
+      }
+      if (needDepth && !depthTex) {
+        depthTex = device.createTexture({
+          size: [width, height, 1],
+          format: "depth24plus",
+          usage: texUsage,
+        });
+        depthTexView = depthTex.createView();
+      }
 
       currentWidth = width;
       currentHeight = height;
@@ -1779,6 +1803,10 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     }
     function resolveSceneDepth(encoder: any, sourceView: any, effects: any[], samples: number, force = false) {
       if (!prepareSceneDepth(effects, samples, force)) return null;
+      // Callers may request a depth resolve after an in-place transition from
+      // the color-only sharpen path; never attach a missing/stale target.
+      if (!depthTexView && currentWidth > 0 && currentHeight > 0) ensureFBOs(currentWidth, currentHeight, true);
+      if (!depthTexView) return null;
       var group = postCachedBindGroup(postBindGroupOwners.depthResolve, depthResolveLayout, [{ binding: 0, resource: sourceView }]);
       var pass = encoder.beginRenderPass({ label: "gosx-post-depth-resolve", colorAttachments: [], depthStencilAttachment: { view: depthTexView, depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "store" } });
       pass.setPipeline(wgpuRequirePipeline(depthResolvePipeline)); pass.setBindGroup(0, group); pass.draw(4); pass.end();
@@ -1802,7 +1830,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
             ["taa", "fxaa", postUsesF16 ? WGSL_POST_FXAA_FRAGMENT_F16 : WGSL_POST_FXAA_FRAGMENT, pb], [SCENE_POST_FXAA, "fxaa", postUsesF16 ? WGSL_POST_FXAA_FRAGMENT_F16 : WGSL_POST_FXAA_FRAGMENT, pb],
             [SCENE_POST_VIGNETTE, "vignette", WGSL_POST_VIGNETTE_FRAGMENT, pp], [SCENE_POST_COLOR_GRADE, "colorGrade", WGSL_POST_COLORGRADE_FRAGMENT, pp],
           ] as any[]).find((r) => r[0] === effect.kind);
-          if (hit) getPipeline(hit[1], hit[2], hit[3]); else wgpuPrepareExtendedPostEffect(effect, getPipeline, pp);
+          if (hit) getPipeline(hit[1], hit[2], hit[3]); else wgpuPrepareExtendedPostEffect(effect, getPipeline, getPostParamsLayout);
         }
       }
     }
@@ -1830,14 +1858,17 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       volumetricsPost: volumetricsPost,
       renderGraphStats: function() { return postRG.stats(); },
       setSpecularSource: function(view: any) { specularSource = view; },
-      getSceneTarget: function(width: any, height: any) {
-        ensureFBOs(width, height);
+      getSceneTarget: function(width: any, height: any, effects?: any[], samples?: number, force = false) {
+        var needDepth = samples == null || samples <= 1 || !canSkipSceneDepth(effects || [], samples, force);
+        ensureFBOs(width, height, needDepth);
         return { colorView: sceneTexView, depthView: depthTexView, colorFormat: targetFormat };
       },
 
       apply: function(encoder: any, effects: any, scaledW: any, scaledH: any, canvasW: any, canvasH: any, finalView: any, camera: any, lights: any) {
         var atmosphereContext = sceneWebGPUPostFrameContext(lights); lights = atmosphereContext.lights; atmospherePost.begin(effects);
-        ensureFBOs(scaledW, scaledH);
+        var forceDepth = wgpuHasEnvAny(atmosphereContext.environment, ["gi", "hairSSS", "elioVFX", "wboit", "visBuffer", "taau"]) || Boolean(atmosphereContext.environment?.areaLights?.length);
+        var needDepth = atmosphereContext.samples <= 1 || atmosphereContext.depthResolved || !canSkipSceneDepth(effects, atmosphereContext.samples, forceDepth);
+        ensureFBOs(scaledW, scaledH, needDepth);
         var didDepthResolve = !atmosphereContext.depthResolved && Boolean(resolveSceneDepth(encoder, atmosphereContext.depthView, effects, atmosphereContext.samples));
 
         var currentTexView = atmosphereContext.reconstructedColor || atmosphereContext.sceneColorView || sceneTexView;
@@ -4000,7 +4031,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       s.postProcessor = wgpuCreatePostProcessor(s.device, s.presentationFormat, (msg: any) => reportWebGPUFrameError(telemetryState, msg), wgpuCreateSelenaPostBridge(selenaState));
     }
     var tw = usePostProcessing ? scaledW : width, th = usePostProcessing ? scaledH : height;
-    var baseColor = usePostProcessing ? (postTarget = s.postProcessor.getSceneTarget(scaledW, scaledH), wgpuSyncSelenaFrameState(selenaState, null, null, postTarget, null, null), postTarget.colorView) : wgpuDeferredCanvasView(pipelineGuard, s.gpuCtx);
+    var forcePostDepth = wgpuHasEnvAny(bundle.environment, ["gi", "hairSSS", "elioVFX", "wboit", "visBuffer", "taau"]) || Boolean(bundle.environment?.areaLights?.length);
+    var baseColor = usePostProcessing ? (postTarget = s.postProcessor.getSceneTarget(scaledW, scaledH, postEffects, sampleCount, forcePostDepth), wgpuSyncSelenaFrameState(selenaState, null, null, postTarget, null, null), postTarget.colorView) : wgpuDeferredCanvasView(pipelineGuard, s.gpuCtx);
     if (sampleCount > 1) {
       mainColorView = ensureMSAAColor(pipeState, s.device, pipeState.targetFormat, tw, th, sampleCount); mainResolveView = baseColor;
       ensureMainDepth(pipeState, s.device, tw, th, sampleCount); mainDepthTargetView = pipeState.mainDepthView;
@@ -4763,7 +4795,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       getGPUPassTiming: function() { return timingState.lastGPUPassSample; },
       getFrameTiming: function() { return getFrameTiming(timingState, s.device, s.lastDeviceLostInfo); },
       diagnostics: function() { return diagnostics(s); }, iblStatus: function() { return wgpuIBLStatus(s); },
-      textureReadiness: function() { return wgpuSceneTextureReadiness(gpuRes); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length, shaders: pipelineGuard.shadersCreated, pipelines: pipelineGuard.pipelinesCreated }; },
+      textureReadiness: function() { return wgpuSceneTextureReadiness(gpuRes); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, recordBackpressure: function() { telemetryState.webGPUFrameProof.busyTicks = (telemetryState.webGPUFrameProof.busyTicks || 0) + 1; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length, shaders: pipelineGuard.shadersCreated, pipelines: pipelineGuard.pipelinesCreated }; },
       startTextureRefinements: function() { wgpuStartTextureRefinements(gpuRes.textureCache._gosxGeneration); },
       render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { wgpuFinishWrappedFrame(s); }),
       getFailureReason: function() { return sceneWebGPUFailureReason(s); },
@@ -4990,9 +5022,18 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function wgpuFinishWrappedFrame(s: any) { if (s.pipelineGuard.pending) s.warmPipelineKey = ""; endWebGPUErrorScope(s.telemetryState, s.device); }
   function wgpuTrackInFlight(telemetryState: any, device: any) {
     var q = device && device.queue, fp = telemetryState && telemetryState.webGPUFrameProof; if (!fp || !q || typeof q.onSubmittedWorkDone !== "function") return;
-    fp.inFlight = (fp.inFlight || 0) + 1; fp.inFlightAt = Date.now();
+    var started = Date.now();
+    if (fp.lastSubmissionAt != null && started - fp.lastSubmissionAt > 25) fp.submissionGaps = (fp.submissionGaps || 0) + 1;
+    fp.lastSubmissionAt = started; fp.inFlight = (fp.inFlight || 0) + 1; fp.inFlightAt = started;
     var done = () => { fp.inFlight = Math.max(0, (fp.inFlight || 1) - 1); };
-    try { Promise.resolve(q.onSubmittedWorkDone()).then(done, done); } catch (_e) { done(); }
+    try {
+      Promise.resolve(q.onSubmittedWorkDone()).then(() => {
+        var elapsed = Math.max(0, Date.now() - started); done();
+        if (telemetryState.webGPUFrameProof !== fp || telemetryState.rendererResourcesDisposed) return;
+        fp.queueCompletionMS = elapsed; fp.queueCompletions = (fp.queueCompletions || 0) + 1; fp.queueTotalMS = (fp.queueTotalMS || 0) + elapsed;
+        if (elapsed > 25) fp.slowCompletions = (fp.slowCompletions || 0) + 1;
+      }, done);
+    } catch (_e) { done(); }
   }
   function wgpuTrimTransientTargets(s: any) {
     if (!s || s.telemetryState?.rendererResourcesDisposed) return; var ps = s.pipeState;

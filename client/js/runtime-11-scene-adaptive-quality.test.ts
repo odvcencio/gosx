@@ -886,6 +886,44 @@ test("Scene3D QualityLadder: three severe (>2x budget) frames force an immediate
   assert.equal(state.rungReason, "severe");
 });
 
+test("Scene3D QualityLadder: holdQualityPromotion preserves fast-frame recovery without multi-rung promotion", () => {
+  const { state, sample } = createQualityLadderHarness(THREE_RUNG_LADDER, {
+    qualityStartRung: 0,
+  });
+  state.holdQualityPromotion = true;
+  for (let i = 0; i < 121; i++) sample(8);
+  assert.equal(state.rungIndex, 0, "held promotions stay at the floor despite more than 120 fast frames");
+
+  state.holdQualityPromotion = false;
+  sample(8);
+  assert.equal(state.rungIndex, 1, "the next healthy sample promotes using the saved goodFrames");
+  assert.equal(state.rungRevision, 1, "the saved recovery promotes exactly one rung");
+});
+
+test("Scene3D QualityLadder: holdQualityPromotion leaves severe and sustained demotions unchanged", () => {
+  const severe = createQualityLadderHarness(THREE_RUNG_LADDER, {
+    qualityStartRung: 2,
+  });
+  severe.state.holdQualityPromotion = true;
+  severe.sample(40); severe.sample(40);
+  assert.equal(severe.state.rungIndex, 2);
+  severe.sample(40);
+  assert.equal(severe.state.rungIndex, 1, "three >2x samples still severe-downshift one rung while promotion is held");
+  assert.equal(severe.state.rungReason, "severe");
+  assert.equal(severe.state.rungRevision, 1);
+
+  const sustained = createQualityLadderHarness(THREE_RUNG_LADDER, {
+    qualityStartRung: 1,
+  });
+  sustained.state.holdQualityPromotion = true;
+  for (let i = 0; i < 19; i++) sustained.sample(20);
+  assert.equal(sustained.state.rungIndex, 1, "the default sustained threshold is still 20 bad frames");
+  sustained.sample(20);
+  assert.equal(sustained.state.rungIndex, 0, "the 20th sustained-bad frame still demotes exactly one rung");
+  assert.equal(sustained.state.rungReason, "sustained");
+  assert.equal(sustained.state.rungRevision, 1);
+});
+
 test("Scene3D QualityLadder: demote is a no-op at rung 0 (raw floor already reached)", () => {
   const { state, sample } = createQualityLadderHarness(THREE_RUNG_LADDER, {
     qualityStartRung: 0,

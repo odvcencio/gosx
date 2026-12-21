@@ -289,6 +289,28 @@ func NewSFX(mixer *Mixer, player *Player, cfg SFXConfig) *SFX {
 	return s
 }
 
+// PrepareSpatial creates and pools one reusable spatial chain without starting
+// playback. It returns ErrUnsupported when the mixer host cannot position sounds.
+func (s *SFX) PrepareSpatial() error {
+	spatial, ok := s.mixer.host.(SpatialHost)
+	if !ok {
+		return ErrUnsupported
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.freePan) > 0 {
+		return nil
+	}
+	for _, v := range s.voices {
+		if v.chain != nil && v.chain.panner != nil {
+			return nil
+		}
+	}
+	s.recycleChainLocked(s.takeChainLocked(true, spatial))
+	return nil
+}
+
 // Play starts one voice. It returns ErrVoiceDropped when the pool is full of
 // sounds that outrank the request, and ErrUnsupported when the request has a
 // Position and the host cannot position sounds.

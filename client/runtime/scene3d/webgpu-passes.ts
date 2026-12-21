@@ -348,17 +348,81 @@
       webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), webGPUDirectAttribute(obj, "uvs", count, 2),
       count, paddedCount, jointCount, obj.geometryRevision];
     if (!vertices || !key[0] || !key[1] || !key[2] || !key[3] || !key[4] || count <= 0 || paddedCount <= 0) return null;
+    // Sharing is limited to hydration's stable bind snapshots; mutable geometry stays private.
+    var identity = vertices._gosxSkinBindSourceIdentity;
+    var canShare = identity && typeof identity === "object" && vertices.immutable === true;
     var cache = vertices._gosxWGPUElioSkinVertexData;
     var buffer = cache && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? cache.buffer : null;
-    if (buffer && wgpuSameItems(cache.key, key)) return buffer;
+    if (buffer && wgpuSameItems(cache.key, key) && (!cache.shared || canShare)) return buffer;
+
+    // Reuse a healthy hydration-shared input before allocating packed scratch.
+    // A changed live private allocation stays on its private update path.
+    if (canShare && !buffer) {
+      var sharedInputs = meshState._gosxElioSkinSharedInputs || (meshState._gosxElioSkinSharedInputs = new WeakMap());
+      var shared = sharedInputs.get(identity);
+      if (shared && webGPUSkinSharedInputKeyEqual(shared.key, key, count) && meshState.pointsEntryGPUBuffers.has(shared.buffer)) {
+        vertices._gosxWGPUElioSkinVertexData = { key: key, buffer: shared.buffer, shared: true };
+        return shared.buffer;
+      }
+    }
     var scratch = meshState._gosxPackedElioSkinScratch;
     var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount, scratch);
     if (!scratch || scratch.byteLength < bytes.byteLength) meshState._gosxPackedElioSkinScratch = bytes;
+
+    if (canShare && !buffer) {
+      var sharedInputs = meshState._gosxElioSkinSharedInputs || (meshState._gosxElioSkinSharedInputs = new WeakMap());
+      var shared = sharedInputs.get(identity);
+      if (!shared) {
+        buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, bytes.byteLength);
+        if (!buffer) return null;
+        device.queue.writeBuffer(buffer, 0, bytes);
+        sharedInputs.set(identity, { key: key, buffer: buffer });
+        vertices._gosxWGPUElioSkinVertexData = { key: key, buffer: buffer, shared: true };
+        return buffer;
+      }
+      if (webGPUSkinSharedInputKeyEqual(shared.key, key, count)) {
+        if (meshState.pointsEntryGPUBuffers.has(shared.buffer)) buffer = shared.buffer;
+        else {
+          buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, bytes.byteLength);
+          if (!buffer) return null;
+          device.queue.writeBuffer(buffer, 0, bytes);
+          shared.buffer = buffer;
+          shared.key = key;
+        }
+        vertices._gosxWGPUElioSkinVertexData = { key: key, buffer: buffer, shared: true };
+        return buffer;
+      }
+    }
+
+    // A shared buffer is immutable: changed attributes/revisions get a private
+    // buffer and must never retire or rewrite the source's shared allocation.
+    if (cache && cache.shared) buffer = null;
     if (buffer && wgpuTrackedBufferSize(buffer) !== bytes.byteLength) { meshState.pointsEntryGPUBuffers.delete(buffer); buffer.destroy(); buffer = null; } // exact size: the kernel counts vertices by arrayLength(&verts)
     if (!buffer) buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, bytes.byteLength);
     device.queue.writeBuffer(buffer, 0, bytes);
-    vertices._gosxWGPUElioSkinVertexData = { key: key, buffer: buffer };
+    vertices._gosxWGPUElioSkinVertexData = { key: key, buffer: buffer, shared: false };
     return buffer;
+  }
+  function webGPUSkinSharedInputKeyEqual(a: any[], b: any[], count: number) {
+    if (!a || !b || a[6] !== b[6] || a[7] !== b[7] || a[8] !== b[8] || !Object.is(a[9], b[9])) return false;
+    var lengths = [count * 3, count * 4, count * 4, count * 3, count * 4, count * 2];
+    for (var i = 0; i < lengths.length; i++) if (!webGPUSkinSharedAttributeEqual(a[i], b[i], lengths[i])) return false;
+    return true;
+  }
+  function webGPUSkinSharedAttributeEqual(a: any, b: any, length: number) {
+    if (!a || !b) return a === b;
+    if (a.constructor !== b.constructor || a.length < length || b.length < length) return false;
+    if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && !(a instanceof DataView) && !(b instanceof DataView)) {
+      var bytesPerElement = "BYTES_PER_ELEMENT" in a && typeof a.BYTES_PER_ELEMENT === "number" ? a.BYTES_PER_ELEMENT : 0;
+      if (bytesPerElement > 0) {
+        var bytes = length * bytesPerElement;
+        var av = new Uint8Array(a.buffer, a.byteOffset, bytes), bv = new Uint8Array(b.buffer, b.byteOffset, bytes);
+        for (var i = 0; i < bytes; i++) if (av[i] !== bv[i]) return false;
+        return true;
+      }
+    }
+    for (var i = 0; i < length; i++) if (!Object.is(a[i], b[i])) return false;
+    return true;
   }
   function webGPUElioEnsureOutputBuffer(meshState: any, device: any, record: any, paddedCount: any) {
     var bytes = Math.max(4, paddedCount * 10 * 4);
@@ -443,7 +507,33 @@
       if (spent > 0 && spent + cost > limit) waiting = true;
       else if (webGPUElioSkinRecord(meshState, device, obj)) spent += cost;
     }
+    if (!waiting && spent === 0 && bundle?._hiddenSkinInputs?.length && budget == null) webGPUWarmHiddenSkinInput(meshState, device, bundle);
     return waiting;
+  }
+  function webGPUWarmHiddenSkinInput(meshState: any, device: any, bundle: any) {
+    if (!bundle) return;
+    var objects = bundle._hiddenSkinInputs, limit = 24 * 1024 * 1024;
+    for (var i = 0; i < objects.length; i++) {
+      var obj = objects[i], vertices = obj?.vertices;
+      if (!obj || !vertices || obj._modelHidden !== true || vertices.immutable !== true || obj.dirty || obj.needsUpdate || vertices.dirty || vertices.needsUpdate ||
+          obj.dynamic || vertices.dynamic || obj.computedMorph || vertices.computedMorph) continue;
+      if (!(typeof vertices.revision === "number" && Number.isFinite(vertices.revision) && vertices.revision > 0)) continue;
+      var cache = vertices._gosxWGPUElioSkinVertexData;
+      if (cache?.buffer && meshState.pointsEntryGPUBuffers.has(cache.buffer)) continue;
+      if ((meshState.hiddenSkinWarmBytes || 0) + 4608 > limit) return;
+      var count = webGPUObjectVertexCount(obj), jointCount = Math.floor((obj.skin?.jointMatrices?.length || 0) / 16);
+      var positions = vertices.positions, normals = vertices.normals, weights = vertices.weights, tangents = vertices.tangents, joints = vertices.joints;
+      if (!(positions instanceof Float32Array) || !(normals instanceof Float32Array) || !(weights instanceof Float32Array) ||
+          !(tangents instanceof Float32Array) || !(joints instanceof Float32Array) || !Number.isSafeInteger(count) || count <= 0 || jointCount <= 0 ||
+          positions.length < count * 3 || normals.length < count * 3 || weights.length < count * 4 ||
+          tangents.length < count * 4 || joints.length < count * 4) continue;
+      var paddedCount = Math.max(64, Math.ceil(count / 64) * 64), bytes = paddedCount * 72;
+      if (bytes > 1.5 * 1024 * 1024 || (meshState.hiddenSkinWarmBytes || 0) + bytes > limit) continue;
+      if (webGPUElioSkinVertexBuffer(meshState, device, { vertices: vertices, geometryRevision: obj.geometryRevision ?? vertices.revision }, count, paddedCount, jointCount)) {
+        meshState.hiddenSkinWarmBytes = (meshState.hiddenSkinWarmBytes || 0) + bytes;
+        return;
+      }
+    }
   }
   // stamps, when given, returns the skinning pass's timestampWrites (or null);
   // it is asked only when the pass is really begun.
@@ -3190,6 +3280,11 @@
     telemetryState.frameStats = telemetryState.lastWebGPUFrameStats || telemetryState.spareFrameStats;
     published.lastError = telemetryState.webGPULastError || undefined; published.frameErrorStreak = telemetryState.webGPUConsecutiveFrameErrors || undefined;
     published.frameSeq = telemetryState.timing.webGPUFrameSeq; published.frameAt = wgpuNowMS();
+    var frameProof = telemetryState.webGPUFrameProof || {};
+    for (const key of ["inFlight", "queueCompletionMS", "queueCompletions", "queueTotalMS", "slowCompletions", "busyTicks", "submissionGaps"]) {
+      if (frameProof[key] !== undefined) published[key] = frameProof[key];
+      else if (key !== "queueCompletionMS" && key !== "queueTotalMS") published[key] = 0;
+    }
     telemetryState.lastWebGPUFrameStats = published; mount.__gosxScene3DWebGPUStats = published;
     wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof); mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
     mirrorWebGPUFrameAttributes(telemetryState);
@@ -3245,6 +3340,9 @@
         queueWebGPUAttribute(telemetryState, attr, String(published[p || attr.replace(/^data-gosx-scene3d-(?:webgpu-)?/, "").replace(/-([a-z])/g, (_: string, c: string) => c.toUpperCase())] || def));
       }
     };
+    emit("data-gosx-scene3d-webgpu-in-flight,data-gosx-scene3d-webgpu-queue-completion-ms:queueCompletionMS,data-gosx-scene3d-webgpu-queue-completions,data-gosx-scene3d-webgpu-queue-total-ms:queueTotalMS,data-gosx-scene3d-webgpu-slow-completions,data-gosx-scene3d-webgpu-busy-ticks,data-gosx-scene3d-webgpu-submission-gaps");
+    if (published.queueCompletionMS === undefined) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-queue-completion-ms", null);
+    if (published.queueTotalMS === undefined) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-queue-total-ms", null);
     emit("data-gosx-scene3d-webgpu-frame-seq,data-gosx-scene3d-webgpu-frame-at,data-gosx-scene3d-webgpu-water-systems,data-gosx-scene3d-webgpu-water-compute-dispatches,data-gosx-scene3d-webgpu-water-draw-calls,data-gosx-scene3d-webgpu-water-tick-seq:waterSimulationTickSeq,data-gosx-scene3d-webgpu-water-substep-seq:waterSolverSubstepSeq,data-gosx-scene3d-webgpu-water-dropped-ticks,data-gosx-scene3d-webgpu-water-normal-seq:waterNormalDispatchSeq,data-gosx-scene3d-webgpu-water-state-sync-seq:waterSampledStateSyncSeq,data-gosx-scene3d-webgpu-water-at-rest-systems");
     emit("data-gosx-scene3d-webgpu-bundle-state", "direct"); emit("data-gosx-scene3d-webgpu-bundle-reason", "");
     emit("data-gosx-scene3d-webgpu-bundle-encodes,data-gosx-scene3d-webgpu-bundle-replays,data-gosx-scene3d-webgpu-bundle-draws,data-gosx-scene3d-retained-mesh-objects,data-gosx-scene3d-retained-mesh-vertices,data-gosx-scene3d-world-baked-mesh-objects,data-gosx-scene3d-world-baked-mesh-vertices,data-gosx-scene3d-retained-cache-entries,data-gosx-scene3d-retained-cache-hits,data-gosx-scene3d-retained-cache-misses,data-gosx-scene3d-retained-upload-bytes,data-gosx-scene3d-retained-allocations,data-gosx-scene3d-retained-rebuilds,data-gosx-scene3d-retained-retirements,data-gosx-scene3d-retained-live-bytes,data-gosx-scene3d-bundle-build-cpu-ms:bundleBuildCPUms,data-gosx-scene3d-planner-cpu-ms:plannerCPUms,data-gosx-scene3d-planner-full-vertex-hash-scans,data-gosx-scene3d-webgpu-cull-dispatches,data-gosx-scene3d-webgpu-cull-skipped-dispatches,data-gosx-scene3d-webgpu-cull-builtin-systems");

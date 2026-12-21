@@ -414,6 +414,108 @@ test("Scene3D WebGPU render watchdog preserves pending initial pipeline compilat
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-fallbacks"), "1");
 });
 
+test("Scene3D WebGPU render watchdog treats shader warmup progress as activity", async () => {
+  const mount = new FakeElement("div", null);
+  mount.id = "scene-webgpu-shader-warmup";
+  let now = 1000;
+  let createCount = 0;
+  const shaderProgress = { total: 12, pending: 12, failed: 0 };
+  const env = createContext({
+    elements: [mount],
+    enableWebGPU: true,
+    enableWebGL2: true,
+    performanceNow: () => now,
+    navigatorGPU: {
+      requestAdapter: async () => ({
+        requestDevice: async () => ({
+          lost: new Promise(() => {}),
+          features: new Set(),
+          limits: {},
+        }),
+      }),
+      getPreferredCanvasFormat: () => "rgba8unorm",
+    },
+    fetchRoutes: {
+      "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
+      "/gosx/bootstrap-feature-scene3d-webgpu.js": {
+        text: `
+          window.__gosx_scene3d_webgpu_api = {
+            createRenderer: function() {
+              createCount += 1;
+              return {
+                kind: "webgpu",
+                diagnostics: function() { return { ready: true, pipelinePending: shaderProgress.pending }; },
+                shaderPrograms: function() { return shaderProgress; },
+                render: function() { return "pending"; },
+                dispose: function() {}
+              };
+            }
+          };
+        `,
+      },
+      "/gosx/bootstrap-feature-scene3d-webgl.js": {
+        text: bootstrapFeatureScene3DWebGLSource,
+      },
+    },
+    manifest: {
+      runtime: { path: "/gosx/runtime.wasm" },
+      engines: [
+        {
+          id: "gosx-engine-webgpu-shader-warmup",
+          component: "GoSXScene3D",
+          kind: "surface",
+          mountId: "scene-webgpu-shader-warmup",
+          jsExport: "GoSXScene3D",
+          props: {
+            width: 320,
+            height: 180,
+            preferWebGPU: true,
+            autoRotate: true,
+            scene: { objects: [{ kind: "box", width: 1, height: 1, depth: 1, color: "#8de1ff" }] },
+          },
+        },
+      ],
+    },
+  });
+  env.context.createCount = createCount;
+  Object.defineProperty(env.context, "createCount", { configurable: true, get: () => createCount, set: (v) => { createCount = v; } });
+  env.context.shaderProgress = shaderProgress;
+  const timers = installManualTimers(env.context);
+  const raf = installManualRAF(env.context);
+
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
+  timers.runDelay(0);
+  await flushAsyncWork();
+  await flushSceneInitialFrameBoundary(raf);
+  raf.flush(48);
+  await flushAsyncWork();
+
+  assert.equal(createCount, 1);
+  now = 3000;
+  timers.runInterval(2000); // The initial observation establishes the baseline.
+  for (const [time, completed] of [[9000, 3], [17000, 6], [25000, 9]]) {
+    now = time;
+    shaderProgress.pending = 12 - completed;
+    timers.runInterval(2000);
+    assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgpu", `shader progress at ${time}ms must not swap to WebGL`);
+    assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-recoveries"), null);
+    assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-fallbacks"), null);
+  }
+
+  now = 44000;
+  timers.runInterval(2000);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgpu", "the existing stall grace remains active before warmup is considered hung");
+  now = 46000;
+  timers.runInterval(2000);
+  await flushAsyncWork();
+  raf.flush(64);
+  await flushAsyncWork();
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-recoveries"), "1");
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-fallbacks"), "1");
+  assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl", "stalled warmup still uses the existing WebGL recovery");
+});
+
 test("Scene3D WebGPU render watchdog ignores hidden-tab time", async () => {
   // A hidden tab stalls requestAnimationFrame by design. Before the
   // visibility guard, the watchdog counted that time as a render stall, so

@@ -37,6 +37,10 @@ func buildGoWASMAssets(projectDir, distDir string, entries map[string]string) (m
 }
 
 func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string]string, production bool, tags ...string) (map[string]HashedAsset, error) {
+	return buildGoWASMAssetsForOutput(projectDir, distDir, entries, production, true, tags...)
+}
+
+func buildGoWASMAssetsForOutput(projectDir, distDir string, entries map[string]string, production, precompressed bool, tags ...string) (map[string]HashedAsset, error) {
 	if err := validateGoWASMEntries(entries); err != nil {
 		return nil, err
 	}
@@ -60,7 +64,7 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	env := goWASMBuildEnv()
+	env := goWASMBuildEnv(root)
 	// Validate every package before emitting any module. In particular, go build
 	// succeeds for a library package but emits an archive rather than WASM.
 	for _, name := range names {
@@ -94,6 +98,7 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		}
 	}
 	assetDir := filepath.Join(distDir, "assets", "go-wasm")
+	worktreeRevision := goWASMWorktreeRevision(root)
 	if err := os.MkdirAll(assetDir, 0755); err != nil {
 		return nil, err
 	}
@@ -102,13 +107,25 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		return nil, err
 	}
 	defer os.RemoveAll(tempDir)
+	writeAsset := writeHashed
+	if !precompressed {
+		writeAsset = writeHashedWithoutCompressedSidecars
+	}
 	assets := make(map[string]HashedAsset, len(entries))
 	for _, name := range names {
 		target := filepath.Join(tempDir, name+".wasm")
-		cmd := exec.Command("go", goWASMModuleBuildArgs(target, entries[name], production, tags...)...)
+		buildArgs := goWASMRevisionArgs(goWASMModuleBuildArgs(target, entries[name], production, tags...), worktreeRevision)
+		cmd := exec.Command("go", buildArgs...)
 		cmd.Dir, cmd.Env = root, env
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("build.goWASM %q: %w: %s", name, err, strings.TrimSpace(string(output)))
+		}
+		if production && wasmPostOptEnabled() {
+			if optimized, optErr := optimizeWASMWithWasmOptDiagnostics(target, os.Stderr); optErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: wasm-opt skipped for Go WASM %q: %v\n", name, optErr)
+			} else if optimized {
+				fmt.Printf("    Applied wasm-opt -Oz (go-wasm:%s)\n", name)
+			}
 		}
 		data, err := os.ReadFile(target)
 		if err != nil {
@@ -117,7 +134,7 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		if !bytes.HasPrefix(data, []byte("\x00asm\x01\x00\x00\x00")) {
 			return nil, fmt.Errorf("build.goWASM %q: compiler did not emit a WASM module", name)
 		}
-		asset, err := writeHashed(assetDir, name, ".wasm", data)
+		asset, err := writeAsset(assetDir, name, ".wasm", data)
 		if err != nil {
 			return nil, fmt.Errorf("build.goWASM %q assets: %w", name, err)
 		}
@@ -131,9 +148,25 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 	return assets, nil
 }
 
-func goWASMBuildEnv() []string {
+// goWASMBuildEnv builds application WASM with automatic VCS stamping so
+// debug.ReadBuildInfo() reports the project revision; only an empty .git
+// placeholder (which Go would reject) disables stamping. Workspace use is
+// explicit opt-in only: when GOSX_GO_WASM_WORKSPACE is a non-empty absolute
+// path, that workspace is used (with -mod=readonly) so an opt-in consumer
+// export can compile its WASM against the same local GoSX as the exporter;
+// ambient GOWORK is never inferred.
+func goWASMBuildEnv(projectDir string) []string {
 	env := execEnvWithoutGoFlags()
-	for key, value := range map[string]string{"GOOS": "js", "GOARCH": "wasm", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": goModuleCommandFlags} {
+	goWork := "off"
+	goFlags := "-mod=mod"
+	if workspace := os.Getenv("GOSX_GO_WASM_WORKSPACE"); workspace != "" && filepath.IsAbs(workspace) {
+		goWork = workspace
+		goFlags = "-mod=readonly"
+	}
+	if installerBuildHasEmptyGitPlaceholder(projectDir) {
+		goFlags += " -buildvcs=false"
+	}
+	for key, value := range map[string]string{"GOOS": "js", "GOARCH": "wasm", "CGO_ENABLED": "0", "GOWORK": goWork, "GOFLAGS": goFlags} {
 		env = setEnv(env, key, value)
 	}
 	return env
@@ -141,7 +174,7 @@ func goWASMBuildEnv() []string {
 
 func readProjectStandardGoWASMExec(projectDir string) ([]byte, error) {
 	cmd := exec.Command("go", "env", "GOROOT")
-	cmd.Dir, cmd.Env = projectDir, goWASMBuildEnv()
+	cmd.Dir, cmd.Env = projectDir, goWASMBuildEnv(projectDir)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("resolve application Go WASM toolchain: %w", err)
@@ -160,6 +193,120 @@ func goWASMModuleBuildArgs(output, pkg string, production bool, tags ...string) 
 		args = append(args, "-tags="+strings.Join(tags, ","))
 	}
 	return append(args, "-o", output, pkg)
+}
+
+// goWASMWorktreeRevision returns the HEAD revision for a project root whose
+// .git entry is a regular (non-symlink) gitfile, as used by linked worktrees.
+// Go's automatic build VCS stamping skips that case, so the caller can supply
+// the same revision through the linker instead. It returns "" for ordinary
+// .git directories, a missing or malformed gitfile, any Git command failure,
+// a root that is not the worktree top level, GIT_DIR/GIT_WORK_TREE overrides,
+// or an explicit -buildvcs=false in GOFLAGS. It runs no mutating Git command
+// and prints nothing.
+func goWASMWorktreeRevision(root string) string {
+	if root == "" || os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return ""
+	}
+	for _, field := range strings.Fields(os.Getenv("GOFLAGS")) {
+		field = strings.Trim(field, "\"'")
+		if strings.HasPrefix(field, "-buildvcs=false") || strings.HasPrefix(field, "--buildvcs=false") {
+			return ""
+		}
+	}
+	gitPath := filepath.Join(root, ".git")
+	info, err := os.Lstat(gitPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	data, err := os.ReadFile(gitPath)
+	if err != nil {
+		return ""
+	}
+	gitdir, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	gitdir = strings.TrimSpace(gitdir)
+	if !found || gitdir == "" || strings.ContainsAny(gitdir, "\r\n\x00") {
+		return ""
+	}
+	canonical := func(p string) string {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return ""
+		}
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			return filepath.Clean(resolved)
+		}
+		return filepath.Clean(abs)
+	}
+	rootCanon := canonical(root)
+	if rootCanon == "" {
+		return ""
+	}
+	out, err := exec.Command("git", "-C", root, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return ""
+	}
+	toplevel := strings.TrimSpace(string(out))
+	if toplevel == "" || canonical(toplevel) != rootCanon {
+		return ""
+	}
+	out, err = exec.Command("git", "-C", root, "rev-parse", "--verify", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	head := strings.TrimSpace(string(out))
+	if len(head) != 40 && len(head) != 64 {
+		return ""
+	}
+	for _, r := range head {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	out, err = exec.Command("git", "-C", root, "status", "--porcelain=v1").Output()
+	if err != nil {
+		return ""
+	}
+	if strings.TrimSpace(string(out)) != "" {
+		head += "-dirty"
+	}
+	return head
+}
+
+// goWASMRevisionArgs adds the worktree revision to the build arguments via
+// -ldflags -X, preserving any existing -ldflags value (such as production
+// -s -w). With no existing -ldflags it inserts one argument before the
+// package (the final argument). An empty revision leaves args unchanged.
+func goWASMRevisionArgs(args []string, revision string) []string {
+	if revision == "" || len(args) == 0 {
+		return args
+	}
+	ldflags := "-X=m31labs.dev/gosx/buildinfo.worktreeRevision=" + revision
+	out := make([]string, len(args))
+	copy(out, args)
+	for i, arg := range out {
+		if arg == "-ldflags" && i+1 < len(out) {
+			if strings.TrimSpace(out[i+1]) == "" {
+				out[i+1] = ldflags
+			} else {
+				out[i+1] += " " + ldflags
+			}
+			return out
+		}
+		if value, ok := strings.CutPrefix(arg, "-ldflags="); ok {
+			if strings.TrimSpace(value) == "" {
+				out[i] = "-ldflags=" + ldflags
+			} else {
+				out[i] = arg + " " + ldflags
+			}
+			return out
+		}
+	}
+	insertAt := len(out) - 1
+	result := make([]string, 0, len(out)+1)
+	result = append(result, out[:insertAt]...)
+	result = append(result, "-ldflags="+ldflags)
+	result = append(result, out[insertAt:]...)
+	return result
 }
 
 // runGoWASMOnlyBuild emits configured modules and their matching standard-Go

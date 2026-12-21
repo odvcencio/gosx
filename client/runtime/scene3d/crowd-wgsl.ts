@@ -24,9 +24,14 @@ function sceneCrowdVertexWGSL(frameStructs: string, shade = false): string {
 // detail gives one fan the same colour. The base text is not touched when no
 // crowd asks for it.
 function sceneCrowdShadeWGSL(text: string): string {
-  const anchor = "  out.instanceColor = vec4f(color, 1.0);";
-  if (text.indexOf(anchor) < 0) throw new Error("crowd: vertex colour anchor missing");
-  return text.replace(anchor, "  let shadeV = crowd.v[4].z;\n  let shadeH = fract(sin(seed * 91.7 + 3.1) * 43758.5453);\n  out.instanceColor = vec4f(color * (1.0 - shadeV + 1.5 * shadeV * shadeH), 1.0);");
+  // The shipped bundle strips indentation and renames locals. Match the full
+  // assignment and resolve its renamed uniforms/seed, requiring unique anchors.
+  const color = /\b([A-Za-z_]\w*)\.instanceColor\s*=\s*vec4f\s*\(\s*([A-Za-z_]\w*)\s*,\s*1(?:\.0+)?\s*\)\s*;/g;
+  const seeds = /\blet\s+([A-Za-z_]\w*)\s*=\s*f32\s*\(\s*[A-Za-z_]\w*\.ids\.y\s*\)\s*\/\s*65536\.0\s*;/g;
+  const blocks = /@group\s*\(\s*2\s*\)\s*@binding\s*\(\s*0\s*\)\s*var\s*<\s*uniform\s*>\s*([A-Za-z_]\w*)\s*:\s*CrowdBlock\s*;/g;
+  const colorMatch = color.exec(text), seedMatch = seeds.exec(text), blockMatch = blocks.exec(text);
+  if (!colorMatch || color.exec(text) || !seedMatch || seeds.exec(text) || !blockMatch || blocks.exec(text)) throw new Error("crowd: vertex colour anchor missing");
+  return text.slice(0, colorMatch.index) + "let shadeV = " + blockMatch[1] + ".v[4].z;\n  let shadeH = fract(sin(" + seedMatch[1] + " * 91.7 + 3.1) * 43758.5453);\n  " + colorMatch[1] + ".instanceColor = vec4f(" + colorMatch[2] + " * (1.0 - shadeV + 1.5 * shadeV * shadeH), 1.0);" + text.slice(colorMatch.index + colorMatch[0].length);
 }
 
 function sceneCrowdVertexBaseWGSL(frameStructs: string): string {

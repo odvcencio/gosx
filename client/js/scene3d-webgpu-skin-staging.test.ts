@@ -114,6 +114,61 @@ test("first-use skin staging builds rigs within the budget, keeps waiting while 
   assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, { meshObjects: [rig("e"), rig("f")] }), false, "the default budget covers small scenes in one frame");
 });
 
+test("first-use skin staging opportunistically prefetches immutable hidden skin inputs within its default budget", () => {
+  const tracked = new Set<any>();
+  const uploaded: any[] = [];
+  const meshState = { pointsEntryGPUBuffers: tracked, hiddenSkinWarmBytes: 0 };
+  const api = loadSection("  // First use of a skinned rig", "  // stamps, when given", {
+    Float32Array,
+    webGPUObjectIsSkinned: (obj: any) => !!obj.skin,
+    webGPUObjectVertexCount: (obj: any) => obj.vertices.count,
+    webGPUElioSkinVertexBuffer: (state: any, _device: any, obj: any) => {
+      const vertices = obj.vertices;
+      const buffer = {};
+      vertices._gosxWGPUElioSkinVertexData = { buffer };
+      state.pointsEntryGPUBuffers.add(buffer);
+      uploaded.push(vertices);
+      return buffer;
+    },
+  });
+  const makeHidden = (id: string): any => ({
+    id,
+    _modelHidden: true,
+    skin: { jointMatrices: new Float32Array(16) },
+    vertices: {
+      immutable: true,
+      count: 65,
+      revision: 1,
+      positions: new Float32Array(65 * 3),
+      joints: new Float32Array(65 * 4),
+      weights: new Float32Array(65 * 4),
+      normals: new Float32Array(65 * 3),
+      tangents: new Float32Array(65 * 4),
+    },
+  });
+  const hidden = makeHidden("hidden");
+  const second = makeHidden("second");
+  const dynamic = makeHidden("dynamic"); dynamic.vertices.dynamic = true;
+  const dirty = makeHidden("dirty"); dirty.vertices.dirty = true;
+  const invalid = makeHidden("invalid"); invalid.vertices.weights = [];
+  const bundle = { _hiddenSkinInputs: [hidden, hidden, second, dynamic, dirty, invalid] };
+
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle), false, "input-only prefetch leaves no draw work waiting");
+  assert.deepEqual(uploaded, [hidden.vertices], "one eligible rig is prefetched per call; duplicate, dynamic, dirty, and invalid inputs are skipped");
+  assert.equal(meshState.hiddenSkinWarmBytes, 128 * 72);
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle), false);
+  assert.deepEqual(uploaded, [hidden.vertices, second.vertices], "the next eligible rig is prefetched on the next call");
+  assert.equal(meshState.hiddenSkinWarmBytes, 2 * 128 * 72);
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle), false, "third call does not duplicate already staged inputs");
+  assert.deepEqual(uploaded, [hidden.vertices, second.vertices]);
+
+  const cappedState = { pointsEntryGPUBuffers: new Set<any>(), hiddenSkinWarmBytes: 24 * 1024 * 1024 - 128 * 72 + 1 };
+  const fresh = makeHidden("fresh");
+  assert.equal(api.webGPUStageSkinFirstUse(cappedState, {}, { _hiddenSkinInputs: [fresh] }), false);
+  assert.deepEqual(uploaded, [hidden.vertices, second.vertices], "a fresh eligible rig is rejected when it would exceed the 24 MiB warm-byte cap");
+  assert.equal(cappedState.hiddenSkinWarmBytes, 24 * 1024 * 1024 - 128 * 72 + 1);
+});
+
 test("an interrupted shadow pass uploads the matrices its recorded draws will read", () => {
   const { wgpuWriteDirtyRuns } = loadSection("  function wgpuWriteDirtyRuns(", "  // webGPUFiniteOr");
   const arena = loadSection("  // The shadow arena keeps", "  function ensureShadowFrameBufferCapacity", { wgpuWriteDirtyRuns });

@@ -6176,7 +6176,9 @@
     if (uniforms._hasLightsUBO) return;
     // Share parsed colors among lights within this upload.
     var colorCache = {};
-    for (var i = 0; i < 8; i++) scenePBRUploadLegacyLight(gl, uniforms, lightArray[i] || null, i, colorCache, physical);
+    if (uniforms.lightTypes) {
+      for (var i = 0; i < 8; i++) scenePBRUploadLegacyLight(gl, uniforms, lightArray[i] || null, i, colorCache, physical);
+    }
     scenePBRUploadLegacyAmbient(gl, uniforms, environment, colorCache, physical);
   }
 
