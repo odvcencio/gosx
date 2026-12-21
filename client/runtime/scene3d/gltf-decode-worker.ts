@@ -17,7 +17,9 @@
           if (base.origin !== self.location.origin) throw new Error("Codec worker requires a same-origin directory");
           const draco = task.kind === "draco";
           const file = draco ? "draco_wasm_wrapper.js" : "basis_transcoder.js";
-          importScripts(new URL(file, base).href);
+          const loadScript = (globalThis as any).importScripts;
+          if (typeof loadScript !== "function") throw new Error("Worker importScripts unavailable");
+          loadScript(new URL(file, base).href);
           const factory = (globalThis as any)[draco ? "DracoDecoderModule" : "BASIS"];
           if (typeof factory !== "function") throw new Error("Missing worker codec factory");
           module = await factory({ locateFile: (path: string) =>

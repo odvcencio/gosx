@@ -57,7 +57,7 @@ test("mount falls back from worker errors and waits for the disposed acknowledge
   assert.match(source, /await sceneWorkerRoute\.ready/);
   assert.match(source, /sceneWorkerRoute\.onFailure/);
   assert.match(source, /prepareSceneReplacementCanvas\(\)/);
-  assert.match(source, /message\?\.type === "disposed"/);
+  assert.match(source, /(?:message|m)\?\.type === "disposed"/);
   assert.match(source, /await sceneWorkerRoute\.dispose\(\)/);
   assert.ok(source.indexOf("await sceneWorkerRoute.dispose()") < source.indexOf("worker.terminate?.()"));
   assert.match(source, /sceneWorkerRoute\.sendFrame/);

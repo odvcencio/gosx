@@ -37,7 +37,6 @@ interface VolumetricsController {
   aerialPerspectiveLUT: () => VolumetricAerialPerspectiveLUTDescriptor | null;
   dispose: () => void; isDisposed: () => boolean;
 }
-
 const VOL_MAX_LIGHTS = 64;
 const VOL_UNIFORM_FLOATS = 64;
 // The first 24 floats hold frame data, then the packed ShadowCascades slot and lighting extensions.
@@ -46,7 +45,6 @@ const VOL_LIGHTING_EXTRA_FLOATS = 12;
 const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS + VOL_LIGHTING_EXTRA_FLOATS;
 const VOL_DENOISE_FLOATS = 8;
 const VOL_PARALLEL_BLOCK_SIZE = 64;
-
 (function () {
   const WGSL_FROXEL_COMMON = [
     "struct FroxelParams { invViewProj: mat4x4f, prevViewProj: mat4x4f, cameraPos: vec4f, sunDir: vec4f, sunColor: vec4f, ambientColor: vec4f, fogParams: vec4f, gridParams: vec4f, depthParams: vec4f, albedoParams: vec4f, };",
@@ -61,7 +59,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "fn froxelHenyeyGreenstein(ct: f32, g: f32) -> f32 { let gc = clamp(g, -0.88, 0.88); let g2 = gc * gc; let d = max(1e-5, 1.0 + g2 - 2.0 * gc * clamp(ct, -1.0, 1.0)); return (1.0 - g2) / (12.5663706 * d * sqrt(d)); }",
     "fn froxelIGN3(c: vec3f, f: f32) -> f32 { return fract(52.9829189 * fract(dot(c.xy + vec2f(c.z * 11.3 + f * 5.588238, c.z * 17.7 + f * 5.588238), vec2f(0.06711056, 0.00583715)))); }",
   ].join("\n");
-
   const WGSL_FROXEL_INJECT_COMPUTE = [
     WGSL_FROXEL_COMMON,
     "@group(0) @binding(0) var<uniform> params: FroxelParams;",
@@ -138,7 +135,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "let inScatter = sct * max(params.albedoParams.rgb, vec3f(0.0)) * dn; let sliceT = smoothstep(0.0, 0.08, (f32(gid.z) + 0.5) / f32(dm.z)); let opticalClamp = mix(0.82, 1.0, sliceT);",
     "textureStore(rawOut, vec3i(gid), vec4f(clamp(select(vec3f(0.0), inScatter * opticalClamp, inScatter == inScatter), vec3f(0.0), vec3f(64.0)), clamp(select(0.0, ex, ex == ex), 0.0, 64.0))); }",
   ].join("\n");
-
   const WGSL_FROXEL_CLOUD_SHADOW_COMPUTE = [
     "struct CloudShadowParams { unused: array<vec4f, 31>, cloudParams: vec4f, cloudMapping: vec4f, };",
     "@group(0) @binding(0) var<uniform> extra: CloudShadowParams;",
@@ -154,7 +150,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "  let transmittance = clamp(exp(-opticalDepth), 0.0, 1.0); textureStore(cloudOut, vec2i(gid.xy), vec4f(transmittance, transmittance, transmittance, 1.0));",
     "}",
   ].join("\n");
-
   const WGSL_FROXEL_TEMPORAL_COMPUTE = [
     WGSL_FROXEL_COMMON,
     "@group(0) @binding(0) var<uniform> params: FroxelParams; @group(0) @binding(1) var rawTex: texture_3d<f32>; @group(0) @binding(2) var historyTex: texture_3d<f32>; @group(0) @binding(3) var linearSamp: sampler; @group(0) @binding(4) var accumOut: texture_storage_3d<rgba16float, write>; @group(0) @binding(5) var<uniform> extra: FroxelExtra;",
@@ -167,7 +162,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "if (all(pu >= vec2f(0.0)) && all(pu <= vec2f(1.0)) && pw >= 0.0 && pw <= 1.0) { let pr = textureSampleLevel(historyTex, linearSamp, vec3f(pu, pw), 0.0); let densityDelta = abs(pr.a - c.a); let densityLimit = max(0.015, max(pr.a, c.a) * 0.35); let lightingDelta = length(pr.rgb - c.rgb); let lightingLimit = max(0.08, max(length(pr.rgb), length(c.rgb)) * 0.6); let historyValid = densityDelta <= densityLimit && lightingDelta <= lightingLimit; let densityAgreement = clamp(1.0 - densityDelta / max(densityLimit, 1e-5), 0.0, 1.0); let lightingAgreement = clamp(1.0 - lightingDelta / max(lightingLimit, 1e-5), 0.0, 1.0); let historyWeight = bl * min(densityAgreement, lightingAgreement) * select(0.0, 1.0, historyValid); o = mix(c, clamp(select(c, pr, pr == pr), vec4f(0.0), vec4f(64.0)), historyWeight); } }",
     "textureStore(accumOut, vec3i(gid), o); }",
   ].join("\n");
-
   const WGSL_FROXEL_RAYMARCH_COMPUTE = [
     WGSL_FROXEL_COMMON,
     "@group(0) @binding(0) var<uniform> params: FroxelParams; @group(0) @binding(1) var accumTex: texture_3d<f32>; @group(0) @binding(2) var integratedOut: texture_storage_3d<rgba16float, write>;",
@@ -182,7 +176,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "al = clamp(al + tr * sr * wt, vec3f(0.0), vec3f(64.0)); tr = clamp(tr * st, 0.0, 1.0);",
     "textureStore(integratedOut, vec3i(i32(gid.x), i32(gid.y), i32(z)), vec4f(al, tr)); } }",
   ].join("\n");
-
   const WGSL_FROXEL_RAYMARCH_PARALLEL_COMPUTE = [
     WGSL_FROXEL_COMMON,
     "@group(0) @binding(0) var<uniform> params: FroxelParams; @group(0) @binding(1) var accumTex: texture_3d<f32>; @group(0) @binding(2) var integratedOut: texture_storage_3d<rgba16float, write>;",
@@ -224,7 +217,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "  workgroupBarrier();",
     "} }",
   ].join("\n");
-
   const WGSL_FROXEL_DENOISE_XY_COMPUTE = [
     WGSL_FROXEL_COMMON,
     "struct FroxelDenoiseParams { cfg: vec4f, flags: vec4f, };",
@@ -267,12 +259,10 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "let filtered = clamp(sum / max(wsum, 1e-5), vec4f(0.0), vec4f(64.0));",
     "textureStore(dstOut, vec3i(gid), mix(c, filtered, strength)); }",
   ].join("\n");
-
   const WGSL_FROXEL_FULLSCREEN_VERTEX = [
     "struct FroxelVertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f };",
     "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> FroxelVertexOut { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return FroxelVertexOut(vec4f(p[i], 0.0, 1.0), vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5)); }",
   ].join("\n");
-
   const WGSL_FROXEL_COMPOSITE_FRAGMENT = [
     WGSL_FROXEL_COMMON,
     "@group(0) @binding(0) var<uniform> params: FroxelParams; @group(0) @binding(1) var sceneColorTex: texture_2d<f32>; @group(0) @binding(2) var depthTex: texture_depth_2d; @group(0) @binding(3) var integratedTex: texture_3d<f32>; @group(0) @binding(4) var linearSamp: sampler;",
@@ -285,7 +275,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "let fog = textureSampleLevel(integratedTex, linearSamp, vec3f(uv, w), 0.0);",
     "return vec4f(clamp(select(vec3f(0.0), sc.rgb, sc.rgb == sc.rgb), vec3f(0.0), vec3f(1024.0)) * clamp(select(1.0, fog.a, fog.a == fog.a), 0.0, 1.0) + clamp(select(vec3f(0.0), fog.rgb, fog.rgb == fog.rgb), vec3f(0.0), vec3f(64.0)), clamp(select(1.0, sc.a, sc.a == sc.a), 0.0, 1.0)); }",
   ].join("\n");
-
   // Packing helpers live below the IIFE (module-scoped inside postfx-webgpu) to keep the IIFE complexity bounded.
   function createVolumetrics(deviceOrResources: any, opts?: VolumetricsCreateOptions): VolumetricsController {
     const resolveDevice = (): any => (typeof deviceOrResources === "function" ? deviceOrResources().device : (deviceOrResources.device || deviceOrResources));
@@ -295,7 +284,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     const extraFloats = new Float32Array(VOL_EXTRA_FLOATS);
     const lightFloats = new Float32Array(VOL_MAX_LIGHTS * 12);
     const denoiseFloats = new Float32Array(VOL_DENOISE_FLOATS);
-
     let disposed = false, grid: [number, number, number] = volNormalizeGrid(defaultCfg), fc = 0, hi = 0;
     let lastFrame: VolumetricsFrameInput | undefined;
     let lastConfig: VolumetricConfigInput = defaultCfg;
@@ -311,7 +299,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     let bgR: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgRD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
     let bgRP: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgRPD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
     let bgC: VolBGCache = { bg: null, keys: [] }, bgCloud: VolBGCache = { bg: null, keys: [] };
-
     function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgD[0], bgD[1], bgR[0], bgR[1], bgRD[0], bgRD[1], bgRP[0], bgRP[1], bgRPD[0], bgRPD[1], bgC, bgCloud]) { c.bg = null; c.keys = []; } }
     const tu = volTextureUsage();
     function mk3d(device: any, name: string, g: [number, number, number], extra: number) {
@@ -370,7 +357,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       const res = volEnsureCompositeResources(device, prefix, format, { cL, cP, cFmt });
       cL = res.cL; cP = res.cP; cFmt = res.cFmt;
     }
-
     function dispatchComputePasses(device: any, encoder: any, inlineTiming: boolean, frame: VolumetricsFrameInput | undefined, cfg: VolumetricConfigInput): void {
       const tsMap = frame?.timestampWrites, readHist = hV[hi]!, writeHist = hV[hi ^ 1]!;
       const gx4 = Math.ceil(grid[0] / 4), gy4 = Math.ceil(grid[1] / 4), gz4 = Math.ceil(grid[2] / 4);
@@ -405,7 +391,6 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       }
       hi ^= 1;
     }
-
     return {
       prepare: (outputFormat: string = "rgba16float") => {
         if (disposed) return;
@@ -458,14 +443,12 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       isDisposed: () => disposed,
     };
   }
-
   function volBuildPublishedLUT(disposed: boolean, intV: any, grid: [number, number, number], lastConfig: VolumetricConfigInput, lastFrame: VolumetricsFrameInput | undefined, fc: number) {
     if (disposed || !intV) return null;
     const descriptor = volCreateAerialPerspectiveLUTDescriptor(intV, grid, lastConfig, lastFrame, fc);
     volPublishAerialPerspectiveLUT(descriptor);
     return descriptor;
   }
-
   (window as any).__gosx_scene3d_volumetrics_wgpu_api = {
     WGSL_FROXEL_INJECT_COMPUTE,
     WGSL_FROXEL_CLOUD_SHADOW_COMPUTE,
@@ -484,13 +467,11 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     createVolumetrics,
   };
 })();
-
 function volClamp(v: unknown, lo: number, hi: number, def: number): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return def;
   return Math.min(hi, Math.max(lo, n));
 }
-
 function volNormalizeGrid(cfg: VolumetricConfigInput, device?: any): [number, number, number] {
   const max3D = device?.limits?.maxTextureDimension3D || 256;
   const gw = Math.min(max3D, 512, Math.max(8, (cfg.gridWidth || 160) | 0));
@@ -504,13 +485,11 @@ function volNormalizeGrid(cfg: VolumetricConfigInput, device?: any): [number, nu
   const scale = Math.cbrt(budget / count);
   return [Math.floor(gw * scale), Math.floor(gh * scale), Math.floor(gd * scale)];
 }
-
 function volWriteVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number], lo: number = -1e6, hi: number = 1e6): void {
   dst[offset] = v ? volClamp(v[0], lo, hi, def[0]) : def[0];
   dst[offset + 1] = v ? volClamp(v[1], lo, hi, def[1]) : def[1];
   dst[offset + 2] = v ? volClamp(v[2], lo, hi, def[2]) : def[2];
 }
-
 function volWriteNormVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number]): void {
   volWriteVec3(dst, offset, v, def);
   let x = dst[offset]!, y = dst[offset + 1]!, z = dst[offset + 2]!, lenSq = x * x + y * y + z * z;
@@ -518,12 +497,10 @@ function volWriteNormVec3(dst: Float32Array, offset: number, v: number[] | undef
   const invLen = 1 / Math.sqrt(Math.max(lenSq, 1e-12));
   dst[offset] = x * invLen; dst[offset + 1] = y * invLen; dst[offset + 2] = z * invLen;
 }
-
 function volSkyViews(frame: VolumetricsFrameInput | undefined, fb: any): [any, any, boolean] {
   const st = frame?.skyTransmittanceLUT || frame?.skyTransmittanceView, sv = frame?.skyMultiScatteringLUT || frame?.skyViewLUT || frame?.skyScatteringView || frame?.skyAerialLUT;
   return [st || fb, sv || fb, Boolean(st && sv)];
 }
-
 function volCascadeSplits(source: ArrayLike<number> | undefined, offset: number, count: number, near: number, far: number): [number, number, number, number] {
   const active = Math.max(0, Math.min(4, Math.floor(count)));
   let valid = Boolean(source && source.length >= offset + active && active > 0);
@@ -539,7 +516,6 @@ function volCascadeSplits(source: ArrayLike<number> | undefined, offset: number,
   }
   return result;
 }
-
 function volPackParams(
   out: Float32Array,
   extra: Float32Array,
@@ -600,7 +576,6 @@ function volPackParams(
   extra[22] = volSkyViews(frame, null)[2] ? 1 : 0; extra[23] = vc(frame?.skyLUTStrength, 0, 4, 1);
   volPackLightingExtensions(extra, frame, frameCounter);
 }
-
 function volPackLightingExtensions(extra: Float32Array, frame: VolumetricsFrameInput | undefined, frameCounter: number = 0): void {
   const cloud = frame?.cloudShadowMetadata;
   const wind = cloud?.wind || [0, 0];
@@ -617,7 +592,6 @@ function volPackLightingExtensions(extra: Float32Array, frame: VolumetricsFrameI
   extra[135] = volClamp(frame?.giAmbientIntensity, 0, 16, 1);
   for (let i = 132; i < 135; i++) extra[i] *= extra[135]!;
 }
-
 function volCreateAerialPerspectiveLUTDescriptor(
   view: any,
   grid: [number, number, number],
@@ -647,13 +621,11 @@ function volCreateAerialPerspectiveLUTDescriptor(
     } : null,
   };
 }
-
 let sharedAerialPerspectiveLUT: VolumetricAerialPerspectiveLUTDescriptor | null = null;
 function volPublishAerialPerspectiveLUT(descriptor: VolumetricAerialPerspectiveLUTDescriptor): void {
   sharedAerialPerspectiveLUT = descriptor;
   if (typeof window !== "undefined") (window as any).__gosx_scene3d_aerial_perspective_lut = descriptor;
 }
-
 function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undefined): void {
   out.fill(0);
   if (!lights?.length) return;
@@ -668,9 +640,7 @@ function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undef
     out[b + 11] = k === "directional" ? 3 : (k === "spot" ? Math.cos(vc(l.spotAngle, 0.05, Math.PI, Math.PI * 0.25)) : 2);
   }
 }
-
 interface VolBGCache { bg: any; keys: any[]; }
-
 function volBindGroup(device: any, cache: VolBGCache, layout: any, resources: any[], params: any, lights: any) {
   if (cache.bg && cache.keys[0] === layout && resources.every((r, i) => cache.keys[i + 1] === r)) return cache.bg;
   cache.keys = [layout].concat(resources);
@@ -727,13 +697,7 @@ function volEnsureCompositeResources(device: any, prefix: string, format: string
   cFmt = format;
   return { cL, cP, cFmt };
 }
-function volEnsureDenoiseResources(
-  device: any,
-  prefix: string,
-  tu: any,
-  g: [number, number, number],
-  cur: { dBuf: any; dBufBinding: any; fbD: any; fbDV: any; dL: any; dP: any; dnT: any; dnV: any }
-) {
+function volEnsureDenoiseResources(device: any, prefix: string, tu: any, g: [number, number, number], cur: { dBuf: any; dBufBinding: any; fbD: any; fbDV: any; dL: any; dP: any; dnT: any; dnV: any }) {
   let { dBuf, dBufBinding, fbD, fbDV, dL, dP, dnT, dnV } = cur;
   if (!dP) {
     const bu = volBufferUsage();
@@ -753,11 +717,7 @@ function volEnsureDenoiseResources(
   }
   return { dBuf, dBufBinding, fbD, fbDV, dL, dP, dnT, dnV };
 }
-function volRunComputePass(
-  encoder: any,
-  ctx: { device: any; prefix: string; inlineTiming: boolean; tsMap: any; pBuf: any; lBuf: any },
-  desc: { name: string; pipeline: any; layout: any; cache: VolBGCache; resources: any[]; workgroups: [number, number, number] }
-): void {
+function volRunComputePass(encoder: any, ctx: { device: any; prefix: string; inlineTiming: boolean; tsMap: any; pBuf: any; lBuf: any }, desc: { name: string; pipeline: any; layout: any; cache: VolBGCache; resources: any[]; workgroups: [number, number, number] }): void {
   const passDesc: any = { label: ctx.prefix + desc.name };
   const ts = ctx.tsMap?.[desc.name];
   if (ts && !ctx.inlineTiming) passDesc.timestampWrites = ts;
@@ -772,10 +732,5 @@ function volParallelIntegrationPlan(grid: [number, number, number], blockSize: n
   let normalized = 16;
   while (normalized * 2 <= requested) normalized *= 2;
   const g: [number, number, number] = [Math.max(1, grid[0] | 0), Math.max(1, grid[1] | 0), Math.max(1, grid[2] | 0)];
-  return {
-    blockSize: normalized,
-    blockCount: Math.max(1, Math.ceil(g[2] / normalized)),
-    grid: g,
-    workgroups: [g[0], g[1], 1],
-  };
+  return { blockSize: normalized, blockCount: Math.max(1, Math.ceil(g[2] / normalized)), grid: g, workgroups: [g[0], g[1], 1] };
 }

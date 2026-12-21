@@ -20,7 +20,7 @@ function readSceneSource(relativePath: string): string {
   return fs.readFileSync(path.join(repoRoot, relativePath), "utf8");
 }
 
-function loadVisBufferContext(): vm.Context {
+function loadVisBufferContext(): ReturnType<typeof vm.createContext> {
   const relativePath = "client/runtime/scene3d/visbuffer-wgpu.ts";
   const source = readSceneSource(relativePath);
   const output = stripTypeScriptTypes(source, { mode: "strip" });

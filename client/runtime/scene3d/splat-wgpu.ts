@@ -324,6 +324,7 @@ export function createWebGPUSplatPass(
   let latestCullInput: { viewProj: Float64Array; view: Float64Array; focal: Float64Array; viewport: Float64Array; count: number; ranges?: SplatPageRange[] } | null = null;
 
   const visibleCountBuffer = makeBuffer('gaussian-splat-visible-count', 4, storage | copyDst | usage('COPY_SRC', 4));
+  let visibleReadbackCursor = 0;
   const visibleReadbacks = Array.from({ length: 2 }, (_, index) => ({
     buffer: makeBuffer(`gaussian-splat-visible-readback-${index}`, 4, usage('MAP_READ', 1) | copyDst),
     pending: false,

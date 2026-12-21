@@ -389,95 +389,36 @@
         return { canvas, worker: null, backend: backend || "main-thread", fallbackReason: "", ownsCanvas: false, failed: false, ready: Promise.resolve(false) };
       }
       const mainThreadBackend = backend === "webgpu-worker" ? "webgpu" : "webgl";
-      let worker: any = null;
-      let resolveReady: (ready: boolean) => void = () => {};
-      let resolveDisposed: (() => void) | null = null;
-      let readyTimer: ReturnType<typeof setTimeout> | null = null;
-      let disposeTimer: ReturnType<typeof setTimeout> | null = null;
-      const route: any = {
-        canvas, worker: null, backend, fallbackBackend: mainThreadBackend, fallbackReason: "", ownsCanvas: false, failed: false, readyState: false, sequence: 0,
-        ready: new Promise<boolean>(resolve => { resolveReady = resolve; }),
-      };
-      const finishReady = (ready: boolean): void => {
-        if (readyTimer) clearTimeout(readyTimer);
-        readyTimer = null;
-        route.readyState = ready;
-        resolveReady(ready);
-      };
-      const fail = (error: any): void => {
-        if (route.failed) return;
-        route.failed = true;
-        route.fallbackReason = "offscreen-worker-error";
-        finishReady(false);
-        try { route.onFailure?.(error); } catch (_fallbackError) {}
-      };
-      const onMessage = (event: any): void => {
-        const message = event?.data;
-        if (message?.type === "ready") { finishReady(true); return; }
-        if (message?.type === "disposed") { resolveDisposed?.(); return; }
-        if (message?.type === "error") fail(message.error || new Error("offscreen worker failed"));
-      };
-      const onError = (event: any): void => {
-        event?.preventDefault?.();
-        fail(event?.error || new Error(event?.message || "offscreen worker failed"));
-      };
+      let worker: any = null, resolveReady: (ready: boolean) => void = () => {}, resolveDisposed: (() => void) | null = null;
+      let readyTimer: ReturnType<typeof setTimeout> | null = null, disposeTimer: ReturnType<typeof setTimeout> | null = null;
+      const route: any = { canvas, worker: null, backend, fallbackBackend: mainThreadBackend, fallbackReason: "", ownsCanvas: false, failed: false, readyState: false, sequence: 0, ready: new Promise<boolean>(r => { resolveReady = r; }) };
+      const finishReady = (ready: boolean): void => { if (readyTimer) clearTimeout(readyTimer); readyTimer = null; route.readyState = ready; resolveReady(ready); };
+      const fail = (error: any): void => { if (route.failed) return; route.failed = true; route.fallbackReason = "offscreen-worker-error"; finishReady(false); try { route.onFailure?.(error); } catch (_e) {} };
+      const onMessage = (ev: any): void => { const m = ev?.data; if (m?.type === "ready") finishReady(true); else if (m?.type === "disposed") resolveDisposed?.(); else if (m?.type === "error") fail(m.error || new Error("offscreen worker failed")); };
+      const onError = (ev: any): void => { ev?.preventDefault?.(); fail(ev?.error || new Error(ev?.message || "offscreen worker failed")); };
+      const post = (msg: any): boolean => { if (!route.readyState || route.failed) return false; try { worker.postMessage(msg); return true; } catch (e) { fail(e); return false; } };
       route.dispose = (): Promise<void> => new Promise(resolve => {
-        let settled = false;
-        const finish = (): void => {
-          if (settled) return;
-          settled = true;
-          if (disposeTimer) clearTimeout(disposeTimer);
-          disposeTimer = null;
-          resolveDisposed = null;
-          resolve();
-        };
-        resolveDisposed = finish;
-        disposeTimer = setTimeout(finish, 500);
-        try { worker.postMessage({ type: "control", command: "dispose" }); } catch (_postError) { finish(); }
+        let settled = false; const finish = (): void => { if (settled) return; settled = true; if (disposeTimer) clearTimeout(disposeTimer); disposeTimer = null; resolveDisposed = null; resolve(); };
+        resolveDisposed = finish; disposeTimer = setTimeout(finish, 500);
+        try { worker.postMessage({ type: "control", command: "dispose" }); } catch (_e) { finish(); }
       });
       try {
-        const WorkerConstructor = typeof Worker === "undefined" ? null : Worker;
-        const transferCanvas = canvas && canvas.transferControlToOffscreen;
+        const WorkerCtor = typeof Worker === "undefined" ? null : Worker, transfer = canvas && canvas.transferControlToOffscreen;
         const workerURL = props.offscreenWorkerURL || (window as any).__gosx_runtime_api?.scene3DOffscreenWorkerURL;
-        if (!WorkerConstructor || typeof transferCanvas !== "function" || !workerURL) {
-          return { ...route, backend: mainThreadBackend, fallbackReason: "offscreen-worker-unavailable" };
-        }
-        worker = new WorkerConstructor(workerURL, { type: "module", name: "gosx-scene3d-offscreen" });
-        route.worker = worker;
-        worker.addEventListener("message", onMessage);
-        worker.addEventListener("error", onError);
-        worker.addEventListener("messageerror", onError);
-        const offscreenCanvas = transferCanvas.call(canvas);
-        route.ownsCanvas = true;
+        if (!WorkerCtor || typeof transfer !== "function" || !workerURL) return { ...route, backend: mainThreadBackend, fallbackReason: "offscreen-worker-unavailable" };
+        worker = new WorkerCtor(workerURL, { type: "module", name: "gosx-scene3d-offscreen" }); route.worker = worker;
+        worker.addEventListener("message", onMessage); worker.addEventListener("error", onError); worker.addEventListener("messageerror", onError);
+        const offscreenCanvas = transfer.call(canvas); route.ownsCanvas = true;
         readyTimer = setTimeout(() => fail(new Error("offscreen worker ready timed out")), 3000);
         worker.postMessage({ type: "init", canvas: offscreenCanvas, options: { backend } }, [offscreenCanvas]);
-        route.sendFrame = (sequence: number, timestamp: number, payload: any): boolean => {
-          if (!route.readyState || route.failed) return false;
-          try { worker.postMessage({ type: "frame", sequence, timestamp, payload }); return true; }
-          catch (error) { fail(error); return false; }
-        };
-        route.sendResize = (width: number, height: number, pixelRatio: number): boolean => {
-          if (!route.readyState || route.failed) return false;
-          try { worker.postMessage({ type: "resize", width, height, pixelRatio }); return true; }
-          catch (error) { fail(error); return false; }
-        };
-        route.sendInput = (event: string, payload: any): boolean => {
-          if (!route.readyState || route.failed) return false;
-          try { worker.postMessage({ type: "input", event, payload }); return true; }
-          catch (error) { fail(error); return false; }
-        };
+        route.sendFrame = (sequence: number, timestamp: number, payload: any): boolean => post({ type: "frame", sequence, timestamp, payload });
+        route.sendResize = (width: number, height: number, pixelRatio: number): boolean => post({ type: "resize", width, height, pixelRatio });
+        route.sendInput = (event: string, payload: any): boolean => post({ type: "input", event, payload });
         return route;
       } catch (error) {
         finishReady(false);
-        if (!route.ownsCanvas) {
-          try { worker?.terminate(); } catch (_terminateError) {}
-          route.worker = null;
-        }
-        return {
-          ...route, canvas: route.ownsCanvas ? createSceneMountCanvas() : canvas,
-          ownsCanvas: route.ownsCanvas, backend: mainThreadBackend,
-          fallbackReason: "offscreen-worker-init-failed", error,
-        };
+        if (!route.ownsCanvas) { try { worker?.terminate(); } catch (_e) {} route.worker = null; }
+        return { ...route, canvas: route.ownsCanvas ? createSceneMountCanvas() : canvas, ownsCanvas: route.ownsCanvas, backend: mainThreadBackend, fallbackReason: "offscreen-worker-init-failed", error };
       }
     }
     async function sceneDisposeOffscreenWorker(): Promise<void> {
@@ -2582,7 +2523,6 @@
 	      mount.addEventListener("gosx:scene3d:commands", onMountCommands);
       mount.addEventListener("gosx:scene3d:frame-cancel", cancelSceneFrameRequest);
 	    }
-
 	    let lastPublishedCamera: any = null;
     // A camera with TransitionMS eases to its pose; any other camera cuts (sceneCameraMover, mount-controls.ts).
     const cameraMover = sceneCameraMover({ state: sceneState, current: currentMountedSceneCamera, cut: setMountedSceneCamera, reduced: () => motion.reducedMotion, alive: () => !disposed });
@@ -2592,7 +2532,6 @@
     let applyingSignalSelection = false;
     let lastAppliedGizmoMode: any = null;
     let applyingSignalGizmoMode = false;
-
     // Per-mount memory of the last string this render loop itself wrote to
     // a given `data-gosx-scene3d-*` telemetry attribute. setAttrValue()
     // already skips the DOM write when the value is unchanged, but it still
@@ -2603,14 +2542,12 @@
     // creates a fresh closure (and therefore a fresh, empty cache), so the
     // first publish after mount or remount always re-syncs the DOM.
     const lastPublishedFrameAttrs = Object.create(null);
-
     //
     function publishSceneFrameAttr(name: any, value: any) {
       if (lastPublishedFrameAttrs[name] === value) return;
       lastPublishedFrameAttrs[name] = value;
       setAttrValue(mount, name, value);
     }
-
     // syncMountedSceneGizmoHelpers is the shared live-update pass for
     // TransformControls helper meshes (Mesh.GizmoHelper / gizmoHelper:true;
     // see scene.go's lowerTransformControls). Re-run after either the
@@ -2658,7 +2595,6 @@
         }
       }
     }
-
     function applyMountedSceneSelection(selectedID: any) {
       const id = typeof selectedID === "string" ? selectedID : "";
       if (id === lastAppliedSelectionID) return;
@@ -2672,7 +2608,6 @@
       syncMountedSceneGizmoHelpers();
       scheduleRender("signal-selection");
     }
-
     // applyMountedSceneGizmoMode drives the TransformControls gizmo live off
     // Props.GizmoInputSignal, delegating to syncMountedSceneGizmoHelpers
     // (which also accounts for the current selection) for the actual
@@ -2687,13 +2622,11 @@
       applyingSignalGizmoMode = false;
       scheduleRender("signal-gizmo-mode");
     }
-
     function mountedSceneController(): any { return sceneControlHandle && sceneControlHandle.controller; }
     function currentMountedSceneCamera(sourceCamera?: any) {
       return sceneRenderCamera(sceneViewportCamera(sceneCurrentControlCamera(
         mountedSceneController(), sourceCamera || readSceneSourceCamera(), sceneState._scrollCamera), sceneState.camera, viewport));
     }
-
     function currentMountedSceneOrbitState() {
       const controller = sceneControlHandle?.controller;
       if (!controller || controller.mode !== "orbit") {
@@ -2717,7 +2650,6 @@
         pitch: sceneNumber(orbit.pitch, 0),
       };
     }
-
     function publishMountedSceneCamera(camera: any, reason: any) {
       const nextCamera = sceneRenderCamera(camera);
       if (lastPublishedCamera && sceneCameraEquivalent(lastPublishedCamera, nextCamera)) {
@@ -2733,9 +2665,7 @@
         queueInputSignal(props.cameraOutputSignal, nextCamera);
       }
     }
-
     function applyMountedSceneCamera(camera: any, reason?: string) { return sceneIsPlainObject(camera) && cameraMover.apply(camera, reason); }
-
     function setMountedSceneCamera(camera: any, reason: any) {
       if (!sceneIsPlainObject(camera)) {
         return false;
@@ -2822,7 +2752,6 @@
     // mirroring the fight demo's own lastFeedbackSeq check in 30-tail.js's
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
-
     function applySceneHubEvent(eventName: any, data: any, reason: any) {
       const cameraChanged = sceneApplyCameraLiveEvent(sceneState, data);
       if (cameraChanged) {
@@ -2835,7 +2764,6 @@
         scheduleRender(reason || "hub-event");
       }
     }
-
     // applySceneAudioCue is the dedicated "audio" hub-event delivery path
     // documented on scene.AudioCue (scene/audio.go): it lets any
     // server-driven scene fire a sample-clip or synth cue independent of
@@ -2887,7 +2815,6 @@
         arcadeAudio.play(name, synthOptions);
       }
     }
-
     function flushPendingMotionEvent() {
       pendingMotionHandle = null;
       if (disposed || !pendingMotionData) {
@@ -2898,7 +2825,6 @@
       pendingMotionData = null;
       applySceneHubEvent("motion", data, "hub-motion");
     }
-
     const sceneHubListener = function(event: any) {
       if (disposed) {
         return;
@@ -2921,7 +2847,6 @@
       applySceneHubEvent(detail.event, detail.data, "hub-event");
     };
     document.addEventListener("gosx:hub:event", sceneHubListener);
-
     let unsubCameraSignal: any = null;
     if (typeof props.cameraInputSignal === "string" && props.cameraInputSignal) {
       unsubCameraSignal = gosxSubscribeSharedSignal(props.cameraInputSignal, function(value: any) {
@@ -2946,7 +2871,6 @@
         applyMountedSceneGizmoMode(mode || "");
       }, { immediate: false });
     }
-
     // Viewport observer fires on canvas/mount resize. Mark dirty so
     // renderFrame re-measures the rect on the next tick — this is the
     // one place we genuinely need a fresh getBoundingClientRect.
@@ -3046,7 +2970,6 @@
           },
         })
       : function() {};
-
     // Transform motion remains opt-in on the JS scene-state path. Shared engine
     // bundles already include transforms evaluated by client/vm and return earlier.
     function applyWasmMotionFrame(timeSeconds: any) {
@@ -3100,18 +3023,15 @@
       }
       if (cmds.length > 0) applySceneCommands(sceneState, cmds);
     }
-
     function sceneMotionProgram(name: any) {
       const value = (props.scene || props)[name];
       return typeof value === "string" ? value.trim() : "";
     }
-
     function releaseMaterialMotion(nextHandle = 0) {
       if (wasmMatMotionHandle >= 1) window.__gosx_motion_unload?.(wasmMatMotionHandle);
       wasmMatMotionHandle = nextHandle;
       wasmMatMotionTargetRefs = wasmMatMotionPropRefs = wasmMatMotionF64 = wasmMatMotionU8 = null;
     }
-
     // Sample native material tracks before bundle creation so Selena sees the
     // current uniforms. Absolute-time sampling permits a buffer grow and retick.
     function applyWasmMaterialMotionFrame(timeSeconds: any) {
@@ -3170,7 +3090,6 @@
         }
       }
     }
-
     function publishReady() {
       if (readySent || disposed) {
         return;
@@ -3179,7 +3098,6 @@
       setAttrValue(mount, readyAttr, "true");
       publishMounted();
     }
-
     function publishMounted() {
       if (mountedSent || disposed) return;
       mountedSent = true;
@@ -3195,7 +3113,6 @@
         models: sceneModels(props).length,
       });
     }
-
     // sceneFrameHasContent mirrors maybeEmitRenderEmpty's notion of a
     // drawable frame: legacy verts, surfaces, or a modern PBR mesh/instance
     // list on the bundle, else declared points/objects on sceneState (the
@@ -3219,7 +3136,6 @@
       }
       return Array.isArray(sceneState.objects) && sceneState.objects.length > 0;
     }
-
     function publishRevealed(bundle: any) {
       if (revealSent || disposed || !sceneFrameHasContent(bundle)) {
         return;
@@ -3230,7 +3146,6 @@
         document.documentElement.classList.add(revealClass);
       }
     }
-
     function finishScenePerfMeasure(name: string) {
       const start = name + "-start", end = name + "-end";
       performance.mark(end);
@@ -3238,7 +3153,6 @@
       performance.clearMarks(start);
       performance.clearMarks(end);
     }
-
     function renderMountedFrame(bundle: any, now: number, frameStart: number, checkEmpty = false) {
       if (sceneWorkerRoute.ownsCanvas && sceneWorkerRoute.sendFrame?.(++sceneWorkerRoute.sequence, now, { bundle, reason: lastRenderReason || "animation" })) {
         syncSceneNodeSentinels(bundle);
@@ -3274,7 +3188,6 @@
       }
       scheduleNextAnimationFrame();
     }
-
     function renderFrame(now: any, reason?: any) {
       if (initPending) {
         initReason = reason || initReason || "refresh";
@@ -3432,7 +3345,6 @@
       if (perfEnabled) finishScenePerfMeasure("scene3d-bundle");
       renderMountedFrame(latestBundle, now, frameStart, true);
     }
-
     function maybeEmitRenderEmpty(bundle: any) {
       if (!sceneRendererRecentlySwapped) {
         return;
@@ -3476,7 +3388,6 @@
         sceneInstances: instanceCount,
       });
     }
-
     // scheduleCanvasBlankProbe: readback-based blank-canvas diagnostics are
     // deliberately opt-in. Canvas serialization/readPixels can force GPU
     // synchronization and has caused context loss in active scenes.
@@ -3525,7 +3436,6 @@
         });
       });
     }
-
     // The handler above is attached at Promise creation, so awaiting here is
     // safe even when loading, instantiation, skin setup, or status listeners
     // fail. The mount continues with the prior committed generation (or no
@@ -3539,7 +3449,6 @@
       scenePrimeInitialTransitions(sceneState, motion.reducedMotion, 0);
     }
     setAttrValue(mount, sceneAttr("first-frame"), renderBeforeModels ? "before-models" : "after-models");
-
     // Defer the first Scene3D render until after a first-paint boundary.
     function scheduleInitialRender() {
       if (disposed) return;
@@ -3555,7 +3464,6 @@
       });
     }
     scheduleInitialRender();
-
     // Progressive: upgrade from preview to full resolution after first paint.
     if (sceneDecompressAPIFunction("sceneUpgradeProgressive") && props.compression && props.compression.progressive) {
       scheduleSceneIdleTask(function() {
@@ -3570,7 +3478,6 @@
         }
       }, sceneCompressionProgressiveDelay(props));
     }
-
     if (Array.isArray(sceneState._deferredPostEffects) && sceneState._deferredPostEffects.length > 0) {
       scheduleSceneIdleTask(function() {
         sceneState.postEffects = sceneState._deferredPostEffects;
@@ -3587,7 +3494,6 @@
         }
       }, sceneDeferredPostFXDelay(props));
     }
-
     // Scroll-driven camera: scroll input should be visible immediately even
     // when an animated scene already has a frame loop running.
     var scrollHandler: any = null;
@@ -3625,7 +3531,6 @@
       }
       sceneAdvanceScrollCamera(sceneState._scrollCamera);
     }
-
     function applyProgressiveSceneModels(models: any) {
       const result = applySceneCommands(sceneState, [{ kind: 10, data: { models } }]);
       applyScenePostFXState(mount, sceneState);
@@ -3649,7 +3554,6 @@
         stale: false,
       });
     }
-
     function sceneCommandsSetModels(commands: any) {
       if (!Array.isArray(commands)) return false;
       for (let index = 0; index < commands.length; index += 1) {
@@ -3659,7 +3563,6 @@
       }
       return false;
     }
-
     function scheduleMountedProgressiveModelLifecycle(initialHydration: any) {
       return scheduleSceneProgressiveModelLifecycle(sceneState, mount, initialHydration, applyProgressiveSceneModels, {
         canRender: sceneCanRender,
@@ -3671,7 +3574,6 @@
         },
       });
     }
-
     function applyMountedSceneCommands(commands: any, reason: any) {
       const setModelsCommands = sceneCommandsSetModels(commands);
       if (setModelsCommands) {
@@ -3712,7 +3614,6 @@
       }
       return Promise.resolve({ applied: true });
     }
-
     handle = {
       getAnimationClock() { return {timeSeconds: clockSeconds, paused: animationPaused, pending: clockSubmission.submitted !== clockSubmission.requested}; },
       setAnimationClock(c: any) {
@@ -3897,7 +3798,6 @@
       resetCamera() { return sceneControlHandle && sceneControlHandle.reset ? (sceneControlHandle.reset(), true) : false; },
       dispose: disposeMountedScene,
     };
-
     if(experience){
       publishMetrics=experience.metrics(props.metricsSignal,()=>sceneRendererFrameTiming(renderer,renderTiming));
       dayCycle=experience.cycle(props.dayCycle,sceneState,{light:hashLightContent,environment:hashEnvironmentContent});
@@ -3905,7 +3805,6 @@
     }
     (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
-
     async function disposeMountedScene() { if (disposed) return;
       disposed = true;
       await sceneDisposeOffscreenWorker();
@@ -4062,7 +3961,6 @@
     bindSceneAnimationToggle();
     return handle;
   });
-
 // -----------------------------------------------------------------------
 // Adaptive frame pacing ("vsync-divisor") — pure decision helpers.
 // This opt-in policy chooses an integer display-tick divisor for even pacing.
@@ -4070,7 +3968,6 @@
 // The divisor policy instead favors uniform presentation intervals and may
 // run below the cap. Render cost selects k in [1,4]; an authored cap can
 // require a larger divisor. The mount owns all mutable state.
-
 // sceneFramePacingMedianOf3 is a robust median of the three most recent
 // raw requestAnimationFrame tick deltas (milliseconds). A single implausible
 // delta -- a dropped frame, a GC pause, or the one big gap a hidden tab
@@ -4081,7 +3978,6 @@ function sceneFramePacingMedianOf3(a = 0, b = 0, c = 0) {
   var hi = Math.max(a, b, c);
   return a + b + c - lo - hi;
 }
-
 // sceneFramePacingBlendVsync folds one new median-sampled tick delta into
 // the running vsync-interval estimate. The estimate snaps directly to the
 // first real sample (no data yet), then blends slowly afterward so a
@@ -4094,7 +3990,6 @@ function sceneFramePacingBlendVsync(estimateMS = 0, sampleMS = 0) {
   if (!(estimateMS > 0)) return sampleMS;
   return estimateMS * 0.85 + sampleMS * 0.15;
 }
-
 // sceneFramePacingBlendCost folds one measured renderFrame wall-clock
 // sample (milliseconds) into the running render-cost estimate (an EWMA).
 // Only a caller that actually rendered this tick has a sample to offer.
@@ -4103,7 +3998,6 @@ function sceneFramePacingBlendCost(estimateMS = 0, sampleMS = 0) {
   if (!(estimateMS > 0)) return sampleMS;
   return estimateMS * 0.75 + sampleMS * 0.25;
 }
-
 // sceneFramePacingCandidateK returns the smallest integer k in [1,4] such
 // that k display intervals cover the measured render cost with a 10%
 // margin (k * vsyncMS >= costMS * 1.1). Either measurement missing (not
@@ -4116,7 +4010,6 @@ function sceneFramePacingCandidateK(vsyncMS = 0, costMS = 0) {
   if (vsyncMS * 3 >= budget) return 3;
   return 4;
 }
-
 // sceneFramePacingMinKForInterval returns the smallest k whose resulting
 // frame interval (k display ticks) is at or above minIntervalMS -- the
 // floor that keeps the paced rate at or below an authored
@@ -4134,7 +4027,6 @@ function sceneFramePacingMinKForInterval(vsyncMS = 0, minIntervalMS = 0) {
   if (!(vsyncMS > 0) || !(minIntervalMS > 0)) return 1;
   return Math.max(1, Math.ceil(minIntervalMS / vsyncMS));
 }
-
 // sceneFramePacingObserveCandidate tracks how many consecutive ticks the
 // raw candidate k (see sceneFramePacingCandidateK/MinKForInterval) has held
 // the SAME value. Any change resets the streak to 1, so a candidate that
@@ -4146,7 +4038,6 @@ function sceneFramePacingObserveCandidate(pendingK = 1, pendingStreak = 0, candi
   }
   return { pendingK: candidateK, pendingStreak: 1 };
 }
-
 // sceneFramePacingCommitK is the hysteresis gate: the active k only moves
 // to a new candidate once that candidate has been the stable raw proposal
 // for commitStreak consecutive ticks (default 12, about a fifth of a
@@ -4156,7 +4047,6 @@ function sceneFramePacingCommitK(activeK = 1, pendingK = 1, pendingStreak = 0, c
   if (pendingK === activeK) return activeK;
   return pendingStreak >= commitStreak ? pendingK : activeK;
 }
-
 // sceneFramePacingObserveTickGate is the TICK COUNTER render gate: it
 // counts real rAF ticks since the last render and fires once that count
 // reaches the active k, then resets to zero. Because the comparison always
@@ -4166,7 +4056,6 @@ function sceneFramePacingObserveTickGate(ticksSinceRender = 0, activeK = 1) {
   var next = ticksSinceRender + 1;
   return { shouldRender: next >= activeK, ticksSinceRender: next >= activeK ? 0 : next };
 }
-
 // sceneFramePacingAdvanceOnTick composes the helpers above into the one
 // call scheduleNextAnimationFrame's rAF callback makes per tick. Every
 // argument is the governor's OWN state going in (see the framePacing*

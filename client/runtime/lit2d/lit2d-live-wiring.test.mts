@@ -126,7 +126,7 @@ test("uploaded UI texture is bound and alpha-composited over the lit scene", asy
 
     const uploadedUI = gpu.textureWrites.find(({ destination }) => "origin" in destination);
     assert.ok(uploadedUI, "dirty UI bytes are uploaded");
-    assert.deepEqual(uploadedUI.destination.origin, { x: 2, y: 3 });
+    assert.deepEqual(uploadedUI!.destination.origin, { x: 2, y: 3 });
     const overlay = gpu.passes[1]!;
     const attachment = (overlay.descriptor.colorAttachments as Array<Record<string, unknown>>)[0]!;
     assert.equal(attachment.loadOp, "load", "UI preserves the completed lit scene underneath");
@@ -138,10 +138,10 @@ test("uploaded UI texture is bound and alpha-composited over the lit scene", asy
     const fragment = gpu.pipelineCalls[1]!.descriptor.fragment as Record<string, unknown>;
     const target = (fragment.targets as Array<Record<string, unknown>>)[0]!;
     const blend = target.blend as Record<string, Record<string, unknown>>;
-    assert.equal(blend.color.srcFactor, "src-alpha");
-    assert.equal(blend.color.dstFactor, "one-minus-src-alpha");
-    assert.equal(blend.alpha.srcFactor, "one");
-    assert.equal(blend.alpha.dstFactor, "one-minus-src-alpha");
+    assert.equal(blend.color!.srcFactor, "src-alpha");
+    assert.equal(blend.color!.dstFactor, "one-minus-src-alpha");
+    assert.equal(blend.alpha!.srcFactor, "one");
+    assert.equal(blend.alpha!.dstFactor, "one-minus-src-alpha");
   } finally {
     renderer.dispose();
   }

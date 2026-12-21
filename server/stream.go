@@ -20,8 +20,8 @@ const (
 	// MaxGlobalDeferredWorkers bounds concurrent deferred resolvers across all
 	// StreamShell responses in this process.
 	MaxGlobalDeferredWorkers = 64
-	maxDeferredWorkers      = 8
-	maxDeferredBlocks       = 256
+	maxDeferredWorkers       = 8
+	maxDeferredBlocks        = 256
 )
 
 var globalDeferredWorkerSlots = make(chan struct{}, MaxGlobalDeferredWorkers)

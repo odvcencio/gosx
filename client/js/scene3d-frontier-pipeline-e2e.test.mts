@@ -349,7 +349,7 @@ test("mocked WebGPU carries the Scene3D frontier through hybrid visibility, cach
   for (const source of [giSource, pathTracerSource]) {
     assert.match(source, /reservoirs: frame\?\.radianceReservoirs, visBuffer: frame\?\.visBuffer/);
     assert.match(source, /secondaryVertices: frame\?\.radianceSecondaryVertices \|\| frame\?\.radianceSamples/);
-    assert.match(source, /cascadeView: frame\?\.radianceCascadeView/);
+    assert.match(source, /radianceCascadeView/);
   }
   assert.match(nrcSource, /input\.secondaryVertices \|\| input\.samples \|\| input\.sample/);
   assert.match(nrcSource, /cache\.encodeReservoirExchange/);

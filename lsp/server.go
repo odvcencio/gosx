@@ -57,10 +57,10 @@ type server struct {
 	watcher           *fsnotify.Watcher
 	// selena serves .sel documents: Selena compiler diagnostics, hover,
 	// completion and definition (m31labs.dev/selena/lsp).
-	selena            *sellsp.Session
-	writer            io.Writer
-	shutdownRequested bool
-	exited            bool
+	selena              *sellsp.Session
+	writer              io.Writer
+	shutdownRequested   bool
+	exited              bool
 	projectCheckCancels map[string]context.CancelFunc
 	projectCheckSeq     map[string]uint64
 	projectCheckResults chan projectCheckResult
@@ -178,11 +178,11 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 		events, watchErrors = watcher.Events, watcher.Errors
 	}
 	s := &server{
-		docs:              make(map[string]string),
-		docVersions:       make(map[string]int),
-		semanticSnapshots: make(map[string]semanticSnapshot),
-		schemaDirs:        make(map[string]*goSchemaDir),
-		goBuffers:         make(map[string]strictcomponent.GoSchemaFile),
+		docs:                make(map[string]string),
+		docVersions:         make(map[string]int),
+		semanticSnapshots:   make(map[string]semanticSnapshot),
+		schemaDirs:          make(map[string]*goSchemaDir),
+		goBuffers:           make(map[string]strictcomponent.GoSchemaFile),
 		watcher:             watcher,
 		selena:              sellsp.NewSession(sellsp.Options{}),
 		writer:              stdout,

@@ -35,7 +35,8 @@ function loadDispatch(window: any): any {
 }
 
 function loadLazyChunkDetector(): (bundle: any) => string[] {
-  const context = vm.createContext({ window: {}, Array, Boolean, Object, Map, Promise, Number, Math, Set });
+  const context = vm.createContext({ window: {}, Array, Boolean, Object, Map, Promise, Number, Math, Set, applyScenePostUniformsCommand: () => {} });
+  vm.runInContext(transpile(readRepoFile("client/runtime/generated/scene-chunks.ts"), "scene-chunks.ts"), context);
   vm.runInContext(transpile(readRepoFile("client/runtime/scene3d/optional-chunks.ts"), "optional-chunks.ts"), context);
   return (context as any).sceneDetectLazyChunks;
 }

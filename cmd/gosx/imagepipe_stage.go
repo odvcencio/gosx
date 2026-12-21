@@ -283,10 +283,10 @@ type imagePipeCachedVariant struct {
 }
 
 type imagePipeVariantCacheEntry struct {
-	Version  int                     `json:"version"`
-	Key      string                  `json:"key"`
-	Width    int                     `json:"width"`
-	Height   int                     `json:"height"`
+	Version  int                      `json:"version"`
+	Key      string                   `json:"key"`
+	Width    int                      `json:"width"`
+	Height   int                      `json:"height"`
 	Variants []imagePipeCachedVariant `json:"variants"`
 }
 
@@ -304,11 +304,11 @@ func imagePipeVariantCacheKey(sourceSHA string, widths []int, formats []imagepip
 		formatNames[i] = string(format)
 	}
 	payload, err := json.Marshal(struct {
-		SourceSHA256   string                 `json:"sourceSha256"`
-		Widths         []int                  `json:"widths"`
-		Formats        []string               `json:"formats"`
-		Quality        string                 `json:"quality"`
-		EncoderVersion string                 `json:"encoderVersion"`
+		SourceSHA256   string                  `json:"sourceSha256"`
+		Widths         []int                   `json:"widths"`
+		Formats        []string                `json:"formats"`
+		Quality        string                  `json:"quality"`
+		EncoderVersion string                  `json:"encoderVersion"`
 		Options        imagepipe.EncodeOptions `json:"options"`
 	}{sourceSHA, widths, formatNames, imagePipeVariantCacheQuality, imagePipeVariantCacheEncoderVersion, options})
 	if err != nil {
@@ -359,10 +359,16 @@ func loadImagePipeVariantCache(root, key, source string, width, height int, widt
 	for _, cached := range entry.Variants {
 		validWidth, validFormat := false, false
 		for _, candidate := range widths {
-			if cached.Width == candidate { validWidth = true; break }
+			if cached.Width == candidate {
+				validWidth = true
+				break
+			}
 		}
 		for _, format := range formats {
-			if cached.Format == string(format) { validFormat = true; break }
+			if cached.Format == string(format) {
+				validFormat = true
+				break
+			}
 		}
 		if !validWidth || !validFormat || len(cached.SHA256) != 64 {
 			return buildmanifest.ImageAsset{}, false, nil

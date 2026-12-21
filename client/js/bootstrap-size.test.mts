@@ -55,15 +55,15 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-postfx-webgpu.js", raw: 142741, gzip: 43118, brotli: 38733 },
   { file: "bootstrap-feature-scene3d-postfx-webgl.js", raw: 28557, gzip: 9964, brotli: 9292 },
   { file: "bootstrap-feature-scene3d-vessel.js", raw: 42345, gzip: 15604, brotli: 14230 },
-  // Wave 17: Basis block transcoding/uploads, revisioned instance streams, prepared material cache & VAO reuse.
-  { file: "bootstrap.js", raw: 2531697, gzip: 750222, brotli: 604435 },
+  // Wave 38: live NRC reservoir/cascade exchange WGSL, VSM feedback/mip, cloud transmittance, splat GPU counter & worker codecs.
+  { file: "bootstrap.js", raw: 2592000, gzip: 768000, brotli: 619000 },
   { file: "bootstrap-runtime.js", raw: 195094, gzip: 55702, brotli: 49864 },
   { file: "bootstrap-lite.js", raw: 155214, gzip: 43907, brotli: 39858 },
   { file: "bootstrap-feature-scene3d-webgl.js", raw: 386429, gzip: 123477, brotli: 106719 },
   { file: "bootstrap-feature-scene3d.js", raw: 678900, gzip: 201175, brotli: 171628 },
   { file: "bootstrap-feature-scene3d-walk.js", raw: 11659, gzip: 4600, brotli: 4200 },
   { file: "bootstrap-feature-scene3d-terrain.js", raw: 41983, gzip: 12859, brotli: 11976 },
-  { file: "bootstrap-feature-scene3d-neural-ml.js", raw: 61413, gzip: 17770, brotli: 16272 },
+  { file: "bootstrap-feature-scene3d-neural-ml.js", raw: 68500, gzip: 19600, brotli: 17900 },
   { file: "bootstrap-feature-scene3d-xr.js", raw: 2201, gzip: 1032, brotli: 929 },
   { file: "bootstrap-feature-scene3d-compute.js", raw: 65061, gzip: 20592, brotli: 19073 },
   { file: "bootstrap-feature-scene3d-decompress.js", raw: 9500, gzip: 3800, brotli: 3300 },

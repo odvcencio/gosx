@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	keyedShardCount       = 64
-	expiryScanPerShard    = 16
+	keyedShardCount    = 64
+	expiryScanPerShard = 16
 )
 
 type window struct {

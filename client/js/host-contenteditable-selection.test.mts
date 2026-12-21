@@ -4,15 +4,15 @@ import vm from "node:vm";
 import { FakeElement, FakeText, HTML_NS, makeDocument, patchAuthoritySource } from "./patch-test-dom.mts";
 
 test("patching contenteditable restores selection node paths and offsets", () => {
-  const doc = makeDocument();
-  const selection = {
+  const doc: any = makeDocument();
+  const selection: any = {
     anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0,
-    setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset) {
+    setBaseAndExtent(anchorNode: any, anchorOffset: number, focusNode: any, focusOffset: number) {
       Object.assign(this, { anchorNode, anchorOffset, focusNode, focusOffset });
     },
   };
   doc.getSelection = () => selection;
-  const sandbox = {
+  const sandbox: any = {
     document: doc, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_FRAGMENT_NODE: 11 },
     Map, Set, Array, Math, JSON, String, Number, parseInt, isNaN,
     getSelection: () => selection, console: { warn() {}, error() {} },
@@ -20,12 +20,12 @@ test("patching contenteditable restores selection node paths and offsets", () =>
   sandbox.window = sandbox;
   new vm.Script(patchAuthoritySource).runInContext(vm.createContext(sandbox));
 
-  const wrapper = new FakeElement(HTML_NS, "div", doc);
+  const wrapper: any = new FakeElement(HTML_NS, "div", doc);
   wrapper.id = "island";
   doc.register(wrapper);
-  const root = new FakeElement(HTML_NS, "div", doc);
+  const root: any = new FakeElement(HTML_NS, "div", doc);
   wrapper.appendChild(root);
-  const editable = doc.createElement("div");
+  const editable: any = doc.createElement("div");
   editable.setAttribute("contenteditable", "true");
   editable.isContentEditable = true;
   editable.focus = () => { doc.activeElement = editable; };
@@ -43,9 +43,9 @@ test("patching contenteditable restores selection node paths and offsets", () =>
   ]));
 
   assert.equal(selection.anchorNode, editable.childNodes[0]);
-  assert.equal(selection.anchorNode.data, "fresh");
+  assert.equal((selection.anchorNode as any).data, "fresh");
   assert.equal(selection.anchorOffset, 1);
   assert.equal(selection.focusNode, editable.childNodes[1]);
-  assert.equal(selection.focusNode.data, "next");
+  assert.equal((selection.focusNode as any).data, "next");
   assert.equal(selection.focusOffset, 2);
 });

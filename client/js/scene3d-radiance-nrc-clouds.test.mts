@@ -1,15 +1,27 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { stripTypeScriptTypes } from "node:module";
 
-const globals = globalThis as any;
-globals.window = globalThis;
-globals.GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 };
-globals.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 };
-globals.GPUShaderStage = { COMPUTE: 4, FRAGMENT: 2, VERTEX: 1 };
-
-await import("../runtime/scene3d/neural-radiance-cache-wgpu.ts");
-await import("../runtime/scene3d/gi-wgpu.ts");
-await import("../runtime/scene3d/volumetrics-wgpu.ts");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const globals: any = vm.createContext({
+  GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
+  GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
+  GPUShaderStage: { COMPUTE: 4, FRAGMENT: 2, VERTEX: 1 },
+  Float32Array, Uint32Array, Uint16Array, Uint8Array, Int32Array, ArrayBuffer, DataView, Math, Map, Set, Object, Array, Number, Boolean, String, Promise, Error, RangeError, WeakMap, WeakSet,
+});
+globals.window = globals;
+globals.globalThis = globals;
+for (const rel of [
+  "client/runtime/scene3d/neural-radiance-cache-wgpu.ts",
+  "client/runtime/scene3d/gi-wgpu.ts",
+  "client/runtime/scene3d/volumetrics-wgpu.ts",
+]) {
+  vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, rel), "utf8"), { mode: "strip" }), globals, { filename: rel });
+}
 const cascadesModule = await import("../runtime/scene3d/radiance-cascades-wgpu.mts");
 
 function mockGPU() {
@@ -149,17 +161,17 @@ test("volumetrics generates a cloud transmittance map and uses its white fallbac
 
   assert.equal(volumetrics.update(encoder, { cloudShadowMetadata: cloudMetadata }), true);
   const generatedView = volumetrics.cloudTransmittanceView();
-  assert.deepEqual(generatedView.texture.descriptor.size, [256, 256, 1]);
+  assert.deepEqual(Array.from(generatedView.texture.descriptor.size), [256, 256, 1]);
   assert.ok(state.passes.some((pass: any) => pass.label === "gosx-volumetrics-cloud-shadow"));
   const injectionPass = state.passes.find((pass: any) => pass.label === "gosx-volumetrics-inject");
   assert.equal(injectionPass.bindGroup.descriptor.entries[9].resource, generatedView);
-  assert.deepEqual(volumetrics.aerialPerspectiveLUT()?.cloudShadow?.wind, cloudMetadata.wind);
+  assert.deepEqual(Array.from(volumetrics.aerialPerspectiveLUT()?.cloudShadow?.wind ?? []), cloudMetadata.wind);
   assert.ok(state.textureWrites.some((write: any[]) => write[0].texture.descriptor.label === "gosx-volumetrics-cloud-transmittance-white" && write[1][0] === 0x3c00));
 
   assert.equal(volumetrics.update(encoder, { cloudShadowMetadata: { ...cloudMetadata, enabled: false } }), true);
   const fallbackView = volumetrics.cloudTransmittanceView();
   assert.notEqual(fallbackView, generatedView);
-  assert.deepEqual(fallbackView.texture.descriptor.size, [1, 1, 1]);
+  assert.deepEqual(Array.from(fallbackView.texture.descriptor.size), [1, 1, 1]);
   const fallbackInjection = state.passes.filter((pass: any) => pass.label === "gosx-volumetrics-inject")[1];
   assert.equal(fallbackInjection.bindGroup.descriptor.entries[9].resource, fallbackView);
   assert.match(api.WGSL_FROXEL_CLOUD_SHADOW_COMPUTE, /textureStore\(cloudOut/);
