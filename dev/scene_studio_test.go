@@ -87,7 +87,7 @@ func TestSceneStudioFrontierPacks(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"hdr", "volumetrics", "splats", "hair", "layers", "clouds"}
+	want := []string{"hdr", "volumetrics", "splats", "hair", "layers", "clouds", "optics"}
 	if len(response) != len(want) {
 		t.Fatalf("frontier packs = %#v; want %v", response, want)
 	}

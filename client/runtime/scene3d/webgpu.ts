@@ -3636,6 +3636,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });
       if (chain !== effects || ta.stats?.()?.taaActive) wgpuRecordPass(s.telemetryState, "taa");
       var rec = ta.reconstructedView();
+      var lazyTAAU = wgpuLazyTAAUFrame(s, encoder, f, hdrColor, ta.velocityView());
+      if (lazyTAAU?.rendered !== false && lazyTAAU?.outputView) rec = lazyTAAU.outputView;
       // Upscaled TAA history stays in its own texture. Native TAA already
       // copied history into HDR, which exposure can multiply in place.
       var expT = { colorView: rec || hdrColor, outputColorView: rec && b.environment?.autoExposure ? pp.nextColorTarget(rec, f.width, f.height) : null };
@@ -3939,7 +3941,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     procedural?.prepare(encoder, { device: s.device, time: selenaState.frame.time, viewProjection: uniformState.scratchSelenaViewProjection, width: scaledW, height: scaledH });
     var vis = wgpuLazyPreFrame(s, encoder, bundle, { ...lazyCamera, cam, width: scaledW, height: scaledH,
       time: selenaState.frame.time, dt: frameMeta?.dt, usePostProcessing,
-      pbrBuffers: pbrSceneBuffers,
+      pbrBuffers: pbrSceneBuffers, pipelineManifest: bundle.pipelineWarmupManifest,
     });
     if (bundle.deformables?.length || s.deformableHost) (s.deformableHost || (window as any).__gosx_scene3d_deformable_api?.createDeformableHost?.({ s, createValidatedPipeline: wgpuCreateValidatedPipeline, requirePipeline: wgpuRequirePipeline, shadowInfo: () => ({ bgl: pipeState?.shadowBindGroupLayout }) }))?.syncAndStep(encoder, bundle, frameMeta); sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, pbrSceneBuffers });
 

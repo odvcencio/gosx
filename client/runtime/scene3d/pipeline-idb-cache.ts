@@ -112,6 +112,10 @@ interface PipelineManifestCallOptions {
   indexedDBFactory?: IDBFactory | null;
 }
 
+interface PipelineManifestPrewarmOptions extends PipelineManifestCallOptions {
+  key?: string;
+}
+
 interface PipelineRecordManifestResult {
   key: string;
   manifestKey: string;
@@ -147,6 +151,8 @@ interface PipelineIDBCache {
   warmShaderModule: (device: any, desc: PipelineShaderModuleDesc, adapterTag?: string, owner?: object) => Promise<PipelineWarmShaderResult>;
   warmRenderPipeline: (device: any, desc: any, opts?: PipelineWarmRenderOptions) => Promise<PipelineWarmRenderResult>;
   recordPipelines: (key: string, descriptors: any[], opts?: PipelineManifestCallOptions) => Promise<PipelineRecordManifestResult>;
+  prewarmKey: (key: string | undefined, descriptors: readonly unknown[], adapterTag?: string) => Promise<string>;
+  recordPrewarmManifest: (descriptors: readonly unknown[], opts?: PipelineManifestPrewarmOptions) => Promise<PipelineRecordManifestResult>;
   warmFromCache: (device: any, key: string, opts?: PipelineManifestCallOptions) => Promise<PipelineWarmFromCacheResult>;
   disposeOwner: (ownerOrDevice: object) => void;
   close: (ownerOrDevice?: object) => void;
@@ -389,6 +395,22 @@ interface PipelineIDBCache {
       descriptor: descriptor ?? null,
     });
     return sha256Hex(payload);
+  }
+
+  async function pipelineManifestPrewarmKey(
+    key: string | undefined,
+    descriptors: readonly unknown[],
+    adapterTag?: string
+  ): Promise<string> {
+    const explicitKey = typeof key === "string" ? key.trim() : "";
+    if (explicitKey) return explicitKey;
+    const signature = canonicalizeDescriptor({
+      schemaVersion: PIPELINE_IDB_SCHEMA_VERSION,
+      manifestVersion: PIPELINE_MANIFEST_VERSION,
+      adapterTag: adapterTag || "",
+      descriptors,
+    });
+    return "gosx-scene3d-" + await sha256Hex(signature);
   }
 
   function computeRecordByteSize(record: {
@@ -1081,6 +1103,14 @@ interface PipelineIDBCache {
       };
     }
 
+    async function recordPrewarmManifest(
+      descriptors: readonly unknown[],
+      manifestOpts?: PipelineManifestPrewarmOptions
+    ): Promise<PipelineRecordManifestResult> {
+      const key = await pipelineManifestPrewarmKey(manifestOpts?.key, descriptors, manifestOpts?.adapterTag);
+      return recordPipelines(key, descriptors as any[], manifestOpts);
+    }
+
     async function warmFromCache(
       device: any,
       key: string,
@@ -1225,6 +1255,8 @@ interface PipelineIDBCache {
       warmShaderModule,
       warmRenderPipeline,
       recordPipelines,
+      prewarmKey: pipelineManifestPrewarmKey,
+      recordPrewarmManifest,
       warmFromCache,
       disposeOwner,
       close,
@@ -1257,6 +1289,14 @@ interface PipelineIDBCache {
     }
     const cache = opts?.cache || (opts?.indexedDBFactory ? createCache({ indexedDBFactory: opts.indexedDBFactory }) : getDefaultCache());
     return cache.recordPipelines(normalizedKey, descriptors, opts);
+  }
+
+  async function recordPrewarmManifest(
+    descriptors: readonly unknown[],
+    opts?: PipelineManifestPrewarmOptions
+  ): Promise<PipelineRecordManifestResult> {
+    const cache = opts?.cache || (opts?.indexedDBFactory ? createCache({ indexedDBFactory: opts.indexedDBFactory }) : getDefaultCache());
+    return cache.recordPrewarmManifest(descriptors, opts);
   }
 
   async function warmFromCache(
@@ -1302,6 +1342,9 @@ interface PipelineIDBCache {
     createCache,
     getDefaultCache,
     recordPipelines,
+    pipelineManifestPrewarmKey,
+    prewarmKey: pipelineManifestPrewarmKey,
+    recordPrewarmManifest,
     warmFromCache,
     dispose,
   };

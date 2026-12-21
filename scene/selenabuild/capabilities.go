@@ -106,6 +106,7 @@ func FrontierPacks() []FrontierPackInfo {
 		{Name: "hair", Module: materiallib.Module("hair")},
 		{Name: "layers", Module: materiallib.Module("layers")},
 		{Name: "clouds", Module: materiallib.Module("clouds")},
+		{Name: "optics", Module: materiallib.Module("optics")},
 	}
 }
 

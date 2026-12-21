@@ -3423,7 +3423,27 @@
     if (softBlends.length) s.softParticles?.prepare?.(softBlends);
     if (maskNeeded) s.temporalAA?.prepare?.(effects, true, s.pipeState.activeSampleCount, false, true);
   }
-  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) { var wfx = Array.isArray(warmup.postEffects) ? warmup.postEffects : []; prepareBundlePipelines(s, device, warmup, warmup.prepared, wfx, wfx.length > 0); wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx); if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask)); }
+  function wgpuRecordPipelinePrewarmManifest(s: any, bundle: any, warmup?: any): void {
+    var setting = bundle?.environment?.pipelineIDBCache;
+    if (!setting || typeof setting !== "object" || setting.enabled !== true || setting.record !== true) return;
+    var descriptors = Array.isArray(bundle.pipelineWarmupManifest) ? bundle.pipelineWarmupManifest
+      : Array.isArray(setting.manifest) ? setting.manifest : warmup?.pipelineWarmupManifest;
+    if (!Array.isArray(descriptors) || descriptors.length === 0) return;
+    var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_pipeline_idb_cache_api : null;
+    if (!api || typeof api.recordPrewarmManifest !== "function") return;
+    var manifestShape = typeof api.canonicalizeDescriptor === "function" ? api.canonicalizeDescriptor(descriptors) : String(descriptors.length);
+    var stamp = (setting.cacheKey || "") + "|" + (setting.adapterTag || "") + "|" + manifestShape;
+    var jobs: Set<string> = s._gosxPipelineManifestJobs || (s._gosxPipelineManifestJobs = new Set());
+    if (jobs.has(stamp)) return;
+    jobs.add(stamp);
+    s._gosxPipelineManifestForWarmup = descriptors;
+    try {
+      Promise.resolve(api.recordPrewarmManifest(descriptors, { key: setting.cacheKey, adapterTag: setting.adapterTag, owner: s })).catch(function() { jobs.delete(stamp); });
+    } catch (_err) { jobs.delete(stamp); }
+  }
+  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) {
+    wgpuRecordPipelinePrewarmManifest(s, bundle, warmup);
+    if (warmup) { var wfx = Array.isArray(warmup.postEffects) ? warmup.postEffects : []; prepareBundlePipelines(s, device, warmup, warmup.prepared, wfx, wfx.length > 0); wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx); if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask)); }
     s.pipeState._lp = !wgpuBundleNeedsFullLayouts(bundle, s.pipeState);
     var materials = bundle.materials || [];
     var isDS = function(o: any, m: any) { return Boolean((o && (o.doubleSided || o.kind === "sprite")) || (m && (m.doubleSided || m.kind === "sprite"))); };

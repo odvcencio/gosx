@@ -1,17 +1,26 @@
 // Thin WebGPU frame hooks for opt-in Lazy passes.
 function wgpuLazyFlag(val: any): boolean { return val === true || Boolean(val && typeof val === "object" && val.enabled === true); }
 function wgpuLazyGlobal(name: string): any { return typeof window !== "undefined" ? (window as any)["__gosx_scene3d_" + name] : null; }
-function wgpuLazyWarmIDB(s: any, env: any): void {
-  if (s._gosxLazyIDBWarmed || !wgpuLazyFlag(env.pipelineIDBCache)) return;
+function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
+  const setting = env.pipelineIDBCache;
+  if (s._gosxLazyIDBWarmed || !wgpuLazyFlag(setting)) return;
   const api = wgpuLazyGlobal("pipeline_idb_cache_api");
   if (!api || typeof api.warmFromCache !== "function") return;
   s._gosxLazyIDBWarmed = true;
-  const key = (typeof env.pipelineIDBCache === "object" && env.pipelineIDBCache.cacheKey) || "gosx-scene3d-default";
-  try {
-    const warming = api.warmFromCache(s.device, key, { owner: s });
-    warming?.then?.((result: any) => {
+  const configured = setting && typeof setting === "object" ? setting : {};
+  const descriptors = Array.isArray(manifest) ? manifest : Array.isArray(configured.manifest) ? configured.manifest : [];
+  const cacheKey = typeof configured.cacheKey === "string" && configured.cacheKey.trim()
+    ? configured.cacheKey
+    : descriptors.length > 0 ? undefined : "gosx-scene3d-default";
+  const keyTask = typeof api.prewarmKey === "function"
+    ? api.prewarmKey(cacheKey, descriptors, configured.adapterTag)
+    : Promise.resolve(cacheKey || "gosx-scene3d-default");
+  Promise.resolve(keyTask)
+    .then((key: string) => api.warmFromCache(s.device, key, { owner: s }))
+    .then((result: any) => {
       const telemetry = {
-        key, hit: result?.manifestHit === true || result?.cacheHit === true,
+        key: result?.key || cacheKey || "gosx-scene3d-default",
+        hit: result?.manifestHit === true || result?.cacheHit === true,
         miss: result?.manifestMiss === true || result?.found === false,
         warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
       };
@@ -19,10 +28,8 @@ function wgpuLazyWarmIDB(s: any, env: any): void {
       if (typeof window !== "undefined" && typeof CustomEvent === "function") {
         window.dispatchEvent(new CustomEvent("gosx:scene3d:pipeline-cache", { detail: telemetry }));
       }
-    }).catch?.(() => { s._gosxPipelineIDBCacheTelemetry = { key, hit: false, miss: true, warmed: 0, backend: "error" }; });
-  } catch (_err) {
-    s._gosxPipelineIDBCacheTelemetry = { key, hit: false, miss: true, warmed: 0, backend: "error" };
-  }
+    })
+    .catch(() => { s._gosxPipelineIDBCacheTelemetry = { key: cacheKey || "gosx-scene3d-default", hit: false, miss: true, warmed: 0, backend: "error" }; });
 }
 function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
   if (!wgpuLazyFlag(env.floatingOrigin) && !wgpuLazyFlag(env.worldStream)) return;
@@ -82,7 +89,7 @@ function wgpuLazyCtx(s: any, encoder: any, env: any, f: any, colorView: any, ext
 function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   const env = bundle && bundle.environment;
   if (!s || !s.device || !env) return null;
-  wgpuLazyWarmIDB(s, env); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
+  wgpuLazyWarmIDB(s, env, frame?.pipelineManifest || bundle?.pipelineWarmupManifest || env?.pipelineIDBCache?.manifest || s._gosxPipelineManifestForWarmup); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
   return wgpuLazyVisVSM(s, encoder, bundle, env, frame);
 }
 function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
@@ -120,6 +127,19 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
     }));
   }
   return elioVFX ? hdr : active;
+}
+
+function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocityView: any): any {
+  const env = f?.bundle?.environment;
+  if (!wgpuLazyFlag(env?.taau)) return null;
+  const api = wgpuLazyGlobal("taau_wgpu_api");
+  if (!api || typeof api.renderTAAUFrame !== "function") return null;
+  try {
+    return api.renderTAAUFrame(wgpuLazyCtx(s, encoder, env, f, colorView, {
+      config: env.taau, renderWidth: f.scaledW || f.width, renderHeight: f.scaledH || f.height,
+      outputWidth: f.width, outputHeight: f.height, velocityView, applyJitter: false,
+    }));
+  } catch (_err) { return null; }
 }
 
 function wgpuLazyCameraBeforeJitter(env: any, uniforms: any): any {
