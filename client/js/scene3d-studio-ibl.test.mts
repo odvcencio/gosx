@@ -91,9 +91,9 @@ function makeEncoder(): { encoder: StudioIBLEncoder; passes: MockPassRecord[] } 
   return { encoder, passes };
 }
 
-test("studio IBL exposes all seven named environment presets", () => {
+test("studio IBL exposes all ten named environment presets", () => {
   assert.deepEqual(Object.keys(STUDIO_IBL_PRESETS), [
-    "studio", "sunset", "dawn", "midnight", "cyber-neon", "gallery", "product-softbox",
+    "studio", "sunset", "dawn", "midnight", "cyber-neon", "gallery", "product-softbox", "showroom", "dramatic-rim", "golden-hour",
   ]);
   for (const preset of Object.values(STUDIO_IBL_PRESETS)) {
     assert.equal(preset.sky.length, 3);
@@ -104,9 +104,14 @@ test("studio IBL exposes all seven named environment presets", () => {
 });
 
 test("analytical generation and GGX WGSL use valid compute entry-point conventions", () => {
-  assert.match(STUDIO_IBL_GENERATE_WGSL, /@compute\s+@workgroup_size\(8, 8, 1\)/);
-  assert.match(STUDIO_IBL_GENERATE_WGSL, /texture_storage_2d_array<rgba16float, write>/);
+  assert.match(STUDIO_IBL_GENERATE_WGSL, /fn studioSoftbox/);
+  assert.match(STUDIO_IBL_GENERATE_WGSL, /smoothstep\(halfExtent/);
+  assert.match(STUDIO_IBL_GENERATE_WGSL, /cyclorama/);
+  assert.match(STUDIO_IBL_GENERATE_WGSL, /case 7u/);
+  assert.match(STUDIO_IBL_GENERATE_WGSL, /case 8u/);
+  assert.match(STUDIO_IBL_GENERATE_WGSL, /case 9u/);
   assert.match(STUDIO_IBL_PREFILTER_WGSL, /@compute\s+@workgroup_size\(8, 8, 1\)/);
+  assert.match(STUDIO_IBL_GENERATE_WGSL, /texture_storage_2d_array<rgba16float, write>/);
   assert.match(STUDIO_IBL_PREFILTER_WGSL, /fn ggxDirection/);
   assert.match(STUDIO_IBL_PREFILTER_WGSL, /fn diffuseColor/);
   for (const shader of [STUDIO_IBL_GENERATE_WGSL, STUDIO_IBL_PREFILTER_WGSL]) {
@@ -139,7 +144,7 @@ test("every preset can be selected and encoded without rebuilding the controller
   const { device, modules, pipelines, bindGroups } = makeMockDevice();
   const { encoder, passes } = makeEncoder();
   const controller = createStudioIBLController(device, { size: 16, mipLevels: 2 });
-  const names = ["studio", "sunset", "dawn", "midnight", "cyber-neon", "gallery", "product-softbox"] as const;
+  const names = ["studio", "sunset", "dawn", "midnight", "cyber-neon", "gallery", "product-softbox", "showroom", "dramatic-rim", "golden-hour"] as const;
 
   for (const name of names) {
     controller.generate(encoder, name);

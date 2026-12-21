@@ -24,6 +24,16 @@ func TestW40CreativeMaterialPresetsProduceTunedValidPBRMaterials(t *testing.T) {
 		{"ceramic", CeramicMaterial("#faf8f1")},
 		{"frosted-acrylic", FrostedAcrylicMaterial("#bdeeff")},
 		{"hologram", HologramMaterial("#88bbff")},
+		{"anodized-metal", AnodizedMetalMaterial("#496f9e", .34)},
+		{"car-paint", CarPaintMaterial("#ba1828", "#e8d9a8")},
+		{"carbon-fiber", CarbonFiberMaterial()},
+		{"jade", JadeMaterial("#167b52")},
+		{"obsidian", ObsidianMaterial()},
+		{"marble", MarbleMaterial("#e7e0d2")},
+		{"gold", GoldMaterial()},
+		{"copper", CopperMaterial()},
+		{"titanium", TitaniumMaterial()},
+		{"matte-clay", MatteClayMaterial("#bf725f")},
 	}
 	for _, test := range materials {
 		t.Run(test.name, func(t *testing.T) {
@@ -76,6 +86,45 @@ func TestW40CreativeMaterialPresetPhysicalParameters(t *testing.T) {
 	hologram := HologramMaterial("#88bbff")
 	if hologram.Opacity == nil || hologram.BlendMode != BlendAlpha || hologram.Iridescence <= 0 {
 		t.Fatalf("hologram lacks translucent interference treatment: %#v", hologram)
+	}
+
+	anodized := AnodizedMetalMaterial("#496f9e", math.Inf(1))
+	if anodized.Roughness != .28 || anodized.Metalness < .9 || anodized.Clearcoat < .5 || anodized.Iridescence <= 0 || anodized.Anisotropy <= 0 || anodized.SpecularAA == nil {
+		t.Fatalf("anodized metal is missing its calibrated coated-metal response: %#v", anodized)
+	}
+	if got := AnodizedMetalMaterial("#496f9e", 2).Roughness; got != .72 {
+		t.Fatalf("anodized roughness was not clamped: %g", got)
+	}
+	paint := CarPaintMaterial("#ba1828", "#e8d9a8")
+	if paint.Color != "#ba1828" || paint.SpecularColor == nil || paint.Clearcoat < .9 || paint.Metalness <= 0 {
+		t.Fatalf("car paint lost its base, flake tint, or clearcoat: %#v", paint)
+	}
+	carbon := CarbonFiberMaterial()
+	if carbon.Metalness < .5 || carbon.Anisotropy < .5 || carbon.Clearcoat <= 0 || carbon.SpecularAA == nil {
+		t.Fatalf("carbon fiber lacks directional composite tuning: %#v", carbon)
+	}
+	jade := JadeMaterial("#167b52")
+	if jade.Transmission <= 0 || jade.Subsurface <= 0 || jade.IOR == nil || jade.AttenuationColor == nil {
+		t.Fatalf("jade lacks gemstone transmission/scattering: %#v", jade)
+	}
+	obsidian := ObsidianMaterial()
+	if obsidian.Roughness >= .2 || obsidian.Clearcoat < .8 || obsidian.SpecularAA == nil {
+		t.Fatalf("obsidian is not polished glassy stone: %#v", obsidian)
+	}
+	marble := MarbleMaterial("#e7e0d2")
+	if marble.Metalness != 0 || marble.Roughness < .3 || marble.DiffuseTransmission <= 0 || marble.SpecularAA == nil {
+		t.Fatalf("marble lacks softly scattering dielectric tuning: %#v", marble)
+	}
+	for name, metal := range map[string]StandardMaterial{
+		"gold": GoldMaterial(), "copper": CopperMaterial(), "titanium": TitaniumMaterial(),
+	} {
+		if metal.Metalness < .95 || metal.Roughness <= 0 || metal.Roughness > 1 || metal.SpecularAA == nil {
+			t.Errorf("%s is not a calibrated metal: %#v", name, metal)
+		}
+	}
+	clay := MatteClayMaterial("#bf725f")
+	if clay.Roughness < .75 || clay.Metalness != 0 || clay.SheenRoughness == nil || clay.SpecularAA == nil {
+		t.Fatalf("matte clay lacks its soft dielectric finish: %#v", clay)
 	}
 }
 

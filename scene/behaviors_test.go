@@ -99,6 +99,20 @@ func TestW40CreativeLightRigsLowerForEveryPreset(t *testing.T) {
 	}
 }
 
+func TestCreativePresentationSpeedIsFiniteClampedAndDeterministic(t *testing.T) {
+	if got := creativePresentationSpeed(1.25); got != 1.25 || got != creativePresentationSpeed(1.25) {
+		t.Fatalf("presentation speed is not stable: %g", got)
+	}
+	for _, test := range []struct {
+		input float64
+		want  float64
+	}{{math.NaN(), .72}, {math.Inf(1), .72}, {-2, .1}, {20, 4}} {
+		if got := creativePresentationSpeed(test.input); got != test.want {
+			t.Errorf("creativePresentationSpeed(%g) = %g, want %g", test.input, got, test.want)
+		}
+	}
+}
+
 func assertCreativeClip(t *testing.T, clip AnimationClip, property string, duration float64) {
 	t.Helper()
 	if clip.Name == "" || clip.Duration != duration || len(clip.Channels) != 1 {

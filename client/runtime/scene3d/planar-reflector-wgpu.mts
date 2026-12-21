@@ -171,15 +171,36 @@ fn fullscreenVertex(@builtin(vertex_index) vertexIndex: u32) -> FullscreenVaryin
   return result;
 }
 
+fn schlickFresnel(cosine: f32, baseReflectance: f32) -> f32 {
+  let grazing = pow(1.0 - clamp(cosine, 0.0, 1.0), 5.0);
+  return baseReflectance + (1.0 - baseReflectance) * grazing;
+}
+
 @fragment
 fn compositeMain(input: FullscreenVaryings) -> @location(0) vec4<f32> {
   let base = bilinearRead(sceneTex, input.uv);
   let mirror = bilinearRead(mirrorTex, input.uv);
   let cosine = clamp(dot(normalize(input.normView), normalize(input.eyeDir)), 0.0, 1.0);
-  let fresnel = settings.baseReflectance + (1.0 - settings.baseReflectance) * pow(1.0 - cosine, 5.0);
-  let wetWeight = settings.wetCoverage * (1.0 - 0.5 * clamp(settings.surfaceRoughness, 0.0, 1.0));
-  let reflectWeight = clamp(max(fresnel, wetWeight), 0.0, 1.0);
-  let resultColor = mix(base.rgb, mirror.rgb, reflectWeight);
+  let schlick = schlickFresnel(cosine, clamp(settings.baseReflectance, 0.0, 1.0));
+  let fresnel = clamp(schlick + pow(1.0 - cosine, 2.0) * 0.08, 0.0, 1.0);
+  let microPattern = sin(dot(floor(input.uv * vec2<f32>(textureDimensions(sceneTex)) * 0.25), vec2<f32>(12.9898, 78.233)));
+  let microRoughness = clamp(settings.surfaceRoughness + microPattern * 0.012, 0.0, 1.0);
+  let distanceFromContact = length((input.uv - vec2<f32>(0.5)) * 2.0);
+  let contactSharpness = exp(-distanceFromContact * (2.0 + microRoughness * 4.0));
+  let texel = 1.0 / vec2<f32>(textureDimensions(mirrorTex));
+  let neighborAverage = (
+    bilinearRead(mirrorTex, input.uv + vec2<f32>(texel.x, 0.0)).rgb
+    + bilinearRead(mirrorTex, input.uv - vec2<f32>(texel.x, 0.0)).rgb
+    + bilinearRead(mirrorTex, input.uv + vec2<f32>(0.0, texel.y)).rgb
+    + bilinearRead(mirrorTex, input.uv - vec2<f32>(0.0, texel.y)).rgb
+  ) * 0.25;
+  let sharpMirror = mirror.rgb + (mirror.rgb - neighborAverage) * contactSharpness * (1.0 - microRoughness) * 0.18;
+  let wetWeight = settings.wetCoverage * (1.0 - 0.5 * microRoughness);
+  let radialDistance = length((input.uv - vec2<f32>(0.5)) * 2.0);
+  let radialEdgeFade = 1.0 - smoothstep(0.72, 1.18, radialDistance);
+  let microModulation = 1.0 - microRoughness * 0.012 + microPattern * 0.004;
+  let reflectWeight = clamp(max(fresnel, wetWeight) * microModulation * radialEdgeFade, 0.0, 1.0);
+  let resultColor = mix(base.rgb, sharpMirror, reflectWeight);
   return vec4<f32>(resultColor, base.a);
 }
 `;
@@ -223,9 +244,17 @@ fn bilinearRead(tex: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
 fn transmissionMain(input: TransmissionVaryings) -> @location(0) vec4<f32> {
   let norm = normalize(input.normView);
   let eye = normalize(input.eyeDir);
-  let directionR = refract(-eye, norm, 1.0 / settings.wavelengthIndex.r);
-  let directionG = refract(-eye, norm, 1.0 / settings.wavelengthIndex.g);
-  let directionB = refract(-eye, norm, 1.0 / settings.wavelengthIndex.b);
+  let lambdaR = 0.650;
+  let lambdaG = 0.510;
+  let lambdaB = 0.475;
+  let inverseLambdaSquared = vec3<f32>(1.0 / (lambdaR * lambdaR), 1.0 / (lambdaG * lambdaG), 1.0 / (lambdaB * lambdaB));
+  let referenceIndex = dot(settings.wavelengthIndex, vec3<f32>(1.0 / 3.0));
+  let cauchyB = max(settings.dispersionScale, 0.0) * 0.025;
+  let cauchyA = referenceIndex - cauchyB * inverseLambdaSquared.y;
+  let cauchyIndex = max(vec3<f32>(cauchyA) + cauchyB * inverseLambdaSquared, vec3<f32>(1.0));
+  let directionR = refract(-eye, norm, 1.0 / cauchyIndex.r);
+  let directionG = refract(-eye, norm, 1.0 / cauchyIndex.g);
+  let directionB = refract(-eye, norm, 1.0 / cauchyIndex.b);
   let scale = settings.thickness * settings.dispersionScale;
   let offsetR = (directionR.xy - directionG.xy) * scale;
   let offsetB = (directionB.xy - directionG.xy) * scale;
@@ -233,7 +262,8 @@ fn transmissionMain(input: TransmissionVaryings) -> @location(0) vec4<f32> {
   let greenTexel = bilinearRead(sourceTex, input.uv);
   let blueTexel = bilinearRead(sourceTex, input.uv + offsetB);
   let transmitted = vec3<f32>(redTexel.r, greenTexel.g, blueTexel.b);
-  let attenuation = exp(-max(settings.absorption, vec3<f32>(0.0)) * max(settings.thickness, 0.0));
+  let opticalThickness = max(settings.thickness, 0.0) / max(abs(dot(norm, eye)), 0.08);
+  let attenuation = exp(-max(settings.absorption, vec3<f32>(0.0)) * opticalThickness);
   return vec4<f32>(transmitted * attenuation, greenTexel.a);
 }
 `;

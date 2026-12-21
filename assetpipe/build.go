@@ -369,6 +369,19 @@ func effectiveCompressOpts(opts BuildOptions) CompressOptions {
 	return compressOpts
 }
 
+func memoizeSuccessfulURIReads(cache map[string][]byte, read func(string) ([]byte, error)) func(string) ([]byte, error) {
+	return func(uri string) ([]byte, error) {
+		if data, ok := cache[uri]; ok {
+			return data, nil
+		}
+		data, err := read(uri)
+		if err == nil {
+			cache[uri] = data
+		}
+		return data, err
+	}
+}
+
 func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache *buildCache) (manifest.Model, []string, string, error) {
 	var warnings []string
 	source, err := os.ReadFile(input.Path)
@@ -381,7 +394,9 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 		return manifest.Model{}, nil, "", err
 	}
 	defer sourceRoot.Close()
-	resolve := func(uri string) ([]byte, error) {
+	resolved := make(map[string][]byte)
+	defer clear(resolved)
+	readURI := func(uri string) ([]byte, error) {
 		if strings.Contains(uri, "..") || filepath.IsAbs(uri) {
 			return nil, fmt.Errorf("URI %q leaves the asset directory", uri)
 		}
@@ -392,6 +407,7 @@ func buildModelWithKey(opts BuildOptions, input BuildInput, outDir string, cache
 		defer file.Close()
 		return io.ReadAll(file)
 	}
+	resolve := memoizeSuccessfulURIReads(resolved, readURI)
 
 	modelKey := computeModelCacheKey(opts, input, source, resolve)
 	if cachedModel, cachedWarnings, hit := cache.loadModel(modelKey, outDir); hit {

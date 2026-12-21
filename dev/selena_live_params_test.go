@@ -63,10 +63,15 @@ func TestEmitSelenaAddsParamUIMetadataFromChangedSource(t *testing.T) {
 
 func TestSelenaPresetExportEndpoint(t *testing.T) {
 	handler := (&Server{}).Handler()
-	request := httptest.NewRequest(http.MethodPost, "/gosx/dev/selena/export-preset?format=go", strings.NewReader(`{"material":"Lava","values":{"roughness":0.3}}`))
+	request := httptest.NewRequest(http.MethodPost, "/gosx/dev/selena/export-preset?format=go", strings.NewReader(`{"material":"Lava","values":{"roughness":0.3,"tint":"#336699"}}`))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/plain; charset=utf-8" || !strings.Contains(response.Body.String(), `"roughness"`) {
-		t.Fatalf("export endpoint response = %d %q headers=%v", response.Code, response.Body.String(), response.Header())
+	body := response.Body.String()
+	if response.Code != http.StatusOK ||
+		response.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
+		!strings.Contains(body, `"roughness": 0.3`) ||
+		!strings.Contains(body, `"tint": "#336699"`) ||
+		strings.Index(body, `"roughness"`) > strings.Index(body, `"tint"`) {
+		t.Fatalf("export endpoint response = %d %q headers=%v", response.Code, body, response.Header())
 	}
 }

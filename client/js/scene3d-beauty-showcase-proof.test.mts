@@ -46,7 +46,7 @@ test("beauty showcase PNG has valid chunks, header, and CRCs", () => {
   assert.deepEqual(decoded, pixels);
 });
 
-test("beauty shader manifest contains every Wave 40 shader and entry point", () => {
+test("beauty shader manifest contains every Wave 43 shader and entry point", () => {
   const manifest = createBeautyShaderManifest();
   assert.deepEqual(manifest.map((shader) => shader.label), [
     "studio-ibl-generate",
@@ -76,6 +76,17 @@ test("beauty shader manifest contains every Wave 40 shader and entry point", () 
     "selena-curl-particles-compute",
     "planar-reflector-blur",
   ]);
+  const shaderSources = new Map(manifest.map((shader) => [shader.label, shader.code]));
+  assert.match(shaderSources.get("studio-ibl-generate")!, /fn studioSoftbox/);
+  assert.match(shaderSources.get("studio-ibl-generate")!, /cyclorama/);
+  assert.match(shaderSources.get("planar-reflector-composite")!, /schlickFresnel/);
+  assert.match(shaderSources.get("planar-reflector-composite")!, /radialEdgeFade/);
+  assert.match(shaderSources.get("transmission-dispersion")!, /cauchyA/);
+  assert.match(shaderSources.get("transmission-dispersion")!, /opticalThickness/);
+  assert.match(shaderSources.get("selena-post-cinematic")!, /glowTopLeft/);
+  assert.match(shaderSources.get("selena-post-cinematic")!, /warmHalation/);
+  assert.match(shaderSources.get("selena-post-cinematic")!, /anamorphicStreak/);
+  assert.match(shaderSources.get("selena-post-cinematic")!, /interleavedGradientNoise/);
 });
 
 test("PNG encoder rejects invalid dimensions and pixel lengths", () => {

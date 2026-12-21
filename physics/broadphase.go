@@ -30,6 +30,11 @@ type spatialEntry struct {
 	staticState   staticColliderState
 }
 
+type staticSlotEntry struct {
+	collider *Collider
+	slot     int32
+}
+
 // staticColliderState contains the inputs to Collider.AABB that can change
 // while a collider remains in the static census. Comparing this value lets a
 // rebuild skip AABB construction entirely for unchanged static colliders.
@@ -99,6 +104,12 @@ type SpatialHash struct {
 	// static collider onto the same slot, silently dropping all but the
 	// last one from the static grid.
 	staticSlot map[*Collider]int32
+	// staticOrder caches the previous rebuild's static collider order and slots.
+	// When the input order is unchanged, Rebuild resolves a collider by checking
+	// the expected slice entry instead of hashing staticSlot. A changed order
+	// falls back to staticSlot and refreshes this cache for the next build.
+	staticOrder        []staticSlotEntry
+	staticOrderScratch []staticSlotEntry
 	// staticFree lists slots a removed static collider left behind, so a
 	// later static collider reuses the slot instead of growing the array.
 	staticFree []int32
@@ -151,6 +162,8 @@ func (s *SpatialHash) Rebuild(colliders []*Collider) {
 	s.built++
 	build := s.built
 	s.staticVisited = 0
+	s.staticOrderScratch = s.staticOrderScratch[:0]
+	staticIndex := 0
 
 	for _, collider := range colliders {
 		if collider == nil {
@@ -158,19 +171,38 @@ func (s *SpatialHash) Rebuild(colliders []*Collider) {
 		}
 
 		if immovableCollider(collider) && !collider.IsTrigger {
+			var slot int32
+			known := false
+			if staticIndex < len(s.staticOrder) {
+				expected := s.staticOrder[staticIndex]
+				if expected.collider == collider && expected.slot >= 0 && int(expected.slot) < len(s.staticEntries) && s.staticEntries[expected.slot].collider == collider {
+					slot, known = expected.slot, true
+				}
+			}
+			if !known {
+				slot, known = s.staticSlot[collider]
+				if known && (slot < 0 || int(slot) >= len(s.staticEntries) || s.staticEntries[slot].collider != collider) {
+					known = false
+				}
+			}
+
 			state := s.staticState(collider)
-			if slot, known := s.staticSlot[collider]; known {
+			if known {
 				entry := &s.staticEntries[slot]
-				if entry.collider == collider && entry.staticState == state {
+				if entry.staticState == state {
 					if entry.touchedBuild != build {
 						s.staticVisited++
 					}
 					entry.touchedBuild = build
+					s.staticOrderScratch = append(s.staticOrderScratch, staticSlotEntry{collider: collider, slot: slot})
+					staticIndex++
 					continue
 				}
 			}
 			aabb := collider.AABB().Expand(s.skin)
-			s.syncStatic(collider, aabb, state, build)
+			slot = s.syncStatic(collider, aabb, state, build, slot, known)
+			s.staticOrderScratch = append(s.staticOrderScratch, staticSlotEntry{collider: collider, slot: slot})
+			staticIndex++
 			continue
 		}
 
@@ -199,6 +231,7 @@ func (s *SpatialHash) Rebuild(colliders []*Collider) {
 		}
 	}
 
+	s.staticOrder, s.staticOrderScratch = s.staticOrderScratch, s.staticOrder
 	s.pruneStatic(build)
 }
 
@@ -274,15 +307,14 @@ func (s *SpatialHash) insert(cells map[cellKey][]int32, keys *[]cellKey, key cel
 // not changed since its last visit costs two Vec3 comparisons and nothing
 // else; only a new, moved, or reclassified collider pays for a cell
 // re-insertion.
-func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, state staticColliderState, build uint64) {
-	slot, known := s.staticSlot[collider]
+func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, state staticColliderState, build uint64, slot int32, known bool) int32 {
 	if !known {
 		slot = s.allocStaticSlot()
 		s.staticSlot[collider] = slot
 		s.staticEntries[slot] = spatialEntry{collider: collider, aabb: aabb, touchedBuild: build, treeLeaf: dbvhNull, smallTreeLeaf: dbvhNull, staticState: state}
 		s.staticVisited++
 		s.insertStatic(slot, aabb)
-		return
+		return slot
 	}
 
 	entry := &s.staticEntries[slot]
@@ -294,13 +326,14 @@ func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, state staticColl
 		// The source fields changed but the resulting bounds did not; keep the
 		// cached snapshot without perturbing cell order or tree structure.
 		entry.staticState = state
-		return
+		return slot
 	}
 	s.removeStatic(slot, entry.aabb, entry.infinite)
 	entry.collider = collider
 	entry.aabb = aabb
 	entry.staticState = state
 	s.insertStatic(slot, aabb)
+	return slot
 }
 
 func (s *SpatialHash) allocStaticSlot() int32 {

@@ -6,7 +6,7 @@ import {parseScenePatch, serializeScenePatch} from './presets.mts';
 import {mountProfiler} from './profiler.mts';
 import {projectPath, saveSource} from './project.mts';
 import {sessionStore, buildPreviewBundle} from './session.mts';
-import {buildParamPanelModel,updateParamValue,applyPreset,buildLiveUniformPatch,formatPresetCode} from './selena_params.mts';
+import {buildParamPanelModel,updateParamValue,applyPreset,buildLiveUniformPatch,formatPresetCode,formatGoSceneSnippet,LOOK_PRESETS,MATERIAL_FINISH_PRESETS,summarizeModifiedParams} from './selena_params.mts';
 import {createPreview,defaultGraph} from './shader.mts';
 import {drawSpatial} from './spatial.mts';
 import {selectSplats,editSplats,encodePLY} from './splat-edit.mts';
@@ -77,6 +77,7 @@ const profiler=mountProfiler($('profiler'));
 const params=new URLSearchParams(location.search);
 const fieldUI=new Map();
 const selenaParamModels=new Map();
+const selenaPresentationPresets=new Map();
 const devEvents=window.__gosxDevEvents||new EventSource('/gosx/dev/events');
 const ownsDevEvents=!window.__gosxDevEvents;
 let mode='scene', scene=null, rows=study(), original=structuredClone(rows), selected='knot', project='', sourceFile='';
@@ -490,6 +491,19 @@ function pushLiveUniformPatch(material,patch) {
     catch(error) { problem(error); }
   }
 }
+function refreshSelenaParamBadge(material,model) {
+  const active=activeSelenaPresets(material),summary=summarizeModifiedParams(model,[active.look,active.finish]);
+  for(const panel of $('params').querySelectorAll('[data-selena-param-panel]')) {
+    if(panel.dataset.selenaMaterial!==material)continue;
+    const badge=panel.querySelector('[data-modified-param-badge]');
+    if(!badge)continue;
+    badge.textContent=summary.count?`${summary.count} modified · ${summary.groups.join(', ')}`:'No modified parameters';
+    badge.dataset.modifiedParamBadge='true';
+    badge.dataset.modifiedParamSummary=String(summary.count);
+    badge.setAttribute('aria-label',summary.count?`${summary.count} modified parameters in ${summary.groups.join(', ')}`:'No modified parameters');
+    badge.title=summary.count?`Changed groups: ${summary.groups.join(', ')}`:'All parameters match the active look and finish';
+  }
+}
 function updateLiveParams(material,changes) {
   const current=selenaParamModels.get(material);
   if(!current)return null;
@@ -497,13 +511,32 @@ function updateLiveParams(material,changes) {
   for(const [name,value] of Object.entries(changes))next=updateParamValue(next,name,value);
   selenaParamModels.set(material,next);
   pushLiveUniformPatch(material,buildLiveUniformPatch(next,changes));
+  refreshSelenaParamBadge(material,next);
   return next;
+}
+function activeSelenaPresets(material) {
+  const active=selenaPresentationPresets.get(material);
+  if(active)return active;
+  const initial={look:null,finish:null};
+  selenaPresentationPresets.set(material,initial);
+  return initial;
+}
+function applySelenaPresentationPreset(material,kind,preset) {
+  const current=selenaParamModels.get(material);
+  if(!current)return;
+  const next=applyPreset(current,preset),changes={};
+  for(const [name,value] of Object.entries(next.values||{}))if(current.values?.[name]!==value)changes[name]=value;
+  selenaParamModels.set(material,next);
+  selenaPresentationPresets.set(material,{...activeSelenaPresets(material),[kind]:preset});
+  if(Object.keys(changes).length)pushLiveUniformPatch(material,buildLiveUniformPatch(next,changes));
+  renderSelenaParams();
 }
 function renderSelenaParams() {
   $('params').querySelectorAll('[data-selena-param-panel]').forEach(panel=>panel.remove());
   for(const [material,model] of selenaParamModels) {
     const panel=section('Live Selena · '+material,'material',true);
     panel.dataset.selenaParamPanel='true';
+    panel.dataset.selenaMaterial=material;
     for(const control of model.controls) {
       const row=line(panel,control.label),value=control.value;
       if(control.kind==='range') {
@@ -530,11 +563,31 @@ function renderSelenaParams() {
         row.append(el('output','dim',String(value??'')));
       }
     }
+    const active=activeSelenaPresets(material);
+    const summary=summarizeModifiedParams(model,[active.look,active.finish]);
+    const badge=el('span','dim',summary.count?`${summary.count} modified · ${summary.groups.join(', ')}`:'No modified parameters');
+    badge.dataset.modifiedParamBadge='true';
+    badge.dataset.modifiedParamSummary=String(summary.count);
+    badge.setAttribute('aria-label',summary.count?`${summary.count} modified parameters in ${summary.groups.join(', ')}`:'No modified parameters');
+    badge.title=summary.count?`Changed groups: ${summary.groups.join(', ')}`:'All parameters match the active look and finish';
+    badge.style.cssText='display:inline-block;padding:3px 8px;border:1px solid currentColor;border-radius:999px;margin:4px 0;font-size:11px';
+    panel.append(badge);
+    const addPresetButtons=(label,presets,kind)=>{
+      panel.append(el('small','dim',label));
+      for(const preset of presets) {
+        const button=action(preset.label,()=>applySelenaPresentationPreset(material,kind,preset),'section-btn');
+        button.title=preset.description;
+        button.setAttribute('aria-pressed',String(active[kind]?.id===preset.id));
+        panel.append(button);
+      }
+    };
+    addPresetButtons('Look',LOOK_PRESETS,'look');
+    addPresetButtons('Material finish',MATERIAL_FINISH_PRESETS,'finish');
     for(const preset of model.presets)panel.append(action(preset.name,()=>{
       const current=selenaParamModels.get(material),next=applyPreset(current,preset),changes={};
       for(const [name,value] of Object.entries(next.values||{}))if(current.values?.[name]!==value)changes[name]=value;
       selenaParamModels.set(material,next);
-      pushLiveUniformPatch(material,buildLiveUniformPatch(next,changes));
+      if(Object.keys(changes).length)pushLiveUniformPatch(material,buildLiveUniformPatch(next,changes));
       renderSelenaParams();
     },'section-btn'));
     panel.append(action('Copy preset',async()=>{
@@ -547,6 +600,13 @@ function renderSelenaParams() {
       if(!navigator.clipboard?.writeText)throw new Error('Clipboard access is unavailable');
       await navigator.clipboard.writeText(code);
       status('Copied '+material+' Selena preset');
+    },'section-btn'));
+    panel.append(action('Copy Go Snippet',async()=>{
+      const current=selenaParamModels.get(material),selection=activeSelenaPresets(material);
+      const code=formatGoSceneSnippet(current,selection.look,selection.finish);
+      if(!navigator.clipboard?.writeText)throw new Error('Clipboard access is unavailable');
+      await navigator.clipboard.writeText(code);
+      status('Copied '+material+' Go scene snippet');
     },'section-btn'));
   }
 }

@@ -5,7 +5,10 @@ export type StudioIBLPresetName =
   | "midnight"
   | "cyber-neon"
   | "gallery"
-  | "product-softbox";
+  | "product-softbox"
+  | "showroom"
+  | "dramatic-rim"
+  | "golden-hour";
 
 export interface StudioIBLPreset {
   readonly sky: readonly [number, number, number];
@@ -35,6 +38,9 @@ export const STUDIO_IBL_PRESETS: Readonly<Record<StudioIBLPresetName, StudioIBLP
   "cyber-neon": freezeStudioPreset({ sky: [0.025, 0.012, 0.12], horizon: [0.32, 0.025, 0.26], ground: [0.018, 0.012, 0.045], key: [0.04, 1.0, 0.72], fill: [1.0, 0.035, 0.52], intensity: 1.45 }),
   gallery: freezeStudioPreset({ sky: [0.68, 0.71, 0.74], horizon: [0.83, 0.82, 0.78], ground: [0.29, 0.28, 0.26], key: [1.0, 0.97, 0.89], fill: [0.84, 0.89, 1.0], intensity: 0.82 }),
   "product-softbox": freezeStudioPreset({ sky: [0.61, 0.67, 0.74], horizon: [0.86, 0.84, 0.79], ground: [0.2, 0.21, 0.23], key: [1.0, 0.96, 0.86], fill: [0.78, 0.88, 1.0], intensity: 1.1 }),
+  showroom: freezeStudioPreset({ sky: [0.48, 0.57, 0.68], horizon: [0.82, 0.82, 0.78], ground: [0.22, 0.23, 0.25], key: [1.0, 0.98, 0.9], fill: [0.72, 0.86, 1.0], intensity: 1.18 }),
+  "dramatic-rim": freezeStudioPreset({ sky: [0.018, 0.024, 0.045], horizon: [0.09, 0.12, 0.18], ground: [0.012, 0.016, 0.026], key: [0.94, 0.48, 0.22], fill: [0.12, 0.58, 0.92], intensity: 1.38 }),
+  "golden-hour": freezeStudioPreset({ sky: [0.34, 0.19, 0.14], horizon: [1.0, 0.52, 0.22], ground: [0.16, 0.075, 0.035], key: [1.0, 0.69, 0.34], fill: [0.92, 0.32, 0.12], intensity: 1.3 }),
 });
 
 export const STUDIO_IBL_GENERATE_WGSL = /* wgsl */ `
@@ -57,8 +63,19 @@ fn studioCubeDir(face: u32, uv: vec2f) -> vec3f {
   }
 }
 
-fn studioLight(dir: vec3f, center: vec3f, power: f32) -> f32 {
-  return pow(max(dot(dir, normalize(center)), 0.0), power);
+fn studioSoftbox(dir: vec3f, center: vec3f, rightAxis: vec3f, halfExtent: vec2f, feather: f32, radiance: vec3f, strength: f32) -> vec3f {
+  let normal = normalize(center);
+  let right = normalize(rightAxis);
+  let up = normalize(cross(normal, right));
+  let forwardDistance = max(dot(dir, normal), 0.001);
+  let panelCoord = vec2f(dot(dir, right), dot(dir, up)) / forwardDistance;
+  let panelDistance = abs(panelCoord);
+  let softness = max(feather, 0.001);
+  let outer = vec2f(1.0) - smoothstep(halfExtent, halfExtent + vec2f(softness), panelDistance);
+  let inner = vec2f(1.0) - smoothstep(max(halfExtent - vec2f(softness), vec2f(0.0)), halfExtent, panelDistance);
+  let diffuser = outer.x * outer.y;
+  let rim = max(diffuser - inner.x * inner.y, 0.0);
+  return radiance * strength * (inner.x * inner.y + rim * 0.72);
 }
 
 fn studioRadiance(dir: vec3f) -> vec3f {
@@ -74,20 +91,28 @@ fn studioRadiance(dir: vec3f) -> vec3f {
     case 4u: { sky = vec3f(0.025, 0.012, 0.12); horizon = vec3f(0.32, 0.025, 0.26); ground = vec3f(0.018, 0.012, 0.045); keyColor = vec3f(0.04, 1.0, 0.72); fillColor = vec3f(1.0, 0.035, 0.52); }
     case 5u: { sky = vec3f(0.68, 0.71, 0.74); horizon = vec3f(0.83, 0.82, 0.78); ground = vec3f(0.29, 0.28, 0.26); keyColor = vec3f(1.0, 0.97, 0.89); fillColor = vec3f(0.84, 0.89, 1.0); }
     case 6u: { sky = vec3f(0.61, 0.67, 0.74); horizon = vec3f(0.86, 0.84, 0.79); ground = vec3f(0.2, 0.21, 0.23); keyColor = vec3f(1.0, 0.96, 0.86); fillColor = vec3f(0.78, 0.88, 1.0); }
+    case 7u: { sky = vec3f(0.48, 0.57, 0.68); horizon = vec3f(0.82, 0.82, 0.78); ground = vec3f(0.22, 0.23, 0.25); keyColor = vec3f(1.0, 0.98, 0.9); fillColor = vec3f(0.72, 0.86, 1.0); }
+    case 8u: { sky = vec3f(0.018, 0.024, 0.045); horizon = vec3f(0.09, 0.12, 0.18); ground = vec3f(0.012, 0.016, 0.026); keyColor = vec3f(0.94, 0.48, 0.22); fillColor = vec3f(0.12, 0.58, 0.92); }
+    case 9u: { sky = vec3f(0.34, 0.19, 0.14); horizon = vec3f(1.0, 0.52, 0.22); ground = vec3f(0.16, 0.075, 0.035); keyColor = vec3f(1.0, 0.69, 0.34); fillColor = vec3f(0.92, 0.32, 0.12); }
     default: {}
   }
   let skyWeight = smoothstep(-0.12, 0.34, dir.y);
   let horizonGlow = exp(-abs(dir.y) * 15.0);
   var color = mix(ground, mix(horizon, sky, smoothstep(0.02, 0.34, dir.y)), skyWeight);
   color = color + horizon * horizonGlow * 0.18;
-  let keyPanel = studioLight(dir, vec3f(-0.48, 0.74, 0.46), 42.0);
-  let fillPanel = studioLight(dir, vec3f(0.66, 0.31, -0.55), 30.0);
-  let ceilingPanel = studioLight(dir, vec3f(0.06, 0.98, 0.15), 54.0);
-  color = color + keyColor * (0.16 + keyPanel * 5.0 + ceilingPanel * 2.0);
-  color = color + fillColor * (0.1 + fillPanel * 3.2);
-  if (params.dimensions.y == 4u) {
-    color = color + vec3f(0.03, 1.0, 0.68) * studioLight(dir, vec3f(-0.9, 0.0, 0.22), 34.0) * 8.0;
-    color = color + vec3f(1.0, 0.025, 0.48) * studioLight(dir, vec3f(0.9, -0.05, -0.3), 38.0) * 9.0;
+  let floorWeight = 1.0 - smoothstep(-0.38, 0.08, dir.y);
+  let cyclorama = mix(ground * 0.2, mix(ground, horizon, 0.48), smoothstep(-0.55, -0.06, dir.y));
+  color = color + cyclorama * floorWeight * 0.28;
+  let keyPanel = studioSoftbox(dir, vec3f(-0.48, 0.74, 0.46), vec3f(0.69, 0.0, 0.72), vec2f(0.44, 0.25), 0.1, keyColor, 5.2);
+  let fillPanel = studioSoftbox(dir, vec3f(0.66, 0.31, -0.55), vec3f(0.64, 0.0, 0.77), vec2f(0.34, 0.2), 0.08, fillColor, 3.5);
+  let ceilingPanel = studioSoftbox(dir, vec3f(0.06, 0.98, 0.15), vec3f(0.93, 0.0, -0.37), vec2f(0.5, 0.3), 0.12, keyColor, 2.5);
+  color = color + keyPanel + fillPanel + ceilingPanel;
+  let warmRim = studioSoftbox(dir, vec3f(-0.9, 0.0, 0.22), vec3f(0.23, 0.0, 0.97), vec2f(0.12, 0.52), 0.06, keyColor, 2.4);
+  let coolRim = studioSoftbox(dir, vec3f(0.9, -0.05, -0.3), vec3f(0.32, 0.0, 0.95), vec2f(0.12, 0.48), 0.06, fillColor, 2.1);
+  color = color + warmRim + coolRim;
+  if (params.dimensions.y == 4u || params.dimensions.y == 8u) {
+    color = color + vec3f(0.03, 1.0, 0.68) * studioSoftbox(dir, vec3f(-0.9, 0.0, 0.22), vec3f(0.23, 0.0, 0.97), vec2f(0.12, 0.52), 0.05, vec3f(0.03, 1.0, 0.68), 8.0);
+    color = color + vec3f(1.0, 0.025, 0.48) * studioSoftbox(dir, vec3f(0.9, -0.05, -0.3), vec3f(0.32, 0.0, 0.95), vec2f(0.12, 0.48), 0.05, vec3f(1.0, 0.025, 0.48), 9.0);
   }
   return max(color * params.control.x, vec3f(0.0));
 }
@@ -298,7 +323,7 @@ export interface StudioIBLController {
 }
 
 const PRESET_NAMES: readonly StudioIBLPresetName[] = [
-  "studio", "sunset", "dawn", "midnight", "cyber-neon", "gallery", "product-softbox",
+  "studio", "sunset", "dawn", "midnight", "cyber-neon", "gallery", "product-softbox", "showroom", "dramatic-rim", "golden-hour",
 ];
 const TEXTURE_BINDING = 0x04;
 const STORAGE_BINDING = 0x08;

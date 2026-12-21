@@ -51,17 +51,18 @@ type Room struct {
 	// keyEvery is the snapshots per keyframe.
 	keyEvery int
 
-	mu         sync.Mutex
-	phase      wire.Phase
-	phaseEnd   time.Duration // end of a timed phase; zero when open-ended
-	created    time.Duration
-	lastHuman  time.Duration // last time a person was connected
-	firstHuman time.Duration
-	haveHuman  bool
-	forceStart bool
-	seats      []*seat
-	links      map[string]attachment
-	spectators int
+	mu          sync.Mutex
+	broadcastMu sync.Mutex
+	phase       wire.Phase
+	phaseEnd    time.Duration // end of a timed phase; zero when open-ended
+	created     time.Duration
+	lastHuman   time.Duration // last time a person was connected
+	firstHuman  time.Duration
+	haveHuman   bool
+	forceStart  bool
+	seats       []*seat
+	links       map[string]attachment
+	spectators  int
 	// spectatorReservations holds claim tokens for spectators that have
 	// been admitted but not yet attached, so concurrent claims cannot
 	// oversubscribe the spectator limit between claim and attach.
@@ -85,6 +86,10 @@ type Room struct {
 	after  []func() // work that must run after Room.mu is released
 	frame  []byte   // scratch for small replies
 
+	broadcasts       []snapshotBroadcast
+	broadcastLinks   []link
+	broadcastSpatial []spatialSnapshotOffer
+
 	aoi         *SpatialAOI
 	aoiDisabled bool
 	aoiBuf      []AOIEntity
@@ -96,6 +101,21 @@ type attachment struct {
 	link     link
 	seat     int // -1 for a spectator
 	aoiDelta bool
+}
+
+type snapshotBroadcast struct {
+	epoch        uint64
+	keyframe     []byte
+	delta        []byte
+	linksStart   int
+	linksEnd     int
+	spatialStart int
+	spatialEnd   int
+}
+
+type spatialSnapshotOffer struct {
+	link  link
+	frame []byte
 }
 
 // Stats counts a room's traffic and input health since it was created.
@@ -279,9 +299,55 @@ func (r *Room) Close(code int, reason string) {
 // and reports the panic to Config.Logf and Config.OnPanic. Other rooms and
 // the server keep running.
 func (r *Room) AdvanceTo(now time.Duration) {
+	// Taking broadcastMu before Room.mu serializes tick delivery, while callers
+	// waiting behind a slow fanout do not hold up incoming player inputs.
+	r.broadcastMu.Lock()
 	r.mu.Lock()
 	r.advanceRecoverLocked(now)
-	r.unlock()
+	broadcasts, links, spatial := r.broadcasts, r.broadcastLinks, r.broadcastSpatial
+	r.broadcasts = r.broadcasts[:0]
+	r.broadcastLinks = r.broadcastLinks[:0]
+	r.broadcastSpatial = r.broadcastSpatial[:0]
+	after := r.after
+	r.after = nil
+	r.mu.Unlock()
+
+	var failed any
+	var stack []byte
+	func() {
+		defer func() {
+			if v := recover(); v != nil {
+				failed, stack = v, debug.Stack()
+			}
+		}()
+		for _, broadcast := range broadcasts {
+			r.hub.BroadcastBinarySnapshot(broadcast.epoch, broadcast.keyframe, broadcast.delta)
+			for _, l := range links[broadcast.linksStart:broadcast.linksEnd] {
+				if c := l.local(); c != nil {
+					c.offerSnapshot(broadcast.epoch, broadcast.keyframe, broadcast.delta)
+				} else if direct, ok := l.(directRoomLink); ok {
+					direct.roomDirectOfferSnapshot(broadcast.epoch, broadcast.keyframe, broadcast.delta)
+				}
+			}
+			for _, offer := range spatial[broadcast.spatialStart:broadcast.spatialEnd] {
+				offer.link.offerSupplemental(offer.frame)
+			}
+		}
+	}()
+	if failed != nil {
+		r.mu.Lock()
+		r.failLocked(failed, stack)
+		after = append(after, r.after...)
+		r.after = nil
+		r.mu.Unlock()
+	}
+	clear(broadcasts)
+	clear(links)
+	clear(spatial)
+	r.broadcastMu.Unlock()
+	for _, fn := range after {
+		fn()
+	}
 }
 
 // advanceRecoverLocked is advanceLocked behind a recover. Room.mu stays held
@@ -479,11 +545,11 @@ func (r *Room) seatInputLocked(s *seat, t uint64) ([]byte, bool) {
 	return s.bot.Input(ctx, r.inputs.Buffer(s.index)), true
 }
 
-// snapshotLocked offers the state after the current tick to every client: a
+// snapshotLocked prepares the state after the current tick for delivery: a
 // new keyframe every KeyframeEvery snapshots (or when a delta would not save
-// much), and otherwise a delta against the current keyframe. Each snapshot
-// allocates its one frame, because the hub keeps offered frames without
-// copying and shares them across clients.
+// much), and otherwise a delta against the current keyframe. It captures the
+// links and any supplemental AOI frames here, then AdvanceTo fans them out
+// after releasing Room.mu.
 func (r *Room) snapshotLocked() {
 	state := r.sim.Snapshot()
 	for i, s := range r.seats {
@@ -522,17 +588,20 @@ func (r *Room) snapshotLocked() {
 		r.stats.DeltaBytes += uint64(len(delta))
 	}
 	r.sinceKey++
-	// Always deliver authoritative snapshots so netsync sets haveAuth and can
-	// start/hand over online play; spatial AOI frames are supplemental.
-	r.hub.BroadcastBinarySnapshot(r.epoch, r.keyframe, delta)
-	for _, a := range r.links {
-		if c := a.link.local(); c != nil {
-			c.offerSnapshot(r.epoch, r.keyframe, delta)
-		} else if direct, ok := a.link.(directRoomLink); ok {
-			direct.roomDirectOfferSnapshot(r.epoch, r.keyframe, delta)
-		}
+	broadcast := snapshotBroadcast{
+		epoch:        r.epoch,
+		keyframe:     r.keyframe,
+		delta:        delta,
+		linksStart:   len(r.broadcastLinks),
+		spatialStart: len(r.broadcastSpatial),
 	}
-	r.replicateSpatialLocked(delta)
+	for _, a := range r.links {
+		r.broadcastLinks = append(r.broadcastLinks, a.link)
+	}
+	broadcast.linksEnd = len(r.broadcastLinks)
+	_ = r.replicateSpatialLocked(delta)
+	broadcast.spatialEnd = len(r.broadcastSpatial)
+	r.broadcasts = append(r.broadcasts, broadcast)
 }
 
 // SetAOIConfig enables or updates grid-cell spatial AOI relevancy and priority
@@ -659,7 +728,7 @@ func (r *Room) replicateSpatialLocked(delta []byte) bool {
 		}
 		frame := make([]byte, len(r.aoiFrame))
 		copy(frame, r.aoiFrame)
-		a.link.offerSupplemental(frame)
+		r.broadcastSpatial = append(r.broadcastSpatial, spatialSnapshotOffer{link: a.link, frame: frame})
 	}
 	return true
 }

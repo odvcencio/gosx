@@ -12,6 +12,9 @@ const (
 	StageGallery      StagePreset = "gallery"
 	StageOceanHorizon StagePreset = "ocean-horizon"
 	StageProductShot  StagePreset = "product-shot"
+	StageShowroom     StagePreset = "showroom"
+	StageDramaticRim  StagePreset = "dramatic-rim"
+	StageGoldenHour   StagePreset = "golden-hour"
 )
 
 // StageConfig describes the authored palette and light balance for a preset.
@@ -124,6 +127,36 @@ func stageConfig(preset StagePreset) StageConfig {
 		base.RimColor, base.RimPower = "#9be5f0", 1.3
 		base.HemisphereSky, base.GroundColor = "#80c9ed", "#173341"
 		base.HemisphereGround = "#16313e"
+	case StageShowroom:
+		base.Background = "#e6e4df"
+		base.Exposure = 1.02
+		base.Sky = Sky{Mode: "gradient", TopColor: "#c4d0dc", HorizonColor: "#f1eee6", BottomColor: "#aaa9a5", Intensity: .78}
+		base.AmbientColor, base.AmbientIntensity = "#f5f0e7", .14
+		base.HemisphereSky, base.HemisphereGround, base.HemispherePower = "#e9edf0", "#5a5149", .44
+		base.KeyColor, base.KeyPower = "#fff2dc", 3.0
+		base.FillColor, base.FillPower = "#cfddf3", 16
+		base.RimColor, base.RimPower = "#fff5e8", 1.15
+		base.GroundColor, base.GroundSize = "#777775", 64
+	case StageDramaticRim:
+		base.Background = "#080b16"
+		base.Exposure = .92
+		base.Sky = Sky{Mode: "gradient", TopColor: "#050812", HorizonColor: "#263044", BottomColor: "#101522", Intensity: .72}
+		base.AmbientColor, base.AmbientIntensity = "#8292bb", .08
+		base.HemisphereSky, base.HemisphereGround, base.HemispherePower = "#687ba8", "#11131d", .25
+		base.KeyColor, base.KeyPower = "#b7c9ff", 1.8
+		base.FillColor, base.FillPower = "#526887", 9
+		base.RimColor, base.RimPower = "#70b9ff", 2.4
+		base.GroundColor = "#151923"
+	case StageGoldenHour:
+		base.Background = "#503027"
+		base.Exposure = 1.12
+		base.Sky = Sky{Mode: "physical", SunDirection: Vec3(-.7, .2, .69), Turbidity: 8, Rayleigh: 2.2, MieCoefficient: .009, MieDirectionalG: .83, SunDiskRadius: .5, HorizonTint: "#ff9b5f", HorizonTintStrength: .44, ZenithDarken: .12}
+		base.AmbientColor, base.AmbientIntensity = "#d98966", .13
+		base.HemisphereSky, base.HemisphereGround, base.HemispherePower = "#ffc18a", "#38252a", .4
+		base.KeyColor, base.KeyPower = "#ffbd79", 2.7
+		base.FillColor, base.FillPower = "#8ea5df", 14
+		base.RimColor, base.RimPower = "#ff7450", 1.7
+		base.GroundColor = "#3e2b2a"
 	case StageProductShot:
 		base.Background = "#202329"
 		base.Exposure = 1.05
@@ -182,6 +215,9 @@ func ApplyStagePreset(props *Props, preset StagePreset) {
 	props.Environment.AmbientColor = config.AmbientColor
 	props.Environment.AmbientIntensity = config.AmbientIntensity
 	props.Environment.Sky = &config.Sky
+	if len(props.Environment.AreaLights) == 0 && (preset == StageStudio || preset == StageProductShot || preset == StageShowroom) {
+		props.Environment.AreaLights = studioSoftboxLights()
+	}
 	if props.Environment.EnvironmentMap == "" {
 		props.Environment.StudioIBL = &StudioIBLConfig{Enabled: true, Preset: string(preset)}
 	}
@@ -209,6 +245,14 @@ func ApplyStagePreset(props *Props, preset StagePreset) {
 	}
 }
 
+func studioSoftboxLights() []AreaLight {
+	return []AreaLight{
+		{ID: "__gosx_stage_softbox", Shape: AreaLightShapeRect, Position: Vec3(0, 4.5, 0), Direction: Vec3(0, -1, 0), Width: 5, Height: 3.5, Color: "#fff0dc", Intensity: 18},
+		{ID: "__gosx_stage_rim_tube", Shape: AreaLightShapeTube, Position: Vec3(3, 2.4, -1), Direction: Vec3(-1, -.15, 0), Tangent: Vec3(0, 0, 1), Width: 3, Radius: .12, Color: "#d8e5ff", Intensity: 9},
+	}
+}
+
+// stageNodeID returns the ID of a reserved stage graph node when available.
 func stageNodeID(node Node) (string, bool) {
 	switch value := node.(type) {
 	case Mesh:
@@ -230,11 +274,13 @@ func stageNodeID(node Node) (string, bool) {
 type PostFXPreset string
 
 const (
-	PostFXPresetCinematic    PostFXPreset = "cinematic"
-	PostFXPresetCrispProduct PostFXPreset = "crisp-product"
-	PostFXPresetDreamyBloom  PostFXPreset = "dreamy-bloom"
-	PostFXPresetNoir         PostFXPreset = "noir"
-	PostFXPresetRetroCRT     PostFXPreset = "retro-crt"
+	PostFXPresetCinematic     PostFXPreset = "cinematic"
+	PostFXPresetCrispProduct  PostFXPreset = "crisp-product"
+	PostFXPresetDreamyBloom   PostFXPreset = "dreamy-bloom"
+	PostFXPresetNoir          PostFXPreset = "noir"
+	PostFXPresetRetroCRT      PostFXPreset = "retro-crt"
+	PostFXPresetWarmFilm      PostFXPreset = "warm-film"
+	PostFXPresetProductStudio PostFXPreset = "product-studio"
 )
 
 // PostFXEffects returns a fresh set of effects for preset. An unknown preset
@@ -249,6 +295,10 @@ func PostFXEffects(preset PostFXPreset) []PostEffect {
 		return []PostEffect{Bloom{Threshold: 0.72, Strength: 0.42, Radius: 8}, ColorGrade{Exposure: 1.02, Contrast: 0.94, Saturation: 1.08}, Vignette{Intensity: 0.1}}
 	case PostFXPresetNoir:
 		return []PostEffect{ColorGrade{Exposure: 0.98, Contrast: 1.14, Saturation: 0.08}, Vignette{Intensity: 0.32}}
+	case PostFXPresetWarmFilm:
+		return []PostEffect{Tonemap{Mode: TonemapAgX, Exposure: 1.02}, ColorGrade{Exposure: 1.03, Contrast: 1.04, Saturation: 1.08}, Bloom{Threshold: 1.25, Strength: .12, Radius: 4}, Vignette{Intensity: .12}}
+	case PostFXPresetProductStudio:
+		return []PostEffect{Tonemap{Mode: TonemapAgX, Exposure: 1}, ColorGrade{Exposure: 1, Contrast: 1.06, Saturation: .96}, Sharpen{Strength: .18, Clamp: .15}, FXAA{}}
 	case PostFXPresetRetroCRT:
 		return []PostEffect{Tonemap{Mode: TonemapFilmic, Exposure: 0.96}, Grain{}, Vignette{Intensity: 0.28}, FXAA{}}
 	default:

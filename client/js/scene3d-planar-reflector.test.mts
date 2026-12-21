@@ -4,6 +4,8 @@ import {
   computeObliqueClipMatrix,
   computePlanarReflectionMatrix,
   createPlanarReflectorController,
+  PLANAR_REFLECTOR_COMPOSITE_WGSL,
+  TRANSMISSION_DISPERSION_WGSL,
 } from "../runtime/scene3d/planar-reflector-wgpu.mts";
 
 function multiply4(left: ArrayLike<number>, right: ArrayLike<number>): number[] {
@@ -31,6 +33,21 @@ function transform4(matrix: ArrayLike<number>, point: ArrayLike<number>): number
 function close(actual: number, expected: number, epsilon = 1e-9): void {
   assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} differs from ${expected}`);
 }
+
+test("reflector WGSL adds grazing Fresnel, contact sharpness, micro-roughness, and radial fade", (): void => {
+  assert.match(PLANAR_REFLECTOR_COMPOSITE_WGSL, /fn schlickFresnel/);
+  assert.match(PLANAR_REFLECTOR_COMPOSITE_WGSL, /contactSharpness/);
+  assert.match(PLANAR_REFLECTOR_COMPOSITE_WGSL, /microRoughness/);
+  assert.match(PLANAR_REFLECTOR_COMPOSITE_WGSL, /radialEdgeFade/);
+});
+
+test("transmission WGSL uses Cauchy RGB dispersion and Beer-Lambert absorption", (): void => {
+  assert.match(TRANSMISSION_DISPERSION_WGSL, /lambdaR/);
+  assert.match(TRANSMISSION_DISPERSION_WGSL, /cauchyA/);
+  assert.match(TRANSMISSION_DISPERSION_WGSL, /inverseLambdaSquared/);
+  assert.match(TRANSMISSION_DISPERSION_WGSL, /exp\(-max\(settings\.absorption/);
+  assert.match(TRANSMISSION_DISPERSION_WGSL, /opticalThickness/);
+});
 
 test("planar reflection matrix is an involution", (): void => {
   const reflection = computePlanarReflectionMatrix([1, 2, -3], -4.5);

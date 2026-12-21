@@ -321,6 +321,11 @@ func behaviorClip(id string, duration float64, channel AnimationChannel) Animati
 	return AnimationClip{Name: name, Duration: duration, Channels: []AnimationChannel{channel}}
 }
 
+func creativePresentationSpeed(speed float64) float64 {
+	return creativeFiniteClampOr(speed, .72, .1, 4)
+}
+
+// creativePositiveOr returns a finite positive value or fallback.
 func creativePositiveOr(value, fallback float64) float64 {
 	if value > 0 && !math.IsInf(value, 0) && !math.IsNaN(value) {
 		return value

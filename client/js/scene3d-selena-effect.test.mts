@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createBeautyShaderManifest } from "../../scripts/scene3d-beauty-showcase-proof.mts";
 import {
   SELENA_CURL_PARTICLES_COMPUTE_WGSL,
   SELENA_CURL_PARTICLES_RENDER_WGSL,
@@ -200,17 +201,19 @@ const nagaBin = (() => {
   return undefined;
 })();
 
-test("Naga accepts each standalone Selena shader", { skip: !nagaBin }, () => {
+test("Naga accepts every standalone beauty shader and vertex module", { skip: !nagaBin }, () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "selena-wgsl-"));
   try {
-    const shaders = [
-      SELENA_CURL_PARTICLES_COMPUTE_WGSL,
-      SELENA_CURL_PARTICLES_RENDER_WGSL,
-      SELENA_POST_CINEMATIC_WGSL,
-    ];
-    shaders.forEach((source, index) => {
+    const shaders = createBeautyShaderManifest().flatMap((shader) => {
+      const modules = [{ label: shader.label, code: shader.code }];
+      if (shader.vertexCode && shader.vertexCode !== shader.code) {
+        modules.push({ label: `${shader.label}-vertex`, code: shader.vertexCode });
+      }
+      return modules;
+    });
+    shaders.forEach((shader, index) => {
       const filename = path.join(directory, `shader-${index}.wgsl`);
-      fs.writeFileSync(filename, source, "utf8");
+      fs.writeFileSync(filename, shader.code, "utf8");
       execFileSync(nagaBin!, [filename], { stdio: ["ignore", "pipe", "pipe"] });
     });
   } finally {
@@ -223,6 +226,10 @@ test("effect shaders use the intended kernels without reserved identifier words"
     assert.doesNotMatch(source, /\b(?:target|meta|ref|filter|sample)\b/);
   }
   assert.match(SELENA_POST_CINEMATIC_WGSL, /bloomStrength/);
-  assert.match(SELENA_POST_CINEMATIC_WGSL, /grainHash/);
+  assert.match(SELENA_POST_CINEMATIC_WGSL, /glowTopLeft/);
+  assert.match(SELENA_POST_CINEMATIC_WGSL, /warmHalation/);
+  assert.match(SELENA_POST_CINEMATIC_WGSL, /anamorphicStreak/);
+  assert.match(SELENA_POST_CINEMATIC_WGSL, /interleavedGradientNoise/);
+  assert.match(SELENA_POST_CINEMATIC_WGSL, /grainStrength/);
   assert.match(SELENA_POST_CINEMATIC_WGSL, /agxCurve/);
 });

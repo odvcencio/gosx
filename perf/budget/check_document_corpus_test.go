@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/buildmanifest"
@@ -64,36 +65,55 @@ func documentExecutableSeeds() []executableSeed {
 func TestCheckStaticDocumentCorpus(t *testing.T) {
 	seeds := documentExecutableSeeds()
 	rng := rand.New(rand.NewSource(55002))
-	dir := t.TempDir()
 	info := publicTestReport(t).Info
 	// Reuse real compressor results for repeated bodies. The corpus exercises
 	// document execution classification, not repeated compressor invocations.
 	cache := map[string]assetmeasure.Sizes{}
+	var cacheMu sync.RWMutex
 	normalize := func(body []byte) (assetmeasure.Sizes, error) {
 		key := string(body)
-		if sizes, ok := cache[key]; ok {
+		cacheMu.RLock()
+		sizes, ok := cache[key]
+		cacheMu.RUnlock()
+		if ok {
 			return sizes, nil
 		}
 		sizes, err := testBodyNormalizer(body)
 		if err == nil {
+			cacheMu.Lock()
 			cache[key] = sizes
+			cacheMu.Unlock()
 		}
 		return sizes, err
 	}
+	type documentCase struct {
+		name, markup string
+		zeroJS       bool
+	}
+	cases := make([]documentCase, 0, len(seeds)*8)
 	for i, s := range seeds {
 		for variant := 0; variant < 8; variant++ {
-			markup := documentSeedVariant(s, variant, rng)
-			t.Run(fmt.Sprintf("%02d-%s/%d", i, s.name, variant), func(t *testing.T) {
-				root := measureCorpusDocument(t, dir, info, markup, false, normalize)
-				child := measureCorpusDocument(t, dir, info, markup, true, normalize)
-				if root != child {
-					t.Errorf("root/child zero-JS disagreement: root=%v child=%v", root, child)
-				}
-				if root != s.zeroJS || child != s.zeroJS {
-					t.Errorf("active/inert seed verdict changed: want=%v root=%v child=%v", s.zeroJS, root, child)
-				}
+			cases = append(cases, documentCase{
+				name:   fmt.Sprintf("%02d-%s/%d", i, s.name, variant),
+				markup: documentSeedVariant(s, variant, rng),
+				zeroJS: s.zeroJS,
 			})
 		}
+	}
+	for _, testCase := range cases {
+		testCase := testCase
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			root := measureCorpusDocument(t, dir, info, testCase.markup, false, normalize)
+			child := measureCorpusDocument(t, dir, info, testCase.markup, true, normalize)
+			if root != child {
+				t.Errorf("root/child zero-JS disagreement: root=%v child=%v", root, child)
+			}
+			if root != testCase.zeroJS || child != testCase.zeroJS {
+				t.Errorf("active/inert seed verdict changed: want=%v root=%v child=%v", testCase.zeroJS, root, child)
+			}
+		})
 	}
 	t.Logf("fixed-seed document corpus: %d snippets, %d root/child measurements", len(seeds)*8, len(seeds)*16)
 }

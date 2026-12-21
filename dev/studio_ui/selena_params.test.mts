@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyPreset, buildLiveUniformPatch, buildParamPanelModel, formatPresetCode, updateParamValue} from './selena_params.mts';
+import {applyPreset, buildLiveUniformPatch, buildParamPanelModel, formatGoSceneSnippet, formatPresetCode, LOOK_PRESETS, MATERIAL_FINISH_PRESETS, summarizeModifiedParams, updateParamValue, type SelenaParamPanelModel, type StudioLookPresetId, type MaterialFinishPresetId} from './selena_params.mts';
 
 const schema = {
   material: 'Lava',
@@ -42,12 +42,38 @@ test('preset changes produce a compact immediate uniform patch', () => {
   assert.deepEqual(buildLiveUniformPatch(next, {roughness:.63}), {roughness:.6});
 });
 
-test('preset export emits deterministic Selena and Go snippets', () => {
-  const values = {tint:'#336699', roughness:.25};
-  const selena = formatPresetCode('Lava', values);
-  assert.ok(selena.indexOf('param roughness') < selena.indexOf('param tint'));
-  assert.match(selena, /rgb\(/);
-  const go = formatPresetCode('Lava', values, 'go');
-  assert.ok(go.indexOf('"roughness"') < go.indexOf('"tint"'));
-  assert.match(go, /"#336699"/);
+test('presentation and finish presets expose the curated, typed preset identifiers', () => {
+  const lookIDs: readonly StudioLookPresetId[] = LOOK_PRESETS.map(({id}) => id);
+  const finishIDs: readonly MaterialFinishPresetId[] = MATERIAL_FINISH_PRESETS.map(({id}) => id);
+  assert.deepEqual(lookIDs, ['studio', 'showroom', 'sunset', 'dramatic-rim', 'golden-hour', 'cyber-neon']);
+  assert.deepEqual(finishIDs, ['chrome', 'car-paint', 'crystal', 'brushed-metal', 'jade', 'velvet', 'obsidian', 'matte-clay']);
+  assert.ok(LOOK_PRESETS.every(preset => preset.label && preset.description && preset.values));
+  assert.ok(MATERIAL_FINISH_PRESETS.every(preset => preset.label && preset.description && preset.values));
+});
+
+test('modified parameter summary compares to the active finish and reports changed groups', () => {
+  const model = buildParamPanelModel(schema);
+  const finish = MATERIAL_FINISH_PRESETS.find(preset => preset.id === 'chrome');
+  const defaultSummary = summarizeModifiedParams(model, finish);
+  assert.equal(defaultSummary.count, 2);
+  assert.deepEqual(defaultSummary.groups, ['Other', 'Surface']);
+  assert.deepEqual(defaultSummary.names, ['roughness', 'tint']);
+
+  const tuned = updateParamValue(model, 'roughness', .8);
+  const tunedSummary = summarizeModifiedParams(tuned, finish);
+  assert.equal(tunedSummary.changedCount, 2);
+  assert.deepEqual(tunedSummary.changedGroups, ['Other', 'Surface']);
+  assert.equal(summarizeModifiedParams(applyPreset(model, finish), finish).count, 0);
+});
+
+test('Go scene snippet includes selected look, finish and sorted live uniform overrides', () => {
+  const model: SelenaParamPanelModel = buildParamPanelModel(schema, {roughness:.27, tint:'#336699'});
+  const snippet = formatGoSceneSnippet(model, 'golden-hour', 'chrome');
+  assert.match(snippet, /scene\.NewBuilder\(\)/);
+  assert.match(snippet, /Lava/);
+  assert.match(snippet, /golden-hour/);
+  assert.match(snippet, /chrome/);
+  assert.ok(snippet.indexOf('"roughness"') < snippet.indexOf('"tint"'));
+  assert.match(snippet, /0\.27/);
+  assert.match(snippet, /#336699/);
 });

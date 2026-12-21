@@ -369,6 +369,38 @@ func TestBuildModelsConvertsGLTFWithExternalFiles(t *testing.T) {
 	}
 }
 
+func TestMemoizeSuccessfulURIReads(t *testing.T) {
+	dir := t.TempDir()
+	want := []byte("external asset payload")
+	reads := 0
+	resolved := make(map[string][]byte)
+	resolve := memoizeSuccessfulURIReads(resolved, func(uri string) ([]byte, error) {
+		reads++
+		return os.ReadFile(filepath.Join(dir, filepath.FromSlash(uri)))
+	})
+
+	if _, err := resolve("asset.bin"); err == nil {
+		t.Fatal("missing external file unexpectedly resolved")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "asset.bin"), want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := resolve("asset.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := resolve("asset.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads != 2 {
+		t.Fatalf("external reads = %d, want one failed read and one cached successful read", reads)
+	}
+	if !bytes.Equal(first, want) || !bytes.Equal(second, want) || !bytes.Equal(first, second) {
+		t.Fatalf("memoized resolutions differ from source: first=%q second=%q want=%q", first, second, want)
+	}
+}
+
 func TestBuildModelsRejectsDuplicateNames(t *testing.T) {
 	src := t.TempDir()
 	writeSphere(t, src, "a.glb", sphereFixture{rings: 6, segments: 8})

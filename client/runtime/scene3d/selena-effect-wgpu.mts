@@ -192,8 +192,14 @@ fn agxCurve(color: vec3f) -> vec3f {
   let look = mix(vec3f(luma), pow(max(fitted, vec3f(0.0)), vec3f(1.0 / 2.4)), 1.04);
   return clamp(agxOutset(look), vec3f(0.0), vec3f(1.0));
 }
-fn grainHash(pixel: vec2f, time: f32) -> f32 {
-  return fract(sin(dot(pixel + vec2f(time * 17.0), vec2f(12.9898, 78.233))) * 43758.5453);
+fn interleavedGradientNoise(pixel: vec2f, time: f32) -> f32 {
+  let frameIndex = floor(time * 24.0);
+  let animatedPixel = pixel + vec2f(frameIndex * 0.754877666, frameIndex * 0.569840296);
+  return fract(52.9829189 * fract(dot(animatedPixel, vec2f(0.06711056, 0.00583715))));
+}
+fn brightAt(position: vec2i, colorSize: vec2i) -> vec3f {
+  let safePosition = clamp(position, vec2i(0), colorSize - vec2i(1));
+  return max(textureLoad(sceneColor, safePosition, 0).rgb - vec3f(1.0), vec3f(0.0));
 }
 @fragment
 fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0) vec4f {
@@ -207,12 +213,26 @@ fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0)
   let pixelBottom = clamp(pixel + vec2i(0, 1), vec2i(0), colorSize - vec2i(1));
   let pixelLeft = clamp(pixel + vec2i(-1, 0), vec2i(0), colorSize - vec2i(1));
   let pixelRight = clamp(pixel + vec2i(1, 0), vec2i(0), colorSize - vec2i(1));
-  let glowTop = max(textureLoad(sceneColor, pixelTop, 0).rgb - vec3f(1.0), vec3f(0.0));
-  let glowBottom = max(textureLoad(sceneColor, pixelBottom, 0).rgb - vec3f(1.0), vec3f(0.0));
-  let glowLeft = max(textureLoad(sceneColor, pixelLeft, 0).rgb - vec3f(1.0), vec3f(0.0));
-  let glowRight = max(textureLoad(sceneColor, pixelRight, 0).rgb - vec3f(1.0), vec3f(0.0));
-  let bloom = (glowTop + glowBottom + glowLeft + glowRight) * 0.25;
-  let lit = center + bloom * post.bloomStrength;
+  let glowTop = brightAt(pixelTop, colorSize);
+  let glowBottom = brightAt(pixelBottom, colorSize);
+  let glowLeft = brightAt(pixelLeft, colorSize);
+  let glowRight = brightAt(pixelRight, colorSize);
+  let glowTopLeft = brightAt(pixel + vec2i(-1, -1), colorSize);
+  let glowTopRight = brightAt(pixel + vec2i(1, -1), colorSize);
+  let glowBottomLeft = brightAt(pixel + vec2i(-1, 1), colorSize);
+  let glowBottomRight = brightAt(pixel + vec2i(1, 1), colorSize);
+  let centerGlow = max(center - vec3f(1.0), vec3f(0.0));
+  let bloom = (centerGlow * 4.0 + (glowTop + glowBottom + glowLeft + glowRight) * 2.0
+    + glowTopLeft + glowTopRight + glowBottomLeft + glowBottomRight) / 16.0;
+  let warmHalation = bloom * vec3f(0.34, 0.075, 0.022);
+  let streakDistance = max(i32(round(post.resolution.x * 0.025)), 4);
+  let streakGlow = brightAt(pixel + vec2i(-streakDistance, 0), colorSize)
+    + brightAt(pixel + vec2i(streakDistance, 0), colorSize)
+    + brightAt(pixel + vec2i(-streakDistance * 2, 0), colorSize) * 0.5
+    + brightAt(pixel + vec2i(streakDistance * 2, 0), colorSize) * 0.5;
+  let streakEnergy = dot(streakGlow, vec3f(0.2126, 0.7152, 0.0722));
+  let anamorphicStreak = vec3f(0.17, 0.19, 0.22) * streakEnergy * smoothstep(0.04, 0.5, streakEnergy) * 0.12;
+  let lit = center + bloom * post.bloomStrength + warmHalation * post.bloomStrength + anamorphicStreak;
   let centered = fragmentPosition.xy / max(post.resolution, vec2f(1.0)) - vec2f(0.5);
   let radial = centered / max(length(centered), 0.0001);
   let depthScale = 1.0 + max(depthValue, 0.0) * post.depthFade;
@@ -222,7 +242,7 @@ fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0)
   let separated = vec3f(textureLoad(sceneColor, redPixel, 0).r, lit.g, textureLoad(sceneColor, bluePixel, 0).b);
   let distanceFromCenter = length(centered);
   let vignette = 1.0 - post.vignetteStrength * smoothstep(0.25, 0.72, distanceFromCenter);
-  let noise = (grainHash(fragmentPosition.xy, post.time) - 0.5) * post.grainStrength;
+  let noise = (interleavedGradientNoise(fragmentPosition.xy, post.time) - 0.5) * post.grainStrength;
   let mapped = agxCurve(max(separated * post.exposure * vignette + vec3f(noise), vec3f(0.0)));
   return vec4f(mapped, 1.0);
 }

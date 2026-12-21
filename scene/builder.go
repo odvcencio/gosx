@@ -1,5 +1,7 @@
 package scene
 
+import "math"
+
 // Builder is a chainable authoring helper for the common Scene3D props. It
 // keeps pointer-backed flags out of application code while preserving the
 // existing Props API at the boundary.
@@ -24,6 +26,70 @@ func New() *Builder {
 func (b *Builder) Stage(preset StagePreset) *Builder {
 	if b != nil {
 		ApplyStagePreset(&b.props, preset)
+	}
+	return b
+}
+
+// Showroom applies the flagship product-showroom stage.
+func (b *Builder) Showroom() *Builder { return b.Stage(StageShowroom) }
+
+// HeroShot frames a spherical hero object from a golden-ratio three-quarter view.
+// The camera uses the 38-degree presentation lens and orbit limits scale with the
+// subject so zooming remains useful without crossing through the object.
+func (b *Builder) HeroShot(target Vector3, radius float64) *Builder {
+	if b == nil {
+		return b
+	}
+	const fov = 38.0
+	const goldenRatio = (1 + 2.23606797749979) / 2
+	radius = creativeFiniteClampOr(radius, 1.25, .1, 100)
+	distance := radius * goldenRatio / math.Sin(fov*math.Pi/360)
+	pitch := math.Atan(1 / goldenRatio)
+	horizontal := distance * math.Cos(pitch) / math.Sqrt2
+	position := Vec3(target.X+horizontal, target.Y+distance*math.Sin(pitch), target.Z+horizontal)
+	minDistance, maxDistance := distance*.72, distance*1.5
+	b.props.Camera.Position = position
+	b.props.Camera.FOV = fov
+	if b.props.Camera.Near == 0 {
+		b.props.Camera.Near = .1
+	}
+	if b.props.Camera.Far == 0 {
+		b.props.Camera.Far = 1000
+	}
+	b.props.Camera.Orbit = &Orbit{Target: target, MinDistance: minDistance, MaxDistance: maxDistance, PitchLimit: .8}
+	b.props.Controls = ControlOrbit
+	b.props.ControlTarget = target
+	b.props.ControlMinDistance = minDistance
+	b.props.ControlMaxDistance = maxDistance
+	b.props.ControlPitchLimit = .8
+	b.props.ControlZoom = Bool(true)
+	return b
+}
+
+// WithStudioSoftboxes installs the calibrated rect softbox and tube rim when no
+// application-authored LTC area lights are present.
+func (b *Builder) WithStudioSoftboxes() *Builder {
+	if b != nil && len(b.props.Environment.AreaLights) == 0 {
+		b.props.Environment.AreaLights = studioSoftboxLights()
+	}
+	return b
+}
+
+// WithCinematicPost appends the selected post-processing recipe to the current
+// stack, preserving effects installed by a stage or earlier builder calls.
+func (b *Builder) WithCinematicPost(preset PostFXPreset) *Builder {
+	if b != nil {
+		b.props.PostFX.Effects = append(b.props.PostFX.Effects, PostFXEffects(preset)...)
+	}
+	return b
+}
+
+// EnableTurntable starts the built-in orbit-control rotation at speed.
+func (b *Builder) EnableTurntable(speed float64) *Builder {
+	if b != nil {
+		b.props.AutoRotate = Bool(true)
+		b.props.ControlRotateSpeed = creativePresentationSpeed(speed)
+		b.Controls(ControlOrbit)
 	}
 	return b
 }

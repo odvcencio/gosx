@@ -6,6 +6,7 @@ func TestW40StageBuilderAllStagePresetsLowerToValidPhysicalIR(t *testing.T) {
 	presets := []StagePreset{
 		StageStudio, StageSunset, StageDawn, StageMidnight,
 		StageCyberNeon, StageGallery, StageOceanHorizon, StageProductShot,
+		StageShowroom, StageDramaticRim, StageGoldenHour,
 	}
 	for _, preset := range presets {
 		t.Run(string(preset), func(t *testing.T) {
@@ -66,6 +67,8 @@ func TestW40StageBuilderPostFXPresetsAreUsable(t *testing.T) {
 		PostFXPresetDreamyBloom,
 		PostFXPresetNoir,
 		PostFXPresetRetroCRT,
+		PostFXPresetWarmFilm,
+		PostFXPresetProductStudio,
 	}
 	for _, preset := range presets {
 		t.Run(string(preset), func(t *testing.T) {
@@ -92,10 +95,39 @@ func TestW40StageBuilderPostFXPresetsAreUsable(t *testing.T) {
 }
 
 func TestW40StageBuilderConfigReturnsPresetRecipes(t *testing.T) {
-	for _, preset := range []StagePreset{StageStudio, StageSunset, StageDawn, StageMidnight, StageCyberNeon, StageGallery, StageOceanHorizon, StageProductShot} {
+	for _, preset := range []StagePreset{StageStudio, StageSunset, StageDawn, StageMidnight, StageCyberNeon, StageGallery, StageOceanHorizon, StageProductShot, StageShowroom, StageDramaticRim, StageGoldenHour} {
 		config := preset.Config()
 		if config.Background == "" || config.Exposure <= 0 || config.GroundColor == "" || config.GroundSize <= 0 {
 			t.Errorf("preset %q has incomplete config: %#v", preset, config)
 		}
+	}
+}
+
+func TestW40StageBuilderLTCSoftboxesRespectCustomAreaLights(t *testing.T) {
+	for _, preset := range []StagePreset{StageStudio, StageProductShot, StageShowroom} {
+		props := Props{}
+		ApplyStagePreset(&props, preset)
+		if len(props.Environment.AreaLights) != 2 {
+			t.Fatalf("preset %q did not install the softbox and rim tube: %#v", preset, props.Environment.AreaLights)
+		}
+		if props.Environment.AreaLights[0].Shape != AreaLightShapeRect || props.Environment.AreaLights[1].Shape != AreaLightShapeTube {
+			t.Fatalf("preset %q installed the wrong LTC light shapes: %#v", preset, props.Environment.AreaLights)
+		}
+		if props.Environment.AreaLights[0].Intensity <= 0 || props.Environment.AreaLights[0].Width <= 0 || props.Environment.AreaLights[0].Height <= 0 || props.Environment.AreaLights[1].Intensity <= 0 || props.Environment.AreaLights[1].Width <= 0 {
+			t.Fatalf("preset %q has uncalibrated area-light dimensions or power: %#v", preset, props.Environment.AreaLights)
+		}
+	}
+	for _, preset := range []StagePreset{StageSunset, StageDramaticRim, StageGoldenHour} {
+		props := Props{}
+		ApplyStagePreset(&props, preset)
+		if len(props.Environment.AreaLights) != 0 {
+			t.Fatalf("preset %q unexpectedly added studio LTC lights", preset)
+		}
+	}
+	custom := AreaLight{ID: "user-softbox", Shape: AreaLightShapeDisk, Radius: 2, Color: "#abcdef", Intensity: 7}
+	props := Props{Environment: Environment{AreaLights: []AreaLight{custom}}}
+	ApplyStagePreset(&props, StageShowroom)
+	if len(props.Environment.AreaLights) != 1 || props.Environment.AreaLights[0] != custom {
+		t.Fatalf("stage replaced the user's area-light override: %#v", props.Environment.AreaLights)
 	}
 }

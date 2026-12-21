@@ -24,7 +24,13 @@ func newSnapshotRing(capacity int) *snapshotRing {
 
 // Push stores a snapshot for the given frame, copying data to avoid aliasing.
 func (r *snapshotRing) Push(frame uint64, data []byte) {
-	cp := make([]byte, len(data))
+	old := r.entries[r.head].data
+	var cp []byte
+	if cap(old) >= len(data) {
+		cp = old[:len(data)]
+	} else {
+		cp = make([]byte, len(data))
+	}
 	copy(cp, data)
 	r.entries[r.head] = snapshotEntry{frame: frame, data: cp}
 	r.head = (r.head + 1) % r.cap

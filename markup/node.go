@@ -1,6 +1,7 @@
 package markup
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"html"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/htmlattr"
@@ -220,15 +222,29 @@ func RenderHTML(n Node) string {
 	return b.String()
 }
 
+const htmlRenderBufferSize = 32 * 1024
+
+var htmlRenderBufferPool = sync.Pool{New: func() any {
+	buffer := new(bytes.Buffer)
+	buffer.Grow(htmlRenderBufferSize)
+	return buffer
+}}
+
 // RenderHTMLTo renders n to w without first building the complete HTML string.
 // It returns the first writer error and stops writing after that error.
 func RenderHTMLTo(w io.Writer, n Node) error {
 	if w == nil {
 		return errors.New("markup: nil HTML writer")
 	}
-	out := htmlStreamWriter{w: w}
+	buffer := htmlRenderBufferPool.Get().(*bytes.Buffer)
+	buffer.Reset()
+	out := htmlStreamWriter{w: w, buffer: buffer}
 	renderNodeHTML(&out, n)
-	return out.err
+	out.flush()
+	err := out.err
+	buffer.Reset()
+	htmlRenderBufferPool.Put(buffer)
+	return err
 }
 
 type htmlOutput interface {
@@ -237,32 +253,60 @@ type htmlOutput interface {
 }
 
 type htmlStreamWriter struct {
-	w   io.Writer
-	err error
+	w      io.Writer
+	buffer *bytes.Buffer
+	err    error
 }
 
 func (w *htmlStreamWriter) WriteString(s string) (int, error) {
 	if w.err != nil {
 		return 0, w.err
 	}
-	n, err := io.WriteString(w.w, s)
-	if err == nil && n != len(s) {
-		err = io.ErrShortWrite
+	written := 0
+	for len(s) > 0 {
+		if w.buffer.Len() == htmlRenderBufferSize {
+			if err := w.flush(); err != nil {
+				return written, err
+			}
+		}
+		remaining := htmlRenderBufferSize - w.buffer.Len()
+		n := len(s)
+		if n > remaining {
+			n = remaining
+		}
+		_, _ = w.buffer.WriteString(s[:n])
+		written += n
+		s = s[n:]
+		if w.buffer.Len() == htmlRenderBufferSize {
+			if err := w.flush(); err != nil {
+				return written, err
+			}
+		}
 	}
-	w.err = err
-	return n, err
+	return written, nil
 }
 
 func (w *htmlStreamWriter) WriteByte(b byte) error {
 	if w.err != nil {
 		return w.err
 	}
-	var one [1]byte
-	one[0] = b
-	n, err := w.w.Write(one[:])
-	if err == nil && n != 1 {
+	_ = w.buffer.WriteByte(b)
+	if w.buffer.Len() == htmlRenderBufferSize {
+		return w.flush()
+	}
+	return nil
+}
+
+func (w *htmlStreamWriter) flush() error {
+	if w.err != nil || w.buffer.Len() == 0 {
+		return w.err
+	}
+	data := w.buffer.Bytes()
+	n, err := w.w.Write(data)
+	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
 	}
+	w.buffer.Reset()
 	w.err = err
 	return err
 }
