@@ -15,6 +15,7 @@ import (
 type fakeRuntime struct {
 	batched, small bool
 	rejected       string
+	tailSentinel   float64
 	ids            []string
 	calls          map[string]int
 	feedback       map[string][]float64
@@ -66,7 +67,10 @@ func (f *fakeRuntime) install(t *testing.T) {
 				args[2].SetIndex(0, 1)
 				args[2].SetIndex(3, 1)
 			} else {
-				fill(args[2])
+				used := fill(args[2])
+				if f.tailSentinel != 0 {
+					args[2].SetIndex(used, f.tailSentinel)
+				}
 			}
 		}
 		return result
@@ -174,6 +178,68 @@ func TestDispatchGrowsAnUndersizedBuffer(t *testing.T) {
 	}
 	if f.calls["animationFeedbackBatch"] != 1 || b.Feedback().Root[0] != 5 {
 		t.Fatalf("batch re-reads = %d, b root = %v", f.calls["animationFeedbackBatch"], b.Feedback().Root)
+	}
+}
+
+func TestDispatchBoundsFeedbackAfterLargeThenSmallBatch(t *testing.T) {
+	a, b := twoInstances(t)
+	f := &fakeRuntime{batched: true, ids: []string{"a", "b"}, feedback: map[string][]float64{
+		"a": feedbackVals(a.prog.rigHash, 1),
+		"b": feedbackVals(a.prog.rigHash, 5),
+	}}
+	f.install(t)
+	defer f.remove()
+	resetDispatch()
+	if err := Dispatch("scene", a, b); err != nil {
+		t.Fatal(err)
+	}
+	capacity := dispatch.fb.Get("length").Int()
+	f.ids = []string{"a"}
+	f.feedback["a"] = feedbackVals(a.prog.rigHash, 9)
+	f.tailSentinel = -12345
+	if err := Dispatch("scene", a); err != nil {
+		t.Fatal(err)
+	}
+	wantUsed := batchHeader + 1 + len(f.feedback["a"])
+	if dispatch.fb.Get("length").Int() != capacity {
+		t.Fatalf("feedback capacity changed from %d to %d", capacity, dispatch.fb.Get("length").Int())
+	}
+	if dispatch.feedbackLimit != wantUsed {
+		t.Fatalf("feedback limit = %d, want %d", dispatch.feedbackLimit, wantUsed)
+	}
+	if dispatch.vals[wantUsed] == f.tailSentinel {
+		t.Fatalf("decoded stale tail value %v beyond used prefix %d", f.tailSentinel, wantUsed)
+	}
+	if a.Feedback().Root[0] != 9 || b.Feedback().Root[0] != 5 {
+		t.Fatalf("feedback after smaller batch: a=%+v b=%+v", a.Feedback(), b.Feedback())
+	}
+}
+
+func TestDispatchHandlesNilModelAndZeroFeedback(t *testing.T) {
+	a, _ := twoInstances(t)
+	f := &fakeRuntime{batched: true, ids: []string{"a"}, feedback: map[string][]float64{"a": []float64{}}}
+	f.install(t)
+	defer f.remove()
+	resetDispatch()
+	before := *a.Feedback()
+	if err := Dispatch("scene", nil, a); err == nil {
+		t.Fatal("Dispatch with a nil model succeeded, want rejection")
+	}
+	if got := *a.Feedback(); got != before {
+		t.Fatalf("nil-model rejection contaminated feedback: got %+v, want %+v", got, before)
+	}
+	if got := f.calls["dispatchAnimationFrame"]; got != 0 {
+		t.Fatalf("nil-model rejection dispatched a frame %d times, want 0", got)
+	}
+
+	if err := Dispatch("scene", a); err != nil {
+		t.Fatal(err)
+	}
+	if dispatch.feedbackLimit != batchHeader+1 {
+		t.Fatalf("zero-feedback limit = %d, want %d", dispatch.feedbackLimit, batchHeader+1)
+	}
+	if a.Feedback().Valid {
+		t.Fatalf("zero feedback unexpectedly valid: %+v", a.Feedback())
 	}
 }
 

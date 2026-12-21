@@ -337,6 +337,10 @@
     }
     return data.subarray(0, count * stride);
   }
+  function webGPUElioSkinImmutableSource(obj: any, source: any) {
+    return !!source && source.immutable === true && source.dynamic !== true && obj.dynamic !== true && !obj.dirty && !obj.needsUpdate &&
+      !source.dirty && !source.needsUpdate && !obj.computedMorph && !source.computedMorph;
+  }
   // webGPUElioSkinVertexBuffer returns the GPU copy of a mesh's packed skin input. The bytes are packed from the source
   // attributes into renderer-owned scratch, uploaded once and dropped from geometry: no CPU copy stays on the geometry.
   function webGPUElioSkinVertexBuffer(meshState: any, device: any, obj: any, count: number, paddedCount: number, jointCount: number) {
@@ -346,7 +350,7 @@
     var key = [webGPUDirectAttribute(obj, "positions", count, 3), webGPUDirectAttribute(obj, "joints", count, 4),
       webGPUDirectAttribute(obj, "weights", count, 4), webGPUDefaultAttributeData(meshState, obj, "normals", count, 3, [0, 0, 1]),
       webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), webGPUDirectAttribute(obj, "uvs", count, 2),
-      count, paddedCount, jointCount, obj.geometryRevision];
+      count, paddedCount, jointCount, obj.geometryRevision, vertices && vertices.revision];
     if (!vertices || !key[0] || !key[1] || !key[2] || !key[3] || !key[4] || count <= 0 || paddedCount <= 0) return null;
     // Sharing is limited to hydration's stable bind snapshots; mutable geometry stays private.
     var identity = vertices._gosxSkinBindSourceIdentity;
@@ -404,7 +408,7 @@
     return buffer;
   }
   function webGPUSkinSharedInputKeyEqual(a: any[], b: any[], count: number) {
-    if (!a || !b || a[6] !== b[6] || a[7] !== b[7] || a[8] !== b[8] || !Object.is(a[9], b[9])) return false;
+    if (!a || !b || a[6] !== b[6] || a[7] !== b[7] || a[8] !== b[8] || !Object.is(a[9], b[9]) || !Object.is(a[10], b[10])) return false;
     var lengths = [count * 3, count * 4, count * 4, count * 3, count * 4, count * 2];
     for (var i = 0; i < lengths.length; i++) if (!webGPUSkinSharedAttributeEqual(a[i], b[i], lengths[i])) return false;
     return true;
@@ -471,6 +475,8 @@
     if (!boneBuffer || !vertexBuffer || !outputBuffer) return null;
     if (
       !record.bindGroup ||
+      record.device !== device ||
+      record.layout !== meshState.elioSkinBindGroupLayout ||
       record.boneBuffer !== boneBuffer ||
       record.vertexBuffer !== vertexBuffer ||
       record.paddedCount !== paddedCount ||
@@ -484,6 +490,10 @@
       record.outputBuffer = outputBuffer;
     }
     record.count = count;
+    record.paletteSkin = skin;
+    record.paletteVersion = skin._gosxWGPUElioBoneVersion || 0;
+    record.device = device;
+    record.layout = meshState.elioSkinBindGroupLayout;
     record.paddedCount = paddedCount;
     record.workgroups = Math.ceil(paddedCount / 64);
     obj._gosxWGPUElioSkinOutputBuffer = outputBuffer;
@@ -537,15 +547,28 @@
   }
   // stamps, when given, returns the skinning pass's timestampWrites (or null);
   // it is asked only when the pass is really begun.
-  function updateElioSkinnedMeshes(meshState: any, device: any, bundle: any, encoder: any, stamps?: () => any) {
+  function updateElioSkinnedMeshes(meshState: any, device: any, bundle: any, encoder: any, stamps?: () => any, submission?: any) {
     var stats = { elioSkinningDispatches: 0, elioSkinningVertices: 0, elioSkinningOutputBytes: 0, elioSkinningKernel: "m31labs.dev/elio/stdlib.Skin" };
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var pass = null;
+    submission = submission || { submitted: false };
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
       if (!obj || obj.viewCulled || !webGPUObjectIsSkinned(obj)) continue;
       var record = webGPUElioSkinRecord(meshState, device, obj);
       if (!record) continue;
+      var source = obj.vertices, inputCache = source && source._gosxWGPUElioSkinVertexData;
+      var immutableSource = webGPUElioSkinImmutableSource(obj, source);
+      var reusable = record.reuseSubmission;
+      var canReuse = immutableSource && reusable && reusable.submitted === true &&
+        record.reusePaletteSkin === record.paletteSkin && record.reusePaletteVersion === record.paletteVersion &&
+        record.reusePaletteSkin._gosxWGPUElioBoneVersion === record.reusePaletteVersion &&
+        record.reuseVertices === source && record.reuseInputCache === inputCache && inputCache &&
+        record.reuseDevice === device && record.reuseLayout === meshState.elioSkinBindGroupLayout &&
+        record.reuseOutputBuffer === record.outputBuffer && record.reuseBoneBuffer === record.boneBuffer && record.reuseVertexBuffer === record.vertexBuffer &&
+        record.reuseBindGroup === record.bindGroup && record.reuseCount === record.count &&
+        meshState.pointsEntryGPUBuffers.has(record.outputBuffer) && meshState.pointsEntryGPUBuffers.has(record.boneBuffer) && meshState.pointsEntryGPUBuffers.has(record.vertexBuffer);
+      if (canReuse) continue;
       if (!pass) {
         var skinWrites = stamps ? stamps() : null;
         pass = encoder.beginComputePass(skinWrites ? { label: "gosx-elio-skin-lbs", timestampWrites: skinWrites } : { label: "gosx-elio-skin-lbs" });
@@ -553,6 +576,22 @@
       }
       pass.setBindGroup(0, record.bindGroup);
       pass.dispatchWorkgroups(record.workgroups);
+      if (immutableSource && inputCache) {
+        record.reuseSubmission = submission;
+        record.reusePaletteSkin = record.paletteSkin;
+        record.reusePaletteVersion = record.paletteVersion;
+        record.reuseVertices = source;
+        record.reuseInputCache = inputCache;
+        record.reuseCount = record.count;
+        record.reuseBindGroup = record.bindGroup;
+        record.reuseOutputBuffer = record.outputBuffer;
+        record.reuseBoneBuffer = record.boneBuffer;
+        record.reuseVertexBuffer = record.vertexBuffer;
+        record.reuseLayout = meshState.elioSkinBindGroupLayout;
+        record.reuseDevice = device;
+      } else {
+        record.reuseSubmission = null;
+      }
       stats.elioSkinningDispatches += 1;
       stats.elioSkinningVertices += record.count;
       // Position, normal and tangent: 40 bytes a vertex, padded to the workgroup.

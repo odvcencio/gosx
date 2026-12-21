@@ -2190,6 +2190,10 @@
         applySceneRenderLoopState(lastRenderReason);
         return;
       }
+      // The synchronous owner hook is already inside the frame that will draw
+      // these writes. Keep its serial/reason bookkeeping above, but do not
+      // invalidate the scheduler or schedule a redundant render for this frame.
+      if (frameOwner.running) return;
       if (renderHandle != null) {
         recordScenePerfCounter("coalesced:" + (reason || "refresh"));
         applySceneRenderLoopState(lastRenderReason);

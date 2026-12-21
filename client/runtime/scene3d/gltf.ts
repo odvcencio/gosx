@@ -1791,6 +1791,20 @@
     gltfRebuildMerged(entry);
   }
 
+  function gltfBuildMergedStream(parts: any[], total: number, name: string, stride: number) {
+    const out = new Float32Array(total * stride);
+    let at = 0;
+    for (const part of parts) {
+      const src = part[name], n = part.count * stride;
+      if (src && src.length >= n) out.set(n === src.length ? src : src.subarray(0, n), at);
+      else if (name === "colors") out.fill(1, at, at + n);
+      else if (name === "tangents") for (let i = at; i < at + n; i += 4) out[i] = out[i + 3] = 1;
+      else if (name === "normals") for (let i = at + 1; i < at + n; i += 3) out[i] = 1;
+      at += n;
+    }
+    return out;
+  }
+
   function gltfRebuildMerged(entry: any) {
     var v = entry.vertices, body = entry.body, parts: any[] = [body].concat(entry.tail || []);
     let total = 0, length = 0;
@@ -1801,17 +1815,7 @@
     for (const [name, stride] of GLTF_MERGE_STREAMS) {
       if (name === "uvs1" && !body.uvs1 || name === "colors" && !parts.some(part => part.colors)) continue;
       if (parts.length === 1) { v[name] = body[name]; continue; }
-      const out = new Float32Array(total * stride);
-      let at = 0;
-      for (const part of parts) {
-        const src = part[name], n = part.count * stride;
-        if (src && src.length >= n) out.set(n === src.length ? src : src.subarray(0, n), at);
-        else if (name === "colors") out.fill(1, at, at + n);
-        else if (name === "tangents") for (let i = at; i < at + n; i += 4) out[i] = out[i + 3] = 1;
-        else if (name === "normals") for (let i = at + 1; i < at + n; i += 3) out[i] = 1;
-        at += n;
-      }
-      v[name] = out;
+      v[name] = gltfBuildMergedStream(parts, total, name, stride);
     }
     if (parts.length === 1 || !parts.some(part => part.indices?.length)) v.indices = body.indices;
     else {
@@ -1823,6 +1827,39 @@
         base += part.count;
       }
       v.indices = idx;
+    }
+    v.count = total;
+    v.immutable && v.revision++;
+    gltfDropVertexCaches(v);
+  }
+
+  // A morph fold changes only the body's position, normal and tangent streams.
+  // Reuse the merged static streams while their shape still matches the current
+  // gear; gear/layout changes enter through gltfMergeGear and take the full path.
+  function gltfRebuildMergedMorph(entry: any) {
+    var v = entry.vertices, body = entry.body, parts: any[] = [body].concat(entry.tail || []);
+    let total = 0, length = 0;
+    for (const part of parts) {
+      total += part.count;
+      length += part.indices?.length || part.count;
+    }
+    var compatible = parts.length > 1 && v.count === total;
+    for (const [name, stride] of GLTF_MERGE_STREAMS) {
+      if (name === "positions" || name === "normals" || name === "tangents") continue;
+      if (name === "uvs1" && !body.uvs1 || name === "colors" && !parts.some(part => part.colors)) continue;
+      if (parts.length > 1 && (!v[name] || v[name].length !== total * stride)) compatible = false;
+    }
+    if (parts.length === 1 || !parts.some(part => part.indices?.length)) {
+      if (v.indices !== body.indices) compatible = false;
+    } else if (!v.indices || v.indices.length !== length) compatible = false;
+    if (!compatible) {
+      gltfRebuildMerged(entry);
+      return;
+    }
+    for (const [name, stride] of GLTF_MERGE_STREAMS) {
+      if (name === "positions" || name === "normals" || name === "tangents") {
+        v[name] = gltfBuildMergedStream(parts, total, name, stride);
+      }
     }
     v.count = total;
     v.immutable && v.revision++;
@@ -1999,7 +2036,7 @@
           entry.body.positions = skinnedFold.positions;
           entry.body.normals = skinnedFold.normals;
           entry.body.tangents = skinnedFold.tangents;
-          gltfRebuildMerged(entry);
+          gltfRebuildMergedMorph(entry);
         } else {
           entry.vertices.positions = skinnedFold.positions;
           entry.vertices.normals = skinnedFold.normals;

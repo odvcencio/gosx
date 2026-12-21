@@ -1056,6 +1056,50 @@ test("gear merged into a skinned morph entry rides after the body and survives a
   assert.equal(r.restored.revision, 3);
 });
 
+test("a body morph fold reuses unchanged merged gear streams but replaces them for new equipment", () => {
+  const { context } = createLoaderContext();
+  loadFixture(context, { mesh: [0.5, 0.25], node: null });
+  const r = plain(call(context, `
+    morphDoc.meshes[0].extras = { targetNames: ["mass", "belly"] };
+    var meta = gltfExtractScene(morphDoc, buffer, true).objects[0]._morphAnim;
+    var f0 = gltfFoldAnimatedMorphStreams(meta, meta.defaults), n = f0.positions.length / 3;
+    var vertices = { count: n, positions: f0.positions, normals: f0.normals, tangents: f0.tangents,
+      uvs: new Float32Array(n * 2).fill(0.2), uvs1: new Float32Array(n * 2).fill(0.3),
+      colors: new Float32Array(n * 4).fill(0.4), joints: new Float32Array(n * 4), weights: new Float32Array(n * 4).fill(1),
+      indices: new Uint16Array([1, 2, 0]), immutable: true, revision: 0 };
+    var entry = { meta: meta, vertices: vertices, skinned: true, lastWeights: meta.defaults.slice() };
+    function piece(uv, indices) { return { count: 3, positions: new Float32Array(9).fill(7), normals: new Float32Array(9).fill(0.5),
+      tangents: null, uvs: new Float32Array(6).fill(uv), uvs1: new Float32Array(6).fill(uv + 0.1),
+      colors: new Float32Array(12).fill(uv + 0.2), joints: new Float32Array(12).fill(2), weights: new Float32Array(12).fill(1), indices: new Uint16Array(indices) }; }
+    gltfMergeGear(entry, [piece(0.6, [2, 0, 1])]);
+    var oldPositions = vertices.positions, oldPositionValues = Array.from(oldPositions);
+    var stable = [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices];
+    vertices._bounds = { stale: true }; vertices._localBounds = { stale: true }; vertices._skinnedLocalBounds = { stale: true };
+    gltfApplyAnimatedMorphPose([entry], null, null, { mass: 1 });
+    var folded = { changed: vertices.positions !== oldPositions, poseChanged: JSON.stringify(Array.from(vertices.positions)) !== JSON.stringify(oldPositionValues), oldUntouched: JSON.stringify(Array.from(oldPositions)) === JSON.stringify(oldPositionValues),
+      stable: stable.every(function(stream, i) { return stream === [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices][i]; }),
+      indices: Array.from(vertices.indices), count: vertices.count, revision: vertices.revision,
+      tailTangent: Array.from(vertices.tangents.slice(n * 4)), boundsDropped: !("_bounds" in vertices) && !("_localBounds" in vertices) && !("_skinnedLocalBounds" in vertices) };
+    var beforeSwap = [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices];
+    gltfMergeGear(entry, [piece(0.8, [0, 1, 2])]);
+    ({ folded: folded, replacementChanged: beforeSwap.every(function(stream, i) { return stream !== [vertices.uvs, vertices.uvs1, vertices.colors, vertices.joints, vertices.weights, vertices.indices][i]; }),
+      replacementIndices: Array.from(vertices.indices), replacementUV: Array.from(vertices.uvs.slice(n * 2)), replacementRevision: vertices.revision });
+  `));
+  assert.equal(r.folded.changed, true, "a changed pose publishes fresh position data");
+  assert.equal(r.folded.poseChanged, true, "the new position snapshot contains the changed pose");
+  assert.equal(r.folded.oldUntouched, true, "the previous published stream remains an immutable snapshot");
+  assert.equal(r.folded.stable, true, "UV, UV1, color, skin and indexed streams are reused");
+  assert.deepEqual(r.folded.indices, [1, 2, 0, 5, 3, 4], "the indexed body and gear output stays intact");
+  assert.equal(r.folded.count, 6);
+  assert.equal(r.folded.revision, 2);
+  assert.deepEqual(r.folded.tailTangent, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], "missing gear tangents retain full-merge defaults");
+  assert.equal(r.folded.boundsDropped, true, "the fold invalidates cached bounds");
+  assert.equal(r.replacementChanged, true, "a gear replacement rebuilds the static streams");
+  assert.deepEqual(r.replacementIndices, [1, 2, 0, 3, 4, 5]);
+  assert.deepEqual(r.replacementUV, Array(6).fill(Math.fround(0.8)));
+  assert.equal(r.replacementRevision, 3);
+});
+
 test("a frame folds at most four skinned morph entries and the rest fold on the next pose", () => {
   const { context } = createLoaderContext();
   loadFixture(context, { mesh: [0.5, 0.25], node: null });

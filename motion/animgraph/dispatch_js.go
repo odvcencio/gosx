@@ -26,6 +26,9 @@ type dispatcher struct {
 	fbBytes js.Value
 	fbGo    []byte
 	vals    []float64
+
+	feedbackLimit    int
+	feedbackLimitSet bool
 }
 
 var (
@@ -81,12 +84,15 @@ func Dispatch(target string, models ...*Instance) error {
 	}
 	view := d.view
 	js.CopyBytesToJS(view, data)
-	// The runtime writes every model's feedback into fb, so one call carries
-	// the frame and brings the feedback back.
-	d.ensureFeedback(batchHeader + len(models)*(1+feedbackFloats))
+	frameFloats := batchHeader + len(models)*(1+feedbackFloats)
+	d.ensureFeedback(frameFloats)
 	result := api.Call("dispatchAnimationFrame", target, view, d.fb)
-	js.CopyBytesToGo(d.fbGo, d.fbBytes)
-	d.decodeFloats(len(d.fbGo) / 8)
+	// The runtime writes every model's feedback into fb; copy only this
+	// frame's worst-case batch, not the retained backing-array capacity.
+	js.CopyBytesToGo(d.fbGo[:frameFloats*8], d.fbBytes)
+	d.decodeFloats(batchHeader)
+	d.feedbackLimitSet = false
+	// Header[1] reports the used prefix; decode no bytes beyond that prefix.
 	batched := d.vals[3] == 1 && result.Type() == js.TypeObject
 	if !batched || d.vals[0] != 0 {
 		// An older runtime ignores fb, or the frame was not applied.
@@ -101,17 +107,35 @@ func Dispatch(target string, models ...*Instance) error {
 			return d.readFeedbackEach(api, target, models)
 		}
 	}
-	if int(d.vals[1]) > len(d.vals) {
+	reported := d.vals[1]
+	if math.IsNaN(reported) || math.IsInf(reported, 0) || reported != math.Trunc(reported) || reported < float64(batchHeader) {
+		return nil
+	}
+	if reported > float64(frameFloats) {
 		// fb was too small for this frame: have the runtime write the same
 		// records into a larger one.
-		d.ensureFeedback(int(d.vals[1]))
-		if api.Call("animationFeedbackBatch", target, d.fb).Int() <= 0 {
+		needed := int(reported)
+		d.ensureFeedback(needed)
+		used := api.Call("animationFeedbackBatch", target, d.fb).Int()
+		if used <= 0 {
 			return nil
 		}
-		js.CopyBytesToGo(d.fbGo, d.fbBytes)
-		d.decodeFloats(len(d.fbGo) / 8)
+		copied := min(used, len(d.fbGo)/8)
+		js.CopyBytesToGo(d.fbGo[:copied*8], d.fbBytes)
+		if copied < batchHeader {
+			return nil
+		}
+		d.decodeFloats(batchHeader)
+		reported = d.vals[1]
+		if math.IsNaN(reported) || math.IsInf(reported, 0) || reported != math.Trunc(reported) || reported < float64(batchHeader) || reported > float64(copied) {
+			return nil
+		}
 	}
+	used := int(reported)
+	d.decodeFloats(used)
+	d.feedbackLimit, d.feedbackLimitSet = used, true
 	d.applyFeedback(target, models)
+	d.feedbackLimitSet = false
 	return nil
 }
 
@@ -141,8 +165,9 @@ func (d *dispatcher) decodeFloats(n int) {
 }
 
 // applyFeedback hands each model its record from a batched buffer. Records
-// follow the order of the dispatched models; a count that does not match means
-// the buffer does not describe this frame, and no feedback is applied.
+// follow the order of the dispatched models; a count mismatch or record extending
+// beyond the runtime-reported prefix means the buffer does not describe this
+// frame, and no feedback is applied.
 func (d *dispatcher) applyFeedback(target string, models []*Instance) {
 	count := 0
 	for _, in := range models {
@@ -150,7 +175,11 @@ func (d *dispatcher) applyFeedback(target string, models []*Instance) {
 			count++
 		}
 	}
-	if int(d.vals[2]) != count {
+	limit := len(d.vals)
+	if d.feedbackLimitSet {
+		limit = min(limit, d.feedbackLimit)
+	}
+	if int(d.vals[2]) != count || limit < batchHeader {
 		return
 	}
 	at := batchHeader
@@ -158,12 +187,12 @@ func (d *dispatcher) applyFeedback(target string, models []*Instance) {
 		if in == nil {
 			continue
 		}
-		if at >= len(d.vals) {
+		if at >= limit {
 			return
 		}
 		n := int(d.vals[at])
 		at++
-		if n <= 0 || n > feedbackFloats || at+n > len(d.vals) {
+		if n <= 0 || n > feedbackFloats || at+n > limit {
 			at += max(n, 0)
 			continue
 		}

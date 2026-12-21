@@ -122,16 +122,56 @@
 
   // sceneMergeModelGear makes the body's vertices the body and every shown piece of
   // gear in the model's own material.
+  // Hydration's bound gear snapshots are immutable. Keep per-host source references and revisions;
+  // entry.body/tail must still identify the real glTF merge before repeated patches may skip it.
   function sceneMergeModelGear(host: any, attachments: any) {
     const api = window.__gosx_scene3d_gltf_api;
     if (!api || typeof api.mergeGear !== "function" || !host._morphAnim) return;
-    const pieces: any[] = [];
+    const entry = host._morphAnim;
+    const gearPieces = host._gearPieces;
+    const prior = host._gearMergeState;
     const list = Array.isArray(attachments) ? attachments : [];
+    let unchanged = Boolean(prior && prior.entry === entry && prior.vertices === entry.vertices && prior.body === entry.body &&
+      prior.tail === entry.tail && Array.isArray(entry.tail) && prior.api === api && host._gearPieces === prior.gearPieces &&
+      Array.isArray(prior.sources) && Array.isArray(prior.revisions));
+    let immutable = true;
+    let sourceIndex = 0;
+    let pieceIndex = 0;
     for (let a = 0; a < list.length; a += 1) {
-      const shown = list[a] && !list[a].hidden && host._gearPieces[list[a].name];
-      if (shown) for (let p = 0; p < shown.length; p += 1) pieces.push(shown[p]);
+      const shown = list[a] && !list[a].hidden && gearPieces && gearPieces[list[a].name];
+      if (!Array.isArray(shown)) continue;
+      if (unchanged && prior.sources[sourceIndex] !== shown) unchanged = false;
+      sourceIndex += 1;
+      for (let p = 0; p < shown.length; p += 1) {
+        const piece = shown[p];
+        if (!piece || piece.immutable !== true) immutable = false;
+        if (unchanged && (entry.tail[pieceIndex] !== piece || prior.revisions[pieceIndex] !== piece.revision)) unchanged = false;
+        pieceIndex += 1;
+      }
     }
-    api.mergeGear(host._morphAnim, pieces);
+    if (unchanged && (sourceIndex !== prior.sources.length || pieceIndex !== entry.tail.length ||
+      pieceIndex !== prior.revisions.length)) unchanged = false;
+    if (unchanged && immutable) return;
+
+    const pieces: any[] = [];
+    for (let a = 0; a < list.length; a += 1) {
+      const shown = list[a] && !list[a].hidden && gearPieces && gearPieces[list[a].name];
+      if (Array.isArray(shown)) for (let p = 0; p < shown.length; p += 1) pieces.push(shown[p]);
+    }
+    api.mergeGear(entry, pieces);
+    if (!entry.body || !Array.isArray(entry.tail) || entry.tail !== pieces) {
+      host._gearMergeState = null;
+      return;
+    }
+    const sources: any[] = [];
+    const revisions: any[] = [];
+    for (let a = 0; a < list.length; a += 1) {
+      const shown = list[a] && !list[a].hidden && gearPieces && gearPieces[list[a].name];
+      if (!Array.isArray(shown)) continue;
+      sources.push(shown);
+      for (let p = 0; p < shown.length; p += 1) revisions.push(shown[p] && shown[p].revision);
+    }
+    host._gearMergeState = { api, entry, vertices: entry.vertices, body: entry.body, tail: entry.tail, gearPieces, sources, revisions };
   }
 
   // True when object is an attachment its model hides.

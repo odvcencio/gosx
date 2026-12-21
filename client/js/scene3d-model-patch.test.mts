@@ -245,6 +245,42 @@ test('gear in the model\'s own material joins the body mesh; gear with its own m
   assert.deepEqual(JSON.parse(run('JSON.stringify(staged.objects[0]._morphAnim.merged)')), [[3], []], 'hiding the mask takes it out of the body again');
 });
 
+test('unchanged immutable gear selections skip merges but changes to pieces, order, arrays, or revisions merge', async () => {
+  const run = attachFixture();
+  run([
+    "gear.objects[0].vertices.immutable = true; gear.objects[0].vertices.revision = 0; model.attachments.forEach(function(attach) { attach.hidden = true; });",
+    "window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) {",
+    "  if (!entry.body) entry.body = Object.assign({}, entry.vertices);",
+    "  entry.tail = pieces; entry.merges = (entry.merges || 0) + 1;",
+    "} };",
+    "var host = { _morphAnim: { vertices: { count: 6 } }, skin: skins[0], vertices: { count: 6 }, _gearPieces: null };",
+    "staged.objects.push(host);",
+  ].join('\n'));
+  await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+  run("var lineman = { model, objectIDs: ['body'] }; var state = { objects: new Map([['body', staged.objects[0]]]) };");
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 1, 'hydration makes the initial merge');
+  assert.equal(run('staged.objects[0]._morphAnim.tail.length'), 0, 'the initial merge is retained even with no visible pieces');
+  run('scenePatchModelAttachments(state, lineman, model.attachments)');
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 1, 'same empty immutable selection skips');
+
+  run("var mask = { name: 'mask', hidden: false }; scenePatchModelAttachments(state, lineman, [mask])");
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 2, 'showing changes the selected set');
+  run("mask.hidden = true; scenePatchModelAttachments(state, lineman, [mask])");
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 3, 'hiding takes the piece out');
+  run("mask.hidden = false; scenePatchModelAttachments(state, lineman, [mask])");
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 4, 'showing restores it');
+
+  run("var extraPiece = { count: 1, immutable: true, revision: 0 }; staged.objects[0]._gearPieces.extra = [extraPiece]; var extra = { name: 'extra', hidden: false }; scenePatchModelAttachments(state, lineman, [mask, extra])");
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 5, 'adding geometry merges');
+  run('scenePatchModelAttachments(state, lineman, [extra, mask])');
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 6, 'changed piece order merges');
+  run("var replacement = { count: 1, immutable: true, revision: 0 }; staged.objects[0]._gearPieces.extra = [replacement]; scenePatchModelAttachments(state, lineman, [extra, mask])");
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 7, 'replacement piece arrays merge');
+  run('replacement.revision++; scenePatchModelAttachments(state, lineman, [extra, mask])');
+  assert.equal(run('staged.objects[0]._morphAnim.merges'), 8, 'a geometry revision merges');
+});
+
+
 test('the WebGPU material signature is rebuilt only when a field of the material changed, in place or nested', () => {
   const source = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts').readSceneRendererBackendSrc('webgpu');
   const from = source.indexOf('  var webGPUSignatureReads');

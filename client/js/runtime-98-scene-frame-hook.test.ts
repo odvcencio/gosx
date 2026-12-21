@@ -70,8 +70,11 @@ test("a frame hook drives a static scene once per frame, before the draw", async
   const calls = [];
   const remove = handle.setFrameHook(function(now, delta, detached) {
     calls.push({ now, delta, detached: detached === true });
-    // A command from inside the hook must draw in this frame.
-    handle.setAnimationClock({ timeSeconds: calls.length });
+    // Camera and clock writes from the hook must draw in this frame.
+    if (calls.length <= 3) {
+      handle.setCamera({ ...handle.getCamera(), x: calls.length });
+      handle.setAnimationClock({ timeSeconds: calls.length });
+    }
     return 0.25;
   });
   assert.equal(typeof remove, "function");
@@ -86,14 +89,26 @@ test("a frame hook drives a static scene once per frame, before the draw", async
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "active");
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop-reason"), "frame-hook");
   assert.equal(handle.getTelemetry().frameHook.alpha, 0.25);
+  assert.equal(handle.getCamera().x, 3, "the hook's camera writes draw in the hook's frame");
   assert.equal(mount.getAttribute("data-gosx-scene3d-animation-clock"), "3.000", "the hook's clock command drew in the hook's frame");
 
-  remove();
-  raf.flush(150);
+  // An external camera invalidation after hook writes still reaches the next
+  // continuous frame, without queuing an additional frame request.
+  const bundleBeforeExternalCamera = handle.getTelemetry().bundle;
+  handle.setCamera({ ...handle.getCamera(), x: 9 });
+  assert.equal(raf.count(), 1);
+  raf.flush(140);
   await flushAsyncWork();
+  assert.equal(handle.getCamera().x, 9, "a subsequent external camera update is not swallowed");
+  assert.equal(handle.getTelemetry().bundle.builds, bundleBeforeExternalCamera.builds + 1, "the external camera invalidation is rebuilt and drawn on the next frame");
+  assert.equal(raf.count(), 1, "the active hook keeps exactly one continuous frame request");
+
+  assert.deepEqual(calls.map(c => c.now), [100, 116, 133, 140], "the hook runs on the next eligible frame");
+
+  remove();
   raf.flush(166);
   await flushAsyncWork();
-  assert.equal(calls.length, 3, "a removed hook does not run");
+  assert.equal(calls.length, 4, "a removed hook does not run");
   assert.equal(handle.getTelemetry().frameHook, null);
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "stopped", "without a hook the static scene stops again");
   assert.equal(raf.count(), 0);
