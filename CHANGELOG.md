@@ -7,13 +7,17 @@
 ### Added
 
 - **Selena Integration & Typed Capabilities (`go.mod`, `scene/selenabuild`, `client/runtime/scene3d`):**
-  - Bumped `m31labs.dev/selena` through `v0.10.1-0.20261221005039-6c8d9cc6cfc5` (Waves 20–32: static shader cost ledger, structured artifact reload diffing, loop/branch uniformity & matrix identities, incremental parse session, volumetric-clouds & layer-stack material packs, typed `Half`/`SampleArray`/`SubgroupOp` IR ops & WGSL/Metal/GLSL/GLES emitters, compute/task/mesh stages, LRU `CompileCache`, and IR liveness/register-pressure analysis).
-  - Added `scene/selenabuild` typed capability inspection and negotiation (`InspectModuleCapabilities`, `EmitWithCapabilityNegotiation`, `layers` and `clouds` frontier packs).
+  - Bumped `m31labs.dev/selena` through `v0.10.1-0.20261221023211-92bc2cf30711` (Waves 20–34: static shader cost ledger, structured artifact reload diffing, loop/branch uniformity & matrix identities, incremental parse session, volumetric-clouds, layer-stack & `optics` AgX/Khronos PBR Neutral/dual-Kawase material packs, typed `Half`/`SampleArray`/`SubgroupOp` IR ops & WGSL/Metal/GLSL/GLES emitters, compute/task/mesh stages, VisBuffer tile-classify IR/WGSL/Metal emitters, subgroup/atomic/compute IR passes, LRU `CompileCache`, IR liveness/register-pressure analysis, and pipeline manifest & reload diffing).
+  - Added `scene/selenabuild` typed capability inspection and negotiation (`InspectModuleCapabilities`, `EmitWithCapabilityNegotiation`, and all 7 frontier packs in `FrontierPacks()`: `hdr`, `volumetrics`, `splats`, `hair`, `layers`, `clouds`, and `optics`).
   - Added WebGPU device feature gating and fallback telemetry for Selena shaders declaring `enable f16;`, `enable subgroups;`, or `binding_array` (`webgpu-selena-surface.ts`).
-- **Scene3D & Lit2D Rendering (Waves 20–32):**
+- **Scene3D Frontier & Lit2D Rendering (Waves 20–35):**
   - HDR/EDR display, GPU-driven culling & indirect dispatch, GPU-resident DAG cut selection, resident bindless/array VisBuffer material texture table, shared GI/NRC/PathTracer radiance transport, lazy GI/PathTracer HDR output handoff, material-prep churn fix, WebGL2 clustered PBR draw loop, SSR/GTAO/cloud-shadows/NRC-hair upgrades, Gaussian splat frustum culling, and world-stream directional priority.
+  - Added hybrid SW compute rasterizer (`sw-raster-wgpu.mts`), VisBuffer tile classification (`visbuffer-tile-classify.mts`), persistent VSM page cache & DAG (`vsm-wgpu.ts`), Radiance Cascades + ReSTIR + NRC handoff (`radiance-cascades-wgpu.mts`), unified volumetrics & sky (`volumetrics-wgpu.ts`, `webgpu-atmosphere.ts`), 2DGS surfels + subgroup radix sort (`splat-wgpu.ts`, `splat-wgsl.ts`, `splat-sort-wgsl.ts`, `splat-relight-wgsl.ts`), unified world/splat HLOD streaming (`world-stream.ts`, `splat-stream.ts`), whole-frame RenderGraph aliasing (`rendergraph-wgpu.ts`, `webgpu-frame-graph.mts`), multi-scatter GGX + Marschner hair & dual-lobe SSS (`webgpu-brdf.ts`, `hair-sss-wgpu.ts`), reactive TAAU + opt-in lazy TAAU dispatch (`taau-wgpu.ts`, `webgpu-lazy-feature-dispatch.ts`), and AgX HDR + dual-Kawase bloom + thin-lens DOF (`optics-tonemap-wgpu.mts`, `webgpu-bloom.ts`, `dof-wgpu.ts`).
+  - Added pipeline-manifest prewarm key/record helpers (`pipeline-idb-cache.ts`, `webgpu-passes.ts`, `webgpu.ts`) and mocked-WebGPU end-to-end frontier pipeline proof (`client/js/scene3d-frontier-pipeline-e2e.test.mts`).
   - Added `OffscreenCanvas` worker render runner (`offscreen-worker-runner.mts`) with opt-in `webgpu-worker`/`webgl2-worker` routing and safe main-thread fallback in `mount.ts`.
   - Upgraded `client/runtime/lit2d` with live textured/lit WebGPU sprite and lighting framegraph, safe 1x1 white atlas fallback, and measured-frame-time `LitQualityController` (`quality-controller.mts`).
+- **Release Automation (`scripts/release.fw`):**
+  - Replaced legacy corpus-gated release wrapper with governed Ferrous Wheel release automation (`ferrous-wheel run scripts/release.fw`) invoking `release check`, `make release-gate`, and `.github/workflows/release-governed.yml`.
 - **Native Metal, Text, Audio, Resumability, Parity & WASM Tooling (Waves 20–33):**
   - Added native Metal contracts, cross-platform capability/format/command-stream bridge (`render/gpu/metal/native_bridge.go`), zero-cgo Darwin `NativeHost` scaffold (`render/gpu/metal/native_darwin.go`, returning `ErrUnavailable` until Metal framework device probing is wired), and `desktop.RegisterDefaultMetalHost`.
   - Added zero-dep OpenType shaping (`textlayout/opentype.go`), SDF/MSDF glyph contour rasterizer (`textlayout/msdf.go`), and opt-in Selena MSDF text shader (`render/boardgpu/board_text_msdf.sel`).
@@ -30,6 +34,7 @@
 - Fixed dropped WebGPU lazy GI/PathTracer HDR output handoff and revision-keyed material-prep churn (`Wave 30`).
 - Fixed lazy `buildIslands()` / `buildIslandWork()` initialization in `physics/world.go` (`Wave 31`).
 - Kept deterministic `game/navmesh` clean by isolating async obstacle rebuilds under `game/navmesh/async` (`Wave 31`).
+- Removed the `scene` import boundary violation from `render/boardgpu/board_text_msdf.go`, fixed the `room/transport` link coalescing startup flake, fixed WebGL2 `scene/capability` lights evidence test, and updated `dev` frontier pack assertions for all 7 packs (`Waves 34–35`).
 
 ## v0.65.0
 
