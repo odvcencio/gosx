@@ -16,15 +16,26 @@ export interface StudioIBLPreset {
   readonly intensity: number;
 }
 
+function freezeStudioPreset(preset: StudioIBLPreset): StudioIBLPreset {
+  return Object.freeze({
+    sky: Object.freeze(preset.sky) as readonly [number, number, number],
+    horizon: Object.freeze(preset.horizon) as readonly [number, number, number],
+    ground: Object.freeze(preset.ground) as readonly [number, number, number],
+    key: Object.freeze(preset.key) as readonly [number, number, number],
+    fill: Object.freeze(preset.fill) as readonly [number, number, number],
+    intensity: preset.intensity,
+  });
+}
+
 export const STUDIO_IBL_PRESETS: Readonly<Record<StudioIBLPresetName, StudioIBLPreset>> = Object.freeze({
-  studio: Object.freeze({ sky: [0.46, 0.53, 0.64], horizon: [0.72, 0.69, 0.62], ground: [0.16, 0.17, 0.19], key: [1.0, 0.91, 0.76], fill: [0.62, 0.78, 1.0], intensity: 1.0 }),
-  sunset: Object.freeze({ sky: [0.16, 0.12, 0.3], horizon: [1.0, 0.27, 0.08], ground: [0.09, 0.055, 0.08], key: [1.0, 0.38, 0.12], fill: [0.72, 0.12, 0.22], intensity: 1.25 }),
-  dawn: Object.freeze({ sky: [0.3, 0.43, 0.69], horizon: [1.0, 0.58, 0.39], ground: [0.12, 0.13, 0.18], key: [1.0, 0.67, 0.43], fill: [0.54, 0.69, 1.0], intensity: 0.95 }),
-  midnight: Object.freeze({ sky: [0.018, 0.028, 0.095], horizon: [0.08, 0.11, 0.22], ground: [0.012, 0.015, 0.028], key: [0.28, 0.42, 0.9], fill: [0.13, 0.24, 0.62], intensity: 0.72 }),
-  "cyber-neon": Object.freeze({ sky: [0.025, 0.012, 0.12], horizon: [0.32, 0.025, 0.26], ground: [0.018, 0.012, 0.045], key: [0.04, 1.0, 0.72], fill: [1.0, 0.035, 0.52], intensity: 1.45 }),
-  gallery: Object.freeze({ sky: [0.68, 0.71, 0.74], horizon: [0.83, 0.82, 0.78], ground: [0.29, 0.28, 0.26], key: [1.0, 0.97, 0.89], fill: [0.84, 0.89, 1.0], intensity: 0.82 }),
-  "product-softbox": Object.freeze({ sky: [0.61, 0.67, 0.74], horizon: [0.86, 0.84, 0.79], ground: [0.2, 0.21, 0.23], key: [1.0, 0.96, 0.86], fill: [0.78, 0.88, 1.0], intensity: 1.1 }),
-} as const);
+  studio: freezeStudioPreset({ sky: [0.46, 0.53, 0.64], horizon: [0.72, 0.69, 0.62], ground: [0.16, 0.17, 0.19], key: [1.0, 0.91, 0.76], fill: [0.62, 0.78, 1.0], intensity: 1.0 }),
+  sunset: freezeStudioPreset({ sky: [0.16, 0.12, 0.3], horizon: [1.0, 0.27, 0.08], ground: [0.09, 0.055, 0.08], key: [1.0, 0.38, 0.12], fill: [0.72, 0.12, 0.22], intensity: 1.25 }),
+  dawn: freezeStudioPreset({ sky: [0.3, 0.43, 0.69], horizon: [1.0, 0.58, 0.39], ground: [0.12, 0.13, 0.18], key: [1.0, 0.67, 0.43], fill: [0.54, 0.69, 1.0], intensity: 0.95 }),
+  midnight: freezeStudioPreset({ sky: [0.018, 0.028, 0.095], horizon: [0.08, 0.11, 0.22], ground: [0.012, 0.015, 0.028], key: [0.28, 0.42, 0.9], fill: [0.13, 0.24, 0.62], intensity: 0.72 }),
+  "cyber-neon": freezeStudioPreset({ sky: [0.025, 0.012, 0.12], horizon: [0.32, 0.025, 0.26], ground: [0.018, 0.012, 0.045], key: [0.04, 1.0, 0.72], fill: [1.0, 0.035, 0.52], intensity: 1.45 }),
+  gallery: freezeStudioPreset({ sky: [0.68, 0.71, 0.74], horizon: [0.83, 0.82, 0.78], ground: [0.29, 0.28, 0.26], key: [1.0, 0.97, 0.89], fill: [0.84, 0.89, 1.0], intensity: 0.82 }),
+  "product-softbox": freezeStudioPreset({ sky: [0.61, 0.67, 0.74], horizon: [0.86, 0.84, 0.79], ground: [0.2, 0.21, 0.23], key: [1.0, 0.96, 0.86], fill: [0.78, 0.88, 1.0], intensity: 1.1 }),
+});
 
 export const STUDIO_IBL_GENERATE_WGSL = /* wgsl */ `
 struct StudioIBLParams {

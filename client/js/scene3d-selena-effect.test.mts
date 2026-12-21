@@ -112,9 +112,9 @@ test("Selena particle controller swaps buffers, patches uniforms, and records co
   effect.setParam("attractorStrength", 1.75);
   const patch = mock.state.writes.slice(writeStart).at(-1);
   assert.ok(patch);
-  assert.equal(patch.buffer, uniformBuffer);
-  assert.equal(patch.offset, 12);
-  assert.deepEqual([...patch.data], [1.75]);
+  assert.equal(patch!.buffer, uniformBuffer);
+  assert.equal(patch!.offset, 12);
+  assert.deepEqual([...patch!.data], [1.75]);
   effect.setParam("attractor", [2, 3, 4]);
   assert.deepEqual([...mock.state.writes.at(-1)!.data], [2, 3, 4, 0]);
 
@@ -161,11 +161,11 @@ test("Selena post chain writes every pass into alternating targets and returns t
   post.setPassParam(1, "exposure", 1.4);
   const patch = mock.state.writes.slice(writeStart).at(-1);
   assert.ok(patch);
-  assert.equal(patch.buffer, uniformBuffer);
-  assert.equal(patch.offset, 28);
-  assert.ok(Math.abs(patch.data[0]! - 1.4) < 1e-6);
+  assert.equal(patch!.buffer, uniformBuffer);
+  assert.equal(patch!.offset, 28);
+  assert.ok(Math.abs(patch!.data[0]! - 1.4) < 1e-6);
 
-  const result = post.draw(mock.encoder, sourceView, depthView);
+  const result = post.draw(mock.encoder, sourceView as never, depthView as never);
   assert.equal(mock.state.renderPasses.length, 3);
   const attachments = mock.state.renderPasses.map((pass) => pass.descriptor.colorAttachments[0] as { view: unknown });
   assert.equal(attachments[0]!.view, mock.state.textures[0]!.view);
