@@ -3647,6 +3647,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       }
       var inlineTiming = Boolean(s.timingState?.gpuTiming && !s.timingState.gpuFrameTimerUnusable), sr = s.skyResources?.renderer;
       var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, b.camera, { lights: b.lights, environment: b.environment, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
+      if (screenView) wgpuLazyOpticsTonemap(s, encoder, { ...f, canvasFormat: s.gpuCtx?.format || f.canvasFormat || f.targetFormat }, f.opticsSourceView || rec || hdrColor, screenView);
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
         delete postStats.postExecutedPasses;
@@ -3939,9 +3940,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var shadowFrame = { staticKeys: null as Map<any, number> | null, bundle: bundle, camera: cam, maxPixels: shadowMaxPixels, gpuDriven: gpuDriven, crowd: crowd, crowdEncoder: crowdEncoder, aspect: scaledW / scaledH, buffers: pbrSceneBuffers, matrices: shadowLightMatrices, indices: shadowLightIndices };
     wgpuLazyCameraAfterJitter(lazyCamera);
     procedural?.prepare(encoder, { device: s.device, time: selenaState.frame.time, viewProjection: uniformState.scratchSelenaViewProjection, width: scaledW, height: scaledH });
-    var vis = wgpuLazyPreFrame(s, encoder, bundle, { ...lazyCamera, cam, width: scaledW, height: scaledH,
+    var vis = wgpuLazyPreFrame(s, encoder, bundle, { ...lazyCamera, bundle, cam, width: scaledW, height: scaledH,
       time: selenaState.frame.time, dt: frameMeta?.dt, usePostProcessing,
       pbrBuffers: pbrSceneBuffers, pipelineManifest: bundle.pipelineWarmupManifest,
+      swRaster: bundle.swRaster, visBufferTile: bundle.visBufferTile, frameGraph: bundle.frameGraph || s.frameGraphTelemetry,
     });
     if (bundle.deformables?.length || s.deformableHost) (s.deformableHost || (window as any).__gosx_scene3d_deformable_api?.createDeformableHost?.({ s, createValidatedPipeline: wgpuCreateValidatedPipeline, requirePipeline: wgpuRequirePipeline, shadowInfo: () => ({ bgl: pipeState?.shadowBindGroupLayout }) }))?.syncAndStep(encoder, bundle, frameMeta); sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, pbrSceneBuffers });
 

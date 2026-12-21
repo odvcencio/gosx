@@ -357,7 +357,7 @@ fn surfelNormal(splat: Splat) -> vec3f {
   if (shader.includes('sampleSplatShadow(input.worldPos)')) {
     shader = shader.replace(
       '  let shadowVis = sampleSplatShadow(input.worldPos);\n  return vec4f(input.color.rgb * shadowVis * alpha, alpha);',
-      emit('vec4f(input.color.rgb * shadowVis * alpha, alpha)'),
+      '  let shadowVis = sampleSplatShadow(input.worldPos);\n  ' + emit('vec4f(input.color.rgb * shadowVis * alpha, alpha)'),
     );
   } else {
     shader = shader.replace('  return vec4f(input.color.rgb * alpha, alpha);', emit('vec4f(input.color.rgb * alpha, alpha)'));

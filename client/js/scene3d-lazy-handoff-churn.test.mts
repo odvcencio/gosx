@@ -122,4 +122,3 @@ test("material prep implementation preserves the tracked PBR property list", () 
   assert.match(passes, /var WGPU_MATERIAL_PREP_FIELDS = \[.*?"clearcoatRoughness".*?"anisotropyRotation".*?"neuralBRDF"/);
   assert.match(passes, /WGPU_MATERIAL_PREP_CACHE = new WeakMap\(\)/);
 });
-

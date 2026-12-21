@@ -49,7 +49,7 @@ struct RasterTriangle {
   a: vec4f,
   b: vec4f,
   c: vec4f,
-  meta: vec4u,
+  metadata: vec4u,
 };
 struct RasterParams {
   viewport: vec2u,
@@ -91,7 +91,7 @@ fn rasterize(@builtin(global_invocation_id) gid: vec3u) {
         let depth = clamp(w0 * tri.a.z + w1 * tri.b.z + w2 * tri.c.z, 0.0, 1.0);
         // Invert depth so atomicMax selects the nearest fragment; the low 16 bits carry visID.
         let depthKey = 0x0000ffffu - u32(round(depth * 65535.0));
-        let packed = (depthKey << 16u) | (tri.meta.x & 0xffffu);
+        let packed = (depthKey << 16u) | (tri.metadata.x & 0xffffu);
         let pixelIndex = u32(y) * params.viewport.x + u32(x);
         atomicMax(&visBuffer[pixelIndex], packed);
       }
@@ -102,7 +102,6 @@ fn rasterize(@builtin(global_invocation_id) gid: vec3u) {
 
 export function generateSWRasterWGSL(options: { subgroups?: boolean; f16?: boolean } = {}): string {
   const enables: string[] = [];
-  if (options.subgroups) enables.push("enable subgroups;");
   if (options.f16) enables.push("enable f16;");
   return `${enables.join("\n")}\n${rasterBody(options.f16 === true)}`;
 }

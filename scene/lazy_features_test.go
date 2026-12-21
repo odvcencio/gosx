@@ -318,23 +318,28 @@ func TestLazyFeaturesMergeOrderAndDeterminism(t *testing.T) {
 		(*ElioSynthConfig)(nil).IsEnabled() ||
 		(*FloatingOriginConfig)(nil).IsEnabled() ||
 		(*WorldStreamConfig)(nil).IsEnabled() ||
-		(*PipelineIDBCacheConfig)(nil).IsEnabled() {
+		(*PipelineIDBCacheConfig)(nil).IsEnabled() ||
+		(*SWRasterConfig)(nil).IsEnabled() ||
+		(*RadianceCascadesConfig)(nil).IsEnabled() ||
+		(*OpticsConfig)(nil).IsEnabled() {
 		t.Fatal("nil config pointer must report IsEnabled() == false")
 	}
 
 	// Verify deterministic output across 100 repeated parses.
 	payload, err := json.Marshal(map[string]any{
-		"visBuffer":        VisBufferConfig{Enabled: true, HiZOcclusion: true},
+		"visBuffer":        VisBufferConfig{Enabled: true, HiZOcclusion: true, HybridSW: true, TileClassify: true},
 		"vsm":              VSMConfig{Enabled: true, PageSize: 128},
 		"taau":             TAAUConfig{Enabled: true, RenderScale: 0.75},
 		"hairSSS":          HairSSSConfig{Enabled: true, HairMarschner: true},
 		"gpuBVH":           GPUBVHConfig{Enabled: true, MaxTriangles: 100000, RefitDynamic: true},
-		"gi":               GIConfig{Enabled: true, Mode: "ddgi"},
+		"gi":               GIConfig{Enabled: true, Mode: "ddgi", RadianceCascades: true},
 		"pathTracer":       PathTracerConfig{Enabled: true, SVGF: true, NeuralDenoise: true, DenoiseModel: "/denoise.mll"},
 		"elioVFX":          ElioVFXConfig{Enabled: true, XPBDCloth: true},
 		"elioSynth":        ElioSynthConfig{Enabled: true, Resolution: 512},
 		"worldStream":      WorldStreamConfig{Enabled: true, CellSize: 512},
 		"pipelineIDBCache": PipelineIDBCacheConfig{Enabled: true, MaxEntries: 64},
+		"swRaster":         SWRasterConfig{Enabled: true},
+		"optics":           OpticsConfig{Enabled: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -375,6 +380,8 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 	disabledProps.Environment.FloatingOrigin = &FloatingOriginConfig{Enabled: false, CellSize: 512}
 	disabledProps.Environment.WorldStream = &WorldStreamConfig{Enabled: false, CellSize: 512}
 	disabledProps.Environment.PipelineIDBCache = &PipelineIDBCacheConfig{Enabled: false, MaxEntries: 32}
+	disabledProps.Environment.SWRaster = &SWRasterConfig{Enabled: false}
+	disabledProps.Environment.RadianceCascades = &RadianceCascadesConfig{Enabled: false, CascadeCount: 4}
 	disabledProps.VisBuffer = &VisBufferConfig{Enabled: false}
 
 	baseBytes, err := json.Marshal(baseProps)
@@ -398,14 +405,15 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 	// 2. Populated Environment + AreaLights round-trips cleanly through SceneIR JSON & LegacyProps.
 	enabledProps := Props{
 		Environment: Environment{
-			VisBuffer:  &VisBufferConfig{Enabled: true, HiZOcclusion: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124},
-			VSM:        &VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128, PhysicalPages: 512, StaticPageCache: true},
-			GI:         &GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4, ProbeSpacing: 2.0, RaysPerProbe: 64},
-			PathTracer: &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true, NeuralDenoise: true, DenoiseModel: "/denoise.mll"},
-			TAAU:       &TAAUConfig{Enabled: true, RenderScale: 0.67, ReactiveMask: true, Sharpness: 0.3},
-			HairSSS:    &HairSSSConfig{Enabled: true, HairMarschner: true, Subsurface: true, LTCAreaLights: true, ScatterRadius: 1.2},
-			GPUBVH:     &GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
-			ElioVFX:    &ElioVFXConfig{Enabled: true, MaxParticles: 32768, RibbonTrails: true, XPBDCloth: true},
+			ToneMapping: "agx",
+			VisBuffer:   &VisBufferConfig{Enabled: true, HiZOcclusion: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124, HybridSW: true, TileClassify: true},
+			VSM:         &VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128, PhysicalPages: 512, StaticPageCache: true},
+			GI:          &GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4, ProbeSpacing: 2.0, RaysPerProbe: 64, RadianceCascades: true},
+			PathTracer:  &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true, NeuralDenoise: true, DenoiseModel: "/denoise.mll"},
+			TAAU:        &TAAUConfig{Enabled: true, RenderScale: 0.67, ReactiveMask: true, Sharpness: 0.3},
+			HairSSS:     &HairSSSConfig{Enabled: true, HairMarschner: true, Subsurface: true, LTCAreaLights: true, ScatterRadius: 1.2},
+			GPUBVH:      &GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
+			ElioVFX:     &ElioVFXConfig{Enabled: true, MaxParticles: 32768, RibbonTrails: true, XPBDCloth: true},
 			ElioSynth: &ElioSynthConfig{
 				Enabled: true, Resolution: 1024, GenerateMips: true, NormalMap: true, ORMMap: true,
 				Recipes: []any{
@@ -415,6 +423,8 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 			FloatingOrigin:   &FloatingOriginConfig{Enabled: true, CellSize: 512, ShiftThreshold: 1024, Hysteresis: 128, SnapToCell: true},
 			WorldStream:      &WorldStreamConfig{Enabled: true, ManifestURI: "/world/cells.gws", CellSize: 512, LoadRadius: 2048},
 			PipelineIDBCache: &PipelineIDBCacheConfig{Enabled: true, DBName: "gosx-pipelines", MaxEntries: 128},
+			SWRaster:         &SWRasterConfig{Enabled: true},
+			RadianceCascades: &RadianceCascadesConfig{Enabled: true, CascadeCount: 6},
 			AreaLights: []AreaLight{
 				{
 					ID:         "key-panel",
@@ -518,5 +528,61 @@ func TestPathTracerOnlyLoadsNeuralChunkForActiveModel(t *testing.T) {
 	raw := []byte(`{"environment":{"pathTracer":{"enabled":true,"neuralDenoise":true,"denoiseModel":"m.mll"}}}`)
 	if !DetectLazyFeatures(raw).Map()[LazyFeatureNeuralML] {
 		t.Fatal("denoiser did not request the ML chunk")
+	}
+}
+
+func TestPipelineWarmupDescriptorsOnlyEmitWhenSet(t *testing.T) {
+	defaultJSON, err := json.Marshal(Props{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(defaultJSON) != "{}" {
+		t.Fatalf("unset pipeline warmup leaked bytes: %s", defaultJSON)
+	}
+	props := Props{PipelineWarmup: []PipelineWarmupDescriptor{{"label": "gbuffer", "variant": "wide"}}}
+	data, err := json.Marshal(props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := decoded["pipelineWarmup"].([]any); !ok || len(got) != 1 {
+		t.Fatalf("pipeline warmup descriptors did not round-trip: %s", data)
+	}
+}
+
+func TestLazyFeatureFrontierChunkRequests(t *testing.T) {
+	for _, raw := range []string{
+		`{}`,
+		`{"scene":{"objects":[{"id":"cube","kind":"box"}],"environment":{"toneMapping":"aces"}}}`,
+	} {
+		if flags := DetectLazyFeatures([]byte(raw)); flags.Any() {
+			t.Errorf("unset frontier features requested chunks: %v", flags.EnabledKeys())
+		}
+	}
+
+	cases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{"software raster config", `{"scene":{"swRaster":{"enabled":true}}}`, []string{LazyFeatureSWRaster}},
+		{"software raster visbuffer mode", `{"scene":{"visBuffer":{"enabled":false,"hybridSW":true}}}`, []string{LazyFeatureSWRaster}},
+		{"visibility buffer tile classify", `{"scene":{"visBuffer":{"enabled":false,"tileClassify":true}}}`, []string{LazyFeatureVisBufferTile}},
+		{"GI radiance cascades", `{"scene":{"gi":{"enabled":false,"radianceCascades":true}}}`, []string{LazyFeatureRadianceCascades}},
+		{"radiance cascades config", `{"scene":{"radianceCascades":{"enabled":true}}}`, []string{LazyFeatureRadianceCascades}},
+		{"optics config", `{"scene":{"optics":{"enabled":true}}}`, []string{LazyFeatureOptics}},
+		{"agx tone mapping", `{"scene":{"toneMapping":"agx"}}`, []string{LazyFeatureOptics}},
+		{"PBR neutral tone mapping", `{"environment":{"toneMapping":"pbr-neutral"}}`, []string{LazyFeatureOptics}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DetectLazyFeatures([]byte(tc.raw)).EnabledKeys()
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("requested keys = %v, want exactly %v", got, tc.want)
+			}
+		})
 	}
 }

@@ -4,8 +4,8 @@
   "canopyVersion": "v0.18.0-19-g01a5f95-dirty",
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
-    "revisedGovernanceLineBudget": 3604,
-    "actualGovernanceLinesAtReview": 3604,
+    "revisedGovernanceLineBudget": 3608,
+    "actualGovernanceLinesAtReview": 3608,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 58 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -431,7 +431,11 @@
     {"file": "client/js/scene3d-webgl-clustered-draw.test.mts", "source": "webgl-material.ts", "count": 1},
     {"file": "client/js/scene3d-webgl-clustered-draw.test.mts", "source": "webgl.ts", "count": 2},
     {"file": "client/js/scene3d-webgl-clustered-integration.test.mts", "source": "webgl-material.ts", "count": 1},
-    {"file": "client/js/scene3d-webgl-hdr-gamut.test.mts", "source": "webgl-postfx.ts", "count": 1}
+    {"file": "client/js/scene3d-webgl-hdr-gamut.test.mts", "source": "webgl-postfx.ts", "count": 1},
+    {"file": "client/js/scene3d-frontier-live-wire.test.mts", "source": "webgpu-lazy-feature-dispatch.ts", "count": 2},
+    {"file": "internal/runtimebundle/wgsl_naga_cert_test.go", "source": "webgpu-bloom.ts", "count": 1},
+    {"file": "scripts/scene3d-frontier-browser-proof.mts", "source": "webgpu-bloom.ts", "count": 1},
+    {"file": "scripts/scene3d-frontier-browser-proof.mts", "source": "webgpu.ts", "count": 1}
   ],
   "sourceSets": {
     "webgl": {
@@ -624,14 +628,14 @@
         "../runtime/scene3d/webgpu-soft-particles.ts",
         "../runtime/scene3d/webgpu-postfx.ts"
       ],
-      "maxLines": 18087,
+      "maxLines": 18225,
       "maxFileLines": 5835
     }
   },
   "files": {
     "../runtime/scene3d/webgl-vao-ubo.ts": 749,
     "../runtime/scene3d/webgl.ts": 10343,
-    "../runtime/scene3d/webgpu.ts": 5012,
+    "../runtime/scene3d/webgpu.ts": 5014,
     "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts": 207,
     "../runtime/scene3d/hydrate-input.ts": 89,
     "../runtime/scene3d/mount-webgl.ts": 4436,
@@ -639,7 +643,7 @@
     "../runtime/scene3d/webgl-ocean.ts": 248,
     "../runtime/scene3d/webgpu-ocean.ts": 243,
     "../runtime/scene3d/webgl-bloom.ts": 114,
-    "../runtime/scene3d/webgpu-bloom.ts": 226,
+    "../runtime/scene3d/webgpu-bloom.ts": 228,
     "../runtime/scene3d/mount-walk.ts": 361,
     "../runtime/scene3d/webgl-detail.ts": 203,
     "../runtime/scene3d/webgpu-detail.ts": 180,
@@ -682,7 +686,7 @@
     "../runtime/scene3d/webgpu-helpers.ts": 2123,
     "../runtime/scene3d/webgpu-water.ts": 4444,
     "../runtime/scene3d/webgpu-passes.ts": 3704,
-    "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": 180,
+    "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": 314,
     "../runtime/scene3d/webgl-points.ts": 161,
     "../runtime/scene3d/dof-gl.ts": 53,
     "../runtime/scene3d/taa-motion-gl.ts": 486,
@@ -1010,7 +1014,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@4411:3",
+      "name": "createSceneWebGPURenderer@4413:3",
       "lines": 622,
       "cyclomatic": 64,
       "cognitive": 73,
@@ -1074,7 +1078,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "render@3734:3",
+      "name": "render@3735:3",
       "lines": 731,
       "cyclomatic": 267,
       "cognitive": 327,

@@ -29,6 +29,7 @@ require (
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.1 // indirect
 	github.com/pion/turn/v5 v5.1.2 // indirect
+	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/tdewolff/minify/v2 v2.24.13 // indirect
 	github.com/tdewolff/parse/v2 v2.8.12 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
@@ -38,7 +39,7 @@ require (
 	golang.org/x/time v0.14.0 // indirect
 	m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de // indirect
 	m31labs.dev/prism v0.1.3 // indirect
-	m31labs.dev/selena v0.10.1-0.20261218041925-2cfe4070daca // indirect
+	m31labs.dev/selena v0.10.1-0.20261221023211-92bc2cf30711 // indirect
 	m31labs.dev/turboquant v0.2.1 // indirect
 )
 

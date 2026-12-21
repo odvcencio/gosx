@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import vm from "node:vm";
 import test from "node:test";
 
+const require = createRequire(import.meta.url);
+const ts = require("../runtime/node_modules/typescript");
 const source = readFileSync(new URL("../runtime/scene3d/pose-interp.ts", import.meta.url), "utf8");
 const quaternionSource = source.slice(
   source.indexOf("  function normalizedQuaternion"),
@@ -12,9 +15,9 @@ const blendSource = source.slice(
   source.indexOf("  function blend("),
   source.indexOf("  // create returns the interpolator"),
 );
-const stripTypes = (text: string) => text
-  .replace(/([,(]\s*\w+):\s*(?:number\[\]|number|Quaternion|any\[\])/g, "$1")
-  .replace(/\):\s*(?:Quaternion|\[number, number, number\])\s*\{/g, ") {");
+const stripTypes = (text: string) => ts.transpileModule(text, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+}).outputText;
 const sandbox: { api?: { quaternionSlerp: (...args: any[]) => number[]; blend: (...args: any[]) => any[] } } = {};
 vm.runInNewContext(`
   var LINEAR = ["x", "y", "z", "scaleX", "scaleY", "scaleZ"];

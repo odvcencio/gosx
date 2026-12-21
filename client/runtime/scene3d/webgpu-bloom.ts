@@ -4,8 +4,9 @@ const WGSL_BLOOM_PREFILTER = [
   "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: MipParams;",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "  let h = 0.5 / vec2f(textureDimensions(inputTex)); var cs = vec3f(0.0); var ws = 0.0;",
+  "  let peakCap = select(64.0, params._pad0, params._pad0 > 0.0 && params._pad0 < 65504.0);",
   "  for (var i = 0u; i < 4u; i++) { let o = vec2f(select(-h.x, h.x, (i & 1u) != 0u), select(-h.y, h.y, i >= 2u));",
-  "    let raw = textureSample(inputTex, inputSamp, uv + o).rgb; let safe = vec3f(select(0.0, raw.r, raw.r == raw.r && abs(raw.r) < 65504.0), select(0.0, raw.g, raw.g == raw.g && abs(raw.g) < 65504.0), select(0.0, raw.b, raw.b == raw.b && abs(raw.b) < 65504.0)); let peakCap = select(64.0, params._pad0, params._pad0 > 0.0 && params._pad0 < 65504.0); let t = clamp(safe, vec3f(0.0), vec3f(peakCap)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
+  "    let raw = textureSample(inputTex, inputSamp, uv + o).rgb; let safe = vec3f(select(0.0, raw.r, raw.r == raw.r && abs(raw.r) < 65504.0), select(0.0, raw.g, raw.g == raw.g && abs(raw.g) < 65504.0), select(0.0, raw.b, raw.b == raw.b && abs(raw.b) < 65504.0)); let t = clamp(safe, vec3f(0.0), vec3f(peakCap)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
   "  let br = max(color.r, max(color.g, color.b)); let knee = params.value * 0.5;",
   "  let soft = clamp(br - params.value + knee, 0.0, 2.0 * knee); let curved = soft * soft / (4.0 * knee + 1e-4);",
   "  let contribution = max(curved, br - params.value) / max(br, 1e-4);",
@@ -44,9 +45,10 @@ const WGSL_BLOOM_KAWASE_PREFILTER = [
   "  for (var i = 0u; i < 4u; i++) { let o = vec2f(select(-h.x, h.x, (i & 1u) != 0u), select(-h.y, h.y, i >= 2u)); let s = textureSample(inputTex, inputSamp, uv + o).rgb; let cap = select(64.0, params._pad0, params._pad0 > 0.0 && params._pad0 < 65504.0); color += min(max(s, vec3f(0.0)), vec3f(cap)) * 0.25; }",
   "  let peak = max(color.r, max(color.g, color.b)); let knee = max(params.value * 0.5, 1e-4);",
   "  let soft = clamp(peak - params.value + knee, 0.0, 2.0 * knee); let curved = soft * soft / (4.0 * knee + 1e-4);",
+  "  let contribution = max(curved, peak - params.value) / max(peak, 1e-4);",
   "  let cap = select(64.0, params._pad0, params._pad0 > 0.0 && params._pad0 < 65504.0); let dampStart = select(4.0, params._pad1, params._pad1 > 0.0 && params._pad1 < 65504.0); let dampStrength = select(0.125, params._pad2, params._pad2 >= 0.0 && params._pad2 <= 1.0); let damp = 1.0 / (1.0 + max(peak - dampStart, 0.0) * dampStrength); return vec4f(min(color, vec3f(cap)) * contribution * damp, 1.0);",
   "}",
-].join("\\n");
+].join("\n");
 const WGSL_BLOOM_KAWASE_DOWNSAMPLE = [
   "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler;",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
@@ -55,7 +57,7 @@ const WGSL_BLOOM_KAWASE_DOWNSAMPLE = [
   "  let c = textureSample(inputTex, inputSamp, uv + h * vec2f(-0.5, 0.5)).rgb; let d = textureSample(inputTex, inputSamp, uv + h * vec2f(0.5, 0.5)).rgb;",
   "  return vec4f(max(a + b + c + d, vec3f(0.0)) * 0.25, 1.0);",
   "}",
-].join("\\n");
+].join("\n");
 const WGSL_BLOOM_KAWASE_UPSAMPLE = [
   "struct MipParams { value: f32, _pad0: f32, _pad1: f32, _pad2: f32 };",
   "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler;",
@@ -65,7 +67,7 @@ const WGSL_BLOOM_KAWASE_UPSAMPLE = [
   "  let filtered = tap(uv, vec2f(0.0)) * 4.0 + (tap(uv, vec2f(-1.0, 0.0)) + tap(uv, vec2f(1.0, 0.0)) + tap(uv, vec2f(0.0, -1.0)) + tap(uv, vec2f(0.0, 1.0))) * 2.0 + tap(uv, vec2f(-1.0, -1.0)) + tap(uv, vec2f(1.0, -1.0)) + tap(uv, vec2f(-1.0, 1.0)) + tap(uv, vec2f(1.0, 1.0));",
   "  return vec4f(max(filtered, vec3f(0.0)) / 16.0, 1.0);",
   "}",
-].join("\\n");
+].join("\n");
 
 function runSceneWebGPUBloomChain(opts: {
   pass: any;

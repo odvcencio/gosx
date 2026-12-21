@@ -29,4 +29,8 @@ const SCENE_LAZY_CHUNK_SPECS: readonly SceneLazyChunkSpec[] = [
   sceneChunkSpec("hdr"),
   sceneChunkSpec("neural-ml", "neural_mll"),
   sceneChunkSpec("xr"),
+  sceneChunkSpec("sw-raster", "sw_raster_wgpu"),
+  sceneChunkSpec("visbuffer-tile"),
+  sceneChunkSpec("radiance-cascades"),
+  sceneChunkSpec("optics", "optics_tonemap"),
 ];

@@ -98,7 +98,8 @@
       canonicalDistance += (euler[i] - reference[i]) * (euler[i] - reference[i]);
       alternateDistance += (alternate[i] - reference[i]) * (alternate[i] - reference[i]);
     }
-    return alternateDistance < canonicalDistance ? alternate : euler;
+    var chosen = alternateDistance < canonicalDistance ? alternate : euler;
+    return [wrapAngle(chosen[0]), wrapAngle(chosen[1]), wrapAngle(chosen[2])];
   }
 
   function nowMS() {

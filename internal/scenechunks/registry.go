@@ -23,6 +23,10 @@ const (
 	PipelineIDBCache = "pipeline-idb-cache"
 	Deformable       = "deformable"
 	HDR              = "hdr"
+	SWRaster         = "sw-raster"
+	VisBufferTile    = "visbuffer-tile"
+	RadianceCascades = "radiance-cascades"
+	Optics           = "optics"
 )
 
 // Spec describes a chunk, its browser contract and the scene content using it.
@@ -249,6 +253,18 @@ func specs() []Spec {
 				"../runtime/scene3d/dom-regions.ts"),
 			chunk(PipelineIDBCache, "__gosx_scene3d_pipeline_idb_cache_api", "", "pipelineIDBCache.enabled", 11, 17, true,
 				"../runtime/scene3d/pipeline-idb-cache.ts"),
+			chunk(SWRaster, "__gosx_scene3d_sw_raster_wgpu_api", "", "visBuffer.hybridSW or swRaster.enabled", 0, 22, true,
+				"../runtime/scene3d/sw-raster-wgpu.mts",
+				"../runtime/scene3d/sw-raster-bridge.ts"),
+			chunk(VisBufferTile, "__gosx_scene3d_visbuffer_tile_api", "", "visBuffer.tileClassify", 0, 23, true,
+				"../runtime/scene3d/visbuffer-tile-classify.mts",
+				"../runtime/scene3d/visbuffer-tile-bridge.ts"),
+			chunk(RadianceCascades, "__gosx_scene3d_radiance_cascades_api", "", "gi.radianceCascades or radianceCascades.enabled", 0, 24, true,
+				"../runtime/scene3d/radiance-cascades-wgpu.mts",
+				"../runtime/scene3d/radiance-cascades-bridge.ts"),
+			chunk(Optics, "__gosx_scene3d_optics_tonemap_api", "", "optics.enabled or toneMapping agx/pbr-neutral", 0, 25, true,
+				"../runtime/scene3d/optics-tonemap-wgpu.mts",
+				"../runtime/scene3d/optics-tonemap-bridge.ts"),
 			chunk("model-preparation", "__gosx_scene3d_model_preparation_api", "", "modelPreparation", 0, 0, false,
 				"../runtime/scene3d/model-preparation.ts"),
 			chunk("timeline", "__gosx_scene3d_api.timeline", "", "timelines", 0, 0, false,

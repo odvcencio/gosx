@@ -290,7 +290,7 @@ test("mocked WebGPU carries the Scene3D frontier through hybrid visibility, cach
   const rasterPass: FakeComputePass = new FakeComputePass("sw-raster");
   assert.equal(sceneHost.dispatchSWRaster(rasterPass, raster), true);
   assert.equal(rasterPass.indirectBuffer, indirectArgsBuffer);
-  assert.match(raster.shader, /enable subgroups;/);
+  assert.match(raster.shader, /fn rasterize\(/);
   assert.deepEqual(Array.from(device.writes.at(-1) ?? []), [16, 16, 129, 0]);
 
   // Classify the resulting visibility buffer into 8x8 material tiles and indirect draws.

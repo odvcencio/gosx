@@ -124,7 +124,7 @@ try {
       "neural-radiance-cache-wgpu", "vsm-wgpu") });
     const splats = ["splat-records", "splat-sort-wgsl", "splat-wgsl", "splat-wgpu"].map(name =>
       fs.readFileSync(path.join(root, "client/runtime/scene3d", name + ".ts"), "utf8")
-        .replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
+        .replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "").replace(/^import\s+["'][^"']+["'];?\s*$/gm, "").replace(/^export type\s+\{[^}]*\};?\s*$/gm, "").replace(/^export /gm, "")).join("\n");
     await page.addScriptTag({ content: ts.transpileModule(splats + "\nwindow.createSplats = createWebGPUSplatPass;", {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText });
@@ -191,7 +191,7 @@ try {
             renderer.selectPages(ranges);
           }
           if (n === 4097 && !renderer.setRelighting(model("splat-relight"))) throw new Error("No trained relighter");
-          const camera = { view: identity, viewProj: identity.slice(), focal: [16,16], viewport: [32,32] };
+          const camera = { view: identity, viewProj: identity.slice(), focal: [4000,4000], viewport: [32,32] };
           camera.viewProj[10] = -0.001;
           const encoder = device.createCommandEncoder();
           renderer.prepareFrame(encoder, camera, camera.viewProj, camera.view);

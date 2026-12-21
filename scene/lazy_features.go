@@ -22,6 +22,10 @@ const (
 	LazyFeatureElioSynth        = scenechunks.ElioSynth
 	LazyFeatureWorldStream      = scenechunks.WorldStream
 	LazyFeaturePipelineIDBCache = scenechunks.PipelineIDBCache
+	LazyFeatureSWRaster         = scenechunks.SWRaster
+	LazyFeatureVisBufferTile    = scenechunks.VisBufferTile
+	LazyFeatureRadianceCascades = scenechunks.RadianceCascades
+	LazyFeatureOptics           = scenechunks.Optics
 )
 
 // AllLazyFeatureKeys returns the canonical ordered content-gated feature keys.
@@ -30,6 +34,7 @@ func AllLazyFeatureKeys() []string {
 	for _, spec := range scenechunks.Legacy() {
 		out = append(out, spec.Key)
 	}
+	out = append(out, scenechunks.SWRaster, scenechunks.VisBufferTile, scenechunks.RadianceCascades, scenechunks.Optics)
 	return out
 }
 
@@ -48,10 +53,44 @@ type VisBufferConfig struct {
 	// hierarchy. Zero draws the finest available level.
 	LODErrorPixels  float64 `json:"lodErrorPixels,omitempty"`
 	ForwardFallback bool    `json:"forwardFallback,omitempty"`
+	HybridSW        bool    `json:"hybridSW,omitempty"`
+	TileClassify    bool    `json:"tileClassify,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into visibility-buffer rendering.
 func (c *VisBufferConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
+}
+
+// SWRasterConfig opts a Scene3D into the software raster fallback on WebGPU.
+type SWRasterConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+// IsEnabled reports whether c explicitly opts into software rasterization.
+func (c *SWRasterConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
+}
+
+// RadianceCascadesConfig opts a Scene3D into radiance-cascades global illumination.
+type RadianceCascadesConfig struct {
+	Enabled      bool `json:"enabled,omitempty"`
+	CascadeCount int  `json:"cascadeCount,omitempty"`
+}
+
+// IsEnabled reports whether c explicitly opts into radiance-cascades GI.
+func (c *RadianceCascadesConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
+}
+
+// OpticsConfig opts a Scene3D into the WebGPU optics and tonemapping pipeline.
+type OpticsConfig struct {
+	Enabled     bool   `json:"enabled,omitempty"`
+	ToneMapping string `json:"toneMapping,omitempty"`
+}
+
+// IsEnabled reports whether c explicitly opts into the optics pipeline.
+func (c *OpticsConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
@@ -112,6 +151,7 @@ type GIConfig struct {
 	RaysPerProbe     int     `json:"raysPerProbe,omitempty"`
 	Hysteresis       float64 `json:"hysteresis,omitempty"`
 	IndirectStrength float64 `json:"indirectStrength,omitempty"`
+	RadianceCascades bool    `json:"radianceCascades,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into real-time GI.
@@ -262,6 +302,10 @@ type LazyFeatureFlags struct {
 	ElioSynth        bool `json:"elio-synth,omitempty"`
 	WorldStream      bool `json:"world-stream,omitempty"`
 	PipelineIDBCache bool `json:"pipeline-idb-cache,omitempty"`
+	VisBufferTile    bool `json:"visbuffer-tile,omitempty"`
+	SWRaster         bool `json:"sw-raster,omitempty"`
+	RadianceCascades bool `json:"radiance-cascades,omitempty"`
+	Optics           bool `json:"optics,omitempty"`
 }
 
 // Any reports whether any Lazy feature flag is enabled.
@@ -277,7 +321,11 @@ func (f LazyFeatureFlags) Any() bool {
 		f.ElioVFX ||
 		f.ElioSynth ||
 		f.WorldStream ||
-		f.PipelineIDBCache
+		f.PipelineIDBCache ||
+		f.VisBufferTile ||
+		f.SWRaster ||
+		f.RadianceCascades ||
+		f.Optics
 }
 
 // Has reports whether the named Lazy feature key is enabled.
@@ -307,6 +355,14 @@ func (f LazyFeatureFlags) Has(key string) bool {
 		return f.WorldStream
 	case LazyFeaturePipelineIDBCache, "pipelineidbcache":
 		return f.PipelineIDBCache
+	case LazyFeatureSWRaster:
+		return f.SWRaster
+	case LazyFeatureVisBufferTile:
+		return f.VisBufferTile
+	case LazyFeatureRadianceCascades:
+		return f.RadianceCascades
+	case LazyFeatureOptics:
+		return f.Optics
 	default:
 		return false
 	}
@@ -327,6 +383,10 @@ func (f LazyFeatureFlags) Merge(other LazyFeatureFlags) LazyFeatureFlags {
 		ElioSynth:        f.ElioSynth || other.ElioSynth,
 		WorldStream:      f.WorldStream || other.WorldStream,
 		PipelineIDBCache: f.PipelineIDBCache || other.PipelineIDBCache,
+		VisBufferTile:    f.VisBufferTile || other.VisBufferTile,
+		SWRaster:         f.SWRaster || other.SWRaster,
+		RadianceCascades: f.RadianceCascades || other.RadianceCascades,
+		Optics:           f.Optics || other.Optics,
 	}
 }
 
@@ -360,6 +420,10 @@ func (f LazyFeatureFlags) Map() map[string]bool {
 		LazyFeatureElioSynth:        f.ElioSynth,
 		LazyFeatureWorldStream:      f.WorldStream,
 		LazyFeaturePipelineIDBCache: f.PipelineIDBCache,
+		LazyFeatureSWRaster:         f.SWRaster,
+		LazyFeatureVisBufferTile:    f.VisBufferTile,
+		LazyFeatureRadianceCascades: f.RadianceCascades,
+		LazyFeatureOptics:           f.Optics,
 	}
 }
 
@@ -379,6 +443,9 @@ type LazyFeatures struct {
 	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
 	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
 	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	SWRaster         *SWRasterConfig         `json:"swRaster,omitempty"`
+	RadianceCascades *RadianceCascadesConfig `json:"radianceCascades,omitempty"`
+	Optics           *OpticsConfig           `json:"optics,omitempty"`
 	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 }
 
@@ -451,6 +518,10 @@ type rawLazyEnvelope struct {
 		Splat rawLazySplat `json:"splat"`
 	} `json:"nodes"`
 	VisBuffer             json.RawMessage `json:"visBuffer"`
+	ToneMapping           string          `json:"toneMapping"`
+	SWRaster              json.RawMessage `json:"swRaster"`
+	RadianceCascades      json.RawMessage `json:"radianceCascades"`
+	Optics                json.RawMessage `json:"optics"`
 	VSM                   json.RawMessage `json:"vsm"`
 	TAAU                  json.RawMessage `json:"taau"`
 	HairSSS               json.RawMessage `json:"hairSSS"`
@@ -490,9 +561,32 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 	}
 	var out LazyFeatures
 
-	if cfg, ok := decodeOptInConfig[VisBufferConfig](env.VisBuffer, func(c *VisBufferConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
-		out.VisBuffer = cfg
-		out.Flags.VisBuffer = true
+	if cfg, ok := decodeOptInConfig[VisBufferConfig](env.VisBuffer, func(c *VisBufferConfig) { c.Enabled = true }); ok {
+		if cfg.IsEnabled() {
+			out.VisBuffer = cfg
+			out.Flags.VisBuffer = true
+		}
+		if cfg.HybridSW {
+			out.SWRaster = &SWRasterConfig{Enabled: true}
+			out.Flags.SWRaster = true
+		}
+		if cfg.TileClassify {
+			out.Flags.VisBufferTile = true
+		}
+	}
+	if cfg, ok := decodeOptInConfig[SWRasterConfig](env.SWRaster, func(c *SWRasterConfig) { c.Enabled = true }); ok && cfg.Enabled {
+		out.SWRaster = cfg
+		out.Flags.SWRaster = true
+	}
+	if cfg, ok := decodeOptInConfig[OpticsConfig](env.Optics, func(c *OpticsConfig) { c.Enabled = true }); ok && cfg.Enabled {
+		out.Optics = cfg
+		out.Flags.Optics = true
+	}
+	if toneMappingEnablesOptics(env.ToneMapping) {
+		if out.Optics == nil {
+			out.Optics = &OpticsConfig{Enabled: true, ToneMapping: strings.TrimSpace(env.ToneMapping)}
+		}
+		out.Flags.Optics = true
 	}
 	if cfg, ok := decodeOptInConfig[VSMConfig](env.VSM, func(c *VSMConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
 		out.VSM = cfg
@@ -528,9 +622,19 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 		out.GPUBVH = cfg
 		out.Flags.GPUBVH = true
 	}
-	if cfg, ok := decodeOptInConfig[GIConfig](env.GI, func(c *GIConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
-		out.GI = cfg
-		out.Flags.GI = true
+	if cfg, ok := decodeOptInConfig[GIConfig](env.GI, func(c *GIConfig) { c.Enabled = true }); ok {
+		if cfg.IsEnabled() {
+			out.GI = cfg
+			out.Flags.GI = true
+		}
+		if cfg.RadianceCascades {
+			out.RadianceCascades = &RadianceCascadesConfig{Enabled: true}
+			out.Flags.RadianceCascades = true
+		}
+	}
+	if cfg, ok := decodeOptInConfig[RadianceCascadesConfig](env.RadianceCascades, func(c *RadianceCascadesConfig) { c.Enabled = true }); ok && cfg.Enabled {
+		out.RadianceCascades = cfg
+		out.Flags.RadianceCascades = true
 	}
 	if cfg, ok := decodeOptInConfig[PathTracerConfig](env.PathTracer, func(c *PathTracerConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
 		out.PathTracer = cfg
@@ -594,6 +698,15 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 	}
 
 	return out
+}
+
+func toneMappingEnablesOptics(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "agx", "pbr-neutral":
+		return true
+	default:
+		return false
+	}
 }
 
 func firstNodeHairSSS(groups ...[]rawLazyNode) (*HairSSSConfig, bool) {
@@ -680,6 +793,9 @@ func mergeLazyFeatures(a, b LazyFeatures) LazyFeatures {
 		FloatingOrigin:   a.FloatingOrigin,
 		WorldStream:      a.WorldStream,
 		PipelineIDBCache: a.PipelineIDBCache,
+		SWRaster:         a.SWRaster,
+		RadianceCascades: a.RadianceCascades,
+		Optics:           a.Optics,
 		AreaLights:       a.AreaLights,
 	}
 	if out.VisBuffer == nil {
@@ -717,6 +833,15 @@ func mergeLazyFeatures(a, b LazyFeatures) LazyFeatures {
 	}
 	if out.PipelineIDBCache == nil {
 		out.PipelineIDBCache = b.PipelineIDBCache
+	}
+	if out.SWRaster == nil {
+		out.SWRaster = b.SWRaster
+	}
+	if out.RadianceCascades == nil {
+		out.RadianceCascades = b.RadianceCascades
+	}
+	if out.Optics == nil {
+		out.Optics = b.Optics
 	}
 	if len(out.AreaLights) == 0 && len(b.AreaLights) > 0 {
 		out.AreaLights = b.AreaLights

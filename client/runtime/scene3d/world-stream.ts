@@ -1541,7 +1541,7 @@ interface ImpostorSelectionResult {
     const controller = createWorldStreamController({
       ...options,
       manifest: directory.manifest,
-      loadCell: async (metadataCell: WorldStreamCell, tier: WorldStreamLODTier, context: WorldStreamLoadContext) => {
+      loadCell: async (metadataCell: WorldStreamCell, tier: WorldStreamLODTier, context?: WorldStreamLoadContext) => {
         const offset = directory.offsets.get(metadataCell.key);
         if (offset === undefined) throw new Error("world-stream: missing lazy cell directory entry " + metadataCell.key);
         const cell = decodeLazyBinaryCell(directory.bytes, offset);

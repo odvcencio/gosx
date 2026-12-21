@@ -224,8 +224,8 @@ test("SHA-256 pipeline keys match Node crypto with and without WebCrypto", async
 
   const apiA = withCrypto.__gosx_scene3d_pipeline_idb_cache_api;
   const apiB = withoutCrypto.__gosx_scene3d_pipeline_idb_cache_api;
-  assert.equal(apiA.schemaVersion, 1);
-  assert.equal(apiB.schemaVersion, 1);
+  assert.equal(apiA.schemaVersion, 2);
+  assert.equal(apiB.schemaVersion, 2);
 
   const sample = "fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
   const want = crypto.createHash("sha256").update(sample, "utf8").digest("hex");
@@ -253,7 +253,7 @@ test("SHA-256 pipeline keys match Node crypto with and without WebCrypto", async
     kind: "render-pipeline",
     wgsl: sample,
     adapterTag: "vulkan-linux",
-    schemaVersion: 2,
+    schemaVersion: 3,
     descriptor: { label: "pbr", primitive: { cullMode: "back", topology: "triangle-list" } },
   });
   assert.notEqual(k1, k3);

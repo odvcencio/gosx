@@ -135,12 +135,19 @@ type Environment struct {
 	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
 	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
 	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	SWRaster         *SWRasterConfig         `json:"swRaster,omitempty"`
+	RadianceCascades *RadianceCascadesConfig `json:"radianceCascades,omitempty"`
+	Optics           *OpticsConfig           `json:"optics,omitempty"`
 	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 	Transition       Transition
 	InState          *EnvironmentProps
 	OutState         *EnvironmentProps
 	Live             []string
 }
+
+// PipelineWarmupDescriptor carries one runtime pipeline warm-up request. The
+// descriptor remains open-ended because pipeline layouts are renderer-specific.
+type PipelineWarmupDescriptor map[string]any
 
 // Props is the typed Go-side Scene3D surface. It lowers into the current
 // Scene3D compatibility prop bag while preserving room for a real scene graph.
@@ -260,6 +267,8 @@ type Props struct {
 	// ShaderWarmup compiles the listed materials and draw variants before the
 	// first frame and reports progress. See ShaderWarmup.
 	ShaderWarmup *ShaderWarmup `json:"-"`
+	// PipelineWarmup describes renderer-specific pipeline variants to prepare.
+	PipelineWarmup []PipelineWarmupDescriptor `json:"pipelineWarmup,omitempty"`
 	// TextAtlases are label textures (numbers, nameplates) drawn in the
 	// browser at mount. Materials use TextAtlas.Texture and TextAtlas.Region.
 	TextAtlases []TextAtlas `json:"-"`
@@ -408,6 +417,8 @@ type Props struct {
 	FloatingOrigin   *FloatingOriginConfig   `json:"floatingOrigin,omitempty"`
 	WorldStream      *WorldStreamConfig      `json:"worldStream,omitempty"`
 	PipelineIDBCache *PipelineIDBCacheConfig `json:"pipelineIDBCache,omitempty"`
+	SWRaster         *SWRasterConfig         `json:"swRaster,omitempty"`
+	RadianceCascades *RadianceCascadesConfig `json:"radianceCascades,omitempty"`
 	AreaLights       []AreaLight             `json:"areaLights,omitempty"`
 }
 
@@ -2388,6 +2399,9 @@ func (p Props) legacyBaseProps() map[string]any {
 	setBool(out, "modelPreparation", p.ModelPreparation)
 	if warmup := p.ShaderWarmup.legacyProps(); warmup != nil {
 		out["shaderWarmup"] = warmup
+	}
+	if len(p.PipelineWarmup) > 0 {
+		out["pipelineWarmup"] = p.PipelineWarmup
 	}
 	if atlases := textAtlasProps(p.TextAtlases); atlases != nil {
 		out["textAtlases"] = atlases

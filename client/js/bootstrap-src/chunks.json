@@ -862,6 +862,38 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-sw-raster.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/sw-raster-wgpu.mts",
+        "../runtime/scene3d/sw-raster-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-visbuffer-tile.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/visbuffer-tile-classify.mts",
+        "../runtime/scene3d/visbuffer-tile-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-radiance-cascades.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/radiance-cascades-wgpu.mts",
+        "../runtime/scene3d/radiance-cascades-bridge.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-optics.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/optics-tonemap-wgpu.mts",
+        "../runtime/scene3d/optics-tonemap-bridge.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-model-preparation.js",
       "sourceMap": "debug-only",
       "sources": [
