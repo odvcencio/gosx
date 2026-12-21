@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## v0.66.0
+
+### Added
+
+- **Selena Integration & Typed Capabilities (`go.mod`, `scene/selenabuild`, `client/runtime/scene3d`):**
+  - Bumped `m31labs.dev/selena` through `v0.10.1-0.20261221005039-6c8d9cc6cfc5` (Waves 20–32: static shader cost ledger, structured artifact reload diffing, loop/branch uniformity & matrix identities, incremental parse session, volumetric-clouds & layer-stack material packs, typed `Half`/`SampleArray`/`SubgroupOp` IR ops & WGSL/Metal/GLSL/GLES emitters, compute/task/mesh stages, LRU `CompileCache`, and IR liveness/register-pressure analysis).
+  - Added `scene/selenabuild` typed capability inspection and negotiation (`InspectModuleCapabilities`, `EmitWithCapabilityNegotiation`, `layers` and `clouds` frontier packs).
+  - Added WebGPU device feature gating and fallback telemetry for Selena shaders declaring `enable f16;`, `enable subgroups;`, or `binding_array` (`webgpu-selena-surface.ts`).
+- **Scene3D & Lit2D Rendering (Waves 20–32):**
+  - HDR/EDR display, GPU-driven culling & indirect dispatch, GPU-resident DAG cut selection, resident bindless/array VisBuffer material texture table, shared GI/NRC/PathTracer radiance transport, lazy GI/PathTracer HDR output handoff, material-prep churn fix, WebGL2 clustered PBR draw loop, SSR/GTAO/cloud-shadows/NRC-hair upgrades, Gaussian splat frustum culling, and world-stream directional priority.
+  - Added `OffscreenCanvas` worker render runner (`offscreen-worker-runner.mts`) with opt-in `webgpu-worker`/`webgl2-worker` routing and safe main-thread fallback in `mount.ts`.
+  - Upgraded `client/runtime/lit2d` with live textured/lit WebGPU sprite and lighting framegraph, safe 1x1 white atlas fallback, and measured-frame-time `LitQualityController` (`quality-controller.mts`).
+- **Native Metal, Text, Audio, Resumability, Parity & WASM Tooling (Waves 20–33):**
+  - Added native Metal contracts, cross-platform capability/format/command-stream bridge (`render/gpu/metal/native_bridge.go`), zero-cgo Darwin `NativeHost` scaffold (`render/gpu/metal/native_darwin.go`, returning `ErrUnavailable` until Metal framework device probing is wired), and `desktop.RegisterDefaultMetalHost`.
+  - Added zero-dep OpenType shaping (`textlayout/opentype.go`), SDF/MSDF glyph contour rasterizer (`textlayout/msdf.go`), and opt-in Selena MSDF text shader (`render/boardgpu/board_text_msdf.sel`).
+  - Added per-island resumability triggers & versioned state snapshots (`hydrate/resumable.go`), typed `query.QueryCache` (`query/cache.go`), and optimistic mutation runner (`action/optimistic.go`).
+  - Added allocation-free partitioned overlap-add HRIR convolver (`game/audio/worklet/hrir.go`) and deterministic acoustic rooms/portals graph (`game/audio/portal.go`).
+  - Added deterministic keyframe + XOR/RLE chunk delta replay codec (`det/parity/delta_codec.go`) and WASM binary section/closure attribution analyzer (`cmd/gosx/wasm_size_report.go`, `client/wasm/diet_test.go`).
+- **Core Engine, Networking, Tooling & Performance (Waves 20–32):**
+  - Mutation-driven static physics broadphase, island-local solver scheduling, DBVH/CCD upgrades, async dirty-region navmesh rebuilds (`game/navmesh/async`), quantized motion-matching DB & planted-foot locking (`motion/animgraph/foot_lock.go`).
+  - Streaming zero-copy CRDT hashing, WebTransport `RoomLink` datagrams & quantized AOI deltas, LSP snapshot cache, ESM AOT reachability pruning, parallel `assetpipe` DAG/meshlet/audiobake execution, `io.Writer` SSR streaming with bounded deferred concurrency, pre-bound `route` expression cache, and Dev Studio live Selena bridge & GPU flamegraph/timeline upgrades.
+  - Added route pre-bound expression concurrency tests/benchmarks (`route/expr_bind_bench_test.go`) and SSR streaming writer/concurrency/escaping tests (`server/stream_writer_test.go`).
+
+### Fixed
+
+- Fixed dropped WebGPU lazy GI/PathTracer HDR output handoff and revision-keyed material-prep churn (`Wave 30`).
+- Fixed lazy `buildIslands()` / `buildIslandWork()` initialization in `physics/world.go` (`Wave 31`).
+- Kept deterministic `game/navmesh` clean by isolating async obstacle rebuilds under `game/navmesh/async` (`Wave 31`).
+
 ## v0.65.0
 
 ### Added
