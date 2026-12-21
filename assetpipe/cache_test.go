@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"image/color"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/assetpipe/manifest"
 )
@@ -347,6 +349,141 @@ func TestComputeModelCacheKeyPortableAcrossInputPaths(t *testing.T) {
 	if first == changed {
 		t.Fatal("cache key did not change when source content changed")
 	}
+}
+
+func TestBuildCachePruneUsesLRUAndRetainsReferencedBlobs(t *testing.T) {
+	cacheDir := t.TempDir()
+	cache := openBuildCache(cacheDir, false)
+	shared := []byte("shared artifact")
+	oldOnly := []byte("old output that can be pruned")
+	newOnly := []byte("new output retained")
+	if err := cache.storeAction("old", "build", actionOutcome{}, map[string][]byte{
+		"shared.bin": shared,
+		"old.bin":    oldOnly,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.storeAction("new", "build", actionOutcome{}, map[string][]byte{
+		"shared.bin": shared,
+		"new.bin":    newOnly,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	oldTime := time.Unix(100, 0)
+	newTime := time.Unix(200, 0)
+	oldEntry := cache.entryPath("actions", "old")
+	newEntry := cache.entryPath("actions", "new")
+	oldHash := sha256.Sum256(oldOnly)
+	oldBlob := (filesystemBlobStore{dir: cacheDir}).blobPath(hex.EncodeToString(oldHash[:]))
+	sharedHash := sha256.Sum256(shared)
+	sharedBlob := (filesystemBlobStore{dir: cacheDir}).blobPath(hex.EncodeToString(sharedHash[:]))
+	newHash := sha256.Sum256(newOnly)
+	newBlob := (filesystemBlobStore{dir: cacheDir}).blobPath(hex.EncodeToString(newHash[:]))
+	for _, name := range []string{oldEntry, oldBlob, sharedBlob} {
+		if err := os.Chtimes(name, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{newEntry, newBlob} {
+		if err := os.Chtimes(name, newTime, newTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entryInfo, err := os.Stat(oldEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobInfo, err := os.Stat(oldBlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := cacheDirectoryBytes(t, cacheDir)
+	wantFreed := entryInfo.Size() + blobInfo.Size()
+	freed, err := cache.Prune(total - wantFreed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed != wantFreed {
+		t.Fatalf("Prune freed %d bytes, want %d", freed, wantFreed)
+	}
+	for _, name := range []string{oldEntry, oldBlob} {
+		if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("old cache file %s still exists (err=%v)", name, err)
+		}
+	}
+	for _, name := range []string{newEntry, sharedBlob, newBlob} {
+		if _, err := os.Stat(name); err != nil {
+			t.Errorf("retained cache file %s missing: %v", name, err)
+		}
+	}
+}
+
+func TestBuildCachePruneSkipsTemporaryAndActiveFiles(t *testing.T) {
+	cacheDir := t.TempDir()
+	cache := openBuildCache(cacheDir, false)
+	tempName := filepath.Join(cacheDir, "actions", ".tmp-writing")
+	activeName := filepath.Join(cacheDir, "misc", "active.bin")
+	ordinaryName := filepath.Join(cacheDir, "misc", "old.bin")
+	for name, data := range map[string][]byte{
+		tempName:     []byte("temp"),
+		activeName:   []byte("active"),
+		ordinaryName: []byte("ordinary"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deactivate := markCacheFileActive(activeName)
+	freed, err := cache.Prune(0)
+	deactivate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed != int64(len("ordinary")) {
+		t.Fatalf("Prune freed %d bytes, want %d", freed, len("ordinary"))
+	}
+	for _, name := range []string{tempName, activeName} {
+		if _, err := os.Stat(name); err != nil {
+			t.Errorf("protected file %s missing: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(ordinaryName); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ordinary file survived prune (err=%v)", err)
+	}
+}
+
+func TestBuildCachePruneRejectsNegativeLimit(t *testing.T) {
+	if _, err := openBuildCache(t.TempDir(), false).Prune(-1); err == nil {
+		t.Fatal("Prune accepted a negative byte limit")
+	}
+}
+
+func cacheDirectoryBytes(t *testing.T, root string) int64 {
+	t.Helper()
+	var total int64
+	if err := filepath.WalkDir(root, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".tmp-") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return total
 }
 
 func TestPlanDetectsMorphTargetsInSkinManifest(t *testing.T) {

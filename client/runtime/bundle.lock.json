@@ -627,8 +627,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-postfx-webgpu.js",
-      "sha256": "613f263623afd7381b8e342d3b3267f7c31432a35d68fe1c75c53c5b9329fc63",
-      "size": 145151,
+      "sha256": "c1ee6a0c999df866c2b0617a276e7186fda5a41ba7c76732303ef87fdcb7c58d",
+      "size": 145906,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -675,8 +675,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-splat.js",
-      "sha256": "8a43af4629cf78e13fcde5ce8c7f1a93e3d7ff61f705e0c423a55fe5e8dbcdd1",
-      "size": 116154,
+      "sha256": "2da97073875bae3e572f6ce314aa466480b39d3c7c9e1ea1e9688179eb08f8d7",
+      "size": 116181,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -755,8 +755,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-vsm.js",
-      "sha256": "2175f0a1c878d7bff8b321498ce970a9e9c9d6f0ea749ac6b805118190622069",
-      "size": 38020,
+      "sha256": "ae64877d5ed2320184c513b6995a65882776198a7096c7ffdcb5a3f6ec91cdcd",
+      "size": 41205,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1341,7 +1341,7 @@
     "client/runtime/scene3d/pose-interp.ts": "f37369cf2108b4ef6b5c5845c37838ab3f5c98c1abfc0a8510aae7d7f34f6f1b",
     "client/runtime/scene3d/radiance-cascades-bridge.ts": "cae746d50935892dba58ff8c8ef43f0a6747638a0f25466ac4c085be62452ce1",
     "client/runtime/scene3d/radiance-cascades-wgpu.mts": "e8202034daf120d809da5dc2709fe63d7dce29ab9f1af919c3e9d022e63d4b76",
-    "client/runtime/scene3d/rendergraph-wgpu.ts": "557a86b9fb1e0732b71fb914b35c98c15acf05626729b3f2ac05eb61f7f4c0a6",
+    "client/runtime/scene3d/rendergraph-wgpu.ts": "04677389dae5272b180d0bc88134ffc1ec3d8dd3ce5c562d7d75b7ee9834008d",
     "client/runtime/scene3d/residency.ts": "dd14c39d3b35b35e4f53db81c177521b5339c0a7af3b51aca1d4fbf642258856",
     "client/runtime/scene3d/ribbon.ts": "11fb444095d35669d882813d5e2dd46c160dd2abc2c9e1a6888aba74508b8e9a",
     "client/runtime/scene3d/script-loader.ts": "2a9df8d96f05722f79704288d569912ff71041dbc081f74ca26cb6b74cd120a3",
@@ -1366,7 +1366,7 @@
     "client/runtime/scene3d/splat-slots.ts": "aa49adaefc503956b125c98fc646f23c50d4892d3e5c9f1035d7ec59824dc969",
     "client/runtime/scene3d/splat-sort-wgsl.ts": "b2809e1b4e32c3de28f5d9dfe502c16332347467550752328928e033bb2bf1f7",
     "client/runtime/scene3d/splat-stream.ts": "871fd983dbc0161b03a4a6757dde71f7f555231d863014f560a3b7481eb79434",
-    "client/runtime/scene3d/splat-wgpu.ts": "a4c3c2ff5ac72efda2c9676a6822597e7043f378a595a68f5cc6bc08af96e114",
+    "client/runtime/scene3d/splat-wgpu.ts": "3f10d11143a1efab1b2048acb56122386b6efa94420e68a03e6bf03544bd9cd5",
     "client/runtime/scene3d/splat-wgsl.ts": "7da8907b62627a06558b653acf79b743476ef4e1521a91f047cc074dff574f8a",
     "client/runtime/scene3d/ssr-wgpu.ts": "a7e99daaae1561e6193a8f8592ba3b41258ad409048030596c414e531a44c4cd",
     "client/runtime/scene3d/studio-ibl-bridge.ts": "625417c41a990f4055b093ab9e72a03be01bfc00c47fab388cb7a39aa90ae209",
@@ -1397,8 +1397,8 @@
     "client/runtime/scene3d/visbuffer-tile-bridge.ts": "27086c0dfacd597856618a3dae28ee508b5938858aa09fd78cdce26abe47a002",
     "client/runtime/scene3d/visbuffer-tile-classify.mts": "5abbc1883533de0edba2fa04ecf31e4613a087e32641099439f08ea8e7967e1c",
     "client/runtime/scene3d/visbuffer-wgpu.ts": "f7611443a69825534740a8e2965a46c7e8db9cb0e6546a376182daf0be1a700a",
-    "client/runtime/scene3d/volumetrics-wgpu.ts": "20a3c79d66d14a22afe143cb6bebf9eaa05a6e9ded99ccd2f9bf64c7a0e92af2",
-    "client/runtime/scene3d/vsm-wgpu.ts": "0ea2cf96dcfbf9f6161917580347272c147b431db147db3e075ce8f8224da53e",
+    "client/runtime/scene3d/volumetrics-wgpu.ts": "d1508a223907b1980c33276efef55da20411bbd6f6ce5f58298ead20a80f5bc1",
+    "client/runtime/scene3d/vsm-wgpu.ts": "8a8c2af8c5d8acc0b8772c7b771b304f5b0bf56f1b80bade0fbc3474bac8d258",
     "client/runtime/scene3d/walk-input.ts": "f27f08f25754971acc711aedfbc99a83769706b4fa0c4d7195ba2903a2b38608",
     "client/runtime/scene3d/walk-surfaces.ts": "fa288c205eea449fdb1350745b9d5ea1497b713b2093a549f91c6d02cb39e905",
     "client/runtime/scene3d/wboit-wgpu.ts": "b2f0cc3826b8afb68d01462de747805eb164b2bc4f23d0bd0043df146f686b96",

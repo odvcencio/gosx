@@ -451,21 +451,10 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     return descriptor;
   }
   (window as any).__gosx_scene3d_volumetrics_wgpu_api = {
-    WGSL_FROXEL_INJECT_COMPUTE,
-    WGSL_FROXEL_CLOUD_SHADOW_COMPUTE,
-    WGSL_FROXEL_TEMPORAL_COMPUTE,
-    WGSL_FROXEL_RAYMARCH_COMPUTE,
-    WGSL_FROXEL_RAYMARCH_PARALLEL_COMPUTE,
-    WGSL_FROXEL_DENOISE_XY_COMPUTE,
-    WGSL_FROXEL_FULLSCREEN_VERTEX,
-    WGSL_FROXEL_COMPOSITE_FRAGMENT,
-    volNormalizeDenoiseConfig,
-    volParallelIntegrationPlan,
-    volPackDenoiseParams,
-    volPackLightingExtensions,
-    volCreateAerialPerspectiveLUTDescriptor,
-    getSharedAerialPerspectiveLUT: () => sharedAerialPerspectiveLUT,
-    createVolumetrics,
+    WGSL_FROXEL_INJECT_COMPUTE, WGSL_FROXEL_CLOUD_SHADOW_COMPUTE, WGSL_FROXEL_TEMPORAL_COMPUTE, WGSL_FROXEL_RAYMARCH_COMPUTE,
+    WGSL_FROXEL_RAYMARCH_PARALLEL_COMPUTE, WGSL_FROXEL_DENOISE_XY_COMPUTE, WGSL_FROXEL_FULLSCREEN_VERTEX, WGSL_FROXEL_COMPOSITE_FRAGMENT,
+    volNormalizeDenoiseConfig, volParallelIntegrationPlan, volPackDenoiseParams, volPackLightingExtensions,
+    volCreateAerialPerspectiveLUTDescriptor, volNormalizeGrid, getSharedAerialPerspectiveLUT: () => sharedAerialPerspectiveLUT, createVolumetrics,
   };
 })();
 function volDestroyResources(items: any[]): void { for (const r of items) if (r && r.destroy) r.destroy(); }
@@ -479,14 +468,13 @@ function volNormalizeGrid(cfg: VolumetricConfigInput, device?: any): [number, nu
   const gw = Math.min(max3D, 512, Math.max(8, (cfg.gridWidth || 160) | 0));
   const gh = Math.min(max3D, 256, Math.max(8, (cfg.gridHeight || 90) | 0));
   const gd = Math.min(max3D, 256, Math.max(8, (cfg.gridDepth || 64) | 0));
-  // The raw volume, both history volumes and integrated light use RGBA16F.
-  // Limit their combined texels to 128 MiB, including on large adapters.
-  const budget = 256 * 128 * 128;
+  const raw = cfg.denoise, budget = raw === true || (typeof raw === "object" && raw !== null && raw.enabled !== false) ? 3355443 : 4194304;
   const count = gw * gh * gd;
   if (count <= budget) return [gw, gh, gd];
   const scale = Math.cbrt(budget / count);
   return [Math.floor(gw * scale), Math.floor(gh * scale), Math.floor(gd * scale)];
 }
+
 function volWriteVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number], lo: number = -1e6, hi: number = 1e6): void {
   dst[offset] = v ? volClamp(v[0], lo, hi, def[0]) : def[0];
   dst[offset + 1] = v ? volClamp(v[1], lo, hi, def[1]) : def[1];
@@ -601,9 +589,9 @@ function volCreateAerialPerspectiveLUTDescriptor(
   frame: VolumetricsFrameInput | undefined,
   frameIndex: number
 ): VolumetricAerialPerspectiveLUTDescriptor {
-  const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  const rawMatrix = frame?.invViewProj;
-  const matrix = rawMatrix && rawMatrix.length >= 16 ? new Float32Array(Array.from(rawMatrix).slice(0, 16)) : identity;
+  const rawMatrix = frame?.invViewProj, matrix = new Float32Array(16);
+  if (rawMatrix && rawMatrix.length >= 16) for (let i = 0; i < 16; i++) matrix[i] = Number(rawMatrix[i]);
+  else matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
   const camera = frame?.cameraPos || [0, 0, 0];
   const [skyTransmittanceView, skyMultiScatteringView] = volSkyViews(frame, null);
   const cloud = frame?.cloudShadowMetadata;
@@ -667,21 +655,12 @@ function volNormalizeDenoiseConfig(cfg?: VolumetricConfigInput): VolumetricDenoi
   const raw = cfg?.denoise;
   if (!raw) return { enabled: false, depthSigma: 0.12, spatialSigma: 1.15, radius: 1, strength: 0.75 };
   if (raw === true) return { enabled: true, depthSigma: 0.12, spatialSigma: 1.15, radius: 1, strength: 0.75 };
-  return {
-    enabled: raw.enabled !== false,
-    depthSigma: volClamp(raw.depthSigma, 0.001, 10, 0.12),
-    spatialSigma: volClamp(raw.spatialSigma, 0.25, 8, 1.15),
-    radius: Math.round(volClamp(raw.radius, 1, 3, 1)),
-    strength: volClamp(raw.strength, 0, 1, 0.75),
-  };
+  return { enabled: raw.enabled !== false, depthSigma: volClamp(raw.depthSigma, 0.001, 10, 0.12), spatialSigma: volClamp(raw.spatialSigma, 0.25, 8, 1.15), radius: Math.round(volClamp(raw.radius, 1, 3, 1)), strength: volClamp(raw.strength, 0, 1, 0.75) };
 }
 function volPackDenoiseParams(out: Float32Array, denoise: VolumetricDenoiseConfig, hasDepth: boolean): void {
-  out[0] = volClamp(denoise.depthSigma, 0.001, 10, 0.12);
-  out[1] = volClamp(denoise.spatialSigma, 0.25, 8, 1.15);
-  out[2] = Math.round(volClamp(denoise.radius, 1, 3, 1));
-  out[3] = volClamp(denoise.strength, 0, 1, 0.75);
-  out[4] = hasDepth ? 1 : 0;
-  out[5] = 0; out[6] = 0; out[7] = 0;
+  out[0] = volClamp(denoise.depthSigma, 0.001, 10, 0.12); out[1] = volClamp(denoise.spatialSigma, 0.25, 8, 1.15);
+  out[2] = Math.round(volClamp(denoise.radius, 1, 3, 1)); out[3] = volClamp(denoise.strength, 0, 1, 0.75);
+  out[4] = hasDepth ? 1 : 0; out[5] = 0; out[6] = 0; out[7] = 0;
 }
 function volEnsureParallelRaymarchPipeline(device: any, prefix: string, rL: any, rpP: any) {
   if (rpP) return rpP;

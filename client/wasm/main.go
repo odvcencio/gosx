@@ -76,16 +76,26 @@ func notifySharedSignalBatch(updates []bridge.SignalUpdate) {
 		return
 	}
 	if batch := notify.Get("batch"); batch.Type() == js.TypeFunction {
-		args := make([]any, 0, 2*len(updates))
-		for _, update := range updates {
-			args = append(args, update.Name, update.JSON)
-		}
+		var stackArgs [16]any
+		args := sharedSignalBatchArgs(updates, stackArgs[:0])
 		batch.Invoke(args...)
 		return
 	}
 	for _, update := range updates {
 		notify.Invoke(update.Name, update.JSON)
 	}
+}
+
+func sharedSignalBatchArgs(updates []bridge.SignalUpdate, stack []any) []any {
+	if 2*len(updates) > cap(stack) {
+		stack = make([]any, 0, 2*len(updates))
+	} else {
+		stack = stack[:0]
+	}
+	for i := range updates {
+		stack = append(stack, updates[i].Name, updates[i].JSON)
+	}
+	return stack
 }
 
 // hydrateRuntimeFunc returns the unified __gosx_hydrate dispatcher.

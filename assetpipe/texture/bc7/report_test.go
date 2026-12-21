@@ -3,6 +3,7 @@ package bc7
 import (
 	"fmt"
 	"math"
+	"os"
 	"testing"
 	"time"
 )
@@ -168,10 +169,15 @@ func TestReportGPUBytes(t *testing.T) {
 // TestReportThroughput prints the throughput table with a wall clock.
 func TestReportThroughput(t *testing.T) {
 	if testing.Short() {
-		t.Skip("throughput needs several full encode passes")
+		t.Skip("throughput report is skipped in short mode")
 	}
-	src := photoLike(512, 512)
+	size := 64
+	if os.Getenv("GOSX_BC7_FULL_REPORT") == "1" {
+		size = 512
+	}
+	src := photoLike(size, size)
 	pixels := float64(src.Width * src.Height)
+	t.Logf("throughput report on %dx%d image", size, size)
 	t.Log("quality      workers   seconds   Mpixel/s")
 	for _, q := range []Quality{QualityFast, QualityBalanced, QualityBest} {
 		for _, workers := range []int{1, 0} {

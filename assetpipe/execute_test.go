@@ -650,6 +650,40 @@ func TestActionCacheKeyIncludesGLBExternalBuffers(t *testing.T) {
 	}
 }
 
+func TestExecuteReleasesPerAssetSourceCache(t *testing.T) {
+	root := t.TempDir()
+	png := writeTestPNG(t, 8, 8, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: uint8(x * 32), G: uint8(y * 32), A: 255}
+	})
+	mustWriteBytes(t, filepath.Join(root, "logo.png"), png)
+	report, err := Plan([]string{root}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset := findAsset(t, report, "logo.png")
+	opts := ExecuteOptions{
+		Root:      root,
+		OutputDir: t.TempDir(),
+		NoCache:   true,
+		Only:      []string{"texture-transcode-ktx2"},
+		Texture:   TextureOptions{DisableBlockCompression: true},
+	}
+	ctx := &executeContext{
+		root: root, outputDir: opts.OutputDir, maxBytes: 1 << 20,
+		opts: opts, sourceCache: map[string][]byte{},
+	}
+	result := executeOneAsset(asset, opts, map[string]bool{"texture-transcode-ktx2": true}, ctx)
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if ctx.sourceCache != nil {
+		t.Fatal("per-asset source cache retained after DAG execution")
+	}
+	if ctx.sourceBytes != int64(len(png)) {
+		t.Fatalf("source bytes = %d, want %d", ctx.sourceBytes, len(png))
+	}
+}
+
 func TestExecuteCachesGenerateMips(t *testing.T) {
 	dir := t.TempDir()
 	cacheDir := t.TempDir()

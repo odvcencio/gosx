@@ -166,6 +166,44 @@ type sfxChain struct {
 	reflections  []sfxReflectionTap
 }
 
+type followTask struct {
+	v  *SFXVoice
+	fn func() (game.Vec3, bool)
+}
+
+type followResult struct {
+	v  *SFXVoice
+	p  game.Vec3
+	ok bool
+}
+
+type voiceSnapshot struct {
+	v                *SFXVoice
+	bus              *Bus
+	pos              game.Vec3
+	vel              game.Vec3
+	baseRate         float64
+	occPrev          OcclusionResult
+	revPrev          ReverbBlendResult
+	disableOcclusion bool
+	disableDoppler   bool
+	disableReverb    bool
+}
+
+type voiceSolved struct {
+	v           *SFXVoice
+	bus         *Bus
+	wetTarget   Node
+	hasOcc      bool
+	occTarget   OcclusionResult
+	occSmoothed OcclusionResult
+	hasDoppler  bool
+	doppler     float64
+	targetRate  float64
+	hasRev      bool
+	rev         ReverbBlendResult
+}
+
 // SFX is a pooled one-shot player with voice limits, priorities and optional
 // 3D positioning. Register assets with Player.LoadManifest or
 // Player.RegisterBuffer; SFXConfig.Fallback may supply placeholders for assets
@@ -180,6 +218,7 @@ type SFX struct {
 	library    *Library
 	fallback   map[fallbackKey]fallbackBuffer
 
+	updateMu           sync.Mutex
 	mu                 sync.Mutex
 	reverbMu           sync.Mutex
 	voices             []*SFXVoice
@@ -200,7 +239,12 @@ type SFX struct {
 	raycast            RaycastFunc
 	occHalfLife        float64
 	doppler            DopplerConfig
+	registeredZones    []*ReverbZone
+	followTasks        []followTask
+	followResults      []followResult
 	reverbZones        []*ReverbZone
+	voiceSnapshots     []voiceSnapshot
+	solved             []voiceSolved
 	reverbState        ReverbBlendResult
 	reverbHalfLife     float64
 	reverbWasActive    bool
@@ -1077,13 +1121,13 @@ func (s *SFX) AddReverbZone(zone *ReverbZone) {
 		return
 	}
 	s.mu.Lock()
-	for _, existing := range s.reverbZones {
+	for _, existing := range s.registeredZones {
 		if existing == zone {
 			s.mu.Unlock()
 			return
 		}
 	}
-	s.reverbZones = append(s.reverbZones, zone)
+	s.registeredZones = append(s.registeredZones, zone)
 	s.mu.Unlock()
 }
 
@@ -1093,9 +1137,11 @@ func (s *SFX) RemoveReverbZone(zone *ReverbZone) {
 		return
 	}
 	s.mu.Lock()
-	for i, existing := range s.reverbZones {
+	for i, existing := range s.registeredZones {
 		if existing == zone {
-			s.reverbZones = append(s.reverbZones[:i], s.reverbZones[i+1:]...)
+			copy(s.registeredZones[i:], s.registeredZones[i+1:])
+			s.registeredZones[len(s.registeredZones)-1] = nil
+			s.registeredZones = s.registeredZones[:len(s.registeredZones)-1]
 			break
 		}
 	}
@@ -1105,14 +1151,16 @@ func (s *SFX) RemoveReverbZone(zone *ReverbZone) {
 // ClearReverbZones removes all registered ReverbZones.
 func (s *SFX) ClearReverbZones() {
 	s.mu.Lock()
-	s.reverbZones = nil
+	clear(s.registeredZones)
+	s.registeredZones = nil
 	s.mu.Unlock()
 }
 
 // SetReverbZones replaces the registered ReverbZone list.
 func (s *SFX) SetReverbZones(zones []*ReverbZone) {
 	s.mu.Lock()
-	s.reverbZones = append([]*ReverbZone(nil), zones...)
+	clear(s.registeredZones)
+	s.registeredZones = append(s.registeredZones[:0], zones...)
 	s.mu.Unlock()
 }
 
@@ -1120,7 +1168,7 @@ func (s *SFX) SetReverbZones(zones []*ReverbZone) {
 func (s *SFX) ReverbZones() []*ReverbZone {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]*ReverbZone(nil), s.reverbZones...)
+	return append([]*ReverbZone(nil), s.registeredZones...)
 }
 
 // CurrentReverb returns the listener's most recent blended ReverbZone state.
@@ -1164,51 +1212,35 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	if dtSeconds < 0 || math.IsNaN(dtSeconds) || math.IsInf(dtSeconds, 0) {
 		dtSeconds = 0
 	}
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	defer s.resetUpdateScratch()
+	s.followTasks = s.followTasks[:0]
+	s.followResults = s.followResults[:0]
+	s.reverbZones = s.reverbZones[:0]
+	s.voiceSnapshots = s.voiceSnapshots[:0]
+	s.solved = s.solved[:0]
 
 	// 1. Snapshot voices and follow callbacks under s.mu, then invoke callbacks outside s.mu.
 	s.mu.Lock()
-	type followTask struct {
-		v  *SFXVoice
-		fn func() (game.Vec3, bool)
-	}
-	var follows []followTask
 	for _, v := range s.voices {
 		if v.done || v.starting {
 			continue
 		}
 		if v.follow != nil {
-			follows = append(follows, followTask{v: v, fn: v.follow})
+			s.followTasks = append(s.followTasks, followTask{v: v, fn: v.follow})
 		}
 	}
 	s.mu.Unlock()
 
-	type followResult struct {
-		v  *SFXVoice
-		p  game.Vec3
-		ok bool
-	}
-	var followResults []followResult
-	for _, ft := range follows {
+	for _, ft := range s.followTasks {
 		p, ok := ft.fn()
-		followResults = append(followResults, followResult{v: ft.v, p: p, ok: ok})
+		s.followResults = append(s.followResults, followResult{v: ft.v, p: p, ok: ok})
 	}
 
 	// 2. Apply follow updates, auto-velocity, and snapshot spatial voice work under s.mu.
-	type voiceSnapshot struct {
-		v                *SFXVoice
-		bus              *Bus
-		pos              game.Vec3
-		vel              game.Vec3
-		baseRate         float64
-		occPrev          OcclusionResult
-		revPrev          ReverbBlendResult
-		disableOcclusion bool
-		disableDoppler   bool
-		disableReverb    bool
-	}
-
 	s.mu.Lock()
-	for _, fr := range followResults {
+	for _, fr := range s.followResults {
 		if fr.v.done || fr.v.starting {
 			continue
 		}
@@ -1236,7 +1268,8 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	occSolver := s.occSolver
 	raycast := s.raycast
 	occHalfLife := s.occHalfLife
-	zones := append([]*ReverbZone(nil), s.reverbZones...)
+	s.reverbZones = append(s.reverbZones[:0], s.registeredZones...)
+	zones := s.reverbZones
 	reverbBase := s.cfg.ReverbBase
 	reverbHalfLife := s.reverbHalfLife
 	prevListenerRev := s.reverbState
@@ -1244,7 +1277,6 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	reverbBusID := s.cfg.ReverbBus
 	reverbSendEnsured := s.reverbSendEnsured
 
-	var snaps []voiceSnapshot
 	for _, v := range s.voices {
 		if v.done || v.starting || !v.positional {
 			continue
@@ -1256,7 +1288,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 			v.prevPos = v.pos
 			v.hasPrevPos = true
 		}
-		snaps = append(snaps, voiceSnapshot{
+		s.voiceSnapshots = append(s.voiceSnapshots, voiceSnapshot{
 			v:                v,
 			bus:              v.bus,
 			pos:              v.pos,
@@ -1272,25 +1304,9 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 	s.mu.Unlock()
 
 	// 3. Solve occlusion, Doppler, and reverb blends outside s.mu (zero-alloc SolveInto).
-	type voiceSolved struct {
-		v           *SFXVoice
-		bus         *Bus
-		wetTarget   Node
-		hasOcc      bool
-		occTarget   OcclusionResult
-		occSmoothed OcclusionResult
-		hasDoppler  bool
-		doppler     float64
-		targetRate  float64
-		hasRev      bool
-		rev         ReverbBlendResult
-	}
-	var solved []voiceSolved
-	if len(snaps) > 0 {
-		solved = make([]voiceSolved, len(snaps))
-	}
+	s.solved = s.solved[:0]
 	var occTarget OcclusionResult
-	for i, sn := range snaps {
+	for _, sn := range s.voiceSnapshots {
 		res := voiceSolved{v: sn.v, bus: sn.bus}
 		if occSolver != nil && raycast != nil && !sn.disableOcclusion {
 			occSolver.SolveInto(listenerPos, sn.pos, raycast, &occTarget)
@@ -1309,7 +1325,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 			res.hasRev = true
 			res.rev = SmoothReverbBlend(sn.revPrev, targetRev, dtSeconds, reverbHalfLife)
 		}
-		solved[i] = res
+		s.solved = append(s.solved, res)
 	}
 
 	var listenerRev ReverbBlendResult
@@ -1331,12 +1347,12 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 			s.reverbSendEnsured = true
 			s.mu.Unlock()
 		}
-		for i := range solved {
-			if solved[i].hasRev && solved[i].bus != nil && solved[i].bus.id != MasterBus {
-				if !solved[i].bus.hasReverbSend() {
-					_ = solved[i].bus.SetReverbSend(1.0)
+		for i := range s.solved {
+			if s.solved[i].hasRev && s.solved[i].bus != nil && s.solved[i].bus.id != MasterBus {
+				if !s.solved[i].bus.hasReverbSend() {
+					_ = s.solved[i].bus.SetReverbSend(1.0)
 				}
-				solved[i].wetTarget = solved[i].bus.wetInput()
+				s.solved[i].wetTarget = s.solved[i].bus.wetInput()
 			}
 		}
 		s.mu.Lock()
@@ -1371,7 +1387,7 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 
 	// 5. Commit solved per-voice DSP updates under s.mu so chain recycling cannot race.
 	s.mu.Lock()
-	for _, sr := range solved {
+	for _, sr := range s.solved {
 		v := sr.v
 		if v.done || v.starting {
 			continue
@@ -1433,6 +1449,19 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+func (s *SFX) resetUpdateScratch() {
+	clear(s.followTasks)
+	s.followTasks = s.followTasks[:0]
+	clear(s.followResults)
+	s.followResults = s.followResults[:0]
+	clear(s.reverbZones)
+	s.reverbZones = s.reverbZones[:0]
+	clear(s.voiceSnapshots)
+	s.voiceSnapshots = s.voiceSnapshots[:0]
+	clear(s.solved)
+	s.solved = s.solved[:0]
 }
 
 func reverbBlendConverged(a ReverbBlendResult, b ReverbZoneParams, eps float64) bool {

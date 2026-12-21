@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"m31labs.dev/gosx/assetpipe/manifest"
 )
@@ -27,6 +29,47 @@ type buildCache struct {
 	dir    string
 	blobs  BlobStore
 	shared bool
+}
+
+var activeCacheFiles = struct {
+	sync.Mutex
+	paths map[string]int
+}{paths: make(map[string]int)}
+
+func markCacheFileActive(name string) func() {
+	name = filepath.Clean(name)
+	activeCacheFiles.Lock()
+	activeCacheFiles.paths[name]++
+	activeCacheFiles.Unlock()
+	return func() {
+		activeCacheFiles.Lock()
+		if activeCacheFiles.paths[name] <= 1 {
+			delete(activeCacheFiles.paths, name)
+		} else {
+			activeCacheFiles.paths[name]--
+		}
+		activeCacheFiles.Unlock()
+	}
+}
+
+func cacheFileIsActive(name string) bool {
+	activeCacheFiles.Lock()
+	defer activeCacheFiles.Unlock()
+	return activeCacheFiles.paths[filepath.Clean(name)] > 0
+}
+
+func removeCacheFileIfInactive(name string) (bool, error) {
+	name = filepath.Clean(name)
+	activeCacheFiles.Lock()
+	defer activeCacheFiles.Unlock()
+	if activeCacheFiles.paths[name] > 0 {
+		return false, nil
+	}
+	err := os.Remove(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 type cachedBlobRef struct {
@@ -118,6 +161,7 @@ func (c *buildCache) sharedEntryKey(kind, key string) string {
 func (c *buildCache) loadEntry(kind, key string) ([]byte, bool) {
 	raw, err := os.ReadFile(c.entryPath(kind, key))
 	if err == nil {
+		touchCacheFile(c.entryPath(kind, key))
 		return raw, true
 	}
 	if !c.shared {
@@ -128,7 +172,13 @@ func (c *buildCache) loadEntry(kind, key string) ([]byte, bool) {
 		return nil, false
 	}
 	_ = writeFileAtomic(c.entryPath(kind, key), raw)
+	touchCacheFile(c.entryPath(kind, key))
 	return raw, true
+}
+
+func touchCacheFile(name string) {
+	now := time.Now()
+	_ = os.Chtimes(name, now, now)
 }
 
 func (c *buildCache) storeEntry(kind, key string, data []byte) error {
@@ -335,7 +385,134 @@ func (c *buildCache) storeModel(key string, model manifest.Model, warnings []str
 	return c.storeEntry("models", key, raw)
 }
 
+// Prune removes least-recently-used cache files until the local cache is at or
+// below maxBytes. Entry and blob modification times determine eviction order;
+// blobs still referenced by retained entries are never removed. Temporary and
+// active files are left alone. The returned size is the number of bytes freed.
+func (c *buildCache) Prune(maxBytes int64) (int64, error) {
+	if c == nil {
+		return 0, nil
+	}
+	if maxBytes < 0 {
+		return 0, fmt.Errorf("assetpipe cache: negative prune limit %d", maxBytes)
+	}
+	type pruneFile struct {
+		name   string
+		size   int64
+		mtime  time.Time
+		kind   string
+		key    string
+		refs   []string
+		active bool
+	}
+	var files []pruneFile
+	refsByBlob := make(map[string]int)
+	var total int64
+	err := filepath.WalkDir(c.dir, func(name string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if name != c.dir && strings.HasPrefix(entry.Name(), ".tmp-") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(entry.Name(), ".tmp-") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		item := pruneFile{name: name, size: info.Size(), mtime: info.ModTime(), active: cacheFileIsActive(name)}
+		rel, err := filepath.Rel(c.dir, name)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) == 2 && (parts[0] == "actions" || parts[0] == "models") && strings.HasSuffix(parts[1], ".json") {
+			item.kind = "entry"
+			if data, readErr := os.ReadFile(name); readErr == nil {
+				var cached struct {
+					Blobs []cachedBlobRef `json:"blobs"`
+				}
+				if json.Unmarshal(data, &cached) == nil {
+					seen := make(map[string]struct{}, len(cached.Blobs))
+					for _, blob := range cached.Blobs {
+						if blob.SHA256 == "" {
+							continue
+						}
+						if _, ok := seen[blob.SHA256]; ok {
+							continue
+						}
+						seen[blob.SHA256] = struct{}{}
+						item.refs = append(item.refs, blob.SHA256)
+						refsByBlob[blob.SHA256]++
+					}
+				}
+			}
+		} else if len(parts) >= 2 && parts[0] == "blobs" {
+			item.kind = "blob"
+			item.key = filepath.Base(name)
+		}
+		files = append(files, item)
+		total += item.size
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].mtime.Equal(files[j].mtime) {
+			return files[i].name < files[j].name
+		}
+		return files[i].mtime.Before(files[j].mtime)
+	})
+	var freed int64
+	for total > maxBytes {
+		progress := false
+		for _, item := range files {
+			if total <= maxBytes {
+				break
+			}
+			if item.active || item.kind == "blob" && refsByBlob[item.key] > 0 {
+				continue
+			}
+			removed, err := removeCacheFileIfInactive(item.name)
+			if err != nil {
+				return freed, err
+			}
+			if !removed {
+				continue
+			}
+			freed += item.size
+			total -= item.size
+			progress = true
+			if item.kind == "entry" {
+				for _, hash := range item.refs {
+					if refsByBlob[hash] > 0 {
+						refsByBlob[hash]--
+					}
+				}
+			}
+		}
+		if !progress {
+			break
+		}
+	}
+	return freed, nil
+}
+
 func writeFileAtomic(target string, data []byte) error {
+	deactivate := markCacheFileActive(target)
+	defer deactivate()
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

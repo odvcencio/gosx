@@ -28,12 +28,10 @@ type keyedShard struct {
 // count; expiry work is split into bounded scans protected by one shard lock at
 // a time.
 type Keyed struct {
-	shards    [keyedShardCount]keyedShard
-	entriesMu sync.Mutex
-	entries   map[string]window // aggregate view; mutation is brief and never used for admission
-	capacity  int64
-	active    atomic.Int64
-	now       func() time.Time
+	shards   [keyedShardCount]keyedShard
+	capacity int64
+	active   atomic.Int64
+	now      func() time.Time
 }
 
 // NewKeyed bounds the number of live keys. When full it rejects new keys;
@@ -42,7 +40,7 @@ func NewKeyed(capacity int, now func() time.Time) *Keyed {
 	if now == nil {
 		now = time.Now
 	}
-	l := &Keyed{capacity: int64(max(0, capacity)), now: now, entries: make(map[string]window)}
+	l := &Keyed{capacity: int64(max(0, capacity)), now: now}
 	for i := range l.shards {
 		l.shards[i].entries = make(map[string]window)
 	}
@@ -71,7 +69,6 @@ func (l *Keyed) Allow(key string, limit int, duration time.Duration) bool {
 	}
 	if exists {
 		delete(shard.entries, key)
-		l.noteDelete(key)
 		l.active.Add(-1)
 	}
 	shard.mu.Unlock()
@@ -85,7 +82,6 @@ func (l *Keyed) Allow(key string, limit int, duration time.Duration) bool {
 	rate, exists = shard.entries[key]
 	if exists && !now.Before(rate.expires) {
 		delete(shard.entries, key)
-		l.noteDelete(key)
 		l.active.Add(-1)
 		exists = false
 	}
@@ -97,7 +93,6 @@ func (l *Keyed) Allow(key string, limit int, duration time.Duration) bool {
 	}
 	rate.count++
 	shard.entries[key] = rate
-	l.noteInsert(key, rate)
 	return true
 }
 
@@ -113,7 +108,6 @@ func (l *Keyed) expireSome(now time.Time) {
 			seen++
 			if !now.Before(rate.expires) {
 				delete(shard.entries, key)
-				l.noteDelete(key)
 				l.active.Add(-1)
 			}
 			if seen >= expiryScanPerShard {
@@ -136,16 +130,15 @@ func (l *Keyed) reserve() bool {
 	}
 }
 
-func (l *Keyed) noteInsert(key string, rate window) {
-	l.entriesMu.Lock()
-	l.entries[key] = rate
-	l.entriesMu.Unlock()
-}
-
-func (l *Keyed) noteDelete(key string) {
-	l.entriesMu.Lock()
-	delete(l.entries, key)
-	l.entriesMu.Unlock()
+func (l *Keyed) entryCount() int {
+	count := 0
+	for i := range l.shards {
+		shard := &l.shards[i]
+		shard.mu.Lock()
+		count += len(shard.entries)
+		shard.mu.Unlock()
+	}
+	return count
 }
 
 func keyedHash(key string) uint64 {

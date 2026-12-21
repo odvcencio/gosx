@@ -338,6 +338,9 @@ type assetExecutionResult struct {
 }
 
 func executeOneAsset(asset Asset, opts ExecuteOptions, allowed map[string]bool, ctx *executeContext) assetExecutionResult {
+	if ctx != nil {
+		defer func() { ctx.sourceCache = nil }()
+	}
 	result := assetExecutionResult{updated: cloneAsset(asset), ctx: ctx}
 	updated := &result.updated
 	executedActions := map[string]bool{}
