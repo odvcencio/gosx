@@ -306,6 +306,28 @@ test('gear in the model\'s own material joins the body mesh; gear with its own m
   assert.deepEqual(JSON.parse(run('JSON.stringify(staged.objects[0]._morphAnim.merged)')), [[3], []], 'hiding the mask takes it out of the body again');
 });
 
+test('model patches pass retained morph weights to static gear merges only when supplied', () => {
+  const run = fixture();
+  run([
+    "window.__gosx_scene3d_gltf_api = { calls: [], mergeGear(entry, pieces, weights) {",
+    "  this.calls.push({ arity: arguments.length, weights, pieces: pieces.map(piece => piece.id) });",
+    "  entry.body = entry.body || {}; entry.tail = pieces;",
+    "} };",
+    "var host = { _gearStaticMorph: true, _morphAnim: { skinned: true, tail: [] }, _gearPieces: { mask: [{ id: 'mask-1' }] } };",
+    "lineman.objectIDs = ['body']; state.objects.set('body', host);",
+    "state.models[0].attachments = [{ name: 'mask', hidden: true }];",
+  ].join('\n'));
+  run("applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', morphWeights: { mass: .7 }, attachments: { mask: true } }] } }])");
+  assert.equal(run('window.__gosx_scene3d_gltf_api.calls[0].arity'), 3);
+  assert.deepEqual({ ...run('window.__gosx_scene3d_gltf_api.calls[0].weights') }, { mass: .7 });
+  assert.deepEqual([...run('window.__gosx_scene3d_gltf_api.calls[0].pieces')], ['mask-1']);
+
+  run("delete host._gearStaticMorph; applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', morphWeights: { mass: .8 }, attachments: { mask: true } }] } }])");
+  assert.equal(run('window.__gosx_scene3d_gltf_api.calls[1].arity'), 2, 'an animated/unknown host without the static flag gets no morph weights');
+  run("host._gearStaticMorph = true; applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', attachments: { mask: true } }] } }])");
+  assert.equal(run('window.__gosx_scene3d_gltf_api.calls[2].arity'), 2, 'an attachment-only patch cannot reuse stale model weights');
+});
+
 test('unchanged immutable gear selections skip merges but changes to pieces, order, arrays, or revisions merge', async () => {
   const run = attachFixture();
   run([

@@ -1228,7 +1228,10 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         objectIDs.push(object.id);
       }
     }
-    if (merging && hostObject._gearPieces) sceneMergeModelGear(hostObject, list);
+    if (merging && hostObject._gearPieces) {
+      if (typeof sceneModelHasWeightAnimations === "function" && !sceneModelHasWeightAnimations(asset)) hostObject._gearStaticMorph = true;
+      sceneMergeModelGear(hostObject, list);
+    }
   }
 
   // The skin and joint slot of the node named joint, or null.

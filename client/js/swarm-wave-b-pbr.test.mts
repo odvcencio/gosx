@@ -102,6 +102,22 @@ test("WebGPU and WebGL2 shaders eliminate all PBR lobe stand-ins and carry physi
   assert.ok(gpu.includes("volumeThicknessScale(gosxObject.model)"), "WebGPU uses object transform scale in thickness");
 });
 
+test("WebGPU PBR guards anisotropic basis math and equirect coat sampling by strength", () => {
+  const gpu = readSceneRendererBackendSrc("webgpu");
+  const anisoBody = gpu.match(/if\s*\(\s*gosxAnisoStrength\s*>\s*0\.0\s*\)\s*\{([^}]*)\}/s)?.[1];
+  assert.ok(anisoBody, "anisotropic basis math is inside the positive-strength guard");
+  assert.ok(anisoBody.indexOf("tOrtho") >= 0, "orthogonal tangent basis is built under the anisotropy guard");
+  assert.match(anisoBody, /\b(?:sin|cos)\s*\(/, "anisotropy trigonometry is under the strength guard");
+
+  const coatBody = gpu.match(/if\s*\(\s*gosxLayer\.coat\s*>\s*0\.0\s*\)\s*\{([^}]*)\}/s)?.[1];
+  assert.ok(coatBody, "coat work is inside the positive-coat guard");
+  assert.match(coatBody, /\btextureSample(?:Level)?\s*\(/, "equirect coat texture fetch is under the coat guard");
+
+  assert.match(gpu, /if \(intensity == 0\.0\) \{ continue; \}/, "zero-intensity lights are skipped in WebGPU WGSL");
+  assert.match(gpu, /if \(range > 0\.0\) \{ if \(distance >= range\) \{ return 0\.0; \}/, "out-of-range lights return zero attenuation in WebGPU WGSL");
+  assert.match(gpu, /if \(material\.volume\.x != 0\.0\) \{ volumePathLength = volumeThickness\(materialUV\) \* volumeThicknessScale\(gosxObject\.model\); \}/, "built-in volume thickness sampling is guarded by material volume");
+});
+
 test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across default, HDR_IBL, lobeMap, and detail variants", () => {
   const h = createWebGLRendererForPost({ fresh: true });
   try {

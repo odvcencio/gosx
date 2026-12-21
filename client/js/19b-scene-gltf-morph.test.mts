@@ -1056,6 +1056,53 @@ test("gear merged into a skinned morph entry rides after the body and survives a
   assert.equal(r.restored.revision, 3);
 });
 
+test("gear merge folds supplied model weights and preserves fused streams for an unchanged pose", () => {
+  const { context } = createLoaderContext();
+  loadFixture(context, { mesh: [0.5, 0.25], node: null });
+  const r = plain(call(context, `
+    morphDoc.meshes[0].extras = { targetNames: ["mass", "belly"] };
+    var meta = gltfExtractScene(morphDoc, buffer, true).objects[0]._morphAnim;
+    function makeEntry() {
+      var initial = gltfFoldAnimatedMorphStreams(meta, meta.defaults);
+      var n = initial.positions.length / 3;
+      var vertices = { count: n, positions: initial.positions, normals: initial.normals, tangents: initial.tangents,
+        uvs: new Float32Array(n * 2), joints: new Float32Array(n * 4), weights: new Float32Array(n * 4).fill(1),
+        indices: null, immutable: true, revision: 0 };
+      return { meta: meta, vertices: vertices, skinned: true, lastWeights: meta.defaults.slice() };
+    }
+    function piece(base) {
+      return { count: 3, positions: new Float32Array([base, base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 7, base + 8]),
+        normals: new Float32Array(9).fill(base / 10), tangents: new Float32Array(12).fill(base / 20),
+        uvs: new Float32Array(6).fill(base / 100), joints: new Float32Array(12).fill(2), weights: new Float32Array(12).fill(1), indices: null };
+    }
+    var fused = makeEntry(), ordinary = makeEntry(), gearA = piece(10), gearB = piece(30);
+    var weightsA = { mass: 1 }, weightsB = { mass: 0 };
+    gltfMergeGear(fused, [gearA], weightsA);
+    var previous = [fused.vertices.positions, fused.vertices.normals, fused.vertices.tangents];
+    var previousValues = previous.map(function(stream) { return Array.from(stream); });
+    gltfMergeGear(fused, [gearB], weightsB);
+    var merged = [fused.vertices.positions, fused.vertices.normals, fused.vertices.tangents];
+    var mergedValues = merged.map(function(stream) { return Array.from(stream); });
+    gltfMergeGear(ordinary, [gearB]);
+    gltfApplyAnimatedMorphPose([ordinary], null, null, weightsB);
+    var expected = [ordinary.vertices.positions, ordinary.vertices.normals, ordinary.vertices.tangents].map(function(stream) { return Array.from(stream); });
+    gltfApplyAnimatedMorphPose([fused], null, null, weightsB);
+    ({ n: fused.vertices.count - gearB.count, previousValues: previousValues,
+      previousActual: previous.map(function(stream) { return Array.from(stream); }),
+      mergedValues: mergedValues, mergedActual: merged.map(function(stream) { return Array.from(stream); }),
+      expected: expected, actual: [fused.vertices.positions, fused.vertices.normals, fused.vertices.tangents].map(function(stream) { return Array.from(stream); }),
+      stable: merged.every(function(stream, i) { return stream === [fused.vertices.positions, fused.vertices.normals, fused.vertices.tangents][i]; }),
+      tail: Array.from(fused.vertices.positions.slice(fused.vertices.count * 3 - 9)) });
+  `));
+  assert.equal(r.n, 3, "the immutable skinned entry matches the initialized three-vertex morph metadata");
+  assert.deepEqual(r.previousActual, r.previousValues, "the prior gear-A snapshot remains untouched after selecting gear B");
+  assert.deepEqual(r.mergedValues, r.expected, "the gear-B merge applies its supplied model weights");
+  assert.deepEqual(r.actual, r.expected, "weighted gear-B merge matches an ordinary merge followed by the same morph pose");
+  assert.deepEqual(r.mergedActual, r.mergedValues, "the merged snapshot remains untouched by the repeated pose");
+  assert.equal(r.stable, true, "reapplying identical model weights keeps the actual merged stream identities");
+  assert.deepEqual(r.tail, [30, 31, 32, 33, 34, 35, 36, 37, 38], "the selected gear-B tail is retained");
+});
+
 test("a body morph fold reuses unchanged merged gear streams but replaces them for new equipment", () => {
   const { context } = createLoaderContext();
   loadFixture(context, { mesh: [0.5, 0.25], node: null });

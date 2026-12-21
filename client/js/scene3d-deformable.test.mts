@@ -1455,12 +1455,34 @@ test("deferred synthetic NeDO weights: 2->1 uploads vs eager on real eos-nedo mo
       assert.equal(sys.step(enc, { dt: 1 / 60 }), true, `step dim=${dim} deferred=${deferred}`);
       const uploads = nedoWeightUploads(mock.state);
       const trained = uploads[uploads.length - 1];
+      const expected = new Float32Array(parsed.packedWeights);
+      const h = parsed.config.latent_dim;
+      for (let layer = 0; layer < 4; layer++) {
+        const w1Offset = layer === 0 ? parsed.offsets.aggW1 : parsed.offsets.extraAgg[layer - 1].w1;
+        const w1Rows = 4 * h;
+        const w1Cols = 3 * h;
+        for (let row = 0; row < w1Rows; row++) {
+          for (let col = 0; col < w1Cols; col++) {
+            expected[w1Offset + col * w1Rows + row] = parsed.packedWeights[w1Offset + row * w1Cols + col];
+          }
+        }
+        const w2Offset = layer === 0 ? parsed.offsets.aggW2 : parsed.offsets.extraAgg[layer - 1].w2;
+        const w2Rows = h;
+        const w2Cols = 4 * h;
+        for (let row = 0; row < w2Rows; row++) {
+          for (let col = 0; col < w2Cols; col++) {
+            expected[w2Offset + col * w2Rows + row] = parsed.packedWeights[w2Offset + row * w2Cols + col];
+          }
+        }
+      }
+      assert.deepEqual(trained.bytes, new Uint8Array(expected.buffer), `trained weights have expected transposed layout dim=${dim} deferred=${deferred}`);
+      const trainedBytes: Uint8Array = trained?.bytes ?? new Uint8Array();
       const dispatches = enc.passes.reduce((n: number, p: ComputeRecord) => n + p.dispatches.length, 0);
       const result = {
         count: uploads.length,
         bytes: uploads.reduce((n: number, w: BufferWrite) => n + w.byteLength, 0),
         defaultPackedBytes,
-        trainedBytes: trained?.bytes ?? new Uint8Array(),
+        trainedBytes,
         trainedByteLength: trained?.byteLength ?? -1,
         dispatches,
       };

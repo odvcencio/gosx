@@ -1856,7 +1856,7 @@
     return detached;
   }
 
-  function gltfMergeGear(entry: any, pieces: any) {
+  function gltfMergeGear(entry: any, pieces: any, modelWeights?: any) {
     var v = entry.vertices;
     if (!entry.body) {
       entry.body = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, uvs1: v.uvs1, colors: v.colors, tangents: v.tangents, joints: v.joints, weights: v.weights, indices: v.indices };
@@ -1889,6 +1889,36 @@
       }
     }
     if (rebasedLast) entry.lastFolded = rebasedLast;
+    gltfFoldMergedGearMorphOverride(entry, modelWeights);
+  }
+
+  function gltfFoldMergedGearMorphOverride(entry: any, modelWeights: any) {
+    if (modelWeights == null || !entry.skinned || !Array.isArray(entry.tail) || !entry.tail.length) return;
+    var v = entry.vertices, body = entry.body, meta = entry.meta;
+    var count = body?.count;
+    if (!v?.immutable || !Number.isInteger(count) || count <= 0 || meta?.vertexCount !== count || v.count <= count) return;
+    if (!(meta.basePositions instanceof Float32Array) || meta.basePositions.length !== count * 3
+      || !(meta.baseNormals instanceof Float32Array) || meta.baseNormals.length !== count * 3
+      || !(meta.baseTangents instanceof Float32Array) || meta.baseTangents.length !== count * 4) return;
+    if (!(v.positions instanceof Float32Array) || v.positions.length !== v.count * 3
+      || !(v.normals instanceof Float32Array) || v.normals.length !== v.count * 3
+      || !(v.tangents instanceof Float32Array) || v.tangents.length !== v.count * 4) return;
+    var override = gltfMorphOverrideWeights(meta, modelWeights);
+    var effective = gltfMorphEffectiveWeights(meta, null, entry.lastWeights, override);
+    if (!effective || !gltfFoldBudgetTake()) return;
+    var n = count;
+    var folded = gltfFoldAnimatedMorphStreams(meta, effective, {
+      positions: v.positions.subarray(0, n * 3),
+      normals: v.normals.subarray(0, n * 3),
+      tangents: v.tangents.subarray(0, n * 4),
+    });
+    body.positions = folded.positions;
+    body.normals = folded.normals;
+    body.tangents = folded.tangents;
+    entry.lastFolded = folded;
+    entry.lastWeights = effective;
+    entry.override = override;
+    entry.overrideFrom = modelWeights || null;
   }
 
   function gltfBuildMergedStream(parts: any[], total: number, name: string, stride: number) {

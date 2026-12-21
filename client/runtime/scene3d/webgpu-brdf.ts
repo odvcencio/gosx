@@ -398,11 +398,12 @@ gosxSheenColor = sc;
 gosxSheenRoughness = sr;
 var iriThick = iriMax;
 if ((lobeMask & 16u) != 0u) { iriThick = mix(iriMin, iriMax, gosxLobeMap(4, uv).g); }
+gosxAnisoStrength = abs(aniso);
+if (gosxAnisoStrength > 0.0) {
 let tOrtho = normalize(baseT - N * dot(N, baseT));
 let bOrtho = cross(N, tOrtho) * select(-1.0, 1.0, dot(cross(N, baseT), baseB) >= 0.0);
 let rot = anisoRot + select(0.0, PI * 0.5, aniso < 0.0);
 var dir = vec2f(cos(rot), sin(rot));
-gosxAnisoStrength = abs(aniso);
 if ((lobeMask & 32u) != 0u) {
 let am = gosxLobeMap(5, uv).rgb;
 let md = am.rg * 2.0 - 1.0;
@@ -414,6 +415,7 @@ gosxAnisoStrength *= am.b;
 }
 gosxAnisoT = normalize(tOrtho * dir.x + bOrtho * dir.y);
 gosxAnisoB = cross(N, gosxAnisoT);
+}
 var trans = clamp(surfaceTransmission, 0.0, 1.0);
 if ((lobeMask & 64u) != 0u) { trans *= gosxLobeMap(6, uv).r; }
 return vec3f(clamp(cr, 0.04, 1.0), trans, iriThick);

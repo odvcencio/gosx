@@ -23,13 +23,15 @@
         const record = records[r];
         if (!record || record.id !== patch.id || !record.model) continue;
         let repose = false;
+        let retainedModelWeights: any = null;
         if (sceneOwns(patch, "morphWeights")) {
           const retained = scenePatchModelMorphs(record, declared.morphWeights);
           reload = (!retained && Boolean(declared.morphWeights)) || reload;
           repose = retained;
+          if (retained && declared.morphWeights != null) retainedModelWeights = declared.morphWeights;
         }
         if (sceneOwns(patch, "jointScales")) repose = scenePatchModelJoints(record, declared.jointScales) || repose;
-        if (sceneOwns(patch, "attachments")) scenePatchModelAttachments(state, record, declared.attachments);
+        if (sceneOwns(patch, "attachments")) scenePatchModelAttachments(state, record, declared.attachments, retainedModelWeights);
         if (sceneIsPlainObject(patch.uniforms)) scenePatchModelUniforms(state, record, patch.uniforms);
         sceneApplyModelLivePatch(state, record, patch);
         // Every field first, then one pose at the record's new placement.
@@ -110,13 +112,13 @@
 
   // scenePatchModelAttachments shows and hides a mounted record's
   // attachments on the next frame.
-  function scenePatchModelAttachments(state: any, record: any, attachments: any) {
+  function scenePatchModelAttachments(state: any, record: any, attachments: any, modelWeights?: any) {
     record.model.attachments = attachments;
     const ids = Array.isArray(record.objectIDs) ? record.objectIDs : [];
     for (let i = 0; i < ids.length; i += 1) {
       const object = state.objects && state.objects.get ? state.objects.get(ids[i]) : null;
       if (object && object._attachment) sceneApplyModelObjectHiddenState(object, record.model);
-      if (object && object._gearPieces) sceneMergeModelGear(object, attachments);
+      if (object && object._gearPieces) sceneMergeModelGear(object, attachments, modelWeights);
     }
   }
 
@@ -124,7 +126,7 @@
   // gear in the model's own material.
   // Hydration's bound gear snapshots are immutable. Keep per-host source references and revisions;
   // entry.body/tail must still identify the real glTF merge before repeated patches may skip it.
-  function sceneMergeModelGear(host: any, attachments: any) {
+  function sceneMergeModelGear(host: any, attachments: any, modelWeights?: any) {
     const api = window.__gosx_scene3d_gltf_api;
     if (!api || typeof api.mergeGear !== "function" || !host._morphAnim) return;
     const entry = host._morphAnim;
@@ -158,7 +160,8 @@
       const shown = list[a] && !list[a].hidden && gearPieces && gearPieces[list[a].name];
       if (Array.isArray(shown)) for (let p = 0; p < shown.length; p += 1) pieces.push(shown[p]);
     }
-    api.mergeGear(entry, pieces);
+    if (host._gearStaticMorph === true && entry.skinned && modelWeights) api.mergeGear(entry, pieces, modelWeights);
+    else api.mergeGear(entry, pieces);
     if (!entry.body || !Array.isArray(entry.tail) || entry.tail !== pieces) {
       host._gearMergeState = null;
       return;

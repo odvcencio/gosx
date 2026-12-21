@@ -287,7 +287,7 @@ let coverage = finalOpacity * gosxS.alpha;
 let blendOpacity = coverage;
 var roughness = clamp(gosxS.roughness, 0.04, 1.0);
 roughness = gsxSpecularRoughness(normalize(gosxS.normal), roughness, vec2f(material.specularAAVariance, material.volume.w));
-let volumePathLength = volumeThickness(in.uv) * volumeThicknessScale(gosxObject.model);
+var volumePathLength = 0.0; if (material.volume.x != 0.0) { volumePathLength = volumeThickness(in.uv) * volumeThicknessScale(gosxObject.model); }
 var metalness = clamp(gosxS.metallic, 0.0, 1.0);
 var ambientOcclusion = clamp(gosxS.occlusion, 0.0, 1.0);
 let emissiveStrength = 1.0;

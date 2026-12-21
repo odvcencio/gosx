@@ -335,6 +335,40 @@ interface DeformableSystem {
   const NEDO_V4_AGG_LAYERS = 4;
   const NEDO_MAX_AGG_LAYERS = 4;
   const DEFAULT_LOCAL_SCALE_MAX = 2.0;
+
+  // GPU aggregation FFNs consume these matrices in input-major order; keep parsed weights immutable.
+  function nedoGPUUploadWeights(parsed: ParsedNeDOWeights): Float32Array {
+    const packed = new Float32Array(parsed.packedWeights);
+    if (parsed.config.arch !== NEDO_ARCH_V4) return packed;
+
+    const h = parsed.config.latent_dim;
+    const rows1 = 4 * h, cols1 = 3 * h;
+    const rows2 = h, cols2 = 4 * h;
+    const offsets1 = new Set<number>();
+    const offsets2 = new Set<number>();
+    const transpose = (offset: number, rows: number, cols: number): void => {
+      if (offset < 0 || offset + rows * cols > packed.length) return;
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          packed[offset + col * rows + row] = parsed.packedWeights[offset + row * cols + col]!;
+        }
+      }
+    };
+    for (let layer = 0; layer < NEDO_V4_AGG_LAYERS; layer++) {
+      const extra = parsed.offsets.extraAgg?.[layer - 1];
+      const w1 = layer === 0 ? parsed.offsets.aggW1 : extra?.w1;
+      const w2 = layer === 0 ? parsed.offsets.aggW2 : extra?.w2;
+      if (w1 !== undefined && !offsets1.has(w1)) {
+        offsets1.add(w1);
+        transpose(w1, rows1, cols1);
+      }
+      if (w2 !== undefined && !offsets2.has(w2)) {
+        offsets2.add(w2);
+        transpose(w2, rows2, cols2);
+      }
+    }
+    return packed;
+  }
   const NEDO_ACTIVATION_GELU_TANH = "gelu_tanh";
   const NEDO_MAX_LATENT_DIM = 128;
   const NEDO_MAX_K_HIS = 4;
@@ -1011,18 +1045,28 @@ fn nedo_v4_csr_agg_ffn(
   let h4 = 4u * h;
   for (var j: u32 = lid.x; j < h4; j = j + 64u) {
     var pre = weights[u.off_agg_b1 + j];
-    let row1 = u.off_agg_w1 + j * agg_in;
-    for (var k: u32 = 0u; k < agg_in; k = k + 1u) {
-      pre = pre + weights[row1 + k] * smem_m[k];
+    for (var k: u32 = 0u; k + 3u < agg_in; k = k + 4u) {
+      pre = pre + weights[u.off_agg_w1 + k * h4 + j] * smem_m[k];
+      pre = pre + weights[u.off_agg_w1 + (k + 1u) * h4 + j] * smem_m[k + 1u];
+      pre = pre + weights[u.off_agg_w1 + (k + 2u) * h4 + j] * smem_m[k + 2u];
+      pre = pre + weights[u.off_agg_w1 + (k + 3u) * h4 + j] * smem_m[k + 3u];
+    }
+    for (var kt: u32 = (agg_in / 4u) * 4u; kt < agg_in; kt = kt + 1u) {
+      pre = pre + weights[u.off_agg_w1 + kt * h4 + j] * smem_m[kt];
     }
     smem_act[j] = gelu_tanh(pre);
   }
   workgroupBarrier();
   for (var o: u32 = lid.x; o < h; o = o + 64u) {
     var acc = weights[u.off_agg_b2 + o];
-    let row2 = u.off_agg_w2 + o * h4;
-    for (var k: u32 = 0u; k < h4; k = k + 1u) {
-      acc = acc + weights[row2 + k] * smem_act[k];
+    for (var k: u32 = 0u; k + 3u < h4; k = k + 4u) {
+      acc = acc + weights[u.off_agg_w2 + k * h + o] * smem_act[k];
+      acc = acc + weights[u.off_agg_w2 + (k + 1u) * h + o] * smem_act[k + 1u];
+      acc = acc + weights[u.off_agg_w2 + (k + 2u) * h + o] * smem_act[k + 2u];
+      acc = acc + weights[u.off_agg_w2 + (k + 3u) * h + o] * smem_act[k + 3u];
+    }
+    for (var kt: u32 = (h4 / 4u) * 4u; kt < h4; kt = kt + 1u) {
+      acc = acc + weights[u.off_agg_w2 + kt * h + o] * smem_act[kt];
     }
     v1[v_base + o] = v0[v_base + o] + acc;
   }
@@ -4747,7 +4791,8 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     let allocatedLatentDim = activeWeights.config.latent_dim;
     const deferSyntheticWeights = solverMode === "nedo" && Boolean(options.deferNeDOPipelines) && !options.weights;
     let syntheticWeightsPending = deferSyntheticWeights;
-    let weightsBuf = makeBuffer("nedo-weights", activeWeights.packedWeights.byteLength, STORAGE_RW, deferSyntheticWeights ? undefined : activeWeights.packedWeights);
+    const initialWeightUpload = deferSyntheticWeights ? undefined : nedoGPUUploadWeights(activeWeights);
+    let weightsBuf = makeBuffer("nedo-weights", activeWeights.packedWeights.byteLength, STORAGE_RW, initialWeightUpload);
     let v0Buf = makeBuffer("nedo-v0", numVerts * allocatedLatentDim * 4, STORAGE_RW);
     let v1Buf = makeBuffer("nedo-v1", numVerts * allocatedLatentDim * 4, STORAGE_RW);
     let poolPartialsBuf = makeBuffer("nedo-pool-partials", allocatedLatentDim * poolNumGroups * 4, STORAGE_RW);
@@ -5187,12 +5232,13 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       activeWeights = parsed;
       const newLatent = parsed.config.latent_dim;
       const needWeightResize = !weightsBuf || weightsBuf.size < parsed.packedWeights.byteLength;
+      const uploadWeights = nedoGPUUploadWeights(parsed);
       if (needWeightResize) {
         destroyOwnedBuffer(weightsBuf);
-        weightsBuf = makeBuffer("nedo-weights", parsed.packedWeights.byteLength, STORAGE_RW, parsed.packedWeights);
+        weightsBuf = makeBuffer("nedo-weights", uploadWeights.byteLength, STORAGE_RW, uploadWeights);
         invalidateBindGroupsWithPrefix("nedo-");
       } else {
-        device.queue.writeBuffer(weightsBuf, 0, parsed.packedWeights);
+        device.queue.writeBuffer(weightsBuf, 0, uploadWeights);
       }
       syntheticWeightsPending = false;
 
@@ -5311,7 +5357,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
 
       if (syntheticWeightsPending && solverMode === "nedo") {
-        device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
+        device.queue.writeBuffer(weightsBuf, 0, nedoGPUUploadWeights(activeWeights));
         syntheticWeightsPending = false;
       }
 
