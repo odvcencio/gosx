@@ -7,6 +7,8 @@ interface RadianceTransportBatch {
   buffer?: any;
   count: number;
   generation?: number;
+  epoch?: any;
+  bvhEpoch?: any;
   samplesBuf?: any;
   queriesBuf?: any;
   resultsBuf?: any;
@@ -241,6 +243,40 @@ const WGSL_NRC_APPLY = [
   "}",
 ].join("\n");
 
+  const WGSL_NRC_RESERVOIR_EXCHANGE = [
+    "struct ExchangeParams { count: u32, stride: u32, epoch: u32, generation: u32, };",
+    "@group(0) @binding(0) var<uniform> exchangeParams: ExchangeParams;",
+    "@group(0) @binding(1) var<storage, read> reservoirs: array<vec4f>;",
+    "@group(0) @binding(2) var<storage, read_write> samples: array<vec4f>;",
+    "@compute @workgroup_size(64, 1, 1) fn exchangeMain(@builtin(global_invocation_id) gid: vec3u) {",
+    "  let i = gid.x; if (i >= exchangeParams.count || exchangeParams.generation == 0xffffffffu) { return; }",
+    "  let base = i * exchangeParams.stride; let pos = reservoirs[base];",
+    "  var direction = vec4f(0.0, 1.0, 0.0, 0.0); var target = vec4f(0.0); var valid = pos.w > 0.0;",
+    "  if (exchangeParams.stride >= 4u) { direction = reservoirs[base + 1u]; target = reservoirs[base + 2u]; valid = valid && target.w > 0.0; }",
+    "  else if (exchangeParams.stride >= 2u) { let meta = reservoirs[base + 1u]; let weight = max(meta.y, 0.0); target = vec4f(vec3f(weight), select(0.0, 1.0, meta.z > 0.0)); valid = meta.z > 0.0; }",
+    "  let safePos = select(vec3f(0.0), pos.xyz, all(pos.xyz == pos.xyz));",
+    "  let safeDirection = select(vec3f(0.0, 1.0, 0.0), direction.xyz, all(direction.xyz == direction.xyz));",
+    "  let safeTarget = select(vec3f(0.0), max(target.xyz, vec3f(0.0)), all(target.xyz == target.xyz));",
+    "  let weight = select(0.0, clamp(target.w, 0.0, 64.0), valid);",
+    "  samples[i * 3u] = vec4f(safePos, 1.0); samples[i * 3u + 1u] = vec4f(safeDirection, 0.0); samples[i * 3u + 2u] = vec4f(safeTarget, weight);",
+    "}",
+  ].join("\n");
+
+  const WGSL_NRC_CASCADE_INPUT = [
+    "struct NRCParams { sceneMin: vec4f, trainParams: vec4f, counts: vec4u, };",
+    "@group(0) @binding(0) var<uniform> nrcParams: NRCParams;",
+    "@group(0) @binding(1) var cascadeRadiance: texture_2d<f32>;",
+    "@group(0) @binding(2) var<storage, read_write> samples: array<vec4f>;",
+    "@compute @workgroup_size(64, 1, 1) fn cascadeInputMain(@builtin(global_invocation_id) gid: vec3u) {",
+    "  let i = gid.x; if (i >= nrcParams.counts.x) { return; }",
+    "  let dims = textureDimensions(cascadeRadiance); let total = max(dims.x * dims.y, 1u); let p = i % total;",
+    "  let uv = (vec2f(f32(p % dims.x), f32(p / dims.x)) + vec2f(0.5)) / vec2f(dims); let radiance = textureLoad(cascadeRadiance, vec2i(i32(p % dims.x), i32(p / dims.x)), 0);",
+    "  let position = nrcParams.sceneMin.xyz + vec3f(uv.x, 0.5, uv.y) / max(nrcParams.sceneMin.w, 1e-6);",
+    "  let coverage = clamp(radiance.a, 0.0, 1.0); samples[i * 3u] = vec4f(position, 1.0);",
+    "  samples[i * 3u + 1u] = vec4f(0.0, 1.0, 0.0, 0.0); samples[i * 3u + 2u] = vec4f(max(radiance.rgb, vec3f(0.0)), coverage);",
+    "}",
+  ].join("\n");
+
 (function () {
   const NRC_WEIGHT_FLOATS = 1891; // 22*32 + 32 + 32*32 + 32 + 3*32 + 3
 
@@ -384,24 +420,19 @@ const WGSL_NRC_APPLY = [
         return accepted;
       }
       if (typeof cache.encodeReservoirExchange !== "function") return false;
-      let exchangedAny = false;
-      if (batch.diReservoirsBuf) {
-        cache.encodeReservoirExchange(encoder, batch.diReservoirsBuf, batch.visBuffer, batch.count, "di");
-        exchanged++;
-        exchangedAny = true;
+      const buffers: Array<{ buffer: any; kind?: "di" | "gi" }> = [];
+      if (batch.diReservoirsBuf) buffers.push({ buffer: batch.diReservoirsBuf, kind: "di" });
+      if (batch.giReservoirsBuf) buffers.push({ buffer: batch.giReservoirsBuf, kind: "gi" });
+      if (!buffers.length) buffers.push({ buffer: batch.reservoirsBuf || batch.buffer, kind: batch.kind });
+      let acceptedAny = false;
+      const baseEpoch = batch.epoch ?? batch.bvhEpoch ?? batch.generation;
+      for (const record of buffers) {
+        if (!record.buffer) continue;
+        const epoch = record.kind ? (baseEpoch && typeof baseEpoch === "object" ? { ...baseEpoch, kind: record.kind } : { epoch: baseEpoch, kind: record.kind }) : baseEpoch;
+        const accepted = cache.encodeReservoirExchange(encoder, record.buffer, batch.count, epoch);
+        if (accepted) { exchanged++; acceptedAny = true; }
       }
-      if (batch.giReservoirsBuf) {
-        cache.encodeReservoirExchange(encoder, batch.giReservoirsBuf, batch.visBuffer, batch.count, "gi");
-        exchanged++;
-        exchangedAny = true;
-      }
-      const reservoirBuffer = batch.reservoirsBuf || batch.buffer;
-      if (!exchangedAny && reservoirBuffer) {
-        cache.encodeReservoirExchange(encoder, reservoirBuffer, batch.visBuffer, batch.count, batch.kind || "gi");
-        exchanged++;
-        exchangedAny = true;
-      }
-      return exchangedAny;
+      return acceptedAny;
     };
     const consumeCascades = (encoder: any, view: any): boolean => {
       if (!enabled || !view) return false;
@@ -411,9 +442,9 @@ const WGSL_NRC_APPLY = [
         return accepted;
       }
       if (typeof cache.encodeCascadeInput !== "function") return false;
-      cache.encodeCascadeInput(encoder, view);
-      cascadeInputs++;
-      return true;
+      const accepted = cache.encodeCascadeInput(encoder, view, view.epoch ?? view.generation);
+      if (accepted) cascadeInputs++;
+      return accepted;
     };
     const schedule = (encoder: any, input: any = {}): any => {
       if (!enabled || !encoder) return { generation, queried: false, trained: false, exchanged: false, cascadeConsumed: false };
@@ -447,9 +478,144 @@ const WGSL_NRC_APPLY = [
     let lastTrainBatch = 0;
     const lossClamp = Math.max(0.1, Math.min(8.0, config.lossClamp ?? 2.0));
     let disposed = false;
+    let transportGeneration = 0;
+    let epochGeneration = -1;
+    let epochTuple: number[] = [];
+    let exchangeCount = 0, cascadeInputCount = 0;
+
+    const epochIsCurrent = (epoch: any): boolean => {
+      if (disposed) return false;
+      let nextGeneration: number | null = null;
+      let nextTuple: number[] = [];
+      if (typeof epoch === "number" && Number.isFinite(epoch)) nextTuple = [epoch];
+      else if (epoch && typeof epoch === "object") {
+        if (Number.isFinite(Number(epoch.generation))) nextGeneration = Number(epoch.generation);
+        const tick = epoch.epoch ?? epoch.dirtyEpoch ?? epoch.frameIndex;
+        if (Number.isFinite(Number(tick))) nextTuple.push(Number(tick));
+        for (const key of ["topologyEpoch", "instanceEpoch"]) if (Number.isFinite(Number(epoch[key]))) nextTuple.push(Number(epoch[key]));
+      }
+      if (nextGeneration != null) {
+        if (epochGeneration >= 0 && nextGeneration < epochGeneration) return false;
+        if (nextGeneration > epochGeneration) {
+          epochGeneration = nextGeneration;
+          epochTuple = [];
+          transportGeneration++;
+        }
+      }
+      if (nextTuple.length) {
+        const comparable = Math.min(nextTuple.length, epochTuple.length);
+        for (let i = 0; i < comparable; i++) if (nextTuple[i]! < epochTuple[i]!) return false;
+        if (nextTuple.length > epochTuple.length || nextTuple.some((value, i) => value > (epochTuple[i] ?? -Infinity))) epochTuple = nextTuple;
+      }
+      return true;
+    };
 
     const queryUniformBuf = device.createBuffer({ label: "nrc-query-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const trainUniformBuf = device.createBuffer({ label: "nrc-train-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    let exchangeSamplesBufs: any[] = [null, null, null, null];
+    const exchangeCapacities: number[] = [0, 0, 0, 0];
+    const exchangeUniformBufs: any[] = [null, null, null];
+    const transportTrainUniformBufs: any[] = [null, null, null, null];
+    const ownedTransportBuffers: any[] = [];
+    let cascadeUniformBuf: any = null;
+    let exchangeBindGroups: WeakMap<object, any>[] = [new WeakMap(), new WeakMap(), new WeakMap()];
+    let cascadeBindGroups = new WeakMap<object, any>();
+    const exchangeModule = device.createShaderModule({ label: "nrc-reservoir-exchange", code: WGSL_NRC_RESERVOIR_EXCHANGE });
+    const cascadeModule = device.createShaderModule({ label: "nrc-cascade-input", code: WGSL_NRC_CASCADE_INPUT });
+    const exchangePipe = device.createComputePipeline({ label: "nrc-reservoir-exchange-pipe", layout: "auto", compute: { module: exchangeModule, entryPoint: "exchangeMain" } });
+    const cascadePipe = device.createComputePipeline({ label: "nrc-cascade-input-pipe", layout: "auto", compute: { module: cascadeModule, entryPoint: "cascadeInputMain" } });
+    const ensureExchangeSamples = (count: number, slot: number): any => {
+      if (exchangeSamplesBufs[slot] && exchangeCapacities[slot]! >= count) return exchangeSamplesBufs[slot];
+      exchangeSamplesBufs[slot]?.destroy?.();
+      exchangeCapacities[slot] = Math.max(1, count);
+      exchangeSamplesBufs[slot] = device.createBuffer({ label: "nrc-transport-samples-" + slot, size: exchangeCapacities[slot]! * 3 * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      exchangeBindGroups[slot] = new WeakMap<object, any>();
+      if (slot === 3) cascadeBindGroups = new WeakMap<object, any>();
+      trainBindGroups = new WeakMap<object, any>();
+      return exchangeSamplesBufs[slot];
+    };
+    const ensureTransportUniform = (slot: number, cascade = false): any => {
+      if (cascade) {
+        if (!cascadeUniformBuf) {
+          cascadeUniformBuf = device.createBuffer({ label: "nrc-cascade-input-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+          ownedTransportBuffers.push(cascadeUniformBuf);
+        }
+        return cascadeUniformBuf;
+      }
+      if (!exchangeUniformBufs[slot]) {
+        exchangeUniformBufs[slot] = device.createBuffer({ label: "nrc-transport-params-" + slot, size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        ownedTransportBuffers.push(exchangeUniformBufs[slot]);
+      }
+      return exchangeUniformBufs[slot];
+    };
+    const ensureTransportTrainUniform = (slot: number): any => {
+      if (!transportTrainUniformBufs[slot]) {
+        transportTrainUniformBufs[slot] = device.createBuffer({ label: "nrc-transport-train-params-" + slot, size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        ownedTransportBuffers.push(transportTrainUniformBufs[slot]);
+      }
+      return transportTrainUniformBufs[slot];
+    };
+    const epochWords = (epoch: any): [number, number] => {
+      const tick = typeof epoch === "number" ? epoch : Number(epoch?.epoch ?? epoch?.dirtyEpoch ?? epoch?.frameIndex ?? 0);
+      return [Number.isFinite(tick) ? tick >>> 0 : 0, transportGeneration >>> 0];
+    };
+    const encodeReservoirExchange = (encoder: any, reservoirBuf: any, count: number, epoch?: any): boolean => {
+      if (!encoder || !reservoirBuf || !Number.isFinite(count) || count <= 0 || !epochIsCurrent(epoch)) return false;
+      const inferredStride = Number.isFinite(Number(reservoirBuf.size)) ? Math.floor(Number(reservoirBuf.size) / Math.max(1, Math.floor(count)) / 16) : 4;
+      const stride = epoch?.kind === "di" ? 2 : epoch?.kind === "gi" ? 4 : Math.max(2, Math.min(4, inferredStride || 4));
+      const safeCount = Math.min(Math.floor(count), Math.floor(Number(reservoirBuf.size) / (stride * 16)) || Math.floor(count));
+      if (safeCount <= 0) return false;
+      const slot = epoch?.kind === "di" ? 0 : epoch?.kind === "gi" ? 1 : 2;
+      const samples = ensureExchangeSamples(safeCount, slot);
+      const exchangeUniformBuf = ensureTransportUniform(slot);
+      const trainUniform = ensureTransportTrainUniform(slot);
+      const words = new Uint32Array(4);
+      words[0] = safeCount >>> 0; words[1] = stride >>> 0;
+      [words[2], words[3]] = epochWords(epoch);
+      device.queue.writeBuffer(exchangeUniformBuf, 0, words);
+      let group = exchangeBindGroups[slot]!.get(reservoirBuf);
+      if (!group) {
+        group = device.createBindGroup({ label: "nrc-reservoir-exchange-bg", layout: exchangePipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: exchangeUniformBuf } },
+          { binding: 1, resource: { buffer: reservoirBuf } },
+          { binding: 2, resource: { buffer: samples } },
+        ] });
+        exchangeBindGroups[slot]!.set(reservoirBuf, group);
+      }
+      const pass = encoder.beginComputePass({ label: "nrc-reservoir-exchange-pass" });
+      pass.setPipeline(exchangePipe); pass.setBindGroup(0, group); pass.dispatchWorkgroups(Math.ceil(safeCount / 64), 1, 1); pass.end();
+      encodeTrain(encoder, samples, safeCount, trainUniform);
+      exchangeCount += safeCount;
+      return true;
+    };
+    const encodeCascadeInput = (encoder: any, cascadeView: any, epoch?: any): boolean => {
+      if (!encoder || !cascadeView || !epochIsCurrent(epoch)) return false;
+      const count = 1024;
+      const samples = ensureExchangeSamples(count, 3);
+      const cascadeParams = ensureTransportUniform(3, true);
+      const trainUniform = ensureTransportTrainUniform(3);
+      const words = new Uint32Array(12);
+      const floats = new Float32Array(words.buffer);
+      floats[0] = sceneMin[0] ?? 0; floats[1] = sceneMin[1] ?? 0; floats[2] = sceneMin[2] ?? 0; floats[3] = sceneInvExtent;
+      words[8] = count >>> 0;
+      const epochData = epochWords(epoch); words[10] = epochData[0]; words[11] = epochData[1];
+      device.queue.writeBuffer(cascadeParams, 0, words);
+      let group = cascadeBindGroups.get(cascadeView);
+      if (!group) {
+        group = device.createBindGroup({ label: "nrc-cascade-input-bg", layout: cascadePipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: cascadeParams } },
+          { binding: 1, resource: cascadeView },
+          { binding: 2, resource: { buffer: samples } },
+        ] });
+        cascadeBindGroups.set(cascadeView, group);
+      }
+      const pass = encoder.beginComputePass({ label: "nrc-cascade-input-pass" });
+      pass.setPipeline(cascadePipe); pass.setBindGroup(0, group); pass.dispatchWorkgroups(Math.ceil(count / 64), 1, 1); pass.end();
+      encodeTrain(encoder, samples, count, trainUniform);
+      cascadeInputCount++;
+      return true;
+    };
+
     const initGrid = new Float32Array(2 * hashSize * 2);
     for (let i = 0; i < initGrid.length; i++) initGrid[i] = ((i % 17) - 8) * 0.025;
     const hashBuf = device.createBuffer({ label: "nrc-hash-grid", size: initGrid.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -519,20 +685,29 @@ const WGSL_NRC_APPLY = [
       pass.end();
     };
 
-    const encodeTrain = (encoder: any, samplesBuf: any, count: number) => {
+    const encodeTrain = (encoder: any, samplesBuf: any, count: number, targetUniformBuf: any = trainUniformBuf) => {
       if (disposed || count <= 0) return;
       stepIndex++;
       trainedSampleCount += count;
       lastTrainBatch = count;
-      writeParams(trainUniformBuf, 0, count);
-      let bg = trainBindGroups.get(samplesBuf);
-      if (!bg) {
-        bg = device.createBindGroup({ label: "nrc-train-bg", layout: trainPipe.getBindGroupLayout(0), entries: [
-          { binding: 0, resource: { buffer: trainUniformBuf } }, { binding: 1, resource: { buffer: hashBuf } },
+      writeParams(targetUniformBuf, 0, count);
+      let bg: any;
+      if (targetUniformBuf === trainUniformBuf) {
+        bg = trainBindGroups.get(samplesBuf);
+        if (!bg) {
+          bg = device.createBindGroup({ label: "nrc-train-bg", layout: trainPipe.getBindGroupLayout(0), entries: [
+            { binding: 0, resource: { buffer: targetUniformBuf } }, { binding: 1, resource: { buffer: hashBuf } },
+            { binding: 2, resource: { buffer: weightsBuf } }, { binding: 3, resource: { buffer: samplesBuf } },
+            { binding: 4, resource: { buffer: hashGradsBuf } }, { binding: 5, resource: { buffer: mlpGradsBuf } },
+          ] });
+          trainBindGroups.set(samplesBuf, bg);
+        }
+      } else {
+        bg = device.createBindGroup({ label: "nrc-train-transport-bg", layout: trainPipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: targetUniformBuf } }, { binding: 1, resource: { buffer: hashBuf } },
           { binding: 2, resource: { buffer: weightsBuf } }, { binding: 3, resource: { buffer: samplesBuf } },
           { binding: 4, resource: { buffer: hashGradsBuf } }, { binding: 5, resource: { buffer: mlpGradsBuf } },
         ] });
-        trainBindGroups.set(samplesBuf, bg);
       }
       const pass = encoder.beginComputePass({ label: "nrc-train-pass" });
       pass.setPipeline(trainPipe);
@@ -540,17 +715,22 @@ const WGSL_NRC_APPLY = [
       pass.dispatchWorkgroups(Math.ceil(count / 64), 1, 1);
       pass.end();
 
-      const abg = applyBindGroup || (applyBindGroup = device.createBindGroup({
-        label: "nrc-apply-bg",
-        layout: applyPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: trainUniformBuf } },
-          { binding: 1, resource: { buffer: hashBuf } },
-          { binding: 2, resource: { buffer: weightsBuf } },
-          { binding: 3, resource: { buffer: hashGradsBuf } },
+      let abg: any;
+      if (targetUniformBuf === trainUniformBuf) {
+        abg = applyBindGroup || (applyBindGroup = device.createBindGroup({
+          label: "nrc-apply-bg", layout: applyPipe.getBindGroupLayout(0), entries: [
+            { binding: 0, resource: { buffer: targetUniformBuf } }, { binding: 1, resource: { buffer: hashBuf } },
+            { binding: 2, resource: { buffer: weightsBuf } }, { binding: 3, resource: { buffer: hashGradsBuf } },
+            { binding: 4, resource: { buffer: mlpGradsBuf } },
+          ],
+        }));
+      } else {
+        abg = device.createBindGroup({ label: "nrc-apply-transport-bg", layout: applyPipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: targetUniformBuf } }, { binding: 1, resource: { buffer: hashBuf } },
+          { binding: 2, resource: { buffer: weightsBuf } }, { binding: 3, resource: { buffer: hashGradsBuf } },
           { binding: 4, resource: { buffer: mlpGradsBuf } },
-        ],
-      }));
+        ] });
+      }
       const applyPass = encoder.beginComputePass({ label: "nrc-apply-pass" });
       applyPass.setPipeline(applyPipe);
       applyPass.setBindGroup(0, abg);
@@ -560,6 +740,9 @@ const WGSL_NRC_APPLY = [
 
     const reset = () => {
       if (disposed) return;
+      transportGeneration++;
+      epochGeneration = -1;
+      epochTuple = [];
       stepIndex = 0;
       queryCount = 0;
       trainedSampleCount = 0;
@@ -571,9 +754,19 @@ const WGSL_NRC_APPLY = [
     const dispose = () => {
       if (disposed) return;
       disposed = true;
-      queryBindGroups = new WeakMap();
-      trainBindGroups = new WeakMap();
+      queryBindGroups = new WeakMap<object, WeakMap<object, any>>();
+      exchangeBindGroups = [new WeakMap<object, any>(), new WeakMap<object, any>(), new WeakMap<object, any>()];
+      cascadeBindGroups = new WeakMap<object, any>();
+      trainBindGroups = new WeakMap<object, any>();
       applyBindGroup = undefined;
+      for (const buffer of exchangeSamplesBufs) buffer?.destroy?.();
+      exchangeSamplesBufs = [null, null, null, null];
+      exchangeCapacities.fill(0);
+      exchangeUniformBufs.fill(null);
+      transportTrainUniformBufs.fill(null);
+      cascadeUniformBuf = null;
+      for (const buffer of ownedTransportBuffers) buffer?.destroy?.();
+      ownedTransportBuffers.length = 0;
       queryUniformBuf?.destroy?.();
       trainUniformBuf?.destroy?.();
       hashBuf?.destroy?.();
@@ -585,9 +778,12 @@ const WGSL_NRC_APPLY = [
     return {
       encodeQuery,
       encodeTrain,
+      encodeReservoirExchange,
+      encodeCascadeInput,
       reset,
       dispose,
-      getStats: () => ({ hashSize, hashLevels: 2, weightFloats: NRC_WEIGHT_FLOATS, stepIndex, disposed, shaderF16: useShaderF16, telemetry: { queryCount, trainedSampleCount, lastTrainBatch } }),
+      get generation() { return transportGeneration; },
+      getStats: () => ({ hashSize, hashLevels: 2, weightFloats: NRC_WEIGHT_FLOATS, stepIndex, disposed, shaderF16: useShaderF16, telemetry: { queryCount, trainedSampleCount, lastTrainBatch, exchangeCount, cascadeInputCount, generation: transportGeneration } }),
     };
   }
 
@@ -595,6 +791,8 @@ const WGSL_NRC_APPLY = [
     WGSL_NRC_QUERY,
     WGSL_NRC_TRAIN,
     WGSL_NRC_APPLY,
+    WGSL_NRC_RESERVOIR_EXCHANGE,
+    WGSL_NRC_CASCADE_INPUT,
     evalNRCStepJS,
     createNeuralRadianceCache,
     createRadianceTransportBridge,

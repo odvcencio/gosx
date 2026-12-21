@@ -86,6 +86,11 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
   const fx = (k: string) => sceneHasPostEffectKind(src.postEffects, k) || sceneHasPostEffectKind(src.postFX, k);
   const nodes = (a: string, b: string) => on(a) || on(b) || sceneNodesOptIn(src.materials, a, b) || sceneNodesOptIn(src.objects, a, b);
   if (on("visBuffer")) flags["visbuffer"] = true;
+  const visBuffer = src.visBuffer;
+  if (on("swRaster") || sceneLazyEnabled(visBuffer?.hybridSW)) flags["sw-raster"] = true;
+  if (sceneLazyEnabled(visBuffer?.tileClassify)) flags["visbuffer-tile"] = true;
+  if (on("radianceCascades") || sceneLazyEnabled(src.gi?.radianceCascades)) flags["radiance-cascades"] = true;
+  if (on("optics") || src.toneMapping === "agx" || src.toneMapping === "pbr-neutral") flags["optics"] = true;
   if (on("vsm")) flags["vsm"] = true;
   if (on("taau") || fx("taau")) { flags["taau"] = true; flags["postfx-webgpu"] = true; }
   if (nodes("hairSSS", "hair-sss") || src.areaLights?.length > 0 ||

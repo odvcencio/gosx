@@ -72,6 +72,20 @@ export function packSplatRecordsF16(values: Float32Array): Uint32Array {
   return packed;
 }
 
+export function packSplatSHDense(src: Float32Array, count: number, available: number, stride: number): Float32Array {
+  const packed = new Float32Array(count * stride * 3);
+  for (let i = 0; i < count; i++) {
+    const source = i * available * 3;
+    for (let coefficient = 0; coefficient < stride; coefficient++) {
+      const target = (i * stride + coefficient) * 3;
+      packed[target] = src[source + coefficient]!;
+      packed[target + 1] = src[source + available + coefficient]!;
+      packed[target + 2] = src[source + available * 2 + coefficient]!;
+    }
+  }
+  return packed;
+}
+
 export interface SplatRelightOptions {
   intrinsicMix?: number;
   sunDirection?: [number, number, number];
@@ -160,7 +174,7 @@ export function createWebGPUSplatPass(
   let visible = slots ? 0 : cloud.count, highWater = visible;
   let selectedRanges: SplatPageRange[] | undefined;
   let cullStats = { visible, culled: 0, total: visible };
-  const pageSH = slots ? new Float32Array(slotSize * 12) : null;
+  const pageSH = slots ? new Float32Array(slotSize * 9) : null;
   // Pack only the authored SH bands, in bounded batches. An SH0 cloud
   // never allocates coefficient staging data.
   let shBuffer: any, shBands = 0;
@@ -168,36 +182,27 @@ export function createWebGPUSplatPass(
     const src = next.shRest, n = next.count;
     const available = src && n ? Math.floor(src.length / n / 3) : 0;
     let bands = Math.min(3, Math.max(0, next.shBands | 0));
-    while (bands && (bands * (bands + 2) > available || n * bands * (bands + 2) * 16 > storageLimit)) bands--;
+    while (bands && (bands * (bands + 2) > available || n * bands * (bands + 2) * 12 > storageLimit)) bands--;
     const stride = bands * (bands + 2);
     const resized = !shBuffer || bands !== shBands;
     if (resized) {
       shBuffer?.destroy();
-      shBuffer = makeBuffer('gaussian-splat-sh-rest', n * stride * 16, storage | copyDst);
+      shBuffer = makeBuffer('gaussian-splat-sh-rest', n * stride * 12, storage | copyDst);
     }
     shBands = bands;
     if (src && stride) {
       const chunk = Math.min(n, 16384);
-      const staging = new Float32Array(chunk * stride * 4);
       for (let start = 0; start < n; start += chunk) {
         const count = Math.min(n - start, chunk);
-        for (let i = 0; i < count; i++) {
-          const p = (start + i) * available * 3;
-          for (let c = 0; c < stride; c++) {
-            const dst = (i * stride + c) * 4;
-            staging[dst] = src[p + c]!;
-            staging[dst+1] = src[p + available + c]!;
-            staging[dst+2] = src[p + available * 2 + c]!;
-          }
-        }
-        device.queue.writeBuffer(shBuffer, start * stride * 16, staging, 0, count * stride * 4);
+        const staging = packSplatSHDense(src.subarray(start * available * 3, (start + count) * available * 3), count, available, stride);
+        device.queue.writeBuffer(shBuffer, start * stride * 12, staging, 0, count * stride * 3);
       }
     }
     return resized;
   }
   if (slots) {
     shBands = 1;
-    shBuffer = makeBuffer('gaussian-splat-sh-rest', cloud.count * 48, storage | copyDst);
+    shBuffer = makeBuffer('gaussian-splat-sh-rest', cloud.count * 36, storage | copyDst);
   } else uploadSH(cloud);
   const cameraBuffer = makeBuffer('gaussian-splat-camera', 176, uniform | copyDst);
   // Only the bitonic network needs power-of-two padding. Radix masks the tail.
@@ -314,7 +319,32 @@ export function createWebGPUSplatPass(
   const cameraDataU32 = new Uint32Array(cameraData.buffer);
   let cameraDataValid = false;
   let sortDirty = true, lastSortedCount = -1, useRelit = false;
-  let lastFwdX = NaN, lastFwdY = 0, lastFwdZ = 0, lastPosX = NaN, lastPosY = NaN, lastPosZ = NaN;
+  const lastSortKey = new Float32Array(36);
+  lastSortKey.fill(Number.NaN);
+  let latestCullInput: { viewProj: Float64Array; view: Float64Array; focal: Float64Array; viewport: Float64Array; count: number; ranges?: SplatPageRange[] } | null = null;
+
+  const visibleCountBuffer = makeBuffer('gaussian-splat-visible-count', 4, storage | copyDst | usage('COPY_SRC', 4));
+  const visibleReadbacks = Array.from({ length: 2 }, (_, index) => ({
+    buffer: makeBuffer(`gaussian-splat-visible-readback-${index}`, 4, usage('MAP_READ', 1) | copyDst),
+    pending: false,
+    mapping: false,
+    total: 0,
+  }));
+  function pollVisibleReadbacks() {
+    for (const slot of visibleReadbacks) {
+      if (!slot.pending || slot.mapping || typeof slot.buffer.mapAsync !== 'function') continue;
+      slot.mapping = true;
+      Promise.resolve(slot.buffer.mapAsync((globalThis as any).GPUMapMode?.READ ?? 1)).then(() => {
+        const count = new Uint32Array(slot.buffer.getMappedRange())[0] ?? 0;
+        slot.buffer.unmap();
+        const visibleCount = Math.min(count, slot.total);
+        cullStats = { visible: visibleCount, culled: slot.total - visibleCount, total: slot.total };
+      }).catch(() => {}).finally(() => {
+        slot.pending = false;
+        slot.mapping = false;
+      });
+    }
+  }
 
   const keyParams = new Float32Array(40);
   const keyWords = new Uint32Array(keyParams.buffer);
@@ -335,6 +365,7 @@ export function createWebGPUSplatPass(
       { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } },
       { binding: 3, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } },
       ...(slots ? [{ binding: 4, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }] : []),
+      { binding: 5, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } },
     ] });
     keyPipeline = device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [keyLayout] }), compute: { module: keyModule, entryPoint: 'main' } });
     keyParamsBuffer = makeBuffer('gaussian-splat-sort-key-params', 160, uniform | copyDst);
@@ -342,6 +373,7 @@ export function createWebGPUSplatPass(
       { binding: 0, resource: { buffer: keyParamsBuffer } }, { binding: 1, resource: { buffer: activeSplats } },
       { binding: 2, resource: { buffer: keyBuffer } }, { binding: 3, resource: { buffer: orderBuffer } },
       ...(slots ? [{ binding: 4, resource: { buffer: pageBuffer } }] : []),
+      { binding: 5, resource: { buffer: visibleCountBuffer } },
     ] });
     if (!useRadix) {
       const sortModule = device.createShaderModule({ label: 'gaussian-splat-bitonic-sort', code: SPLAT_BITONIC_SORT_WGSL });
@@ -489,14 +521,14 @@ export function createWebGPUSplatPass(
       const sh = page.shRest;
       for (let i = 0; i < page.count; i++) {
         for (let c = 0; c < 3; c++) {
-          const out = i * 12 + c * 4, offset = i * 9 + c;
+          const out = i * 9 + c * 3, offset = i * 9 + c;
           pageSH[out] = sh[offset]!;
           pageSH[out+1] = sh[offset+3]!;
           pageSH[out+2] = sh[offset+6]!;
         }
       }
       uploadRecords(splatBuffer, start, splatData, page.count);
-      device.queue.writeBuffer(shBuffer, start * 48, pageSH, 0, page.count * 12);
+      device.queue.writeBuffer(shBuffer, start * 36, pageSH, 0, page.count * 9);
       sortDirty = true;
     },
     selectPages(ranges: readonly SplatPageRange[]) {
@@ -520,7 +552,14 @@ export function createWebGPUSplatPass(
       selectedRanges = ranges.map(({ start, count }) => ({ start, count }));
       sortDirty = true;
     },
-    getCullStats() { return { ...cullStats }; },
+    getCullStats(options: { synchronous?: boolean } = {}) {
+      pollVisibleReadbacks();
+      if (options.synchronous && latestCullInput) {
+        const input = latestCullInput;
+        return computeCullTelemetry(cloud, input.viewProj, input.view, input.focal, input.viewport, input.count, input.ranges);
+      }
+      return { ...cullStats };
+    },
     getSHBands() { return shBands; },
     setExternalSplatBuffer(buf: any) {
       if (slots) throw new Error('Streamed splats own their record buffer');
@@ -535,6 +574,7 @@ export function createWebGPUSplatPass(
         const keys = keyPipeline && device.createBindGroup({ layout: keyLayout, entries: [
           { binding: 0, resource: { buffer: keyParamsBuffer } }, { binding: 1, resource: { buffer: buf } },
           { binding: 2, resource: { buffer: keyBuffer } }, { binding: 3, resource: { buffer: orderBuffer } },
+          { binding: 5, resource: { buffer: visibleCountBuffer } },
         ] });
         groups = { render: bindGroup(orderBuffer, buf), keys };
         if (externalGroups.size >= 3) externalGroups.delete(externalGroups.keys().next().value);
@@ -546,6 +586,7 @@ export function createWebGPUSplatPass(
     markSortDirty() { sortDirty = true; },
     prepareFrame(encoder: any, camera: SplatCameraUniforms, viewProj: ArrayLike<number>, view: ArrayLike<number>, count = visible) {
       if (disposed) return;
+      pollVisibleReadbacks();
       const n = Math.max(0, Math.min(count, slots ? visible : cloud.count)) | 0;
       useRelit = !!(encoder && relighter && n);
       writeCamera(camera, viewProj, view, useRelit);
@@ -557,10 +598,17 @@ export function createWebGPUSplatPass(
         lastLitCount = n;
       }
       if (!encoder || !keyPipeline || !n) return;
-      const fx = Number(view[2] ?? 0), fy = Number(view[6] ?? 0), fz = Number(view[10] ?? 1);
-      const viewTx = Number(view[12] ?? 0), viewTy = Number(view[13] ?? 0), viewTz = Number(view[14] ?? 0);
-      const sameView = !sortDirty && n === lastSortedCount && (fx * lastFwdX + fy * lastFwdY + fz * lastFwdZ) > 0.9999 &&
-        Math.abs(viewTx - lastPosX) < 1e-3 && Math.abs(viewTy - lastPosY) < 1e-3 && Math.abs(viewTz - lastPosZ) < 1e-3;
+      keyWords[0] = n;
+      keyParams.set(view as ArrayLike<number>, 4);
+      keyParams.set(viewProj as ArrayLike<number>, 20);
+      keyParams[36] = Number(camera.focal[0]); keyParams[37] = Number(camera.focal[1]);
+      keyParams[38] = Number(camera.viewport[0]); keyParams[39] = Number(camera.viewport[1]);
+      let sameView = !sortDirty && n === lastSortedCount;
+      if (sameView) {
+        for (let i = 0; i < lastSortKey.length; i++) {
+          if (keyParams[i + 4] !== lastSortKey[i]) { sameView = false; break; }
+        }
+      }
       if (sameView) return;
       if (slots && n !== lastSortedCount) {
         const params = new Uint32Array([n, groupsCount(n), 0, 0]);
@@ -569,17 +617,29 @@ export function createWebGPUSplatPass(
           device.queue.writeBuffer(radixGroups[i].paramsBuffer, 0, params);
         }
       }
-      sortDirty = false; lastSortedCount = n; lastFwdX = fx; lastFwdY = fy; lastFwdZ = fz; lastPosX = viewTx; lastPosY = viewTy; lastPosZ = viewTz;
-      keyWords[0] = n;
-      keyParams.set(view as ArrayLike<number>, 4);
-      keyParams.set(viewProj as ArrayLike<number>, 20);
-      keyParams[36] = Number(camera.focal[0]); keyParams[37] = Number(camera.focal[1]);
-      keyParams[38] = Number(camera.viewport[0]); keyParams[39] = Number(camera.viewport[1]);
-      cullStats = computeCullTelemetry(cloud, viewProj, view, camera.focal, camera.viewport, n, slots ? selectedRanges : undefined);
+      sortDirty = false; lastSortedCount = n;
+      for (let i = 0; i < lastSortKey.length; i++) lastSortKey[i] = keyParams[i + 4]!;
+      latestCullInput = {
+        viewProj: Float64Array.from({ length: 16 }, (_, i) => Number(viewProj[i] ?? 0)),
+        view: Float64Array.from({ length: 16 }, (_, i) => Number(view[i] ?? 0)),
+        focal: Float64Array.from({ length: 2 }, (_, i) => Number(camera.focal[i] ?? 0)),
+        viewport: Float64Array.from({ length: 2 }, (_, i) => Number(camera.viewport[i] ?? 0)),
+        count: n,
+        ...(slots && selectedRanges ? { ranges: selectedRanges.map(({ start, count }) => ({ start, count })) } : {}),
+      };
       device.queue.writeBuffer(keyParamsBuffer, 0, keyParams);
+      if (typeof encoder.clearBuffer === 'function') encoder.clearBuffer(visibleCountBuffer, 0, 4);
+      else device.queue.writeBuffer(visibleCountBuffer, 0, new Uint32Array([0]));
       let pass = encoder.beginComputePass({ label: 'gaussian-splat-sort-keys' });
       const dispatchCount = groupsCount(slots ? n : paddedCount);
       pass.setPipeline(keyPipeline); pass.setBindGroup(0, keyGroup); pass.dispatchWorkgroups(dispatchCount); pass.end();
+      const readback = visibleReadbacks[visibleReadbackCursor]!;
+      if (!readback.pending && !readback.mapping && typeof encoder.copyBufferToBuffer === 'function') {
+        encoder.copyBufferToBuffer(visibleCountBuffer, 0, readback.buffer, 0, 4);
+        readback.pending = true;
+        readback.total = n;
+        visibleReadbackCursor = (visibleReadbackCursor + 1) % visibleReadbacks.length;
+      }
       if (radixPipelines) {
         const radixDispatch = encoder.beginComputePass({ label: 'gaussian-splat-radix-sort' });
         for (const groups of radixGroups) {
@@ -657,6 +717,8 @@ export function createWebGPUSplatPass(
       externalGroups.clear();
       if (!external) splatBuffer.destroy();
       shBuffer.destroy(); cameraBuffer.destroy(); keyBuffer.destroy(); orderBuffer.destroy();
+      visibleCountBuffer.destroy();
+      for (const slot of visibleReadbacks) slot.buffer.destroy();
       keyParamsBuffer?.destroy();
       pageBuffer?.destroy();
       shadowParamsBuffer?.destroy();

@@ -7,7 +7,34 @@
   const waiting = new Map<any, any[]>();
   const active = new Map<number, any>();
 
-  function execute(job: any, codec: any, decode: any): any {
+  async function execute(job: any, codec: any, decode: any): Promise<any> {
+    if (job.codecTask) {
+      const task = job.codecTask;
+      let module: any;
+      try {
+        if (task.baseURL) {
+          const base = new URL(task.baseURL.endsWith("/") ? task.baseURL : task.baseURL + "/", self.location.href);
+          if (base.origin !== self.location.origin) throw new Error("Codec worker requires a same-origin directory");
+          const draco = task.kind === "draco";
+          const file = draco ? "draco_wasm_wrapper.js" : "basis_transcoder.js";
+          importScripts(new URL(file, base).href);
+          const factory = (globalThis as any)[draco ? "DracoDecoderModule" : "BASIS"];
+          if (typeof factory !== "function") throw new Error("Missing worker codec factory");
+          module = await factory({ locateFile: (path: string) =>
+            new URL(draco && path === "draco_decoder_gltf.wasm" ? "draco_decoder.wasm" : path, base).href });
+        } else {
+          if (!task.factory) throw new Error("Codec factory cannot run in worker");
+          const factory = new Function("return (" + task.factory + ")")();
+          if (typeof factory !== "function") throw new Error("Invalid worker codec factory");
+          module = await factory();
+        }
+        if (task.kind === "basis") module.initializeBasis();
+      } catch (error: any) {
+        error.workerFallback = true;
+        throw error;
+      }
+      return new Function("module", "task", task.handlerSource)(module, task);
+    }
     if (!job.tasks) return decode(job);
     return { decoded: job.tasks.map((t: any, i: number) => {
       try {
@@ -20,21 +47,22 @@
 
   function serve(port: any, codec: any, factory: any, run: any, limits: any) {
     const decoder = factory({ __gosx_scene3d_asset_ext: { meshopt: codec } }, () => limits);
-    port.onmessage = ({ data }: any) => {
+    port.onmessage = async ({ data }: any) => {
       try {
-        const result = run(data, codec, decoder.decode);
-        // Structured clone preserves typed-array offsets and aliases. Send
-        // each backing store once, including views of the BIN or codec output.
+        const result = await run(data, codec, decoder.decode);
+        // Structured clone preserves typed-array offsets and aliases. Send each
+        // backing store once, including arbitrarily nested codec outputs.
         const buffers = new Set<ArrayBuffer>();
-        for (const buffer of [result.binaryBuffer].flat()) if (buffer) buffers.add(buffer);
-        for (const bytes of result.decoded || result.meshoptDecoded) if (bytes) buffers.add(bytes.buffer);
-        for (const entry of result.staticGeometry || []) {
-          for (const value of Object.values(entry)) if (ArrayBuffer.isView(value)) buffers.add(value.buffer as ArrayBuffer);
-        }
-        result.usedWorker = true;
+        const collect = (value: any) => {
+          if (value instanceof ArrayBuffer) buffers.add(value);
+          else if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer) buffers.add(value.buffer);
+          else if (value && typeof value === "object") for (const item of Object.values(value)) collect(item);
+        };
+        collect(result);
+        if (result && typeof result === "object" && !Array.isArray(result)) result.usedWorker = true;
         port.postMessage({ id: data.id, result }, Array.from(buffers));
       } catch (error: any) {
-        port.postMessage({ id: data.id, error: error.message || String(error) });
+        port.postMessage({ id: data.id, error: error.message || String(error), fallback: !!error.workerFallback });
       }
     };
   }
@@ -63,7 +91,7 @@
         url = win.URL.createObjectURL(new win.Blob([source], { type: "application/javascript" }));
         worker = new win.Worker(url);
         worker.onmessage = ({ data }: any) => {
-          active.get(data.id)?.finish(data.error ? new Error(data.error) : null, data.result);
+          active.get(data.id)?.[data.fallback ? "retry" : "finish"](data.fallback ? undefined : data.error ? new Error(data.error) : null, data.result);
         };
         worker.onmessageerror = worker.onerror = () => {
           failed = true;
@@ -124,8 +152,12 @@
           }));
         }
         try {
-          const value = execute({ ...opts, tasks, arrayBuffer: input }, codec, gltfDecodeJob);
-          finish(null, { ...value, usedWorker: false });
+          if (opts.codecTask) {
+            Promise.resolve(opts.decode()).then(value => finish(null, Array.isArray(value) ? value : { ...value, usedWorker: false }), finish);
+          } else {
+            Promise.resolve(execute({ ...opts, tasks, arrayBuffer: input }, codec, gltfDecodeJob))
+              .then(value => finish(null, { ...value, usedWorker: false }), finish);
+          }
         } catch (error) {
           finish(error);
         }
@@ -140,9 +172,11 @@
           // Batch sources belong to the caller. Clone just the requested
           // windows at dispatch, so queued work holds no extra copies.
           const batch = tasks?.map(t => ({ ...t, bytes: new Uint8Array(t.bytes) }));
-          target.postMessage({ id, arrayBuffer, document: opts.document, deferExternal: opts.deferExternal, tasks: batch, decodeMeshopt: opts.decodeMeshopt,
-            overlay: opts.overlay, extractStatic: opts.extractStatic, retainMorphs: opts.retainMorphs },
-            batch ? batch.map(t => t.bytes.buffer) : input ? [arrayBuffer] : [...new Set(sources)]);
+          const codecTask = opts.codecTask && { ...opts.codecTask,
+            bytes: opts.codecTask.bytes instanceof Uint8Array ? new Uint8Array(opts.codecTask.bytes) : opts.codecTask.bytes };
+          const transfer = codecTask ? [codecTask.bytes.buffer] : batch ? batch.map(t => t.bytes.buffer) : input ? [arrayBuffer] : [...new Set(sources)];
+          target.postMessage({ id, arrayBuffer, document: opts.document, deferExternal: opts.deferExternal, tasks: batch, codecTask, decodeMeshopt: opts.decodeMeshopt,
+            overlay: opts.overlay, extractStatic: opts.extractStatic, retainMorphs: opts.retainMorphs }, transfer);
         } catch {
           retry();
         }
@@ -158,6 +192,13 @@
 
   win.__gosx_scene3d_gltf_worker = {
     isAvailable: available, dispose,
+    async decodeCodecTask(kind: "draco" | "basis", task: any, options: any = {}) {
+      if (!task?.bytes || !(task.bytes instanceof Uint8Array) || !task.bytes.byteLength) throw new Error("Invalid codec task bytes");
+      if (options.signal?.aborted) throw gltfAbortError();
+      const codecTask = { ...task, kind, baseURL: options.baseURL, factory: options.factory,
+        handlerSource: options.handlerSource };
+      return schedule(null, null, { ...options, codecTask, decode: options.decode });
+    },
     async decodeGLB(input: ArrayBuffer, options: any = {}) {
       if (!input?.byteLength) throw new Error("glTF input empty or detached");
       return schedule(input, null, options);

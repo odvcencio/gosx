@@ -51,6 +51,41 @@ function gltfCodec(config: GLTFCodecs, kind: "draco" | "basis", signal: any) {
   return gltfAwaitVariant(pending, signal);
 }
 
+function gltfCodecWorkerFactory(config: GLTFCodecs, kind: "draco" | "basis") {
+  return {
+    baseURL: !config[kind] && config.baseURL ? new URL(config.baseURL, document.baseURI).href : "",
+    factory: typeof config[kind] === "function" ? config[kind]!.toString() : "",
+  };
+}
+
+function gltfCodecWorkerHandler(kind: "draco" | "basis", output: "blocks" | "rgba" = "blocks"): string {
+  if (kind === "draco") {
+    return `return (${gltfDecodeDracoPrimitive.toString()})(module, new Uint8Array(task.bytes), task.ids, task.attributes, task.indices, task.accessors);`;
+  }
+  const functions = [gltfBasisFormat, gltfBasisInspect, gltfBasisWithFile, gltfBasisDecodeRGBA, gltfDecodeBasisBlocks];
+  const helpers = functions.map((fn: any) => `const ${fn.name} = (${fn.toString()});`).join(String.fromCharCode(10));
+  const decodeName = output === "rgba" ? gltfBasisDecodeRGBA.name : gltfDecodeBasisBlocks.name;
+  const decode = output === "rgba"
+    ? `return (() => { const pixels = ${decodeName}(module, new Uint8Array(task.bytes)); return { width: pixels.width, height: pixels.height, rgba: pixels.rgba }; })();`
+    : `return ${decodeName}(module, new Uint8Array(task.bytes), task.target);`;
+  return helpers + String.fromCharCode(10) + decode;
+}
+
+async function gltfCodecDecodeTask(
+  kind: "draco" | "basis",
+  task: any,
+  config: GLTFCodecs,
+  handlerSource: string,
+  signal: any,
+  decode: () => any,
+): Promise<any> {
+  const worker = (globalThis as any).__gosx_scene3d_gltf_worker;
+  if (!worker || typeof worker.decodeCodecTask !== "function") return decode();
+  return worker.decodeCodecTask(kind, task, {
+    ...gltfCodecWorkerFactory(config, kind), handlerSource, signal, decode,
+  });
+}
+
 // Feed the normal embedded image path. It owns URL lifetimes, sampler choices,
 // and the sRGB/linear distinction between colour and data maps.
 async function gltfBasisPNG(image: { width: number; height: number; rgba: Uint8Array }) {
@@ -121,7 +156,12 @@ async function gltfPrepareCodecs(parsed: any, base: string, config: GLTFCodecs |
       const input = bytes(ext.bufferView, draco);
       const module = await gltfCodec(config, "draco", signal);
       gltfThrowIfAborted(signal);
-      for (const result of gltfDecodeDracoPrimitive(module, input, ext.attributes, prim.attributes, prim.indices, doc.accessors)) {
+      const results = await gltfCodecDecodeTask("draco", {
+        bytes: new Uint8Array(input), ids: ext.attributes, attributes: prim.attributes,
+        indices: prim.indices, accessors: doc.accessors,
+      }, config, gltfCodecWorkerHandler("draco"), signal,
+      () => gltfDecodeDracoPrimitive(module, input, ext.attributes, prim.attributes, prim.indices, doc.accessors));
+      for (const result of results) {
         charge(result.data.byteLength);
         const acc = doc.accessors[result.accessor];
         acc.bufferView = append(result.data.buffer as ArrayBuffer);
@@ -145,13 +185,16 @@ async function gltfPrepareCodecs(parsed: any, base: string, config: GLTFCodecs |
         new Uint8Array(await (await gltfFetchModelResource(new URL(image.uri, base).href, basis, signal)).arrayBuffer());
       const module = await gltfCodec(config, "basis", signal);
       gltfThrowIfAborted(signal);
-      const source = gltfCreateBasisSource(module, input, id, reserve);
+      const decodeRGBA = async () => {
+        const pixels = await gltfCodecDecodeTask("basis", { bytes: new Uint8Array(input) }, config,
+          gltfCodecWorkerHandler("basis", "rgba"), signal, () => gltfBasisDecodeRGBA(module, input, reserve));
+        if (typeof pixels.release === "function") return pixels;
+        const release = reserve(pixels.rgba.byteLength);
+        return { ...pixels, release };
+      };
+      const source = gltfCreateBasisSource(module, input, id, reserve, decodeRGBA);
       (image as any)[basisKey] = source;
-      const data = await source.fallbackPNG();
-      gltfThrowIfAborted(signal);
-      const fallbackImage: any = { bufferView: append(data), mimeType: "image/png" };
-      fallbackImage[basisKey] = source;
-      images.set(id, doc.images.push(fallbackImage) - 1);
+      images.set(id, id);
     }
     texture.source = images.get(id);
     delete texture.extensions[basis];

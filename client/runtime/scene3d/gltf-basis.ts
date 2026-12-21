@@ -20,7 +20,7 @@ const gltfBasisFormatValues: Record<BasisTarget | "rgba32", number> = {
 function gltfBasisFormat(module: any, target: BasisTarget | "rgba32"): number {
   if (target !== "bc7" && target !== "astc4x4" && target !== "etc2rgba" && target !== "rgba32")
     throw new Error("Unsupported Basis target");
-  const expected = gltfBasisFormatValues[target];
+  const expected = target === "bc7" ? 6 : target === "astc4x4" ? 10 : target === "etc2rgba" ? 1 : 13;
   const names: Record<BasisTarget | "rgba32", string[]> = {
     bc7: ["cTFBC7_RGBA", "cTFBC7", "cTFBC7_M6_OPAQUE_ONLY"],
     astc4x4: ["cTFASTC_4x4"],
@@ -149,7 +149,13 @@ function gltfDecodeBasisBlocks(module: any, bytes: Uint8Array, target: BasisTarg
   });
 }
 
-function gltfCreateBasisSource(module: any, bytes: Uint8Array, id: number, reserve?: BasisReserve): BasisSource {
+function gltfCreateBasisSource(
+  module: any,
+  bytes: Uint8Array,
+  id: number,
+  reserve?: BasisReserve,
+  decodeRGBA?: () => Promise<{ width: number; height: number; rgba: Uint8Array; release: () => void }>,
+): BasisSource {
   if (!Number.isSafeInteger(id) || id < 0) throw new Error("Invalid Basis source id");
   if (!(bytes instanceof Uint8Array) || !bytes.byteLength) throw new Error("Invalid Basis KTX2 image bytes");
   // Buffer-view bytes are commonly a subarray of the complete GLB. Copy only
@@ -174,7 +180,7 @@ function gltfCreateBasisSource(module: any, bytes: Uint8Array, id: number, reser
     fallbackPNG(): Promise<ArrayBuffer> {
       if (!fallback) {
         fallback = (async () => {
-          const pixels = gltfBasisDecodeRGBA(module, input, reserve);
+          const pixels = decodeRGBA ? await decodeRGBA() : gltfBasisDecodeRGBA(module, input, reserve);
           try { return await gltfBasisPNG(pixels); }
           finally { pixels.release(); }
         })().catch(error => {

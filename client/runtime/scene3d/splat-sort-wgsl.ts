@@ -38,6 +38,7 @@ ${lookup}
 ${recordRead}
 @group(0) @binding(2) var<storage, read_write> keys: array<u32>;
 @group(0) @binding(3) var<storage, read_write> order: array<u32>;
+@group(0) @binding(5) var<storage, read_write> visibleCount: atomic<u32>;
 @compute @workgroup_size(256) fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= arrayLength(&order)) { return; }

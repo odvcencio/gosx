@@ -96,7 +96,7 @@ interface GPUSceneHostController {
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
   counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; dispatchVec4Offset?: number; };
-  stats: () => Record<string, unknown>; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void }) => boolean;
+  stats: () => Record<string, unknown>; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -904,8 +904,9 @@ interface GPUSceneHostController {
       }
       return split;
     };
-    const dispatchSWRaster = (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void }): boolean => {
+    const dispatchSWRaster = (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }): boolean => {
       if (!st.swIndirectArgsBuf || st.swTriangleCount <= 0 || !controller) return false;
+      controller.updateTriangleCount?.(st.swTriangleCount);
       controller.dispatch(pass, st.swIndirectArgsBuf);
       return true;
     };

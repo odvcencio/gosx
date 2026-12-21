@@ -383,45 +383,114 @@
         webgpu: sceneMountWebGPUAvailable(capability), webgl: true,
       });
     }
-    function sceneCreateOffscreenWorkerRoute(canvas: any, selectedBackend: any): { canvas: any; worker: any; backend: string; fallbackReason: string; error?: unknown } {
+    function sceneCreateOffscreenWorkerRoute(canvas: any, selectedBackend: any): any {
       const backend = selectedBackend?.backend;
       if (backend !== "webgpu-worker" && backend !== "webgl2-worker") {
-        return { canvas, worker: null, backend: backend || "main-thread", fallbackReason: "" };
+        return { canvas, worker: null, backend: backend || "main-thread", fallbackReason: "", ownsCanvas: false, failed: false, ready: Promise.resolve(false) };
       }
       const mainThreadBackend = backend === "webgpu-worker" ? "webgpu" : "webgl";
       let worker: any = null;
-      let transferred = false;
+      let resolveReady: (ready: boolean) => void = () => {};
+      let resolveDisposed: (() => void) | null = null;
+      let readyTimer: ReturnType<typeof setTimeout> | null = null;
+      let disposeTimer: ReturnType<typeof setTimeout> | null = null;
+      const route: any = {
+        canvas, worker: null, backend, fallbackBackend: mainThreadBackend, fallbackReason: "", ownsCanvas: false, failed: false, readyState: false, sequence: 0,
+        ready: new Promise<boolean>(resolve => { resolveReady = resolve; }),
+      };
+      const finishReady = (ready: boolean): void => {
+        if (readyTimer) clearTimeout(readyTimer);
+        readyTimer = null;
+        route.readyState = ready;
+        resolveReady(ready);
+      };
+      const fail = (error: any): void => {
+        if (route.failed) return;
+        route.failed = true;
+        route.fallbackReason = "offscreen-worker-error";
+        finishReady(false);
+        try { route.onFailure?.(error); } catch (_fallbackError) {}
+      };
+      const onMessage = (event: any): void => {
+        const message = event?.data;
+        if (message?.type === "ready") { finishReady(true); return; }
+        if (message?.type === "disposed") { resolveDisposed?.(); return; }
+        if (message?.type === "error") fail(message.error || new Error("offscreen worker failed"));
+      };
+      const onError = (event: any): void => {
+        event?.preventDefault?.();
+        fail(event?.error || new Error(event?.message || "offscreen worker failed"));
+      };
+      route.dispose = (): Promise<void> => new Promise(resolve => {
+        let settled = false;
+        const finish = (): void => {
+          if (settled) return;
+          settled = true;
+          if (disposeTimer) clearTimeout(disposeTimer);
+          disposeTimer = null;
+          resolveDisposed = null;
+          resolve();
+        };
+        resolveDisposed = finish;
+        disposeTimer = setTimeout(finish, 500);
+        try { worker.postMessage({ type: "control", command: "dispose" }); } catch (_postError) { finish(); }
+      });
       try {
         const WorkerConstructor = typeof Worker === "undefined" ? null : Worker;
         const transferCanvas = canvas && canvas.transferControlToOffscreen;
         const workerURL = props.offscreenWorkerURL || (window as any).__gosx_runtime_api?.scene3DOffscreenWorkerURL;
         if (!WorkerConstructor || typeof transferCanvas !== "function" || !workerURL) {
-          return { canvas, worker: null, backend: mainThreadBackend, fallbackReason: "offscreen-worker-unavailable" };
+          return { ...route, backend: mainThreadBackend, fallbackReason: "offscreen-worker-unavailable" };
         }
         worker = new WorkerConstructor(workerURL, { type: "module", name: "gosx-scene3d-offscreen" });
+        route.worker = worker;
+        worker.addEventListener("message", onMessage);
+        worker.addEventListener("error", onError);
+        worker.addEventListener("messageerror", onError);
         const offscreenCanvas = transferCanvas.call(canvas);
-        transferred = true;
+        route.ownsCanvas = true;
+        readyTimer = setTimeout(() => fail(new Error("offscreen worker ready timed out")), 3000);
         worker.postMessage({ type: "init", canvas: offscreenCanvas, options: { backend } }, [offscreenCanvas]);
-        return { canvas, worker, backend, fallbackReason: "" };
+        route.sendFrame = (sequence: number, timestamp: number, payload: any): boolean => {
+          if (!route.readyState || route.failed) return false;
+          try { worker.postMessage({ type: "frame", sequence, timestamp, payload }); return true; }
+          catch (error) { fail(error); return false; }
+        };
+        route.sendResize = (width: number, height: number, pixelRatio: number): boolean => {
+          if (!route.readyState || route.failed) return false;
+          try { worker.postMessage({ type: "resize", width, height, pixelRatio }); return true; }
+          catch (error) { fail(error); return false; }
+        };
+        route.sendInput = (event: string, payload: any): boolean => {
+          if (!route.readyState || route.failed) return false;
+          try { worker.postMessage({ type: "input", event, payload }); return true; }
+          catch (error) { fail(error); return false; }
+        };
+        return route;
       } catch (error) {
-        try { worker?.terminate(); } catch (_terminateError) {}
-        const fallbackCanvas = transferred ? createSceneMountCanvas() : canvas;
+        finishReady(false);
+        if (!route.ownsCanvas) {
+          try { worker?.terminate(); } catch (_terminateError) {}
+          route.worker = null;
+        }
         return {
-          canvas: fallbackCanvas,
-          worker: null,
-          backend: mainThreadBackend,
-          fallbackReason: "offscreen-worker-init-failed",
-          error,
+          ...route, canvas: route.ownsCanvas ? createSceneMountCanvas() : canvas,
+          ownsCanvas: route.ownsCanvas, backend: mainThreadBackend,
+          fallbackReason: "offscreen-worker-init-failed", error,
         };
       }
     }
-    function sceneDisposeOffscreenWorker() {
+    async function sceneDisposeOffscreenWorker(): Promise<void> {
       const worker = sceneWorkerRoute.worker;
       if (!worker) return;
-      try { worker.postMessage({ type: "control", command: "dispose" }); } catch (_postError) {}
+      try {
+        if (typeof sceneWorkerRoute.dispose === "function") await sceneWorkerRoute.dispose();
+        else worker.postMessage({ type: "control", command: "dispose" });
+      } catch (_disposeError) {}
       try { worker.terminate?.(); } catch (_terminateError) {}
       if (mount.__gosxScene3DOffscreenWorker === worker) delete mount.__gosxScene3DOffscreenWorker;
       sceneWorkerRoute.worker = null;
+      sceneWorkerRoute.ownsCanvas = false;
     }
     function createSceneMountCanvas() {
       const nextCanvas = document.createElement("canvas");
@@ -440,12 +509,29 @@
     let canvas = createSceneMountCanvas();
     const sceneWorkerRoute = sceneCreateOffscreenWorkerRoute(canvas, sceneWorkerBackendSelection());
     canvas = sceneWorkerRoute.canvas;
+    if (sceneWorkerRoute.worker) {
+      if (!await sceneWorkerRoute.ready) {
+        await sceneDisposeOffscreenWorker();
+        canvas = createSceneMountCanvas();
+        sceneWorkerRoute.canvas = canvas;
+        sceneWorkerRoute.backend = sceneWorkerRoute.fallbackBackend || "webgl";
+        sceneWorkerRoute.failed = false;
+      }
+    }
     if (sceneWorkerRoute.worker) mount.__gosxScene3DOffscreenWorker = sceneWorkerRoute.worker;
+    if (sceneWorkerRoute.ownsCanvas) {
+      for (const eventName of ["pointerdown", "pointermove", "pointerup", "wheel", "keydown", "keyup"]) {
+        canvas.addEventListener(eventName, (event: any) => sceneWorkerRoute.sendInput?.(eventName, {
+          x: event.offsetX, y: event.offsetY, button: event.button, buttons: event.buttons,
+          deltaX: event.deltaX, deltaY: event.deltaY, key: event.key, code: event.code,
+        }));
+      }
+    }
     canvas.addEventListener("click", (ev: any) => { if (latestBundle?.splats?.length) (window as any).__gosx_scene3d_splat_api?.handleCanvasClick?.(mount?.id || canvas?.id || "", ev, canvas); });
     // Submit the two measured cold-start programs on the final canvas/context
     // while the initial GLB hydration above continues. Do this before attaching
     // mount layers so a superseded factory has only private state to release.
-    const initialShaderPreparation = await prepareSceneInitialWebGLRenderer(
+    const initialShaderPreparation = sceneWorkerRoute.ownsCanvas ? null : await prepareSceneInitialWebGLRenderer(
       canvas,
       props,
       capability,
@@ -499,10 +585,13 @@
     applyScenePostFXState(mount, sceneState);
 
     let viewport = applySceneViewport(mount, canvas, labelLayer, sceneViewportFromMount(mount, props, viewportBase, canvas, capability, adaptiveQuality), viewportBase);
+    if (sceneWorkerRoute.ownsCanvas) sceneWorkerRoute.sendResize?.(viewport.cssWidth, viewport.cssHeight, Number(window.devicePixelRatio) || 1);
     scenePrimeAdaptiveQuality(adaptiveQuality, viewport, mount, sceneState);
 
     let initialRenderer = null;
-    try {
+    if (sceneWorkerRoute.ownsCanvas) {
+      initialRenderer = { renderer: { kind: sceneWorkerRoute.backend, type: "offscreen-worker", dispose() {} }, fallbackReason: "" } as any;
+    } else try {
       initialRenderer = createSceneRenderer(canvas, props, capability);
     } catch (error) {
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
@@ -512,7 +601,7 @@
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
     }
     if (!initialRenderer || !initialRenderer.renderer) {
-      sceneDisposeOffscreenWorker();
+      await sceneDisposeOffscreenWorker();
       // Fence model hydration before returning the unsupported handle so a late
       // asset can only finish as stale and release its staged resources.
       invalidateSceneModelHydration(sceneState);
@@ -566,6 +655,21 @@
       canvas.appendChild(sentinelLayer);
     }
     let renderer = initialRenderer.renderer;
+    if (sceneWorkerRoute.ownsCanvas) {
+      sceneWorkerRoute.onFailure = (error: any): void => {
+        if (!sceneWorkerRoute.ownsCanvas || disposed) return;
+        const reason = error?.message || "offscreen-worker-error";
+        const replacementCanvas = prepareSceneReplacementCanvas();
+        const fallback = createSceneRenderer(replacementCanvas, props, capability);
+        if (!commitSceneCanvasReplacement(replacementCanvas, reason)) return;
+        sceneWorkerRoute.ownsCanvas = false;
+        if (fallback?.renderer) swapRenderer(fallback.renderer, reason);
+        else fallbackSceneRenderer(reason);
+        void sceneDisposeOffscreenWorker();
+        scheduleRender("offscreen-worker-fallback");
+      };
+      if (sceneWorkerRoute.failed) sceneWorkerRoute.onFailure(new Error("offscreen worker failed during mount"));
+    }
     let textureProfileApplyGeneration = 0;
     sceneState._crowdRenderer = renderer;
     settleSceneModelTextureVariantScope(
@@ -3136,6 +3240,11 @@
     }
 
     function renderMountedFrame(bundle: any, now: number, frameStart: number, checkEmpty = false) {
+      if (sceneWorkerRoute.ownsCanvas && sceneWorkerRoute.sendFrame?.(++sceneWorkerRoute.sequence, now, { bundle, reason: lastRenderReason || "animation" })) {
+        syncSceneNodeSentinels(bundle);
+        scheduleNextAnimationFrame();
+        return;
+      }
       if (!ensureRendererCanCoverBundle(bundle)) {
         scheduleNextAnimationFrame();
         return;
@@ -3184,6 +3293,7 @@
       if (viewportDirty) {
         const nextViewport = sceneViewportFromMount(mount, props, viewportBase, canvas, capability, adaptiveQuality);
         viewport = applySceneViewport(mount, canvas, labelLayer, nextViewport, viewportBase);
+        if (sceneWorkerRoute.ownsCanvas) sceneWorkerRoute.sendResize?.(viewport.cssWidth, viewport.cssHeight, Number(window.devicePixelRatio) || 1);
         viewportDirty = false;
       }
       if (!sceneCanRender()) {
@@ -3796,11 +3906,12 @@
     (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
 
-    function disposeMountedScene() { if (disposed) return;
-      sceneDisposeOffscreenWorker();
+    async function disposeMountedScene() { if (disposed) return;
+      disposed = true;
+      await sceneDisposeOffscreenWorker();
       pendingFrameRequest = null;
       const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;
-      disposed = true; sceneFrameOwnerDispose(frameOwner, sceneNowMilliseconds());
+      sceneFrameOwnerDispose(frameOwner, sceneNowMilliseconds());
       disposePresentation();
       if (dayCycle) dayCycle.dispose();
       if (exploration) exploration.dispose();

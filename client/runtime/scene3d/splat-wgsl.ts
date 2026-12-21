@@ -4,7 +4,7 @@ struct Camera { viewProj: mat4x4f, view: mat4x4f, focal: vec2f, viewport: vec2f,
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage, read> splats: array<Splat>;
 @group(0) @binding(2) var<storage, read> order: array<u32>;
-@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;
+@group(0) @binding(3) var<storage, read> shRest: array<f32>;
 struct VertexOut {
   @builtin(position) position: vec4f,
   @location(0) color: vec4f,
@@ -18,17 +18,17 @@ fn quatRotate(q: vec4f, v: vec3f) -> vec3f {
 fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   var result = base;
   if (camera.shBands == 0u) { return result; }
-  let baseIndex = splatIndex * (camera.shBands * (camera.shBands + 2u));
+  let baseIndex = splatIndex * (camera.shBands * (camera.shBands + 2u) * 3u);
   let x = direction.x; let y = direction.y; let z = direction.z;
   let b1 = array<f32, 3>(-0.4886025*y, 0.4886025*z, -0.4886025*x);
-  for (var i = 0u; i < min(camera.shBands, 1u) * 3u; i++) { result += shRest[baseIndex + i].xyz * b1[i]; }
+  for (var i = 0u; i < min(camera.shBands, 1u) * 3u; i++) { let index = baseIndex + i * 3u; result += vec3f(shRest[index], shRest[index + 1u], shRest[index + 2u]) * b1[i]; }
   if (camera.shBands >= 2u) {
     let b2 = array<f32, 5>(1.0925484*x*y, -1.0925484*y*z, 0.3153916*(3.0*z*z-1.0), -1.0925484*x*z, 0.5462742*(x*x-y*y));
-    for (var i = 0u; i < 5u; i++) { result += shRest[baseIndex + 3u + i].xyz * b2[i]; }
+    for (var i = 0u; i < 5u; i++) { let index = baseIndex + (3u + i) * 3u; result += vec3f(shRest[index], shRest[index + 1u], shRest[index + 2u]) * b2[i]; }
   }
   if (camera.shBands >= 3u) {
     let b3 = array<f32, 7>(-0.5900436*y*(3.0*x*x-y*y), 2.8906114*x*y*z, -0.4570458*y*(5.0*z*z-1.0), 0.3731763*z*(5.0*z*z-3.0), -0.4570458*x*(5.0*z*z-1.0), 1.4453057*z*(x*x-y*y), -0.5900436*x*(x*x-3.0*y*y));
-    for (var i = 0u; i < 7u; i++) { result += shRest[baseIndex + 8u + i].xyz * b3[i]; }
+    for (var i = 0u; i < 7u; i++) { let index = baseIndex + (8u + i) * 3u; result += vec3f(shRest[index], shRest[index + 1u], shRest[index + 2u]) * b3[i]; }
   }
   return max(result, vec3f(0.0));
 }
@@ -152,7 +152,7 @@ struct Camera { viewProj: mat4x4f, view: mat4x4f, focal: vec2f, viewport: vec2f,
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage, read> splats: array<Splat>;
 @group(0) @binding(2) var<storage, read> order: array<u32>;
-@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;
+@group(0) @binding(3) var<storage, read> shRest: array<f32>;
 struct ShadowVertexOut {
   @builtin(position) position: vec4f,
   @location(0) opacity: f32,
@@ -245,7 +245,7 @@ fn sampleSplatShadow(worldPos: vec3f) -> f32 {
 
 /** Optional shadow-receiving Gaussian splat shader (uses @group(1) shadow map bindings). */
 export const SPLAT_RENDER_SHADOW_RECEIVE_WGSL = SPLAT_RENDER_WGSL
-  .replace('@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;', `@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;\n${SHADOW_RECEIVE_DECLS}`)
+  .replace('@group(0) @binding(3) var<storage, read> shRest: array<f32>;', `@group(0) @binding(3) var<storage, read> shRest: array<f32>;\n${SHADOW_RECEIVE_DECLS}`)
   .replace('@location(2) conic: vec3f,\n};', '@location(2) conic: vec3f,\n  @location(3) worldPos: vec3f,\n};')
   .replace('culled.position = vec4f(0.0, 0.0, 2.0, 1.0);\n    return culled;', 'culled.position = vec4f(0.0, 0.0, 2.0, 1.0);\n    culled.worldPos = vec3f(0.0);\n    return culled;')
   .replace('out.conic = vec3f(c / determinant, -b / determinant, a / determinant);', 'out.conic = vec3f(c / determinant, -b / determinant, a / determinant);\n  out.worldPos = center;')
@@ -256,6 +256,12 @@ export const SPLAT_RENDER_SHADOW_RECEIVE_SPECULAR_WGSL = SPLAT_RENDER_SHADOW_REC
   .replace('return vec4f(input.color.rgb * shadowVis * alpha, alpha);', 'var out: FragOut; out.color = vec4f(input.color.rgb * shadowVis * alpha, alpha); out.specular = vec4f(0.0); return out;');
 
 export function cullSplatSortKeysWGSL(source: string): string {
+  const packedF16 = source.includes('var<storage, read> splats: array<u32>;');
+  const scaleRead = packedF16
+    ? `  let scaleXY = unpack2x16float(splats[record * 8u + 2u]);
+  let scaleZ = unpack2x16float(splats[record * 8u + 3u]).x;
+  let scale = vec3f(scaleXY, scaleZ);`
+    : '  let scale = splats[record * 4u + 1u].xyz;';
   return source
     .replace(
       'struct Params { count: u32, pageCount: u32, stride: u32, _pad: u32, view: mat4x4f };',
@@ -263,7 +269,7 @@ export function cullSplatSortKeysWGSL(source: string): string {
     )
     .replace(
       '  let depth = -viewZ;',
-      `  let scale = splats[record * 4u + 1u].xyz;
+      `${scaleRead}
   let radiusWorld = 3.0 * max(max(abs(scale.x), abs(scale.y)), abs(scale.z));
   let clip = params.viewProj * vec4f(p, 1.0);
   let depth = -viewZ;
@@ -282,7 +288,8 @@ export function cullSplatSortKeysWGSL(source: string): string {
     keys[i] = 0xffffffffu;
     order[i] = record;
     return;
-  }`,
+  }
+  atomicAdd(&visibleCount, 1u);`,
     );
 }
 

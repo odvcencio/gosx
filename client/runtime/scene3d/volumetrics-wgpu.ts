@@ -3,7 +3,7 @@ interface VolumetricLightInput { kind?: string; position?: number[]; direction?:
 interface VolumetricDenoiseConfigInput { enabled?: boolean; depthSigma?: number; spatialSigma?: number; radius?: number; strength?: number; }
 interface VolumetricDenoiseConfig { enabled: boolean; depthSigma: number; spatialSigma: number; radius: number; strength: number; }
 interface VolumetricParallelIntegrationPlan { blockSize: number; blockCount: number; grid: [number, number, number]; workgroups: [number, number, number]; }
-interface VolumetricCloudShadowInput { enabled: boolean; coverage: number; shadowStrength: number; uvScale: [number, number]; uvOffset: [number, number]; }
+interface VolumetricCloudShadowInput { enabled: boolean; coverage: number; shadowStrength: number; uvScale: [number, number]; uvOffset: [number, number]; density?: number; wind?: [number, number]; time?: number; }
 interface VolumetricAerialPerspectiveLUTDescriptor {
   kind: "aerial-perspective"; view: any; dimension: "3d"; format: "rgba16float";
   size: [number, number, number]; encoding: "in-scatter-rgb-transmittance-a";
@@ -33,7 +33,7 @@ interface VolumetricsCompositeOptions { outputFormat?: string; }
 interface VolumetricsController {
   prepare: (outputFormat?: string) => void; update: (encoder: any, frame?: VolumetricsFrameInput) => boolean;
   composite: (encoder: any, inputView: any, depthView: any, outputView: any, opts?: VolumetricsCompositeOptions) => boolean;
-  integratedView: () => any; rawView: () => any; historyView: () => any; gridSize: () => [number, number, number];
+  integratedView: () => any; rawView: () => any; historyView: () => any; cloudTransmittanceView: () => any; gridSize: () => [number, number, number];
   aerialPerspectiveLUT: () => VolumetricAerialPerspectiveLUTDescriptor | null;
   dispose: () => void; isDisposed: () => boolean;
 }
@@ -70,6 +70,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "@group(0) @binding(3) var shadowMapTex: texture_depth_2d_array; @group(0) @binding(4) var shadowSamp: sampler_comparison;",
     "@group(0) @binding(5) var skyTransmittanceLUT: texture_2d<f32>; @group(0) @binding(6) var skyViewLUT: texture_2d<f32>; @group(0) @binding(7) var skySamp: sampler;",
     "@group(0) @binding(8) var<uniform> extra: FroxelExtra;",
+    "@group(0) @binding(9) var cloudTransmittanceTex: texture_2d<f32>; @group(0) @binding(10) var cloudSamp: sampler;",
     "fn froxelShadowTap(lightVP: mat4x4f, wp: vec3f, layer: u32, biasScale: f32) -> f32 {",
     "  let sc = lightVP * vec4f(wp, 1.0);",
     "  if (sc.w <= 1e-5) { return 1.0; }",
@@ -112,9 +113,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "  }",
     "  return factor;",
     "}",
-    "fn froxelCloudShadowHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }",
-    "fn froxelCloudShadowNoise(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = froxelCloudShadowHash(i); let b = froxelCloudShadowHash(i + vec2f(1.0, 0.0)); let c = froxelCloudShadowHash(i + vec2f(0.0, 1.0)); let d = froxelCloudShadowHash(i + vec2f(1.0, 1.0)); return mix(mix(a, b, u.x), mix(c, d, u.x), u.y); }",
-    "fn froxelCloudTransmittance(wp: vec3f) -> f32 { if (extra.cloudParams.x < 0.5 || extra.cloudParams.z <= 0.0) { return 1.0; } let uv = wp.xz * extra.cloudMapping.xy + extra.cloudMapping.zw; let threshold = 1.0 - clamp(extra.cloudParams.y, 0.0, 1.0); let mask = smoothstep(threshold - 0.12, threshold + 0.12, froxelCloudShadowNoise(uv)); return clamp(1.0 - mask * clamp(extra.cloudParams.z, 0.0, 1.0), 0.0, 1.0); }",
+    "fn froxelCloudTransmittance(wp: vec3f) -> f32 { if (extra.cloudParams.x < 0.5) { return 1.0; } let uv = wp.xz * extra.cloudMapping.xy; return clamp(textureSampleLevel(cloudTransmittanceTex, cloudSamp, uv, 0.0).r, 0.0, 1.0); }",
     "@compute @workgroup_size(4, 4, 4) fn injectMain(@builtin(global_invocation_id) gid: vec3u) {",
     "let dm = textureDimensions(rawOut); if (gid.x >= dm.x || gid.y >= dm.y || gid.z >= dm.z) { return; }",
     "let j = select(0.0, froxelIGN3(vec3f(gid), params.cameraPos.w) - 0.5, params.depthParams.w > 0.5);",
@@ -138,6 +137,22 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "sct += max(l.colorIntensity.rgb, vec3f(0.0)) * max(0.0, l.colorIntensity.w) * at * froxelHenyeyGreenstein(dot(vd, ld), params.sunColor.w); }",
     "let inScatter = sct * max(params.albedoParams.rgb, vec3f(0.0)) * dn; let sliceT = smoothstep(0.0, 0.08, (f32(gid.z) + 0.5) / f32(dm.z)); let opticalClamp = mix(0.82, 1.0, sliceT);",
     "textureStore(rawOut, vec3i(gid), vec4f(clamp(select(vec3f(0.0), inScatter * opticalClamp, inScatter == inScatter), vec3f(0.0), vec3f(64.0)), clamp(select(0.0, ex, ex == ex), 0.0, 64.0))); }",
+  ].join("\n");
+
+  const WGSL_FROXEL_CLOUD_SHADOW_COMPUTE = [
+    "struct CloudShadowParams { unused: array<vec4f, 31>, cloudParams: vec4f, cloudMapping: vec4f, };",
+    "@group(0) @binding(0) var<uniform> extra: CloudShadowParams;",
+    "@group(0) @binding(1) var cloudOut: texture_storage_2d<rgba16float, write>;",
+    "fn cloudHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }",
+    "fn cloudNoise(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = cloudHash(i); let b = cloudHash(i + vec2f(1.0, 0.0)); let c = cloudHash(i + vec2f(0.0, 1.0)); let d = cloudHash(i + vec2f(1.0, 1.0)); return mix(mix(a, b, u.x), mix(c, d, u.x), u.y); }",
+    "@compute @workgroup_size(8, 8, 1) fn cloudShadowMain(@builtin(global_invocation_id) gid: vec3u) {",
+    "  let size = textureDimensions(cloudOut); if (gid.x >= size.x || gid.y >= size.y) { return; }",
+    "  if (extra.cloudParams.x < 0.5 || extra.cloudParams.y <= 0.0 || extra.cloudParams.z <= 0.0) { textureStore(cloudOut, vec2i(gid.xy), vec4f(1.0)); return; }",
+    "  let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size); let q = uv + extra.cloudMapping.zw; let noise = cloudNoise(q * 12.0); let coverage = clamp(extra.cloudParams.y, 0.0, 1.0);",
+    "  let mask = smoothstep(1.0 - coverage - 0.12, 1.0 - coverage + 0.12, noise);",
+    "  let opticalDepth = mask * clamp(extra.cloudParams.z, 0.0, 1.0) * clamp(extra.cloudParams.w, 0.0, 8.0) * 4.0;",
+    "  let transmittance = clamp(exp(-opticalDepth), 0.0, 1.0); textureStore(cloudOut, vec2i(gid.xy), vec4f(transmittance, transmittance, transmittance, 1.0));",
+    "}",
   ].join("\n");
 
   const WGSL_FROXEL_TEMPORAL_COMPUTE = [
@@ -285,18 +300,19 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     let lastFrame: VolumetricsFrameInput | undefined;
     let lastConfig: VolumetricConfigInput = defaultCfg;
     let prevCam: number[] | undefined;
-    let pBuf: any = null, lBuf: any = null, dBuf: any = null, dBufBinding: any = null, lSamp: any = null, sSamp: any = null, kSamp: any = null;
+    let pBuf: any = null, lBuf: any = null, dBuf: any = null, dBufBinding: any = null, lSamp: any = null, sSamp: any = null, kSamp: any = null, cloudSamp: any = null;
     let fbS: any = null, fbSV: any = null, fbK: any = null, fbKV: any = null, fbD: any = null, fbDV: any = null;
     let iL: any = null, iP: any = null, tL: any = null, tP: any = null, rL: any = null, rP: any = null, rpP: any = null, dL: any = null, dP: any = null, cL: any = null, cP: any = null, cFmt = "";
+    let cloudL: any = null, cloudP: any = null, cloudT: any = null, cloudV: any = null, cloudFallbackT: any = null, cloudFallbackV: any = null, activeCloudView: any = null;
     let rawT: any = null, rawV: any = null, intT: any = null, intV: any = null, dnT: any = null, dnV: any = null;
     let hT: [any, any] = [null, null], hV: [any, any] = [null, null];
     let bgI: VolBGCache = { bg: null, keys: [] }, bgT: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
     let bgD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
     let bgR: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgRD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
     let bgRP: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgRPD: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
-    let bgC: VolBGCache = { bg: null, keys: [] };
+    let bgC: VolBGCache = { bg: null, keys: [] }, bgCloud: VolBGCache = { bg: null, keys: [] };
 
-    function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgD[0], bgD[1], bgR[0], bgR[1], bgRD[0], bgRD[1], bgRP[0], bgRP[1], bgRPD[0], bgRPD[1], bgC]) { c.bg = null; c.keys = []; } }
+    function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgD[0], bgD[1], bgR[0], bgR[1], bgRD[0], bgRD[1], bgRP[0], bgRP[1], bgRPD[0], bgRPD[1], bgC, bgCloud]) { c.bg = null; c.keys = []; } }
     const tu = volTextureUsage();
     function mk3d(device: any, name: string, g: [number, number, number], extra: number) {
       const texture = device.createTexture({ label: prefix + name, dimension: "3d", size: g, format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING | extra });
@@ -322,16 +338,26 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       lSamp = device.createSampler({ magFilter: "linear", minFilter: "linear" });
       sSamp = device.createSampler({ compare: "less", magFilter: "linear", minFilter: "linear" });
       kSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
+      cloudSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
       fbS = device.createTexture({ label: prefix + "fb-s", dimension: "2d", size: [1, 1, 1], format: "depth32float", usage: tu.TEXTURE_BINDING }); fbSV = fbS.createView({ dimension: "2d-array", arrayLayerCount: 1 });
       fbK = device.createTexture({ label: prefix + "fb-k", dimension: "2d", size: [1, 1, 1], format: "rgba16float", usage: tu.TEXTURE_BINDING }); fbKV = fbK.createView();
-      const u = { visibility: C, buffer: { type: "uniform" } }, st3 = { visibility: C, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "3d" } }, t3 = { visibility: C, texture: { sampleType: "float", viewDimension: "3d" } }, t2 = { visibility: C, texture: { sampleType: "float", viewDimension: "2d" } }, flt = { visibility: C, sampler: { type: "filtering" } };
+      const u = { visibility: C, buffer: { type: "uniform" } }, st3 = { visibility: C, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "3d" } }, t3 = { visibility: C, texture: { sampleType: "float", viewDimension: "3d" } }, st2 = { visibility: C, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d" } };
+      const t2 = { visibility: C, texture: { sampleType: "float", viewDimension: "2d" } }, flt = { visibility: C, sampler: { type: "filtering" } };
       const mk = (nm: string, code: string, defs: any[]) => {
-        const bgl = device.createBindGroupLayout({ label: prefix + nm, entries: defs.map((o, binding) => Object.assign({ binding }, o)) });
+        const bgl = device.createBindGroupLayout({ label: prefix + nm, entries: defs.map((o: any, binding: number) => Object.assign({ binding }, o)) });
         return [bgl, device.createComputePipeline({ label: prefix + nm, layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }), compute: { module: device.createShaderModule({ label: prefix + nm, code }), entryPoint: nm + "Main" } })];
       };
-      [iL, iP] = mk("inject", WGSL_FROXEL_INJECT_COMPUTE, [u, { visibility: C, buffer: { type: "read-only-storage" } }, st3, { visibility: C, texture: { sampleType: "depth", viewDimension: "2d-array" } }, { visibility: C, sampler: { type: "comparison" } }, t2, t2, flt, u]);
+      [iL, iP] = mk("inject", WGSL_FROXEL_INJECT_COMPUTE, [u, { visibility: C, buffer: { type: "read-only-storage" } }, st3, { visibility: C, texture: { sampleType: "depth", viewDimension: "2d-array" } }, { visibility: C, sampler: { type: "comparison" } }, t2, t2, flt, u, t2, flt]);
       [tL, tP] = mk("temporal", WGSL_FROXEL_TEMPORAL_COMPUTE, [u, t3, t3, flt, st3, u]);
       [rL, rP] = mk("raymarch", WGSL_FROXEL_RAYMARCH_COMPUTE, [u, t3, st3]);
+      cloudT = device.createTexture({ label: prefix + "cloud-transmittance", dimension: "2d", size: [256, 256, 1], format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING });
+      cloudV = cloudT.createView({ dimension: "2d" });
+      cloudFallbackT = device.createTexture({ label: prefix + "cloud-transmittance-white", dimension: "2d", size: [1, 1, 1], format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING | tu.COPY_DST });
+      device.queue.writeTexture?.({ texture: cloudFallbackT }, new Uint16Array([0x3c00, 0x3c00, 0x3c00, 0x3c00]), { bytesPerRow: 8, rowsPerImage: 1 }, [1, 1, 1]);
+      cloudFallbackV = cloudFallbackT.createView({ dimension: "2d" });
+      activeCloudView = cloudFallbackV;
+      cloudL = device.createBindGroupLayout({ label: prefix + "cloud-shadow", entries: [u, st2].map((o: any, binding: number) => Object.assign({ binding }, o)) });
+      cloudP = device.createComputePipeline({ label: prefix + "cloud-shadow", layout: device.createPipelineLayout({ bindGroupLayouts: [cloudL] }), compute: { module: device.createShaderModule({ label: prefix + "cloud-shadow", code: WGSL_FROXEL_CLOUD_SHADOW_COMPUTE }), entryPoint: "cloudShadowMain" } });
     }
     function ensureParallelRaymarch(device: any) {
       rpP = volEnsureParallelRaymarchPipeline(device, prefix, rL, rpP);
@@ -352,10 +378,15 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       const [skyTrans, skyView] = volSkyViews(frame, fbKV);
       const denoiseCfg = volNormalizeDenoiseConfig(cfg);
       const useParallel = Boolean(cfg.parallelIntegration);
+      const cloudEnabled = Boolean(frame?.cloudShadowMetadata?.enabled);
+      const cloudOutput = cloudEnabled ? cloudV : cloudFallbackV;
+      activeCloudView = cloudOutput;
+      const cloudDims: [number, number, number] = cloudEnabled ? [256, 256, 1] : [1, 1, 1];
       const runCtx = { device, prefix, inlineTiming, tsMap, pBuf, lBuf };
       const runComp = (nm: string, pipe: any, bgl: any, cache: VolBGCache, resList: any[], wx: number, wy: number, wz: number) =>
         volRunComputePass(encoder, runCtx, { name: nm, pipeline: pipe, layout: bgl, cache, resources: resList, workgroups: [wx, wy, wz] });
-      runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra"], gx4, gy4, gz4);
+      runComp("cloud-shadow", cloudP, cloudL, bgCloud, ["extra", cloudOutput], Math.ceil(cloudDims[0] / 8), Math.ceil(cloudDims[1] / 8), 1);
+      runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra", cloudOutput, cloudSamp], gx4, gy4, gz4);
       runComp("temporal", tP, tL, bgT[hi], [pBuf, rawV, readHist, lSamp, writeHist, "extra"], gx4, gy4, gz4);
       let raymarchSrc = writeHist;
       if (denoiseCfg.enabled) {
@@ -414,13 +445,15 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       integratedView: () => intV,
       rawView: () => rawV,
       historyView: () => hV[hi],
+      cloudTransmittanceView: () => activeCloudView || cloudFallbackV,
       gridSize: () => [grid[0], grid[1], grid[2]],
       aerialPerspectiveLUT: () => volBuildPublishedLUT(disposed, intV, grid, lastConfig, lastFrame, fc),
       dispose: () => {
         if (disposed) return;
         disposed = true; dropVols();
-        for (const r of [pBuf, lBuf, dBuf, fbS, fbK, fbD]) r?.destroy?.();
-        pBuf = lBuf = dBuf = dBufBinding = fbS = fbSV = fbK = fbKV = fbD = fbDV = iP = tP = rP = rpP = dP = dL = cP = null;
+        for (const r of [pBuf, lBuf, dBuf, fbS, fbK, fbD, cloudT, cloudFallbackT]) r?.destroy?.();
+        lSamp?.destroy?.(); sSamp?.destroy?.(); kSamp?.destroy?.(); cloudSamp?.destroy?.();
+        pBuf = lBuf = dBuf = dBufBinding = fbS = fbSV = fbK = fbKV = fbD = fbDV = cloudL = cloudP = cloudT = cloudV = cloudFallbackT = cloudFallbackV = activeCloudView = iP = tP = rP = rpP = dP = dL = cP = cloudSamp = null;
       },
       isDisposed: () => disposed,
     };
@@ -435,6 +468,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
 
   (window as any).__gosx_scene3d_volumetrics_wgpu_api = {
     WGSL_FROXEL_INJECT_COMPUTE,
+    WGSL_FROXEL_CLOUD_SHADOW_COMPUTE,
     WGSL_FROXEL_TEMPORAL_COMPUTE,
     WGSL_FROXEL_RAYMARCH_COMPUTE,
     WGSL_FROXEL_RAYMARCH_PARALLEL_COMPUTE,
@@ -564,19 +598,21 @@ function volPackParams(
   for (let i = 0; i < 4; i++) extra[88 + i] = cascadeSplits[i];
   extra[20] = vc(frame?.shadowBias, 0, 0.1, 0.002); extra[21] = vc(frame?.shadowLayer, 0, 16, 0);
   extra[22] = volSkyViews(frame, null)[2] ? 1 : 0; extra[23] = vc(frame?.skyLUTStrength, 0, 4, 1);
-  volPackLightingExtensions(extra, frame);
+  volPackLightingExtensions(extra, frame, frameCounter);
 }
 
-function volPackLightingExtensions(extra: Float32Array, frame: VolumetricsFrameInput | undefined): void {
+function volPackLightingExtensions(extra: Float32Array, frame: VolumetricsFrameInput | undefined, frameCounter: number = 0): void {
   const cloud = frame?.cloudShadowMetadata;
+  const wind = cloud?.wind || [0, 0];
+  const cloudTime = volClamp(cloud?.time, -1e6, 1e6, frameCounter / 60);
   extra[124] = cloud?.enabled ? 1 : 0;
   extra[125] = volClamp(cloud?.coverage, 0, 1, 0);
   extra[126] = volClamp(cloud?.shadowStrength, 0, 1, 0);
-  extra[127] = 0;
-  extra[128] = volClamp(cloud?.uvScale[0], -1e6, 1e6, 0);
-  extra[129] = volClamp(cloud?.uvScale[1], -1e6, 1e6, 0);
-  extra[130] = volClamp(cloud?.uvOffset[0], -1e6, 1e6, 0);
-  extra[131] = volClamp(cloud?.uvOffset[1], -1e6, 1e6, 0);
+  extra[127] = volClamp(cloud?.density, 0, 8, 1);
+  extra[128] = volClamp(cloud?.uvScale?.[0], -1e6, 1e6, 0);
+  extra[129] = volClamp(cloud?.uvScale?.[1], -1e6, 1e6, 0);
+  extra[130] = volClamp(cloud?.uvOffset?.[0], -1e6, 1e6, 0) + volClamp(wind[0], -1e4, 1e4, 0) * cloudTime;
+  extra[131] = volClamp(cloud?.uvOffset?.[1], -1e6, 1e6, 0) + volClamp(wind[1], -1e4, 1e4, 0) * cloudTime;
   volWriteVec3(extra, 132, frame?.giAmbientRadiance, [0, 0, 0], 0, 1e4);
   extra[135] = volClamp(frame?.giAmbientIntensity, 0, 16, 1);
   for (let i = 132; i < 135; i++) extra[i] *= extra[135]!;
@@ -604,7 +640,11 @@ function volCreateAerialPerspectiveLUTDescriptor(
     cameraPosition: [volClamp(camera[0], -1e6, 1e6, 0), volClamp(camera[1], -1e6, 1e6, 0), volClamp(camera[2], -1e6, 1e6, 0)],
     invViewProj: matrix, frameIndex, skyTransmittanceView, skyMultiScatteringView,
     shadowSlotData: frame?.shadowSlotData ? new Float32Array(frame.shadowSlotData) : null,
-    cloudShadow: cloud ? { enabled: cloud.enabled, coverage: cloud.coverage, shadowStrength: cloud.shadowStrength, uvScale: [cloud.uvScale[0], cloud.uvScale[1]], uvOffset: [cloud.uvOffset[0], cloud.uvOffset[1]] } : null,
+    cloudShadow: cloud ? {
+      enabled: cloud.enabled, coverage: cloud.coverage, shadowStrength: cloud.shadowStrength,
+      density: cloud.density, uvScale: [cloud.uvScale[0], cloud.uvScale[1]], uvOffset: [cloud.uvOffset[0], cloud.uvOffset[1]],
+      wind: cloud.wind ? [cloud.wind[0], cloud.wind[1]] : undefined, time: cloud.time,
+    } : null,
   };
 }
 

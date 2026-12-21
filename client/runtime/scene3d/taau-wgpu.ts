@@ -82,6 +82,7 @@ interface TAAUFrameInput {
   colorView: any;
   depthView: any;
   velocityView?: any;
+  motionValidityView?: any;
   reactiveView?: any;
   packedReactiveMask?: boolean;
   transparentMaskView?: any;
@@ -101,6 +102,9 @@ interface TAAUFrameInput {
   samples?: number;
   depthResolved?: boolean;
   nowMs?: number;
+  resetHistory?: boolean;
+  cameraCut?: boolean;
+  topologyGeneration?: number | string;
   config?: TAAUConfig;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
@@ -123,6 +127,7 @@ interface TAAUController {
     upscaled: boolean;
   } | null;
   resolve: (encoder: any, frame: TAAUFrameInput) => boolean;
+  resetHistory: (reason?: string) => void;
   outputView: () => any; outputTexture: () => any;
   reactiveView: () => any;
   dilatedVelocityView: () => any;
@@ -426,7 +431,7 @@ textureStore(outR, px, vec4f(reactive, auth, inst, confidence)); }`;
     .replace(/var water = 0\.0;\nvar particles = 0\.0;\nvar splats = 0\.0;\n/, "")
     .replace(/if \(\(params\.flags\.z & 64u\)[^\n]*\nif \(\(params\.flags\.z & 128u\)[^\n]*\nif \(\(params\.flags\.z & 256u\)[^\n]*\n/, "")
     .replace("let auth = clamp(max(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), max(max(water * params.reactiveWeights.x, particles * params.reactiveWeights.y), splats * params.reactiveWeights.z)), 0.0, 1.0);", "let auth = clamp(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), 0.0, 1.0);");
-  const WGSL_TAAU_DILATE_VELOCITY_CS = `${WGSL_TAAU_PARAMS}\n@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var depthTex: texture_depth_2d; @group(0) @binding(2) var velT: texture_2d<f32>; @group(0) @binding(3) var outV: texture_storage_2d<rgba16float, write>;\n
+  const WGSL_TAAU_DILATE_VELOCITY_CS = `${WGSL_TAAU_PARAMS}\n@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var depthTex: texture_depth_2d; @group(0) @binding(2) var velT: texture_2d<f32>; @group(0) @binding(3) var validityTex: texture_2d<f32>; @group(0) @binding(4) var outV: texture_storage_2d<rgba16float, write>;\n
 @compute @workgroup_size(8, 8, 1) fn dilateVelocity(@builtin(global_invocation_id) gid: vec3u) {
 let dm = textureDimensions(depthTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; } let px = vec2i(gid.xy); var bd = 1.0; var bo = vec2i(0);
 for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let d = textureLoad(depthTex, clamp(px + vec2i(dx, dy), vec2i(0), vec2i(dm) - vec2i(1)), 0); if (d < bd) { bd = d; bo = vec2i(dx, dy); } } }
@@ -434,7 +439,8 @@ let np = clamp(px + bo, vec2i(0), vec2i(dm) - vec2i(1)); let vd = vec2i(textureD
 let sceneDepth = textureLoad(depthTex, px, 0);
 let moverVisible = bd <= sceneDepth + 0.001;
 if (!moverVisible) { mv = vec2f(0.0); }
-if (abs(mv0.z) <= 1e-5) {
+let validDims = vec2i(textureDimensions(validityTex)); let explicitMotionValid = (params.flags.w & 2147483648u) == 0u || textureLoad(validityTex, clamp(np, vec2i(0), validDims - vec2i(1)), 0).r > 0.5;
+if (!moverVisible || abs(mv0.z) <= 1e-5 || !explicitMotionValid) {
   let d = min(bd, 0.999999);
   let uv = (vec2f(np) + vec2f(0.5)) * params.renderSize.zw;
   let ndc = vec2f(uv.x, 1.0 - uv.y) * 2.0 - 1.0 - params.jitter.xy;
@@ -554,12 +560,22 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     let lastDepthRejection = computeScaleAwareDepthRejection(1, 1, 1, 1);
     let lastReactiveMaskFlags = 0;
     let resets = 0;
+    let topologyGeneration: any;
+    let topologyGenerationSeen = false;
     let cameraState = sceneTemporalCameraState(), pending = sceneTemporalCameraState();
     const pendingVP = new Float32Array(16);
     let lastResetReason = "";
     const prevVP = new Float32Array(16);
     let currJitter: [number, number] = [0, 0];
     let prevJitter: [number, number] = [0, 0];
+
+    function resetHistory(reason = "explicit"): void {
+      if (disposed) return;
+      if (historyValid) resets++;
+      historyValid = false;
+      historyIdx = 0;
+      lastResetReason = reason;
+    }
 
     let linearSampler: any = null;
     let paramBuf: any = null;
@@ -733,7 +749,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       const uniform = { buffer: { type: "uniform" } }, sampled = { texture: { sampleType: "float" } };
       const storage = { storageTexture: { access: "write-only", format: "rgba16float" } };
       if (!reactiveLayout) [reactiveLayout, reactivePipeline] = mkComp("reactive", [uniform, sampled, sampled, sampled, sampled, { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} }, sampled, sampled, sampled, sampled], WGSL_TAAU_REACTIVE_MASK_BASE_CS, "buildReactiveMask");
-      if (!dilateLayout) [dilateLayout, dilatePipeline] = mkComp("dilate", [uniform, { texture: { sampleType: "depth" } }, sampled, storage], WGSL_TAAU_DILATE_VELOCITY_CS, "dilateVelocity");
+      if (!dilateLayout) [dilateLayout, dilatePipeline] = mkComp("dilate", [uniform, { texture: { sampleType: "depth" } }, sampled, sampled, storage], WGSL_TAAU_DILATE_VELOCITY_CS, "dilateVelocity");
       if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [uniform, sampled, sampled, sampled, sampled, { sampler: {} }, storage, storage, sampled, storage], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
       if (!rcasLayout) [rcasLayout, rcasPipeline] = mkComp("rcas", [uniform, sampled, storage], WGSL_TAAU_RCAS_CS, "sharpenRCAS");
 
@@ -789,6 +805,15 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       pendingConfig = frame.config;
       active = true;
 
+      if (frame.resetHistory) resetHistory("explicit");
+      if (frame.cameraCut) resetHistory("camera-cut");
+      const generation = frame.topologyGeneration ?? frame.bundle?.topologyGeneration;
+      if (generation !== undefined) {
+        if (topologyGenerationSeen && !Object.is(topologyGeneration, generation)) resetHistory("topology-generation");
+        topologyGeneration = generation;
+        topologyGenerationSeen = true;
+      }
+
       const cam = frame.bundle?.camera;
       const view = frame.view && frame.view.length >= 16 ? frame.view : cam?.view?.length >= 16 ? cam.view : identity;
       const start = frame.projectionOffset ?? 0;
@@ -805,11 +830,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       const projection = shared || matrix === identity ? new Float32Array(matrix) : matrix;
       sceneTemporalCameraSnapshot(pending, view, projection, offset, frame.nowMs ?? globalThis.performance?.now() ?? Date.now());
       const reason = sceneTemporalCameraResetReason(cameraState, pending);
-      if (reason) {
-        if (historyValid) resets++;
-        historyValid = false;
-        lastResetReason = reason;
-      }
+      if (reason) resetHistory(reason);
       // The renderer reuses its VP scratch for the jittered draw. Snapshot
       // the unjittered value before that write, not at resolve time.
       const vp = frame.viewProjection || (!offset && matrix === cam?.projection && !frame.view && cam?.viewProjection);
@@ -868,7 +889,8 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       f32[36] = ow; f32[37] = oh; f32[38] = 1 / ow; f32[39] = 1 / oh;
       f32[40] = currJitter[0]; f32[41] = currJitter[1]; f32[42] = prevJitter[0]; f32[43] = prevJitter[1];
       f32[44] = cfg.historyWeight ?? 0.92; f32[45] = cfg.clampGamma ?? 1; f32[46] = cfg.reactiveWeight ?? 1; f32[47] = cfg.depthThreshold ?? 0.01;
-      u32[48] = historyValid ? 1 : 0; u32[49] = ow > rw || oh > rh ? 1 : 0; u32[50] = maskFlags >>> 0; u32[51] = frameIndex >>> 0;
+      u32[48] = historyValid ? 1 : 0; u32[49] = ow > rw || oh > rh ? 1 : 0; u32[50] = maskFlags >>> 0;
+      u32[51] = ((frameIndex & 0x7fffffff) | (frame.motionValidityView ? 0x80000000 : 0)) >>> 0;
       f32[52] = cfg.sharpness ?? 0.6; f32[53] = cfg.rcasClampLimit ?? 0.25; f32[54] = computeMipBias(rw, ow); f32[55] = cfg.historyFilter === "lanczos2" ? 1 : 0;
       f32[56] = rWeights.transparent; f32[57] = rWeights.emissive; f32[58] = rWeights.foliage; f32[59] = rWeights.disocclusion;
       f32[60] = depthReject.effectiveThreshold; f32[61] = depthReject.scaleFactor; f32[62] = depthReject.disocclusionBoost; f32[63] = depthReject.staticHistoryBoost;
@@ -887,7 +909,8 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
         p.end();
       };
       const pb = paramBufRes || (paramBufRes = { buffer: paramBuf });
-      runPass("dilate", "dilate", dilatePipeline, dilateLayout, [pb, resolvedDepth, velView, dilatedVelViewObj], rw, rh);
+      runPass("dilate", "dilate", dilatePipeline, dilateLayout,
+        [pb, resolvedDepth, velView, frame.motionValidityView || fallbackReactiveViewObj, dilatedVelViewObj], rw, rh);
       const advancedMasks = !!(frame.waterMaskView || frame.particlesMaskView || frame.splatsMaskView);
       let reactivePassLayout = reactiveLayout;
       let reactivePassPipeline = reactivePipeline;
@@ -931,6 +954,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       prepare,
       beginFrame,
       resolve,
+      resetHistory,
       outputView: () => active ? finalOutputView : null, outputTexture: () => active ? finalOutputTexture : null,
       reactiveView: () => active ? reactiveViewObj : null,
       dilatedVelocityView: () => active ? dilatedVelViewObj : null,

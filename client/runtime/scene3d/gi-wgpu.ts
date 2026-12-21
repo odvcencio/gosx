@@ -128,6 +128,9 @@ interface GIFrameInput {
   radianceCascadeView?: any;
   visBuffer?: any;
   radianceGeneration?: number;
+  nrcController?: any;
+  neuralRadianceCache?: any;
+  nrc?: any;
   timestampWrites?: Record<string, unknown>;
 }
 
@@ -1780,9 +1783,12 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       prepare();
       const activeBVH = ensureBVHHandle();
       const transport = frame?.radianceTransport || opts?.radianceTransport;
+      const nrcController = frame?.nrcController || frame?.neuralRadianceCache || frame?.nrc || (globalThis as any).__gosx_scene3d_nrc_controller;
+      const bvhEpochs = activeBVH?.getDirtyEpochs?.() || {};
+      const bvhState = { bvh: activeBVH, generation: frame?.radianceGeneration, dirtyEpoch: bvhEpochs.dirtyEpoch ?? activeBVH?.getDirtyEpoch?.(), topologyEpoch: bvhEpochs.topologyEpoch ?? activeBVH?.getTopologyEpoch?.(), instanceEpoch: bvhEpochs.instanceEpoch ?? activeBVH?.getInstanceEpoch?.(), geometryHash: frame?.geometryHash };
+      const transportEpoch = { generation: frame?.radianceGeneration ?? transport?.generation, dirtyEpoch: bvhState.dirtyEpoch, topologyEpoch: bvhState.topologyEpoch, instanceEpoch: bvhState.instanceEpoch };
+      let scheduledTransportGeneration: number | undefined;
       if (transport && transport.enabled !== false && typeof transport.schedule === "function") {
-        const bvhEpochs = activeBVH?.getDirtyEpochs?.() || {};
-        const bvhState = { bvh: activeBVH, dirtyEpoch: bvhEpochs.dirtyEpoch ?? activeBVH?.getDirtyEpoch?.(), topologyEpoch: bvhEpochs.topologyEpoch ?? activeBVH?.getTopologyEpoch?.(), instanceEpoch: bvhEpochs.instanceEpoch ?? activeBVH?.getInstanceEpoch?.(), geometryHash: frame?.geometryHash };
         if (frame?.invalidateDDGI) transport.invalidate?.(bvhState, "gi-explicit");
         transport.schedule(encoder, {
           producer: "gi", generation: frame?.radianceGeneration,
@@ -1790,9 +1796,30 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
           queries: frame?.radianceQueries, samples: frame?.radianceSamples,
           secondaryVertices: frame?.radianceSecondaryVertices || frame?.radianceSamples,
           reservoirs: frame?.radianceReservoirs, visBuffer: frame?.visBuffer,
-          cascadeView: frame?.radianceCascadeView,
           accelerationStructure: describeAccelerationStructure(activeBVH, device),
         });
+        if (Number.isFinite(Number(transport.generation))) scheduledTransportGeneration = Number(transport.generation);
+      } else if (nrcController && typeof nrcController.encodeReservoirExchange === "function") {
+        const reservoirInput = frame?.radianceReservoirs;
+        const reservoirRecords: Array<{ buffer: any; count: number; kind?: "di" | "gi" }> = [];
+        const addReservoir = (buffer: any, countHint?: number, kind?: "di" | "gi"): void => {
+          if (!buffer) return;
+          const strideBytes = kind === "di" ? 32 : 64;
+          const inferredCount = countHint ?? buffer.count ?? (Number.isFinite(Number(buffer.size)) ? Math.floor(Number(buffer.size) / strideBytes) : 0);
+          if (Number.isFinite(Number(inferredCount)) && Number(inferredCount) > 0) reservoirRecords.push({ buffer, count: Math.floor(Number(inferredCount)), kind });
+        };
+        if (reservoirInput && typeof reservoirInput === "object") {
+          addReservoir(reservoirInput.diReservoirsBuf, reservoirInput.count, "di");
+          addReservoir(reservoirInput.giReservoirsBuf, reservoirInput.count, "gi");
+          addReservoir(reservoirInput.reservoirsBuf || reservoirInput.buffer, reservoirInput.count);
+          if (!reservoirRecords.length && Number.isFinite(Number(reservoirInput.size))) addReservoir(reservoirInput);
+        }
+        for (const record of reservoirRecords) nrcController.encodeReservoirExchange(encoder, record.buffer, record.count, record.kind ? { ...transportEpoch, kind: record.kind } : transportEpoch);
+        const sampleInput = frame?.radianceSecondaryVertices || frame?.radianceSamples;
+        if (sampleInput && typeof nrcController.encodeTrain === "function") {
+          const sampleBuffer = sampleInput.samplesBuf || sampleInput.buffer || sampleInput;
+          if (sampleBuffer && sampleInput.count > 0) nrcController.encodeTrain(encoder, sampleBuffer, sampleInput.count);
+        }
       }
       if (cfg.ddgi.enabled && activeBVH) {
         advanceDDGIScrollAndSchedule(frame, activeBVH);
@@ -1883,7 +1910,21 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
         resPass.setBindGroup(0, getCachedBG("rc-resolve", getLayout(resPipe, 0), [cascadeUBufRes[0]!, mergedC0.view, depthView, normalView, rcResolved!.view]));
         resPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
         resPass.end();
-        if (transport && transport.enabled !== false && typeof transport.consumeCascades === "function") transport.consumeCascades(encoder, rcResolved!.view);
+      }
+      const cascadeView = cfg.cascades.enabled && activeBVH ? rcResolved!.view : frame?.radianceCascadeView;
+      const viewGeneration = cascadeView?.generation ?? cascadeView?.epoch;
+      const viewIsCurrent = frame?.radianceGeneration == null || viewGeneration == null || viewGeneration === frame.radianceGeneration;
+      const transportIsCurrent = scheduledTransportGeneration == null || transport?.generation == null || transport.generation === scheduledTransportGeneration;
+      if (cascadeView && viewIsCurrent && transportIsCurrent) {
+        if (transport && transport.enabled !== false && typeof transport.consumeCascades === "function") transport.consumeCascades(encoder, cascadeView);
+        else if (nrcController && typeof nrcController.encodeCascadeInput === "function") nrcController.encodeCascadeInput(encoder, cascadeView, transportEpoch);
+      }
+      if (cfg.ddgi.enabled && activeBVH && transportIsCurrent) {
+        const ddgiRadianceView = irrA?.view;
+        if (ddgiRadianceView) {
+          if (transport && transport.enabled !== false && typeof transport.consumeCascades === "function") transport.consumeCascades(encoder, ddgiRadianceView);
+          else if (nrcController && typeof nrcController.encodeCascadeInput === "function") nrcController.encodeCascadeInput(encoder, ddgiRadianceView, transportEpoch);
+        }
       }
 
       frameIndex++;
@@ -2286,6 +2327,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       radianceCascadeView: ctx.radianceCascadeView,
       visBuffer: ctx.visBuffer,
       radianceGeneration: ctx.radianceGeneration,
+      nrcController: ctx.nrcController || ctx.neuralRadianceCache || ctx.nrc,
       invalidateDDGI: Boolean(ctx.invalidateDDGI || (bvhSyncStats && bvhSyncStats.updated)),
       timestampWrites: ctx.timestampWrites,
     };

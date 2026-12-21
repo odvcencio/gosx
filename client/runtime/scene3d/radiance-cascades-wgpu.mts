@@ -226,7 +226,13 @@ export function createRadianceCascadesController(
   let resolvedViews: unknown[] = [];
   let tracePipelines: Array<{ getBindGroupLayout(index: number): unknown }> = [];
   let mergePipelines: Array<{ getBindGroupLayout(index: number): unknown }> = [];
-  const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  let sampler: any = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  const ownedBindGroups = new Set<any>();
+
+  const clearBindGroups = (): void => {
+    for (const group of ownedBindGroups) group?.destroy?.();
+    ownedBindGroups.clear();
+  };
 
   const destroyTextures = (): void => {
     for (const texture of [...traceTextures, ...resolvedTextures]) texture.destroy();
@@ -237,6 +243,7 @@ export function createRadianceCascadesController(
   };
 
   const allocateTextures = (): void => {
+    clearBindGroups();
     destroyTextures();
     const usage = 4 | 8;
     for (let cascade = 0; cascade < config.cascadeCount; cascade++) {
@@ -282,6 +289,7 @@ export function createRadianceCascadesController(
           { binding: 2, resource: traceViews[cascade] },
         ],
       });
+      ownedBindGroups.add(group);
       const pass = encoder.beginComputePass({ label: `${prefix}trace-pass-${cascade}` });
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
@@ -300,6 +308,7 @@ export function createRadianceCascadesController(
           { binding: 3, resource: resolvedViews[cascade] },
         ],
       });
+      ownedBindGroups.add(group);
       const pass = encoder.beginComputePass({ label: `${prefix}merge-pass-${cascade}` });
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
@@ -318,7 +327,10 @@ export function createRadianceCascadesController(
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    clearBindGroups();
     destroyTextures();
+    sampler?.destroy?.();
+    sampler = null;
     tracePipelines = [];
     mergePipelines = [];
   };

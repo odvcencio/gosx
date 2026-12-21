@@ -34,6 +34,12 @@ function loadDispatch(window: any): any {
   return context;
 }
 
+function loadLazyChunkDetector(): (bundle: any) => string[] {
+  const context = vm.createContext({ window: {}, Array, Boolean, Object, Map, Promise, Number, Math, Set });
+  vm.runInContext(transpile(readRepoFile("client/runtime/scene3d/optional-chunks.ts"), "optional-chunks.ts"), context);
+  return (context as any).sceneDetectLazyChunks;
+}
+
 function makeDeclaredBindings(): Record<"swRaster" | "visBufferTile" | "radianceCascades" | "optics", Record<string, any>> {
   const swRaster = {
     generateSWRasterWGSL: () => "sw-raster-wgsl",
@@ -107,7 +113,7 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
     }
   }
 
-  const calls: Record<string, any> = {};
+  const calls: Record<string, any> = { bindGroups: [], uniformBuffers: [] };
   const fallbackWindow: any = {};
   const rcFallbackView = { id: "rc-fallback-view" };
   const opticsFallbackView = { id: "optics-fallback-view" };
@@ -165,8 +171,12 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
     createShaderModule() { return { id: "shader" }; },
     createRenderPipeline() { return pipeline; },
     createSampler() { return { id: "sampler" }; },
-    createBuffer() { return { id: "uniforms" }; },
-    createBindGroup(desc: any) { return { id: "bg", desc }; },
+    createBuffer() {
+      const buffer: any = { id: "uniforms-" + calls.uniformBuffers.length, destroy() { buffer.destroyed = true; }, destroyed: false };
+      calls.uniformBuffers.push(buffer);
+      return buffer;
+    },
+    createBindGroup(desc: any) { const group = { id: "bg", desc }; calls.bindGroups.push(group); return group; },
     queue: { writeBuffer(buf: any, offset: number, data: any) { calls.writeBuffer = { buf, offset, data }; } },
   };
   const fbDispatch = loadDispatch(fallbackWindow);
@@ -195,6 +205,34 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
   assert.equal(calls.renderEnded, true);
   assert.equal(calls.renderPassDesc.colorAttachments[0].view, opticsFallbackView);
 
+  const cachedFrame = { ...postFrame, opticsTargetFormat: "rgba16float" };
+  const cachedSourceView = { id: "cache-source" };
+  const bindGroupCount = calls.bindGroups.length;
+  fbDispatch.wgpuLazyOpticsTonemap(fbState, encoder, cachedFrame, cachedSourceView, opticsFallbackView);
+  const cachedGroup = calls.bindGroups[calls.bindGroups.length - 1];
+  fbDispatch.wgpuLazyOpticsTonemap(fbState, encoder, cachedFrame, cachedSourceView, opticsFallbackView);
+  assert.equal(calls.bindGroups.length, bindGroupCount + 1, "optics reuses the bind group for a stable source view");
+  assert.equal(calls.renderBindGroup.g, cachedGroup, "cached bind group is rebound on the next frame");
+  const firstUniformBuffer = (fbState as any)._gosxOpticsTonemapPipeline.uniforms;
+  fbDispatch.wgpuLazyOpticsTonemap(fbState, encoder, { ...cachedFrame, bundle: { environment: { toneMapping: "pbr-neutral" } } }, cachedSourceView, opticsFallbackView);
+  assert.equal(firstUniformBuffer.destroyed, true, "pipeline changes release the previous uniforms buffer");
+
+  const swDispose: string[] = [];
+  const radianceDispose: string[] = [];
+  const opticsDispose: string[] = [];
+  const owner: any = {
+    _gosxSWRasterController: { controller: { destroy() { swDispose.push("destroy"); } } },
+    _gosxRadianceCascadesController: { controller: { dispose() { radianceDispose.push("dispose"); } } },
+    _gosxOpticsTonemapPipeline: { uniforms: { destroy() { opticsDispose.push("destroy"); } } },
+  };
+  fbDispatch.wgpuLazyDispose(owner);
+  assert.deepEqual(swDispose, ["destroy"]);
+  assert.deepEqual(radianceDispose, ["dispose"]);
+  assert.deepEqual(opticsDispose, ["destroy"]);
+  assert.equal(owner._gosxSWRasterController, null);
+  assert.equal(owner._gosxRadianceCascadesController, null);
+  assert.equal(owner._gosxOpticsTonemapPipeline, null);
+
   // Disabled switches must never invoke any bridge.
   const inertCalls: string[] = [];
   const inertWindow: any = {};
@@ -214,6 +252,21 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
   assert.equal(inertDispatch.wgpuLazyPostFrame({ device, postProcessor: {} }, encoder, { bundle: inertBundle, postTarget: { colorView: inertHdr } }), inertHdr);
   assert.equal(inertDispatch.wgpuLazyOpticsTonemap({ device, postProcessor: {} }, encoder, { bundle: inertBundle }, hdrView, opticsFallbackView), null);
   assert.deepEqual(inertCalls, [], "disabled feature switches do not invoke any bridge");
+});
+
+test("client lazy detection opts in to the four frontier chunks and remains inert by default", () => {
+  const detect = loadLazyChunkDetector();
+  assert.deepEqual(Array.from(detect({})), []);
+  assert.deepEqual(Array.from(detect({
+    swRaster: { enabled: false }, visBuffer: { hybridSW: { enabled: false }, tileClassify: false },
+    radianceCascades: { enabled: false }, gi: { radianceCascades: { enabled: false } },
+    optics: { enabled: false }, toneMapping: "none",
+  })), []);
+  const flags = detect({ swRaster: true, visBuffer: { hybridSW: true, tileClassify: true }, radianceCascades: true, optics: true });
+  for (const key of ["sw-raster", "visbuffer-tile", "radiance-cascades", "optics"]) assert.ok(flags.includes(key), key);
+  assert.ok(detect({ gi: { radianceCascades: true } }).includes("radiance-cascades"));
+  assert.ok(detect({ toneMapping: "agx" }).includes("optics"));
+  assert.ok(detect({ toneMapping: "pbr-neutral" }).includes("optics"));
 });
 
 test("high-level frontier frame hook overrides execute in order", () => {

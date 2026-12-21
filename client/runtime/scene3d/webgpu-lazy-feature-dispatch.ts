@@ -120,7 +120,6 @@ function wgpuLazySWRasterPreFrame(s: any, encoder: any, bundle: any, env: any, f
     return { rendered: true, visBuffer: options.visBuffer, outputView: options.outputView || null };
   } catch (_error) { return null; }
 }
-
 function wgpuLazyVisBufferTileShade(s: any, encoder: any, bundle: any, env: any, frame: any, vis: any): any {
   if (!vis || !wgpuLazyFlag(env?.visBuffer?.tileClassify)) return vis;
   const api = wgpuLazyGlobal("visbuffer_tile_api");
@@ -142,7 +141,6 @@ function wgpuLazyVisBufferTileShade(s: any, encoder: any, bundle: any, env: any,
   } catch (_error) {}
   return vis;
 }
-
 function wgpuLazyRadianceCascades(s: any, encoder: any, f: any, env: any, sourceView: any): any {
   const setting = wgpuLazyFlag(env?.radianceCascades) ? env.radianceCascades : env?.gi?.radianceCascades;
   if (!wgpuLazyFlag(env?.radianceCascades) && !wgpuLazyFlag(env?.gi?.radianceCascades)) return null;
@@ -167,12 +165,12 @@ function wgpuLazyRadianceCascades(s: any, encoder: any, f: any, env: any, source
     return cached.controller.outputView() || null;
   } catch (_error) { return null; }
 }
-
 function wgpuLazyOpticsPipeline(s: any, api: any, config: any, format: string): any {
   const mapper = config.mapper === "pbr-neutral" ? "pbr-neutral" : "agx";
   const gamut = config.gamut === "srgb" ? "srgb" : "display-p3";
   const key = mapper + ":" + gamut + ":" + format;
   if (s._gosxOpticsTonemapPipeline?.key === key) return s._gosxOpticsTonemapPipeline;
+  try { s._gosxOpticsTonemapPipeline?.uniforms?.destroy?.(); } catch (_error) {}
   const device = s.device;
   const fragment = device.createShaderModule({ label: "gosx-optics-tonemap", code: api.createOpticsTonemapWGSL({ mapper, gamut }) });
   const vertex = device.createShaderModule({ label: "gosx-optics-fullscreen", code: "struct VertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f }; @vertex fn vertexMain(@builtin(vertex_index) i: u32) -> VertexOut { var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); var uv = array<vec2f, 3>(vec2f(0.0, 1.0), vec2f(2.0, 1.0), vec2f(0.0, -1.0)); var out: VertexOut; out.position = vec4f(p[i], 0.0, 1.0); out.uv = uv[i]; return out; }" });
@@ -183,7 +181,6 @@ function wgpuLazyOpticsPipeline(s: any, api: any, config: any, format: string): 
   s._gosxOpticsTonemapPipeline = result;
   return result;
 }
-
 function wgpuLazyOpticsTonemap(s: any, encoder: any, f: any, sourceView: any, outputView: any): any {
   const env = f?.bundle?.environment;
   const setting = env?.optics;
@@ -203,15 +200,18 @@ function wgpuLazyOpticsTonemap(s: any, encoder: any, f: any, sourceView: any, ou
     const cached = wgpuLazyOpticsPipeline(s, api, config, format);
     const params = api.opticsTonemapParams(config);
     s.device.queue.writeBuffer(cached.uniforms, 0, params);
-    const group = s.device.createBindGroup({ layout: cached.pipeline.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: sourceView }, { binding: 1, resource: cached.sampler }, { binding: 2, resource: { buffer: cached.uniforms } },
-    ] });
+    let group = cached.sourceView === sourceView ? cached.bindGroup : null;
+    if (!group) {
+      group = s.device.createBindGroup({ layout: cached.pipeline.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: sourceView }, { binding: 1, resource: cached.sampler }, { binding: 2, resource: { buffer: cached.uniforms } },
+      ] });
+      cached.sourceView = sourceView; cached.bindGroup = group;
+    }
     const pass = encoder.beginRenderPass({ label: "gosx-optics-tonemap", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store" }] });
     pass.setPipeline(cached.pipeline); pass.setBindGroup(0, group); pass.draw(3); pass.end();
     return outputView;
   } catch (_error) { return null; }
 }
-
 function wgpuLazyFrameGraphTelemetry(s: any, f: any, env: any): void {
   if (!wgpuLazyFlag(env?.frameGraph)) return;
   const source = f?.frameGraph || f?.renderGraph || s?.telemetryState?.frameGraph;
@@ -222,7 +222,6 @@ function wgpuLazyFrameGraphTelemetry(s: any, f: any, env: any): void {
     window.dispatchEvent(new CustomEvent("gosx:scene3d:frame-graph", { detail: telemetry }));
   }
 }
-
 function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   const env = bundle && bundle.environment;
   if (!s || !s.device || !env) return null;
@@ -274,7 +273,6 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   wgpuLazyFrameGraphTelemetry(s, f, env);
   return elioVFX ? (opticsOutput || hdr) : active;
 }
-
 function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocityView: any): any {
   const env = f?.bundle?.environment;
   if (!wgpuLazyFlag(env?.taau)) return null;
@@ -287,7 +285,6 @@ function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocit
     }));
   } catch (_err) { return null; }
 }
-
 function wgpuLazyCameraBeforeJitter(env: any, uniforms: any): any {
   if (!env || !(wgpuEnvUsesHDR(env) || wgpuLazyFlag(env.vsm))) return null;
   const viewProj: Float32Array = uniforms.scratchSelenaViewProjection;
@@ -295,20 +292,23 @@ function wgpuLazyCameraBeforeJitter(env: any, uniforms: any): any {
   return { viewProj, historyViewProj: wgpuLazyFlag(env.pathTracer) ? viewProj.slice() : null,
     cameraPos: [data[32], data[33], data[34]] };
 }
-
 function wgpuLazyCameraAfterJitter(camera: any): void {
   if (camera) camera.invViewProj = sceneAtmosphereInverse(camera.viewProj);
 }
-
 function wgpuLazyDispose(owner: any): void {
   if (!owner) return;
   const call = (sub: string, m: string, a: any) => { try { wgpuLazyGlobal(sub)?.[m]?.(a); } catch (_e) {} };
   for (const s of ["visbuffer", "vsm", "wboit"]) call(s + "_wgpu_api", "dispose", owner);
   for (const [s, m] of [["gi", "GI"], ["pathtracer", "PathTracer"]]) call(s + "_wgpu_api", "dispose" + m + "Resources", owner);
-  call("taau_wgpu_api", "disposeTAAUResources", owner);
-  call("hair_sss_wgpu_api", "disposeHairSSSResources", owner);
+  call("taau_wgpu_api", "disposeTAAUResources", owner); call("hair_sss_wgpu_api", "disposeHairSSSResources", owner);
   call("pipeline_idb_cache_api", "dispose", owner);
   for (const [s, m] of [["elio_vfx_api", "disposeDevice"], ["elio_synth_api", "disposeDevice"]]) call(s, m, owner);
-  call("floating_origin_api", "rebaseFrame", { owner, dispose: true });
-  call("world_stream_api", "disposeOwner", owner);
+  call("floating_origin_api", "rebaseFrame", { owner, dispose: true }); call("world_stream_api", "disposeOwner", owner);
+  for (const f of ["_gosxSWRasterController", "_gosxRadianceCascadesController"]) {
+    const c = owner[f]?.controller;
+    try { (f === "_gosxSWRasterController" ? c?.destroy || c?.dispose : c?.dispose || c?.destroy)?.call(c); } catch (_e) {}
+    owner[f] = null;
+  }
+  try { owner._gosxOpticsTonemapPipeline?.uniforms?.destroy?.(); } catch (_e) {}
+  owner._gosxOpticsTonemapPipeline = null;
 }

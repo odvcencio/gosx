@@ -62,6 +62,9 @@ interface VisBufferCreateOptions {
   forceDisableMDI?: boolean;
   maxDrawsPerMDIBatch?: number;
   gpuScene?: any;
+  hybridSW?: boolean | any;
+  swRaster?: any;
+  swRasterController?: any;
   onForwardFallback?: (encoder: any, frame: any) => boolean;
   labelPrefix?: string;
   halfResShadow?: boolean;
@@ -91,6 +94,10 @@ interface VisBufferFrameInput {
   halfResShadow?: boolean;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
+  survivingClusters?: Array<{ screenExtentPx: number; triangleCount?: number }>;
+  swRaster?: any;
+  swRasterController?: any;
+  hybridSW?: any;
 }
 
 interface VisBufferController {
@@ -487,6 +494,7 @@ interface VisBufferController {
       rasterLayout: null, rasterPipeline: null, shadeLayout: null, shadePipeline: null,
       shadeTexLayout: null, shadeTexPipeline: null, shadeTexMode: "none" as VisBufferTextureTableMode,
       shadeTexTableSize: 0, materialTexSampler: null, cachedShadeTexBG: null,
+      swRasterController: null, swRasterControllerOwned: false, swRasterControllerKey: null,
       residentTableMode: "none", residentTableSource: null, residentTableViews: [], residentTableView: null,
       residentTableTexture: null, residentTableSize: 0, residentTableBuilds: 0, residentTableCacheHits: 0,
       vsmEvalLayout: null, vsmEvalPipeline: null, vsmCompSampler: null, fallbackShadowTex: null, fallbackShadowView: null,
@@ -1527,11 +1535,69 @@ function visBufferRenderFrameInternal(
   st.gpuScene.buildHiZ(encoder, st.depthViewObj, frame.width, frame.height, Boolean(frame.inlineTiming));
   st.gpuScene.dispatchLateCull(encoder, cullArgs);
   visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true, multiDrawIndirect: neg.multiDrawIndirect });
+  visBufferExecuteHybridSWRaster(st, device, encoder, frame);
 
   const activeShadowView = hasVSM ? visBufferEncodeVSMPass(st, device, encoder, vsmBindings) : st.fallbackShadowView;
   visBufferEncodeShadePass({ st, device, encoder, bufs, activeShadowView, frame, textureTableMode: visBufferResolveEffectiveTexMode(frame, neg), api });
   st.renderedFrames++;
   return true;
+}
+
+function visBufferExecuteHybridSWRaster(st: any, device: any, encoder: any, frame: VisBufferFrameInput): boolean {
+  const configured = st.opts?.hybridSW;
+  if (configured !== true && (!configured || typeof configured !== "object")) return false;
+  const config: any = configured === true ? {} : configured;
+  const frameHybrid: any = frame.hybridSW && typeof frame.hybridSW === "object" ? frame.hybridSW : {};
+  const frameRaster: any = frame.swRaster || frameHybrid.swRaster || config.swRaster || st.opts?.swRaster ||
+    (frameHybrid.triangleBuffer || frameHybrid.controller ? frameHybrid : null) || (config.triangleBuffer ? config : null);
+  const source: any = frameRaster?.options || frameRaster || config.options || st.opts?.swRaster || config;
+  const clusters: Array<{ screenExtentPx: number; triangleCount?: number }> | null =
+    frame.survivingClusters || frameHybrid.survivingClusters || frameHybrid.clusters || frameRaster?.survivingClusters ||
+    config.survivingClusters || source?.survivingClusters || null;
+  const scene = st.gpuScene;
+  if (!Array.isArray(clusters) || !scene || typeof scene.partitionSurvivingClusters !== "function" ||
+      typeof scene.dispatchSWRaster !== "function") return false;
+  const api = frameHybrid.api || frameRaster?.api || config.api ||
+    (typeof window !== "undefined" ? (window as any).__gosx_scene3d_sw_raster_wgpu_api : null);
+  let controller: any = frame.swRasterController || frameHybrid.controller || frameRaster?.controller ||
+    source?.controller || config.controller || st.opts?.swRasterController || null;
+  const canCreateController = typeof api?.createSWRasterWGPUController === "function" &&
+    source?.triangleBuffer && source?.visBuffer;
+  if (!controller && !canCreateController) return false;
+
+  const threshold = Number.isFinite(config.thresholdPx) ? config.thresholdPx : 4;
+  const partition = scene.partitionSurvivingClusters(clusters, threshold);
+  if (!partition || partition.swTriangleCount <= 0) return false;
+  if (!controller) {
+    const indirectArgsBuffer = scene.swIndirectArgsBuffer?.();
+    if (!indirectArgsBuffer || typeof encoder.beginComputePass !== "function") return false;
+    const width = Number.isFinite(source.width) ? source.width : frame.width;
+    const height = Number.isFinite(source.height) ? source.height : frame.height;
+    if (!(width > 0) || !(height > 0)) return false;
+    const previous = st.swRasterControllerCache;
+    if (previous && previous.source === source && previous.device === device && previous.width === width && previous.height === height) {
+      controller = previous.controller;
+    } else {
+      if (previous?.controller && typeof previous.controller.destroy === "function") previous.controller.destroy();
+      controller = api.createSWRasterWGPUController(device, {
+        ...source,
+        width,
+        height,
+        triangleCount: partition.swTriangleCount,
+        indirectArgsBuffer,
+      });
+      st.swRasterControllerCache = { source, device, width, height, controller };
+      st.swRasterController = controller;
+      st.swRasterControllerOwned = true;
+    }
+  }
+  if (typeof controller?.dispatch !== "function" || typeof encoder.beginComputePass !== "function") return false;
+  const pass = encoder.beginComputePass({ label: "gosx-visbuffer-hybrid-sw-raster" });
+  try {
+    return scene.dispatchSWRaster(pass, controller);
+  } finally {
+    if (typeof pass?.end === "function") pass.end();
+  }
 }
 
 function visBufferControllerStats(st: any, negotiate: () => VisBufferNegotiation): Record<string, unknown> {
@@ -1569,6 +1635,9 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   st.disposed = true;
   const tileApi = (window as any).__gosx_scene3d_visbuffer_tile_classify_api;
   if (tileApi && typeof tileApi.releaseVisBufferTileBuffers === "function") tileApi.releaseVisBufferTileBuffers(st);
+  if (st.swRasterControllerOwned && st.swRasterController && typeof st.swRasterController.destroy === "function") st.swRasterController.destroy();
+  st.swRasterController = st.swRasterControllerCache = null;
+  st.swRasterControllerOwned = false;
   visBufferDestroyTargets(st);
   visBufferDestroyTex(st.fallbackShadowTex);
   visBufferDestroyTex(st.residentTableTexture);
@@ -1740,6 +1809,10 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
     envIntensity: ctx.envIntensity, vsm: vsmBindings, inlineTiming: Boolean(ctx.inlineTiming), timestampWrites: ctx.timestampWrites,
     materialTextureViews: ctx.materialTextureViews ?? ctx.textureTableViews ?? ctx.textureViews,
     materials: ctx.materials,
+    hybridSW: ctx.hybridSW,
+    swRaster: ctx.swRaster,
+    swRasterController: ctx.swRasterController,
+    survivingClusters: ctx.survivingClusters ?? ctx.swRaster?.survivingClusters ?? ctx.hybridSW?.survivingClusters,
   };
 }
 

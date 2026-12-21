@@ -136,6 +136,7 @@ interface VSMController {
     staticCached: boolean;
   };
   writeFrameUniforms: (invViewProj: ArrayLike<number>, lights: VSMVirtualLight[]) => void;
+  feedbackRequests: () => { requests: VSMPageRequest[]; ready: boolean };
   getBindings: () => VSMBindings;
   pageTableBuffer: () => any;
   physicalPoolView: () => any;
@@ -170,12 +171,23 @@ interface VSMController {
   }
 
   function clampVSMVirtualAxis(requested: number, maxLights: number, device?: any): number {
-    let axis = Math.max(4, Math.floor(Number(requested) || VSM_VIRTUAL_PAGES_PER_AXIS));
+    const axis = Math.max(4, Math.floor(Number(requested) || VSM_VIRTUAL_PAGES_PER_AXIS));
     const lights = Math.max(1, maxLights | 0);
     const storageLimit = Number(device?.limits?.maxStorageBufferBindingSize) || Number(device?.limits?.maxBufferSize) || 128 * 1024 * 1024;
-    const byStorage = Math.floor(Math.sqrt(storageLimit / (4 * lights)));
-    const byCpu = Math.floor(Math.sqrt(VSM_MAX_VIRTUAL_PAGES / lights));
-    return Math.max(4, Math.min(axis, byStorage, byCpu));
+    const pagesPerLightBudget = Math.min(storageLimit / 4, VSM_MAX_VIRTUAL_PAGES) / lights;
+    let low = 4;
+    let high = Math.max(4, Math.min(axis, Math.floor(Math.sqrt(pagesPerLightBudget))));
+    while (low < high) {
+      const candidate = Math.ceil((low + high) / 2);
+      const levels = Math.floor(Math.log2(candidate)) + 1;
+      if (candidate * candidate * levels <= pagesPerLightBudget) low = candidate;
+      else high = candidate - 1;
+    }
+    return low;
+  }
+
+  function vsmMipCount(axis: number): number {
+    return Math.floor(Math.log2(Math.max(1, axis))) + 1;
   }
 
   function pageKey(lightId: number, mip: number, vx: number, vy: number): number {
@@ -637,17 +649,18 @@ interface VSMController {
     function packPageTable(maxLights = VSM_MAX_LIGHTS): Uint32Array {
       maxLights = vsmLightCount(maxLights);
       const perLight = vPagesAxis * vPagesAxis;
-      const entries = maxLights * perLight;
+      const mipCount = vsmMipCount(vPagesAxis);
+      const entries = maxLights * perLight * mipCount;
       if (pageTableScratch.length !== entries) pageTableScratch = new Uint32Array(entries);
       else pageTableScratch.fill(0);
       const out = pageTableScratch;
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
-        if (!s.allocated || s.lightId < 0 || s.lightId >= maxLights) continue;
+        if (!s.allocated || s.lightId < 0 || s.lightId >= maxLights || s.mip < 0 || s.mip >= mipCount) continue;
         let entry = PAGE_VALID_BIT | ((s.physY & 0xfff) << 12) | (s.physX & 0xfff);
         if (s.dirty) entry |= PAGE_DIRTY_BIT;
         if (s.staticCached) entry |= PAGE_STATIC_CACHED_BIT;
-        out[s.lightId * perLight + s.vy * vPagesAxis + s.vx] = entry >>> 0;
+        out[(s.lightId * mipCount + s.mip) * perLight + s.vy * vPagesAxis + s.vx] = entry >>> 0;
       }
       return out;
     }
@@ -767,6 +780,7 @@ interface VSMController {
     "struct VSMUniforms {",
     "    invViewProj: mat4x4f,",
     "    dims: vec4u,", // x: lightCount, y: virtualPagesPerAxis, z: poolPagesPerAxis, w: pageSize
+    "    pageTableDims: vec4u,", // x: mip count
     "    lights: array<VSMLight, 16>,",
     "};",
     "",
@@ -779,28 +793,40 @@ interface VSMController {
     "    poolUV: vec2f,",
     "    receiverDepth: f32,",
     "    pageEntry: u32,",
+    "    mip: u32,",
     "};",
     "",
-    "fn vsmComputePageIndex(vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> u32 {",
+    "fn vsmComputePageIndexAtMip(vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f, mip: u32) -> u32 {",
     "    if (lightIdx >= vsm.dims.x) { return 0xffffffffu; }",
+    "    let mipCount = max(vsm.pageTableDims.x, 1u);",
+    "    if (mip >= mipCount) { return 0xffffffffu; }",
+    "    let lightId = u32(vsm.lights[lightIdx].params.w);",
+    "    if (lightId >= vsm.pageTableDims.y) { return 0xffffffffu; }",
     "    let light = vsm.lights[lightIdx];",
     "    let clip = light.viewProj * vec4f(worldPos, 1.0);",
     "    if (clip.w <= 1e-5) { return 0xffffffffu; }",
     "    let ndc = clip.xyz / clip.w;",
     "    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
     "    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return 0xffffffffu; }",
-    "    let vPages = vsm.dims.y;",
-    "    let fPage = uv * f32(vPages);",
-    "    let vCoord = min(vec2u(u32(fPage.x), u32(fPage.y)), vec2u(vPages - 1u));",
-    "    return u32(light.params.w) * vPages * vPages + vCoord.y * vPages + vCoord.x;",
+    "    let vPages = max(vsm.dims.y, 1u);",
+    "    let mipPages = max(vPages >> mip, 1u);",
+    "    let fPage = uv * f32(mipPages);",
+    "    let vCoord = min(vec2u(u32(fPage.x), u32(fPage.y)), vec2u(mipPages - 1u));",
+    "    let perMip = vPages * vPages;",
+    "    return lightId * mipCount * perMip + mip * perMip + vCoord.y * vPages + vCoord.x;",
     "}",
     "",
-    "fn vsmTranslateAddress(entry: u32, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> VSMTranslation {",
+    "fn vsmComputePageIndex(vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> u32 {",
+    "    return vsmComputePageIndexAtMip(vsm, lightIdx, worldPos, 0u);",
+    "}",
+    "",
+    "fn vsmTranslateAddressAtMip(entry: u32, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f, mip: u32) -> VSMTranslation {",
     "    var out: VSMTranslation;",
     "    out.valid = false;",
     "    out.poolUV = vec2f(0.0);",
     "    out.receiverDepth = 1.0;",
     "    out.pageEntry = entry;",
+    "    out.mip = mip;",
     "    if (lightIdx >= vsm.dims.x || (entry & (VSM_VALID_BIT | VSM_DIRTY_BIT)) != VSM_VALID_BIT) { return out; }",
     "    let light = vsm.lights[lightIdx];",
     "    let clip = light.viewProj * vec4f(worldPos, 1.0);",
@@ -809,7 +835,8 @@ interface VSMController {
     "    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
     "    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return out; }",
     "    let vPages = vsm.dims.y;",
-    "    let fPage = uv * f32(vPages);",
+    "    let mipPages = max(vPages >> mip, 1u);",
+    "    let fPage = uv * f32(mipPages);",
     "    let localUV = fract(fPage);",
     "    let physX = entry & 0xfffu;",
     "    let physY = (entry >> 12u) & 0xfffu;",
@@ -820,12 +847,32 @@ interface VSMController {
     "    return out;",
     "}",
     "",
-    "fn vsmSampleShadow(pageEntry: u32, poolTex: texture_depth_2d, samp: sampler_comparison, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> f32 {",
-    "    let tr = vsmTranslateAddress(pageEntry, vsm, lightIdx, worldPos);",
+    "fn vsmTranslateAddress(entry: u32, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> VSMTranslation {",
+    "    return vsmTranslateAddressAtMip(entry, vsm, lightIdx, worldPos, 0u);",
+    "}",
+    "",
+    "fn vsmResolvePageAddress(pageTable: ptr<storage, array<u32>, read>, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f, firstMip: u32) -> VSMTranslation {",
+    "    var missing: VSMTranslation;",
+    "    missing.valid = false;",
+    "    missing.poolUV = vec2f(0.0);",
+    "    missing.receiverDepth = 1.0;",
+    "    missing.pageEntry = 0u;",
+    "    missing.mip = firstMip;",
+    "    for (var mip = firstMip; mip < vsm.pageTableDims.x; mip = mip + 1u) {",
+    "        let pageIdx = vsmComputePageIndexAtMip(vsm, lightIdx, worldPos, mip);",
+    "        if (pageIdx == 0xffffffffu) { break; }",
+    "        let entry = (*pageTable)[pageIdx];",
+    "        let address = vsmTranslateAddressAtMip(entry, vsm, lightIdx, worldPos, mip);",
+    "        if (address.valid) { return address; }",
+    "    }",
+    "    return missing;",
+    "}",
+    "",
+    "fn vsmSampleShadowAddress(tr: VSMTranslation, poolTex: texture_depth_2d, samp: sampler_comparison, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> f32 {",
     "    if (!tr.valid) { return 1.0; }",
     "    let poolPages = f32(max(vsm.dims.z, 1u));",
     "    let poolTexel = 1.0 / max(poolPages * f32(max(vsm.dims.w, 1u)), 1.0);",
-    "    let physOrigin = vec2f(f32(pageEntry & 0xfffu), f32((pageEntry >> 12u) & 0xfffu));",
+    "    let physOrigin = vec2f(f32(tr.pageEntry & 0xfffu), f32((tr.pageEntry >> 12u) & 0xfffu));",
     "    let pageMin = physOrigin / poolPages + vec2f(0.5 * poolTexel);",
     "    let pageMax = (physOrigin + vec2f(1.0)) / poolPages - vec2f(0.5 * poolTexel);",
     "    let r = max(1.0, 1.0 + vsm.lights[lightIdx].params.y * 2.5);",
@@ -839,6 +886,29 @@ interface VSMController {
     "        lit = lit + textureSampleCompareLevel(poolTex, samp, suv, tr.receiverDepth);",
     "    }",
     "    return lit * 0.125;",
+    "}",
+    "",
+    "fn vsmSampleShadow(pageEntry: u32, poolTex: texture_depth_2d, samp: sampler_comparison, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> f32 {",
+    "    let tr = vsmTranslateAddress(pageEntry, vsm, lightIdx, worldPos);",
+    "    return vsmSampleShadowAddress(tr, poolTex, samp, vsm, lightIdx, worldPos);",
+    "}",
+    "",
+    "fn vsmSampleShadowWithFallback(pageTable: ptr<storage, array<u32>, read>, poolTex: texture_depth_2d, samp: sampler_comparison, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> f32 {",
+    "    let tr = vsmResolvePageAddress(pageTable, vsm, lightIdx, worldPos, 0u);",
+    "    if (!tr.valid) { return 1.0; }",
+    "    let fineLit = vsmSampleShadowAddress(tr, poolTex, samp, vsm, lightIdx, worldPos);",
+    "    if (tr.mip != 0u || vsm.pageTableDims.x <= 1u) { return fineLit; }",
+    "    let parent = vsmResolvePageAddress(pageTable, vsm, lightIdx, worldPos, 1u);",
+    "    if (!parent.valid) { return fineLit; }",
+    "    let uvClip = vsm.lights[lightIdx].viewProj * vec4f(worldPos, 1.0);",
+    "    let uvNdc = uvClip.xyz / max(uvClip.w, 1e-5);",
+    "    let uv = vec2f(uvNdc.x * 0.5 + 0.5, 0.5 - uvNdc.y * 0.5);",
+    "    let pagePos = uv * f32(max(vsm.dims.y, 1u));",
+    "    let pageLocal = fract(pagePos);",
+    "    let edge = min(min(pageLocal.x, 1.0 - pageLocal.x), min(pageLocal.y, 1.0 - pageLocal.y));",
+    "    let overlap = 1.0 - smoothstep(0.0, 0.125, edge);",
+    "    let parentLit = vsmSampleShadowAddress(parent, poolTex, samp, vsm, lightIdx, worldPos);",
+    "    return mix(fineLit, parentLit, overlap);",
     "}",
   ].join("\n");
 
@@ -987,6 +1057,10 @@ interface VSMController {
     let pageTableBuf: any = null;
     let requestMaskBuf: any = null;
     let requestMaskBytes = 64;
+    let requestReadbackRing: Array<{ buffer: any; busy: boolean }> = [];
+    let requestReadbackCursor = 0;
+    let completedFeedbackRequests: VSMPageRequest[] = [];
+    let hasCompletedFeedback = false;
     let uniformBuf: any = null;
     let tileUniformBuf: any = null;
     let tileUniformPoolCapacity = 0;
@@ -1047,7 +1121,7 @@ interface VSMController {
           minFilter: "linear",
         });
       }
-      const tableBytes = maxLights * virtualPagesPerAxis * virtualPagesPerAxis * 4;
+      const tableBytes = maxLights * vsmMipCount(virtualPagesPerAxis) * virtualPagesPerAxis * virtualPagesPerAxis * 4;
       if (!pageTableBuf) {
         pageTableBuf = device.createBuffer({
           label: labelPrefix + "page-table",
@@ -1063,8 +1137,20 @@ interface VSMController {
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
         });
       }
+      if (requestReadbackRing.length === 0) {
+        for (let i = 0; i < 2; i++) {
+          requestReadbackRing.push({
+            buffer: device.createBuffer({
+              label: labelPrefix + "request-readback-" + i,
+              size: requestMaskBytes,
+              usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+            }),
+            busy: false,
+          });
+        }
+      }
       if (!uniformBuf) {
-        // invViewProj(64) + dims(16) + 16 * VSMLight(80) = 1360 bytes -> 1408 aligned
+        // invViewProj(64) + dims(16) + page-table dims(16) + 16 * VSMLight(80) = 1376 bytes, aligned to 1408
         uniformBuf = device.createBuffer({
           label: labelPrefix + "uniforms",
           size: 1408,
@@ -1121,6 +1207,72 @@ interface VSMController {
       return true;
     }
 
+    function scheduleRequestReadback(encoder: any, lights: VSMVirtualLight[]): void {
+      if (!encoder || typeof encoder.copyBufferToBuffer !== "function" || requestReadbackRing.length < 2) return;
+      let selected: { buffer: any; busy: boolean } | null = null;
+      for (let offset = 0; offset < requestReadbackRing.length; offset++) {
+        const index = (requestReadbackCursor + offset) % requestReadbackRing.length;
+        const candidate = requestReadbackRing[index]!;
+        if (!candidate.busy) {
+          selected = candidate;
+          requestReadbackCursor = (index + 1) % requestReadbackRing.length;
+          break;
+        }
+      }
+      if (!selected) return;
+      const stage = selected;
+      stage.busy = true;
+      encoder.copyBufferToBuffer(requestMaskBuf, 0, stage.buffer, 0, requestMaskBytes);
+      const capturedLights = lights.map((light) => ({ lightId: light.lightId, mipLevel: light.mipLevel || 0 }));
+      // Let the renderer submit this encoded copy before mapping its destination.
+      Promise.resolve().then(() => {
+        if (disposed || typeof stage.buffer.mapAsync !== "function") {
+          stage.busy = false;
+          return;
+        }
+        return stage.buffer.mapAsync((globalThis as any).GPUMapMode?.READ ?? 1).then(() => {
+          if (disposed) {
+            if (typeof stage.buffer.unmap === "function") stage.buffer.unmap();
+            stage.busy = false;
+            return;
+          }
+          const words = new Uint32Array(stage.buffer.getMappedRange().slice(0));
+          const axis = virtualPagesPerAxis;
+          const perLight = axis * axis;
+          const requests: VSMPageRequest[] = [];
+          const seen = new Set<string>();
+          for (let wordIndex = 0; wordIndex < words.length; wordIndex++) {
+            let bits = words[wordIndex]!;
+            while (bits !== 0) {
+              const bit = 31 - Math.clz32(bits & -bits);
+              const bitIndex = wordIndex * 32 + bit;
+              const lightIndex = Math.floor(bitIndex / perLight);
+              if (lightIndex < capturedLights.length) {
+                const local = bitIndex - lightIndex * perLight;
+                const light = capturedLights[lightIndex]!;
+                const mip = Math.max(0, Math.min(vsmMipCount(axis) - 1, light.mipLevel));
+                const mipScale = 1 << mip;
+                const vx = Math.floor((local % axis) / mipScale);
+                const vy = Math.floor(Math.floor(local / axis) / mipScale);
+                const key = light.lightId + ":" + mip + ":" + vx + ":" + vy;
+                if (!seen.has(key)) {
+                  seen.add(key);
+                  requests.push({ lightId: light.lightId, mip, vx, vy });
+                }
+              }
+              bits &= bits - 1;
+            }
+          }
+          completedFeedbackRequests = requests;
+          hasCompletedFeedback = true;
+          if (typeof stage.buffer.unmap === "function") stage.buffer.unmap();
+          stage.busy = false;
+        }).catch(() => {
+          stage.busy = false;
+        });
+      });
+    }
+
     function writeUniforms(invViewProj: ArrayLike<number>, lights: VSMVirtualLight[]): void {
       const device = resolveDevice();
       if (!device || !uniformBuf) return;
@@ -1135,9 +1287,11 @@ interface VSMController {
       u32[17] = virtualPagesPerAxis >>> 0;
       u32[18] = poolPagesPerAxis >>> 0;
       u32[19] = VSM_PAGE_SIZE >>> 0;
+      u32[20] = vsmMipCount(virtualPagesPerAxis) >>> 0;
+      u32[21] = maxLights >>> 0;
       for (let i = 0; i < lCount; i++) {
         const l = lights[i]!;
-        const base = 20 + i * 20;
+        const base = 24 + i * 20;
         for (let k = 0; k < 16; k++) {
           f32[base + k] = l.viewProj[k] ?? (k % 5 === 0 ? 1 : 0);
         }
@@ -1185,6 +1339,7 @@ interface VSMController {
       pass.setBindGroup(0, cachedMarkBG);
       pass.dispatchWorkgroups(Math.ceil(Math.max(1, width) / 8), Math.ceil(Math.max(1, height) / 8), 1);
       pass.end();
+      scheduleRequestReadback(encoder, lights);
       markPassesRun++;
       if (markShaderMode === "subgroup") markSubgroupDispatches++;
       else markWorkgroupDispatches++;
@@ -1363,6 +1518,7 @@ interface VSMController {
       translateVirtualToPhysical: (lightId: number, virtualU: number, virtualV: number, mip = 0) =>
         alloc.translate(lightId, virtualU, virtualV, mip),
       writeFrameUniforms: writeUniforms,
+      feedbackRequests: () => ({ requests: completedFeedbackRequests, ready: hasCompletedFeedback }),
       getBindings,
       pageTableBuffer: () => pageTableBuf,
       physicalPoolView: () => poolView,
@@ -1382,9 +1538,16 @@ interface VSMController {
         if (poolTex && typeof poolTex.destroy === "function") poolTex.destroy();
         if (pageTableBuf && typeof pageTableBuf.destroy === "function") pageTableBuf.destroy();
         if (requestMaskBuf && typeof requestMaskBuf.destroy === "function") requestMaskBuf.destroy();
+        for (const stage of requestReadbackRing) {
+          if (stage.busy && typeof stage.buffer.unmap === "function") stage.buffer.unmap();
+          if (stage.buffer && typeof stage.buffer.destroy === "function") stage.buffer.destroy();
+        }
         if (uniformBuf && typeof uniformBuf.destroy === "function") uniformBuf.destroy();
         if (tileUniformBuf && typeof tileUniformBuf.destroy === "function") tileUniformBuf.destroy();
         poolTex = poolView = compSampler = pageTableBuf = requestMaskBuf = uniformBuf = tileUniformBuf = null;
+        requestReadbackRing = [];
+        completedFeedbackRequests = [];
+        hasCompletedFeedback = false;
         markLayout = markPipeline = rasterLayout = rasterPipeline = clearPipeline = null;
         tileBindGroups = [];
         cachedMarkBG = cachedMarkDepthView = null;
@@ -1787,7 +1950,9 @@ interface VSMController {
     }
 
     let requests: VSMPageRequest[] = Array.isArray(ctx.requests) ? ctx.requests : [];
+    const feedback = ctrl.feedbackRequests();
     if (!Array.isArray(ctx.requests) && typeof ctx.visiblePages === "function") requests = ctx.visiblePages(lights, alloc.stats());
+    else if (!Array.isArray(ctx.requests) && feedback.ready) requests = feedback.requests;
     else if (!Array.isArray(ctx.requests)) {
       const st = alloc.stats();
       const vAxis = st.virtualPagesPerAxis || VSM_VIRTUAL_PAGES_PER_AXIS;
