@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v0.67.0
+
+### Added
+
+- **Live Content-Gated WebGPU Frontier Chunks (`internal/scenechunks`, `scene`, `client/runtime/scene3d`):**
+  - Added four opt-in, content-gated lazy chunks with classic window-API bridges wired into deferred WebGPU pre-frame and post-frame dispatch hooks (zero eager bytes added on default routes):
+    - `bootstrap-feature-scene3d-sw-raster.js` — hybrid software compute rasterizer invoked before hardware VisBuffer rasterization.
+    - `bootstrap-feature-scene3d-visbuffer-tile.js` — VisBuffer tile classification and indirect material shading pass.
+    - `bootstrap-feature-scene3d-radiance-cascades.js` — Radiance Cascades global illumination feeding GI and path-tracer passes.
+    - `bootstrap-feature-scene3d-optics.js` — AgX and Khronos PBR Neutral tone mapping with display-gamut selection and glare hooks.
+  - Added typed Go scene properties, registry entries, live-wire tests covering classic bridge publication, controller/encoder fallback paths, hook ordering, and disabled-feature inertness.
+- **Selena Wave 34 Bindings (`scene/selenabuild`):**
+  - Added Go wrappers for Selena Wave 34 shader compilation and pipeline tooling (`VisBufferTileWGSL`, `VisBufferTileMetal`, `EmitComputeOpWGSL`, `EmitComputeOpMetal`, `BuildPipelineManifest`, `DiffPipelineManifests`, and `ManifestToWarmupJSON`) with Naga validation tests.
+- **Zero-CGO Darwin Native Metal Backend (`render/gpu/metal`):**
+  - Implemented dynamic `dlopen`/`dlsym`/`objc_msgSend` Metal framework bindings for Darwin `arm64` and `amd64` with zero `CGO_LDFLAGS`, safe headless VM handling, and cross-compile verification.
+- **Permanent Naga WGSL Certification & Live Browser Frontier Proof (`internal/runtimebundle`, `scripts`):**
+  - Added a permanent Naga WGSL certification test gate (`TestScene3DFrontierWGSLNagaCertification`) validating frontier WGSL shaders against Naga (explicitly skipping only the two `enable subgroups;` kernels pending upstream Naga subgroup support).
+  - Added a standalone Chromium WebGPU frontier proof script (`scripts/scene3d-frontier-browser-proof.mts`) verifying live shader compilation, pipeline creation, and AgX tone-map readback over a local secure HTTP context.
+
+### Fixed
+
+- **Wave 36 CI Stabilization & Wave 37 Shader Fixes:**
+  - Fixed five WGSL bugs caught by Naga certification across dual-Kawase bloom shaders (`peakCap` scope, missing contribution term, escaped newline joins) and the 2DGS surfel shader (dropped shadow visibility binding).
+  - Fixed WebGPU temporal upscaling Catmull-Rom/Lanczos-2 sampling, post-depth buffer sizing for 64-byte DOF parameters, multi-scatter BRDF shader hashing, path-tracer convergence, VSM dirty-page tracking, world-stream optional load context and baseline scoring, and pipeline IDB cache `schemaVersion` 3 expectations.
+  - Fixed inverse kinematics rotation frame conversion ($M^{-1}$ vs $M^{-T}$), shortest-arc Euler angle wrapping during pose interpolation, strict TypeScript coverage across Scene3D test suites, `netplay/webrtc` module tidying, WASM flagship build entrypoint, wire budgets for the three deferred Scene3D routes (`+0` eager bytes on all 11 routes), and ML GPU verification script type-stripping and splat focal scaling.
+
 ## v0.66.0
 
 ### Added
