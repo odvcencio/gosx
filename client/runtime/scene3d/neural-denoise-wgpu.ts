@@ -3,6 +3,16 @@
 // temporal neural reconstruction for pathtracer-wgpu.ts / gi-wgpu.ts.
 // Exposed via window.__gosx_scene3d_neural_denoise_api.
 
+interface TemporalVarianceGuidanceDescriptor {
+  varianceView: any;
+  reactiveView: any;
+  width: number;
+  height: number;
+  renderScale: number;
+  historyValid: boolean;
+  frameIndex: number;
+}
+
 function neuralShaderFeatures(device: any): { shaderF16: boolean; subgroups: boolean } {
   const features = device?.features;
   return {
@@ -56,6 +66,8 @@ function neuralDenoiseWGSL(
     "fn dnPreviousNormal(c: vec2i) -> vec4f { return textureLoad(prevNormalRoughTex, c, 0); }",
     "fn dnDepthMotion(c: vec2i) -> vec4f { return textureLoad(depthMotionTex, c, 0); }",
   ].join("\n"),
+  "@group(0) @binding(10) var temporalVarianceTex: texture_2d<f32>;",
+  "@group(0) @binding(11) var temporalReactiveTex: texture_2d<f32>;",
   "@group(0) @binding(6) var<storage, read> mlpWeights: array<u32>;",
   "@group(0) @binding(7) var outTex: texture_storage_2d<rgba16float, write>;",
   mlShaderWGSL([16, 32, 16, 4], features, false),
@@ -112,7 +124,17 @@ function neuralDenoiseWGSL(
   "        }",
   "    }",
   "    let mean = max((m1 - sMax) / 8.0, vec3f(0.0));",
-  "    let variance = max((m2 - sMax * sMax) / 8.0 - mean * mean, vec3f(0.0));",
+  "    var variance = max((m2 - sMax * sMax) / 8.0 - mean * mean, vec3f(0.0));",
+  "    var temporalReactive = 0.0;",
+  "    if (params.offsets1.z != 0u) {",
+  "        let guideDims = vec2i(textureDimensions(temporalVarianceTex));",
+  "        let guideCoord = clamp(vec2i(vec2f(coord) * vec2f(guideDims) / params.screenSize.xy), vec2i(0), guideDims - vec2i(1));",
+  "        let guide = textureLoad(temporalVarianceTex, guideCoord, 0);",
+  "        let reactiveDims = vec2i(textureDimensions(temporalReactiveTex));",
+  "        let reactiveCoord = clamp(vec2i(vec2f(coord) * vec2f(reactiveDims) / params.screenSize.xy), vec2i(0), reactiveDims - vec2i(1));",
+  "        temporalReactive = textureLoad(temporalReactiveTex, reactiveCoord, 0).r;",
+  "        variance = max(variance, vec3f(max(guide.b, 0.0) * max(dnLuma(mean), 0.01) * 0.1));",
+  "    }",
   "    let stddev = sqrt(variance);",
   "    let kClamp = max(params.blendParams.x, 1.0);",
   "    let clipLo = max(mean - kClamp * stddev, vec3f(0.0));",
@@ -170,7 +192,7 @@ function neuralDenoiseWGSL(
   "    feat[15] = length(motion);",
   "",
   "    let out4 = mlEvaluate(feat, params.offsets1.w != 0u);",
-  "    let wHist = select(clamp(dnSigmoid(out4[3]), params.blendParams.y, params.blendParams.z), 0.0, disocc > 0.5);",
+  "    let wHist = select(clamp(dnSigmoid(out4[3]), params.blendParams.y, params.blendParams.z), 0.0, disocc > 0.5) * (1.0 - clamp(temporalReactive, 0.0, 1.0) * 0.8);",
   "    let blended = mix(curFiltered, histDemod, wHist);",
   "    let residual = clamp(vec3f(out4[0], out4[1], out4[2]), vec3f(-0.25), vec3f(0.25)) * (1.0 - disocc * 0.8);",
   "    let resolved = max(blended + residual, vec3f(0.0)) * albedo;",
@@ -260,6 +282,7 @@ const WGSL_NEURAL_UPSCALE_2X = [
     const uData = new ArrayBuffer(64);
     const f32 = new Float32Array(uData), u32 = new Uint32Array(uData);
     let dirty = true;
+    let previousGuidanceEnabled = false;
 
     const loadWeights = (bytes: ArrayBuffer | ArrayBufferView) => {
       dirty = true;
@@ -287,15 +310,23 @@ const WGSL_NEURAL_UPSCALE_2X = [
         prevNormalRoughTex?: any;
         prevAlbedoView?: any;
         prevNormalRoughView?: any;
+        temporalGuidance?: TemporalVarianceGuidanceDescriptor | null;
         outputView: any;
         reset?: boolean;
       },
     ) => {
       if (disposed) return;
       const weightsBuf = weights.gpu();
+      const guidance = inputs.temporalGuidance;
+      const guidanceEnabled = guidance?.historyValid === true && !!guidance.varianceView && !!guidance.reactiveView;
+      if (guidanceEnabled !== previousGuidanceEnabled) {
+        previousGuidanceEnabled = guidanceEnabled;
+        dirty = true;
+      }
       if (dirty) {
         f32[0] = width; f32[1] = height; f32[2] = 1 / width; f32[3] = 1 / height;
         f32[4] = fireflyClamp; f32[5] = 0.05; f32[6] = 0.92; f32[7] = 0;
+        u32[14] = guidanceEnabled ? 1 : 0;
         u32[15] = weights.packed();
         // A command buffer can hold both the reset sample and later samples.
         // Distinct uniform ranges avoid the last queue write winning for both.
@@ -306,18 +337,23 @@ const WGSL_NEURAL_UPSCALE_2X = [
       }
       const prevAlbedo = inputs.prevAlbedoTex ?? inputs.prevAlbedoView ?? inputs.albedoView;
       const prevNormal = inputs.prevNormalRoughTex ?? inputs.prevNormalRoughView ?? inputs.normalRoughView;
+      const varianceView = guidanceEnabled ? guidance?.varianceView : inputs.noisyView;
+      const reactiveView = guidanceEnabled ? guidance?.reactiveView : inputs.noisyView;
       const offset = inputs.reset ? stride : 0;
       let cached = bindings.get(inputs.historyView);
       if (!cached || cached.noisyView !== inputs.noisyView || cached.outputView !== inputs.outputView ||
           cached.gbuffer !== inputs.gbuffer || cached.offset !== offset || cached.albedoView !== inputs.albedoView ||
           cached.normalRoughView !== inputs.normalRoughView || cached.depthMotionView !== inputs.depthMotionView ||
-          cached.prevAlbedo !== prevAlbedo || cached.prevNormal !== prevNormal) {
+          cached.prevAlbedo !== prevAlbedo || cached.prevNormal !== prevNormal ||
+          cached.temporalVarianceView !== varianceView || cached.temporalReactiveView !== reactiveView) {
         const entries = [
           { binding: 0, resource: { buffer: uniformBuf, offset, size: 64 } },
           { binding: 1, resource: inputs.noisyView },
           { binding: 2, resource: inputs.historyView },
           { binding: 6, resource: { buffer: weightsBuf } },
           { binding: 7, resource: inputs.outputView },
+          { binding: 10, resource: varianceView },
+          { binding: 11, resource: reactiveView },
         ];
         if (pathTracer) entries.push({ binding: 3, resource: { buffer: inputs.gbuffer } });
         else entries.push(
@@ -329,7 +365,7 @@ const WGSL_NEURAL_UPSCALE_2X = [
         );
         const group = device.createBindGroup({ label: "neural-denoise-bg", layout: bindGroupLayout, entries });
         if (!cached && bindings.size >= 2) bindings.clear();
-        cached = { ...inputs, prevAlbedo, prevNormal, offset, group };
+        cached = { ...inputs, prevAlbedo, prevNormal, offset, temporalVarianceView: varianceView, temporalReactiveView: reactiveView, group };
         bindings.set(inputs.historyView, cached);
       }
       const pass = encoder.beginComputePass({ label: "neural-denoise-pass" });

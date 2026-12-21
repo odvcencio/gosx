@@ -8,6 +8,22 @@ interface TAAUReactiveWeights {
   emissive?: number;
   foliage?: number;
   disocclusion?: number;
+  water?: number;
+  particles?: number;
+  splats?: number;
+}
+
+type TAAUBaseReactiveWeights = Required<Pick<TAAUReactiveWeights, "transparent" | "emissive" | "foliage" | "disocclusion">>;
+type TAAUHistoryFilter = "catmull-rom" | "lanczos2";
+
+interface TemporalVarianceGuidanceDescriptor {
+  varianceView: any;
+  reactiveView: any;
+  width: number;
+  height: number;
+  renderScale: number;
+  historyValid: boolean;
+  frameIndex: number;
 }
 
 interface TAAUReactiveMaskSample {
@@ -15,6 +31,9 @@ interface TAAUReactiveMaskSample {
   emissive?: number;
   foliage?: number;
   disocclusion?: number;
+  water?: number;
+  particles?: number;
+  splats?: number;
   lumaInstability?: number;
   coverage?: number;
 }
@@ -48,8 +67,8 @@ interface TAAUConfig {
   depthRejectDisocclusionBoost?: number;
   staticHistoryBoost?: number;
   rcasClampLimit?: number;
-  enableRCAS?: boolean;
   renderScale?: number;
+  historyFilter?: TAAUHistoryFilter;
 }
 
 interface TAAUFrameInput {
@@ -69,6 +88,9 @@ interface TAAUFrameInput {
   emissiveMaskView?: any;
   foliageMaskView?: any;
   disocclusionMaskView?: any;
+  waterMaskView?: any;
+  particlesMaskView?: any;
+  splatsMaskView?: any;
   reactiveWeights?: TAAUReactiveWeights;
   viewProjection?: ArrayLike<number>;
   projection?: ArrayLike<number>;
@@ -104,6 +126,7 @@ interface TAAUController {
   outputView: () => any; outputTexture: () => any;
   reactiveView: () => any;
   dilatedVelocityView: () => any;
+  temporalGuidance: () => TemporalVarianceGuidanceDescriptor | null;
   stats: () => Record<string, unknown>;
   dispose: () => void;
   isDisposed: () => boolean;
@@ -186,7 +209,53 @@ interface TAAUController {
     return { jitter, uvOffset: [jitter[0] * 0.5, -jitter[1] * 0.5] };
   }
 
-  const DEFAULT_REACTIVE_WEIGHTS: Required<TAAUReactiveWeights> = {
+  function computeTemporalUpscaleSettings(
+    outputWidth: number,
+    outputHeight: number,
+    renderScale?: number,
+    historyFilter?: TAAUHistoryFilter
+  ): ReturnType<typeof computeScaledDimensions> & { historyFilter: TAAUHistoryFilter } {
+    const dimensions = computeScaledDimensions(outputWidth, outputHeight, renderScale);
+    return {
+      ...dimensions,
+      historyFilter: historyFilter === "lanczos2" ? "lanczos2" : "catmull-rom",
+    };
+  }
+
+  function computeHaltonJitterMatrix(
+    frameIndex: number,
+    phases: number,
+    renderWidth: number,
+    renderHeight: number
+  ): Float32Array {
+    const jitter = haltonJitter(frameIndex, phases, renderWidth, renderHeight);
+    const matrix = new Float32Array(16);
+    matrix[0] = 1; matrix[5] = 1; matrix[10] = 1; matrix[15] = 1;
+    matrix[12] = jitter[0]; matrix[13] = jitter[1];
+    return matrix;
+  }
+
+  function createTemporalVarianceGuidanceDescriptor(
+    varianceView: any,
+    reactiveView: any,
+    width: number,
+    height: number,
+    renderScale: number,
+    historyValid: boolean,
+    frameIndex: number
+  ): TemporalVarianceGuidanceDescriptor {
+    return {
+      varianceView,
+      reactiveView,
+      width: Math.max(1, width | 0),
+      height: Math.max(1, height | 0),
+      renderScale: Math.max(0.5, Math.min(1, Number.isFinite(renderScale) ? renderScale : 1)),
+      historyValid,
+      frameIndex: Math.max(0, frameIndex | 0),
+    };
+  }
+
+  const DEFAULT_REACTIVE_WEIGHTS: TAAUBaseReactiveWeights = {
     transparent: 1.0,
     emissive: 0.75,
     foliage: 0.85,
@@ -207,7 +276,7 @@ interface TAAUController {
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
   }
 
-  function resolveReactiveWeights(cfg?: TAAUConfig, override?: TAAUReactiveWeights): Required<TAAUReactiveWeights> {
+  function resolveReactiveWeights(cfg?: TAAUConfig, override?: TAAUReactiveWeights): TAAUBaseReactiveWeights {
     return {
       transparent: clampReactiveScale(
         override?.transparent ?? cfg?.reactiveWeights?.transparent ?? cfg?.transparentReactiveWeight,
@@ -232,18 +301,27 @@ interface TAAUController {
     sample: TAAUReactiveMaskSample,
     weights?: TAAUReactiveWeights,
     globalWeight = 1.0
-  ): { reactive: number; authored: number; instability: number } {
+    ): { reactive: number; authored: number; instability: number; channels: { water: number; particles: number; splats: number; foliage: number; disocclusion: number }; historyClamp: number } {
     const w = resolveReactiveWeights(undefined, weights);
     const transp = clamp01(sample.transparent) * w.transparent;
     const emis = clamp01(sample.emissive) * w.emissive;
     const fol = clamp01(sample.foliage) * w.foliage;
     const disocc = clamp01(sample.disocclusion) * w.disocclusion;
-    const authored = Math.max(0, Math.min(1, Math.max(transp, emis, fol, disocc)));
+    const channels = {
+      water: clamp01(sample.water) * clampReactiveScale(weights?.water, w.transparent),
+      particles: clamp01(sample.particles) * clampReactiveScale(weights?.particles, w.emissive),
+      splats: clamp01(sample.splats) * clampReactiveScale(weights?.splats, w.foliage),
+      foliage: fol,
+      disocclusion: disocc,
+    };
+    const authored = Math.max(0, Math.min(1, Math.max(transp, emis, fol, disocc,
+      channels.water, channels.particles, channels.splats)));
     const instability = clamp01(sample.lumaInstability);
     const coverage = clamp01(sample.coverage);
     const g = clampReactiveScale(globalWeight, 1.0);
     const reactive = Math.max(0, Math.min(1, Math.max(authored, coverage, instability * 0.65) * g));
-    return { reactive, authored, instability };
+    const historyClamp = Math.max(channels.water, channels.particles, channels.splats, channels.foliage, channels.disocclusion);
+    return { reactive, authored, instability, channels, historyClamp };
   }
 
   function computeScaleAwareDepthRejection(
@@ -302,7 +380,7 @@ interface TAAUController {
   const WGSL_TAAU_PARAMS = "struct TAAUParams { invViewProj: mat4x4f, prevViewProj: mat4x4f, renderSize: vec4f, outputSize: vec4f, jitter: vec4f, settings: vec4f, flags: vec4u, rcasParams: vec4f, reactiveWeights: vec4f, depthRejectParams: vec4f, };";
   const WGSL_TAAU_REACTIVE_MASK_CS = `${WGSL_TAAU_PARAMS}
 @group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var colorTex: texture_2d<f32>; @group(0) @binding(2) var velT: texture_2d<f32>; @group(0) @binding(3) var authTex: texture_2d<f32>; @group(0) @binding(4) var pLum: texture_2d<f32>; @group(0) @binding(5) var outR: texture_storage_2d<rgba8unorm, write>; @group(0) @binding(6) var smp: sampler;
-@group(0) @binding(7) var transparentTex: texture_2d<f32>; @group(0) @binding(8) var emissiveTex: texture_2d<f32>; @group(0) @binding(9) var foliageTex: texture_2d<f32>; @group(0) @binding(10) var disocclusionTex: texture_2d<f32>;
+@group(0) @binding(7) var transparentTex: texture_2d<f32>; @group(0) @binding(8) var emissiveTex: texture_2d<f32>; @group(0) @binding(9) var foliageTex: texture_2d<f32>; @group(0) @binding(10) var disocclusionTex: texture_2d<f32>; @group(0) @binding(11) var waterTex: texture_2d<f32>; @group(0) @binding(12) var particlesTex: texture_2d<f32>; @group(0) @binding(13) var splatsTex: texture_2d<f32>;
 fn tLuma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 @compute @workgroup_size(8, 8, 1) fn buildReactiveMask(@builtin(global_invocation_id) gid: vec3u) {
 let dm = textureDimensions(colorTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; } let px = vec2i(gid.xy);
@@ -318,6 +396,9 @@ var transp = select(0.0, clamp((vel.a - 1.5) * 2.0, 0.0, 1.0), vel.a > 1.5);
 var emis = 0.0;
 var fol = 0.0;
 var disocc = 0.0;
+var water = 0.0;
+var particles = 0.0;
+var splats = 0.0;
 if ((params.flags.z & 1u) != 0u) {
   let rd = vec2i(textureDimensions(authTex));
   let packed = textureLoad(authTex, clamp(px, vec2i(0), rd - vec2i(1)), 0);
@@ -332,13 +413,20 @@ if ((params.flags.z & 4u) != 0u) { let td = vec2i(textureDimensions(transparentT
 if ((params.flags.z & 8u) != 0u) { let ed = vec2i(textureDimensions(emissiveTex)); emis = max(emis, textureLoad(emissiveTex, clamp(px, vec2i(0), ed - vec2i(1)), 0).r); }
 if ((params.flags.z & 16u) != 0u) { let fd = vec2i(textureDimensions(foliageTex)); fol = max(fol, textureLoad(foliageTex, clamp(px, vec2i(0), fd - vec2i(1)), 0).r); }
 if ((params.flags.z & 32u) != 0u) { let dd = vec2i(textureDimensions(disocclusionTex)); disocc = max(disocc, textureLoad(disocclusionTex, clamp(px, vec2i(0), dd - vec2i(1)), 0).r); }
-let auth = clamp(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), 0.0, 1.0);
+if ((params.flags.z & 64u) != 0u) { let wd = vec2i(textureDimensions(waterTex)); water = max(water, textureLoad(waterTex, clamp(px, vec2i(0), wd - vec2i(1)), 0).r); }
+if ((params.flags.z & 128u) != 0u) { let pd = vec2i(textureDimensions(particlesTex)); particles = max(particles, textureLoad(particlesTex, clamp(px, vec2i(0), pd - vec2i(1)), 0).r); }
+if ((params.flags.z & 256u) != 0u) { let sd = vec2i(textureDimensions(splatsTex)); splats = max(splats, textureLoad(splatsTex, clamp(px, vec2i(0), sd - vec2i(1)), 0).r); }
+let auth = clamp(max(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), max(max(water * params.reactiveWeights.x, particles * params.reactiveWeights.y), splats * params.reactiveWeights.z)), 0.0, 1.0);
 // Partial coverage and rapidly changing luminance must favor the current surface.
 let coverage = 1.0 - clamp(center.a, 0.0, 1.0);
 let reactive = clamp(max(max(auth, coverage), inst * 0.65) * params.settings.z, 0.0, 1.0);
 textureStore(outR, px, vec4f(reactive, auth, inst, confidence)); }`;
-  const WGSL_TAAU_DILATE_VELOCITY_CS = `${WGSL_TAAU_PARAMS}
-@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var depthTex: texture_depth_2d; @group(0) @binding(2) var velT: texture_2d<f32>; @group(0) @binding(3) var outV: texture_storage_2d<rgba16float, write>;
+  const WGSL_TAAU_REACTIVE_MASK_BASE_CS = WGSL_TAAU_REACTIVE_MASK_CS
+    .replace(/@group\(0\) @binding\(11\)[^\n]*/, "")
+    .replace(/var water = 0\.0;\nvar particles = 0\.0;\nvar splats = 0\.0;\n/, "")
+    .replace(/if \(\(params\.flags\.z & 64u\)[^\n]*\nif \(\(params\.flags\.z & 128u\)[^\n]*\nif \(\(params\.flags\.z & 256u\)[^\n]*\n/, "")
+    .replace("let auth = clamp(max(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), max(max(water * params.reactiveWeights.x, particles * params.reactiveWeights.y), splats * params.reactiveWeights.z)), 0.0, 1.0);", "let auth = clamp(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), 0.0, 1.0);");
+  const WGSL_TAAU_DILATE_VELOCITY_CS = `${WGSL_TAAU_PARAMS}\n@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var depthTex: texture_depth_2d; @group(0) @binding(2) var velT: texture_2d<f32>; @group(0) @binding(3) var outV: texture_storage_2d<rgba16float, write>;\n
 @compute @workgroup_size(8, 8, 1) fn dilateVelocity(@builtin(global_invocation_id) gid: vec3u) {
 let dm = textureDimensions(depthTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; } let px = vec2i(gid.xy); var bd = 1.0; var bo = vec2i(0);
 for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let d = textureLoad(depthTex, clamp(px + vec2i(dx, dy), vec2i(0), vec2i(dm) - vec2i(1)), 0); if (d < bd) { bd = d; bo = vec2i(dx, dy); } } }
@@ -360,7 +448,8 @@ textureStore(outV, px, vec4f(mv, bd, mv0.a)); }`;
 var<workgroup> tileYCoCg: array<vec4f, 100>;
 fn toYCoCg(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), c.r * 0.5 - c.b * 0.5, -c.r * 0.25 + c.g * 0.5 - c.b * 0.25); }
 fn fromYCoCg(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
-fn sHistCR(uv: vec2f, sz: vec2f) -> vec4f { let px = uv * sz - 0.5; let bs = floor(px); let f = px - bs; let f2 = f * f; let w0 = 0.5 * f * (-1.0 + f * (2.0 - f)); let w1 = 1.0 + f2 * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = 0.5 * f2 * (f - 1.0); let md = w1 + w2; let lo = (bs - 0.5) / sz; let hi = (bs + 2.5) / sz; let ct = (bs + 0.5 + w2 / max(md, vec2f(1e-5))) / sz; let cw = md.x * md.y; let sd = vec4f(w0.x * md.y, w3.x * md.y, md.x * w0.y, md.x * w3.y); let sm = textureSampleLevel(hTex, smp, ct, 0.0) * cw + textureSampleLevel(hTex, smp, vec2f(lo.x, ct.y), 0.0) * sd.x + textureSampleLevel(hTex, smp, vec2f(hi.x, ct.y), 0.0) * sd.y + textureSampleLevel(hTex, smp, vec2f(ct.x, lo.y), 0.0) * sd.z + textureSampleLevel(hTex, smp, vec2f(ct.x, hi.y), 0.0) * sd.w; return sm / max(cw + dot(sd, vec4f(1.0)), 1e-5); }
+fn lanczosWeight(x: f32) -> f32 { let ax = abs(x); if (ax < 1e-4) { return 1.0; } if (ax >= 2.0) { return 0.0; } let px = 3.14159265 * x; return (sin(px) / px) * (sin(px * 0.5) / (px * 0.5)); }
+fn sHistLanczos2(uv: vec2f, sz: vec2f) -> vec4f { let px = uv * sz - 0.5; let base = vec2i(floor(px)); let dims = vec2i(sz) - vec2i(1); var sum = vec4f(0.0); var total = 0.0; for (var dy = -1; dy <= 2; dy++) { for (var dx = -1; dx <= 2; dx++) { let d = vec2f(dx, dy) - (px - vec2f(base)); let weight = lanczosWeight(d.x) * lanczosWeight(d.y); sum += textureLoad(hTex, clamp(base + vec2i(dx, dy), vec2i(0), dims), 0) * weight; total += weight; } } return sum / max(total, 1e-5); }
 fn clipAABB(mn: vec3f, mx: vec3f, pr: vec3f) -> vec3f { let ct = 0.5 * (mx + mn); let vc = pr - ct; let au = abs(vc / (0.5 * (mx - mn) + vec3f(1e-5))); let ma = max(au.x, max(au.y, au.z)); if (ma > 1.0) { return ct + vc / ma; } return pr; }
 @compute @workgroup_size(8, 8, 1) fn accumulateTAAU(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_id) lid: vec3u, @builtin(local_invocation_index) lidx: u32, @builtin(workgroup_id) wgid: vec3u) {
 let rD = vec2i(textureDimensions(colorTex)); let oD = vec2i(i32(params.outputSize.x), i32(params.outputSize.y)); let wgO = vec2i((vec2f(vec2i(wgid.xy) * 8) * params.outputSize.zw) * params.renderSize.xy) - vec2i(1);
@@ -392,6 +481,7 @@ if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) 
   if (depthMatched) {
     var hSample: vec4f;
     if (any(historyPixel != candidate)) { hSample = textureLoad(hTex, historyPixel, 0); }
+    else if (params.rcasParams.w > 0.5) { hSample = sHistLanczos2(pUV, params.outputSize.xy); }
     else { hSample = sHistCR(pUV, params.outputSize.xy); }
     let hc = max(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(hSample.rgb, vec3f(0.0))))), vec3f(0.0));
     let alphaDelta = clamp(abs(hSample.a - cSample.a) * 4.0, 0.0, 1.0);
@@ -403,7 +493,7 @@ if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) 
     res = (cS * kC + hc * kH) / max(kC + kH, 1e-4); resA = mix(cSample.a, hSample.a, bw); cf = min(1.0 - rct, rD2.a + 0.2);
   }
 }
-textureStore(outH, oPx, vec4f(res, resA)); textureStore(outL, oPx, vec4f(log2(max(dot(res, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)), cf, 0.0, 1.0)); textureStore(outDepth, oPx, vec4f(historyDepth, 0.0, 0.0, 1.0)); }`;
+textureStore(outH, oPx, vec4f(res, resA)); textureStore(outL, oPx, vec4f(log2(max(dot(res, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)), cf, rD2.b, 1.0)); textureStore(outDepth, oPx, vec4f(historyDepth, 0.0, 0.0, 1.0)); }`;
   const WGSL_TAAU_RCAS_CS = `${WGSL_TAAU_PARAMS}
 @group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var inTex: texture_2d<f32>; @group(0) @binding(2) var outTex: texture_storage_2d<rgba16float, write>;
 fn rLuma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
@@ -492,6 +582,8 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
 
     let reactiveLayout: any = null;
     let reactivePipeline: any = null;
+    let reactiveAdvancedLayout: any = null;
+    let reactiveAdvancedPipeline: any = null;
     let dilateLayout: any = null;
     let dilatePipeline: any = null;
     let accumLayout: any = null;
@@ -542,6 +634,24 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       bgCache[slot] = { layout, res: res.slice(), bg };
       return bg;
     }
+    function ensureAdvancedReactivePipeline(device: any): void {
+      if (reactiveAdvancedLayout) return;
+      const uniform = { buffer: { type: "uniform" } }, sampled = { texture: { sampleType: "float" } };
+      const entries = [uniform, sampled, sampled, sampled, sampled,
+        { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} },
+        sampled, sampled, sampled, sampled, sampled, sampled, sampled];
+      reactiveAdvancedLayout = device.createBindGroupLayout({
+        label: labelPrefix + "reactive-advanced-bgl",
+        entries: entries.map((entry, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, ...entry })),
+      });
+      const module = device.createShaderModule({ label: labelPrefix + "reactive-advanced-wgsl", code: WGSL_TAAU_REACTIVE_MASK_CS });
+      reactiveAdvancedPipeline = device.createComputePipeline({
+        label: labelPrefix + "reactive-advanced-pipe",
+        layout: device.createPipelineLayout({ bindGroupLayouts: [reactiveAdvancedLayout] }),
+        compute: { module, entryPoint: "buildReactiveMask" },
+      });
+    }
+
     const paramBufData = new ArrayBuffer(256), paramBufF32 = new Float32Array(paramBufData), paramBufU32 = new Uint32Array(paramBufData);
     let paramBufRes: any = null;
 
@@ -592,7 +702,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
           destroyTargets();
           paramBuf?.destroy?.();
           paramBuf = paramBufRes = linearSampler = null;
-          reactiveLayout = reactivePipeline = dilateLayout = dilatePipeline = null;
+          reactiveLayout = reactivePipeline = reactiveAdvancedLayout = reactiveAdvancedPipeline = null;
           accumLayout = accumPipeline = rcasLayout = rcasPipeline = null;
           msaaDepthResolveLayout = msaaDepthResolvePipeline = null;
         }
@@ -621,7 +731,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       };
       const uniform = { buffer: { type: "uniform" } }, sampled = { texture: { sampleType: "float" } };
       const storage = { storageTexture: { access: "write-only", format: "rgba16float" } };
-      if (!reactiveLayout) [reactiveLayout, reactivePipeline] = mkComp("reactive", [uniform, sampled, sampled, sampled, sampled, { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} }, sampled, sampled, sampled, sampled], WGSL_TAAU_REACTIVE_MASK_CS, "buildReactiveMask");
+      if (!reactiveLayout) [reactiveLayout, reactivePipeline] = mkComp("reactive", [uniform, sampled, sampled, sampled, sampled, { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} }, sampled, sampled, sampled, sampled], WGSL_TAAU_REACTIVE_MASK_BASE_CS, "buildReactiveMask");
       if (!dilateLayout) [dilateLayout, dilatePipeline] = mkComp("dilate", [uniform, { texture: { sampleType: "depth" } }, sampled, storage], WGSL_TAAU_DILATE_VELOCITY_CS, "dilateVelocity");
       if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [uniform, sampled, sampled, sampled, sampled, { sampler: {} }, storage, storage, sampled, storage], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
       if (!rcasLayout) [rcasLayout, rcasPipeline] = mkComp("rcas", [uniform, sampled, storage], WGSL_TAAU_RCAS_CS, "sharpenRCAS");
@@ -664,9 +774,10 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     function beginFrame(frame: TAAUFrameInput) {
       active = false;
       pending.at = NaN;
-      const dims = computeScaledDimensions(frame.outputWidth || frame.width || frame.renderWidth || 1,
+      const dims = computeTemporalUpscaleSettings(frame.outputWidth || frame.width || frame.renderWidth || 1,
         frame.outputHeight || frame.height || frame.renderHeight || 1,
-        frame.renderScale ?? frame.config?.renderScale ?? frame.bundle?.environment?.taau?.renderScale);
+        frame.renderScale ?? frame.config?.renderScale ?? frame.bundle?.environment?.taau?.renderScale,
+        frame.config?.historyFilter);
       // A reduced viewport already includes the pixel cap and render scale.
       const width = frame.renderWidth || Math.min(frame.width || dims.outputWidth, dims.outputWidth);
       const height = frame.renderHeight || Math.min(frame.height || dims.outputHeight, dims.outputHeight);
@@ -741,7 +852,10 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
         (frame.transparentMaskView ? 4 : 0) |
         (frame.emissiveMaskView ? 8 : 0) |
         (frame.foliageMaskView ? 16 : 0) |
-        (frame.disocclusionMaskView ? 32 : 0);
+        (frame.disocclusionMaskView ? 32 : 0) |
+        (frame.waterMaskView ? 64 : 0) |
+        (frame.particlesMaskView ? 128 : 0) |
+        (frame.splatsMaskView ? 256 : 0);
       lastReactiveWeights = rWeights;
       lastDepthRejection = depthReject;
       lastReactiveMaskFlags = maskFlags;
@@ -754,7 +868,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       f32[40] = currJitter[0]; f32[41] = currJitter[1]; f32[42] = prevJitter[0]; f32[43] = prevJitter[1];
       f32[44] = cfg.historyWeight ?? 0.92; f32[45] = cfg.clampGamma ?? 1; f32[46] = cfg.reactiveWeight ?? 1; f32[47] = cfg.depthThreshold ?? 0.01;
       u32[48] = historyValid ? 1 : 0; u32[49] = ow > rw || oh > rh ? 1 : 0; u32[50] = maskFlags >>> 0; u32[51] = frameIndex >>> 0;
-      f32[52] = cfg.sharpness ?? 0.6; f32[53] = cfg.rcasClampLimit ?? 0.25; f32[54] = computeMipBias(rw, ow); f32[55] = 0;
+      f32[52] = cfg.sharpness ?? 0.6; f32[53] = cfg.rcasClampLimit ?? 0.25; f32[54] = computeMipBias(rw, ow); f32[55] = cfg.historyFilter === "lanczos2" ? 1 : 0;
       f32[56] = rWeights.transparent; f32[57] = rWeights.emissive; f32[58] = rWeights.foliage; f32[59] = rWeights.disocclusion;
       f32[60] = depthReject.effectiveThreshold; f32[61] = depthReject.scaleFactor; f32[62] = depthReject.disocclusionBoost; f32[63] = depthReject.staticHistoryBoost;
       device.queue.writeBuffer(paramBuf, 0, paramBufData);
@@ -773,15 +887,27 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       };
       const pb = paramBufRes || (paramBufRes = { buffer: paramBuf });
       runPass("dilate", "dilate", dilatePipeline, dilateLayout, [pb, resolvedDepth, velView, dilatedVelViewObj], rw, rh);
-      runPass("reactive", "reactive:" + prevIdx, reactivePipeline, reactiveLayout, [
+      const advancedMasks = !!(frame.waterMaskView || frame.particlesMaskView || frame.splatsMaskView);
+      let reactivePassLayout = reactiveLayout;
+      let reactivePassPipeline = reactivePipeline;
+      const reactiveResources = [
         pb, frame.colorView, dilatedVelViewObj, frame.reactiveView || fallbackReactiveViewObj, lumaViews[prevIdx], reactiveViewObj, linearSampler,
         frame.transparentMaskView || fallbackReactiveViewObj,
         frame.emissiveMaskView || fallbackReactiveViewObj,
         frame.foliageMaskView || fallbackReactiveViewObj,
         frame.disocclusionMaskView || fallbackReactiveViewObj,
-      ], rw, rh);
+      ];
+      if (advancedMasks) {
+        ensureAdvancedReactivePipeline(device);
+        reactivePassLayout = reactiveAdvancedLayout;
+        reactivePassPipeline = reactiveAdvancedPipeline;
+        reactiveResources.push(frame.waterMaskView || fallbackReactiveViewObj,
+          frame.particlesMaskView || fallbackReactiveViewObj, frame.splatsMaskView || fallbackReactiveViewObj);
+      }
+      runPass("reactive", "reactive:" + prevIdx + (advancedMasks ? ":advanced" : ""), reactivePassPipeline,
+        reactivePassLayout, reactiveResources, rw, rh);
       runPass("accumulate", "accum:" + dstIdx, accumPipeline, accumLayout, [pb, frame.colorView, historyViews[prevIdx], dilatedVelViewObj, reactiveViewObj, linearSampler, historyViews[dstIdx], lumaViews[dstIdx], depthHistoryViews[prevIdx], depthHistoryViews[dstIdx]], ow, oh);
-      if (cfg.enableRCAS !== false && (cfg.sharpness ?? 0.6) > 0) {
+      if ((cfg as any).enableRCAS !== false && (cfg.sharpness ?? 0.6) > 0) {
         runPass("rcas", "rcas:" + dstIdx, rcasPipeline, rcasLayout, [pb, historyViews[dstIdx], rcasViewObj], ow, oh);
         finalOutputView = rcasViewObj; finalOutputTexture = rcasTex;
       } else {
@@ -807,6 +933,10 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       outputView: () => active ? finalOutputView : null, outputTexture: () => active ? finalOutputTexture : null,
       reactiveView: () => active ? reactiveViewObj : null,
       dilatedVelocityView: () => active ? dilatedVelViewObj : null,
+      temporalGuidance: () => active && historyValid
+        ? createTemporalVarianceGuidanceDescriptor(lumaViews[(historyIdx + 1) % 2], reactiveViewObj, outputW, outputH,
+          renderW / Math.max(1, outputW), true, frameIndex - 1)
+        : null,
       stats: () => ({
         taaActive: +active, taauActive: +active, taaHistoryValid: +historyValid,
         taaResets: resets, taaResetReason: lastResetReason, taaUpscaled: +(outputW > renderW || outputH > renderH), taaJitterPhases: phases,
@@ -884,6 +1014,9 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     computeJitterPhases,
     computeMipBias,
     computeScaledDimensions,
+    computeTemporalUpscaleSettings,
+    computeHaltonJitterMatrix,
+    createTemporalVarianceGuidanceDescriptor,
     DEFAULT_REACTIVE_WEIGHTS,
     resolveReactiveWeights,
     computeReactiveMaskValue,

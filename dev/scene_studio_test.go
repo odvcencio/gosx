@@ -87,8 +87,14 @@ func TestSceneStudioFrontierPacks(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if len(response) != 4 || response[0].Name != "hdr" || response[0].Module != "hdr" || response[3].Name != "hair" {
-		t.Fatalf("frontier packs = %#v", response)
+	want := []string{"hdr", "volumetrics", "splats", "hair", "layers", "clouds"}
+	if len(response) != len(want) {
+		t.Fatalf("frontier packs = %#v; want %v", response, want)
+	}
+	for i, name := range want {
+		if response[i].Name != name || response[i].Module != name {
+			t.Errorf("frontier pack %d = %#v; want name/module %q", i, response[i], name)
+		}
 	}
 }
 

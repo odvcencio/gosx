@@ -97,6 +97,47 @@ interface HairSSSController {
   isDisposed: () => boolean;
 }
 
+interface SSSDualLobeConfig {
+  numSamples?: number;
+  narrowWeight?: number;
+  wideWeight?: number;
+  narrowStrength?: [number, number, number];
+  wideStrength?: [number, number, number];
+  narrowFalloff?: [number, number, number];
+  wideFalloff?: [number, number, number];
+}
+
+interface DualLobeSSSKernel {
+  sampleCount: number;
+  narrowWeight: number;
+  wideWeight: number;
+  narrowKernel: Float32Array;
+  wideKernel: Float32Array;
+}
+
+interface HairSSSIntegrationDescriptor {
+  readonly version: 1;
+  readonly visBuffer: {
+    readonly depthInput: "depth";
+    readonly normalRoughnessInput: "normalRoughness";
+    readonly diffuseAlbedoInput: "diffuseAlbedo";
+    readonly hairSSSMask: "normalRoughness.a";
+    readonly diffuseOutput: "diffuseLighting";
+  };
+  readonly forward: {
+    readonly positionAttribute: "position";
+    readonly tangentAttribute: "tangent";
+    readonly viewDirection: "viewDirection";
+    readonly lightDirection: "lightDirection";
+    readonly hairMaterial: "HairMaterialParams";
+  };
+  readonly hooks: {
+    readonly dualLobeSSS: "gosxDualLobeSSS";
+    readonly dualLobeKernel: "computeSeparableDualLobeSSSKernel";
+    readonly marschnerHair: "marschnerHairBSDF";
+  };
+}
+
 (function () {
   const LTC_LUT_SIZE = 64;
   const SSS_MAX_SAMPLES = 15;
@@ -354,6 +395,32 @@ interface HairSSSController {
       out[i * 4 + 2] = isCenter ? (1 - strength[2]) + strength[2] * nb : strength[2] * nb;
     }
     return out;
+  }
+
+  function computeSeparableDualLobeSSSKernel(config: SSSDualLobeConfig = {}): DualLobeSSSKernel {
+    const sampleCount = Math.max(3, Math.min(SSS_MAX_SAMPLES, (config.numSamples ?? 11) | 1));
+    const rawNarrow = Number.isFinite(config.narrowWeight) ? Math.max(0, config.narrowWeight!) : 0.65;
+    const rawWide = Number.isFinite(config.wideWeight) ? Math.max(0, config.wideWeight!) : 0.35;
+    const totalWeight = rawNarrow + rawWide;
+    const narrowWeight = totalWeight > 1e-6 ? rawNarrow / totalWeight : 1;
+    const wideWeight = totalWeight > 1e-6 ? rawWide / totalWeight : 0;
+    const defaultStrength: [number, number, number] = [0.48, 0.41, 0.28];
+    const defaultFalloff: [number, number, number] = [1.0, 0.37, 0.3];
+    return {
+      sampleCount,
+      narrowWeight,
+      wideWeight,
+      narrowKernel: computeSeparableSSSKernel(
+        sampleCount,
+        config.narrowStrength ?? defaultStrength,
+        config.narrowFalloff ?? [0.35, 0.16, 0.1]
+      ),
+      wideKernel: computeSeparableSSSKernel(
+        sampleCount,
+        config.wideStrength ?? defaultStrength,
+        config.wideFalloff ?? defaultFalloff
+      ),
+    };
   }
 
   // Chiang 2016 physical melanin -> absorption coefficient mapping.
@@ -740,6 +807,15 @@ interface HairSSSController {
     "        wNorm += max(k.rgb, vec3f(1e-5));",
     "    }",
     "    textureStore(outputColorTex, px, vec4f(max(accum / max(wNorm, vec3f(1e-4)), vec3f(0.0)), centerColor.a));",
+    "}",
+  ].join("\n");
+
+  const WGSL_SSS_DUAL_LOBE_HOOKS = [
+    "fn gosxDualLobeSSS(baseColor: vec3f, narrowColor: vec3f, wideColor: vec3f, lobeWeights: vec2f, mask: f32) -> vec3f {",
+    "    let weights = max(lobeWeights, vec2f(0.0));",
+    "    let totalWeight = max(weights.x + weights.y, 1e-5);",
+    "    let blurred = (narrowColor * weights.x + wideColor * weights.y) / totalWeight;",
+    "    return mix(baseColor, blurred, clamp(mask, 0.0, 1.0));",
     "}",
   ].join("\n");
 
@@ -1723,6 +1799,29 @@ interface HairSSSController {
     };
   }
 
+  const HAIR_SSS_INTEGRATION_DESCRIPTOR: HairSSSIntegrationDescriptor = Object.freeze({
+    version: 1,
+    visBuffer: {
+      depthInput: "depth",
+      normalRoughnessInput: "normalRoughness",
+      diffuseAlbedoInput: "diffuseAlbedo",
+      hairSSSMask: "normalRoughness.a",
+      diffuseOutput: "diffuseLighting",
+    },
+    forward: {
+      positionAttribute: "position",
+      tangentAttribute: "tangent",
+      viewDirection: "viewDirection",
+      lightDirection: "lightDirection",
+      hairMaterial: "HairMaterialParams",
+    },
+    hooks: {
+      dualLobeSSS: "gosxDualLobeSSS",
+      dualLobeKernel: "computeSeparableDualLobeSSSKernel",
+      marschnerHair: "marschnerHairBSDF",
+    },
+  } as const);
+
   (window as any).__gosx_scene3d_hair_sss_wgpu_api = {
     LTC_LUT_SIZE,
     SSS_MAX_SAMPLES,
@@ -1731,9 +1830,12 @@ interface HairSSSController {
     WGSL_LTC_AREA_LIGHT_PASS_CS,
     WGSL_DIFFUSE_TRANSMISSION_WGSL,
     WGSL_SSS_SEPARABLE_CS,
+    WGSL_SSS_DUAL_LOBE_HOOKS,
     WGSL_MARSCHNER_HAIR_WGSL,
+    HAIR_SSS_INTEGRATION_DESCRIPTOR,
     generateLTCLUTData,
     computeSeparableSSSKernel,
+    computeSeparableDualLobeSSSKernel,
     hairMelaninToAbsorption,
     buildHairRibbonMesh,
     packAreaLights,

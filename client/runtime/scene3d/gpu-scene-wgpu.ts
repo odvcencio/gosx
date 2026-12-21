@@ -96,7 +96,7 @@ interface GPUSceneHostController {
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
   counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; dispatchVec4Offset?: number; };
-  stats: () => Record<string, unknown>;
+  stats: () => Record<string, unknown>; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void }) => boolean;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -761,6 +761,39 @@ interface GPUSceneHostController {
 
   // Stateful GPUScene host closure anchored cleanly at line 625.
   // Heavy helpers live below the closure within default function budgets.
+  type GPUSceneSurvivorCandidate = { screenExtentPx: number; triangleCount?: number };
+  type GPUSceneSurvivorPartition<T extends GPUSceneSurvivorCandidate = GPUSceneSurvivorCandidate> = {
+    hwClusters: T[];
+    swClusters: T[];
+    thresholdPx: number;
+    swTriangleCount: number;
+    indirectArgs: Uint32Array;
+  };
+
+  function partitionGPUSceneSurvivors<T extends GPUSceneSurvivorCandidate>(
+    clusters: T[],
+    thresholdPx = 4,
+  ): GPUSceneSurvivorPartition<T> {
+    const limit = Number.isFinite(thresholdPx) ? Math.max(0, thresholdPx) : 4;
+    const hwClusters: T[] = [];
+    const swClusters: T[] = [];
+    let swTriangleCount = 0;
+    for (const cluster of clusters) {
+      if (Number.isFinite(cluster.screenExtentPx) && cluster.screenExtentPx > limit) hwClusters.push(cluster);
+      else {
+        swClusters.push(cluster);
+        swTriangleCount += Math.max(0, Math.floor(cluster.triangleCount ?? 1));
+      }
+    }
+    return {
+      hwClusters,
+      swClusters,
+      thresholdPx: limit,
+      swTriangleCount,
+      indirectArgs: new Uint32Array([Math.ceil(swTriangleCount / 64), 1, 1]),
+    };
+  }
+
   function createGPUSceneHost(resources: any): GPUSceneHostController {
     const st: any = {
       resources,
@@ -788,6 +821,12 @@ interface GPUSceneHostController {
       meshletCount: 0,
       materialCount: 0,
       totalClusterDraws: 0,
+      swIndirectArgsBuf: null,
+      swClusterDraws: 0,
+      hwClusterDraws: 0,
+      swTriangleCount: 0,
+      microThresholdPx: 4,
+      partition: null as GPUSceneSurvivorPartition | null,
       instVec4Offset: INST_MAT_HEADER_VEC4S,
       matVec4Offset: INST_MAT_HEADER_VEC4S,
       dispatchVec4Offset: 0,
@@ -851,6 +890,25 @@ interface GPUSceneHostController {
     };
     const uploadScene = (input: GPUSceneUploadInput): boolean => syncScene(input).ok;
     const selectDAGCut = (errThresh: number | null, revision?: string | number): GPUSceneDAGCutResult | null => gpuSceneHostSelectDAGCut(st, errThresh, revision);
+    const partitionSurvivingClusters = <T extends GPUSceneSurvivorCandidate>(clusters: T[], thresholdPx = 4): GPUSceneSurvivorPartition<T> => {
+      const split = partitionGPUSceneSurvivors(clusters, thresholdPx);
+      st.partition = split;
+      st.microThresholdPx = split.thresholdPx;
+      st.hwClusterDraws = split.hwClusters.length;
+      st.swClusterDraws = split.swClusters.length;
+      st.swTriangleCount = split.swTriangleCount;
+      const device = gpuSceneResolveDevice(st);
+      if (device?.queue?.writeBuffer) {
+        st.swIndirectArgsBuf = gpuSceneEnsureStorageBuf(device, st.swIndirectArgsBuf, "gosx-gpusecene-sw-indirect", 12, GPUBufferUsage.INDIRECT);
+        device.queue.writeBuffer(st.swIndirectArgsBuf, 0, split.indirectArgs);
+      }
+      return split;
+    };
+    const dispatchSWRaster = (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void }): boolean => {
+      if (!st.swIndirectArgsBuf || st.swTriangleCount <= 0 || !controller) return false;
+      controller.dispatch(pass, st.swIndirectArgsBuf);
+      return true;
+    };
 
     const host: GPUSceneHostController = {
       negotiate: () => negotiateGPUSceneSupport(gpuSceneResolveDevice(st)),
@@ -863,6 +921,9 @@ interface GPUSceneHostController {
         gpuSceneBuildHostHiZ(st, encoder, depthView, width, height, inlineTiming),
       dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => gpuSceneRunCullPhase(st, encoder, frame, 1),
       selectDAGCut,
+      partitionSurvivingClusters,
+      swIndirectArgsBuffer: () => st.swIndirectArgsBuf,
+      dispatchSWRaster,
       buffers: () => ({
         vertexPool: st.vertexPoolBuf,
         indexPool: st.indexPoolBuf,
@@ -913,6 +974,7 @@ interface GPUSceneHostController {
     extractFrustumPlanes,
     computeHiZLevels,
     createGPUSceneHost,
+    partitionGPUSceneSurvivors,
   };
 })();
 
@@ -1458,12 +1520,15 @@ function gpuSceneHostStats(st: any): Record<string, unknown> {
     hizWidth: st.hizW, hizHeight: st.hizH, geometryUploads: st.geometryUploads, geometryCacheHits: st.geometryCacheHits,
     instanceUploads: st.instanceUploads, instanceCacheHits: st.instanceCacheHits, materialUploads: st.materialUploads,
     materialCacheHits: st.materialCacheHits, ssboBytesUploaded: st.ssboBytesUploaded, lastFrameUploadSkipped: st.lastFrameUploadSkipped,
+    swClusterDraws: st.swClusterDraws, hwClusterDraws: st.hwClusterDraws, microThresholdPx: st.microThresholdPx,
   };
 }
 
 function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
   if (st.disposed) return;
   st.disposed = true;
+  gpuSceneDestroyBuf(st.swIndirectArgsBuf);
+  st.swIndirectArgsBuf = null;
   for (const key of ["vertexPoolBuf", "indexPoolBuf", "meshletsBuf", "instancesMaterialsBuf", "drawArgsAndVisBuf", "viewUniformBuf", "viewUniformBufLate"]) {
     gpuSceneDestroyBuf(st[key]);
     st[key] = null;

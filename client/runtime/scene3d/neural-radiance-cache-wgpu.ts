@@ -10,6 +10,17 @@ interface RadianceTransportBatch {
   samplesBuf?: any;
   queriesBuf?: any;
   resultsBuf?: any;
+  reservoirsBuf?: any;
+  diReservoirsBuf?: any;
+  giReservoirsBuf?: any;
+  visBuffer?: any;
+  kind?: "di" | "gi";
+}
+
+interface RadianceTransportBridgeOptions {
+  enabled?: boolean;
+  exchange?: (encoder: any, batch: any) => boolean;
+  consumeCascades?: (encoder: any, view: any) => boolean;
 }
 
 interface RadianceTransportBridge {
@@ -19,6 +30,8 @@ interface RadianceTransportBridge {
   query?: (encoder: any, batch: any) => boolean;
   sample?: (encoder: any, batch: any) => boolean;
   train?: (encoder: any, batch: any) => boolean;
+  exchange?: (encoder: any, batch: any) => boolean;
+  consumeCascades?: (encoder: any, view: any) => boolean;
   schedule?: (encoder: any, input?: any) => any;
   dispose?: () => void;
 }
@@ -327,9 +340,9 @@ const WGSL_NRC_APPLY = [
     return { pred, mse };
   }
 
-  function createRadianceTransportBridge(cache: any, options: { enabled?: boolean } = {}): RadianceTransportBridge {
+  function createRadianceTransportBridge(cache: any, options: RadianceTransportBridgeOptions = {}): RadianceTransportBridge {
     let enabled = options.enabled !== false && !!cache;
-    let generation = 0, initialized = false, invalidations = 0, queries = 0, trained = 0;
+    let generation = 0, initialized = false, invalidations = 0, queries = 0, trained = 0, exchanged = 0, cascadeInputs = 0;
     let previous: any = null;
     const invalidate = (snapshot?: any, reason?: string): number => {
       if (!enabled) return generation;
@@ -363,19 +376,62 @@ const WGSL_NRC_APPLY = [
       trained++;
       return true;
     };
+    const exchange = (encoder: any, batch: RadianceTransportBatch): boolean => {
+      if (!enabled || !batch || !batchIsCurrent(batch) || batch.count <= 0) return false;
+      if (options.exchange) {
+        const accepted = options.exchange(encoder, batch);
+        if (accepted) exchanged++;
+        return accepted;
+      }
+      if (typeof cache.encodeReservoirExchange !== "function") return false;
+      let exchangedAny = false;
+      if (batch.diReservoirsBuf) {
+        cache.encodeReservoirExchange(encoder, batch.diReservoirsBuf, batch.visBuffer, batch.count, "di");
+        exchanged++;
+        exchangedAny = true;
+      }
+      if (batch.giReservoirsBuf) {
+        cache.encodeReservoirExchange(encoder, batch.giReservoirsBuf, batch.visBuffer, batch.count, "gi");
+        exchanged++;
+        exchangedAny = true;
+      }
+      const reservoirBuffer = batch.reservoirsBuf || batch.buffer;
+      if (!exchangedAny && reservoirBuffer) {
+        cache.encodeReservoirExchange(encoder, reservoirBuffer, batch.visBuffer, batch.count, batch.kind || "gi");
+        exchanged++;
+        exchangedAny = true;
+      }
+      return exchangedAny;
+    };
+    const consumeCascades = (encoder: any, view: any): boolean => {
+      if (!enabled || !view) return false;
+      if (options.consumeCascades) {
+        const accepted = options.consumeCascades(encoder, view);
+        if (accepted) cascadeInputs++;
+        return accepted;
+      }
+      if (typeof cache.encodeCascadeInput !== "function") return false;
+      cache.encodeCascadeInput(encoder, view);
+      cascadeInputs++;
+      return true;
+    };
     const schedule = (encoder: any, input: any = {}): any => {
-      if (!enabled || !encoder) return { generation, queried: false, trained: false };
+      if (!enabled || !encoder) return { generation, queried: false, trained: false, exchanged: false, cascadeConsumed: false };
       if (input.bvhState || input.generation != null) invalidate(input.bvhState || { generation: input.generation });
-      const queried = input.queries ? query(encoder, input.queries) : false;
-      const sampleBatch = input.samples || input.sample;
+      const queryBatch = input.queries || input.radianceQueries;
+      const queried = queryBatch ? query(encoder, queryBatch) : false;
+      const sampleBatch = input.secondaryVertices || input.samples || input.sample;
       const trainedBatch = sampleBatch ? train(encoder, sampleBatch) : false;
-      return { generation, queried, trained: trainedBatch };
+      const reservoirInput = input.reservoirs ? { ...input.reservoirs, visBuffer: input.visBuffer || input.reservoirs.visBuffer } : null;
+      const exchangedBatch = reservoirInput ? exchange(encoder, reservoirInput) : false;
+      const cascadeConsumed = input.cascadeView ? consumeCascades(encoder, input.cascadeView) : false;
+      return { generation, queried, trained: trainedBatch, exchanged: exchangedBatch, cascadeConsumed };
     };
     return {
       get enabled() { return enabled; },
       get generation() { return generation; },
-      invalidate, query, sample: train, train, schedule,
-      getStats: () => ({ enabled, generation, invalidations, queries, trained }),
+      invalidate, query, sample: train, train, exchange, consumeCascades, schedule,
+      getStats: () => ({ enabled, generation, invalidations, queries, trained, exchanged, cascadeInputs }),
       dispose: () => { enabled = false; },
     } as any;
   }

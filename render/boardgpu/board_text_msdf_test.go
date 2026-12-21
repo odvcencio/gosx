@@ -1,3 +1,5 @@
+//go:build !js
+
 package boardgpu
 
 import (
@@ -21,6 +23,9 @@ func TestBoardTextMSDFSelenaCompilesToWGSL(t *testing.T) {
 	if strings.TrimSpace(compiled.VertexWGSL) == "" || strings.TrimSpace(compiled.FragmentWGSL) == "" {
 		t.Fatalf("Selena emitted empty WGSL: vertex=%q fragment=%q", compiled.VertexWGSL, compiled.FragmentWGSL)
 	}
+	if compiled.VertexWGSL != boardTextMSDFWGSL || compiled.FragmentWGSL != boardTextMSDFWGSL {
+		t.Fatalf("precompiled BoardTextMSDF WGSL drifted from Selena output\n--- Selena vertex ---\n%s\n--- Selena fragment ---\n%s\n--- static ---\n%s", compiled.VertexWGSL, compiled.FragmentWGSL, boardTextMSDFWGSL)
+	}
 	wgsl := strings.ToLower(compiled.FragmentWGSL)
 	for _, needle := range []string{"min(", "max(", "clamp("} {
 		if !strings.Contains(wgsl, needle) {
@@ -37,7 +42,10 @@ func TestCompileBoardTextMSDFReturnsOptInSelenaMaterial(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompileBoardTextMSDF: %v", err)
 	}
-	if material.ShaderBackend != "selena" || material.ShaderLayout == nil || material.FragmentWGSL == "" {
-		t.Fatalf("unexpected compiled material: %+v", material)
+	if strings.TrimSpace(material.VertexWGSL) == "" || material.VertexWGSL != material.FragmentWGSL || !strings.Contains(material.FragmentWGSL, "fwidth") {
+		t.Fatalf("unexpected precompiled material WGSL: %+v", material)
+	}
+	if material.ShaderBackend != "selena" || material.ShaderLayout == nil {
+		t.Fatalf("unexpected precompiled material layout: %+v", material)
 	}
 }

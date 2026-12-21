@@ -70,6 +70,7 @@ interface SceneCloudTemporalState {
   reprojectionOffsetUV: [number, number];
   schedule: SceneCloudSubsampleSchedule;
 }
+interface SceneCloudVolumetricShadowInput { enabled: boolean; coverage: number; shadowStrength: number; uvScale: [number, number]; uvOffset: [number, number]; }
 interface SceneCloudShadowMetadata {
   enabled: boolean;
   coverage: number;
@@ -346,6 +347,19 @@ function gosxCloudShadowTransmittance(worldXZ: any, metadata?: any): number {
   const cloudMask = t * t * (3 - 2 * t);
   return sceneCloudClamp(1 - cloudMask * sceneCloudClamp(metadata.shadowStrength, 0, 1, 0), 0, 1, 1);
 }
+function sceneCloudVolumetricShadowInput(metadata: SceneCloudShadowMetadata | null | undefined): SceneCloudVolumetricShadowInput | null {
+  if (!metadata || !metadata.enabled || metadata.shadowStrength <= 0) return null;
+  return {
+    enabled: true,
+    coverage: sceneCloudClamp(metadata.coverage, 0, 1, 0),
+    shadowStrength: sceneCloudClamp(metadata.shadowStrength, 0, 1, 0),
+    uvScale: [metadata.uvScale[0], metadata.uvScale[1]],
+    uvOffset: [metadata.uvOffset[0], metadata.uvOffset[1]],
+  };
+}
+function sceneCloudVolumetricTransmittance(position: readonly [number, number, number], metadata: SceneCloudShadowMetadata | null | undefined): number {
+  return metadata ? gosxCloudShadowTransmittance([position[0], position[2]], metadata) : 1;
+}
 function sceneCloudShadowMetadata(opts: any, state?: SceneCloudTemporalState | null): SceneCloudShadowMetadata {
   const sky = opts?.environment?.sky;
   const rawCfg = sky ? sceneSkyClouds(sky.clouds) : null;
@@ -550,3 +564,11 @@ function createSceneAtmospherePostWebGPU(host: any) {
    },dispose:function(){release();layouts.clear();},
  };
 }
+const sceneAtmosphereIntegrationAPI = {
+  sceneCloudShadowMetadata,
+  sceneCloudVolumetricShadowInput,
+  sceneCloudVolumetricTransmittance,
+  gosxCloudShadowTransmittance,
+};
+if (typeof window !== "undefined") (window as unknown as Record<string, unknown>).__gosx_scene3d_webgpu_atmosphere_api = sceneAtmosphereIntegrationAPI;
+if (typeof globalThis !== "undefined") (globalThis as unknown as Record<string, unknown>).__gosx_scene3d_webgpu_atmosphere_api = sceneAtmosphereIntegrationAPI;

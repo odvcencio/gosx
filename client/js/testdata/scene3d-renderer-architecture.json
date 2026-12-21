@@ -1082,7 +1082,7 @@
     },
     {
       "source": "../runtime/scene3d/rendergraph-wgpu.ts",
-      "name": "anonymous@217:2",
+      "name": "anonymous@231:2",
       "lines": 712,
       "cyclomatic": 235,
       "cognitive": 311,
@@ -1092,7 +1092,7 @@
     },
     {
       "source": "../runtime/scene3d/volumetrics-wgpu.ts",
-      "name": "anonymous@39:2",
+      "name": "anonymous@50:2",
       "lines": 568,
       "cyclomatic": 85,
       "cognitive": 88,

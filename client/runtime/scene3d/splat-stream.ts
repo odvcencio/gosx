@@ -67,6 +67,98 @@ export interface SplatPageSelectionOptions {
   hysteresisFactor?: number;
   /** Non-negative score bonus added to previousIds to reduce boundary churn. Default: 0. */
   retentionBonus?: number;
+  /** Camera velocity in world units/second, used to prefetch pages in the travel direction. */
+  velocity?: ArrayLike<number>;
+  /** Prediction horizon for velocity prefetch. Defaults to 0.75 seconds. */
+  prefetchSeconds?: number;
+  /** Shared world/splat VRAM allocator. */
+  sharedBudget?: UnifiedResidencyBudget;
+  /** Unique namespace for this splat stream's claims. Defaults to splat-pages. */
+  budgetOwner?: string;
+  /** Called when another stream evicts one of this stream's resident pages. */
+  onSharedEvict?: (pageId: number) => void;
+}
+
+export interface UnifiedResidencyBudget {
+  readonly capacityBytes: number;
+  readonly usedBytes: number;
+  readonly availableBytes: number;
+  reserve(owner: string, key: string, bytes: number, screenError: number, onEvict?: () => void): boolean;
+  release(owner: string, key: string): boolean;
+  releaseOwner(owner: string): number;
+}
+
+interface ResidencyLease {
+  owner: string;
+  key: string;
+  bytes: number;
+  screenError: number;
+  onEvict?: () => void;
+}
+
+export function createUnifiedResidencyBudget(capacityBytes: number): UnifiedResidencyBudget {
+  if (!Number.isSafeInteger(capacityBytes) || capacityBytes < 0) throw new RangeError('invalid shared residency budget');
+  const leases = new Map<string, ResidencyLease>();
+  let usedBytes = 0;
+  const leaseId = (owner: string, key: string): string => JSON.stringify([owner, key]);
+  const release = (owner: string, key: string): boolean => {
+    const id = leaseId(owner, key);
+    const lease = leases.get(id);
+    if (!lease) return false;
+    leases.delete(id);
+    usedBytes -= lease.bytes;
+    return true;
+  };
+  const releaseOwner = (owner: string): number => {
+    let released = 0;
+    for (const lease of leases.values()) {
+      if (lease.owner === owner) {
+        usedBytes -= lease.bytes;
+        leases.delete(leaseId(owner, lease.key));
+        released++;
+      }
+    }
+    return released;
+  };
+  const reserve = (owner: string, key: string, bytes: number, screenError: number, onEvict?: () => void): boolean => {
+    if (!owner || !key || !Number.isSafeInteger(bytes) || bytes <= 0 || !Number.isFinite(screenError) || screenError < 0) return false;
+    const id = leaseId(owner, key);
+    const current = leases.get(id);
+    const extra = bytes - (current?.bytes ?? 0);
+    const victims = Array.from(leases.entries())
+      .filter(([candidateId, lease]) => candidateId !== id && lease.screenError < screenError)
+      .sort((a, b) => a[1].screenError - b[1].screenError || a[0].localeCompare(b[0]));
+    let reclaimable = 0;
+    let victimCount = 0;
+    while (usedBytes + extra - reclaimable > capacityBytes && victimCount < victims.length) {
+      reclaimable += victims[victimCount]![1].bytes;
+      victimCount++;
+    }
+    if (usedBytes + extra - reclaimable > capacityBytes) return false;
+    const evicted: ResidencyLease[] = [];
+    for (let i = 0; i < victimCount; i++) {
+      const [victimId, victim] = victims[i]!;
+      leases.delete(victimId);
+      usedBytes -= victim.bytes;
+      evicted.push(victim);
+    }
+    if (current) usedBytes -= current.bytes;
+    const lease: ResidencyLease = { owner, key, bytes, screenError, onEvict };
+    leases.set(id, lease);
+    usedBytes += bytes;
+    for (const victim of evicted) {
+      try { victim.onEvict?.(); } catch { /* A stale renderer callback cannot corrupt accounting. */ }
+    }
+    return true;
+  };
+  return {
+    capacityBytes,
+    get usedBytes() { return usedBytes; },
+    get availableBytes() { return Math.max(0, capacityBytes - usedBytes); },
+    reserve,
+    release,
+    releaseOwner,
+  };
 }
 
 export function computeSplatByteCosts(profile: SplatWorkloadProfile = {}): SplatByteCosts {
@@ -331,18 +423,37 @@ export function selectSplatPages(
   const pages = manifest.pages;
   const bytesPerPoint = options?.bytesPerPoint ?? STREAM_SPLAT_BYTES;
   const rootId = options?.rootPageId ?? 0;
+  const sharedBudget = options?.sharedBudget;
+  const budgetOwner = options?.budgetOwner ?? 'splat-pages';
+  if (sharedBudget) sharedBudget.releaseOwner(budgetOwner);
+  const effectiveBudget = sharedBudget ? Math.min(budgetBytes, sharedBudget.capacityBytes) : budgetBytes;
   if (!pages.length || !Number.isInteger(rootId) || rootId < 0 || rootId >= pages.length ||
-      !(maxPages >= 1) || !Number.isFinite(budgetBytes) || !Number.isFinite(bytesPerPoint) || bytesPerPoint <= 0 ||
-      budgetBytes < pages[rootId]!.count * bytesPerPoint || (visible && !visible(pages[rootId]!))) return [];
+      !(maxPages >= 1) || !Number.isFinite(effectiveBudget) || !Number.isFinite(bytesPerPoint) || bytesPerPoint <= 0 ||
+      effectiveBudget < pages[rootId]!.count * bytesPerPoint || (visible && !visible(pages[rootId]!))) return [];
   const rawFactor = options?.hysteresisFactor;
   const hysteresisFactor = rawFactor !== undefined && Number.isFinite(rawFactor) ? Math.min(1, Math.max(0, rawFactor)) : 1;
   const rawBonus = options?.retentionBonus;
   const retentionBonus = rawBonus !== undefined && Number.isFinite(rawBonus) ? Math.max(0, rawBonus) : 0;
   const prevSet = options?.previousIds && options.previousIds.length ? new Set(options.previousIds) : null;
   const minExitRadius = minPixelRadius * hysteresisFactor;
-  const score = (p: SplatStreamPage): number => {
-    const dx = (p.min[0] + p.max[0]) / 2 - (camera[0] ?? 0), dy = (p.min[1] + p.max[1]) / 2 - (camera[1] ?? 0), dz = (p.min[2] + p.max[2]) / 2 - (camera[2] ?? 0);
+  const velocityX = options?.velocity?.[0] ?? 0;
+  const velocityY = options?.velocity?.[1] ?? 0;
+  const velocityZ = options?.velocity?.[2] ?? 0;
+  const speed = Math.hypot(velocityX, velocityY, velocityZ);
+  const horizon = Number.isFinite(options?.prefetchSeconds) ? Math.max(0, options?.prefetchSeconds ?? 0) : 0.75;
+  const predictedCamera = speed > 0 ? [
+    (camera[0] ?? 0) + velocityX * horizon,
+    (camera[1] ?? 0) + velocityY * horizon,
+    (camera[2] ?? 0) + velocityZ * horizon,
+  ] : null;
+  const scoreAt = (p: SplatStreamPage, cx: number, cy: number, cz: number): number => {
+    const dx = (p.min[0] + p.max[0]) / 2 - cx, dy = (p.min[1] + p.max[1]) / 2 - cy, dz = (p.min[2] + p.max[2]) / 2 - cz;
     return Math.hypot(p.max[0]-p.min[0], p.max[1]-p.min[1], p.max[2]-p.min[2]) * .5 / Math.max(1e-6, Math.hypot(dx,dy,dz)) * pixelsPerRadian;
+  };
+  const score = (p: SplatStreamPage): number => {
+    const currentScore = scoreAt(p, camera[0] ?? 0, camera[1] ?? 0, camera[2] ?? 0);
+    if (!predictedCamera) return currentScore;
+    return Math.max(currentScore, scoreAt(p, predictedCamera[0]!, predictedCamera[1]!, predictedCamera[2]!) * 0.85);
   };
   type Candidate = { id: number; rawScore: number; heapScore: number };
   const heap: Candidate[] = [];
@@ -366,12 +477,28 @@ export function selectSplatPages(
     if (c.rawScore < threshold) continue;
     const p = pages[c.id]!;
     const cost = p.count * bytesPerPoint;
-    if (used + cost > budgetBytes) continue;
+    if (used + cost > effectiveBudget) continue;
     used += cost;
     out.push(c.id);
     for (const id of p.children) enqueue(id);
   }
-  return out;
+  if (!sharedBudget) return out;
+  const admitted: number[] = [];
+  for (const id of out) {
+    const page = pages[id]!;
+    const bytes = Math.ceil(page.count * bytesPerPoint);
+    const evicted = (): void => {
+      const index = admitted.indexOf(id);
+      if (index >= 0) admitted.splice(index, 1);
+      options?.onSharedEvict?.(id);
+    };
+    if (sharedBudget.reserve(budgetOwner, String(id), bytes, score(page), evicted)) admitted.push(id);
+  }
+  if (!admitted.includes(rootId)) {
+    sharedBudget.releaseOwner(budgetOwner);
+    return [];
+  }
+  return admitted;
 }
 
 export function decodeSplatPage(page: SplatStreamPage, bytes: ArrayBuffer): ParsedSplatCloud & { segments: Uint32Array; sh: Float32Array } {

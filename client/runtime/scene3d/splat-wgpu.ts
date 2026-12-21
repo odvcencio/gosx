@@ -5,9 +5,10 @@ import {
   cullSplatSortKeysWGSL,
   type SplatShadowMode,
   type SplatShadowOptions,
+  type SplatSurfaceMode,
 } from './splat-wgsl.ts';
 import { checkedSplatRange, packSplatRecords, type SplatPageRange } from './splat-records.ts';
-import { SPLAT_SORT_KEYS_WGSL, SPLAT_STREAM_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL, SPLAT_RADIX_HISTOGRAM_WGSL, SPLAT_RADIX_PREFIX_WGSL, SPLAT_RADIX_SCATTER_WGSL } from './splat-sort-wgsl.ts';
+import { SPLAT_SORT_KEYS_WGSL, SPLAT_STREAM_KEYS_WGSL, SPLAT_SORT_KEYS_F16_WGSL, SPLAT_STREAM_KEYS_F16_WGSL, SPLAT_BITONIC_SORT_WGSL, SPLAT_RADIX_HISTOGRAM_WGSL, SPLAT_RADIX_PREFIX_WGSL, SPLAT_RADIX_SCATTER_WGSL, SPLAT_RADIX_SCATTER_SUBGROUP_WGSL } from './splat-sort-wgsl.ts';
 
 export type { SplatShadowMode, SplatShadowOptions };
 
@@ -33,6 +34,43 @@ const shaderStage = () => (globalThis as any).GPUShaderStage ?? { VERTEX: 1, FRA
 
 const groupsCount = (count: number) => Math.ceil(count / 256);
 
+
+export function supportsSplatFeature(features: { has?: (feature: string) => boolean } | undefined, feature: 'shader-f16' | 'subgroups'): boolean {
+  return features?.has?.(feature) === true;
+}
+
+export function packSplatRecordsF16(values: Float32Array): Uint32Array {
+  const packed = new Uint32Array(Math.ceil(values.length / 2));
+  const scratch = new ArrayBuffer(4);
+  const float = new Float32Array(scratch);
+  const bits = new Uint32Array(scratch);
+  const toHalf = (value: number): number => {
+    float[0] = value;
+    const word = bits[0]!;
+    const sign = (word >>> 16) & 0x8000;
+    const exponent = (word >>> 23) & 0xff;
+    const mantissa = word & 0x7fffff;
+    if (exponent === 0xff) return sign | (mantissa ? 0x7e00 : 0x7c00);
+    const halfExponent = exponent - 127 + 15;
+    if (halfExponent >= 31) return sign | 0x7c00;
+    if (halfExponent <= 0) {
+      if (halfExponent < -10) return sign;
+      const shifted = (mantissa | 0x800000) >>> (1 - halfExponent + 13);
+      return sign | (shifted + (((mantissa | 0x800000) >>> (1 - halfExponent + 12)) & 1));
+    }
+    let rounded = mantissa + 0xfff + ((mantissa >>> 13) & 1);
+    let adjustedExponent = halfExponent;
+    if (rounded & 0x800000) { rounded = 0; adjustedExponent++; }
+    if (adjustedExponent >= 31) return sign | 0x7c00;
+    return sign | (adjustedExponent << 10) | (rounded >>> 13);
+  };
+  for (let i = 0; i < values.length; i += 2) {
+    const low = toHalf(values[i]!);
+    const high = i + 1 < values.length ? toHalf(values[i + 1]!) : 0;
+    packed[i >>> 1] = low | (high << 16);
+  }
+  return packed;
+}
 
 export interface SplatRelightOptions {
   intrinsicMix?: number;
@@ -97,8 +135,10 @@ export function createWebGPUSplatPass(
   slotSize = 0,
   shadowOptions?: SplatShadowOptions,
 ) {
+  const packedF16 = supportsSplatFeature(device.features, 'shader-f16');
+  const recordBytes = packedF16 ? 32 : 64;
   const storageLimit = Math.min(device.limits?.maxStorageBufferBindingSize ?? 134217728, device.limits?.maxBufferSize ?? 268435456);
-  if (!Number.isSafeInteger(cloud.count) || cloud.count < 0 || cloud.count * 64 > storageLimit) {
+  if (!Number.isSafeInteger(cloud.count) || cloud.count < 0 || cloud.count * recordBytes > storageLimit) {
     throw new RangeError('Splat records exceed the device storage buffer limit');
   }
   if (!Number.isSafeInteger(slotSize) || slotSize < 0 || slotSize > cloud.count || (slotSize && cloud.count % slotSize)) {
@@ -109,7 +149,12 @@ export function createWebGPUSplatPass(
   if (!slots) packSplatRecords(splatData, cloud);
   const storage = usage('STORAGE', 128), copyDst = usage('COPY_DST', 8), uniform = usage('UNIFORM', 64);
   const makeBuffer = (label: string, bytes: number, flags: number) => device.createBuffer({ label, size: Math.max(16, bytes), usage: flags });
-  const splatBuffer = makeBuffer('gaussian-splats', cloud.count * 64, storage | copyDst);
+  const splatBuffer = makeBuffer('gaussian-splats', cloud.count * recordBytes, storage | copyDst);
+  const uploadRecords = (target: any, start: number, values: Float32Array, count: number): void => {
+    const source = values.subarray(0, count * 16);
+    if (packedF16) device.queue.writeBuffer(target, start * recordBytes, packSplatRecordsF16(source));
+    else device.queue.writeBuffer(target, start * recordBytes, source);
+  };
   const pageBuffer = slots ? makeBuffer('gaussian-splat-pages', slots * 8, storage | copyDst) : null;
   const pageTable = new Uint32Array(slots * 2);
   let visible = slots ? 0 : cloud.count, highWater = visible;
@@ -164,7 +209,7 @@ export function createWebGPUSplatPass(
     const orderInitial = new Uint32Array(paddedCount);
     for (let i = 0; i < cloud.count; i++) orderInitial[i] = i;
     device.queue.writeBuffer(orderBuffer, 0, orderInitial);
-    device.queue.writeBuffer(splatBuffer, 0, splatData);
+    uploadRecords(splatBuffer, 0, splatData, cloud.count);
   }
 
   let shadowMode: SplatShadowMode = shadowOptions?.mode ?? 'off';
@@ -204,17 +249,16 @@ export function createWebGPUSplatPass(
     specular: boolean,
     requestedShadow: SplatShadowMode = 'off',
     alphaCutoff = shadowAlphaCutoff,
+    surfaceMode: SplatSurfaceMode = 'gaussian',
   ) => {
     const isCast = requestedShadow === 'cast';
     const isReceive = (requestedShadow === 'receive' || requestedShadow === 'cast-receive') && !!shadowGroup;
     const effectiveShadow: SplatShadowMode = isCast ? 'cast' : isReceive ? requestedShadow : 'off';
     const cutoffKey = isCast ? `|${alphaCutoff}` : '';
-    const key = effectiveShadow === 'off'
-      ? `${targetFormat}|${targetDepth ?? 'none'}|${sampleCount}|${specular ? 1 : 0}`
-      : `${targetFormat}|${targetDepth ?? 'none'}|${sampleCount}|${specular ? 1 : 0}|${effectiveShadow}${cutoffKey}`;
+    const key = `${targetFormat}|${targetDepth ?? 'none'}|${sampleCount}|${specular ? 1 : 0}|${packedF16 ? 1 : 0}|${surfaceMode}|${effectiveShadow}${cutoffKey}`;
     let pipeline = pipelines.get(key);
     if (!pipeline) {
-      const code = selectSplatWGSL({ specular, shadowMode: effectiveShadow });
+      const code = selectSplatWGSL({ specular, shadowMode: effectiveShadow, surfaceMode, packedF16 });
       const label = isCast
         ? 'gaussian-splat-shadow-cast-shader'
         : isReceive
@@ -232,7 +276,9 @@ export function createWebGPUSplatPass(
           depthStencil: { format: targetDepth ?? 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
         });
       } else {
-        const targets = [{ format: targetFormat, blend }, ...(specular ? [{ format: 'rgba16float', blend }] : [])];
+        const targets = surfaceMode === 'surfel'
+          ? [{ format: targetFormat, blend }, { format: 'rgba16float' }, { format: 'rgba16float' }, { format: 'rgba16float' }]
+          : [{ format: targetFormat, blend }, ...(specular ? [{ format: 'rgba16float', blend }] : [])];
         const bindGroupLayouts = isReceive ? [layout, ensureShadowLayout()] : [layout];
         pipeline = device.createRenderPipeline({
           label: isReceive ? 'gaussian-splat-shadow-receive-pipeline' : 'gaussian-splat-pipeline',
@@ -241,7 +287,9 @@ export function createWebGPUSplatPass(
           fragment: { module, entryPoint: 'fs', targets },
           primitive: { topology: 'triangle-strip' },
           multisample: { count: sampleCount },
-          ...(targetDepth ? { depthStencil: { format: targetDepth, depthWriteEnabled: false, depthCompare: 'less' } } : {}),
+          ...(surfaceMode === 'surfel'
+            ? { depthStencil: { format: targetDepth ?? 'depth32float', depthWriteEnabled: true, depthCompare: 'less' } }
+            : targetDepth ? { depthStencil: { format: targetDepth, depthWriteEnabled: false, depthCompare: 'less' } } : {}),
         });
       }
       pipelines.set(key, pipeline);
@@ -280,7 +328,7 @@ export function createWebGPUSplatPass(
   let radixPipelines: any, radixGroups: any[] = [];
   if (device.createComputePipeline && device.createBindGroupLayout) {
     const keyModule = device.createShaderModule({ label: 'gaussian-splat-sort-keys',
-      code: cullSplatSortKeysWGSL(slots ? SPLAT_STREAM_KEYS_WGSL : SPLAT_SORT_KEYS_WGSL) });
+      code: cullSplatSortKeysWGSL(slots ? (packedF16 ? SPLAT_STREAM_KEYS_F16_WGSL : SPLAT_STREAM_KEYS_WGSL) : (packedF16 ? SPLAT_SORT_KEYS_F16_WGSL : SPLAT_SORT_KEYS_WGSL)) });
     keyLayout = device.createBindGroupLayout({ entries: [
       { binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } },
       { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -330,10 +378,11 @@ export function createWebGPUSplatPass(
       radixScratchOrder = makeBuffer('gaussian-splat-radix-scratch-order', radixCount * 4, storage);
       radixHistogram = makeBuffer('gaussian-splat-radix-histogram', groups * 256 * 4, storage);
       radixOffsets = makeBuffer('gaussian-splat-radix-offsets', groups * 256 * 4, storage);
+      const subgroupScatter = supportsSplatFeature(device.features, 'subgroups') ? SPLAT_RADIX_SCATTER_SUBGROUP_WGSL : SPLAT_RADIX_SCATTER_WGSL;
       const stages = [
         { code: SPLAT_RADIX_HISTOGRAM_WGSL, bindings: [{ binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }] },
         { code: SPLAT_RADIX_PREFIX_WGSL, bindings: [{ binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }] },
-        { code: SPLAT_RADIX_SCATTER_WGSL, bindings: [{ binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 3, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }, { binding: 4, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }, { binding: 5, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }] },
+        { code: subgroupScatter, bindings: [{ binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 3, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }, { binding: 4, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }, { binding: 5, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }] },
       ];
       radixPipelines = stages.map((stage: { code: string; bindings: any[] }) => {
         const stageLayout = device.createBindGroupLayout({ entries: stage.bindings });
@@ -371,12 +420,12 @@ export function createWebGPUSplatPass(
     if (!bytes) { clearRelighting(); return true; }
     const api = (globalThis as any).__gosx_scene3d_splat_relight_api;
     if (!api?.createSplatRelighter || !device.createComputePipeline) return false;
-    const next = api.createSplatRelighter(device, options);
+    const next = api.createSplatRelighter(device, { ...options, packedF16 });
     try {
       const parsed = next.loadWeights(bytes);
       if (parsed.config.kind !== 'splat_relight') throw new Error('Expected a splat_relight model');
       if (!litSplats) {
-        litSplats = makeBuffer('gaussian-splats-relit', cloud.count * 64, storage);
+        litSplats = makeBuffer('gaussian-splats-relit', cloud.count * recordBytes, storage);
         litGroup = bindGroup(orderBuffer, litSplats);
       }
     } catch (error) { next.dispose(); throw error; }
@@ -446,7 +495,7 @@ export function createWebGPUSplatPass(
           pageSH[out+2] = sh[offset+6]!;
         }
       }
-      device.queue.writeBuffer(splatBuffer, start * 64, splatData, 0, page.count * 16);
+      uploadRecords(splatBuffer, start, splatData, page.count);
       device.queue.writeBuffer(shBuffer, start * 48, pageSH, 0, page.count * 12);
       sortDirty = true;
     },
@@ -549,14 +598,14 @@ export function createWebGPUSplatPass(
         sortPass.end();
       }
     },
-    render(pass: any, camera: SplatCameraUniforms, count = visible, opts: { format?: string; depthFormat?: string; sampleCount?: number; samples?: number; specular?: boolean; shadowMode?: SplatShadowMode; alphaCutoff?: number } = {}) {
+    render(pass: any, camera: SplatCameraUniforms, count = visible, opts: { format?: string; depthFormat?: string; sampleCount?: number; samples?: number; specular?: boolean; shadowMode?: SplatShadowMode; alphaCutoff?: number; surfaceMode?: SplatSurfaceMode } = {}) {
       if (disposed) return;
       if (!cameraDataValid) { useRelit = false; writeCamera(camera, camera.viewProj, camera.view, false); }
       cameraDataValid = false;
       const samples = opts.sampleCount ?? opts.samples ?? 1;
       const requested = opts.shadowMode ?? shadowMode;
       const cutoff = opts.alphaCutoff !== undefined ? clampUnit(opts.alphaCutoff, shadowAlphaCutoff) : shadowAlphaCutoff;
-      const { pipeline, effectiveShadow } = getPipeline(opts.format ?? format, opts.depthFormat ?? depthFormat, samples, !!opts.specular, requested, cutoff);
+      const { pipeline, effectiveShadow } = getPipeline(opts.format ?? format, opts.depthFormat ?? depthFormat, samples, !!opts.specular, requested, cutoff, opts.surfaceMode);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, useRelit && litGroup ? litGroup : activeGroup);
       if ((effectiveShadow === 'receive' || effectiveShadow === 'cast-receive') && shadowGroup) {
@@ -585,7 +634,7 @@ export function createWebGPUSplatPass(
       for (let i = 0; i < n; i++) {
         splatData[i*16] = next[i*3]!; splatData[i*16+1] = next[i*3+1]!; splatData[i*16+2] = next[i*3+2]!;
       }
-      device.queue.writeBuffer(activeSplats, 0, splatData, 0, n * 16);
+      uploadRecords(activeSplats, 0, splatData, n);
     },
     updateCloud(next: ParsedSplatCloud) {
       if (disposed || slots) return;
@@ -598,7 +647,7 @@ export function createWebGPUSplatPass(
         if (litSplats) litGroup = bindGroup(orderBuffer, litSplats);
       }
       cloud = next;
-      device.queue.writeBuffer(activeSplats, 0, splatData);
+      uploadRecords(activeSplats, 0, splatData, cloud.count);
     },
     dispose() {
       if (disposed) return;

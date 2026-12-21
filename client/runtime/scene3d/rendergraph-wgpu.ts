@@ -117,6 +117,9 @@ interface CompiledRenderGraphPlan {
   unaliasedBytes: number;
   aliasedBytes: number;
   memorySavedBytes: number;
+  peakBytesWithoutAliasing: number;
+  peakBytesWithAliasing: number;
+  savedBytes: number;
   telemetry: RenderGraphTelemetry;
   rawSpec?: RenderGraphInput;
 }
@@ -128,6 +131,9 @@ interface RenderGraphTelemetry {
   logicalBytes: number;
   allocatedBytes: number;
   aliasedBytesSaved: number;
+  peakBytesWithoutAliasing: number;
+  peakBytesWithAliasing: number;
+  savedBytes: number;
   allocationCount: number;
 }
 
@@ -156,12 +162,20 @@ interface RenderGraphPassContext {
   getTexture: (name: string) => any;
 }
 
+interface RenderGraphBundleSpec {
+  pipeline: object;
+  layout: object;
+  revision: string | number;
+  encode: RenderGraphPassHandler;
+}
+
 type RenderGraphPassHandler = (ctx: RenderGraphPassContext) => void;
 
 interface RenderGraphFrameContext {
   host?: RenderGraphHostOptions;
   external?: Record<string, ExternalTargetBinding>;
   handlers?: Record<string, RenderGraphPassHandler>;
+  bundleHandlers?: Record<string, RenderGraphBundleSpec>;
   skipPasses?: Record<string, boolean>;
   timestampWrites?: Record<string, unknown>;
 }
@@ -452,6 +466,8 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     orderedPasses.forEach((cp, i) => { cp.releaseAfter = (releaseByPass[i] || []).sort(); });
     return { ...order, viewportWidth, viewportHeight, prunedPasses, lifetimes, aliasedSlots: slots,
       unaliasedBytes, aliasedBytes, memorySavedBytes: unaliasedBytes - aliasedBytes,
+      peakBytesWithoutAliasing: unaliasedBytes, peakBytesWithAliasing: aliasedBytes,
+      savedBytes: unaliasedBytes - aliasedBytes,
       telemetry: {
         passCount: orderedPasses.length,
         culledPassCount: prunedPasses.length,
@@ -459,8 +475,32 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
         logicalBytes: unaliasedBytes,
         allocatedBytes: aliasedBytes,
         aliasedBytesSaved: unaliasedBytes - aliasedBytes,
+        peakBytesWithoutAliasing: unaliasedBytes,
+        peakBytesWithAliasing: aliasedBytes,
+        savedBytes: unaliasedBytes - aliasedBytes,
         allocationCount: slots.length + Object.values(targets).filter(t => t.lifetime === "persistent" && lifetimes.some(lt => lt.name === t.name)).length,
       }, rawSpec };
+  }
+
+  function rgFindLivePasses(
+    passes: RenderGraphPassSpec[],
+    deps: number[][],
+    writersByTarget: Record<string, number[]>,
+    targets: Record<string, NormalizedTargetDesc>,
+    outputs?: string[]
+  ): Set<number> {
+    const roots = outputs?.length ? outputs : Object.keys(targets).filter(name => targets[name]!.lifetime !== "transient");
+    const pending: number[] = [];
+    const live = new Set<number>();
+    for (const name of roots) pending.push(...(writersByTarget[name] || []));
+    passes.forEach((pass, index) => { if (pass.sideEffect) pending.push(index); });
+    while (pending.length) {
+      const index = pending.pop()!;
+      if (live.has(index)) continue;
+      live.add(index);
+      pending.push(...deps[index]!);
+    }
+    return live;
   }
 
   function compile(input: RenderGraphInput, viewportW: number = 1280, viewportH: number = 720): CompiledRenderGraphPlan {
@@ -494,11 +534,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
 
     const { adj, deps, writersByTarget } = rgBuildDependencies(passes, indexByName, targets);
     const sorted = rgOrder(passes, adj, deps);
-    const live = new Set<number>();
-    const roots = input.outputs?.length ? input.outputs : Object.keys(targets).filter(n => targets[n]!.lifetime !== "transient");
-    for (const name of roots) for (const writer of writersByTarget[name] || []) live.add(writer);
-    passes.forEach((p, i) => { if (p.sideEffect) live.add(i); });
-    for (const i of live) for (const dep of deps[i]!) live.add(dep);
+    const live = rgFindLivePasses(passes, deps, writersByTarget, targets, input.outputs);
     const prunedPasses = passes.filter((_, i) => !live.has(i)).map(p => p.name);
     const order = sorted.filter(i => live.has(i)).map((i, index): CompiledGraphPass => ({
       index, pass: passes[i]!, dependsOn: deps[i]!.map(d => passes[d]!.name).sort(),
@@ -523,6 +559,14 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     return { texture, view: texture.createView({ dimension }) };
   }
 
+  interface RenderGraphBundleCache {
+    pipeline: object;
+    layout: object;
+    revision: string | number;
+    bundle: any;
+    bundles: any[];
+  }
+
   interface ExecutorState {
     disposed: boolean;
     prefix: string;
@@ -532,6 +576,9 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     protectsHistory: boolean;
     bindings: Record<string, { texture: any; view: any }>;
     externalTargets: Record<string, ExternalTargetBinding>;
+    bundleCache: Map<string, RenderGraphBundleCache>;
+    executionReport: RenderGraphExecutionReport;
+    frameContext: RenderGraphFrameContext;
   }
 
   function rgAllocateAll(state: ExecutorState, device: any): void {
@@ -624,6 +671,48 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     return passDesc;
   }
 
+  function rgBundleDescriptor(state: ExecutorState, pass: RenderGraphPassSpec): Record<string, unknown> {
+    const colorFormats: (string | null)[] = [];
+    let depthStencilFormat: string | null = null;
+    let sampleCount = 1;
+    for (const edge of pass.edges || []) {
+      if (edge.access === "read") continue;
+      const target = state.plan.targets[edge.target]!;
+      sampleCount = target.sampleCount;
+      if (target.kind === "depth") depthStencilFormat = target.format;
+      else colorFormats.push(target.format);
+    }
+    return { colorFormats, depthStencilFormat, sampleCount };
+  }
+
+  function rgRunBundlePass(
+    state: ExecutorState,
+    device: any,
+    encoder: any,
+    cp: CompiledGraphPass,
+    frameCtx: RenderGraphFrameContext | undefined,
+    inlineTiming: boolean
+  ): boolean {
+    const pass = cp.pass;
+    const spec = rgOwnValue(frameCtx?.bundleHandlers, pass.name) as RenderGraphBundleSpec | undefined;
+    if (!spec || pass.kind === "compute" || pass.kind === "copy" || typeof device.createRenderBundleEncoder !== "function") return false;
+    let cached = state.bundleCache.get(pass.name);
+    if (!cached || cached.pipeline !== spec.pipeline || cached.layout !== spec.layout || cached.revision !== spec.revision) {
+      const bundleEncoder = device.createRenderBundleEncoder(rgBundleDescriptor(state, pass));
+      spec.encode(rgMakePassContext(state, device, encoder, bundleEncoder, cp, frameCtx, inlineTiming));
+      const bundle = bundleEncoder.finish();
+      cached = { pipeline: spec.pipeline, layout: spec.layout, revision: spec.revision, bundle, bundles: [bundle] };
+      state.bundleCache.set(pass.name, cached);
+    }
+    const passEncoder = encoder.beginRenderPass(rgBuildRenderPassDesc(state, pass, frameCtx?.external, frameCtx, inlineTiming));
+    try {
+      passEncoder.executeBundles(cached.bundles);
+    } finally {
+      passEncoder.end();
+    }
+    return true;
+  }
+
   function rgRunSinglePass(
     state: ExecutorState,
     device: any,
@@ -670,6 +759,9 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
       owned: new Set(),
       bindings: Object.create(null),
       externalTargets: Object.create(null),
+      bundleCache: new Map(),
+      executionReport: { executedPasses: [], skippedPasses: [], passCount: 0, telemetry: plan.telemetry },
+      frameContext: {},
     };
     rgAllocateAll(state, resolveDevice());
 
@@ -691,6 +783,8 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
         aliasedBytes: state.plan.aliasedBytes,
         unaliasedBytes: state.plan.unaliasedBytes,
         savedBytes: state.plan.memorySavedBytes,
+        peakBytesWithoutAliasing: state.plan.peakBytesWithoutAliasing,
+        peakBytesWithAliasing: state.plan.peakBytesWithAliasing,
       }),
       resize: (width: number, height: number) => {
         if (state.disposed) return;
@@ -698,19 +792,36 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
         const h = Math.max(1, height | 0);
         if (w === state.plan.viewportWidth && h === state.plan.viewportHeight) return;
         rgReleaseOwned(state);
+        state.bundleCache.clear();
         state.plan = executorPlan({ ...state.plan, viewportWidth: w, viewportHeight: h });
         rgAllocateAll(state, resolveDevice());
       },
       execute: (encoder: any, frameCtx?: RenderGraphFrameContext): RenderGraphExecutionReport => {
-        if (state.disposed || !encoder) return { executedPasses: [], skippedPasses: [], passCount: 0, telemetry: state.plan.telemetry };
-        const external = { ...state.externalTargets, ...frameCtx?.external };
-        for (const name of Object.keys(frameCtx?.external || {})) external[name] = rgImport(external[name]!);
-        frameCtx = { ...frameCtx, external, skipPasses: { ...frameCtx?.skipPasses } };
+        const report = state.executionReport;
+        const executedPasses = report.executedPasses;
+        const skippedPasses = report.skippedPasses;
+        executedPasses.length = 0;
+        skippedPasses.length = 0;
+        report.passCount = 0;
+        report.telemetry = state.plan.telemetry;
+        if (state.disposed || !encoder) return report;
+        const external = state.frameContext.external || (state.frameContext.external = Object.create(null));
+        for (const name in external) if (Object.prototype.hasOwnProperty.call(external, name)) delete external[name];
+        Object.assign(external, state.externalTargets);
+        const suppliedExternal = frameCtx?.external;
+        if (suppliedExternal) for (const name in suppliedExternal) {
+          if (Object.prototype.hasOwnProperty.call(suppliedExternal, name)) external[name] = rgImport(suppliedExternal[name]!);
+        }
+        state.frameContext.host = frameCtx?.host;
+        state.frameContext.external = external;
+        state.frameContext.handlers = frameCtx?.handlers;
+        state.frameContext.bundleHandlers = frameCtx?.bundleHandlers;
+        state.frameContext.skipPasses = frameCtx?.skipPasses;
+        state.frameContext.timestampWrites = frameCtx?.timestampWrites;
+        frameCtx = state.frameContext;
         rgCheckExternals(state, external, frameCtx);
         const device = resolveDevice();
         const inlineTiming = Boolean(frameCtx?.host?.inlineTiming || opts?.host?.inlineTiming);
-        const executedPasses: string[] = [];
-        const skippedPasses: string[] = [];
         for (let i = 0; i < state.plan.orderedPasses.length;) {
           const cp = state.plan.orderedPasses[i]!;
           if (rgOwnValue(frameCtx?.skipPasses, cp.pass.name)) {
@@ -737,16 +848,23 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
             } finally { computePass.end(); }
             continue;
           }
+          if (rgRunBundlePass(state, device, encoder, cp, frameCtx, inlineTiming)) {
+            executedPasses.push(cp.pass.name);
+            i++;
+            continue;
+          }
           rgRunSinglePass(state, device, encoder, cp, frameCtx, inlineTiming);
           executedPasses.push(cp.pass.name);
           i++;
         }
-        return { executedPasses, skippedPasses, passCount: executedPasses.length, telemetry: state.plan.telemetry };
+        report.passCount = executedPasses.length;
+        return report;
       },
       dispose: () => {
         if (state.disposed) return;
         state.disposed = true;
         rgReleaseOwned(state);
+        state.bundleCache.clear();
         state.externalTargets = Object.create(null);
       },
       isDisposed: () => state.disposed,

@@ -500,6 +500,7 @@ interface VisBufferController {
       lastBatchPlan: null as VisBufferMDIBatchPlan | null,
       textureTableMode: "none" as VisBufferTextureTableMode, textureTableActive: false,
       textureTableFallbackFrames: 0,
+      classifiedMaterials: 0, classifiedTiles: 0, indirectMaterialPasses: 0,
     };
   }
   // Anchor note: createVisBufferController starts at line 373.
@@ -552,6 +553,11 @@ interface VisBufferController {
     createVisBufferController,
   };
 })();
+
+interface VisBufferFrameInput {
+  tileClassified?: boolean;
+  selenaVisBufferRegistry?: unknown;
+}
 
 const VISBUFFER_DRAW_INDIRECT_RECORD_BYTES = 20;
 const VISBUFFER_DEFAULT_MAX_DRAWS_PER_MDI_BATCH = 4096;
@@ -1411,6 +1417,44 @@ function visBufferEncodeShadePass(opts: {
   shadePass.setBindGroup(0, shadeBG);
   shadePass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
   shadePass.end();
+  visBufferEncodeTileClassifiedShadePass(st, device, encoder, bufs, frame);
+}
+
+function visBufferEncodeTileClassifiedShadePass(st: any, device: any, encoder: any, bufs: any, frame: VisBufferFrameInput): void {
+  st.classifiedMaterials = 0;
+  st.classifiedTiles = 0;
+  st.indirectMaterialPasses = 0;
+  const input = frame as any;
+  const tileApi = (window as any).__gosx_scene3d_visbuffer_tile_classify_api;
+  const registry = input.tileClassified === true ? input.selenaVisBufferRegistry : null;
+  if (!tileApi || typeof tileApi.encodeVisBufferTileClassifiedPass !== "function" || !registry) return;
+  const sceneApi = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  try {
+    const result = tileApi.encodeVisBufferTileClassifiedPass({
+      device,
+      encoder,
+      sceneStructsWGSL: sceneApi?.WGSL_GPU_SCENE_STRUCTS || "",
+      label: st.labelPrefix + "tile-classified",
+      cacheOwner: st,
+      registry,
+      viewUniforms: bufs.viewUniforms,
+      visTexture: st.visViewObj,
+      meshlets: bufs.meshlets,
+      instancesMaterials: bufs.instancesMaterials,
+      width: st.curW,
+      height: st.curH,
+      materialCount: st.gpuScene.counts().materialCount,
+    });
+    if (result) {
+      st.classifiedMaterials = result.classifiedMaterials;
+      st.classifiedTiles = result.classifiedTiles;
+      st.indirectMaterialPasses = result.indirectMaterialPasses;
+    }
+  } catch {
+    st.classifiedMaterials = 0;
+    st.classifiedTiles = 0;
+    st.indirectMaterialPasses = 0;
+  }
 }
 
 function visBufferEnsureRasterBindGroup(st: any, device: any, bufs: any, rasterIndices: any): any {
@@ -1509,6 +1553,9 @@ function visBufferControllerStats(st: any, negotiate: () => VisBufferNegotiation
     textureTableMode: st.textureTableMode,
     textureTableActive: Boolean(st.textureTableActive),
     textureTableFallbackFrames: st.textureTableFallbackFrames,
+    classifiedMaterials: st.classifiedMaterials,
+    classifiedTiles: st.classifiedTiles,
+    indirectMaterialPasses: st.indirectMaterialPasses,
     residentTextureTableBuilds: st.residentTableBuilds, residentTextureTableCacheHits: st.residentTableCacheHits,
     vsmShadowPasses: st.vsmShadowPasses,
     width: st.curW,
@@ -1520,6 +1567,8 @@ function visBufferControllerStats(st: any, negotiate: () => VisBufferNegotiation
 function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any): void {
   if (st.disposed) return;
   st.disposed = true;
+  const tileApi = (window as any).__gosx_scene3d_visbuffer_tile_classify_api;
+  if (tileApi && typeof tileApi.releaseVisBufferTileBuffers === "function") tileApi.releaseVisBufferTileBuffers(st);
   visBufferDestroyTargets(st);
   visBufferDestroyTex(st.fallbackShadowTex);
   visBufferDestroyTex(st.residentTableTexture);
@@ -1806,5 +1855,6 @@ Object.assign((window as any).__gosx_scene3d_visbuffer_wgpu_api, {
   forwardOpaque: visBufferForwardOpaque,
   renderVisBufferFrame: visBufferRenderFrame,
   buildResidentMaterialTextureTable: visBufferBuildResidentMaterialTextureTable,
+  encodeTileClassifiedShadePass: visBufferEncodeTileClassifiedShadePass,
   dispose: visBufferDisposeAll,
 });

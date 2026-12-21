@@ -94,9 +94,37 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
   "",
   "    var outSplat = sp;",
   "    outSplat.color = vec4f(max(litRGB, vec3f(0.0)), sp.color.a);",
+  "    outSplat.scale.w = rough;",
   "    splatsOut[idx] = outSplat;",
   "}",
 ].join("\n");
+
+const WGSL_SPLAT_RELIGHT_F16_COMPUTE = WGSL_SPLAT_RELIGHT_COMPUTE
+  .replace('var<storage, read> splatsIn: array<SplatRecord>;', 'var<storage, read> splatsIn: array<u32>;')
+  .replace('var<storage, read_write> splatsOut: array<SplatRecord>;', 'var<storage, read_write> splatsOut: array<u32>;')
+  .replace('fn srQuatRotate(q: vec4f, v: vec3f) -> vec3f {', `fn srLoadSplat(index: u32) -> SplatRecord {
+    let base = index * 8u;
+    return SplatRecord(
+      vec4f(unpack2x16float(splatsIn[base]), unpack2x16float(splatsIn[base + 1u])),
+      vec4f(unpack2x16float(splatsIn[base + 2u]), unpack2x16float(splatsIn[base + 3u])),
+      vec4f(unpack2x16float(splatsIn[base + 4u]), unpack2x16float(splatsIn[base + 5u])),
+      vec4f(unpack2x16float(splatsIn[base + 6u]), unpack2x16float(splatsIn[base + 7u]))
+    );
+}
+fn srStoreSplat(index: u32, splat: SplatRecord) {
+    let base = index * 8u;
+    splatsOut[base] = pack2x16float(splat.positionOpacity.xy);
+    splatsOut[base + 1u] = pack2x16float(splat.positionOpacity.zw);
+    splatsOut[base + 2u] = pack2x16float(splat.scale.xy);
+    splatsOut[base + 3u] = pack2x16float(splat.scale.zw);
+    splatsOut[base + 4u] = pack2x16float(splat.rotation.xy);
+    splatsOut[base + 5u] = pack2x16float(splat.rotation.zw);
+    splatsOut[base + 6u] = pack2x16float(splat.color.xy);
+    splatsOut[base + 7u] = pack2x16float(splat.color.zw);
+}
+fn srQuatRotate(q: vec4f, v: vec3f) -> vec3f {`)
+  .replace('let sp = splatsIn[idx];', 'let sp = srLoadSplat(idx);')
+  .replace('    splatsOut[idx] = outSplat;', '    outSplat.scale.w = rough;\n    srStoreSplat(idx, outSplat);');
 
 (function () {
   const RELIGHT_DIMS = [12, 24, 24, 4];
@@ -127,7 +155,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
     return [nx, ny, nz];
   }
 
-  function createSplatRelighter(device: any, config: { intrinsicMix?: number } = {}) {
+  function createSplatRelighter(device: any, config: { intrinsicMix?: number; packedF16?: boolean } = {}) {
     const intrinsicMix = Math.max(0, Math.min(1, config.intrinsicMix ?? 0.65));
     let disposed = false;
 
@@ -136,7 +164,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
     const uniformBuf = device.createBuffer({ label: "splat-relight-params", size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
 
-    const mod = device.createShaderModule({ label: "splat-relight", code: WGSL_SPLAT_RELIGHT_COMPUTE });
+    const mod = device.createShaderModule({ label: "splat-relight", code: config.packedF16 ? WGSL_SPLAT_RELIGHT_F16_COMPUTE : WGSL_SPLAT_RELIGHT_COMPUTE });
     const pipe = device.createComputePipeline({ label: "splat-relight-pipe", layout: "auto", compute: { module: mod, entryPoint: "splatRelight" } });
     let cachedInBuf: any = null, cachedOutBuf: any = null, cachedBindGroup: any = null;
 
@@ -214,6 +242,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
 
   const api = {
     WGSL_SPLAT_RELIGHT_COMPUTE,
+    WGSL_SPLAT_RELIGHT_F16_COMPUTE,
     extractSplatGeometricNormalJS,
     createSplatRelighter,
   };

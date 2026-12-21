@@ -3,6 +3,14 @@ interface VolumetricLightInput { kind?: string; position?: number[]; direction?:
 interface VolumetricDenoiseConfigInput { enabled?: boolean; depthSigma?: number; spatialSigma?: number; radius?: number; strength?: number; }
 interface VolumetricDenoiseConfig { enabled: boolean; depthSigma: number; spatialSigma: number; radius: number; strength: number; }
 interface VolumetricParallelIntegrationPlan { blockSize: number; blockCount: number; grid: [number, number, number]; workgroups: [number, number, number]; }
+interface VolumetricCloudShadowInput { enabled: boolean; coverage: number; shadowStrength: number; uvScale: [number, number]; uvOffset: [number, number]; }
+interface VolumetricAerialPerspectiveLUTDescriptor {
+  kind: "aerial-perspective"; view: any; dimension: "3d"; format: "rgba16float";
+  size: [number, number, number]; encoding: "in-scatter-rgb-transmittance-a";
+  near: number; far: number; depthDistribution: number; cameraPosition: [number, number, number];
+  invViewProj: Float32Array; frameIndex: number; skyTransmittanceView: any; skyMultiScatteringView: any;
+  shadowSlotData: Float32Array | null; cloudShadow: VolumetricCloudShadowInput | null;
+}
 interface VolumetricConfigInput {
   enabled?: boolean; gridWidth?: number; gridHeight?: number; gridDepth?: number; near?: number; far?: number; depthDistribution?: number;
   baseDensity?: number; heightFalloff?: number; baseHeight?: number; anisotropy?: number; albedo?: number[]; ambientColor?: number[]; ambientIntensity?: number;
@@ -16,7 +24,9 @@ interface VolumetricsFrameInput {
   host?: VolumetricsHostOptions; config?: VolumetricConfigInput; invViewProj?: Float32Array | number[]; prevViewProj?: Float32Array | number[];
   cameraPos?: number[]; prevCameraPos?: number[]; depthView?: any; shadowView?: any; shadowSampler?: any; shadowMatrix?: Float32Array | number[];
   viewMatrix?: ArrayLike<number>; shadowSlotData?: Float32Array; cascadeSplits?: ArrayLike<number>;
-  shadowLayer?: number; shadowBias?: number; skyTransmittanceLUT?: any; skyTransmittanceView?: any; skyViewLUT?: any; skyAerialLUT?: any; skyScatteringView?: any; skyLUTStrength?: number;
+  shadowLayer?: number; shadowBias?: number; cloudShadowMetadata?: VolumetricCloudShadowInput | null;
+  giAmbientRadiance?: number[]; giAmbientIntensity?: number;
+  skyTransmittanceLUT?: any; skyTransmittanceView?: any; skyViewLUT?: any; skyMultiScatteringLUT?: any; skyAerialLUT?: any; skyScatteringView?: any; skyLUTStrength?: number;
   timestampWrites?: Record<string, unknown>;
 }
 interface VolumetricsCompositeOptions { outputFormat?: string; }
@@ -24,15 +34,16 @@ interface VolumetricsController {
   prepare: (outputFormat?: string) => void; update: (encoder: any, frame?: VolumetricsFrameInput) => boolean;
   composite: (encoder: any, inputView: any, depthView: any, outputView: any, opts?: VolumetricsCompositeOptions) => boolean;
   integratedView: () => any; rawView: () => any; historyView: () => any; gridSize: () => [number, number, number];
+  aerialPerspectiveLUT: () => VolumetricAerialPerspectiveLUTDescriptor | null;
   dispose: () => void; isDisposed: () => boolean;
 }
 
 const VOL_MAX_LIGHTS = 64;
 const VOL_UNIFORM_FLOATS = 64;
-// The first 24 floats hold frame data. The remainder mirrors one packed
-// The packed ShadowCascades slot produced by wgpuPackShadowUniforms.
+// The first 24 floats hold frame data, then the packed ShadowCascades slot and lighting extensions.
 const VOL_SHADOW_SLOT_FLOATS = 100;
-const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS;
+const VOL_LIGHTING_EXTRA_FLOATS = 12;
+const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS + VOL_LIGHTING_EXTRA_FLOATS;
 const VOL_DENOISE_FLOATS = 8;
 const VOL_PARALLEL_BLOCK_SIZE = 64;
 
@@ -41,7 +52,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "struct FroxelParams { invViewProj: mat4x4f, prevViewProj: mat4x4f, cameraPos: vec4f, sunDir: vec4f, sunColor: vec4f, ambientColor: vec4f, fogParams: vec4f, gridParams: vec4f, depthParams: vec4f, albedoParams: vec4f, };",
     "struct FroxelExtra { prevCameraPos: vec4f, viewMatrix: mat4x4f, shadowParams: vec4f,",
     "  matrices: array<mat4x4f, 4>, splits: vec4f, cascadeParams: vec4f, scales: vec4f, texel: vec4f,",
-    "  staticMatrix: mat4x4f, staticParams: vec4f, };",
+    "  staticMatrix: mat4x4f, staticParams: vec4f, cloudParams: vec4f, cloudMapping: vec4f, giAmbient: vec4f, };",
     "struct VolumetricLight { posRange: vec4f, colorIntensity: vec4f, dirSpotKind: vec4f, };",
     "fn froxelSliceDepth(s: f32, n: f32, nz: f32, fz: f32, dp: f32) -> f32 { return nz * pow(max(fz / max(nz, 0.001), 1.0001), pow(clamp(s / max(n, 1.0), 0.0, 1.0), max(dp, 0.25))); }",
     "fn froxelSliceFromViewZ(vz: f32, n: f32, nz: f32, fz: f32, dp: f32) -> f32 { let sn = max(nz, 0.001); let sf = max(fz, sn + 0.01); return pow(clamp(log(clamp(vz, sn, sf) / sn) / max(log(sf / sn), 1e-5), 0.0, 1.0), 1.0 / max(dp, 0.25)) * n; }",
@@ -101,6 +112,9 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "  }",
     "  return factor;",
     "}",
+    "fn froxelCloudShadowHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }",
+    "fn froxelCloudShadowNoise(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = froxelCloudShadowHash(i); let b = froxelCloudShadowHash(i + vec2f(1.0, 0.0)); let c = froxelCloudShadowHash(i + vec2f(0.0, 1.0)); let d = froxelCloudShadowHash(i + vec2f(1.0, 1.0)); return mix(mix(a, b, u.x), mix(c, d, u.x), u.y); }",
+    "fn froxelCloudTransmittance(wp: vec3f) -> f32 { if (extra.cloudParams.x < 0.5 || extra.cloudParams.z <= 0.0) { return 1.0; } let uv = wp.xz * extra.cloudMapping.xy + extra.cloudMapping.zw; let threshold = 1.0 - clamp(extra.cloudParams.y, 0.0, 1.0); let mask = smoothstep(threshold - 0.12, threshold + 0.12, froxelCloudShadowNoise(uv)); return clamp(1.0 - mask * clamp(extra.cloudParams.z, 0.0, 1.0), 0.0, 1.0); }",
     "@compute @workgroup_size(4, 4, 4) fn injectMain(@builtin(global_invocation_id) gid: vec3u) {",
     "let dm = textureDimensions(rawOut); if (gid.x >= dm.x || gid.y >= dm.y || gid.z >= dm.z) { return; }",
     "let j = select(0.0, froxelIGN3(vec3f(gid), params.cameraPos.w) - 0.5, params.depthParams.w > 0.5);",
@@ -110,13 +124,13 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "let sl = length(params.sunDir.xyz); let sd = select(vec3f(0.0, 1.0, 0.0), params.sunDir.xyz / max(sl, 1e-6), sl > 1e-6);",
     "let ct = dot(vd, sd); let sp = mix(froxelHenyeyGreenstein(ct, 0.82), froxelHenyeyGreenstein(ct, -0.22), 0.25);",
     "let ss = froxelShadow(wp);",
-    "let sh = ss;",
+    "let sh = ss * froxelCloudTransmittance(wp);",
     "let hs = extra.shadowParams.z > 0.5; var st = vec3f(1.0); var sv = params.ambientColor.rgb; if (hs) { st = textureSampleLevel(skyTransmittanceLUT, skySamp, vec2f(clamp(sd.y * 0.5 + 0.5, 0.0, 1.0), clamp(max(0.0, wp.y) / 80000.0, 0.0, 1.0)), 0.0).rgb; sv = textureSampleLevel(skyViewLUT, skySamp, vec2f(atan2(vd.z, vd.x) / 6.2831853 + 0.5, asin(clamp(vd.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb; }",
     "",
     "let kt = select(vec3f(1.0), clamp(st, vec3f(0.0), vec3f(4.0)), hs);",
     "let elevation = clamp(wp.y / max(params.depthParams.x, 1.0), -1.0, 1.0); let groundMix = 1.0 - smoothstep(-0.65, 0.25, elevation); let skyAmbient = vec3f(0.52, 0.68, 1.0); let groundAmbient = vec3f(1.0, 0.54, 0.28);",
     "let verticalAmbient = mix(skyAmbient, groundAmbient, groundMix); let lowSun = 1.0 - smoothstep(0.02, 0.35, abs(sd.y)); let golden = mix(vec3f(1.0), vec3f(1.18, 0.78, 0.48), lowSun);",
-    "let ka = select(params.ambientColor.rgb * verticalAmbient, mix(params.ambientColor.rgb * verticalAmbient, sv, clamp(extra.shadowParams.w, 0.0, 1.0)), hs);",
+    "let ka = select(params.ambientColor.rgb * verticalAmbient, mix(params.ambientColor.rgb * verticalAmbient, sv, clamp(extra.shadowParams.w, 0.0, 1.0)), hs) + max(extra.giAmbient.rgb, vec3f(0.0));",
     "var sct = max(params.sunColor.rgb * golden, vec3f(0.0)) * kt * max(0.0, params.sunDir.w) * max(0.0, params.ambientColor.w) * sp * sh + max(ka, vec3f(0.0)) * 0.07957747;",
     "let lc = min(u32(max(0.0, params.albedoParams.w) + 0.5), 64u);",
     "for (var i = 0u; i < lc; i = i + 1u) { let l = lights[i]; let kw = l.dirSpotKind.w; let ldl = length(l.dirSpotKind.xyz); let lf = select(vec3f(0.0, -1.0, 0.0), l.dirSpotKind.xyz / max(ldl, 1e-6), ldl > 1e-6); var ld = -lf; var at = 1.0;",
@@ -268,6 +282,8 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     const denoiseFloats = new Float32Array(VOL_DENOISE_FLOATS);
 
     let disposed = false, grid: [number, number, number] = volNormalizeGrid(defaultCfg), fc = 0, hi = 0;
+    let lastFrame: VolumetricsFrameInput | undefined;
+    let lastConfig: VolumetricConfigInput = defaultCfg;
     let prevCam: number[] | undefined;
     let pBuf: any = null, lBuf: any = null, dBuf: any = null, dBufBinding: any = null, lSamp: any = null, sSamp: any = null, kSamp: any = null;
     let fbS: any = null, fbSV: any = null, fbK: any = null, fbKV: any = null, fbD: any = null, fbDV: any = null;
@@ -370,6 +386,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
         if (disposed || !encoder) return false;
         const cfg = Object.assign({}, defaultCfg, frame?.config || {});
         if (cfg.enabled === false) return false;
+        lastFrame = frame; lastConfig = cfg;
         const device = resolveDevice(), g = volNormalizeGrid(cfg, device);
         ensureCompute(device); ensureVols(device, g);
         fc = (fc + 1) & 0x7fffffff;
@@ -381,6 +398,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
         device.queue.writeBuffer(lBuf, 0, lightFloats);
         if (volNeedsExtraUniforms(fc, frame, extraFloats)) device.queue.writeBuffer(lBuf, VOL_MAX_LIGHTS * 48, extraFloats);
         dispatchComputePasses(device, encoder, volInlineTiming(frame, opts), frame, cfg);
+        volPublishAerialPerspectiveLUT(volCreateAerialPerspectiveLUTDescriptor(intV, grid, cfg, frame, fc));
         return true;
       },
       composite: (encoder: any, inputView: any, depthView: any, outputView: any, compOpts?: VolumetricsCompositeOptions): boolean => {
@@ -397,6 +415,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       rawView: () => rawV,
       historyView: () => hV[hi],
       gridSize: () => [grid[0], grid[1], grid[2]],
+      aerialPerspectiveLUT: () => volBuildPublishedLUT(disposed, intV, grid, lastConfig, lastFrame, fc),
       dispose: () => {
         if (disposed) return;
         disposed = true; dropVols();
@@ -405,6 +424,13 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       },
       isDisposed: () => disposed,
     };
+  }
+
+  function volBuildPublishedLUT(disposed: boolean, intV: any, grid: [number, number, number], lastConfig: VolumetricConfigInput, lastFrame: VolumetricsFrameInput | undefined, fc: number) {
+    if (disposed || !intV) return null;
+    const descriptor = volCreateAerialPerspectiveLUTDescriptor(intV, grid, lastConfig, lastFrame, fc);
+    volPublishAerialPerspectiveLUT(descriptor);
+    return descriptor;
   }
 
   (window as any).__gosx_scene3d_volumetrics_wgpu_api = {
@@ -418,6 +444,9 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     volNormalizeDenoiseConfig,
     volParallelIntegrationPlan,
     volPackDenoiseParams,
+    volPackLightingExtensions,
+    volCreateAerialPerspectiveLUTDescriptor,
+    getSharedAerialPerspectiveLUT: () => sharedAerialPerspectiveLUT,
     createVolumetrics,
   };
 })();
@@ -457,7 +486,7 @@ function volWriteNormVec3(dst: Float32Array, offset: number, v: number[] | undef
 }
 
 function volSkyViews(frame: VolumetricsFrameInput | undefined, fb: any): [any, any, boolean] {
-  const st = frame?.skyTransmittanceLUT || frame?.skyTransmittanceView, sv = frame?.skyViewLUT || frame?.skyScatteringView || frame?.skyAerialLUT;
+  const st = frame?.skyTransmittanceLUT || frame?.skyTransmittanceView, sv = frame?.skyMultiScatteringLUT || frame?.skyViewLUT || frame?.skyScatteringView || frame?.skyAerialLUT;
   return [st || fb, sv || fb, Boolean(st && sv)];
 }
 
@@ -535,6 +564,54 @@ function volPackParams(
   for (let i = 0; i < 4; i++) extra[88 + i] = cascadeSplits[i];
   extra[20] = vc(frame?.shadowBias, 0, 0.1, 0.002); extra[21] = vc(frame?.shadowLayer, 0, 16, 0);
   extra[22] = volSkyViews(frame, null)[2] ? 1 : 0; extra[23] = vc(frame?.skyLUTStrength, 0, 4, 1);
+  volPackLightingExtensions(extra, frame);
+}
+
+function volPackLightingExtensions(extra: Float32Array, frame: VolumetricsFrameInput | undefined): void {
+  const cloud = frame?.cloudShadowMetadata;
+  extra[124] = cloud?.enabled ? 1 : 0;
+  extra[125] = volClamp(cloud?.coverage, 0, 1, 0);
+  extra[126] = volClamp(cloud?.shadowStrength, 0, 1, 0);
+  extra[127] = 0;
+  extra[128] = volClamp(cloud?.uvScale[0], -1e6, 1e6, 0);
+  extra[129] = volClamp(cloud?.uvScale[1], -1e6, 1e6, 0);
+  extra[130] = volClamp(cloud?.uvOffset[0], -1e6, 1e6, 0);
+  extra[131] = volClamp(cloud?.uvOffset[1], -1e6, 1e6, 0);
+  volWriteVec3(extra, 132, frame?.giAmbientRadiance, [0, 0, 0], 0, 1e4);
+  extra[135] = volClamp(frame?.giAmbientIntensity, 0, 16, 1);
+  for (let i = 132; i < 135; i++) extra[i] *= extra[135]!;
+}
+
+function volCreateAerialPerspectiveLUTDescriptor(
+  view: any,
+  grid: [number, number, number],
+  cfg: VolumetricConfigInput,
+  frame: VolumetricsFrameInput | undefined,
+  frameIndex: number
+): VolumetricAerialPerspectiveLUTDescriptor {
+  const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const rawMatrix = frame?.invViewProj;
+  const matrix = rawMatrix && rawMatrix.length >= 16 ? new Float32Array(Array.from(rawMatrix).slice(0, 16)) : identity;
+  const camera = frame?.cameraPos || [0, 0, 0];
+  const [skyTransmittanceView, skyMultiScatteringView] = volSkyViews(frame, null);
+  const cloud = frame?.cloudShadowMetadata;
+  const near = volClamp(cfg.near, 0.01, 100, 0.1);
+  return {
+    kind: "aerial-perspective", view, dimension: "3d", format: "rgba16float",
+    size: [grid[0], grid[1], grid[2]], encoding: "in-scatter-rgb-transmittance-a",
+    near, far: Math.max(near + 1, volClamp(cfg.far, 1, 1e4, 120)),
+    depthDistribution: volClamp(cfg.depthDistribution, 0.5, 4, 2),
+    cameraPosition: [volClamp(camera[0], -1e6, 1e6, 0), volClamp(camera[1], -1e6, 1e6, 0), volClamp(camera[2], -1e6, 1e6, 0)],
+    invViewProj: matrix, frameIndex, skyTransmittanceView, skyMultiScatteringView,
+    shadowSlotData: frame?.shadowSlotData ? new Float32Array(frame.shadowSlotData) : null,
+    cloudShadow: cloud ? { enabled: cloud.enabled, coverage: cloud.coverage, shadowStrength: cloud.shadowStrength, uvScale: [cloud.uvScale[0], cloud.uvScale[1]], uvOffset: [cloud.uvOffset[0], cloud.uvOffset[1]] } : null,
+  };
+}
+
+let sharedAerialPerspectiveLUT: VolumetricAerialPerspectiveLUTDescriptor | null = null;
+function volPublishAerialPerspectiveLUT(descriptor: VolumetricAerialPerspectiveLUTDescriptor): void {
+  sharedAerialPerspectiveLUT = descriptor;
+  if (typeof window !== "undefined") (window as any).__gosx_scene3d_aerial_perspective_lut = descriptor;
 }
 
 function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undefined): void {
@@ -569,7 +646,7 @@ function volTextureUsage() { return typeof GPUTextureUsage !== "undefined" ? GPU
 function volBufferUsage() { return typeof GPUBufferUsage !== "undefined" ? GPUBufferUsage : { UNIFORM: 64, STORAGE: 128, COPY_DST: 8 }; }
 function volShaderStage() { return typeof GPUShaderStage !== "undefined" ? GPUShaderStage : { COMPUTE: 4, FRAGMENT: 2 }; }
 function volNeedsExtraUniforms(fc: number, frame: VolumetricsFrameInput | undefined, extra: Float32Array) {
-  return fc > 1 || frame?.prevCameraPos || extra[3]! > 0 || extra[22]! > 0;
+  return fc > 1 || frame?.prevCameraPos || extra[3]! > 0 || extra[22]! > 0 || Boolean(frame?.cloudShadowMetadata || frame?.giAmbientRadiance);
 }
 function volInlineTiming(frame?: VolumetricsFrameInput, opts?: VolumetricsCreateOptions) {
   return Boolean(frame?.host?.inlineTiming || opts?.host?.inlineTiming);

@@ -12,6 +12,8 @@ interface RadianceTransportBridge {
   query?: (encoder: any, batch: any) => boolean;
   sample?: (encoder: any, batch: any) => boolean;
   train?: (encoder: any, batch: any) => boolean;
+  exchange?: (encoder: any, batch: any) => boolean;
+  consumeCascades?: (encoder: any, view: any) => boolean;
   schedule?: (encoder: any, input?: any) => any;
   dispose?: () => void;
 }
@@ -121,6 +123,10 @@ interface GIFrameInput {
   radianceTransport?: RadianceTransportBridge;
   radianceQueries?: any;
   radianceSamples?: any;
+  radianceReservoirs?: any;
+  radianceSecondaryVertices?: any;
+  radianceCascadeView?: any;
+  visBuffer?: any;
   radianceGeneration?: number;
   timestampWrites?: Record<string, unknown>;
 }
@@ -1782,6 +1788,9 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
           producer: "gi", generation: frame?.radianceGeneration,
           bvhState,
           queries: frame?.radianceQueries, samples: frame?.radianceSamples,
+          secondaryVertices: frame?.radianceSecondaryVertices || frame?.radianceSamples,
+          reservoirs: frame?.radianceReservoirs, visBuffer: frame?.visBuffer,
+          cascadeView: frame?.radianceCascadeView,
           accelerationStructure: describeAccelerationStructure(activeBVH, device),
         });
       }
@@ -1874,6 +1883,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
         resPass.setBindGroup(0, getCachedBG("rc-resolve", getLayout(resPipe, 0), [cascadeUBufRes[0]!, mergedC0.view, depthView, normalView, rcResolved!.view]));
         resPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
         resPass.end();
+        if (transport && transport.enabled !== false && typeof transport.consumeCascades === "function") transport.consumeCascades(encoder, rcResolved!.view);
       }
 
       frameIndex++;
@@ -2271,6 +2281,10 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       radianceTransport: ctx.radianceTransport || rawCfg.radianceTransport,
       radianceQueries: ctx.radianceQueries,
       radianceSamples: ctx.radianceSamples,
+      radianceReservoirs: ctx.radianceReservoirs,
+      radianceSecondaryVertices: ctx.radianceSecondaryVertices,
+      radianceCascadeView: ctx.radianceCascadeView,
+      visBuffer: ctx.visBuffer,
       radianceGeneration: ctx.radianceGeneration,
       invalidateDDGI: Boolean(ctx.invalidateDDGI || (bvhSyncStats && bvhSyncStats.updated)),
       timestampWrites: ctx.timestampWrites,
@@ -2290,6 +2304,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       albedoSource: state.controller.getStats().albedoSource,
       outputView: ctx.hdrOutputView || ctx.outputView || state.controller.compositeView(),
       diffuseView: state.controller.outputView(),
+      radianceCascadeView: state.controller.rcResolvedView(),
       ssrView: state.controller.ssrView(),
       irradianceAtlasView: state.controller.irradianceAtlasView(),
       distanceAtlasView: state.controller.distanceAtlasView(),

@@ -1,0 +1,213 @@
+/** Wide-gamut HDR tone mapping helpers for WebGPU post-processing. */
+export type OpticsToneMapper = "agx" | "pbr-neutral";
+export type OpticsOutputGamut = "display-p3" | "srgb";
+
+export interface OpticsTonemapOptions {
+  mapper?: OpticsToneMapper;
+  gamut?: OpticsOutputGamut;
+  paperWhite?: number;
+  edrHeadroom?: number;
+  exposure?: number;
+  glare?: boolean;
+  glareStrength?: number;
+  chromaticGlare?: number;
+  anamorphicGlare?: number;
+}
+
+export const OPTICS_HDR_FORMAT = "rgba16float" as const;
+export const OPTICS_DISPLAY_GAMUT = "display-p3" as const;
+
+/** AgX inset/outset matrices, log range, contrast fit, and look transform. */
+export const WGSL_AGX_TONEMAP = /* wgsl */ `
+fn agxInset(color: vec3f) -> vec3f {
+  return vec3f(
+    dot(color, vec3f(0.85662715, 0.09512124, 0.04825161)),
+    dot(color, vec3f(0.13731897, 0.76124199, 0.10143904)),
+    dot(color, vec3f(0.11189821, 0.07679942, 0.81130237))
+  );
+}
+fn agxOutset(color: vec3f) -> vec3f {
+  return vec3f(
+    dot(color, vec3f(1.12710058, -0.11060664, -0.01649394)),
+    dot(color, vec3f(-0.14132976, 1.15782370, -0.01649394)),
+    dot(color, vec3f(-0.14132976, -0.11060664, 1.25193641))
+  );
+}
+fn opticsAgx(color: vec3f) -> vec3f {
+  let inset = agxInset(max(color, vec3f(0.0)));
+  let x = clamp((log2(max(inset, vec3f(1e-10))) + 12.47393) / 16.5, vec3f(0.0), vec3f(1.0));
+  let x2 = x * x;
+  let x4 = x2 * x2;
+  let fitted = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+  let luma = dot(fitted, vec3f(0.2126, 0.7152, 0.0722));
+  let look = mix(vec3f(luma), pow(max(fitted, vec3f(0.0)), vec3f(1.0 / 2.4)), 1.04);
+  return clamp(agxOutset(look), vec3f(0.0), vec3f(1.0));
+}
+`;
+
+/** Khronos glTF PBR Neutral hue-preserving highlight compression. */
+export const WGSL_PBR_NEUTRAL_TONEMAP = /* wgsl */ `
+fn opticsPbrNeutral(colorIn: vec3f) -> vec3f {
+  let color = max(colorIn, vec3f(0.0));
+  let peak = max(color.r, max(color.g, color.b));
+  let minimum = min(color.r, min(color.g, color.b));
+  let saturation = (peak - minimum) / max(peak, 1e-6);
+  let startCompression = 0.8 - 0.4 * saturation;
+  let x = min(peak, startCompression);
+  let offset = x - 6.25 * x * x;
+  let compressedPeak = 1.0 - 0.5 * (1.0 - saturation);
+  let compressed = max(0.0, peak - offset);
+  let scale = select(1.0, compressed / max(peak, 1e-6), peak > startCompression);
+  let scaled = color * scale;
+  let newPeak = max(scaled.r, max(scaled.g, scaled.b));
+  let desaturation = clamp((peak - compressedPeak) / max(peak, 1e-6), 0.0, 1.0);
+  return clamp(mix(scaled, vec3f(newPeak), desaturation * (1.0 - saturation)), vec3f(0.0), vec3f(1.0));
+}
+`;
+
+export const WGSL_OPTICS_GLARE = /* wgsl */ `
+fn opticsSafeRadiance(color: vec3f) -> vec3f {
+  return min(max(color, vec3f(0.0)), vec3f(65504.0));
+}
+fn opticsGlare(uv: vec2f, center: vec3f, texelSize: vec2f, strength: f32, chromatic: f32, anamorphic: f32, paperWhite: f32) -> vec3f {
+  let spread = texelSize * vec2f(max(anamorphic, 0.05), 1.0) * 3.0;
+  let r = textureSampleLevel(inputTex, inputSamp, uv + spread * vec2f(1.0 + chromatic, 0.0), 0.0).r;
+  let g = textureSampleLevel(inputTex, inputSamp, uv + spread * vec2f(0.0, 1.0), 0.0).g;
+  let b = textureSampleLevel(inputTex, inputSamp, uv - spread * vec2f(1.0 + chromatic, 0.0), 0.0).b;
+  let glare = max(vec3f(r, g, b) - vec3f(max(paperWhite, 1e-4)), vec3f(0.0));
+  return opticsSafeRadiance(center + glare * max(strength, 0.0));
+}
+`;
+
+const WGSL_OPTICS_HEADER = /* wgsl */ `
+struct OpticsParams {
+  exposure: f32, paperWhite: f32, edrHeadroom: f32, mapper: f32,
+  glareStrength: f32, chromaticGlare: f32, anamorphicGlare: f32, glareEnabled: f32,
+};
+@group(0) @binding(0) var inputTex: texture_2d<f32>;
+@group(0) @binding(1) var inputSamp: sampler;
+@group(0) @binding(2) var<uniform> optics: OpticsParams;
+fn opticsLinearSrgbToP3(color: vec3f) -> vec3f {
+  return vec3f(
+    dot(color, vec3f(0.82259287, 0.17753395, 0.0)),
+    dot(color, vec3f(0.03319951, 0.96678350, 0.0)),
+    dot(color, vec3f(0.01708535, 0.07239572, 0.91030148))
+  );
+}
+fn opticsExtendEdr(mapped: vec3f, scene: vec3f, headroomIn: f32) -> vec3f {
+  let headroom = clamp(headroomIn, 1.0, 1024.0);
+  let highlight = max(scene - vec3f(1.0), vec3f(0.0));
+  let extension = highlight / (vec3f(1.0) + highlight) * (headroom - 1.0);
+  return min(mapped + extension, vec3f(headroom));
+}
+`;
+
+/** Builds a display-P3 / EDR-ready fragment shader; the target format is rgba16float. */
+export function createOpticsTonemapWGSL(options: OpticsTonemapOptions = {}): string {
+  const mapper = options.mapper === "pbr-neutral" ? "pbr-neutral" : "agx";
+  const gamut = options.gamut === "srgb" ? "srgb" : "display-p3";
+  const mapperSource = mapper === "agx" ? WGSL_AGX_TONEMAP : WGSL_PBR_NEUTRAL_TONEMAP;
+  const mapperCall = mapper === "agx" ? "opticsAgx(scene)" : "opticsPbrNeutral(scene)";
+  const output = gamut === "display-p3" ? "opticsLinearSrgbToP3(edr)" : "edr";
+  return `${WGSL_OPTICS_HEADER}\n${mapperSource}\n${WGSL_OPTICS_GLARE}\n@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {\n  let source = opticsSafeRadiance(textureSampleLevel(inputTex, inputSamp, uv, 0.0).rgb);\n  let texelSize = vec2f(1.0) / vec2f(textureDimensions(inputTex));\n  let radiance = select(source, opticsGlare(uv, source, texelSize, optics.glareStrength, optics.chromaticGlare, optics.anamorphicGlare, optics.paperWhite), optics.glareEnabled > 0.5);\n  let scene = max(radiance * max(optics.exposure, 0.0) / max(optics.paperWhite, 1e-4), vec3f(0.0));\n  let mapped = ${mapperCall};\n  let edr = opticsExtendEdr(mapped, scene, optics.edrHeadroom);\n  return vec4f(${output}, 1.0);\n}`;
+}
+
+const AGX_INSET: readonly (readonly number[])[] = [
+  [0.85662715, 0.09512124, 0.04825161],
+  [0.13731897, 0.76124199, 0.10143904],
+  [0.11189821, 0.07679942, 0.81130237],
+];
+const AGX_OUTSET: readonly (readonly number[])[] = [
+  [1.12710058, -0.11060664, -0.01649394],
+  [-0.14132976, 1.15782370, -0.01649394],
+  [-0.14132976, -0.11060664, 1.25193641],
+];
+
+function dot3(row: readonly number[], color: readonly number[]): number {
+  return row[0] * color[0] + row[1] * color[1] + row[2] * color[2];
+}
+
+/** CPU reference implementation of the AgX inset/log/contrast/outset path. */
+export function agxToneMap(color: readonly number[]): [number, number, number] {
+  const safe = color.map((v) => Math.max(0, Number.isFinite(v) ? v : 0));
+  const inset = AGX_INSET.map((row) => dot3(row, safe));
+  const fitted = inset.map((value) => {
+    const x = Math.max(0, Math.min(1, (Math.log2(Math.max(value, 1e-10)) + 12.47393) / 16.5));
+    const x2 = x * x;
+    const x4 = x2 * x2;
+    return Math.max(0, Math.min(1, 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232));
+  });
+  const luma = dot3([0.2126, 0.7152, 0.0722], fitted);
+  const look = fitted.map((value) => luma + (Math.pow(Math.max(value, 0), 1 / 2.4) - luma) * 1.04);
+  return AGX_OUTSET.map((row) => Math.max(0, Math.min(1, dot3(row, look)))) as [number, number, number];
+}
+
+/** CPU reference for the hue-preserving Khronos PBR Neutral shoulder. */
+export function pbrNeutralToneMap(color: readonly number[]): [number, number, number] {
+  const safe = color.map((value) => Math.max(0, Number.isFinite(value) ? value : 0));
+  const peak = Math.max(safe[0], safe[1], safe[2]);
+  const minimum = Math.min(safe[0], safe[1], safe[2]);
+  const saturation = peak > 1e-6 ? (peak - minimum) / peak : 0;
+  const startCompression = 0.8 - 0.4 * saturation;
+  const x = Math.min(peak, startCompression);
+  const offset = x - 6.25 * x * x;
+  const compressedPeak = 1 - 0.5 * (1 - saturation);
+  const compressed = Math.max(0, peak - offset);
+  const scale = peak > startCompression && peak > 1e-6 ? compressed / peak : 1;
+  const scaled = safe.map((value) => value * scale);
+  const newPeak = Math.max(scaled[0], scaled[1], scaled[2]);
+  const desaturation = Math.max(0, Math.min(1, (peak - compressedPeak) / Math.max(peak, 1e-6)));
+  return scaled.map((value) => Math.max(0, Math.min(1, value + (newPeak - value) * desaturation * (1 - saturation)))) as [number, number, number];
+}
+
+/** CPU linear-RGB reference, optionally converted to linear display-P3. */
+export function toneMapOptics(color: readonly number[], options: OpticsTonemapOptions = {}): [number, number, number] {
+  const paperWhite = options.paperWhite !== undefined && Number.isFinite(options.paperWhite) && options.paperWhite > 0 ? options.paperWhite : 1;
+  const exposure = options.exposure !== undefined && Number.isFinite(options.exposure) ? Math.max(0, options.exposure) : 1;
+  const scene = color.map((value) => Math.max(0, (Number.isFinite(value) ? value : 0) * exposure / paperWhite));
+  const mapped = options.mapper === "pbr-neutral" ? pbrNeutralToneMap(scene) : agxToneMap(scene);
+  if (options.gamut === "srgb") return mapped;
+  return [
+    0.82259287 * mapped[0] + 0.17753395 * mapped[1],
+    0.03319951 * mapped[0] + 0.9667835 * mapped[1],
+    0.01708535 * mapped[0] + 0.07239572 * mapped[1] + 0.91030148 * mapped[2],
+  ];
+}
+
+/** Float32 uniform block matching OpticsParams. */
+export function opticsTonemapParams(options: OpticsTonemapOptions = {}): Float32Array {
+  const positive = (value: number | undefined, fallback: number): number =>
+    value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
+  return new Float32Array([
+    positive(options.exposure, 1),
+    positive(options.paperWhite, 1),
+    positive(options.edrHeadroom, 1),
+    options.mapper === "pbr-neutral" ? 1 : 0,
+    positive(options.glareStrength, 0),
+    options.chromaticGlare !== undefined && Number.isFinite(options.chromaticGlare) ? Math.max(0, options.chromaticGlare) : 0,
+    options.anamorphicGlare !== undefined && Number.isFinite(options.anamorphicGlare) ? Math.max(0.05, options.anamorphicGlare) : 1,
+    options.glare ? 1 : 0,
+  ]);
+}
+
+export const OPTICS_TONEMAP_WGSL = createOpticsTonemapWGSL();
+export const OPTICS_PBR_NEUTRAL_WGSL = createOpticsTonemapWGSL({ mapper: "pbr-neutral" });
+export const OPTICS_TONEMAP_AGX_WGSL = WGSL_AGX_TONEMAP;
+export const OPTICS_TONEMAP_PBR_NEUTRAL_WGSL = WGSL_PBR_NEUTRAL_TONEMAP;
+export const OPTICS_TONEMAP_GLARE_WGSL = WGSL_OPTICS_GLARE;
+export const OPTICS_TONEMAP_DEFAULTS: Readonly<OpticsTonemapOptions> = Object.freeze({
+  mapper: "agx",
+  gamut: "display-p3",
+  paperWhite: 1,
+  edrHeadroom: 1,
+  exposure: 1,
+  glare: false,
+});
+
+export { AGX_INSET as OPTICS_AGX_INSET, AGX_OUTSET as OPTICS_AGX_OUTSET };
+export const createOpticsTonemapShader = createOpticsTonemapWGSL;
+export const opticsToneMap = toneMapOptics;
+export const opticsToneMapAgx = agxToneMap;
+export const opticsToneMapPbrNeutral = pbrNeutralToneMap;
+export const opticsToneMapParams = opticsTonemapParams;
+export const OPTICS_OUTPUT = Object.freeze({ format: OPTICS_HDR_FORMAT, gamut: OPTICS_DISPLAY_GAMUT });

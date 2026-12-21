@@ -193,7 +193,7 @@ fn gosxEvalSensitivity(opd: f32, shift: vec3f) -> vec3f {
     );
     return xyzToRgb * xyz;
 }
-fn gosxThinFilm(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32) -> vec3f {
+fn gosxThinFilmSpectral(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32) -> vec3f {
     let filmIOR = max(eta2, 1.0);
     let sinTheta2Sq = (outsideIOR / filmIOR) * (outsideIOR / filmIOR) * max(1.0 - cosTheta1 * cosTheta1, 0.0);
     let cosTheta2Sq = 1.0 - sinTheta2Sq;
@@ -225,6 +225,10 @@ fn gosxThinFilm(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3
         I += Cm * Sm;
     }
     return clamp(I, vec3f(0.0), vec3f(1.0));
+}
+fn gosxThinFilm(outsideIOR: f32, eta2: f32, thinFilmThickness: f32, baseF0: vec3f, cosTheta1: f32) -> vec3f {
+    // Preserve the original material call while exposing the spectral model explicitly.
+    return gosxThinFilmSpectral(outsideIOR, eta2, thinFilmThickness, baseF0, cosTheta1);
 }
 fn ltcEdgeVectorFormFactor(v1: vec3f, v2: vec3f) -> vec3f {
     let x = dot(v1, v2);
@@ -425,10 +429,17 @@ fn gosxSetupLobes(
     if ((lobeMask & 64u) != 0u) { trans *= gosxLobeMap(6, uv).r; }
     return vec3f(clamp(cr, 0.04, 1.0), trans, iriThick);
 }
-fn gosxMultiscatter(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
+fn gosxKullaContyCompensation(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
     let Ems = 1.0 - dfg.x - dfg.y;
     let Favg = F0 + (vec3f(1.0) - F0) / 21.0;
     return Ems * FssEss * Favg / (vec3f(1.0) - Ems * Favg);
+}
+fn gosxMultiscatter(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
+    // Preserve the legacy helper and its result for existing callers.
+    return gosxKullaContyCompensation(FssEss, F0, dfg);
+}
+fn gosxEnergyCompensatedGGX(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
+    return FssEss + gosxKullaContyCompensation(FssEss, F0, dfg);
 }
 fn gosxDiffuseTransmission(uv: vec2f, tint: vec3f, mask: u32) -> vec4f {
     var factor = f32((mask >> 12u) & 4095u) / 4095.0;

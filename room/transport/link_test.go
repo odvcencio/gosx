@@ -23,7 +23,7 @@ func newTestSession() *testSession {
 		closed:      make(chan struct{}),
 		incoming:    make(chan []byte, 8),
 		outgoing:    make(chan []byte, 8),
-		firstSend:   make(chan struct{}),
+		firstSend:   make(chan struct{}, 1),
 		releaseSend: make(chan struct{}),
 	}
 }

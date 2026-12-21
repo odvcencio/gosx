@@ -1,4 +1,4 @@
-function splatKeyShader(stream: boolean) {
+function splatKeyShader(stream: boolean, packedF16 = false) {
   const lookup = stream ? `
 @group(0) @binding(4) var<storage, read> pages: array<vec2u>;
 
@@ -19,11 +19,23 @@ fn recordIndex(i: u32) -> u32 {
   return pages[lo].y + i - first;
 }
 ` : 'fn recordIndex(i: u32) -> u32 { return i; }';
+  const recordRead = packedF16 ? `
+@group(0) @binding(1) var<storage, read> splats: array<u32>;
+fn splatCenter(record: u32) -> vec3f {
+  let base = record * 8u;
+  let xy = unpack2x16float(splats[base]);
+  let zw = unpack2x16float(splats[base + 1u]);
+  return vec3f(xy, zw.x);
+}
+` : `
+@group(0) @binding(1) var<storage, read> splats: array<vec4f>;
+fn splatCenter(record: u32) -> vec3f { return splats[record * 4u].xyz; }
+`;
   return `
 struct Params { count: u32, pageCount: u32, stride: u32, _pad: u32, view: mat4x4f };
 ${lookup}
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> splats: array<vec4f>;
+${recordRead}
 @group(0) @binding(2) var<storage, read_write> keys: array<u32>;
 @group(0) @binding(3) var<storage, read_write> order: array<u32>;
 @compute @workgroup_size(256) fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -31,7 +43,7 @@ ${lookup}
   if (i >= arrayLength(&order)) { return; }
   if (i >= params.count) { keys[i] = 0xffffffffu; order[i] = i; return; }
   let record = recordIndex(i);
-  let p = splats[record * 4u].xyz;
+  let p = splatCenter(record);
   let viewZ = params.view[0].z * p.x + params.view[1].z * p.y + params.view[2].z * p.z + params.view[3].z;
   let depth = -viewZ;
   let bits = bitcast<u32>(depth);
@@ -42,6 +54,8 @@ ${lookup}
 }
 export const SPLAT_SORT_KEYS_WGSL = splatKeyShader(false);
 export const SPLAT_STREAM_KEYS_WGSL = splatKeyShader(true);
+export const SPLAT_SORT_KEYS_F16_WGSL = splatKeyShader(false, true);
+export const SPLAT_STREAM_KEYS_F16_WGSL = splatKeyShader(true, true);
 
 export const SPLAT_RADIX_HISTOGRAM_WGSL = `
 struct Params { count: u32, groups: u32, shift: u32, _pad: u32 };
@@ -125,6 +139,25 @@ var<workgroup> ballots: array<atomic<u32>, 2048>;
   destinationOrder[destination] = sourceOrder[index];
 }
 `;
+
+export const SPLAT_RADIX_SCATTER_SUBGROUP_WGSL = `enable subgroups;\n${SPLAT_RADIX_SCATTER_WGSL.replace(
+  `  var rank = countOneBits(atomicLoad(&ballots[first + word]) & (laneBit - 1u));
+  for (var prior = 0u; prior < word; prior++) {
+    rank += countOneBits(atomicLoad(&ballots[first + prior]));
+  }`,
+  `  let matches = subgroupBallot(index < params.count && ((key >> params.shift) & 255u) == digit);
+  let subgroupStart = lid.x - subgroup_invocation_id;
+  let startWord = subgroupStart >> 5u;
+  let startBit = subgroupStart & 31u;
+  var priorRank = 0u;
+  for (var prior = 0u; prior < startWord; prior++) {
+    priorRank += countOneBits(atomicLoad(&ballots[first + prior]));
+  }
+  if (startBit > 0u) {
+    priorRank += countOneBits(atomicLoad(&ballots[first + startWord]) & ((1u << startBit) - 1u));
+  }
+  let rank = priorRank + subgroupBallotExclusiveBitCount(matches);`,
+)}`;
 
 export const SPLAT_BITONIC_SORT_WGSL = `
 struct Params { count: u32, j: u32, k: u32, _pad: u32 };

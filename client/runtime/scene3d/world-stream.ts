@@ -33,6 +33,9 @@ interface WorldStreamCell {
   totalTriangles: number;
   totalBytes: number;
   priority: number;
+  /** Compact spatial-directory summaries used while detailed objects remain undecoded. */
+  directoryObjectCount?: number;
+  directoryMaxImportance?: number;
 }
 
 interface WorldStreamManifest {
@@ -75,6 +78,7 @@ interface WorldStreamPlanEntry {
   tier: WorldStreamLODTier;
   distance: number;
   score: number;
+  prefetch?: boolean;
 }
 
 interface WorldStreamUpdateReport {
@@ -126,7 +130,16 @@ interface WorldStreamControllerOptions {
   unloadRadius?: number;
   hlodDistance?: number;
   impostorDistance?: number;
+  tierHysteresis?: number;
+  prefetchSeconds?: number;
+  sharedBudget?: WorldSharedResidencyBudget;
   floatingOrigin?: any;
+}
+
+interface WorldSharedResidencyBudget {
+  reserve(owner: string, key: string, bytes: number, screenError: number, onEvict?: () => void): boolean;
+  release(owner: string, key: string): boolean;
+  releaseOwner(owner: string): number;
 }
 
 interface WorldStreamSyncStepReport {
@@ -142,7 +155,7 @@ interface WorldStreamSyncStepReport {
 interface WorldStreamController {
   plan: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => WorldStreamPlanEntry[];
   evictOutOfRange: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => WorldStreamSyncStepReport;
-  update: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number]) => Promise<WorldStreamUpdateReport>;
+  update: (cameraWorld: readonly [number, number, number], cameraForward?: readonly [number, number, number], cameraVelocity?: readonly [number, number, number]) => Promise<WorldStreamUpdateReport>;
   getResidentCells: () => ResidentWorldCell[];
   getCellState: (key: string) => { state: "unloaded" | "loading" | "resident"; tier: WorldStreamLODTier | null; entry: ResidentWorldCell | null };
   stats: () => WorldStreamStats;
@@ -203,6 +216,7 @@ interface ImpostorSelectionResult {
   const FNV64_OFFSET = 0xcbf29ce484222325n;
   const FNV64_PRIME = 0x100000001b3n;
   const U64_MASK = 0xffffffffffffffffn;
+  let streamBudgetSequence = 0;
 
   const WGSL_IMPOSTOR_HELPERS = [
     "fn octSignNotZero(v: vec2f) -> vec2f {",
@@ -512,11 +526,14 @@ interface ImpostorSelectionResult {
         hlodLevel, impostorAtlasUri: objectImpostor, tags,
       };
     }
-    if (!includeObjects) objects.push({ importance: maxImportance } as WorldStreamCellObject);
+    const directorySummary = includeObjects
+      ? {}
+      : { directoryObjectCount: objectCount, directoryMaxImportance: maxImportance };
     return {
       key, coord: { x: cx, y: cy, z: cz }, origin, center, boundsMin, boundsMax, radius, objects,
       hlodMeshUri: hlodMeshUri || undefined, hlodError: hlodError || undefined,
       impostorAtlasUri: impostorAtlasUri || undefined, totalTriangles, totalBytes, priority,
+      ...directorySummary,
     };
   }
 
@@ -610,11 +627,15 @@ interface ImpostorSelectionResult {
       const dot = (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / cDist;
       if (dot > 0) viewBoost = dot * 0.25;
     }
-    let maxImp = 0;
-    for (let i = 0; i < cell.objects.length; i++) {
-      if (cell.objects[i].importance > maxImp) maxImp = cell.objects[i].importance;
+    let maxImp = cell.directoryMaxImportance ?? 0;
+    if (cell.directoryMaxImportance === undefined) {
+      for (let i = 0; i < cell.objects.length; i++) {
+        if (cell.objects[i].importance > maxImp) maxImp = cell.objects[i].importance;
+      }
     }
-    return 1000.0 / (1.0 + distance) + viewBoost + maxImp * 0.1;
+    const geometricError = Math.max(0, finiteNum(cell.radius, 0), finiteNum(cell.hlodError, 0));
+    const screenError = 1000 * geometricError / Math.max(1, cDist, distance);
+    return screenError + viewBoost + maxImp * 0.1;
   }
 
   function compareCoord(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
@@ -829,6 +850,10 @@ interface ImpostorSelectionResult {
     const unloadRadius = Math.max(loadRadius, finiteNum(options.unloadRadius, manifest.unloadRadius));
     const hlodDistance = Math.max(1, finiteNum(options.hlodDistance, manifest.hlodDistance));
     const impostorDistance = Math.max(hlodDistance, finiteNum(options.impostorDistance, manifest.impostorDistance));
+    const sharedBudget = options.sharedBudget || null;
+    const sharedBudgetOwner = sharedBudget ? `world-stream-${++streamBudgetSequence}` : "";
+    const tierHysteresis = Math.max(0, finiteNum(options.tierHysteresis, manifest.cellSize * 0.05));
+    const prefetchSeconds = Math.max(0, finiteNum(options.prefetchSeconds, 0.75));
     const floatingOrigin = options.floatingOrigin || null;
 
     // Hierarchical uniform XZ buckets keep each neighborhood lookup bounded.
@@ -902,6 +927,7 @@ interface ImpostorSelectionResult {
     const loading = new Map<string, InFlightLoad>();
     const entryByKeyScratch = new Map<string, WorldStreamPlanEntry>();
     const defaultFwd: readonly [number, number, number] = [0, 0, -1];
+    const invalidatedSharedClaims = new Set<string>();
 
     let tick = 0;
     let loadSeq = 0;
@@ -972,6 +998,7 @@ interface ImpostorSelectionResult {
       if (token.abortController && !token.abortController.signal.aborted) {
         token.abortController.abort();
       }
+      if (!resident.has(key)) sharedBudget?.release(sharedBudgetOwner, key);
       cancelCount++;
       return true;
     }
@@ -986,8 +1013,11 @@ interface ImpostorSelectionResult {
       }
     }
 
-    function resolveTier(distance: number): WorldStreamLODTier {
+    function resolveTier(distance: number, previousTier?: WorldStreamLODTier): WorldStreamLODTier {
       if (distance > unloadRadius) return "culled";
+      if (previousTier === "full" && distance < hlodDistance + tierHysteresis) return "full";
+      if (previousTier === "hlod" && distance >= hlodDistance - tierHysteresis && distance < impostorDistance + tierHysteresis) return "hlod";
+      if (previousTier === "impostor" && distance >= impostorDistance - tierHysteresis) return "impostor";
       if (distance >= impostorDistance) return "impostor";
       if (distance >= hlodDistance) return "hlod";
       return "full";
@@ -1002,7 +1032,8 @@ interface ImpostorSelectionResult {
 
     function rank(
       cameraWorld: readonly [number, number, number],
-      cameraForward: readonly [number, number, number] | undefined
+      cameraForward: readonly [number, number, number] | undefined,
+      cameraVelocity?: readonly [number, number, number]
     ): WorldStreamPlanEntry[] {
       const fwdRaw = cameraForward || defaultFwd;
       const fwd = normalize3(
@@ -1016,15 +1047,23 @@ interface ImpostorSelectionResult {
         finiteNum(cameraWorld[2], 0),
       ];
 
+      const projectedCam: [number, number, number] | null = cameraVelocity
+        ? [cam[0] + finiteNum(cameraVelocity[0], 0) * prefetchSeconds, cam[1] + finiteNum(cameraVelocity[1], 0) * prefetchSeconds, cam[2] + finiteNum(cameraVelocity[2], 0) * prefetchSeconds]
+        : null;
       const out: WorldStreamPlanEntry[] = [];
       const cells = nearby(cam);
       for (let i = 0; i < cells.length; i++) {
         const cell = cells[i];
         const distance = cellSurfaceDistance(cell, cam);
         if (distance > unloadRadius) continue;
-        const tier = resolveTier(distance);
-        const score = computePriorityScore(cell, cam, fwd, distance);
-        out.push({ key: cell.key, tier, distance, score });
+        const predictedDistance = projectedCam ? cellSurfaceDistance(cell, projectedCam) : distance;
+        const prefetch = distance > loadRadius && predictedDistance <= loadRadius && predictedDistance < distance;
+        const previousTier = resident.get(cell.key)?.tier;
+        const tier = resolveTier(distance, previousTier);
+        const score = prefetch && projectedCam
+          ? Math.max(computePriorityScore(cell, cam, fwd, distance), computePriorityScore(cell, projectedCam, fwd, predictedDistance) * 1.1)
+          : computePriorityScore(cell, cam, fwd, distance);
+        out.push({ key: cell.key, tier, distance, score, ...(prefetch ? { prefetch: true } : {}) });
       }
       out.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
@@ -1042,12 +1081,24 @@ interface ImpostorSelectionResult {
       if (!entry) return false;
       resident.delete(key);
       residentBytes = Math.max(0, residentBytes - entry.byteSize);
+      if (sharedBudget) sharedBudget.release(sharedBudgetOwner, key);
       evictCount++;
       if (isByteEvict) byteEvictCount++;
       if (typeof options.evictCell === "function") {
         options.evictCell(key, entry);
       }
       return true;
+    }
+
+    function reserveSharedClaim(key: string, bytes: number, score: number): boolean {
+      if (!sharedBudget || bytes <= 0) return true;
+      invalidatedSharedClaims.delete(key);
+      return sharedBudget.reserve(sharedBudgetOwner, key, bytes, Math.max(0, score), () => {
+        const inflight = loading.get(key);
+        if (inflight) cancelInFlight(key, inflight);
+        const removed = evictEntry(key);
+        if (!removed && !inflight) invalidatedSharedClaims.add(key);
+      });
     }
 
     function evictForByteBudget(evicted: string[]): void {
@@ -1066,7 +1117,8 @@ interface ImpostorSelectionResult {
 
     async function update(
       cameraWorld: readonly [number, number, number],
-      cameraForward?: readonly [number, number, number]
+      cameraForward?: readonly [number, number, number],
+      cameraVelocity?: readonly [number, number, number]
     ): Promise<WorldStreamUpdateReport> {
       if (disposed) {
         return {
@@ -1123,7 +1175,7 @@ interface ImpostorSelectionResult {
         }
       }
 
-      const entries = rank(cameraWorld, cameraForward);
+      const entries = rank(cameraWorld, cameraForward, cameraVelocity);
       const entryByKey = entryByKeyScratch;
       entryByKey.clear();
       for (let i = 0; i < entries.length; i++) {
@@ -1147,9 +1199,10 @@ interface ImpostorSelectionResult {
         entry.distance = p.distance;
         entry.priorityScore = p.score;
         entry.lastUsedTick = tick;
-        // Record the requested tier only. entry.tier is the installed tier and
-        // changes together with the payload when the reload below succeeds.
         entry.requestedTier = p.tier;
+      }
+      if (sharedBudget) {
+        for (const entry of resident.values()) reserveSharedClaim(entry.key, entry.byteSize, entry.priorityScore);
       }
 
       // 2. Rank retained residents, in-flight loads, and load-eligible cells
@@ -1184,7 +1237,7 @@ interface ImpostorSelectionResult {
           projectedBytes += loading.get(p.key)!.bytes;
           continue;
         }
-        if (p.distance > loadRadius) continue;
+        if (p.distance > loadRadius && !p.prefetch) continue;
         if (maxResidentBytes !== null && bytes > maxResidentBytes) continue;
         if (maxInFlightBytes !== null && bytes > maxInFlightBytes) continue;
         if (slot >= maxResidentCells) continue;
@@ -1197,11 +1250,10 @@ interface ImpostorSelectionResult {
       const batch: LoadCandidate[] = [];
       let plannedInFlightBytes = 0;
       for (let i = 0; i < toLoad.length; i++) {
-        if (batch.length >= maxLoadsPerUpdate) break;
         const candidate = toLoad[i];
-        if (maxInFlightBytes !== null && inFlightBytes + plannedInFlightBytes + candidate.bytes > maxInFlightBytes) {
-          continue;
-        }
+        if (batch.length >= maxLoadsPerUpdate) break;
+        if (maxInFlightBytes !== null && inFlightBytes + plannedInFlightBytes + candidate.bytes > maxInFlightBytes) continue;
+        if (!reserveSharedClaim(candidate.key, candidate.bytes, candidate.score)) continue;
         batch.push(candidate);
         plannedInFlightBytes += candidate.bytes;
       }
@@ -1209,8 +1261,12 @@ interface ImpostorSelectionResult {
 
       const rebaseSignal = readOriginSignal();
       const loadPromises = batch.map(async (p) => {
+        if (invalidatedSharedClaims.delete(p.key)) return;
         const cell = cellsByKey.get(p.key);
-        if (!cell) return;
+        if (!cell) {
+          sharedBudget?.release(sharedBudgetOwner, p.key);
+          return;
+        }
         const abortController = typeof AbortController === "function" ? new AbortController() : null;
         const token: InFlightLoad = {
           tier: p.tier,
@@ -1269,6 +1325,7 @@ interface ImpostorSelectionResult {
               if (cancelInFlight(p.key, token)) cancelled.push(p.key);
             } else {
               finishInFlight(p.key, token);
+              if (!resident.has(p.key)) sharedBudget?.release(sharedBudgetOwner, p.key);
             }
             releasePayload(payload, p.tier);
             return;
@@ -1277,7 +1334,7 @@ interface ImpostorSelectionResult {
           loadCount++;
           if (p.reload) {
             const entry = resident.get(p.key);
-            if (!entry) { releasePayload(payload, p.tier); return; }
+            if (!entry) { sharedBudget?.release(sharedBudgetOwner, p.key); releasePayload(payload, p.tier); return; }
             const previous = { ...entry };
             const prevBytes = entry.byteSize;
             entry.payload = payload;
@@ -1316,6 +1373,7 @@ interface ImpostorSelectionResult {
           loaded.push(p.key);
         } catch (err) {
           finishInFlight(p.key, token);
+          if (!resident.has(p.key)) sharedBudget?.release(sharedBudgetOwner, p.key);
           throw err;
         }
       });
@@ -1458,6 +1516,7 @@ interface ImpostorSelectionResult {
       for (const key of Array.from(resident.keys())) {
         evictEntry(key);
       }
+      if (sharedBudget) sharedBudget.releaseOwner(sharedBudgetOwner);
     }
 
     return {

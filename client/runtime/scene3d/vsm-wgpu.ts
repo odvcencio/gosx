@@ -17,6 +17,22 @@ interface VSMVirtualLight {
   splitFar?: number;
 }
 
+interface VSMShadowLODInput {
+  light: VSMVirtualLight;
+  pageSize?: number;
+  virtualPagesPerAxis?: number;
+  pixelError?: number;
+}
+
+interface VSMDynamicCasterDescriptor {
+  isDynamic?: boolean;
+  skin?: unknown;
+  computedMorph?: unknown;
+  dynamic?: boolean;
+  _crowdBatch?: boolean;
+  _crowdSkin?: unknown;
+}
+
 interface VSMResidencyPolicy {
   recencyWeight?: number;
   screenWeight?: number;
@@ -55,6 +71,8 @@ interface VSMPhysicalSlot {
   vy: number;
   lastUsedFrame: number;
   dirty: boolean;
+  staticDirty: boolean;
+  dynamicDirty: boolean;
   staticCached: boolean;
   screenCoverage: number;
   distance: number;
@@ -86,7 +104,7 @@ interface VSMBindings {
 }
 
 type VSMDrawCasters = (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight,
-  tile: { index: number; count: number; axis: number; deferFlush?: boolean }) => boolean | void;
+  tile: { index: number; count: number; axis: number; deferFlush?: boolean; staticDirty: boolean; dynamicDirty: boolean; staticCached: boolean }) => boolean | void;
 
 interface VSMController {
   prepare: () => boolean;
@@ -170,6 +188,17 @@ interface VSMController {
     const cz = (m[2] || 0) * x + (m[6] || 0) * y + (m[10] || 0) * z + (m[14] || 0);
     const cw = (m[3] || 0) * x + (m[7] || 0) * y + (m[11] || 0) * z + (m[15] || 0);
     return [cx, cy, cz, cw];
+  }
+
+  function resolveVSMShadowLODThreshold(input: VSMShadowLODInput): number {
+    const matrix = input.light.viewProj;
+    const scaleX = Math.hypot(matrix[0] || 0, matrix[4] || 0, matrix[8] || 0);
+    const scaleY = Math.hypot(matrix[1] || 0, matrix[5] || 0, matrix[9] || 0);
+    const scale = Math.max(scaleX, scaleY);
+    const axis = Math.max(1, input.virtualPagesPerAxis || VSM_VIRTUAL_PAGES_PER_AXIS);
+    const pageSize = Math.max(1, input.pageSize || VSM_PAGE_SIZE);
+    const pixelError = Number.isFinite(input.pixelError) ? Math.max(0, input.pixelError!) : 1;
+    return scale > 1e-8 ? (2 * pixelError) / (scale * axis * pageSize) : pixelError;
   }
 
   const DEFAULT_VSM_RESIDENCY_POLICY: Required<VSMResidencyPolicy> = {
@@ -268,6 +297,8 @@ interface VSMController {
         vy: 0,
         lastUsedFrame: -1,
         dirty: false,
+        staticDirty: false,
+        dynamicDirty: false,
         staticCached: false,
         screenCoverage: 0,
         distance: 1,
@@ -301,10 +332,32 @@ interface VSMController {
     let lastFrameEvictions = 0;
     let lastFrameNumber = -1;
     let totalInvalidations = 0;
+    let totalStaticInvalidations = 0;
+    let totalDynamicInvalidations = 0;
+    let totalCacheMisses = 0;
     let priorityMetaSlotCount = 0;
     const evictionsByClipmap: Record<number, number> = {};
     const recentlyEvictedAt = new Map<number, number>();
     const maxRecentEvictions = Math.max(64, totalPhysicalPages * 4);
+
+    function setSlotDirty(slot: VSMPhysicalSlot, caster: "static" | "dynamic" | "both"): boolean {
+      if (!slot.allocated) return false;
+      let changed = false;
+      if ((caster === "static" || caster === "both") && !slot.staticDirty) {
+        slot.staticDirty = true;
+        slot.staticCached = false;
+        totalStaticInvalidations++;
+        changed = true;
+      }
+      if ((caster === "dynamic" || caster === "both") && !slot.dynamicDirty) {
+        slot.dynamicDirty = true;
+        totalDynamicInvalidations++;
+        changed = true;
+      }
+      if (changed) totalInvalidations++;
+      slot.dirty = slot.staticDirty || slot.dynamicDirty;
+      return changed;
+    }
 
     function recordEvictionKey(key: number, frameNumber: number): void {
       if (recentlyEvictedAt.has(key)) recentlyEvictedAt.delete(key);
@@ -428,6 +481,7 @@ interface VSMController {
         if (meta) applySlotMeta(slot, mip, meta);
         touchLRU(slot.physIndex);
         const hit = !slot.dirty && slot.staticCached;
+        if (!hit) totalCacheMisses++;
         if (hit) totalHits++;
         return { slot, hit, evicted: false, churnEvicted: false, reallocated: false };
       }
@@ -475,16 +529,23 @@ interface VSMController {
       victim.vy = cy;
       victim.lastUsedFrame = frameNumber;
       victim.dirty = true;
+      victim.staticDirty = true;
+      victim.dynamicDirty = true;
       victim.staticCached = false;
       victim.hasPriorityMeta = false;
       applySlotMeta(victim, mip, meta);
       virtualMap.set(key, victim.physIndex);
       appendToLRU(victim.physIndex);
       totalAllocations++;
+      totalCacheMisses++;
       return { slot: victim, hit: false, evicted, churnEvicted, reallocated, evictedKey, evictedPriority };
     }
 
-    function invalidateAABB(aabb: VSMAABB, lights: VSMVirtualLight[]): number {
+    function invalidateAABB(
+      aabb: VSMAABB,
+      lights: VSMVirtualLight[],
+      caster: "static" | "dynamic" = "dynamic"
+    ): number {
       let invalidated = 0;
       const xs = [aabb.min[0], aabb.max[0]];
       const ys = [aabb.min[1], aabb.max[1]];
@@ -536,12 +597,7 @@ interface VSMController {
             const idx = virtualMap.get(pageKey(light.lightId, mip, vx, vy));
             if (idx !== undefined) {
               const s = slots[idx]!;
-              if (!s.dirty) {
-                s.dirty = true;
-                s.staticCached = false;
-                invalidated++;
-                totalInvalidations++;
-              }
+              if (setSlotDirty(s, caster)) invalidated++;
             }
           }
         }
@@ -553,12 +609,7 @@ interface VSMController {
       let count = 0;
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
-        if (s.allocated && s.lightId === lightId && !s.dirty) {
-          s.dirty = true;
-          s.staticCached = false;
-          count++;
-          totalInvalidations++;
-        }
+        if (s.allocated && s.lightId === lightId && setSlotDirty(s, "both")) count++;
       }
       return count;
     }
@@ -568,6 +619,8 @@ interface VSMController {
         const s = slots[physIndices[i]!];
         if (!s || !s.allocated) continue;
         s.dirty = false;
+        s.staticDirty = false;
+        s.dynamicDirty = false;
         s.staticCached = isStatic;
       }
     }
@@ -635,7 +688,7 @@ interface VSMController {
         if (s.dirty) dirty++;
         if (s.staticCached) cached++;
       }
-      const lookups = totalHits + totalAllocations;
+      const lookups = totalHits + totalCacheMisses;
       return {
         poolSize: normPool,
         poolPagesPerAxis,
@@ -645,8 +698,10 @@ interface VSMController {
         dirtyPages: dirty,
         cachedStaticPages: cached,
         totalHits,
+        cacheHits: totalHits,
         totalAllocations,
         totalEvictions,
+        cacheEvictions: totalEvictions,
         priorityEvictions: totalPriorityEvictions,
         churnEvictions: totalChurnEvictions,
         reallocations: totalReallocations,
@@ -657,6 +712,9 @@ interface VSMController {
         lastFrameEvictions,
         evictionsByClipmap: { ...evictionsByClipmap },
         totalInvalidations,
+        staticInvalidations: totalStaticInvalidations,
+        dynamicInvalidations: totalDynamicInvalidations,
+        cacheMisses: totalCacheMisses,
         cacheHitRate: lookups > 0 ? totalHits / lookups : 0,
       };
     }
@@ -685,6 +743,8 @@ interface VSMController {
           s.allocated = false;
           s.key = 0;
           s.dirty = false;
+          s.staticDirty = false;
+          s.dynamicDirty = false;
           s.staticCached = false;
           s.lastUsedFrame = -1;
           s.screenCoverage = 0;
@@ -816,9 +876,62 @@ interface VSMController {
     "                let bitIdx = l * perLight + u32(ny) * vPages + u32(nx);",
     "                let wordIdx = bitIdx >> 5u;",
     "                let bitMask = 1u << (bitIdx & 31u);",
-    "                if ((atomicLoad(&requestMask[wordIdx]) & bitMask) == 0u) {",
-    "                    atomicOr(&requestMask[wordIdx], bitMask);",
-    "                }",
+    "                atomicOr(&requestMask[wordIdx], bitMask);",
+    "            }",
+    "        }",
+    "    }",
+    "}",
+  ].join("\n");
+
+  const WGSL_VSM_MARK_PAGES_WORKGROUP_CS = WGSL_VSM_MARK_PAGES_CS;
+
+  const WGSL_VSM_MARK_PAGES_SUBGROUP_CS = [
+    "enable subgroups;",
+    WGSL_VSM_TRANSLATE_WGSL,
+    "@group(0) @binding(0) var<uniform> vsm: VSMUniforms;",
+    "@group(0) @binding(1) var depthTex: texture_depth_2d;",
+    "@group(0) @binding(2) var<storage, read_write> requestMask: array<atomic<u32>>;",
+    "",
+    "fn markSubgroupRequest(bitIdx: u32, valid: bool, lane: u32, laneCount: u32) {",
+    "    let wordIdx = select(0xffffffffu, bitIdx >> 5u, valid);",
+    "    let bitMask = select(0u, 1u << (bitIdx & 31u), valid);",
+    "    for (var leader = 0u; leader < laneCount; leader = leader + 1u) {",
+    "        let leaderWord = subgroupBroadcast(wordIdx, leader);",
+    "        let member = valid && wordIdx == leaderWord;",
+    "        let combinedMask = subgroupOr(select(0u, bitMask, member));",
+    "        if (lane == leader && member) { atomicOr(&requestMask[leaderWord], combinedMask); }",
+    "    }",
+    "}",
+    "",
+    "@compute @workgroup_size(8, 8, 1)",
+    "fn markPages(@builtin(global_invocation_id) gid: vec3u, @builtin(subgroup_invocation_id) lane: u32, @builtin(subgroup_size) laneCount: u32) {",
+    "    let dim = textureDimensions(depthTex);",
+    "    var depthValid = false;",
+    "    var worldPos = vec3f(0.0);",
+    "    if (gid.x < dim.x && gid.y < dim.y) {",
+    "        let depth = textureLoad(depthTex, vec2i(gid.xy), 0);",
+    "        depthValid = depth < 0.99999;",
+    "        let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(dim.x), f32(dim.y));",
+    "        let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
+    "        let wp4 = vsm.invViewProj * ndc;",
+    "        worldPos = wp4.xyz / max(abs(wp4.w), 1e-5);",
+    "    }",
+    "    let vPages = vsm.dims.y;",
+    "    let perLight = vPages * vPages;",
+    "    for (var l = 0u; l < vsm.dims.x; l = l + 1u) {",
+    "        let clip = vsm.lights[l].viewProj * vec4f(worldPos, 1.0);",
+    "        let lndc = clip.xyz / max(abs(clip.w), 1e-5);",
+    "        let luv = vec2f(lndc.x * 0.5 + 0.5, 0.5 - lndc.y * 0.5);",
+    "        let inFrustum = depthValid && clip.w > 1e-5 && luv.x >= 0.0 && luv.x < 1.0 && luv.y >= 0.0 && luv.y < 1.0 && lndc.z >= 0.0 && lndc.z <= 1.0;",
+    "        let vx = min(u32(clamp(luv.x, 0.0, 0.999999) * f32(vPages)), vPages - 1u);",
+    "        let vy = min(u32(clamp(luv.y, 0.0, 0.999999) * f32(vPages)), vPages - 1u);",
+    "        for (var oy = -1; oy <= 1; oy = oy + 1) {",
+    "            for (var ox = -1; ox <= 1; ox = ox + 1) {",
+    "                let nx = i32(vx) + ox;",
+    "                let ny = i32(vy) + oy;",
+    "                let inPages = nx >= 0 && ny >= 0 && nx < i32(vPages) && ny < i32(vPages);",
+    "                let bitIdx = l * perLight + u32(max(ny, 0)) * vPages + u32(max(nx, 0));",
+    "                markSubgroupRequest(bitIdx, inFrustum && inPages, lane, laneCount);",
     "            }",
     "        }",
     "    }",
@@ -879,6 +992,9 @@ interface VSMController {
     let tileUniformPoolCapacity = 0;
     let markLayout: any = null;
     let markPipeline: any = null;
+    let markShaderMode: "subgroup" | "workgroup" = "workgroup";
+    let markSubgroupDispatches = 0;
+    let markWorkgroupDispatches = 0;
     let rasterLayout: any = null;
     let rasterPipeline: any = null;
     let clearPipeline: any = null;
@@ -966,9 +1082,12 @@ interface VSMController {
             { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
           ],
         });
-        const mod = device.createShaderModule({ label: labelPrefix + "mark-wgsl", code: WGSL_VSM_MARK_PAGES_CS });
+        const useSubgroups = typeof device.features?.has === "function" && device.features.has("subgroups");
+        markShaderMode = useSubgroups ? "subgroup" : "workgroup";
+        const markWGSL = useSubgroups ? WGSL_VSM_MARK_PAGES_SUBGROUP_CS : WGSL_VSM_MARK_PAGES_WORKGROUP_CS;
+        const mod = device.createShaderModule({ label: labelPrefix + "vsm-mark-wgsl", code: markWGSL });
         markPipeline = device.createComputePipeline({
-          label: labelPrefix + "mark-pipe",
+          label: labelPrefix + "vsm-mark-pipe",
           layout: device.createPipelineLayout({ bindGroupLayouts: [markLayout] }),
           compute: { module: mod, entryPoint: "markPages" },
         });
@@ -1061,12 +1180,14 @@ interface VSMController {
           ],
         });
       }
-      const pass = encoder.beginComputePass({ label: labelPrefix + "mark-pages" });
+      const pass = encoder.beginComputePass({ label: labelPrefix + "vsm-mark" });
       pass.setPipeline(markPipeline);
       pass.setBindGroup(0, cachedMarkBG);
       pass.dispatchWorkgroups(Math.ceil(Math.max(1, width) / 8), Math.ceil(Math.max(1, height) / 8), 1);
       pass.end();
       markPassesRun++;
+      if (markShaderMode === "subgroup") markSubgroupDispatches++;
+      else markWorkgroupDispatches++;
       return true;
     }
 
@@ -1199,7 +1320,15 @@ interface VSMController {
           }
           pass.setBindGroup(0, bg);
         }
-        if (drawTileCasters(pass, slot, light, { index: i, count: dirtyPages.length, axis: virtualPagesPerAxis, deferFlush: true }) === false) continue;
+        if (drawTileCasters(pass, slot, light, {
+          index: i,
+          count: dirtyPages.length,
+          axis: virtualPagesPerAxis,
+          deferFlush: true,
+          staticDirty: slot.staticDirty,
+          dynamicDirty: slot.dynamicDirty,
+          staticCached: slot.staticCached,
+        }) === false) continue;
         renderedIndices.push(slot.physIndex);
         dirtyTilesRendered++;
       }
@@ -1242,6 +1371,9 @@ interface VSMController {
         ...alloc.stats(),
         dirtyTilesRendered,
         markPassesRun,
+        markSubgroupDispatches,
+        markWorkgroupDispatches,
+        markShaderMode,
         cachedFramesSkipped,
       }),
       dispose: () => {
@@ -1399,8 +1531,12 @@ interface VSMController {
     return out;
   }
 
+  function isVSMDynamicCaster(object: VSMDynamicCasterDescriptor | null | undefined): boolean {
+    return Boolean(object?.isDynamic || object?.skin || object?.computedMorph || object?.dynamic || object?._crowdBatch || object?._crowdSkin);
+  }
+
   function vsmCasterHash(bundle: any): string {
-    return (bundle.meshObjects || []).filter((object: any) => object?.castShadow).map((object: any) =>
+    return (bundle.meshObjects || []).filter((object: any) => object?.castShadow && !isVSMDynamicCaster(object)).map((object: any) =>
       [object.id, object.geometryRevision, object.vertexOffset, object.vertexCount,
         object.bounds && Object.values(object.bounds), object.modelMatrix && Array.from(object.modelMatrix)].join(":")).join("|");
   }
@@ -1434,18 +1570,30 @@ interface VSMController {
     });
     // Constrain the default virtual grid to the available physical pages.
     const axis = Math.max(4, Math.floor(poolSize / VSM_PAGE_SIZE / Math.sqrt(vsmLights.length)));
-    const dynamicCasters = (bundle.meshObjects || []).some((obj: any) => obj?.castShadow &&
-      (obj.isDynamic || obj.skin || obj.computedMorph || obj.dynamic || obj._crowdBatch || obj._crowdSkin));
+    const movedAABBs: VSMAABB[] = Array.isArray(bundle.movedAABBs)
+      ? bundle.movedAABBs
+      : (Array.isArray(bundle.movedShadowAABBs)
+        ? bundle.movedShadowAABBs
+        : (Array.isArray(bundle.dynamicAABBs) ? bundle.dynamicAABBs : []));
     const inputs = {
       vsmLights, options: { ...config, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || axis },
       bounds: { min: [bounds.minX, bounds.minY, bounds.minZ], max: [bounds.maxX, bounds.maxY, bounds.maxZ] },
       staticGeometryHash: vsmCasterHash(bundle),
-      invalidateCasters: dynamicCasters || Boolean(bundle.instancedMeshes?.some((mesh: any) => mesh.castShadow)),
-      drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: { axis: number; index: number; count: number; deferFlush?: boolean }) => {
+      invalidateCasters: Boolean(bundle.invalidateShadowCasters),
+      movedAABBs,
+      drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: {
+        axis: number;
+        index: number;
+        count: number;
+        deferFlush?: boolean;
+        staticDirty: boolean;
+        dynamicDirty: boolean;
+        staticCached: boolean;
+      }) => {
         let drawn: any;
         try {
           drawn = host.drawCasters(state, device, pass, vsmTileMatrix(light.viewProj, slot, tile.axis), bundle,
-            { arenaSlot: tile.index, arenaSlots: tile.count, lightSlot: -1 }, buffers);
+            { arenaSlot: tile.index, arenaSlots: tile.count, lightSlot: -1, staticDirty: tile.staticDirty, dynamicDirty: tile.dynamicDirty, staticCached: tile.staticCached }, buffers);
         } finally {
           if (!tile?.deferFlush) host.flushCasters?.(state, device);
         }
@@ -1580,6 +1728,22 @@ interface VSMController {
 
     const rawLights = ctx.lights || (ctx.bundle && ctx.bundle.lights) || [];
     const lights = ctx.vsmLights || normalizeVSMLights(rawLights);
+    const shadowDAGLODThresholds: Record<number, number> = {};
+    const dagThresholdHook = ctx.clusterDAGLODThreshold;
+    for (let i = 0; i < lights.length; i++) {
+      const light = lights[i]!;
+      const fallbackThreshold = resolveVSMShadowLODThreshold({
+        light,
+        pageSize: VSM_PAGE_SIZE,
+        virtualPagesPerAxis: ctx.options?.virtualPagesPerAxis || VSM_VIRTUAL_PAGES_PER_AXIS,
+      });
+      const hookedThreshold = typeof dagThresholdHook === "function"
+        ? dagThresholdHook(light, fallbackThreshold, VSM_PAGE_SIZE)
+        : dagThresholdHook;
+      shadowDAGLODThresholds[light.lightId] = typeof hookedThreshold === "number" && Number.isFinite(hookedThreshold)
+        ? Math.max(0, hookedThreshold)
+        : fallbackThreshold;
+    }
     const width = Math.max(1, (ctx.width || ctx.scaledW || ctx.viewportWidth || 1280) | 0);
     const height = Math.max(1, (ctx.height || ctx.scaledH || ctx.viewportHeight || 720) | 0);
     const invViewProj =
@@ -1602,7 +1766,7 @@ interface VSMController {
     if (ctx.invalidateCasters || (state.staticHash !== "" && state.staticHash !== staticHash)) {
       if (Array.isArray(ctx.invalidatedAABBs) && ctx.invalidatedAABBs.length > 0) {
         for (let i = 0; i < ctx.invalidatedAABBs.length; i++) {
-          hashInvalidatedCount += alloc.invalidateAABB(ctx.invalidatedAABBs[i]!, lights);
+          hashInvalidatedCount += alloc.invalidateAABB(ctx.invalidatedAABBs[i]!, lights, "static");
         }
       } else {
         for (let i = 0; i < lights.length; i++) {
@@ -1664,6 +1828,7 @@ interface VSMController {
       churnEvictions: allocRes.churnEvictions,
       reallocations: allocRes.reallocations,
       invalidatedCount: allocRes.invalidatedCount + hashInvalidatedCount,
+      shadowDAGLODThresholds,
       bindings: ctrl.getBindings(),
       stats: ctrl.stats(),
     };
@@ -1682,7 +1847,10 @@ interface VSMController {
     WGSL_VSM_TRANSLATE_WGSL,
     WGSL_VSM_SAMPLE_SNIPPET: WGSL_VSM_TRANSLATE_WGSL,
     WGSL_VSM_MARK_PAGES_CS,
+    WGSL_VSM_MARK_PAGES_WORKGROUP_CS,
     WGSL_VSM_RASTER_WGSL,
+    getSubgroupMarkShader: () => WGSL_VSM_MARK_PAGES_SUBGROUP_CS,
+    resolveVSMShadowLODThreshold,
     createVSMPageAllocator,
     createVSMController,
     getController: (device: any, opts?: VSMCreateOptions) => getVSMState(device, device, opts)?.controller || null,

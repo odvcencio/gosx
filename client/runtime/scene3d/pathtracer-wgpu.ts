@@ -15,6 +15,8 @@ interface RadianceTransportBridge {
   query?: (encoder: any, batch: any) => boolean;
   sample?: (encoder: any, batch: any) => boolean;
   train?: (encoder: any, batch: any) => boolean;
+  exchange?: (encoder: any, batch: any) => boolean;
+  consumeCascades?: (encoder: any, view: any) => boolean;
   schedule?: (encoder: any, input?: any) => any;
   dispose?: () => void;
 }
@@ -104,6 +106,10 @@ interface PathTracerFrameInput {
   radianceTransport?: RadianceTransportBridge;
   radianceQueries?: any;
   radianceSamples?: any;
+  radianceReservoirs?: any;
+  radianceSecondaryVertices?: any;
+  radianceCascadeView?: any;
+  visBuffer?: any;
   radianceGeneration?: number;
   skyColor?: [number, number, number];
   sunDirection?: [number, number, number];
@@ -1680,6 +1686,9 @@ interface PathTracerController {
           producer: "pathtracer", generation: frame?.radianceGeneration,
           bvhState,
           queries: frame?.radianceQueries, samples: frame?.radianceSamples,
+          secondaryVertices: frame?.radianceSecondaryVertices || frame?.radianceSamples,
+          reservoirs: frame?.radianceReservoirs, visBuffer: frame?.visBuffer,
+          cascadeView: frame?.radianceCascadeView,
           accelerationStructure: describeAccelerationStructure(activeBVH, device),
         });
       }
@@ -2375,6 +2384,10 @@ interface PathTracerController {
       radianceTransport: ctx.radianceTransport || rawCfg.radianceTransport,
       radianceQueries: ctx.radianceQueries,
       radianceSamples: ctx.radianceSamples,
+      radianceReservoirs: ctx.radianceReservoirs,
+      radianceSecondaryVertices: ctx.radianceSecondaryVertices,
+      radianceCascadeView: ctx.radianceCascadeView,
+      visBuffer: ctx.visBuffer,
       radianceGeneration: ctx.radianceGeneration,
       skyColor: mergedCfg.skyColor,
       sunDirection: mergedCfg.sunDirection,
@@ -2403,6 +2416,7 @@ interface PathTracerController {
       outputView: ctx.hdrOutputView || ctx.outputView || state.controller.outputView(),
       directView: state.controller.directView(),
       indirectView: state.controller.indirectView(),
+      radianceCascadeView: frameInput.radianceCascadeView,
       controller: state.controller,
       stats,
     };

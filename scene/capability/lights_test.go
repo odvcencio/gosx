@@ -382,10 +382,7 @@ func TestManyLightsEvidence(t *testing.T) {
 			"var<storage, read> lights: array<Light>;", "arrayLength(&lights)").
 		assertAgrees("WebGPU evaluates an unbounded storage buffer of lights")
 	webglSrc := readRenderer(t, webglRendererPath)
-	if !strings.Contains(webglSrc, "Math.min(lightArray.length, 8)") {
-		t.Fatal("expected WebGL2 forward-light cap of 8")
-	}
 	evidenceFor(t, FeatureManyLights, BackendWebGL).
-		refutedBy(webglRendererPath, webglSrc, "clusteredLighting", "lightCluster", "u_lightTex").
-		assertAgrees("WebGL2 caps forward lights to 8 uniforms")
+		needs(webglRendererPath, webglSrc, "clusteredLighting", "lightCluster", "u_lightTex").
+		assertAgrees("WebGL2 evaluates clustered light lists and samples their light texture")
 }

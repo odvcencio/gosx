@@ -45,6 +45,9 @@ export interface FrameGraphTelemetry {
   readonly logicalBytes: number;
   readonly allocatedBytes: number;
   readonly aliasedBytesSaved: number;
+  readonly peakBytesWithoutAliasing: number;
+  readonly peakBytesWithAliasing: number;
+  readonly savedBytes: number;
   readonly allocationCount: number;
 }
 
@@ -58,6 +61,9 @@ export interface RenderGraphTelemetrySource {
   readonly unaliasedBytes?: number;
   readonly aliasedBytes?: number;
   readonly memorySavedBytes?: number;
+  readonly peakBytesWithoutAliasing?: number;
+  readonly peakBytesWithAliasing?: number;
+  readonly savedBytes?: number;
 }
 
 export interface FrameGraphPlan {
@@ -228,6 +234,9 @@ export class WebGPUFrameGraph {
         logicalBytes,
         allocatedBytes,
         aliasedBytesSaved: transientLogicalBytes - transientAllocatedBytes,
+        peakBytesWithoutAliasing: logicalBytes,
+        peakBytesWithAliasing: allocatedBytes,
+        savedBytes: logicalBytes - allocatedBytes,
         allocationCount: slots.length,
       },
     };
@@ -297,6 +306,9 @@ export function attachRenderGraphTelemetry<TPlan extends FrameGraphPlan>(
       logicalBytes: renderGraph.unaliasedBytes ?? plan.telemetry.logicalBytes,
       allocatedBytes: renderGraph.aliasedBytes ?? plan.telemetry.allocatedBytes,
       aliasedBytesSaved: renderGraph.memorySavedBytes ?? plan.telemetry.aliasedBytesSaved,
+      peakBytesWithoutAliasing: renderGraph.peakBytesWithoutAliasing ?? plan.telemetry.peakBytesWithoutAliasing,
+      peakBytesWithAliasing: renderGraph.peakBytesWithAliasing ?? plan.telemetry.peakBytesWithAliasing,
+      savedBytes: renderGraph.savedBytes ?? plan.telemetry.savedBytes,
       allocationCount: renderGraph.aliasedSlots || renderGraph.lifetimes
         ? (renderGraph.aliasedSlots?.length ?? 0) +
           (renderGraph.lifetimes ?? []).filter(lifetime => lifetime.lifetime === "persistent").length
