@@ -1,6 +1,8 @@
-// Package vulkan provides a pure-Go, cgo-free Vulkan backend model for render/gpu.
-// The command recorder is useful on hosts without a Vulkan loader and is also
-// the foundation for a platform-specific Vulkan driver.
+// Package vulkan provides a pure-Go, cgo-free deterministic command recorder
+// for render/gpu. Its built-in RecordingDriver records commands but does not
+// execute Vulkan calls. Until Vulkan loader entry points are bound, Open on
+// Linux returns a LoaderError wrapping gpu.ErrUnsupported; other platforms
+// return gpu.ErrUnsupported directly.
 package vulkan
 
 import (
@@ -56,9 +58,10 @@ func (r *RecordingDriver) SetError(err error) {
 	r.mu.Unlock()
 }
 
-// Device is a race-safe GPU device with CPU-side resources and deterministic
-// command recording. It intentionally does not claim to execute Vulkan calls
-// unless a native Driver is supplied.
+// Device is a race-safe in-memory GPU device with CPU-side resources and
+// deterministic command recording through its Driver. The default
+// RecordingDriver records command streams but does not execute Vulkan calls;
+// this pure-Go, cgo-free package has no bound Vulkan loader entry points yet.
 type Device struct {
 	mu        sync.RWMutex
 	destroyed bool
@@ -88,8 +91,9 @@ var _ gpu.RenderPassEncoder = (*renderPass)(nil)
 var _ gpu.ComputePassEncoder = (*computePass)(nil)
 var _ gpu.CommandBuffer = (*CommandBuffer)(nil)
 
-// NewDevice constructs an in-memory Vulkan device. Supplying nil uses a
-// RecordingDriver, making resource and command tests independent of hardware.
+// NewDevice constructs a pure-Go, in-memory GPU device. A nil Driver selects
+// the deterministic RecordingDriver, which records commands without executing
+// Vulkan calls or binding loader entry points.
 func NewDevice(driver Driver) *Device {
 	if driver == nil {
 		driver = NewRecordingDriver()

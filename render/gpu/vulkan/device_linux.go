@@ -26,9 +26,10 @@ func (e *LoaderError) Error() string {
 }
 func (e *LoaderError) Unwrap() error { return gpu.ErrUnsupported }
 
-// ProbeLoader reports whether the standard Linux Vulkan loader is installed.
-// This pure-Go skeleton does not bind the loader's entry points, so finding the
-// shared object still returns a typed error instead of pretending Vulkan is usable.
+// ProbeLoader checks for the standard Linux Vulkan loader shared object only; it
+// does not load the library or bind any Vulkan entry points. It always returns a
+// *LoaderError wrapping gpu.ErrUnsupported, even when the library is installed,
+// because this pure-Go recorder cannot use Vulkan until those entry points exist.
 func ProbeLoader() error {
 	paths := []string{
 		"/lib/libvulkan.so.1", "/usr/lib/libvulkan.so.1", "/usr/local/lib/libvulkan.so.1",
@@ -43,8 +44,10 @@ func ProbeLoader() error {
 	return &LoaderError{Detail: "loader not found"}
 }
 
-// Open probes for a usable loader. Until a native pure-Go driver is registered,
-// it returns LoaderError rather than constructing a nonfunctional device.
+// Open cannot create a usable Vulkan device yet. Until Vulkan loader entry
+// points are bound, it always returns nil and a *LoaderError wrapping
+// gpu.ErrUnsupported, regardless of whether the loader shared object is present.
+// Use NewDevice(nil) for the in-memory deterministic RecordingDriver instead.
 func Open() (*Device, error) {
 	err := ProbeLoader()
 	if err == nil {
