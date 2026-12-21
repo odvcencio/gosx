@@ -11,29 +11,9 @@ flags! {
 const repo = "odvcencio/gosx"
 const workflow = "release-governed.yml"
 
-func fail(msg string) {
-    fmt.Fprintln(os.Stderr, "release.fw:", msg)
-    os.Exit(1)
-}
-
-func runStream(name string, args ...string) error {
-    cmd := exec.Command(name, args...)
-    cmd.Stdout = os.Stdout
-    cmd.Stderr = os.Stderr
-    return cmd.Run()
-}
-
-func outputTrim(name string, args ...string) (string, error) {
-    out, err := exec.Command(name, args...).Output()
-    if err != nil {
-        return "", err
-    }
-    return strings.TrimSpace(string(out)), nil
-}
-
 for _, req := range []string{"go.mod", ".github/workflows/" + workflow, "internal/version/version.go"} {
     if _, err := os.Stat(req); err != nil {
-        fail("run from the GoSX repository root (missing " + req + ")")
+        return fmt.Errorf("release.fw: run from the GoSX repository root (missing %s)", req)
     }
 }
 
@@ -41,60 +21,40 @@ releaseTag := strings.TrimSpace(tag)
 if releaseTag == "" {
     data, err := os.ReadFile("internal/version/version.go")
     if err != nil {
-        fail(err.Error())
+        return err
     }
-    re := regexp.MustCompile(`const Current = "(v[0-9]+\.[0-9]+\.[0-9]+)"`)
-    tagMatch := re.FindStringSubmatch(string(data))
-    if len(tagMatch) < 2 {
-        fail("could not parse internal/version.Current")
+    match := regexp.MustCompile(`const Current = "(v[0-9]+\.[0-9]+\.[0-9]+)"`).FindStringSubmatch(string(data))
+    if len(match) < 2 {
+        return fmt.Errorf("release.fw: could not parse internal/version.Current")
     }
-    releaseTag = tagMatch[1]
+    releaseTag = match[1]
 }
 if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(releaseTag) {
-    fail("tag must match vMAJOR.MINOR.PATCH, got: " + releaseTag)
+    return fmt.Errorf("release.fw: tag must match vMAJOR.MINOR.PATCH, got: %s", releaseTag)
 }
 
-dirty, err := outputTrim("git", "status", "--porcelain", "--untracked-files=no")
-if err != nil {
-    fail("git status failed: " + err.Error())
-}
+dirty := $`git status --porcelain --untracked-files=no`.Text()?
 if dirty != "" {
-    fail("working tree has uncommitted tracked changes:\n" + dirty)
+    return fmt.Errorf("release.fw: working tree has uncommitted tracked changes:\n%s", dirty)
 }
 
-if err := runStream("git", "fetch", "origin", "main"); err != nil {
-    fail("git fetch origin main failed: " + err.Error())
-}
-headSHA, err := outputTrim("git", "rev-parse", "HEAD")
-if err != nil {
-    fail("git rev-parse HEAD failed: " + err.Error())
-}
-originMainSHA, err := outputTrim("git", "rev-parse", "origin/main")
-if err != nil {
-    fail("git rev-parse origin/main failed: " + err.Error())
-}
+$`git fetch origin main`.Stream()?
+headSHA := $`git rev-parse HEAD`.Text()?
+originMainSHA := $`git rev-parse origin/main`.Text()?
 if headSHA != originMainSHA {
-    fail("HEAD (" + headSHA + ") != origin/main (" + originMainSHA + "); push or fast-forward main first")
+    return fmt.Errorf("release.fw: HEAD (%s) != origin/main (%s); push or fast-forward main first", headSHA, originMainSHA)
 }
 
-remoteTag, err := outputTrim("git", "ls-remote", "--tags", "origin", "refs/tags/"+releaseTag)
-if err != nil {
-    fail("git ls-remote failed: " + err.Error())
-}
+remoteTag := $`git ls-remote --tags origin refs/tags/{releaseTag}`.Text()?
 mode := "create"
 if remoteTag != "" {
     mode = "rerun"
 }
-fmt.Println("release.fw: tag=" + releaseTag + " commit=" + headSHA + " mode=" + mode)
+fmt.Printf("release.fw: tag=%s commit=%s mode=%s\n", releaseTag, headSHA, mode)
 
 if !skipLocalGate {
-    os.Setenv("GOWORK", "off")
-    if err := runStream("go", "run", "./cmd/gosx", "release", "check"); err != nil {
-        fail("gosx release check failed: " + err.Error())
-    }
-    if err := runStream("make", "release-gate"); err != nil {
-        fail("make release-gate failed: " + err.Error())
-    }
+    $`go run ./cmd/gosx release check`.Env("GOWORK", "off").Stream()?
+    $`make release-gate`.Env("GOWORK", "off").Stream()?
 }
 
 dispatchArgs := []string{"workflow", "run", workflow, "--repo", repo, "--ref", "main", "-f", "tag=" + releaseTag}
@@ -103,19 +63,17 @@ if freshReceipt {
 }
 rendered := "gh " + strings.Join(dispatchArgs, " ")
 if dryRun {
-    fmt.Println("release.fw: dry-run dispatch: " + rendered)
-    os.Exit(0)
+    fmt.Println("release.fw: dry-run dispatch:", rendered)
+    return nil
 }
 
 before := time.Now().UTC().Add(-5 * time.Second)
-fmt.Println("release.fw: dispatching: " + rendered)
-if err := runStream("gh", dispatchArgs...); err != nil {
-    fail("gh workflow run failed: " + err.Error())
-}
+fmt.Println("release.fw: dispatching:", rendered)
+$`gh {dispatchArgs...}`.Stream()?
 
 if !watch {
     fmt.Println("release.fw: dispatched (not watching)")
-    os.Exit(0)
+    return nil
 }
 
 type runEntry struct {
@@ -126,16 +84,12 @@ type runEntry struct {
 
 var found runEntry
 for attempt := 0; attempt < 30; attempt++ {
-    raw, err := outputTrim("gh", "run", "list", "--repo", repo, "--workflow", workflow, "--branch", "main", "--event", "workflow_dispatch", "--limit", "5", "--json", "databaseId,createdAt,url")
-    if err == nil && raw != "" {
-        var runs []runEntry
-        if json.Unmarshal([]byte(raw), &runs) == nil {
-            for _, r := range runs {
-                ts, perr := time.Parse(time.RFC3339, r.CreatedAt)
-                if perr == nil && !ts.Before(before) {
-                    found = r
-                    break
-                }
+    var runs []runEntry
+    if err := $`gh run list --repo {repo} --workflow {workflow} --branch main --event workflow_dispatch --limit 5 --json databaseId,createdAt,url`.Decode(&runs); err == nil {
+        for _, r := range runs {
+            if ts, perr := time.Parse(time.RFC3339, r.CreatedAt); perr == nil && !ts.Before(before) {
+                found = r
+                break
             }
         }
     }
@@ -145,14 +99,11 @@ for attempt := 0; attempt < 30; attempt++ {
     time.Sleep(2 * time.Second)
 }
 if found.DatabaseID == 0 {
-    fail("dispatched workflow run did not appear in gh run list within 60s")
+    return fmt.Errorf("release.fw: dispatched workflow run did not appear in gh run list within 60s")
 }
 
-fmt.Println("release.fw: watching " + found.URL)
-if err := runStream("gh", "run", "watch", fmt.Sprintf("%d", found.DatabaseID), "--repo", repo, "--exit-status"); err != nil {
-    fail("release workflow failed: " + found.URL)
-}
-if err := runStream("git", "fetch", "--tags", "origin"); err != nil {
-    fail("git fetch --tags origin failed: " + err.Error())
-}
-fmt.Println("release.fw: shipped https://github.com/" + repo + "/releases/tag/" + releaseTag)
+runID := fmt.Sprintf("%d", found.DatabaseID)
+fmt.Println("release.fw: watching", found.URL)
+$`gh run watch {runID} --repo {repo} --exit-status`.Stream()?
+$`git fetch --tags origin`.Stream()?
+fmt.Printf("release.fw: shipped https://github.com/%s/releases/tag/%s\n", repo, releaseTag)

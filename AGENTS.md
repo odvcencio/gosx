@@ -14,7 +14,7 @@ Ship releases from a clean `origin/main` using Ferrous Wheel:
 
     ferrous-wheel run scripts/release.fw
 
-This runs `go run ./cmd/gosx release check` and `make release-gate` (whose ten cheap checks each guard against a past release incident; see the Makefile comment above the target), dispatches `.github/workflows/release-governed.yml`, and watches it publish the tag and release assets. Pass `--dryRun` to preview, `--skipLocalGate` if you just ran the gate, or `--freshReceipt` to require a freshly measured docs performance receipt in CI.
+This runs `go run ./cmd/gosx release check` and `make release-gate` (whose ten cheap checks each guard against a past release incident; see the Makefile comment above the target), dispatches `.github/workflows/release-governed.yml`, and watches it publish the tag and release assets. Pass `--dry-run` to preview, `--skip-local-gate` if you just ran the gate, or `--fresh-receipt` to require a freshly measured docs performance receipt in CI.
 
 The consumer corpus (`scripts/corpus/run.sh`) is optional and on-demand rather than a release blocker; run it when auditing downstream game compatibility (`scripts/corpus/README.md`). Hosted CI (`.github/workflows/corpus.yml`) runs only the public consumers.
 
