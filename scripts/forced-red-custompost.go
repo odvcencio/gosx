@@ -156,6 +156,7 @@ func run() int {
 		chromedp.NoFirstRun,
 		chromedp.NoDefaultBrowserCheck,
 		chromedp.Headless,
+		chromedp.Flag("disable-component-update", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("use-gl", "angle"),
 		chromedp.Flag("use-angle", "swiftshader"),

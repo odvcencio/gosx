@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,27 @@ exit 23
 	}
 	if !strings.Contains(message, "token=<redacted>") || !strings.Contains(message, "exit status 23") {
 		t.Fatalf("startup error lacks actionable redaction: %s", message)
+	}
+}
+
+// A test browser starts with an empty profile, so Chrome would fetch its
+// optional components again on every run unless the launch turns that off.
+func TestStartKeepsChromeFromDownloadingComponents(t *testing.T) {
+	requirePOSIXShell(t)
+	argsPath := filepath.Join(t.TempDir(), "args.log")
+	t.Setenv("GOSX_FAKE_ARGS", argsPath)
+	executable := writeFakeChrome(t, `
+printf '%s\n' "$@" > "$GOSX_FAKE_ARGS"
+exit 23
+`)
+	if _, err := startWithPolicy(context.Background(), executable, fastPolicy(1), "--extra-flag"); err == nil {
+		t.Fatal("expected early process exit")
+	}
+	args := strings.Split(strings.TrimSpace(readFile(t, argsPath)), "\n")
+	for _, want := range []string{"--disable-component-update", "--extra-flag"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("Chrome started without %s: %q", want, args)
+		}
 	}
 }
 
