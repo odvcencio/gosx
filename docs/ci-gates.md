@@ -44,8 +44,18 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 |---|---|---|
 | `corpus.yml` | Pull requests | The public consumer games still build and pass against this checkout. See `scripts/corpus/README.md`. |
 | `determinism-arm64.yml` | When a deterministic package changes | The deterministic packages give the same results on arm64. |
-| `shader-validation.yml` | Pull requests and pushes | The WGSL shaders validate with `naga`. |
-| `release-governed.yml` | Manual (`ferrous-wheel run scripts/release.fw`) | Builds and publishes a release tag and release assets. Fresh docs performance receipt verification is opt-in (`require_fresh_receipt`). |
+| `release-governed.yml` | Manual (`ferrous-wheel run scripts/release.fw`) | Builds and publishes a release tag and release assets. A new tag needs a passing `ci` run on its commit and a passing newest `determinism-arm64` run on `main` (`scripts/check-release-ci.sh`). Fresh docs performance receipt verification is opt-in (`require_fresh_receipt`). |
+
+## What a green `test` check does not prove
+
+- **No real GPU.** GitHub's runners have none, so the browser tests that need
+  one skip there. `water-webgpu-certification` runs some of them, and only when
+  `WATER_WEBGPU_RUNNER` is set.
+- **Skipped tests count as passed.** `test-unit`, `test-race`, `test-cli` and
+  `test-e2e` list what they skipped, and why, at the end of the log and on the
+  run's summary page. The other targets do not.
+- **`determinism-arm64` is separate.** It can fail while `test` is green. The
+  release check reads it.
 
 ## Running everything locally
 

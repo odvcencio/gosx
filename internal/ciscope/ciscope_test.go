@@ -431,6 +431,25 @@ func TestReleaseVetFailsWhenPackageDiscoveryFails(t *testing.T) {
 	}
 }
 
+// A new tag needs passing CI, checked before any other release job starts.
+func TestReleaseRequiresPassingCI(t *testing.T) {
+	raw := read(t, ".github/workflows/release-governed.yml")
+	prepare := jobBlock(t, raw, "prepare")
+	for _, want := range []string{
+		"scripts/check-release-ci.sh",
+		"if: steps.prepare.outputs.mode == 'create'",
+		`--commit "${{ steps.prepare.outputs.commit }}"`,
+		"actions: read",
+	} {
+		if !strings.Contains(prepare, want) {
+			t.Errorf("the release prepare job must contain %q:\n%s", want, prepare)
+		}
+	}
+	if !strings.Contains(jobBlock(t, raw, "publish"), "needs: [prepare,") {
+		t.Error("the publish job must wait for prepare")
+	}
+}
+
 // F2: the governed release workflow must take the historical-layout path
 // (committed bundles, no --emit) for old tags.
 func TestReleaseBrowserRuntimeHistoricalLayout(t *testing.T) {

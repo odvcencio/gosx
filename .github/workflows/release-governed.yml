@@ -32,6 +32,9 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
       mode: ${{ steps.prepare.outputs.mode }}
       source_ref: ${{ steps.prepare.outputs.source_ref }}
@@ -60,6 +63,18 @@ jobs:
             --tag "${RELEASE_TAG}" \
             --default-branch "${RELEASE_DEFAULT_BRANCH}" \
             --github-output "${GITHUB_OUTPUT}"
+
+      # The jobs below run Go tests and builds only, so a new tag needs the
+      # commit's ci run to have passed. Rerunning an existing tag does not.
+      - name: Require passing CI for a new tag
+        if: steps.prepare.outputs.mode == 'create'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sh scripts/check-release-ci.sh \
+            --repo "${GITHUB_REPOSITORY}" \
+            --commit "${{ steps.prepare.outputs.commit }}" \
+            --default-branch "${RELEASE_DEFAULT_BRANCH}"
 
   validate:
     needs: prepare

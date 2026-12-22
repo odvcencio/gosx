@@ -52,6 +52,11 @@ if remoteTag != "" {
 }
 fmt.Printf("release.fw: tag=%s commit=%s mode=%s\n", releaseTag, headSHA, mode)
 
+// The release workflow repeats this check; failing here saves the local gate.
+if mode == "create" {
+    $`sh scripts/check-release-ci.sh --repo {repo} --commit {headSHA}`.Stream()?
+}
+
 if !skipLocalGate {
     $`go run ./cmd/gosx release check`.Env("GOWORK", "off").Stream()?
     $`make release-gate`.Env("GOWORK", "off").Stream()?

@@ -705,6 +705,7 @@ test-docs-deploy:
 
 test-release-workflow:
 	sh scripts/check-release-workflow-topology.sh
+	sh scripts/check-release-ci-test.sh
 	sh scripts/corpus/waived_test.sh
 	sh scripts/corpus/run_test.sh
 	bash scripts/corpus/receipt_test.sh
