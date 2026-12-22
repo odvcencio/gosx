@@ -3521,11 +3521,12 @@ func mergeComponentProps(env fileRenderEnv, props map[string]any, value any) err
 
 func fileRenderActionPath(env fileRenderEnv, name string) string {
 	name = strings.TrimSpace(name)
-	if name == "" || env.funcs == nil {
-		return ""
-	}
-	actionPath, ok := env.funcs["actionPath"].(func(string) string)
+	bound, ok := env.funcs["actionPath"]
 	if !ok {
+		bound = pageFuncs["actionPath"]
+	}
+	actionPath, ok := bound.(func(string) string)
+	if !ok || name == "" {
 		return ""
 	}
 	return actionPath(name)
