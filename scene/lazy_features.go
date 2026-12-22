@@ -197,7 +197,8 @@ func (c *SelenaEffectConfig) IsEnabled() bool { return c != nil && c.Enabled }
 type SelenaPostChainConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// PassCount runs that many passes with default settings, at most 8. Zero
-	// means 1. It is ignored when Passes is set.
+	// means 1. It is ignored when Passes is set. These passes share the default
+	// bloomStrength, so that more of them do not mean more glow.
 	PassCount int `json:"passCount,omitempty"`
 	// Passes gives each pass its own settings, at most 8.
 	Passes []SelenaPostPass `json:"passes,omitempty"`
@@ -206,8 +207,10 @@ type SelenaPostChainConfig struct {
 // SelenaPostPass is one pass of the Selena post chain.
 type SelenaPostPass struct {
 	Label string `json:"label,omitempty"`
-	// Params sets bloomStrength (default 0.55), chromaticAberration (pixels,
-	// 0.8), vignetteStrength (0.32), grainStrength (0.01), exposure (1) or
+	// Params sets bloomStrength (glow and horizontal streak, default 0.55; 0 is
+	// none), chromaticAberration (the colour fringe's shift in pixels at the
+	// left and right edges of the picture, or the top and bottom of a tall one;
+	// nothing at the centre; default 0.8), vignetteStrength (0.32), grainStrength (0.01), exposure (1) or
 	// depthFade (0). Other names are ignored.
 	Params map[string]float64 `json:"params,omitempty"`
 }
