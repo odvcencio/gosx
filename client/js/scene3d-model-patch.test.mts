@@ -224,6 +224,145 @@ test('attachments reuse temporary bind streams through the real mesh instancer',
   assert.equal(run('staged.objects[1].vertices.joints[0]'), 2, 'mutating one real mesh cannot change the other');
 });
 
+function identityInverseBind(translateX: number): number[] {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, translateX, 0, 0, 1];
+}
+
+function setupWeightedAttachment(run: (expression: any) => any): any {
+  const gear: any = run('gear');
+  gear.nodes = [{ name: 'head' }, { name: 'chest' }];
+  gear.objects[0].skin = {
+    joints: [0, 1],
+    inverseBindMatrices: new Float32Array([
+      ...identityInverseBind(2),
+      ...identityInverseBind(1),
+    ]),
+  };
+  run('skins[0]').inverseBindMatrices = new Float32Array([
+    ...identityInverseBind(0),
+    ...identityInverseBind(1),
+    ...identityInverseBind(2),
+  ]);
+  gear.objects[0].vertices.joints = new Float32Array([0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+  gear.objects[0].vertices.weights = new Float32Array([0.75, 0.25, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+  return gear;
+}
+
+function weightedAttachFixture(): (expression: any) => any {
+  const run: (expression: any) => any = attachFixture();
+  setupWeightedAttachment(run);
+  return run;
+}
+
+test('weighted attachments remap gear skin slots onto host skin slots', async () => {
+  const run: (expression: any) => any = weightedAttachFixture();
+  const gear: any = run('gear');
+  const originalJoints: Float32Array = gear.objects[0].vertices.joints;
+  const originalWeights: Float32Array = gear.objects[0].vertices.weights;
+  await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+  assert.deepEqual([...run('ids')], ['home-00/mask/0', 'home-00/visor/1']);
+  const mesh: any = run('staged.objects[0]');
+  assert.deepEqual([...mesh.vertices.joints], [2, 1, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]);
+  assert.deepEqual([...mesh.vertices.weights], [0.75, 0.25, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+  assert.equal(mesh.skin === run('skins[0]'), true, 'the host skin poses it');
+  assert.notEqual(mesh.vertices.joints, originalJoints, 'the mapped joints are a copy');
+  assert.deepEqual([...originalJoints], [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], 'original joints not mutated');
+  assert.deepEqual([...originalWeights], [0.75, 0.25, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 'original weights not mutated');
+});
+
+test("weighted gear in the model's own material joins the body mesh with its own weights", async () => {
+  const run: (expression: any) => any = weightedAttachFixture();
+  run("window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { entry.merged = pieces; } }");
+  run("staged.objects.push({ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: {} })");
+  await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+  assert.deepEqual([...run('ids')], ['home-00/visor/1'], 'only the visor, which has its own material, stays an object');
+  const pieces: any = run('staged.objects[0]._morphAnim.merged');
+  assert.equal(pieces.length, 1, 'the weighted mask joins the body');
+  assert.deepEqual([...pieces[0].joints], [2, 1, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0], 'on the host joints');
+  assert.deepEqual([...pieces[0].weights], [0.75, 0.25, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 'with every vertex weight kept');
+});
+
+type WeightedNegativeCase = {
+  name: string;
+  setup: (run: (expression: any) => any) => void;
+  warning: RegExp;
+};
+
+const weightedNegativeCases: WeightedNegativeCase[] = [
+  {
+    name: 'mismatched inverseBind',
+    setup: (run: (expression: any) => any): void => {
+      const gear: any = run('gear');
+      gear.objects[0].skin.inverseBindMatrices[12] = 9;
+    },
+    warning: /inverse-bind|inverseBind|mismatch|does not match/i,
+  },
+  {
+    name: 'ambiguous duplicate host name',
+    setup: (run: (expression: any) => any): void => {
+      run('asset.nodes[0].name = "head"');
+    },
+    warning: /ambiguous|duplicate/i,
+  },
+  {
+    name: 'unknown weighted joint name',
+    setup: (run: (expression: any) => any): void => {
+      const gear: any = run('gear');
+      gear.nodes[1] = { name: 'neck' };
+    },
+    warning: /unknown|names no joint|no joint/i,
+  },
+  {
+    name: 'nonfinite weight',
+    setup: (run: (expression: any) => any): void => {
+      const gear: any = run('gear');
+      gear.objects[0].vertices.weights[1] = Number.NaN;
+    },
+    warning: /nonfinite|non-finite|finite|NaN|Infinity/i,
+  },
+  {
+    name: 'bad slot',
+    setup: (run: (expression: any) => any): void => {
+      const gear: any = run('gear');
+      gear.objects[0].vertices.joints[0] = 7;
+    },
+    warning: /slot|out of range|invalid.*joint|joint.*index/i,
+  },
+  {
+    name: 'zero total weights',
+    setup: (run: (expression: any) => any): void => {
+      const gear: any = run('gear');
+      gear.objects[0].vertices.weights[0] = 0;
+      gear.objects[0].vertices.weights[1] = 0;
+      gear.objects[0].vertices.weights[2] = 0;
+      gear.objects[0].vertices.weights[3] = 0;
+    },
+    warning: /zero.*weight|total.*weight|no weight/i,
+  },
+  {
+    name: 'declared joint absent from positive weights',
+    setup: (run: (expression: any) => any): void => {
+      const gear: any = run('gear');
+      gear.objects[0].vertices.weights = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+      gear.objects[0].vertices.joints = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+    },
+    warning: /declared|absent|no positive|unused|not used|positive weight/i,
+  },
+];
+
+test('incompatible weighted attachments are skipped and warned while other attachments work', async () => {
+  for (const negativeCase of weightedNegativeCases) {
+    const run: (expression: any) => any = weightedAttachFixture();
+    negativeCase.setup(run);
+    await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+    assert.deepEqual([...run('ids')], ['home-00/visor/1'], `${negativeCase.name}: mask skipped, visor kept`);
+    assert.equal(run('staged.objects.length'), 1, `${negativeCase.name}: only visor staged`);
+    assert.equal(run('staged.objects[0]._attachment'), 'visor', `${negativeCase.name}: visor still works`);
+    assert.match(run('warnings.join("\\n")'), /mask/, `${negativeCase.name}: warning names mask`);
+    assert.match(run('warnings.join("\\n")'), negativeCase.warning, `${negativeCase.name}: warning describes cause`);
+  }
+});
+
 test('attachments bind their meshes wholly to one joint of the host skin', async () => {
   const run = attachFixture();
   await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');

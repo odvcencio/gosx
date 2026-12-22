@@ -59,6 +59,10 @@ type IKInput struct {
 	Weight    float64
 	Target    [3]float64
 	HasTarget bool
+	// AfterOverrides solves a point target or a bone target on another
+	// character after per-bone pose overrides, rather than before them. This
+	// applies only when the frame has overrides and the chain has no ground target.
+	AfterOverrides bool
 	// BoneTarget, when set, makes the chain reach a bone of another
 	// character (TargetBone indexes HumanoidBones) plus TargetOffset in that
 	// bone's frame. The renderer resolves it from the other character's pose
@@ -77,6 +81,13 @@ type IKInput struct {
 	EndNormal [3]float64
 	EndWeight float64
 	HasEnd    bool
+	// CapsuleFrom and CapsuleTo are canonical humanoid bone indices. The
+	// capsule ends at CapsuleFraction along the segment from From to To.
+	// CapsuleRadius is in world units; zero disables the capsule.
+	CapsuleFrom     int
+	CapsuleTo       int
+	CapsuleFraction float64
+	CapsuleRadius   float64
 }
 
 // LookInput is the per-frame input for one look-at chain.
@@ -617,6 +628,47 @@ func (in *Instance) SetIKWeight(chain int, w float64) {
 	if chain >= 0 && chain < len(in.ik) && finite(w) {
 		in.ik[chain].Weight = clamp01(w)
 	}
+}
+
+// SetIKAfterOverrides makes a point target or a bone target on another
+// character solve after bone overrides instead of before them. It has an effect
+// only when the frame has bone overrides and the chain has no ground target.
+func (in *Instance) SetIKAfterOverrides(chain int, on bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if chain >= 0 && chain < len(in.ik) {
+		in.ik[chain].AfterOverrides = on
+	}
+}
+
+// SetIKBoneCapsule configures a reach-clearance capsule on the current
+// BoneTarget model. It runs from the canonical from bone to fraction along
+// the segment toward the to bone; radius is in world units. A zero radius
+// clears the option. Setting the reach weight to zero still excludes the capsule while IK LOD is enabled.
+// It reports false for an invalid chain, bone, or value.
+func (in *Instance) SetIKBoneCapsule(chain int, from, to string, fraction, radius float64) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if chain < 0 || chain >= len(in.ik) || !finite(fraction) || fraction < 0 || fraction > 1 || !finite(radius) || radius < 0 {
+		return false
+	}
+	ik := &in.ik[chain]
+	if radius == 0 {
+		ik.CapsuleFrom, ik.CapsuleTo = 0, 0
+		ik.CapsuleFraction, ik.CapsuleRadius = 0, 0
+		return true
+	}
+	radius32 := float32(radius)
+	if !finite(float64(radius32)) || radius32 == 0 {
+		return false
+	}
+	fromID, toID := HumanoidBoneID(from), HumanoidBoneID(to)
+	if fromID < 0 || toID < 0 {
+		return false
+	}
+	ik.CapsuleFrom, ik.CapsuleTo = fromID, toID
+	ik.CapsuleFraction, ik.CapsuleRadius = fraction, radius
+	return true
 }
 
 // SetIKTarget moves a chain's end bone toward a world position.

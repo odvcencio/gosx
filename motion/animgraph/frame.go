@@ -35,11 +35,11 @@ const FrameMagic = "GSA2"
 //	            u16 clip name index, f32 time, f32 weight, u8 flags (bit 0 loop)
 //	    u8  IK count, then per chain:
 //	        u8 chain index, u8 flags (bit 0 target, 1 pole, 2 ground,
-//	        3 bone of another model, 4 palm aim), f32 weight
+//	        3 bone of another model, 4 palm aim, 5 solve after bone overrides, 6 capsule fraction/radius), f32 weight
 //	        [f32 x3 target] [f32 x3 pole] [f32 height, f32 x3 normal]
 //	        [u16 model index in this frame, u8 HumanoidBones index, f32 x3 offset]
 //	        [f32 x3 palm normal, f32 palm weight]  (flags bit 4; the weight
-//	        is EndWeight x the chain weight)
+//	        is EndWeight x the chain weight); [u8 capsule from, u8 capsule to, f32 capsule fraction, f32 capsule radius]
 //	    u8  look-at count, then per chain:
 //	        u8 chain index, f32 weight, f32 x3 target
 //	    [u16 morph node count, then per morph node:
@@ -137,7 +137,7 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 				}
 			}
 		}
-		size += len(in.ik)*(6+12+12+16+15+16) + len(in.look)*17
+		size += len(in.ik)*(6+12+12+16+15+16+10) + len(in.look)*17
 		if len(in.morphs) > 0 {
 			if len(in.morphs) > math.MaxUint16 {
 				return nil, errors.New("animgraph: frame has too many morph nodes")
@@ -275,7 +275,8 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 		if ik.BoneTarget != nil {
 			other = modelIndex(models, ik.BoneTarget)
 		}
-		if w <= 0 || !(ik.HasTarget || ik.HasGround || other >= 0) {
+		capsule := other >= 0 && !ik.HasTarget && !ik.HasGround && ik.CapsuleRadius > 0
+		if (w <= 0 && !(capsule && ik.Weight == 0 && in.lod.ik > 0)) || !(ik.HasTarget || ik.HasGround || other >= 0) {
 			continue
 		}
 		var flags byte
@@ -293,6 +294,12 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 		}
 		if ik.HasEnd && in.prog.ik[chain].palm {
 			flags |= 16
+		}
+		if ik.AfterOverrides && len(in.poseOverrides) > 0 && !ik.HasGround && ((other >= 0 && !ik.HasTarget) || (ik.HasTarget && ik.BoneTarget == nil)) {
+			flags |= 32
+		}
+		if capsule {
+			flags |= 64
 		}
 		out = append(out, byte(chain), flags)
 		out = appendF32(out, w)
@@ -314,6 +321,11 @@ func (e *FrameEncoder) appendModel(out []byte, in *Instance, models []*Instance)
 		if flags&16 != 0 {
 			out = appendVec3(out, ik.EndNormal)
 			out = appendF32(out, float64(ik.EndWeight*w))
+		}
+		if flags&64 != 0 {
+			out = append(out, byte(ik.CapsuleFrom), byte(ik.CapsuleTo))
+			out = appendF32(out, ik.CapsuleFraction)
+			out = appendF32(out, ik.CapsuleRadius)
 		}
 		count++
 	}
@@ -441,6 +453,10 @@ type Feedback struct {
 	// EvalMicros is the renderer's CPU time to evaluate this model, in
 	// microseconds.
 	EvalMicros float64
+
+	// mid holds world-space mid-joint positions for pose-overridden models.
+	mid     [MaxIK][3]float64
+	midMask uint32
 }
 
 // Feedback returns a snapshot of the renderer's last report for this instance.
@@ -459,11 +475,25 @@ func (f *Feedback) AnimatedEnd(chain int) ([3]float64, bool) {
 	return f.Animated[chain], true
 }
 
+// SolvedMid returns a chain's world-space mid-joint position, if reported.
+func (f *Feedback) SolvedMid(chain int) ([3]float64, bool) {
+	if f == nil || !f.Valid || chain < 0 || chain >= f.Chains || chain >= MaxIK || f.midMask&(uint32(1)<<uint(chain)) == 0 {
+		return [3]float64{}, false
+	}
+	return f.mid[chain], true
+}
+
 // DecodeFeedback fills f from the renderer's feedback layout:
 //
 //	[rig hash, chain count N, look count M,
 //	 N x (animated xyz, solved xyz, target xyz), M x (pivot xyz, forward xyz),
 //	 root xyz, eval microseconds]
+//
+// Pose-overridden models may append an optional tail after eval microseconds:
+//
+//	[validity mask, N x (world-space mid-joint xyz)]
+//
+// The tail is read only when complete; ordinary and legacy frames are unchanged.
 //
 // It reports false and leaves f invalid when vals is too short.
 func (f *Feedback) DecodeFeedback(vals []float64) bool {
@@ -491,6 +521,25 @@ func (f *Feedback) DecodeFeedback(vals []float64) bool {
 	}
 	copy(f.Root[:], vals[at:at+3])
 	f.EvalMicros = vals[at+3]
+	if n > 0 && len(vals) == at+4+1+3*n {
+		maskValue := vals[at+4]
+		maxMask := (uint64(1) << uint(n)) - 1
+		if maskValue >= 1 && maskValue <= float64(maxMask) && maskValue == math.Trunc(maskValue) {
+			mask := uint32(maskValue)
+			midAt := at + 5
+			for i := 0; i < n; i++ {
+				bit := uint32(1) << uint(i)
+				if mask&bit != 0 {
+					mid := [3]float64{vals[midAt], vals[midAt+1], vals[midAt+2]}
+					if finite3(mid) {
+						f.mid[i] = mid
+						f.midMask |= bit
+					}
+				}
+				midAt += 3
+			}
+		}
+	}
 	f.Valid = true
 	return true
 }

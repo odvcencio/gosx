@@ -38,6 +38,10 @@ var (
 
 const feedbackFloats = 3 + 9*MaxIK + 6*MaxLookAt + 4
 
+// midFloats is the optional tail of a pose-overridden model's record: a validity
+// mask and one mid-joint position per chain (see Feedback.DecodeFeedback).
+const midFloats = 1 + 3*MaxIK
+
 // Dispatch sends the instances' current poses to the mounted Scene3D engine
 // named target (its engine ID or mount element ID), then reads each model's
 // Feedback. Call it once per frame after Step. The first call per Program
@@ -86,7 +90,7 @@ func Dispatch(target string, models ...*Instance) error {
 	js.CopyBytesToJS(view, data)
 	frameFloats := batchHeader + len(models)*(1+feedbackFloats)
 	d.ensureFeedback(frameFloats)
-	result := api.Call("dispatchAnimationFrame", target, view, d.fb)
+	result := api.Call("dispatchAnimationFrame", target, view, d.fb, true)
 	// The runtime writes every model's feedback into fb; copy only this
 	// frame's worst-case batch, not the retained backing-array capacity.
 	js.CopyBytesToGo(d.fbGo[:frameFloats*8], d.fbBytes)
@@ -116,7 +120,7 @@ func Dispatch(target string, models ...*Instance) error {
 		// records into a larger one.
 		needed := int(reported)
 		d.ensureFeedback(needed)
-		used := api.Call("animationFeedbackBatch", target, d.fb).Int()
+		used := api.Call("animationFeedbackBatch", target, d.fb, true).Int()
 		if used <= 0 {
 			return nil
 		}
@@ -192,7 +196,7 @@ func (d *dispatcher) applyFeedback(target string, models []*Instance) {
 		}
 		n := int(d.vals[at])
 		at++
-		if n <= 0 || n > feedbackFloats || at+n > limit {
+		if n <= 0 || n > feedbackFloats+midFloats || at+n > limit {
 			at += max(n, 0)
 			continue
 		}
