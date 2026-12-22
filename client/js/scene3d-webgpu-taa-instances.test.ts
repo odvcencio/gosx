@@ -220,3 +220,21 @@ test("the upscaler's velocity-only pass tracks an opaque mover without accumulat
     assert.ok(s.temporal.velocityView());
   }
 });
+
+// An automatic batch stands for ordinary meshes, which get motion vectors
+// without TrackInstances. Its slots move as objects enter and leave the view.
+test("a batch of ordinary meshes is tracked by object id with TrackInstances off", () => {
+  const s = scene({ trackInstances: false });
+  const at = (...xs: number[]) => { const m = new Float32Array(xs.length * 16); xs.forEach((x, i) => { m.set(identity(), i * 16); m[i * 16 + 12] = x; }); return m; };
+  const place = (ids: string[], xs: number[]) => Object.assign(s.mesh, { _gosxObjectBatch: true, sourceObjectIds: ids, count: ids.length, matrices: at(...xs) });
+  place(["a", "b", "c"], [0, 3, 6]);
+  for (let i = 0; i < 3; i++) s.step();
+  place(["c", "b"], [6, 3]);
+  assert.deepEqual(instancedDraws(s.step()), [], "the same objects in other slots have not moved");
+  place(["b", "c"], [3, 7]);
+  s.writes.length = 0;
+  assert.deepEqual(instancedDraws(s.step()), ["draw:36:2"]);
+  const previous = s.writes.find((w) => w.buffer.desc && w.buffer.desc.label === "gosx-taa-previous-instances");
+  assert.deepEqual([previous.data[12], previous.data[28]], [3, 6], "each object's own last place");
+  assert.equal(s.temporal.stats().taaUntrackedMovers, 0);
+});

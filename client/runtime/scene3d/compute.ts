@@ -1374,19 +1374,34 @@
     return true;
   }
 
-  function sceneAllInstancesInsideFrustum(planes: any, transforms: any, count: any, radius: any) {
-    if (!planes || planes.length < 6 || !transforms || !(count > 0) || transforms.length < count * 16 || !(radius >= 0)) return false;
+  // sceneInstanceBatchBounds is one world-space box [minX, minY, minZ, maxX,
+  // maxY, maxZ] around every instance: each centre plus or minus its scaled
+  // radius. null when an input is not finite or too short.
+  function sceneInstanceBatchBounds(transforms: any, count: any, radius: any): number[] | null {
+    if (!transforms || !(count > 0) || transforms.length < count * 16 || !(radius >= 0)) return null;
+    var box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (var i = 0; i < count; i++) {
+      var base = i * 16, extent = radius * sceneInstanceColumnScale(transforms, base);
+      for (var axis = 0; axis < 3; axis++) {
+        var centre = transforms[base + 12 + axis];
+        if (!Number.isFinite(centre - extent) || !Number.isFinite(centre + extent)) return null;
+        if (centre - extent < box[axis]) box[axis] = centre - extent;
+        if (centre + extent > box[axis + 3]) box[axis + 3] = centre + extent;
+      }
+    }
+    return box;
+  }
+
+  // sceneBoundsInsideFrustum reports whether the box lies wholly inside all six
+  // planes: its corner furthest against each normal is still on the inner side.
+  function sceneBoundsInsideFrustum(planes: any, box: any): boolean {
+    if (!planes || planes.length < 6 || !box) return false;
     for (var p = 0; p < 6; p++) {
       var plane = planes[p];
       if (!plane || plane.length < 4) return false;
       var nx = plane[0], ny = plane[1], nz = plane[2], d = plane[3];
       if (![nx, ny, nz, d].every(Number.isFinite)) return false;
-      for (var i = 0; i < count; i++) {
-        var base = i * 16, x = transforms[base + 12], y = transforms[base + 13], z = transforms[base + 14];
-        var scale = sceneInstanceColumnScale(transforms, base);
-        var support = radius * scale * Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (![x, y, z, scale].every(Number.isFinite) || nx * x + ny * y + nz * z + d < support) return false;
-      }
+      if (nx * box[nx < 0 ? 3 : 0] + ny * box[ny < 0 ? 4 : 1] + nz * box[nz < 0 ? 5 : 2] + d < 0) return false;
     }
     return true;
   }
@@ -1438,6 +1453,7 @@
     // before it.
     var uploadedOnce = false;
     var lastTransformFingerprint: any = null;
+    var seenBoundsKey = "", boundsKey = "", bounds: number[] | null = null;
     var lastPlaneKey = "";
     var lastUniformVertexCount = -1;
     var lastUniformRadius = -1;
@@ -1665,8 +1681,15 @@
         return true;
       },
 
-      allInsideFrustum: function(planes: any, transforms: any, count: any, radius: any) {
-        return usesBuiltinKernel && sceneAllInstancesInsideFrustum(planes, transforms, count, radius);
+      // The box is built once per transform fingerprint, count and radius, so a
+      // moving camera only tests planes. Instances that have no fingerprint, or
+      // changed since the last call, are left to the GPU cull.
+      allInsideFrustum: function(planes: any, transforms: any, count: any, radius: any, fingerprint: any) {
+        if (!usesBuiltinKernel || fingerprint === null || fingerprint === undefined) return false;
+        var key = fingerprint + "|" + count + "|" + radius;
+        if (key !== seenBoundsKey) { seenBoundsKey = key; return false; }
+        if (key !== boundsKey) { boundsKey = key; bounds = sceneInstanceBatchBounds(transforms, count, radius); }
+        return sceneBoundsInsideFrustum(planes, bounds);
       },
 
       dispose: function() {

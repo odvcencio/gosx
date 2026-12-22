@@ -415,21 +415,22 @@ function createSceneCloudWebGPU(device: any, temporalOpts?: SceneCloudTemporalOp
  const pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
  const module=device.createShaderModule({label:"gosx-clouds",code:SCENE_CLOUD_SHADER_WGSL.replace("//SKY",sceneSkyPhysicalSource("wgsl")).replace("//CLOUD",SCENE_CLOUD_WGSL)});
  const group=device.createBindGroup({layout,entries:[{binding:0,resource:{buffer}}]}),pipelines=new Map();
- const temporal=createSceneCloudTemporalState(temporalOpts);
- let shadowMeta: SceneCloudShadowMetadata | null = null;
- return {draw:function(pass: any,opts: any){
+ const temporal=createSceneCloudTemporalState(temporalOpts); let shadowMeta: SceneCloudShadowMetadata | null = null;
+ function pipelineFor(opts: any){
+   const key=opts.format+":"+opts.samples;let pipeline=pipelines.get(key);
+   if(!pipeline){const blend={srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"};pipeline=wgpuCreateValidatedPipeline(device, "render", {label:"gosx-clouds",layout:pipelineLayout,vertex:{module,entryPoint:"vertexMain"},
+       fragment:{module,entryPoint:"fragmentMain",targets:[{format:opts.format,blend:{color:blend,alpha:blend}}]},
+       multisample:{count:opts.samples},depthStencil:{format:"depth24plus",depthWriteEnabled:false,depthCompare:"always"}});pipelines.set(key,pipeline);}
+   return pipeline;
+ }
+ return {prepare:function(opts: any){pipelineFor(opts);},draw:function(pass: any,opts: any){
    sceneCloudTemporalUpdate(temporal,opts);
    shadowMeta=sceneCloudShadowMetadata(opts,temporal);
    sceneCloudUniformData(opts,data);
    const jitter=sceneCloudBayerJitter(temporal.frameIndex);
    data[25]=jitter[0];data[26]=jitter[1];data[27]=temporal.historyWeight;
    device.queue.writeBuffer(buffer,0,data);
-   const key=opts.format+":"+opts.samples;let pipeline=pipelines.get(key);
-   if(!pipeline){const blend={srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"};
-     pipeline=wgpuCreateValidatedPipeline(device, "render", {label:"gosx-clouds",layout:pipelineLayout,vertex:{module,entryPoint:"vertexMain"},
-       fragment:{module,entryPoint:"fragmentMain",targets:[{format:opts.format,blend:{color:blend,alpha:blend}}]},
-       multisample:{count:opts.samples},depthStencil:{format:"depth24plus",depthWriteEnabled:false,depthCompare:"always"}});pipelines.set(key,pipeline);}
-   pass.setPipeline(wgpuRequirePipeline(pipeline));pass.setBindGroup(0,group);pass.draw(3);
+   pass.setPipeline(wgpuRequirePipeline(pipelineFor(opts)));pass.setBindGroup(0,group);pass.draw(3);
  },temporalState:function(){return temporal;},shadowMetadata:function(){return shadowMeta;},
  shadowTransmittance:function(worldXZ: [number, number] | { x: number; z: number }){return gosxCloudShadowTransmittance(worldXZ,shadowMeta);},
  resetHistory:function(reason?: SceneCloudTemporalResetReason){return sceneCloudTemporalReset(temporal,reason);},

@@ -7,13 +7,17 @@ import vm from "node:vm";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const REPO = path.resolve(import.meta.dirname, "..", "..");
 const localTS = path.join(REPO, "client/runtime/node_modules/typescript");
 const ts = require(fs.existsSync(localTS) ? localTS : "typescript");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 function transpileTS(relPath) {
-  const src = fs.readFileSync(path.join(REPO, relPath), "utf8");
+  return transpileSource(fs.readFileSync(path.join(REPO, relPath), "utf8"), relPath);
+}
+
+function transpileSource(src: string, relPath: string) {
   const out = ts.transpileModule(src, {
     fileName: relPath,
     compilerOptions: {
@@ -35,7 +39,7 @@ function loadDispatcherContext(globals = {}) {
     Object,
   };
   vm.createContext(ctx);
-  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts"), ctx);
+  vm.runInContext(transpileSource(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), ctx);
   return ctx;
 }
 
@@ -65,7 +69,7 @@ test("default scenes fast-exit wgpuLazyPreFrame and wgpuLazyPostFrame with zero 
   }
   const ctx = { window: win, Array, Boolean, Promise, Object };
   vm.createContext(ctx);
-  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts"), ctx);
+  vm.runInContext(transpileSource(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), ctx);
 
   const state = { device: { id: "dev" } };
   const encoder = { id: "enc" };

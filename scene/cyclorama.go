@@ -37,6 +37,7 @@ func CycloramaFloor(opts CycloramaOptions) Mesh {
 			Color:       opts.BackgroundColor,
 			Roughness:   opts.Roughness,
 			DoubleSided: Bool(true),
+			Wireframe:   Bool(false),
 		},
 		Uniforms: map[string]any{
 			"shadowStrength": opts.ShadowStrength,

@@ -117,15 +117,15 @@ func TestLazyFeaturesIndividualOptInAndConfigContracts(t *testing.T) {
 	}{
 		{
 			name:     "visbuffer",
-			flatJSON: `{"visBuffer":{"enabled":true,"hiZOcclusion":true,"meshletMaxVertices":64,"meshletMaxTriangles":124,"forwardFallback":true}}`,
-			irJSON:   `{"scene":{"visBuffer":{"enabled":true,"hiZOcclusion":true,"meshletMaxVertices":64,"meshletMaxTriangles":124,"forwardFallback":true}}}`,
+			flatJSON: `{"visBuffer":{"enabled":true,"meshletMaxVertices":64,"meshletMaxTriangles":32}}`,
+			irJSON:   `{"scene":{"visBuffer":{"enabled":true,"meshletMaxVertices":64,"meshletMaxTriangles":32}}}`,
 			wantKey:  LazyFeatureVisBuffer,
 			checkFlag: func(f LazyFeatureFlags) bool {
 				return f.VisBuffer
 			},
 			checkCfg: func(t *testing.T, f LazyFeatures) {
 				t.Helper()
-				if !f.VisBuffer.IsEnabled() || !f.VisBuffer.HiZOcclusion || f.VisBuffer.MeshletMaxVertices != 64 || f.VisBuffer.MeshletMaxTriangles != 124 || !f.VisBuffer.ForwardFallback {
+				if !f.VisBuffer.IsEnabled() || f.VisBuffer.MeshletMaxVertices != 64 || f.VisBuffer.MeshletMaxTriangles != 32 {
 					t.Fatalf("unexpected VisBufferConfig: %+v", f.VisBuffer)
 				}
 			},
@@ -327,7 +327,7 @@ func TestLazyFeaturesMergeOrderAndDeterminism(t *testing.T) {
 
 	// Verify deterministic output across 100 repeated parses.
 	payload, err := json.Marshal(map[string]any{
-		"visBuffer":        VisBufferConfig{Enabled: true, HiZOcclusion: true, HybridSW: true, TileClassify: true},
+		"visBuffer":        VisBufferConfig{Enabled: true, HybridSW: true, TileClassify: true},
 		"vsm":              VSMConfig{Enabled: true, PageSize: 128},
 		"taau":             TAAUConfig{Enabled: true, RenderScale: 0.75},
 		"hairSSS":          HairSSSConfig{Enabled: true, HairMarschner: true},
@@ -374,7 +374,7 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 		Graph: NewGraph(Mesh{ID: "cube", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}}),
 	}
 	disabledProps := baseProps
-	disabledProps.Environment.VisBuffer = &VisBufferConfig{Enabled: false, HiZOcclusion: true}
+	disabledProps.Environment.VisBuffer = &VisBufferConfig{Enabled: false}
 	disabledProps.Environment.VSM = &VSMConfig{Enabled: false, VirtualResolution: 4096}
 	disabledProps.Environment.GI = &GIConfig{Enabled: false, CascadeCount: 4}
 	disabledProps.Environment.PathTracer = &PathTracerConfig{Enabled: false, MaxBounces: 4}
@@ -412,7 +412,7 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 	enabledProps := Props{
 		Environment: Environment{
 			ToneMapping: "agx",
-			VisBuffer:   &VisBufferConfig{Enabled: true, HiZOcclusion: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124, HybridSW: true, TileClassify: true},
+			VisBuffer:   &VisBufferConfig{Enabled: true, MeshletMaxVertices: 64, MeshletMaxTriangles: 124, HybridSW: true, TileClassify: true},
 			VSM:         &VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128, PhysicalPages: 512, StaticPageCache: true},
 			GI:          &GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4, ProbeSpacing: 2.0, RaysPerProbe: 64, RadianceCascades: true},
 			PathTracer:  &PathTracerConfig{Enabled: true, MaxBounces: 4, SamplesPerPixel: 2, MaxFrames: 128, ReSTIRDI: true, SVGF: true, NeuralDenoise: true, DenoiseModel: "/denoise.mll"},

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"html"
+	"slices"
 	"strings"
 
+	"m31labs.dev/gosx/hydrate"
 	"m31labs.dev/gosx/internal/scenechunks"
 	"m31labs.dev/gosx/internal/sceneprobe"
 )
@@ -247,7 +249,30 @@ func (r *Renderer) Scene3DLazyChunkFlags() map[string]bool {
 			}
 		}
 	}
+	// A Go program, an island or a hub can switch a setting on after the page
+	// is served, and the browser can only load a chunk whose address the page
+	// lists. Listing an address downloads nothing.
+	if r.sceneCanChangeAfterLoad() {
+		if merged == nil {
+			merged = map[string]bool{}
+		}
+		for _, spec := range LazyChunkSpecs() {
+			merged[spec.Key] = true
+		}
+	}
 	return merged
+}
+
+func (r *Renderer) sceneCanChangeAfterLoad() bool {
+	if r.scene3DNeedsHydrateChunk() {
+		return true
+	}
+	if len(r.manifest.Islands) == 0 && len(r.manifest.Hubs) == 0 {
+		return false
+	}
+	return slices.ContainsFunc(r.manifest.Engines, func(entry hydrate.EngineEntry) bool {
+		return strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D")
+	})
 }
 
 // DetectLazyChunkFlags inspects a serialized Scene3D props payload without

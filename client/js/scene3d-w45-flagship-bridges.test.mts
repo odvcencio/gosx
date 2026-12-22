@@ -1,8 +1,11 @@
+import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
+const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 
 const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -314,7 +317,7 @@ test("optics tonemap renders, caches by mapper/look/gamut/format, and disposes r
 });
 
 test("single-argument APIs match the lazy dispatcher call shapes", () => {
-  const dispatch = read("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts");
+  const dispatch = readWebGPULazyDispatchSource();
   assert.match(dispatch, /\["studioIBL", "studio_ibl", "StudioIBL"\]/);
   assert.match(dispatch, /\["planarReflector", "planar_reflector", "PlanarReflector"\]/);
   assert.match(dispatch, /"render" \+ m \+ "Frame".*wgpuLazyCtx\(s, encoder, env, frame, null\)/);

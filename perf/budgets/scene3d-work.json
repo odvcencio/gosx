@@ -111,7 +111,7 @@
       },
       "steady": {
         "draws": 3,
-        "programBinds": 4,
+        "programBinds": 3,
         "pipelineBinds": 0,
         "framebufferBinds": 1,
         "renderPasses": 0,
@@ -122,11 +122,11 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 8
+        "domAttributeWrites": 7
       },
       "steadyTotal": {
         "draws": 360,
-        "programBinds": 480,
+        "programBinds": 360,
         "pipelineBinds": 0,
         "framebufferBinds": 120,
         "renderPasses": 0,
@@ -137,7 +137,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 960
+        "domAttributeWrites": 840
       }
     },
     "static/desktop-full/webgl": {
@@ -254,7 +254,7 @@
         }
       },
       "steady": {
-        "draws": 134,
+        "draws": 3,
         "programBinds": 0,
         "pipelineBinds": 2,
         "framebufferBinds": 0,
@@ -266,10 +266,10 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 9
+        "domAttributeWrites": 8
       },
       "steadyTotal": {
-        "draws": 16080,
+        "draws": 360,
         "programBinds": 0,
         "pipelineBinds": 240,
         "framebufferBinds": 0,
@@ -281,7 +281,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 744
+        "domAttributeWrites": 736
       }
     },
     "static/desktop-full/webgpu": {
@@ -405,7 +405,7 @@
       },
       "steady": {
         "draws": 3,
-        "programBinds": 4,
+        "programBinds": 3,
         "pipelineBinds": 0,
         "framebufferBinds": 1,
         "renderPasses": 0,
@@ -416,11 +416,11 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 8
+        "domAttributeWrites": 7
       },
       "steadyTotal": {
         "draws": 360,
-        "programBinds": 480,
+        "programBinds": 360,
         "pipelineBinds": 0,
         "framebufferBinds": 120,
         "renderPasses": 0,
@@ -431,7 +431,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 960
+        "domAttributeWrites": 840
       }
     },
     "static/phone-balanced/webgl": {
@@ -548,7 +548,7 @@
         }
       },
       "steady": {
-        "draws": 134,
+        "draws": 3,
         "programBinds": 0,
         "pipelineBinds": 2,
         "framebufferBinds": 0,
@@ -560,10 +560,10 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 9
+        "domAttributeWrites": 8
       },
       "steadyTotal": {
-        "draws": 16080,
+        "draws": 360,
         "programBinds": 0,
         "pipelineBinds": 240,
         "framebufferBinds": 0,
@@ -575,7 +575,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 744
+        "domAttributeWrites": 736
       }
     },
     "static/phone-balanced/webgpu": {
