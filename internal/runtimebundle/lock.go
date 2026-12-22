@@ -197,7 +197,7 @@ func staleLockError(path string, got, want []byte) error {
 		fmt.Fprintf(&message, "\nchanged sources: %s", strings.Join(inputs, ", "))
 	}
 	if len(changed) != 0 {
-		fmt.Fprintf(&message, "\nchanged outputs: %s\nrecheck client/js/testdata/perf-loader with go test ./island -run '^TestPerfLoaderCorpus$'", strings.Join(changed, ", "))
+		fmt.Fprintf(&message, "\nchanged outputs: %s", strings.Join(changed, ", "))
 	}
 	return fmt.Errorf("%s\nrun make build-bootstrap", message.String())
 }

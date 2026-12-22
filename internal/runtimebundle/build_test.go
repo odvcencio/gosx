@@ -313,7 +313,7 @@ func TestCheckReportsStaleWhenASourceChanges(t *testing.T) {
 	if err == nil {
 		t.Fatal("--check passed after a source file changed")
 	}
-	for _, part := range []string{"lock is stale", "bootstrap-src/20-body.js", "fixture-large.js", "client/js/testdata/perf-loader"} {
+	for _, part := range []string{"lock is stale", "bootstrap-src/20-body.js", "fixture-large.js"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("missing %q in %v", part, err)
 		}
