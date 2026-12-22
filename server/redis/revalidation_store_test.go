@@ -5,19 +5,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alicebob/miniredis/v2"
 	goredis "github.com/redis/go-redis/v9"
 )
 
 func TestRevalidationStoreSharesVersionsAcrossClients(t *testing.T) {
-	mini := miniredis.RunT(t)
-	clientA := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	rs := testRedis(t)
+	clientA := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer clientA.Close()
-	clientB := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	clientB := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer clientB.Close()
 
-	storeA := NewRevalidationStore(clientA, Options{Prefix: "gosx:test"})
-	storeB := NewRevalidationStore(clientB, Options{Prefix: "gosx:test"})
+	storeA := NewRevalidationStore(clientA, Options{Prefix: rs.prefix("gosx:test")})
+	storeB := NewRevalidationStore(clientB, Options{Prefix: rs.prefix("gosx:test")})
 
 	pathVersion := storeA.RevalidatePath("/docs/getting-started")
 	if pathVersion == 0 {
@@ -48,15 +47,15 @@ func TestRevalidationStoreSharesVersionsAcrossClients(t *testing.T) {
 }
 
 func TestReadyCheckPingsRedis(t *testing.T) {
-	mini := miniredis.RunT(t)
-	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	rs := testRedis(t)
+	client := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer client.Close()
 
 	if err := ReadyCheck(client).CheckReady(context.Background()); err != nil {
 		t.Fatalf("expected redis readiness check to pass, got %v", err)
 	}
 
-	mini.Close()
+	rs.needMini(t, "shuts the server down").Close()
 	if err := ReadyCheck(client).CheckReady(context.Background()); err == nil {
 		t.Fatal("expected readiness check to fail after redis shutdown")
 	}
