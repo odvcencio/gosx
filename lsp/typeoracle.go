@@ -38,6 +38,7 @@ var (
 	oracleCacheOrder = list.New()
 	stdlibFailUntil  = make(map[string]time.Time)
 	stdlibImportWait = 400 * time.Millisecond
+	oracleLoadWait   = 3 * time.Second
 	stdlibImportFn   = func(path string) (*types.Package, error) {
 		return importer.Default().Import(path)
 	}
@@ -95,7 +96,7 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 	}
 	oracleCacheMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), oracleLoadWait)
 	defer cancel()
 	opts := typeoracle.Options{GOWORK: "off"}
 	var sess *typeoracle.Session
@@ -362,7 +363,15 @@ func pathToURI(path string) string {
 	if err != nil {
 		abs = path
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+	return slashURI(filepath.ToSlash(abs))
+}
+
+func slashURI(path string) string {
+	// A Windows drive letter is part of the path, not the host.
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	u := url.URL{Scheme: "file", Path: path}
 	return u.String()
 }
 
