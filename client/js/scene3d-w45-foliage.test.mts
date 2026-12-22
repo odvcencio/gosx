@@ -7,6 +7,7 @@ import {
   WGSL_FOLIAGE_RENDER,
   WGSL_FOLIAGE_SIM_COMPUTE,
 } from "../runtime/scene3d/foliage-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function assertBalancedBraces(source: string, label: string): void {
   let depth = 0;
@@ -51,7 +52,7 @@ test("foliage controller stamps, records indirect simulation and draw, and dispo
   const writes: Array<{ buffer: unknown; offset: number; bytes: number }> = [];
   const passCalls: string[] = [];
   const dispatches: number[] = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(buffer: unknown, offset: number, data: ArrayBufferView) {
         writes.push({ buffer, offset, bytes: data.byteLength });
@@ -75,7 +76,7 @@ test("foliage controller stamps, records indirect simulation and draw, and dispo
       return { getBindGroupLayout(index: number) { return { index, kind: "render" }; } };
     },
     createBindGroup(descriptor: { label: string; layout: unknown; entries: readonly { binding: number; resource: unknown }[] }) { return descriptor; },
-  };
+  });
 
   const controller = createFoliageController(device, { bladeCount: 128 });
   assert.equal(controller.stats().bladeCount, 128);

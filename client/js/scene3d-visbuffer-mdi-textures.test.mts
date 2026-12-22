@@ -7,6 +7,7 @@ import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -84,7 +85,7 @@ function makeMockDevice(opts: {
     opts.features ?? ["timestamp-query", "indirect-first-instance", "primitive-index"]
   );
   const exposeMDI = opts.hasMultiDrawMethod ?? featureSet.has("multi-draw-indirect");
-  const device: any = {
+  const device: any = checkGPUBindings({
     limits: {
       maxTextureDimension2D: 8192,
       maxTextureDimension3D: 2048,
@@ -224,7 +225,7 @@ function makeMockDevice(opts: {
         },
       };
     },
-  };
+  });
   return { device, calls };
 }
 

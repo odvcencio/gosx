@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
@@ -212,11 +213,11 @@ test('WebGL draw reallocates only when capacity grows, and additive blend change
 function gpuMock() {
   const calls: any = { createBuffer: [], writeBuffer: [], pipelines: 0, draws: [], destroy: 0, targets: [] };
   const buffer = (d: any) => { calls.createBuffer.push(d); return { d, destroy: () => { calls.destroy++; } }; };
-  const device: any = {
+  const device: any = checkGPUBindings({
     createShaderModule: () => ({}), createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}),
     createBuffer: buffer, createRenderPipeline: (d: any) => { calls.pipelines++; calls.targets.push(d.fragment.targets.length); return {}; },
     queue: { writeBuffer: (_b: any, off: number, _data: any, dataOff?: number, size?: number) => calls.writeBuffer.push([off, dataOff, size, _data.length]) },
-  };
+  });
   const pass: any = {
     setPipeline() {}, setBindGroup() {}, setVertexBuffer: (_s: number, _b: any, off: number, size: number) => calls.draws.push({ vb: [off, size] }),
     setIndexBuffer() {}, drawIndexed: (n: number) => calls.draws.push({ n }),

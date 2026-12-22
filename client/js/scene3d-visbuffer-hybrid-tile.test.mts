@@ -13,6 +13,7 @@ import {
   visBufferTileClassifyWGSL,
   visBufferTileDispatchArgsWGSL,
 } from "../runtime/scene3d/visbuffer-tile-classify.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -110,7 +111,7 @@ test("tile classification uses parallel workgroup deduplication and a bounded co
   assert.match(dispatchWGSL, /compactedEntryCount = params\.tilesPerMaterial \* 8u/);
 
   const buffers: Array<{ label: string; size: number; destroyed: boolean; destroy: () => void }> = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer(_buffer: unknown, _offset: number, _data: Uint32Array): void {} },
     createBuffer(descriptor: { label: string; size: number }): (typeof buffers)[number] {
       const buffer = { label: descriptor.label, size: descriptor.size, destroyed: false, destroy(): void { this.destroyed = true; } };
@@ -122,7 +123,7 @@ test("tile classification uses parallel workgroup deduplication and a bounded co
     createPipelineLayout(_descriptor: unknown): object { return {}; },
     createComputePipeline(_descriptor: unknown): object { return {}; },
     createBindGroup(_descriptor: unknown): object { return {}; },
-  };
+  });
   const encoder = {
     beginComputePass(_descriptor: { label: string }) {
       return {

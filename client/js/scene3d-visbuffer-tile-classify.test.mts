@@ -9,6 +9,7 @@ import {
   visBufferTileClassifyWGSL,
   visBufferTileDispatchArgsWGSL,
 } from "../runtime/scene3d/visbuffer-tile-classify.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 interface RecordedPass {
   readonly label: string;
@@ -44,7 +45,7 @@ function makeGPUHarness(): { device: MockDevice; encoder: MockEncoder; passes: R
   const passes: RecordedPass[] = [];
   const writes: Uint32Array[] = [];
   const destroyed: number[] = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer(_buffer: unknown, _offset: number, data: Uint32Array): void { writes.push(data.slice()); } },
     createBuffer(desc: Record<string, unknown>): Record<string, unknown> { return { ...desc, destroy(): void { destroyed.push(1); } }; },
     createBindGroupLayout(desc: Record<string, unknown>): Record<string, unknown> { return { ...desc }; },
@@ -52,7 +53,7 @@ function makeGPUHarness(): { device: MockDevice; encoder: MockEncoder; passes: R
     createShaderModule(desc: Record<string, unknown>): Record<string, unknown> { return { ...desc }; },
     createComputePipeline(desc: Record<string, unknown>): Record<string, unknown> { return { ...desc }; },
     createBindGroup(desc: Record<string, unknown>): Record<string, unknown> { return { ...desc }; },
-  };
+  });
   const encoder = {
     beginComputePass(desc: { label: string }) {
       const pass: RecordedPass = { label: desc.label, indirectOffsets: [], directDispatches: [], pipelines: [], bindGroups: [] };

@@ -20,6 +20,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
@@ -1332,13 +1333,13 @@ function makeGPUHarness(context, textureStates) {
     }
     return owner[slot];
   };
-  context.device = {
+  context.device = checkGPUBindings({
     createSampler: (descriptor) => { calls.samplers.push(descriptor); return { descriptor }; },
     createBindGroup: (desc) => {
       calls.bindGroups.push(desc);
       return { __bg: calls.bindGroups.length };
     },
-  };
+  });
   // Capture the shared uniform views the production function mutates; a
   // second materialUniformData call would re-zero the flags.
   const realPack = context.materialUniformData;

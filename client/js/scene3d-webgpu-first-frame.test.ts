@@ -127,8 +127,6 @@ test("a pipeline discovered inside the main pass never acquires or submits the c
 test("reflection capture binds the acquired canvas view after deferred encoding", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
   try {
-    const create = h.fake.device.createRenderPipeline.bind(h.fake.device);
-    h.fake.device.createRenderPipeline = desc => Object.assign(create(desc), { getBindGroupLayout: () => h.fake.device.createBindGroupLayout({ entries: [] }) });
     const group = h.fake.device.createBindGroup.bind(h.fake.device);
     h.fake.device.createBindGroup = desc => {
       for (const entry of desc.entries) if (entry.binding === 0 && !entry.resource.buffer && desc.entries[1]?.resource?.__kind === "textureView") {

@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -164,7 +165,7 @@ function mockDevice(features: ReadonlySet<string> = new Set()): {
 } {
   const buffers: MockBuffer[] = [];
   const writes: Array<{ buffer: { destroy?: () => void }; offset: number; data: Uint32Array }> = [];
-  const device: Device = {
+  const device: Device = checkGPUBindings({
     features,
     queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, data: data.slice() }) },
     createShaderModule: descriptor => ({ code: descriptor.code }),
@@ -175,7 +176,7 @@ function mockDevice(features: ReadonlySet<string> = new Set()): {
       return buffer;
     },
     createBindGroup: () => ({}),
-  };
+  });
   return { device, buffers, writes: writes as any };
 }
 

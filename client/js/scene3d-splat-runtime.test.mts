@@ -7,6 +7,7 @@ import {
   Scene3DSplatController, composeTransformMatrix, reorientGaussianSplats, selectSplatBackend,
   type SplatCameraState, type SplatNodeSnapshot,
 } from '../runtime/scene3d/splat-runtime.ts';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const camera: SplatCameraState = { viewMatrix: identity, projMatrix: identity, viewport: [640, 480], upAxis: 'y' };
@@ -130,7 +131,7 @@ test('prefers WebGPU and WebGL2 renderer factories and passes camera matrices', 
 
 test('WebGPU splat sort dirtying writes world camera position and transform updates reuse parsed clouds', async () => {
   const writes: Array<{ label: string; data: Float32Array | Uint32Array }> = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: { writeBuffer(buffer: any, _offset: number, data: Float32Array | Uint32Array) { writes.push({ label: buffer.label, data: data.slice() }); } },
     createBuffer(descriptor: any) { return { ...descriptor, destroy() {} }; },
     createBindGroupLayout(descriptor: any) { return descriptor; },
@@ -138,7 +139,7 @@ test('WebGPU splat sort dirtying writes world camera position and transform upda
     createBindGroup(descriptor: any) { return { ...descriptor, layout: descriptor.layout }; },
     createShaderModule(descriptor: any) { return descriptor; },
     createComputePipeline(descriptor: any) { return descriptor; },
-  };
+  });
   const cloud = parseSplatPLY(syntheticPLY());
   const splatPass = createWebGPUSplatPass(device, 'bgra8unorm', cloud);
   let computePasses = 0;

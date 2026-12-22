@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -203,7 +204,7 @@ function opticsHarness() {
   const writes: any[] = [];
   const shaderConfigs: any[] = [];
   const encoder = mockEncoder();
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer(buffer: any, offset: any, data: any) { writes.push({ buffer, offset, data }); } },
     createShaderModule(descriptor: any) {
       const module = { descriptor, destroyCount: 0, destroy() { this.destroyCount++; } };
@@ -222,7 +223,7 @@ function opticsHarness() {
       return buffer;
     },
     createBindGroup(descriptor: any) { const group = { descriptor }; bindGroups.push(group); return group; },
-  };
+  });
   const window = evaluateBridge("optics-tonemap-bridge.ts", {
     OPTICS_HDR_FORMAT: "rgba16float",
     OPTICS_DISPLAY_GAMUT: "display-p3",

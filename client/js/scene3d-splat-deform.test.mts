@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildGaussianTetCage, buildSharedTetCageMeshData, pickTetCageRay, deformGaussiansByTetCageCPU, deformGaussiansByTetCageRenderCPU, SplatDeformWebGPUPass, SPLAT_DEFORM_TET_WGSL, ElasticTetCageSolver } from '../runtime/scene3d/splat-deform.ts';
 import type { ParsedSplatCloud } from '../runtime/scene3d/splat-ply.ts';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function cloud(): ParsedSplatCloud {
   return {count:1,positions:new Float32Array([0,0,0]),scales:new Float32Array([1,1,1]),quats:new Float32Array([1,0,0,0]),colors:new Float32Array([1,1,1]),opacities:new Float32Array([1]),shRest:null,shBands:0,center:[0,0,0],radius:0};
@@ -46,7 +47,7 @@ test('elastic cage responds to poke and bounce, then reset restores rest state',
 });
 
 test('persistent output buffer is reused and sized for a 64B splat',()=>{
-  let dispatch=0,uploads=0; const buffers:any[]=[],writes:any[]=[]; const buffer=(desc:any)=>{const b={desc,destroy(){}};buffers.push(b);return b;}; const device={createBuffer:buffer,queue:{writeBuffer(_buffer:any,_offset:number,data:any){uploads++;writes.push(data);}},createShaderModule:()=>({}),createBindGroupLayout:()=>({}),createPipelineLayout:()=>({}),createComputePipeline:()=>({}),createBindGroup:()=>({})};
+  let dispatch=0,uploads=0; const buffers:any[]=[],writes:any[]=[]; const buffer=(desc:any)=>{const b={desc,destroy(){}};buffers.push(b);return b;}; const device=checkGPUBindings({createBuffer:buffer,queue:{writeBuffer(_buffer:any,_offset:number,data:any){uploads++;writes.push(data);}},createShaderModule:()=>({}),createBindGroupLayout:()=>({}),createPipelineLayout:()=>({}),createComputePipeline:()=>({}),createBindGroup:()=>({})});
   const pass=new SplatDeformWebGPUPass(device,buildGaussianTetCage(cloud(),2)); assert.equal(pass.outputBuffer.desc.size,64); const output=pass.outputBuffer; const restBufferData=writes[2] as ArrayBuffer; assert.equal(new DataView(restBufferData).getFloat32(76,true),1,'WebGPU rest color.a is one'); const encoder={beginComputePass:()=>({setPipeline(){},setBindGroup(){},dispatchWorkgroups(n:number){dispatch=n;},end(){}})};
   assert.equal(pass.dispatch(encoder,buffer({})),output); assert.equal(pass.dispatch(encoder,buffer({})),output); assert.equal(dispatch,1); assert.equal(uploads,4); pass.dispose();
 });

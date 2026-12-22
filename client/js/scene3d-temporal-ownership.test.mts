@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const here: string = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot: string = path.join(here, "..", "..");
@@ -45,7 +46,7 @@ function makeMockGpu(): MockGpu {
     dispatchWorkgroups(): void { rec.dispatches = (rec.dispatches ?? 0) + 1; },
     end(): void { rec.ended = true; },
   });
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: {
       writeBuffer(buffer: any, _offset: number, data: ArrayBuffer | Float32Array): void {
         buffer.upload = new Float32Array(data).slice();
@@ -95,7 +96,7 @@ function makeMockGpu(): MockGpu {
       };
       return encoder;
     },
-  };
+  });
   return { device, createdTextures, recordedPasses };
 }
 

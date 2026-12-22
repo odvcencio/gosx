@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -49,7 +50,7 @@ function makeMockWebGPUDevice(opts = {}) {
   };
   let nextId = 1;
   const featureSet = new Set(opts.features || ["timestamp-query", "indirect-first-instance", "primitive-index"]);
-  const device = {
+  const device = checkGPUBindings({
     limits: {
       maxTextureDimension2D: 8192,
       maxTextureDimension3D: 2048,
@@ -184,7 +185,7 @@ function makeMockWebGPUDevice(opts = {}) {
         },
       };
     },
-  };
+  });
   return { device, calls };
 }
 

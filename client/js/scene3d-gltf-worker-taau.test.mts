@@ -6,6 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtime = path.join(here, "../runtime/scene3d");
@@ -207,7 +208,7 @@ function loadTAAU() {
 
 function fakeDevice() {
   const bindGroups: any[] = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: { writeBuffer() {} },
     createSampler: () => ({}),
     createBuffer: () => ({ destroy() {} }),
@@ -217,7 +218,7 @@ function fakeDevice() {
     createComputePipeline: (descriptor: any) => ({ descriptor }),
     createBindGroup: (descriptor: any) => { bindGroups.push(descriptor); return {}; },
     createTexture: () => ({ createView() { return {}; }, destroy() {} }),
-  };
+  });
   return { device, bindGroups };
 }
 

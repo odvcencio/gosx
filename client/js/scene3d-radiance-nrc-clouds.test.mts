@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { stripTypeScriptTypes } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const globals: any = vm.createContext({
@@ -26,7 +27,7 @@ const cascadesModule = await import("../runtime/scene3d/radiance-cascades-wgpu.m
 
 function mockGPU() {
   const state: any = { buffers: [], textures: [], samplers: [], bindGroups: [], passes: [], shaders: [], textureWrites: [] };
-  const device: any = {
+  const device: any = checkGPUBindings({
     features: { has: () => false },
     limits: { maxTextureDimension3D: 64 },
     queue: { writeBuffer: () => {}, writeTexture: (...args: any[]) => { state.textureWrites.push(args); }, submit: () => {} },
@@ -62,7 +63,7 @@ function mockGPU() {
       state.bindGroups.push(group);
       return group;
     },
-  };
+  });
   const encoder: any = {
     beginComputePass: (descriptor: any) => {
       const record: any = { descriptor, label: descriptor.label, pipeline: null, bindGroup: null, dispatches: [] };

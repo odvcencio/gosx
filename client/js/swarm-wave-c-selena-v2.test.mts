@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -294,7 +295,7 @@ test("WebGPU selenaDisplace composes before model/wind transforms and exposes ti
   assert.match(noParamVert, /selenaDisplace\(gosxPos, gosxNorm, gosxUV, selenaDisplaceFrame\.gosxDisplaceTime\.x\)/);
 
   const writes = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(buffer, offset, data, start = 0, size = data.length) {
         writes.push([buffer, offset, Array.from(data.subarray(start, start + size))]);
@@ -305,7 +306,7 @@ test("WebGPU selenaDisplace composes before model/wind transforms and exposes ti
     createPipelineLayout: (desc) => ({ desc }),
     createShaderModule: (desc) => ({ desc }),
     createBindGroup: (desc) => ({ desc }),
-  };
+  });
   const resources = c.sceneWebGPUSelenaSurfaceResources();
   const variant = c.sceneWebGPUSelenaSurfaceVariant(
     device,
@@ -371,14 +372,14 @@ test("Runtime surface warmup and cache telemetry counters work on both WebGL2 an
   const wgpu = rendererContext("webgpu");
   wgpu.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   wgpu.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer() {} },
     createBuffer: (desc) => ({ desc, destroy() {} }),
     createBindGroupLayout: (desc) => ({ desc }),
     createPipelineLayout: (desc) => ({ desc }),
     createShaderModule: (desc) => ({ desc }),
     createBindGroup: (desc) => ({ desc }),
-  };
+  });
   const resources = wgpu.sceneWebGPUSelenaSurfaceResources();
   const fragBase = vm.runInContext("WGSL_PBR_FRAGMENT", wgpu);
   const gWarm = wgpu.sceneWebGPUWarmupSelenaSurfaces(device, resources, [matDisplace, { kind: "standard" }], "frame", "material", fragBase);

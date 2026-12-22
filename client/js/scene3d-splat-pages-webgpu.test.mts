@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWebGPUSplatPass } from '../runtime/scene3d/splat-wgpu.ts';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 test('WebGPU streamed splat pages upload, select, sort, and dispose', () => {
   const buffers: any[] = [];
   const writes: { label: string; offset: number; size: number; data: number[] }[] = [];
   const dispatches: number[] = [];
   const draws: number[][] = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: { writeBuffer(buffer: any, offset: number, source: ArrayBufferView, dataOffset = 0, size?: number) {
       const bytesPerElement = (source as any).BYTES_PER_ELEMENT ?? 1;
       const elementStart = dataOffset;
@@ -22,7 +23,7 @@ test('WebGPU streamed splat pages upload, select, sort, and dispose', () => {
     createBindGroup: (descriptor: any) => descriptor,
     createRenderPipeline: (descriptor: any) => descriptor,
     createComputePipeline: (descriptor: any) => descriptor,
-  };
+  });
   const cloud: any = { count: 8192, positions: new Float32Array(), scales: new Float32Array(), quats: new Float32Array(),
     colors: new Float32Array(), opacities: new Float32Array(), shRest: null, shBands: 0,
     center: [0, 0, 0], radius: 0 };

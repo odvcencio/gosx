@@ -12,6 +12,7 @@ import {
   createSelenaEffectController,
   createSelenaPostChainController,
 } from "../runtime/scene3d/selena-effect-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 type MockBuffer = { label: string; size: number; destroyed: number; destroy(): void };
 type MockTexture = { label: string; view: { textureLabel: string }; destroyed: number; createView(): { textureLabel: string }; destroy(): void };
@@ -43,7 +44,7 @@ function makeDevice() {
     renderPasses: [] as { descriptor: { colorAttachments: readonly unknown[] }; draws: [number, number | undefined][] }[],
     nextId: 0,
   };
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(buffer: MockBuffer, offset: number, data: Float32Array): void {
         state.writes.push({ buffer, offset, data: new Float32Array(data) });
@@ -79,7 +80,7 @@ function makeDevice() {
       state.bindGroups.push(group);
       return group;
     },
-  };
+  });
   const encoder = {
     beginComputePass(): MockComputePass {
       state.computePasses++;

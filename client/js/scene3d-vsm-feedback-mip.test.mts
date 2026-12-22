@@ -5,6 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const vsmWindow: any = {};
@@ -12,7 +13,7 @@ const vsmContext = vm.createContext({
   window: vsmWindow,
   globalThis: undefined as any,
   GPUBufferUsage: { MAP_READ: 1, COPY_DST: 2, COPY_SRC: 4, STORAGE: 8, UNIFORM: 16 },
-  GPUTextureUsage: { RENDER_ATTACHMENT: 1, TEXTURE_BINDING: 2 },
+  GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, TEXTURE_BINDING: 0x4 },
   GPUShaderStage: { COMPUTE: 1, VERTEX: 2 },
   GPUMapMode: { READ: 1 },
   Float32Array, Uint32Array, Uint8Array, ArrayBuffer, DataView, Math, Map, Set, Object, Array, Number, Boolean, String, Promise, Error, RangeError,
@@ -27,7 +28,7 @@ function loadVSM() {
 
 function fakeDevice(): any {
   const buffers: any[] = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     limits: { maxStorageBufferBindingSize: 1024 * 1024, maxBufferSize: 1024 * 1024 },
     features: { has: () => false },
     queue: {
@@ -61,7 +62,7 @@ function fakeDevice(): any {
     createComputePipeline(descriptor: any) { return descriptor; },
     createRenderPipeline(descriptor: any) { return descriptor; },
     createBindGroup(descriptor: any) { return descriptor; },
-  };
+  });
   return { device, buffers };
 }
 

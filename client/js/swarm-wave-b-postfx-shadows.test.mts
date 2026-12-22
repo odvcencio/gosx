@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -33,7 +34,7 @@ function makeMockWebGPUDevice() {
     scissors: [],
   };
   let nextId = 1;
-  const device = {
+  const device = checkGPUBindings({
     limits: { maxTextureDimension2D: 4096 },
     queue: {
       writeBuffer(buf, offset, data) {
@@ -101,7 +102,7 @@ function makeMockWebGPUDevice() {
         copyBufferToBuffer() {},
       };
     },
-  };
+  });
   return { device, calls };
 }
 
@@ -336,7 +337,7 @@ test("3b. Shadow alpha-cutout cache: per-device buffers, dirty-only writes, plac
   const shadowCtx = ctx as ShadowRuntimeCtx;
   const fakeDevice = (): ShadowDeviceMock => {
     const writes: ShadowWriteMock[] = [], buffers: ShadowBufferMock[] = [], destroyed: ShadowBufferMock[] = [], bgs: ShadowBindGroupMock[] = [];
-    return { writes, buffers, destroyed, bgs, createBuffer(d: { size: number }): ShadowBufferMock { const b: ShadowBufferMock = { size: d.size, destroy() { destroyed.push(this); } }; buffers.push(b); return b; }, createBindGroup(d: unknown): ShadowBindGroupMock { const b: ShadowBindGroupMock = { desc: d }; bgs.push(b); return b; }, queue: { writeBuffer(buf: ShadowBufferMock, off: number, data: ArrayLike<number>) { writes.push({ buf, off, data: Array.from(data) }); } } };
+    return checkGPUBindings({ writes, buffers, destroyed, bgs, createBuffer(d: { size: number }): ShadowBufferMock { const b: ShadowBufferMock = { size: d.size, destroy() { destroyed.push(this); } }; buffers.push(b); return b; }, createBindGroup(d: unknown): ShadowBindGroupMock { const b: ShadowBindGroupMock = { desc: d }; bgs.push(b); return b; }, queue: { writeBuffer(buf: ShadowBufferMock, off: number, data: ArrayLike<number>) { writes.push({ buf, off, data: Array.from(data) }); } } });
   };
   const d1 = fakeDevice(), d2 = fakeDevice();
   const gpuRes = { textureCache: new Map(), placeholderView: { id: "placeholder" }, linearSampler: {}, owner: {}, defaultMaterialOwner: {} };

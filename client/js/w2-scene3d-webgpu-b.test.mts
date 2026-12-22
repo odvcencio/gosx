@@ -6,6 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -101,7 +102,7 @@ function makeCtx(extra: Record<string, unknown> = {}): TestContext {
 function mockDevice(opts: { maxStorageBufferBindingSize?: number; limits?: Record<string, number> } = {}): { device: MockDevice; calls: MockCalls } {
   const calls: MockCalls = { buffers: [], textures: [], bindGroups: [], writes: [], destroyed: [], renderPasses: [], computePasses: [] };
   let nextId = 1;
-  const device: MockDevice = {
+  const device: MockDevice = checkGPUBindings({
     limits: { maxTextureDimension2D: 8192, maxBufferSize: 268435456, maxStorageBufferBindingSize: opts.maxStorageBufferBindingSize ?? 134217728, ...(opts.limits || {}) },
     queue: {
       writeBuffer(buf: MockBuffer, offset: number, data: MockWriteData) {
@@ -138,7 +139,7 @@ function mockDevice(opts: { maxStorageBufferBindingSize?: number; limits?: Recor
       };
       function rec_clear(buf: MockBuffer, off?: number, size?: number) { calls.writes.push({ buf, offset: off || 0, clearSize: size }); }
     },
-  };
+  });
   return { device, calls };
 }
 const IDENTITY: number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -355,8 +356,8 @@ test("F10: repeated built-in tone-mapping uploads use distinct parameter buffers
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-selena-post.ts"), ctx);
   const buffers = new Map<string, { key: string; size: number }>(), writes: Array<{ buf: unknown; data: number[] }> = [], passes: Array<{ desc: MockDesc }> = [];
   const host = { sampler: {},
-    device: { createBindGroupLayout: (desc: MockDesc) => ({ desc }), createBindGroup: (desc: MockDesc) => ({ desc }),
-      queue: { writeBuffer(buf: unknown, off: number, data: ArrayLike<number>) { writes.push({ buf, data: Array.from(data) }); } } },
+    device: checkGPUBindings({ createBindGroupLayout: (desc: MockDesc) => ({ desc }), createBindGroup: (desc: MockDesc) => ({ desc }),
+      queue: { writeBuffer(buf: unknown, off: number, data: ArrayLike<number>) { writes.push({ buf, data: Array.from(data) }); } } }),
     getParamBuffer(key: string, size: number) { if (!buffers.has(key)) buffers.set(key, { key, size }); return buffers.get(key); },
     getPipeline: (name: string) => ({ name }),
     fullscreenPass(enc: unknown, pipe: unknown, bg: { desc: MockDesc }) { passes.push(bg); } };

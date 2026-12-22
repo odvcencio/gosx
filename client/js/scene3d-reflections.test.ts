@@ -23,8 +23,6 @@ test("reflection contracts default only on opt-in and quality sheds planar befor
 });
 test("WebGPU captures before ocean, allocates reduced targets, caches variants across walking, releases on survival",async () => {
  const h=await createBoardWebGPUHarness({fresh:true});
- const create=h.fake.device.createRenderPipeline.bind(h.fake.device);
- h.fake.device.createRenderPipeline=d => Object.assign(create(d),{getBindGroupLayout:()=>h.fake.device.createBindGroupLayout({entries:[]})});
  const b=scene(); h.canvas.width=h.canvas.height=64;
  h.renderer.render(b,{width:64,height:64});
  const p=h.fake.state.renderPasses; assert.ok(p.some(x=>x.descriptor?.label==="gosx-reflection-capture")); assert.ok(p.some(x=>x.descriptor?.label==="gosx-planar-reflection"));
@@ -93,8 +91,6 @@ const sortedNumbers = (list) => Array.from(list).sort((x, y) => x - y);
 // the vertex counts drawn into the planar mirror and those drawn everywhere else.
 async function webgpuSea() {
  const h = await createBoardWebGPUHarness({ fresh: true });
- const create = h.fake.device.createRenderPipeline.bind(h.fake.device);
- h.fake.device.createRenderPipeline = (d) => Object.assign(create(d), { getBindGroupLayout: () => h.fake.device.createBindGroupLayout({ entries: [] }) });
  h.canvas.width = 320; h.canvas.height = 180;
  const api = h.env.context.__gosx_scene3d_api;
  return {

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -10,7 +11,7 @@ const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 let lastWindow = null;
 function load(files = ['depthfx', 'decal-data', 'decal-wgpu', 'decal-gl']) {
   const window = lastWindow = { console };
-  const context = vm.createContext({ window, console, Float32Array, Int32Array, Uint32Array, Float64Array, Math, Object, Array, Map, WeakMap, Promise, GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, STORAGE: 4 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 } });
+  const context = vm.createContext({ window, console, Float32Array, Int32Array, Uint32Array, Float64Array, Math, Object, Array, Map, WeakMap, Promise, GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, STORAGE: 4 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 0x4, COPY_DST: 0x2, RENDER_ATTACHMENT: 0x10 } });
   context.fetch = () => Promise.reject(new Error('no network in unit test'));
   for (const name of files) {
     vm.runInContext(ts.transpileModule(read('../runtime/scene3d/' + name + '.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
@@ -229,14 +230,14 @@ function mockDevice() {
     setPipeline: p => log.push(['pipeline', p.label]), setBindGroup: (i, g) => log.push(['group', i]),
     draw: (...a) => log.push(['draw', ...a]), end: () => log.push(['end']),
   };
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer: (...a) => log.push(['writeBuffer', a[1], a[4]]), writeTexture() {}, copyExternalImageToTexture() {}, submit() {} },
     createSampler: () => resource('sampler'), createBuffer: d => resource('buffer', d), createTexture: d => resource('texture', d),
     createShaderModule: d => resource('module', d), createBindGroupLayout: () => resource('bgl'), createPipelineLayout: () => resource('pl'),
     createBindGroup: () => resource('group'),
     createRenderPipeline: d => ({ label: d.label, blend: d.fragment.targets[0].blend, cull: d.primitive.cullMode }),
     createCommandEncoder: () => ({ beginRenderPass: d => { log.push(['pass', d.label]); return pass; }, finish: () => ({}) }),
-  };
+  });
   return { device, log };
 }
 

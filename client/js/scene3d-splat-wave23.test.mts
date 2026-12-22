@@ -21,6 +21,7 @@ import {
   selectSplatWGSL,
 } from '../runtime/scene3d/splat-wgsl.ts';
 import { createWebGPUSplatPass } from '../runtime/scene3d/splat-wgpu.ts';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const identityMatrix = (): Float32Array => new Float32Array([
   1, 0, 0, 0,
@@ -196,7 +197,7 @@ test('optional WGSL shadow mode hooks default off and wire cast/receive pipeline
   const buffers: Array<{ label: string; destroyCount: number; destroy(): void }> = [];
   const pipelines: Array<{ label: string; vertex: any; fragment: any; depthStencil?: any; layout: any }> = [];
   const shaderModules: Array<{ label: string; code: string }> = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: { writeBuffer() {} },
     createBuffer(desc: any) {
       const buf = { label: desc.label as string, destroyCount: 0, destroy() { this.destroyCount++; } };
@@ -209,7 +210,7 @@ test('optional WGSL shadow mode hooks default off and wire cast/receive pipeline
     createBindGroup: (desc: any) => desc,
     createRenderPipeline(desc: any) { pipelines.push(desc); return desc; },
     createComputePipeline: (desc: any) => desc,
-  };
+  });
   const cloud = {
     count: 1,
     positions: new Float32Array([0, 0, -2]),

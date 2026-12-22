@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { stripTypeScriptTypes } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 type AnyRecord = Record<string, any>;
@@ -142,7 +143,7 @@ test("splat synchronous cull telemetry reuses typed buffers and snapshots caller
     observed.push({ viewProj, view, focal, viewport, viewProj0: viewProj[0], view0: view[0], focal0: focal[0], viewport0: viewport[0] });
     return { visible: 1, culled: 0, total: 1 };
   };
-  const device: AnyRecord = {
+  const device: AnyRecord = checkGPUBindings({
     features: { has: () => false }, limits: { maxStorageBufferBindingSize: 1024 * 1024, maxBufferSize: 1024 * 1024 },
     queue: { writeBuffer: () => {} },
     createBuffer: (descriptor: AnyRecord) => ({ descriptor, destroy: () => {} }),
@@ -152,7 +153,7 @@ test("splat synchronous cull telemetry reuses typed buffers and snapshots caller
     createComputePipeline: (descriptor: AnyRecord) => descriptor,
     createRenderPipeline: (descriptor: AnyRecord) => descriptor,
     createBindGroup: (descriptor: AnyRecord) => descriptor,
-  };
+  });
   const cloud: AnyRecord = {
     count: 1, positions: new Float32Array([0, 0, -2]), scales: new Float32Array([0.1, 0.1, 0.1]),
     rotations: new Float32Array([0, 0, 0, 1]), colors: new Uint8Array([255, 255, 255, 255]), shRest: null, shBands: 0,

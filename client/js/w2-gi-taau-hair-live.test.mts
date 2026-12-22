@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const { rendererBackendSources, readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
@@ -74,7 +75,7 @@ function createMockWebGPUDevice(opts = {}) {
   const writes = [];
   let idSeq = 1;
 
-  const device = {
+  const device = checkGPUBindings({
     limits: {
       maxStorageBuffersPerShaderStage: 16,
       maxComputeInvocationsPerWorkgroup: 256,
@@ -228,7 +229,7 @@ function createMockWebGPUDevice(opts = {}) {
         finish() { return { _encoder: true }; },
       };
     },
-  };
+  });
 
   return {
     device,

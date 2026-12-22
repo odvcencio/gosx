@@ -411,8 +411,6 @@ function sceneBundle(spectrum) {
 }
 async function rendererWithChunk(fresh = true) {
   const h = await createBoardWebGPUHarness({ fresh });
-  const create = h.fake.device.createRenderPipeline.bind(h.fake.device);
-  h.fake.device.createRenderPipeline = (d) => Object.assign(create(d), { getBindGroupLayout: () => h.fake.device.createBindGroupLayout({ entries: [] }) });
   loadChunk(h.env.context);
   return h;
 }
@@ -493,8 +491,6 @@ test("scenes without a spectrum render exactly as before: no graph resources, Ge
 
 test("a rejected graph pipeline disables the graph pass and the ocean falls back to Gerstner waves, not a core error", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
-  const createRender = h.fake.device.createRenderPipeline.bind(h.fake.device);
-  h.fake.device.createRenderPipeline = (d) => Object.assign(createRender(d), { getBindGroupLayout: () => h.fake.device.createBindGroupLayout({ entries: [] }) });
   const createCompute = h.fake.device.createComputePipeline.bind(h.fake.device);
   h.fake.device.createComputePipeline = (d) => { if (/gosx-elio-ocean-ocean_foam/.test(d.label)) throw new Error("injected validation failure"); return createCompute(d); };
   loadChunk(h.env.context);

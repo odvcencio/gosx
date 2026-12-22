@@ -212,7 +212,7 @@ test("water projected targets wait for deferred model texture decode and GPU upl
   textureCache._gosxGeneration = { onResourceReady() { settled++; } };
   const g = {
     sceneNumber, device, textureCache, gpuRes: { textureCache },
-    GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 },
+    GPUTextureUsage: { TEXTURE_BINDING: 0x4, COPY_DST: 0x2, RENDER_ATTACHMENT: 0x10 },
     Image: class { constructor() { image = this; this.width = this.height = 512; } },
     createImageBitmap: () => decoded,
     wgpuGenerateTextureMips: () => uploaded,

@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -117,7 +118,7 @@ function makeMockDevice() {
   const writeTextureCalls = [];
   let nextId = 1;
 
-  const device = {
+  const device = checkGPUBindings({
     features: new Set(["timestamp-query", "shader-f16"]),
     limits: {
       minUniformBufferOffsetAlignment: 256,
@@ -223,7 +224,7 @@ function makeMockDevice() {
         finish() { return {}; },
       };
     },
-  };
+  });
 
   return {
     device,

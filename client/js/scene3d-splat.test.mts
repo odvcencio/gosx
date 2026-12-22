@@ -5,6 +5,7 @@ import { SPLAT_RENDER_WGSL, SPLAT_RENDER_SPECULAR_WGSL } from '../runtime/scene3
 import { SPLAT_GL_VERT, SPLAT_GL_FRAG } from '../runtime/scene3d/splat-gl.ts';
 import { SPLAT_SORT_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL } from '../runtime/scene3d/splat-sort-wgsl.ts';
 import { createWebGPUSplatPass } from '../runtime/scene3d/splat-wgpu.ts';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function plyBuffer(header: string, rows: number[][]): ArrayBuffer {
   const body = rows.map((row) => row.join(' ')).join('\n');
@@ -89,13 +90,13 @@ test('async parser accepts byte arrays in headless runtimes', async () => {
 
 test('WebGPU pass supports shared depth, external storage, and compute-sort dispatch', () => {
   const buffers: any[] = [], descriptors: any[] = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: { writeBuffer() {} },
     createBuffer: (descriptor: any) => { const buffer = { descriptor, destroyed: false, destroy() { this.destroyed = true; } }; buffers.push(buffer); return buffer; },
     createShaderModule: (descriptor: any) => descriptor, createBindGroupLayout: (descriptor: any) => descriptor,
     createPipelineLayout: (descriptor: any) => descriptor, createRenderPipeline: (descriptor: any) => { descriptors.push(descriptor); return descriptor; },
     createBindGroup: (descriptor: any) => descriptor, createComputePipeline: (descriptor: any) => descriptor,
-  };
+  });
   const cloud = { count: 1, positions: new Float32Array([0,0,0]), scales: new Float32Array([1,1,1]), quats: new Float32Array([1,0,0,0]), colors: new Float32Array([1,1,1]), opacities: new Float32Array([1]), shRest: null, shBands: 0, center: [0,0,0] as [number,number,number], radius: 0 };
   const pass = createWebGPUSplatPass(device, 'bgra8unorm', cloud, 'depth24plus');
   const external = { destroy() {}, destroyed: false };
@@ -134,7 +135,7 @@ test('allocates and disposes radix buffers only above the count threshold', () =
       radius: 0,
     };
     const buffers: { label: string; destroyCount: number; destroy(): void }[] = [];
-    const device = {
+    const device = checkGPUBindings({
       queue: { writeBuffer: () => {} },
       createBuffer: (descriptor: any) => {
         const buffer = {
@@ -151,7 +152,7 @@ test('allocates and disposes radix buffers only above the count threshold', () =
       createPipelineLayout: (descriptor: any) => descriptor,
       createRenderPipeline: (descriptor: any) => descriptor,
       createComputePipeline: (descriptor: any) => descriptor,
-    };
+    });
 
     const pass = createWebGPUSplatPass(device, 'bgra8unorm', cloud);
     assert.equal(buffers.filter((b) => b.label.includes('radix')).length, count > 4096 ? 8 : 0);
@@ -168,12 +169,12 @@ test('splat buffer reuse, non-power-of-two radix capacity and lower SH bands', (
   const n = 4097, data = new Float32Array(n * 4), groups: any[] = [], buffers: any[] = [];
   const writes = new Map<string, any>();
   const create = (descriptor: any) => descriptor;
-  const device = {
+  const device = checkGPUBindings({
     createBuffer(descriptor: any) { buffers.push(descriptor); return { ...descriptor, destroy() {} }; },
     createBindGroup(descriptor: any) { assert.ok(descriptor.layout); groups.push(descriptor); return {}; },
     createBindGroupLayout: create, createPipelineLayout: create, createShaderModule: create, createComputePipeline: create,
     queue: { writeBuffer(buf: any, _: number, source: any) { writes.set(buf.label, source); } },
-  };
+  });
   const cloud = { count: n, positions: data, scales: data, quats: data, opacities: data, colors: data,
     center: [0,0,0] as [number,number,number], radius: 1, shBands: 0, shRest: null };
   const pass = createWebGPUSplatPass(device, 'rgba8unorm', cloud);

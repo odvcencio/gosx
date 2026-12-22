@@ -6,6 +6,8 @@ const {
   createBoardWebGPUHarness, waterPerfShapeScene, makeBundleWithCustomPost, makePointsBundle, flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
+const fullscreenVertexWGSL = "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }";
+
 async function harnessWithTargets() {
   const h = await createBoardWebGPUHarness({ fresh: true });
   const create = h.fake.device.createTexture;
@@ -81,7 +83,7 @@ test("HDR post targets survive water, MSAA, resize, and post toggles", async () 
 
 test("custom post and its pending fallback use HDR until presentation", async () => {
   const h = await harnessWithTargets();
-  const bundle = makeBundleWithCustomPost({ fragmentWGSL: "@fragment fn fragmentMain() -> @location(0) vec4f { return vec4f(4.0); }" });
+  const bundle = makeBundleWithCustomPost({ vertexWGSL: fullscreenVertexWGSL, fragmentWGSL: "@fragment fn fragmentMain() -> @location(0) vec4f { return vec4f(4.0); }" });
   h.canvas.width = 320; h.canvas.height = 180;
   await submitted(h, bundle, { width: 320, height: 180 });
   await flushAsyncWork();
@@ -101,6 +103,7 @@ for (const kind of ["contactShadows", "ssao", "dof", "customPost"]) {
     const h = await harnessWithTargets();
     const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
     bundle.postEffects = [kind === "customPost" ? makeBundleWithCustomPost({
+      vertexWGSL: fullscreenVertexWGSL,
       fragmentWGSL: "@group(0) @binding(2) var sceneDepth: texture_depth_2d; @fragment fn fragmentMain() -> @location(0) vec4f { return vec4f(textureLoad(sceneDepth, vec2i(0), 0)); }",
     }).postEffects[0] : { kind }];
     if (kind === "customPost") {

@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
 function extract(file, name) {
   const source = fs.readFileSync(path.join(__dirname, file), "utf8");
@@ -41,12 +42,12 @@ const identity = () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 
 
 function stubDevice(writes, modules) {
   const object = (kind) => (desc) => ({ kind, desc, size: desc.size, createView: () => ({ kind: kind + "-view" }), destroy() { this.destroyed = true; } });
-  return {
+  return checkGPUBindings({
     createTexture: object("texture"), createBuffer: (desc) => Object.assign(object("buffer")(desc), { mapAsync: () => Promise.resolve(), getMappedRange: () => new ArrayBuffer(desc.size), unmap() {} }), createBindGroup: object("group"),
     createBindGroupLayout: object("layout"), createPipelineLayout: object("pipelineLayout"),
     createShaderModule: (desc) => { modules.push(desc); return object("module")(desc); },
     queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, data: Array.from(data) }) },
-  };
+  });
 }
 
 function stubPass(log) {

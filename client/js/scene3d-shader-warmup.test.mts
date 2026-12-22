@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,7 +39,7 @@ function makeMockGPUDevice() {
   let renderPipelineCount = 0;
   let id = 1;
   const labels: { shaders: string[]; computePipelines: string[]; renderPipelines: string[] } = { shaders: [], computePipelines: [], renderPipelines: [] };
-  const rawDevice = {
+  const rawDevice = checkGPUBindings({
     features: new Set(),
     limits: {},
     queue: { writeBuffer() {}, submit() {} },
@@ -65,7 +66,7 @@ function makeMockGPUDevice() {
       labels.renderPipelines.push(desc && desc.label || "");
       return Promise.resolve({ id: id++, desc });
     },
-  };
+  });
   return { rawDevice, counts: () => ({ shaderCount, computePipelineCount, renderPipelineCount }), labels };
 }
 

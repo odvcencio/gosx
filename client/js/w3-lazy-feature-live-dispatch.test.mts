@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const REPO = path.resolve(import.meta.dirname, "..", "..");
@@ -339,12 +340,12 @@ test("VisBuffer-only frames use HDR and seed color and depth before the forward 
   vm.runInContext(transpileTS("client/runtime/scene3d/visbuffer-wgpu.ts"), ctx);
   const api = ctx.window.__gosx_scene3d_visbuffer_wgpu_api;
   ctx.GPUShaderStage = { FRAGMENT: 2 };
-  state.device = {
+  state.device = checkGPUBindings({
     createBindGroupLayout: descriptor => descriptor,
     createPipelineLayout: descriptor => descriptor,
     createShaderModule: descriptor => descriptor,
     createBindGroup: descriptor => descriptor,
-  };
+  });
   api.seedForwardPass({ owner: state, device: state.device, vis, samples: 4,
     createPipeline: (_device, _kind, descriptor) => descriptor, requirePipeline: pipeline => pipeline, pass: {
     setPipeline(pipe) {

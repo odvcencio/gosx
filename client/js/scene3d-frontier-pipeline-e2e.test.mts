@@ -38,6 +38,7 @@ import {
   createOpticsTonemapWGSL,
   opticsTonemapParams,
 } from "../runtime/scene3d/optics-tonemap-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const repoRoot: string = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -136,7 +137,7 @@ class FakeTexture implements RadianceCascadeTexture {
 }
 
 function makeRadianceDevice(): RadianceCascadeDevice {
-  return {
+  return checkGPUBindings({
     createTexture(_descriptor: { label: string; size: [number, number, number]; format: string; usage: number }): RadianceCascadeTexture {
       return new FakeTexture();
     },
@@ -150,7 +151,7 @@ function makeRadianceDevice(): RadianceCascadeDevice {
     createBindGroup(descriptor: { layout: unknown; entries: readonly { binding: number; resource: unknown }[] }): unknown {
       return descriptor;
     },
-  };
+  });
 }
 
 interface CullCandidate {

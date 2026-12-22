@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -65,7 +66,7 @@ function makeMockWebGPUDevice(opts: { timestampQuery?: boolean } = {}) {
   let nextId = 1;
   const features = new Set(opts.timestampQuery ? ["timestamp-query"] : []);
 
-  const device = {
+  const device = checkGPUBindings({
     features,
     limits: {
       minStorageBufferOffsetAlignment: 256,
@@ -227,7 +228,7 @@ function makeMockWebGPUDevice(opts: { timestampQuery?: boolean } = {}) {
       state.encoders.push(enc);
       return enc;
     },
-  };
+  });
   return { device, state };
 }
 

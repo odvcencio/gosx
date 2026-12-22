@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,8 +69,7 @@ function makeMockWGPUDevice(collected, origin) {
     createView: fakeView,
     destroy: noop,
   });
-  const fakeBGL = { __bgl: true };
-  const fakePipeline = { getBindGroupLayout: () => fakeBGL };
+  const fakePipeline = () => ({ getBindGroupLayout: () => ({}) });
   const fakePass = {
     setPipeline: noop,
     setBindGroup: noop,
@@ -85,7 +85,7 @@ function makeMockWGPUDevice(collected, origin) {
     dispatchWorkgroupsIndirect: noop,
     end: noop,
   };
-  return {
+  return checkGPUBindings({
     features: new Set(["timestamp-query", "shader-f16", "texture-compression-bc", "rg11b10ufloat-renderable"]),
     limits: {
       maxStorageBuffersPerShaderStage: 8,
@@ -125,13 +125,13 @@ function makeMockWGPUDevice(collected, origin) {
     createBuffer: fakeBuffer,
     createTexture: fakeTex,
     createSampler: () => ({}),
-    createBindGroupLayout: () => fakeBGL,
+    createBindGroupLayout: () => ({}),
     createPipelineLayout: () => ({}),
     createBindGroup: () => ({}),
-    createRenderPipeline: () => fakePipeline,
-    createRenderPipelineAsync: async () => fakePipeline,
-    createComputePipeline: () => fakePipeline,
-    createComputePipelineAsync: async () => fakePipeline,
+    createRenderPipeline: fakePipeline,
+    createRenderPipelineAsync: async () => fakePipeline(),
+    createComputePipeline: fakePipeline,
+    createComputePipelineAsync: async () => fakePipeline(),
     createQuerySet: () => ({ destroy: noop }),
     createCommandEncoder: () => ({
       beginRenderPass: () => fakePass,
@@ -146,7 +146,7 @@ function makeMockWGPUDevice(collected, origin) {
     pushErrorScope: noop,
     popErrorScope: async () => null,
     destroy: noop,
-  };
+  });
 }
 
 function makeSandbox(collected, origin) {

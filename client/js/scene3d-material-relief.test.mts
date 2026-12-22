@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const root = new URL("../runtime/scene3d/", import.meta.url);
@@ -298,12 +299,12 @@ test("one optical map binds directly, multiple maps share a cached stack with re
   ctx.GPUTextureUsage = { TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 };
   let draws = 0, submits = 0, released = 0;
   const pass = { setPipeline() {}, setBindGroup() {}, setViewport() {}, draw() { draws++; }, end() {} };
-  const device = {
+  const device = checkGPUBindings({
     createTexture: () => ({ createView: () => ({}), destroy() { released++; } }),
     createShaderModule() {}, createBindGroup() {}, createSampler: () => ({}),
     createCommandEncoder: () => ({ beginRenderPass: () => pass, finish() {} }),
     queue: { submit() { submits++; } },
-  };
+  });
   const gpu: any = { owner: { uniformState: { materialFrame: { textureRevision: 1 } } } };
   const m: any = { sheenColorMap: "sheen" };
   const u = new Uint32Array(84), bound: any[] = [];

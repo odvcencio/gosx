@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,7 +32,7 @@ function makeMockDevice() {
   const destroyed: string[] = [];
   const shaders: Array<{ label: string; code: string }> = [];
   const noop = () => {};
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer: noop, writeTexture: noop, submit: noop },
     createBuffer(desc: any) {
       return { size: desc.size || 256, usage: desc.usage || 0, destroy: () => destroyed.push(desc.label || "buf") };
@@ -81,7 +82,7 @@ function makeMockDevice() {
         finish: noop,
       };
     },
-  };
+  });
   return { device, dispatches, destroyed, shaders };
 }
 
@@ -302,13 +303,13 @@ test("NRC hash grid + online SGD reduces MSE on target radiance signal", () => {
 test("All 5 WebGPU ML shader controllers load MLL weights, encode compute passes, and dispose cleanly", () => {
   const { device, dispatches, destroyed } = makeMockDevice();
   const dummyBuf = device.createBuffer({ size: 4096 });
-  const dummyView = device.createTexture({}).createView();
+  const newView = () => device.createTexture({}).createView();
   const enc = device.createCommandEncoder();
 
   // 1. Neural Denoiser
   const dn = RUNTIME.win.__gosx_scene3d_neural_denoise_api.createNeuralDenoiser(device, { width: 128, height: 64 });
   dn.loadWeights(fs.readFileSync(path.join(MODELS_DIR, "scene3d-neural-denoise-q8.mll")));
-  dn.encode(enc, { noisyView: dummyView, historyView: dummyView, albedoView: dummyView, normalRoughView: dummyView, depthMotionView: dummyView, outputView: dummyView });
+  dn.encode(enc, { noisyView: newView(), historyView: newView(), albedoView: newView(), normalRoughView: newView(), depthMotionView: newView(), outputView: newView() });
   assert.equal(dn.getStats().format, "mll");
   dn.dispose();
 

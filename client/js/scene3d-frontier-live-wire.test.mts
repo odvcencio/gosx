@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const ts: any = require("../runtime/node_modules/typescript");
@@ -168,7 +169,7 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
     beginRenderPass(desc: any) { calls.renderPassDesc = desc; return renderPass; },
   };
   const pipeline = { getBindGroupLayout() { return { id: "bgl" }; } };
-  const device = {
+  const device = checkGPUBindings({
     createShaderModule() { return { id: "shader" }; },
     createRenderPipeline() { return pipeline; },
     createSampler() { return { id: "sampler" }; },
@@ -179,7 +180,7 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
     },
     createBindGroup(desc: any) { const group = { id: "bg", desc }; calls.bindGroups.push(group); return group; },
     queue: { writeBuffer(buf: any, offset: number, data: any) { calls.writeBuffer = { buf, offset, data }; } },
-  };
+  });
   const fbDispatch = loadDispatch(fallbackWindow);
   const fbState = { device, postProcessor: {} };
   const swOptions = { triangleBuffer: { id: "tri" }, visBuffer: { id: "sw-vis" }, indirectArgsBuffer: { id: "ind" }, triangleCount: 12, width: 32, height: 24 };
@@ -299,7 +300,8 @@ test("high-level frontier frame hook overrides execute in order", () => {
     },
   };
   const dispatch = loadDispatch(window);
-  const state = { device: {}, postProcessor: {} };
+  const copies: unknown[][] = [];
+  const state = { device: {}, postProcessor: { copySceneColor(_encoder: any, from: any, to: any) { copies.push([from.id, to]); } } };
   const encoder = {};
   const preBundle = { environment: { swRaster: { enabled: true }, visBuffer: { enabled: true, hybridSW: true, tileClassify: true } }, lights: [] };
   const preFrame = { bundle: preBundle, width: 32, height: 24, usePostProcessing: true };
@@ -319,7 +321,8 @@ test("high-level frontier frame hook overrides execute in order", () => {
   assert.equal(calls.cascades.sourceView, hdrView);
   assert.equal(calls.gi.radianceCascadeView, cascadeView);
   assert.equal(calls.pathTracer.radianceCascadeView, cascadeView);
-  assert.equal(calls.optics.sourceView.id, "path-output");
+  assert.deepEqual(copies, [["path-output", hdrView]], "the last output goes back into the scene target");
+  assert.equal(calls.optics.sourceView, hdrView);
   assert.equal(calls.optics.outputView, opticsView);
 
   const directOptics = dispatch.wgpuLazyOpticsTonemap(state, encoder, postFrame, hdrView, opticsView);

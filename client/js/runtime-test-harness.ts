@@ -27,6 +27,7 @@ const nodeCrypto = require("node:crypto");
 const { transpileRuntimeSource } = require("./runtime-source.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const { createRequire } = require("node:module");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 const runtimeTypescript = createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
 
 const bootstrapSource = readBuilt("bootstrap.js");
@@ -4269,6 +4270,9 @@ function makeFakeGPUDevice(options) {
           pipeline: pass.pipelines.length ? pass.pipelines[pass.pipelines.length - 1] : null,
         });
       },
+      dispatchWorkgroupsIndirect(buffer, offset) {
+        pass.dispatches.push({ indirect: buffer, offset: offset || 0, pipeline: pass.pipelines.at(-1) ?? null });
+      },
       // executeBundles records a render-bundle replay. Tests assert on
       // executedBundles to prove the renderer replayed rather than re-encoded.
       executeBundles(bundles) {
@@ -4282,7 +4286,7 @@ function makeFakeGPUDevice(options) {
     pass.executedBundles = [];
     return pass;
   }
-  const device = {
+  const device = checkGPUBindings({
     lost: options && options.lost ? options.lost : new Promise(() => {}),
     features: new Set(timestampQuery ? ["timestamp-query"] : []),
     limits: timestampQuery ? { timestampPeriod: 1 } : {},
@@ -4458,7 +4462,7 @@ function makeFakeGPUDevice(options) {
     popErrorScope() {
       return { then(resolve) { return Promise.resolve(resolve(null)); }, catch() { return Promise.resolve(null); } };
     },
-  };
+  });
   // Render bundles are opt-in. Without createRenderBundleEncoder the renderer
   // takes the direct path, which is what every pre-existing harness test
   // asserts on. options.renderBundles: true turns the bundled path on so a test

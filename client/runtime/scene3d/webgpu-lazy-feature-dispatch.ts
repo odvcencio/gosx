@@ -95,8 +95,6 @@ function wgpuLazyCtx(s: any, encoder: any, env: any, f: any, colorView: any, ext
     lights: f.bundle?.lights, width: f.scaledW || f.width, height: f.scaledH || f.height,
     depthView: f.resolvedDepthView || f.depthView, normalRoughnessView: f.normalRoughnessView, sssMaskView: f.sssMaskView, albedoView: f.diffuseAlbedoView || null,
     viewProj: f.viewProj, invViewProj: f.invViewProj, viewProjInv: f.invViewProj, cameraPos: f.cameraPos, colorView,
-    hdrOutputView: f.hdrOutputView || f.outputView || f.postTarget?.colorView || colorView,
-    outputView: f.outputView || f.postTarget?.colorView || colorView,
     pbrBuffers: f.pbrBuffers, frame: f,
   }, extra);
 }
@@ -245,8 +243,7 @@ function wgpuLazyGISharedHiZ(s: any, f: any, radianceCascadeView: any): any {
     sharedHiZHeight: info?.height || f?.sharedHiZHeight || dims?.hizDims?.()?.[1],
   };
 }
-function wgpuLazyElioVFX(s: any, encoder: any, f: any, env: any, hdr: any, active: any): void {
-  if (active !== hdr) s.postProcessor.copySceneColor(encoder, active, hdr);
+function wgpuLazyElioVFX(s: any, encoder: any, f: any, env: any, hdr: any): void {
   const depth = f.samples <= 1 ? f.depthView : f.resolvedDepthView !== f.depthView ? f.resolvedDepthView : null;
   wgpuLazyGlobal("elio_vfx_api")?.stepAndRenderVFX?.(wgpuLazyCtx(s, encoder, env, f, hdr, {
     config: env.elioVFX, dt: f.dt, time: f.time, targetFormat: f.targetFormat, sampleCount: 1,
@@ -269,13 +266,14 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
   if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", Object.assign({ config: env.gi }, wgpuLazyGISharedHiZ(s, f, radianceCascadeView)));
   if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, radianceCascadeView, historyViewProj: f.historyViewProj });
-  const elioVFX = wgpuLazyFlag(env.elioVFX);
-  if (elioVFX) wgpuLazyElioVFX(s, encoder, f, env, hdr, active);
+  // Later passes draw into the scene target and check its texture identity, so copy a feature's own output back.
+  if (active !== hdr) { s.postProcessor.copySceneColor(encoder, active, hdr); active = hdr; }
+  if (wgpuLazyFlag(env.elioVFX)) wgpuLazyElioVFX(s, encoder, f, env, hdr);
   const opticsOutput = f.opticsOutputView ? wgpuLazyOpticsTonemap(s, encoder, f, active, f.opticsOutputView) : null;
   if (opticsOutput) active = opticsOutput;
   if (wgpuLazyFlag(env.selenaEffect) || wgpuLazyFlag(env.selenaPostChain)) wgpuLazyGlobal("selena_effect_api")?.renderSelenaFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.frameGraph)) wgpuLazyGlobal("frame_graph_api")?.runAliasedFrame?.(wgpuLazyCtx(s, encoder, env, f, active));
   for (const [k, g, m] of [["foliage", "foliage", "Foliage"], ["waterWakes", "water_wakes", "WaterWakes"]]) if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["render" + m + "Frame"]?.(wgpuLazyCtx(s, encoder, env, f, active)); wgpuLazyFrameGraphTelemetry(s, f, env);
-  return elioVFX ? (opticsOutput || hdr) : active;
+  return active;
 }
 function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocityView: any): any {
   const env = f?.bundle?.environment;

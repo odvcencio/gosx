@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(here, "..", "..");
@@ -38,7 +39,7 @@ function makeMockGpu() {
   const computePasses: Array<{ label: string; bindGroups: MockBindGroup[]; dispatches: Array<[number, number, number]> }> = [];
   let seq = 1;
 
-  const device = {
+  const device = checkGPUBindings({
     limits: {
       maxTextureDimension2D: 8192,
       maxBufferSize: 256 * 1024 * 1024,
@@ -128,7 +129,7 @@ function makeMockGpu() {
         finish() { return {}; },
       };
     },
-  };
+  });
 
   return { device, writes, bindGroups, computePasses };
 }

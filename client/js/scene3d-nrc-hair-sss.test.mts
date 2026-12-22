@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,7 +48,7 @@ function loadClassic(relPath: string): any {
 
 function makeMockDevice(hasF16: boolean): { device: any; shaderCodes: { label: string; code: string }[] } {
   const shaderCodes: { label: string; code: string }[] = [];
-  const device = {
+  const device = checkGPUBindings({
     features: { has: (name: string) => hasF16 && name === "shader-f16" },
     queue: { writeBuffer() {}, writeTexture() {} },
     createBuffer(desc: any) { return { ...desc, destroy() {} }; },
@@ -56,7 +57,7 @@ function makeMockDevice(hasF16: boolean): { device: any; shaderCodes: { label: s
     createBindGroup(desc: any) { return { desc }; },
     createShaderModule(desc: any) { shaderCodes.push({ label: String(desc.label), code: String(desc.code) }); return { code: desc.code }; },
     createComputePipeline(desc: any) { return { desc, getBindGroupLayout: () => ({}) }; },
-  };
+  });
   return { device, shaderCodes };
 }
 

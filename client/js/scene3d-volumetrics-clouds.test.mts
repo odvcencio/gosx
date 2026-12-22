@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -58,7 +59,7 @@ function createMockDevice() {
     renderPasses: [] as Array<{ label: string; ended: boolean }>,
     destroyed: [] as any[],
   };
-  const device: any = {
+  const device: any = checkGPUBindings({
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 256 },
     queue: {
       writeBuffer(buf: any, offset: number, data: ArrayBufferView) {
@@ -137,7 +138,7 @@ function createMockDevice() {
         },
       };
     },
-  };
+  });
   return { device, calls };
 }
 

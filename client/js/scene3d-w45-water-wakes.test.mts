@@ -8,6 +8,7 @@ import {
   WGSL_WATER_WAKE_SIM_COMPUTE,
   type WaterWakeEmitter,
 } from "../runtime/scene3d/water-wakes-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function assertBalancedBraces(source: string, label: string): void {
   let depth = 0;
@@ -58,7 +59,7 @@ test("water wake controller records ping-pong simulation and caustics passes and
   const textureWrites: unknown[] = [];
   const dispatches: Array<[number, number]> = [];
   const boundGroups: string[] = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(buffer: unknown, _offset: number, data: ArrayBufferView) { writes.push({ buffer, bytes: data.byteLength }); },
       writeTexture(destination: unknown) { textureWrites.push(destination); },
@@ -86,7 +87,7 @@ test("water wake controller records ping-pong simulation and caustics passes and
       bindGroups.push(descriptor);
       return descriptor;
     },
-  };
+  });
   const encoder = {
     beginComputePass() {
       return {

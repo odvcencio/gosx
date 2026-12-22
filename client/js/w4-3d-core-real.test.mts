@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readBuilt } from "./built-runtime.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -23,7 +24,7 @@ function transpile(relPath) {
 function makeMockDevice() {
   const calls = { createBindGroup: 0, renderPasses: [], computePasses: [], bufferWrites: [] as Array<{ buf: unknown; data: Float32Array }>, destroyed: [] };
   let id = 1;
-  const device = {
+  const device = checkGPUBindings({
     features: new Set<string>(),
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048, maxStorageBuffersPerShaderStage: 0, maxStorageBuffersInVertexStage: 0 },
     queue: {
@@ -64,7 +65,7 @@ function makeMockDevice() {
       };
       return enc;
     },
-  };
+  });
   return { device, calls };
 }
 

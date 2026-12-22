@@ -1310,6 +1310,7 @@ interface HairSSSIntegrationDescriptor {
             { binding: 3, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "float" } },
             { binding: 4, visibility: GPUShaderStage.COMPUTE, sampler: {} },
             { binding: 5, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+            { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "float" } },
           ],
         });
         const mod = device.createShaderModule({ label: labelPrefix + "sss-wgsl", code: WGSL_SSS_SEPARABLE_CS });
@@ -1434,11 +1435,13 @@ interface HairSSSIntegrationDescriptor {
       const pHRes = sssParamHRes || (sssParamHRes = { buffer: sssParamBufH });
       const pVRes = sssParamVRes || (sssParamVRes = { buffer: sssParamBufV });
 
+      // Only the half-resolution modes read the original colour (binding 6), but
+      // the layout needs it in both passes. Each pass binds its own input there.
       // Horizontal pass: inputColorView -> sssTempView
       writePassParams(sssParamBufH, 1, 0);
       const pH = beginCompute(encoder, "sss-horiz", cfg);
       pH.setPipeline(sssPipeline);
-      pH.setBindGroup(0, getCachedBG("sss-horiz", sssLayout, [pHRes, inputColorView, depthView, normalRoughnessView, ltcSamp, sssTempView]));
+      pH.setBindGroup(0, getCachedBG("sss-horiz", sssLayout, [pHRes, inputColorView, depthView, normalRoughnessView, ltcSamp, sssTempView, inputColorView]));
       pH.dispatchWorkgroups(Math.ceil(sssW / 8), Math.ceil(sssH / 8), 1);
       pH.end();
 
@@ -1446,7 +1449,7 @@ interface HairSSSIntegrationDescriptor {
       writePassParams(sssParamBufV, 0, 1);
       const pV = beginCompute(encoder, "sss-vert", cfg);
       pV.setPipeline(sssPipeline);
-      pV.setBindGroup(0, getCachedBG("sss-vert", sssLayout, [pVRes, sssTempView, depthView, normalRoughnessView, ltcSamp, outputColorView]));
+      pV.setBindGroup(0, getCachedBG("sss-vert", sssLayout, [pVRes, sssTempView, depthView, normalRoughnessView, ltcSamp, outputColorView, sssTempView]));
       pV.dispatchWorkgroups(Math.ceil(sssW / 8), Math.ceil(sssH / 8), 1);
       pV.end();
 

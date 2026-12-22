@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const scene3dDir = path.join(__dirname, "..", "runtime", "scene3d");
@@ -23,7 +24,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
   const writes = [];
   let idSeq = 1;
 
-  const device = {
+  const device = checkGPUBindings({
     limits: {
       maxStorageBuffersPerShaderStage: 8,
       maxComputeInvocationsPerWorkgroup: 256,
@@ -128,7 +129,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
         finish() { return { _encoder: true }; },
       };
     },
-  };
+  });
 
   return {
     device,
@@ -166,7 +167,7 @@ function loadWave2Context(ml = false) {
     Set,
     TextDecoder, AbortController,
     GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4, VERTEX: 8, STORAGE: 16, COPY_SRC: 32, INDIRECT: 64 },
-    GPUTextureUsage: { RENDER_ATTACHMENT: 1, COPY_SRC: 2, TEXTURE_BINDING: 4, COPY_DST: 8, STORAGE_BINDING: 16 },
+    GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, COPY_SRC: 0x1, TEXTURE_BINDING: 0x4, COPY_DST: 0x2, STORAGE_BINDING: 0x8 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
     GPUMapMode: { READ: 1, WRITE: 2 },
   };
