@@ -214,7 +214,7 @@ test("sceneFramePacingMinKForInterval is never bounded to 4 the way the render-c
 
 test("the default frame cap and opt-in divisor use separate gates", () => {
   const source = readSceneMountSrc();
-  assert.match(source, /sceneAnimationFrameGate\(now, lastAnimationFrameAt, interval, animationIntervalMS\)/);
+  assert.match(source, /sceneAnimationFrameGate\(now, lastAnimationFrameAt, interval, animationIntervalMS, Boolean\(frameOwner\.hook\)\)/);
   assert.match(source, /const framePacingEnabled = framePacingMode === "vsync-divisor";/);
 });
 

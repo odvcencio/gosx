@@ -2620,11 +2620,12 @@
     if (!staged || !staged.objects.length || staged.modelSkins.length ||
         staged.modelAnimations.length || staged.points.length || staged.labels.length ||
         staged.sprites.length || staged.html.length || staged.lights.length) return false;
-    return staged.objects.every(function(object: any) {
+    for (const object of staged.objects) {
       const vertices = object && object.vertices;
-      return vertices && vertices.immutable === true && vertices.revision === 0 &&
-        (!state || state.objects.get(object.id) === object);
-    });
+      if (!vertices || vertices.immutable !== true || vertices.revision !== 0 ||
+          (state && state.objects.get(object.id) !== object)) return false;
+    }
+    return true;
   }
 
   function sceneRigidInstanceHydrationEligible(model: any, matrix: any) {
@@ -2666,7 +2667,7 @@
       staged.objects.length);
   }
 
-  function scenePrepareRigidInstancePatch(state: any, staged: any, model: any, matrix: any) {
+  function scenePrepareRigidInstancePatch(state: any, staged: any, model: any, matrix: any, scratch?: any) {
     if (!sceneReusableRigidInstance(staged, state)) return null;
     // Retained poses use the same asset fit as first hydration.
     if (model.fit && !model._fitBounds) {
@@ -2675,26 +2676,58 @@
       model = sceneModelHydrationAPI().withAssetFit(model, { bounds: fitBounds });
       matrix = sceneModelTransformMatrix(model);
     }
-    let crowdRows = null;
+    // The packed path owns one workspace per actor. Its samples never
+    // alias the committed rows, including when a later actor rejects.
+    const patch = scratch || {};
     const tint = sceneInstancedGLBTints.get(model) || null;
+    let rows = patch.crowdRows, count = 0, groups = 0;
+    let sample = null, previous = null;
     for (const object of staged.objects) {
-      if (!object._crowdSkin) continue;
-      const rows = object._crowdSkin.poseRows(object._crowdSkin.atlas, model._crowdPose, new Float32Array(3));
-      if (!rows || rows.length !== object._crowdSkin.rows.length) return null;
-      if (!crowdRows) crowdRows = [];
-      crowdRows.push({ object, rows, tint });
+      const skin = object._crowdSkin;
+      if (!skin) continue;
+      if (!previous || previous.atlas !== skin.atlas || previous.poseRows !== skin.poseRows) {
+        const buffers = patch.samples || (patch.samples = []);
+        const out = buffers[groups] || (buffers[groups] = new Float32Array(3));
+        sample = skin.poseRows(skin.atlas, model._crowdPose, out);
+        previous = skin;
+        groups++;
+      }
+      if (!sample || sample.length !== skin.rows.length) return null;
+      if (!rows) rows = [];
+      const row = rows[count] || (rows[count] = {});
+      row.object = object;
+      row.rows = sample;
+      row.tint = tint;
+      count++;
     }
-    // InstancedGLB expansion creates an immutable command-owned model, so its
-    // cached matrix is already a transaction snapshot. Ordinary Model entries
-    // persist across commands and reuse their mutable matrix cache; retain the
-    // defensive copy for those broader declarations.
-    return { staged, model, matrix: sceneInstancedGLBHydrationTemplates.has(model) ? matrix : new Float32Array(matrix),
-      crowdRows, poseRevision: staged._poseRevision || 0 };
+    if (rows) rows.length = count;
+    patch.crowdRows = count ? rows : null;
+    // Only the packed path reuses a workspace. An all-crowd actor updates
+    // every primitive's revision on commit, so its installed transform can
+    // stay in the same slot as the pose changes. Other draws rely on a
+    // changed matrix reference to signal movement.
+    if (scratch && count && count === staged.objects.length && !staged.modelSkins?.length) {
+      patch.liveMatrix ||= new Float32Array(16);
+    } else {
+      patch.liveMatrix = null;
+    }
+    patch.staged = staged;
+    patch.model = model;
+    // Ordinary Model entries reuse mutable matrices across commands.
+    patch.matrix = sceneInstancedGLBHydrationTemplates.has(model) ? matrix : new Float32Array(matrix);
+    patch.poseRevision = staged._poseRevision || 0;
+    return patch;
   }
 
   function sceneCommitRigidInstancePatch(patch: any) {
+    // Wait until all identities and samples validate before updating the
+    // live matrix. Neither alternating model wrapper owns this buffer.
+    if (patch.liveMatrix) {
+      patch.liveMatrix.set(patch.matrix);
+      patch.matrix = patch.liveMatrix;
+    }
+    // sceneCommitCrowdPoseUpdates touches every skinned primitive it writes.
     sceneCommitImportedModelPose(patch, sceneApplyModelSkinPose);
-    for (const object of patch.staged.objects) sceneCrowdBatchTouch(object);
   }
 
   function sceneUpdateRigidInstancePoses(state: any, hydrationModels: any) {

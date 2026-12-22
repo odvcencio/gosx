@@ -8,7 +8,7 @@ interface SceneRetainedPoseBindings {
   matrix: (model: any) => any;
   eligible: (model: any, matrix: any) => boolean;
   local: (model: any) => boolean;
-  prepare: (state: any, staged: any, model: any, matrix: any) => any;
+  prepare: (state: any, staged: any, model: any, matrix: any, scratch?: any) => any;
   commit: (patch: any) => void;
   number: (value: any, fallback: number) => number;
 }

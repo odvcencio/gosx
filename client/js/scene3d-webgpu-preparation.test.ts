@@ -375,7 +375,8 @@ test("mount.ts keeps paused scenes silent on hub-event/css and paces passive ren
   const fs = require("node:fs") as typeof import("node:fs");
   const path = require("node:path") as typeof import("node:path");
   const mountSrc = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount.ts"), "utf8");
-  assert.match(mountSrc, /const passiveScheduled = scheduledRender && animation\.wants && \(lastRenderReason === "hub-event" \|\| lastRenderReason === "hub-motion" \|\| lastRenderReason === "css"\);/);
+  assert.match(mountSrc, /const passiveScheduled = scheduledRender && animation\.wants && \(lastRenderReason === "hub-event" \|\| lastRenderReason === "hub-motion" \|\| lastRenderReason === "css" \|\|/);
+  assert.match(mountSrc, /lastRenderReason === "pose-frame" && frameOwner\.hook && sceneAnimationFrameIntervalMS\(animation\.reason\) > 0/);
   assert.match(mountSrc, /if \(scheduledRender && !passiveScheduled\) \{ if \(typeof now === "number"\) lastAnimationFrameAt = now; renderFrame\(now, lastRenderReason \|\| "refresh"\); return; \}/);
   assert.match(mountSrc, /if \(!animationPaused\) scheduleRender\(reason \|\| "css"\);/);
   assert.match(mountSrc, /if \(\(cameraChanged \|\| modelChanged \|\| liveChanged\) && !animationPaused\) \{/);

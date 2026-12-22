@@ -1821,3 +1821,18 @@ test("resource-only rigid preparation creates no scene members and first visible
  const other=await env.context.__gosx_scene3d_preload_model("/prepared.glb");
  assert.equal(other,asset,"cache remains owned by decoded asset");
 });
+
+test("rigid cohort reuses stationary bounds and detects in-place movement", () => {
+  const h = earlyRigidFixture(true, [0,1]);
+  const first = h.build().meshObjects[0];
+  const same = h.build().meshObjects[0];
+  assert.equal(same.instanceBounds[0],first.instanceBounds[0]);
+  const min = first.instanceBounds[0].minX;
+  h.objects[0].parentMatrix[12] = .25;
+  const moved = h.build().meshObjects[0];
+  assert.equal(moved.instanceBounds[0].minX,min+.25);
+  assert.equal(first.instanceBounds[0].minX,min);
+  h.objects[0].viewCulled=true;
+  assert.equal(h.build().meshObjects[0].instanceCount,1);
+  h.renderer.dispose();
+});

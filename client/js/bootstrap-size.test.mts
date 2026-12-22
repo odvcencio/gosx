@@ -76,7 +76,7 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-gltf.js", raw: 99154, gzip: 34300, brotli: 31445 },
   { file: "bootstrap-feature-scene3d-animation.js", raw: 27155, gzip: 9787, brotli: 8937 },
   { file: "bootstrap-feature-scene3d-animation-graph.js", raw: 65907, gzip: 22720, brotli: 20799 },
-  { file: "bootstrap-feature-engines.js", raw: 57457, gzip: 16939, brotli: 15408 },
+  { file: "bootstrap-feature-engines.js", raw: 58190, gzip: 16939, brotli: 15408 },
   { file: "bootstrap-feature-lit2d.js", raw: 88100, gzip: 23200, brotli: 21000 },
   { file: "bootstrap-feature-video.js", raw: 51053, gzip: 15724, brotli: 14674 },
   { file: "../runtime/host/host-compat.js", raw: 5707, gzip: 1014, brotli: 895 },
@@ -138,7 +138,7 @@ const routeBudgets = [
       "bootstrap-feature-scene3d-overlay-dom.js",
     ],
     raw: 1921681,
-    gzip: 580305,
+    gzip: 581408,
     brotli: 500030,
   },
   {

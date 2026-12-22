@@ -18,6 +18,7 @@
   var motionNextFields = prefixFields("next");
   var utf8FatalDecoder: any;
   var utf8 = () => utf8FatalDecoder ||= new TextDecoder("utf-8", { fatal: true });
+  var clipStringCache = new Array(1024), batchStringCache = new Array(1024), instanceStringCache = new Array(1024);
   var poseQueues = new Map();
   var commandQueues = new WeakMap<object, Promise<any>>();
   var isFn = (v: any) => typeof v === "function";
@@ -61,19 +62,35 @@
   var rNeed = (n: number) => { if (n > rb.length - ro) errR("truncated data"); };
   var rU16 = () => (rNeed(2), rb[ro++] | (rb[ro++] << 8));
   var rOpen = (input: any, kind: string) => { rb = toBytes(input, kind); rdv = getDV(rb); frameDV = null; ro = 0; rNeed(6); };
-  var rStr = (cache: any) => {
+  var rStr = (cache: any, slot?: number) => {
     var length = rU16();
     if (!length) errT("invalid ID");
     rNeed(length);
-    if (cache) for (var i = 0; i < cache.length; i++) {
-      var known = cache[i].bytes;
-      if (known.length !== length) continue;
-      var j = 0;
-      while (j < length && known[j] === rb[ro + j]) j++;
-      if (j === length) { ro += length; return cache[i].text; }
+    if (cache) {
+      if (slot === undefined) {
+        for (var i = 0; i < cache.length; i++) {
+          var interned = cache[i];
+          if (interned.bytes.length !== length) continue;
+          var k = 0;
+          while (k < length && interned.bytes[k] === rb[ro + k]) k++;
+          if (k === length) { ro += length; return interned.text; }
+        }
+      } else if (length <= 128) {
+        var known = cache[slot];
+        if (known && known.bytes.length === length) {
+          var j = 0;
+          while (j < length && known.bytes[j] === rb[ro + j]) j++;
+          if (j === length) { ro += length; return known.text; }
+        }
+      }
     }
     var value = utf8().decode(rb.subarray(ro, ro + length));
-    if (cache && cache.length < 512) cache.push({ bytes: rb.slice(ro, ro + length), text: value });
+    if (cache && (slot === undefined ? cache.length < 512 : length <= 128)) {
+      var copy = new Uint8Array(length);
+      copy.set(rb.subarray(ro, ro + length));
+      if (slot === undefined) cache.push({ bytes: copy, text: value });
+      else cache[slot] = { bytes: copy, text: value };
+    }
     ro += length;
     return value;
   };
@@ -98,15 +115,16 @@
     var clipCount = rU16();
     var clips = [""];
     for (var c = 0; c < clipCount; c++) {
-      var clip = rStr(null);
+      var clip = rStr(clipStringCache, c & 1023);
       if (clips.indexOf(clip, 1) > 0) errT("duplicate");
       clips.push(clip);
     }
     var count = rU16();
     var batches = [];
     var batchIDs = new Set();
+    var instanceOrdinal = 0;
     for (var i = 0; i < count; i++) {
-      var batchID = rStr(null);
+      var batchID = rStr(batchStringCache, i & 1023);
       addUnique(batchIDs, batchID, kind + " batch ID");
       var batchSize = partial ? rU16() : 0;
       var instanceCount = rU16();
@@ -123,9 +141,19 @@
           lastSlot = slot;
           instance = { slot: slot };
         } else {
-          var instanceID = rStr(null);
+          var instanceID = rStr(instanceStringCache, instanceOrdinal++ & 1023);
           addUnique(instanceIDs, instanceID, kind + " instance ID");
-          instance = { id: instanceID };
+          if (motion) instance = { id: instanceID };
+          else {
+            instance = {
+              id: instanceID,
+              x: rNum(), y: rNum(), z: rNum(),
+              rotationX: rNum(), rotationY: rNum(), rotationZ: rNum(),
+              scaleX: rNum(), scaleY: rNum(), scaleZ: rNum(),
+              animationTime: rNum(), animation: "", animationLoop: false
+            };
+            if (instance.animationTime < 0) errT("negative value");
+          }
         }
         if (motion) {
           readFields(motionPrevFields, instance, rNum);
@@ -133,10 +161,6 @@
           readFields(motionNextFields, instance, rNum);
           instance.tNext = rNum();
           if (!(instance.tNext > instance.tPrev)) errR("requires tNext after tPrev");
-        } else {
-          readFields(poseTransformFields, instance, rNum);
-          instance.animationTime = rNum();
-          if (instance.animationTime < 0) errT("negative value");
         }
         var clipIndex = rU16();
         if (clipIndex >= clips.length) errR("unknown clip");
@@ -510,9 +534,37 @@
 
   // Binary frames only replace local pose fields. Keep two private wrapper
   // slots per committed identity so validation never mutates the wrapper or
-  // matrix currently installed on any primitive. Shared declaration metadata
-  // is still normalized once per selected batch on every frame; authored
-  // material changes must retain their ordinary hydration rejection path.
+  // matrix currently installed on any primitive. The GLB expander reads
+  // public declaration fields. Skip normalization only while those fields
+  // are identical scalars. Nested material inputs can mutate in place and
+  // always go through the full expander. Never snapshot live instance data.
+  function scalarDeclaration(batch: any) {
+    var values = Object.create(null);
+    for (var key of Object.keys(batch)) {
+      if (key === "instances" || key.startsWith("_")) continue;
+      var value = batch[key];
+      if (value !== null && typeof value === "object") return null;
+      values[key] = value;
+    }
+    return values;
+  }
+
+  function sameScalarDeclaration(batch: any, values: any) {
+    if (!values) return false;
+    var count = 0;
+    for (var key of Object.keys(batch)) {
+      if (key === "instances" || key.startsWith("_")) continue;
+      if (!(key in values) || !Object.is(values[key], batch[key])) return false;
+      count++;
+    }
+    return count === Object.keys(values).length;
+  }
+
+  // A command may replace the declaration array while keeping every
+  // hydrated actor. A private pair follows the committed membership across
+  // those array changes. Weak keys retire with the owning actor.
+  var poseWorkspaces = new WeakMap<object, any>();
+
   var sceneTryRetainedBinaryInstancePoses = (state: any, batches: any[], records: any, bindings: SceneRetainedPoseBindings): boolean | null => {
     var {scopeKey: sceneRigidMembershipScopeKey, templates: sceneInstancedGLBHydrationTemplates, expand: sceneInstancedGLBMeshToModels,
       clone: sceneCloneHydrationModel, matrix: sceneModelTransformMatrix, eligible: sceneRigidInstanceHydrationEligible,
@@ -523,10 +575,10 @@
     var scope = sceneRigidMembershipScopeKey(state);
     var held: any = state._retainedBinaryPoseCache;
     if (!held || held.records !== records || held.mounted !== mounted || held.scope !== scope) {
-      held = { records, mounted, scope, batches: new WeakMap() };
+      held = { records, mounted, scope, batches: new WeakMap(), declarations: new WeakMap() };
       state._retainedBinaryPoseCache = held;
     }
-    var patches: { entry: any; patch: any }[] = [];
+    var patches: any[] = [];
     var keys = new Set<string>();
     var seenBatches = new Set<string>();
     for (var batch of batches) {
@@ -535,7 +587,7 @@
       var batchIndex = mounted.findIndex((c: any) => c.id === batch.id);
       var current = mounted[batchIndex];
       var ci = current?.instances;
-      var drop = (): any => (held.batches.delete(current), null);
+      var drop = (): any => (held.batches.delete(current), held.declarations.delete(current), null);
       if (!current || !isArr(ci) || ci.length !== batch.instances.length) return false;
       if (!ci.length) return drop();
       if (current.parentNode || current.palette?.length) return drop();
@@ -543,45 +595,69 @@
         if (!batch.instances[index] || ci[index].id !== batch.instances[index].id) return false;
         if (ci[index].parentMatrix) return drop();
       }
-      var seed = sceneInstancedGLBMeshToModels({ ...current, instances: [ci[0]] }, batchIndex)[0];
-      var template = seed && sceneInstancedGLBHydrationTemplates.get(seed);
-      if (!template || seed.fit) return drop();
+      var saved = held.declarations.get(current);
+      var template = saved?.index === batchIndex && sameScalarDeclaration(current, saved.values) ? saved.template : null;
+      if (!template) {
+        var seed = sceneInstancedGLBMeshToModels({ ...current, instances: [ci[0]] }, batchIndex)[0];
+        template = seed && sceneInstancedGLBHydrationTemplates.get(seed);
+        if (!template || seed.fit) return drop();
+        if (saved && saved.template !== template) held.batches.delete(current);
+        // Keep the template even when the input is nested. It guards the
+        // existing wrappers, but a null snapshot never skips normalization.
+        held.declarations.set(current, { template, index: batchIndex, values: scalarDeclaration(current) });
+      }
       var stale = (m: any) => !m || m.template !== template || m.scope !== scope || m.staged !== records.rigidInstances.get(m.key);
       var entries: any[] = held.batches.get(current);
       if (!entries) {
         entries = [];
         for (var instance of ci) {
-          var membership = memberships.get(current.id + "/" + instance.id);
+          var fullID = current.id + "/" + instance.id;
+          var membership = memberships.get(fullID);
           if (stale(membership)) return false;
           var original = membership.staged.rigidInstanceModel;
           if (!original || original.fit || sceneInstancedGLBHydrationTemplates.get(original) !== template) return false;
           if (!localPose(original)) return null;
-          entries.push({ membership, staged: membership.staged, next: 0, models: [sceneCloneHydrationModel(original), sceneCloneHydrationModel(original)] });
+          var workspace = poseWorkspaces.get(membership);
+          if (!workspace || workspace.staged !== membership.staged ||
+              workspace.fullID !== fullID || workspace.batchID !== current.id ||
+              workspace.instanceID !== instance.id || workspace.models[1 - workspace.next] !== original) {
+            workspace = { membership, fullID, batchID: current.id, instanceID: instance.id,
+              patch: {}, staged: membership.staged, next: 0,
+              models: [sceneCloneHydrationModel(original), sceneCloneHydrationModel(original)] };
+            poseWorkspaces.set(membership, workspace);
+          }
+          entries.push(workspace);
         }
         held.batches.set(current, entries);
       }
       if (entries.length !== ci.length) return drop();
       for (var index = 0; index < entries.length; index++) {
         var entry = entries[index], membership = entry.membership, instance = ci[index];
-        if (memberships.get(current.id + "/" + instance.id) !== membership || membership.staged !== entry.staged || stale(membership)) {
+        if (current.id !== entry.batchID || instance.id !== entry.instanceID ||
+            memberships.get(entry.fullID) !== membership || membership.staged !== entry.staged || stale(membership)) {
           return drop();
         }
         if (keys.has(membership.key)) return false;
         keys.add(membership.key);
         var model = entry.models[entry.next];
-        readFields(poseTransformFields, model, (ti) => sceneNumber(instance[poseTransformFields[ti]], ti > 5 ? 1 : 0));
+        // Keep the retained model stores monomorphic in the hot per-instance loop.
+        model.x = sceneNumber(instance.x, 0); model.y = sceneNumber(instance.y, 0); model.z = sceneNumber(instance.z, 0);
+        model.rotationX = sceneNumber(instance.rotationX, 0); model.rotationY = sceneNumber(instance.rotationY, 0); model.rotationZ = sceneNumber(instance.rotationZ, 0);
+        model.scaleX = sceneNumber(instance.scaleX, 1); model.scaleY = sceneNumber(instance.scaleY, 1); model.scaleZ = sceneNumber(instance.scaleZ, 1);
         var pose = model._crowdPose || (model._crowdPose = {});
         pose.animation = instance.animation || ""; pose.animationTime = instance.animationTime || 0; pose.animationLoop = instance.animationLoop === true;
         var matrix = sceneModelTransformMatrix(model);
         if (!sceneRigidInstanceHydrationEligible(model, matrix)) return false;
-        var patch = scenePrepareRigidInstancePatch(state, membership.staged, model, matrix);
+        var patch = scenePrepareRigidInstancePatch(state, membership.staged, model, matrix, entry.patch);
         if (!patch) return false;
-        patches.push({ entry, patch });
+        entry.patch = patch;
+        patches.push(entry);
       }
     }
-    for (var { entry, patch } of patches) {
+    for (var entry of patches) {
+      var patch = entry.patch;
       sceneCommitRigidInstancePatch(patch);
-      for (var object of patch.staged.objects) delete object._crowdMotion;
+      for (var object of patch.staged.objects) if (object._crowdMotion) delete object._crowdMotion;
       patch.staged._poseRevision = patch.poseRevision + 1;
       entry.next = 1 - entry.next;
     }
@@ -640,11 +716,14 @@
           var inst = ti[i], p = bi[i];
           // Save into the reusable rollback buffer. Fixed property writes
           // keep the accepted path out of the generic keyed store loop.
-          for (var f of poseFields) {
-            if (write) previous[off++] = inst[f];
-            else inst[f] = previous[off++];
+          if (!write) {
+            for (var f of poseFields) inst[f] = previous[off++];
+            continue;
           }
-          if (!write) continue;
+          previous[off++] = inst.x; previous[off++] = inst.y; previous[off++] = inst.z;
+          previous[off++] = inst.rotationX; previous[off++] = inst.rotationY; previous[off++] = inst.rotationZ;
+          previous[off++] = inst.scaleX; previous[off++] = inst.scaleY; previous[off++] = inst.scaleZ;
+          previous[off++] = inst.animation; previous[off++] = inst.animationTime; previous[off++] = inst.animationLoop;
           inst.x = p.x; inst.y = p.y; inst.z = p.z;
           inst.rotationX = p.rotationX; inst.rotationY = p.rotationY; inst.rotationZ = p.rotationZ;
           inst.scaleX = p.scaleX; inst.scaleY = p.scaleY; inst.scaleZ = p.scaleZ;

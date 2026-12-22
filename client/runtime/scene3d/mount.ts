@@ -2,6 +2,22 @@
 // @ts-check
 // Mount closure: canvas, render loop, live updates, teardown, and gateable authorities.
 
+  // The first PBR draw may wait for model hydration. Decode an authored
+  // environment image during that wait, using only the page's existing
+  // anonymous image preload. Compressed textures stay with their loader.
+  function sceneDecodePreloadedEnvironment(url: any, doc: any, ImageClass: any) {
+    if (!url || typeof url !== "string" || !ImageClass?.prototype?.decode || !doc?.head?.querySelectorAll) return;
+    for (const link of doc.head.querySelectorAll('link[rel="preload"][as="image"]')) {
+      if (link.crossOrigin !== "anonymous" || link.getAttribute("href") !== url) continue;
+      const image = new ImageClass();
+      image.crossOrigin = "anonymous";
+      image.src = link.href;
+      // Loading errors and retries remain owned by the renderer.
+      void image.decode().catch(() => {});
+      return;
+    }
+  }
+
   window.__gosx_register_engine_factory("GoSXScene3D", async function(ctx: any) {
     const mount = ctx.mount;
     if (!mount || typeof document.createElement !== "function") {
@@ -15,6 +31,7 @@
     const experience=window.__gosx_runtime_api.scene3DExperience;
     if(needsExperience)props=await experience.load(props,ctx.signal);
     if (!scene3DFactoryCurrent()) return {};
+    sceneDecodePreloadedEnvironment((props.scene?.environment || props.environment)?.envMap, document, window.Image);
     const renderBeforeModels = props.renderBeforeModels === true;
     let handle: any = null;
     if (props.controlZoom === true || props.optics) {
@@ -596,6 +613,7 @@
       canvas.appendChild(sentinelLayer);
     }
     let renderer = initialRenderer.renderer;
+    const softwareFrames = sceneSoftwareFrameBackpressure();
     if (sceneWorkerRoute.ownsCanvas) {
       sceneWorkerRoute.onFailure = (error: any): void => {
         if (!sceneWorkerRoute.ownsCanvas || disposed) return;
@@ -667,6 +685,9 @@
       // to load. It has no submitted visuals and cannot admit readiness.
       if (outcome === "empty") publishMounted();
       if (outcome !== "submitted") return false;
+      if (capability.softwareWebGL && renderer.kind === "webgl" && !sceneWorkerRoute.ownsCanvas) {
+        softwareFrames.submit(sceneFrameNowMS());
+      }
       submittedFrameSerial++;
       clockSubmission.submitted = meta.clockRevision;
       const request = meta?.frameRequest;
@@ -1619,7 +1640,10 @@
         if (disposed) return;
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
-        const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "hub-motion" || lastRenderReason === "css");
+        const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "hub-motion" || lastRenderReason === "css" ||
+          // A pose submitted inside the frame hook commits asynchronously.
+          // Let the next capped tick draw it, without forcing an extra draw.
+          (lastRenderReason === "pose-frame" && frameOwner.hook && sceneAnimationFrameIntervalMS(animation.reason) > 0));
         if (scheduledRender && !passiveScheduled) { if (typeof now === "number") lastAnimationFrameAt = now; renderFrame(now, lastRenderReason || "refresh"); return; }
         if (sceneWebGPUInFlightBusy(renderer)) { scheduleNextAnimationFrame(); return; }
         if (animation.wants && framePacingEnabled) {
@@ -1653,7 +1677,7 @@
           // Keep the fractional display tick after a capped frame. Resetting
           // the clock to `now` turns a 60 FPS cap on a 100 Hz display into 50 FPS.
           // A changed cap starts a new phase; it must not inherit old time debt.
-          var gate = sceneAnimationFrameGate(now, lastAnimationFrameAt, interval, animationIntervalMS);
+          var gate = sceneAnimationFrameGate(now, lastAnimationFrameAt, interval, animationIntervalMS, Boolean(frameOwner.hook));
           animationIntervalMS = interval;
           if (!gate.shouldRender) {
             scheduleNextAnimationFrame();
@@ -1681,6 +1705,7 @@
 	      }
       const previous = renderer;
       pendingFrameRequest = null;
+      softwareFrames.reset();
       renderer = nextRenderer;
       sceneState._crowdRenderer = renderer;
       sceneReadinessReset(frameOwner, sceneFrameNowMS()); // another renderer starts the count again
@@ -2146,6 +2171,11 @@
       }
       sceneFrameOwnerScheduled(frameOwner, reason);
       if (/^(controls|controls-inertia|controls-reset|controls-keyboard|controls-pan|controls-zoom|camera|signal-camera|scroll|gizmo-drag|vessel-helm|vessel-camera|vessel-look|vessel-reset|vessel-command)$/.test(reason || "")) sceneActiveInputUntil = sceneNowMilliseconds() + 180;
+      // Each instance stream invalidates the retained bundle. Consecutive
+      // writes for the same pending draw only change instance data, so the
+      // loop attributes already describe it. Avoid rescanning every actor
+      // for time-driven shaders and animation once per particle batch.
+      const sameStream = reason === "instance-stream" && lastRenderReason === reason;
       lastRenderReason = reason || "refresh";
       recordScenePerfCounter("schedule:" + (reason || "refresh"));
       // A runtime program or a scene command can add a particle system or an
@@ -2160,7 +2190,7 @@
       }
       if (renderHandle != null) {
         recordScenePerfCounter("coalesced:" + (reason || "refresh"));
-        applySceneRenderLoopState(lastRenderReason);
+        if (!sameStream) applySceneRenderLoopState(lastRenderReason);
         return;
       }
       if (sceneFrameRegistration) { renderHandle = -1; sceneFrameRegistration.invalidate(); applySceneRenderLoopState(lastRenderReason); return; }
@@ -2898,6 +2928,7 @@
       scheduleRender(reason || "capability");
     });
     const releaseLifecycleObserver = observeSceneLifecycle(mount, lifecycle, function(reason: any) {
+      softwareFrames.reset();
       publishSceneWaterLifecycleState(mount, sceneState, lifecycle, false);
       notifySceneRendererLifecycle(reason || "lifecycle", false, false);
       if (!sceneCanRender()) {
@@ -3203,6 +3234,13 @@
       }
       if (disposed || sceneState._hierarchyPending) return;
       const frameStart = sceneFrameNowMS();
+      if (capability.softwareWebGL && renderer.kind === "webgl" && sceneCanRender() &&
+          softwareFrames.defer(frameStart)) {
+        // Coalesce pending changes into the next complete frame, including
+        // a one-shot refresh for scenes with no continuous animation.
+        scheduleRender(reason || "software-pending");
+        return;
+      }
       const perfEnabled = typeof window !== "undefined" && window.__gosx_scene3d_perf === true;
       recordScenePerfCounter("render:" + (reason || "animation"));
       syncMountedViewport();
@@ -3916,6 +3954,7 @@
         delete mount.__gosxScene3DOwner;
         if (typeof mount.removeAttribute === "function") {
           mount.removeAttribute(sceneAttr("inspector-enabled"));
+          mount.removeAttribute(sceneAttr("paced-pose-frames"));
           mount.removeAttribute(sceneAttr("command-ready"));
           mount.removeAttribute(sceneAttr("command-revision"));
           mount.removeAttribute(sceneAttr("command-applied-revision"));
@@ -3940,6 +3979,7 @@
     (handle as any).__gosxScene3DCommandReady = true;
     mount.__gosxScene3DHandle = handle;
     if (typeof mount.setAttribute === "function") {
+      mount.setAttribute(sceneAttr("paced-pose-frames"), "true");
       mount.setAttribute(sceneAttr("command-ready"), "true");
     }
     if (renderBeforeModels) {
