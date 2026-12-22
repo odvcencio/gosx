@@ -140,6 +140,9 @@ func TestHubGroupTimingPairs(t *testing.T) {
 }
 
 func TestHubGroupActualFanoutAllocationDifference(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector makes sync.Pool drop items at random, so two equal paths allocate different amounts")
+	}
 	old := runtime.GOMAXPROCS(1)
 	defer runtime.GOMAXPROCS(old)
 	for _, recipients := range []int{1, 256} {

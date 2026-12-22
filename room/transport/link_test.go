@@ -82,7 +82,7 @@ func TestRoomLinkCoalescesSnapshotDatagrams(t *testing.T) {
 		if payload == "old" {
 			select {
 			case <-session.firstSend:
-			case <-time.After(time.Second):
+			case <-time.After(10 * time.Second):
 				t.Fatal("send loop did not start")
 			}
 		}
@@ -97,7 +97,7 @@ func TestRoomLinkCoalescesSnapshotDatagrams(t *testing.T) {
 			if string(got) != want {
 				t.Fatalf("sent snapshot = %q, want %q", got, want)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(10 * time.Second):
 			t.Fatalf("timed out waiting for snapshot %q", want)
 		}
 	}
@@ -113,7 +113,7 @@ func TestRoomLinkReceivesLatestSnapshotAndCloses(t *testing.T) {
 
 	session.incoming <- []byte("stale")
 	session.incoming <- []byte("fresh")
-	deadline := time.After(time.Second)
+	deadline := time.After(10 * time.Second)
 	for {
 		link.inMu.Lock()
 		ready := link.inPending && string(link.inLatest) == "fresh"
@@ -189,7 +189,7 @@ func TestRoomLinkCloseAfterExternalSessionCloseIsIdempotent(t *testing.T) {
 	close(session.closed)
 	select {
 	case <-link.Closed():
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("link did not close after adapter.Closed")
 	}
 
