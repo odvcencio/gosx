@@ -6,7 +6,7 @@
 
 - **Releases need passing CI (`scripts`, `.github/workflows`):**
   - `scripts/release.fw` and the release workflow refuse a new tag on a commit whose `ci.yml` run did not pass, or when the newest `determinism-arm64` run on the default branch failed.
-- **Runtime build cache (`runtimetest`, `cmd/gosx`):**
+- **Runtime build cache (`internal/runtimebundle`):**
   - Entries under the user cache folder that no build has used for 48 hours are removed. Before, the cache only grew.
 
 ### Fixed
