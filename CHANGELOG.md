@@ -19,6 +19,9 @@
   - A room renews its lease in the background, also with a custom `OwnershipStore`. With a shared store, `Room.Close` can return before the lease is released.
 - **Scene settings that hold slices (`scene`):**
   - `scene.FoliageField`, `scene.GPUDriven`, `scene.GPUDrivenConfig`, `scene.SelenaPostChainConfig` and `scene.WaterWakesConfig` now hold slices, so `==` and map keys no longer compile. Compare with `reflect.DeepEqual`.
+- **Scene settings written as JSON (`scene`):**
+  - `scene.GPUDrivenBatch`, `scene.GPUDrivenLODLevel`, `scene.WaterCaustics`, `scene.WaterWakeConfig` and `scene.WaterWakeEmitter` now encode to lowerCamel JSON keys and leave out most zero values. Code that reads the old Go field names from this JSON must use the new keys. Decoding old JSON still works.
+  - `scene.VisBufferConfig` no longer writes or reads `hiZOcclusion` and `forwardFallback`, which have no effect.
 
 ### Added
 
@@ -47,7 +50,8 @@
   - A moving camera no longer scans every instance of a large batch on the CPU.
 - **3D start-up (`island`, `client/runtime/scene3d`):**
   - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
-  - Camera controls, pointer input, WebGPU post effects, the GPU-driven host and the XR session are files of their own now. Pages that GoSX renders need no change. If you write the script tags yourself, also serve the new `bootstrap-feature-scene3d-*.js` files.
+  - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
+  - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
 - **Page rendering (`route`, `markup`):**
   - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
   - `route.RenderProgramComponent` runs `actionPath`, `asset`, `flashValue`, `len` and `stylesheet` without a binding. Before, they rendered nothing there.
@@ -65,6 +69,10 @@
   - Islands and page CSS from folders in `build.bundle.exclude` were still written to `dist/assets`, which is public. If you use the setting to hide pages, rebuild and deploy.
 - **Lost edits in shared documents (`client/bridge`):**
   - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
+- **Shadows of instanced meshes (`client/runtime/scene3d`):**
+  - On WebGPU, instanced meshes cast the same shadows as single meshes and as WebGL2 now, so existing scenes can look slightly different. A double-sided flat sheet that faces the light no longer casts a shadow when it is instanced.
+- **Neural splats (`client/runtime/scene3d`):**
+  - The browser looked for the neural-splat file under a misspelled name, so it never used the address in the page.
 - **Shadowed instance batches (`client/runtime/scene3d`):**
   - On WebGPU, a batch of 4,096 or more instances that casts shadows skipped its culling step and could draw old data.
 - **Navigation from a small page to an island page (`client/runtime/host`):**

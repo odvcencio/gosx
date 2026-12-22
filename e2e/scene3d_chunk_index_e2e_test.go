@@ -200,7 +200,8 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 			}
 			var indexes, chunks int
 			for _, request := range after {
-				if !strings.HasPrefix(request, c.folder) {
+				// The page names the command chunk itself, so it does not come from the index's folder.
+				if !strings.HasPrefix(request, c.folder) && !strings.Contains(request, "scene3d-command.") {
 					t.Errorf("request outside the page's folder %s: %s", c.folder, request)
 				}
 				if strings.Contains(request, "scene3d-chunks.") {
