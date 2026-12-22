@@ -13,12 +13,6 @@ package bridge
 
 import "errors"
 
-// engineSurfaceInstance is an opaque placeholder so the bridge struct
-// layout matches the full build. Methods that take it are unreachable
-// in this build because HydrateEngineSurface always errors out before
-// inserting an entry.
-type engineSurfaceInstance struct{}
-
 // EngineSurfaceEventKind matches the full-build enum so JS callers can
 // share a single binding regardless of build flavor.
 type EngineSurfaceEventKind int
