@@ -121,13 +121,7 @@ func shippedWebGLPage(t *testing.T, props scene.Props, quad uv1Fixture) *browser
 	if e2eWindowsRelay() {
 		url = e2eExposeToWindows(t, server.URL)
 	}
-	flags := map[string]any{"disable-features": "WebGPU"}
-	if !gpuRunnerAvailable() {
-		for name, value := range map[string]any{"use-gl": "angle", "use-angle": "swiftshader", "enable-unsafe-swiftshader": true, "enable-webgl": true} {
-			flags[name] = value
-		}
-	}
-	browser := newBrowserPage(t, e2eChromePath(t), flags, width+40, height+40, webGLProgramRecorder, 120*time.Second)
+	browser := newBrowserPage(t, e2eChromePath(t), webGLFlags(), width+40, height+40, webGLProgramRecorder, 120*time.Second)
 	browser.navigate(t, url+"/")
 	return browser
 }

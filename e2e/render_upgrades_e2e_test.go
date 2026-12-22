@@ -50,13 +50,21 @@ func renderUpgradeBackends() []string {
 // CI browser shards run headless Chrome on a software rasterizer.
 func requireRenderGPU(t *testing.T) {
 	t.Helper()
-	if !hasRenderGPU() {
+	if !gpuRunnerAvailable() {
 		t.Skip("needs a GPU-capable Chrome")
 	}
 }
 
-func hasRenderGPU() bool {
-	return e2eWindowsRelay() || os.Getenv("GOSX_WATER_E2E_REQUIRE_WEBGPU") == "1" || os.Getenv("GPU_CHROME_ENDPOINT") != ""
+// webGLFlags turns WebGPU off. Without a GPU, Chrome gives a page no WebGL
+// context unless its software renderer is asked for.
+func webGLFlags() map[string]any {
+	if gpuRunnerAvailable() {
+		return map[string]any{"disable-features": "WebGPU"}
+	}
+	return map[string]any{
+		"disable-features": "WebGPU",
+		"use-gl":           "angle", "use-angle": "swiftshader", "enable-unsafe-swiftshader": true, "enable-webgl": true,
+	}
 }
 
 // softwareWebGPUFlags runs WebGPU on Chrome's software adapter, so hosts without
@@ -139,8 +147,8 @@ func renderUpgradeChunkAttrs(t *testing.T) string {
 func renderUpgradeBrowser(t *testing.T, backend string, width, height int, init string) *browserPage {
 	flags := map[string]any{"enable-unsafe-webgpu": true}
 	if backend == "webgl" {
-		flags = map[string]any{"disable-features": "WebGPU"}
-	} else if !hasRenderGPU() {
+		flags = webGLFlags()
+	} else if !gpuRunnerAvailable() {
 		flags = softwareWebGPUFlags()
 	}
 	return newBrowserPage(t, e2eChromePath(t), flags, width+80, height+80, init, 180*time.Second)
