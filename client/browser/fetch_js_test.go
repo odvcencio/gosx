@@ -126,6 +126,7 @@ func TestFetchInvalidContextAndUnavailableTransport(t *testing.T) {
 	if _, err := Fetch(context.Background(), FetchRequest{}); !errors.Is(err, ErrFetchUnavailable) {
 		t.Fatal(err)
 	}
+	//lint:ignore SA1012 a nil context must be rejected
 	if _, err := Fetch(nil, FetchRequest{}); err == nil || !strings.Contains(err.Error(), "context required") {
 		t.Fatal(err)
 	}

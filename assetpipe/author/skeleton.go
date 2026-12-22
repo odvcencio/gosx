@@ -276,9 +276,3 @@ type NodeClip struct {
 	Times  []float64
 	Values [][]float64
 }
-
-// angleBetween returns the angle in degrees between two directions.
-func angleBetween(a, b Vec3) float64 {
-	c := a.Unit().Dot(b.Unit())
-	return math.Acos(math.Max(-1, math.Min(1, c))) * 180 / math.Pi
-}

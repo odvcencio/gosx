@@ -1399,13 +1399,6 @@ func appendLenString(dst []byte, s string) []byte {
 	return append(dst, s...)
 }
 
-func maxFloat64(a, b float64) float64 {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 const motionDBQuantizedVersion = uint32(2)
 
 // MarshalQuantizedMotionDatabase encodes a MotionDatabase using version 2 of

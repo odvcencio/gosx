@@ -533,8 +533,7 @@ func gsxServerDigest(source []byte, irProg *ir.Program) string {
 			for j < n && isGSXIdentChar(source[j], j == nameStart) {
 				j++
 			}
-			name := string(source[nameStart:j])
-			if islandNames[name] {
+			if islandNames[string(source[nameStart:j])] {
 				k := skipGSXSpaces(source, j)
 				if k < n && source[k] == '(' {
 					parenEnd := findGSXMatching(source, k, '(', ')')

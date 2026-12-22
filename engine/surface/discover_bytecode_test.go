@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 // Confirm Discover correctly detects (and rejects) the obsolete
 // `//gosx:engine surface=wasm` escape-hatch annotation after the
 // buildsurface deletion.

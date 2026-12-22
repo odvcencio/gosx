@@ -159,7 +159,7 @@ func TestCanonicalCatalogCoversEveryServedPublicFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			staged := filepath.Join(t.TempDir(), "public")
-			cfg := bundlepolicy.Config{Allow: policy.Allow, AllowPublic: policy.AllowPublic, Exclude: policy.Exclude}
+			cfg := bundlepolicy.Config(policy)
 			if err := bundlepolicy.CopyTree(filepath.Join(source, "public"), staged, bundlepolicy.RootPublic, cfg); err != nil {
 				t.Fatal(err)
 			}

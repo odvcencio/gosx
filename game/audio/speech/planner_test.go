@@ -277,10 +277,11 @@ func TestDeterministicFromSeed(t *testing.T) {
 		}
 		return strings.Join(out, "\n")
 	}
-	if run(7) != run(7) {
+	first, again := run(7), run(7)
+	if first != again {
 		t.Error("same seed gave different speech")
 	}
-	if run(7) == run(8) {
+	if first == run(8) {
 		t.Error("different seeds gave identical speech")
 	}
 }

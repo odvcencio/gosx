@@ -66,7 +66,7 @@ func (vm *VM) sortSliceValue(e *program.Expr) Value {
 	// Lowered Go supplies the comparator as an OpClosure. Invoke it with
 	// (i, j) and sort the caller's backing slice in place, matching Go:
 	// sort.Slice(xs, ...) mutates xs and its result is discarded.
-	if bodyID >= 0 && int(bodyID) < len(vm.exprs) && vm.exprs[bodyID].Op == program.OpClosure {
+	if int(bodyID) < len(vm.exprs) && vm.exprs[bodyID].Op == program.OpClosure {
 		cv := vm.Eval(bodyID)
 		if IsClosure(cv) {
 			sort.SliceStable(source, func(i, j int) bool {

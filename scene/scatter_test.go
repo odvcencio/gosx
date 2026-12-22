@@ -64,7 +64,8 @@ func TestScatterSeedReproducesPlacementExactly(t *testing.T) {
 		}
 		return string(data)
 	}
-	if wire(42) != wire(42) {
+	first, again := wire(42), wire(42)
+	if first != again {
 		t.Fatal("the same seed lowered to different wire bytes")
 	}
 	sum := fnv.New64a()

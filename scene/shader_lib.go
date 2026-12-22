@@ -3,7 +3,6 @@ package scene
 import (
 	"crypto/sha256"
 	"fmt"
-	"sort"
 )
 
 // shaderLibThreshold is the minimum byte length of a shader source string that
@@ -284,16 +283,4 @@ func sceneIRNodeIterator(scene map[string]any, collection string, fn func(node m
 			fn(node)
 		}
 	}
-}
-
-// sortedShaderLibKeys returns the sorted keys of the shaderLib map. Used by
-// tests to assert deterministic output.
-func sortedShaderLibKeys(lib map[string]string) []string {
-	keys := make([]string, 0, len(lib))
-	//gosx:allow map-range keys are sorted on the next lines
-	for k := range lib {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

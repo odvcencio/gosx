@@ -356,11 +356,6 @@ func collectBuildInputs(opts BuildOptions, outDir string) ([]BuildInput, error) 
 	return out, nil
 }
 
-func buildModel(opts BuildOptions, input BuildInput, outDir string, cache *buildCache) (manifest.Model, []string, error) {
-	m, w, _, err := buildModelWithKey(opts, input, outDir, cache)
-	return m, w, err
-}
-
 func effectiveCompressOpts(opts BuildOptions) CompressOptions {
 	compressOpts := opts.Compress
 	if compressOpts.Mode == CompressNone && opts.Meshopt {

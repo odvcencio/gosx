@@ -119,18 +119,6 @@ func TestKeyedRowCaptureAfterReorder(t *testing.T) {
 	}
 }
 
-func treeContainsText(tree *vm.ResolvedTree, want string) bool {
-	if tree == nil {
-		return false
-	}
-	for _, node := range tree.Nodes {
-		if node.Text == want {
-			return true
-		}
-	}
-	return false
-}
-
 func rowButtonMarker(t *testing.T, tree *vm.ResolvedTree, label string) string {
 	t.Helper()
 	for i, node := range tree.Nodes {

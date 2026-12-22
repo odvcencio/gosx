@@ -167,7 +167,7 @@ func TestWorldWarmStartDisabledSkipsCache(t *testing.T) {
 		world.Step(1.0 / 60.0)
 	}
 
-	if world.contactCache != nil && len(world.contactCache) != 0 {
+	if len(world.contactCache) != 0 {
 		t.Fatalf("expected empty cache when warm-start disabled, got %d entries", len(world.contactCache))
 	}
 }

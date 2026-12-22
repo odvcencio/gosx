@@ -876,10 +876,6 @@ func clearTexture(t *Texture, c gpu.Color) {
 	}
 }
 
-func clearDepthTexture(t *Texture, depth float64) {
-	clearDepthView(t, -1, depth)
-}
-
 // clearDepthView fills one depth layer, or the whole texture when layer is
 // negative, with a single depth value.
 //
@@ -2187,15 +2183,6 @@ func cross3(a, b [3]float32) [3]float32 {
 		float32(a[2]*b[0]) - float32(a[0]*b[2]),
 		float32(a[0]*b[1]) - float32(a[1]*b[0]),
 	}
-}
-
-func transformDirection(m [16]float32, p [3]float32) [3]float32 {
-	x, y, z := p[0], p[1], p[2]
-	return normalize3([3]float32{
-		float32(m[0]*x) + float32(m[4]*y) + float32(m[8]*z),
-		float32(m[1]*x) + float32(m[5]*y) + float32(m[9]*z),
-		float32(m[2]*x) + float32(m[6]*y) + float32(m[10]*z),
-	})
 }
 
 func transformToNDC(m [16]float32, p [3]float32) ([3]float32, bool) {
@@ -3925,16 +3912,6 @@ func applyColorWriteMask(dst, src color.RGBA, mask gpu.ColorWriteMask) color.RGB
 	return src
 }
 
-func addRasterColor(target rasterTarget, x, y int, col color.RGBA) {
-	base := readRasterColor(target, x, y)
-	writeRasterColor(target, x, y, color.RGBA{
-		R: saturatingAdd(base.R, col.R),
-		G: saturatingAdd(base.G, col.G),
-		B: saturatingAdd(base.B, col.B),
-		A: saturatingAdd(base.A, col.A),
-	})
-}
-
 func readRasterColor(target rasterTarget, x, y int) color.RGBA {
 	if target.img != nil {
 		bounds := target.img.Bounds()
@@ -4068,14 +4045,6 @@ func mipSize(width, height, level int) (int, int) {
 		}
 	}
 	return width, height
-}
-
-func saturatingAdd(a, b uint8) uint8 {
-	sum := int(a) + int(b)
-	if sum > 255 {
-		return 255
-	}
-	return uint8(sum)
 }
 
 func readTextureRGBA(t *Texture, layer, x, y int) color.RGBA {
@@ -4343,10 +4312,6 @@ func unpackRGB10A2(v uint32) color.RGBA {
 		B: uint8(((v >> 20) & 0x3ff) * 255 / 1023),
 		A: uint8(((v >> 30) & 0x3) * 255 / 3),
 	}
-}
-
-func (t *Texture) refreshRGBA() {
-	t.refreshRGBALevel(0)
 }
 
 func (t *Texture) refreshRGBALevel(level int) {

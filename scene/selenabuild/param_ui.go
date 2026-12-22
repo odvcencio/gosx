@@ -427,21 +427,6 @@ func rgbToHex(expr string) string {
 	return fmt.Sprintf("#%02X%02X%02X", channels[0], channels[1], channels[2])
 }
 
-func selectorForSchema(schema ParamUISchema, material string) ParamUISchema {
-	out := ParamUISchema{Controls: []ParamUIControl{}, Presets: []ParamUIPreset{}}
-	for _, control := range schema.Controls {
-		if control.Material == material {
-			out.Controls = append(out.Controls, control)
-		}
-	}
-	for _, preset := range schema.Presets {
-		if preset.Material == material {
-			out.Presets = append(out.Presets, preset)
-		}
-	}
-	return out
-}
-
 // FormatPresetAsSelena returns a Selena material snippet with the values in
 // deterministic name order. It is intended as an exportable starting point.
 func FormatPresetAsSelena(material string, values map[string]any) string {

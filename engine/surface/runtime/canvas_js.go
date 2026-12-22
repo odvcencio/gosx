@@ -3,7 +3,6 @@
 package runtime
 
 import (
-	"strings"
 	"sync"
 	"syscall/js"
 
@@ -231,13 +230,4 @@ func jsFloat64Array(v js.Value) []float64 {
 		out[i] = v.Index(i).Float()
 	}
 	return out
-}
-
-// splitKeyPayloadStr is the WASM-side split for any internal use.
-func splitKeyPayloadStr(s string) (string, string) {
-	idx := strings.IndexByte(s, '\t')
-	if idx < 0 {
-		return s, ""
-	}
-	return s[:idx], s[idx+1:]
 }

@@ -503,7 +503,7 @@ func HashFile(path string) (string, error) {
 
 func writeZipFile(zw *zip.Writer, name string, data []byte, mode fs.FileMode) error {
 	header := &zip.FileHeader{Name: name, Method: zipMethod(name)}
-	header.SetModTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
+	header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 	header.SetMode(mode)
 	w, err := zw.CreateHeader(header)
 	if err != nil {
@@ -524,7 +524,7 @@ func zipMethod(name string) uint16 {
 
 func writeZipSource(zw *zip.Writer, name, source string, mode fs.FileMode) (string, error) {
 	header := &zip.FileHeader{Name: name, Method: zipMethod(name)}
-	header.SetModTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
+	header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 	header.SetMode(mode)
 	dst, err := zw.CreateHeader(header)
 	if err != nil {

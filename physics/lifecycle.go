@@ -161,11 +161,6 @@ func constraintBodies(constraint Constraint) (*RigidBody, *RigidBody) {
 	return nil, nil
 }
 
-func constraintTouchesBody(constraint Constraint, body *RigidBody) bool {
-	a, b := constraintBodies(constraint)
-	return a == body || b == body
-}
-
 func (w *World) pruneContactState(removed map[*Collider]struct{}) {
 	if w == nil || len(removed) == 0 {
 		return

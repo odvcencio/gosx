@@ -176,9 +176,7 @@ func vlInterpolateAnyMaps(a, b map[string]any, t float64) map[string]any {
 		keys[k] = true
 	}
 	all := make([]string, 0, len(keys))
-	for _, k := range slices.Sorted(maps.Keys(keys)) {
-		all = append(all, k)
-	}
+	all = append(all, slices.Sorted(maps.Keys(keys))...)
 	slices.Sort(all)
 	for _, k := range all {
 		av, inA := a[k]
@@ -205,9 +203,7 @@ func vlInterpolateFloatMaps(a, b map[string]float64, t float64) map[string]float
 		keys[k] = true
 	}
 	all := make([]string, 0, len(keys))
-	for _, k := range slices.Sorted(maps.Keys(keys)) {
-		all = append(all, k)
-	}
+	all = append(all, slices.Sorted(maps.Keys(keys))...)
 	slices.Sort(all)
 	for _, k := range all {
 		av, inA := a[k]
@@ -371,9 +367,7 @@ func vlInterpolateUniformSets(a, b map[string]map[string]any, t float64) map[str
 		keys[k] = true
 	}
 	all := make([]string, 0, len(keys))
-	for _, k := range slices.Sorted(maps.Keys(keys)) {
-		all = append(all, k)
-	}
+	all = append(all, slices.Sorted(maps.Keys(keys))...)
 	slices.Sort(all)
 	for _, k := range all {
 		av, inA := a[k]
@@ -421,9 +415,7 @@ func InterpolateVisualLook(a, b VisualLook, t float64) VisualLook {
 	if len(lightKeys) > 0 {
 		out.Lights = make(map[string]LightLook, len(lightKeys))
 		all := make([]string, 0, len(lightKeys))
-		for _, k := range slices.Sorted(maps.Keys(lightKeys)) {
-			all = append(all, k)
-		}
+		all = append(all, slices.Sorted(maps.Keys(lightKeys))...)
 		slices.Sort(all)
 		for _, k := range all {
 			av, inA := a.Lights[k]
@@ -449,9 +441,7 @@ func InterpolateVisualLook(a, b VisualLook, t float64) VisualLook {
 	if len(postKeys) > 0 {
 		out.PostParams = make(map[string]map[string]float64, len(postKeys))
 		all := make([]string, 0, len(postKeys))
-		for _, k := range slices.Sorted(maps.Keys(postKeys)) {
-			all = append(all, k)
-		}
+		all = append(all, slices.Sorted(maps.Keys(postKeys))...)
 		slices.Sort(all)
 		for _, kind := range all {
 			out.PostParams[kind] = vlInterpolateFloatMaps(a.PostParams[kind], b.PostParams[kind], t)

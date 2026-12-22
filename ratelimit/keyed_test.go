@@ -11,6 +11,7 @@ import (
 func TestKeyedWindowCapacityAndIsolation(t *testing.T) {
 	now := time.Unix(100, 0)
 	l := NewKeyed(2, func() time.Time { return now })
+	//lint:ignore SA4000 each call uses up one slot, so the operands differ
 	if !l.Allow("a", 2, time.Minute) || !l.Allow("a", 2, time.Minute) || l.Allow("a", 2, time.Minute) {
 		t.Fatal("limit")
 	}

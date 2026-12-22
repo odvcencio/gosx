@@ -1,7 +1,6 @@
 package watch
 
 import (
-	"fmt"
 	"log"
 
 	"m31labs.dev/gosx/route"
@@ -90,8 +89,4 @@ func landingSnapshot() map[string]any {
 			},
 		},
 	}
-}
-
-func openRoomHref(code string) string {
-	return fmt.Sprintf("/watch/%s", code)
 }

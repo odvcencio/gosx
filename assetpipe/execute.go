@@ -660,9 +660,7 @@ func runCachedAction(ctx *executeContext, asset Asset, exec executor) (actionOut
 	}
 	if key != "" {
 		if outcome, warnings, hit := ctx.cache.loadAction(key, ctx.outputDir); hit {
-			for _, w := range warnings {
-				ctx.warnings = append(ctx.warnings, w)
-			}
+			ctx.warnings = append(ctx.warnings, warnings...)
 			return outcome, nil, true
 		}
 	}
