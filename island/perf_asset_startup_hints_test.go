@@ -15,7 +15,7 @@ import (
 	"m31labs.dev/gosx/controller"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/hydrate"
-	"m31labs.dev/gosx/internal/urlpath"
+	"m31labs.dev/gosx/internal/basepath"
 )
 
 var updateStartupHints = flag.Bool("update-startup-hints", false, "record exact startup asset hint violations; the base ratchet still forbids additions")
@@ -201,15 +201,10 @@ func collectStartupHintViolations(t *testing.T, r *Renderer, opts PerfAssetOptio
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs, err := DefaultPerfHeadScanner(gosx.RenderHTML(gosx.Fragment(r.PreloadHints(), r.PageHead())))
+	// The server applies the mount prefix to the whole page, links included.
+	refs, err := DefaultPerfHeadScanner(basepath.HTML(r.basePath, gosx.RenderHTML(gosx.Fragment(r.PreloadHints(), r.PageHead()))))
 	if err != nil {
 		t.Fatal(err)
-	}
-	// PageState applies the mount prefix to script tags when writing HTML.
-	for i := range refs {
-		if refs[i].Tag == "script" {
-			refs[i].URL = urlpath.URL(r.basePath, refs[i].URL)
-		}
 	}
 	return startupHintViolations(uses, refs)
 }

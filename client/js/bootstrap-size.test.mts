@@ -65,6 +65,7 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-terrain.js", raw: 41983, gzip: 12859, brotli: 11976 },
   { file: "bootstrap-feature-scene3d-neural-ml.js", raw: 68500, gzip: 19600, brotli: 17900 },
   { file: "bootstrap-feature-scene3d-xr.js", raw: 2201, gzip: 1032, brotli: 929 },
+  { file: "bootstrap-feature-scene3d-xr-session.js", raw: 11_200, gzip: 4_450, brotli: 4_100 },
   { file: "bootstrap-feature-scene3d-compute.js", raw: 65061, gzip: 20592, brotli: 19073 },
   { file: "bootstrap-feature-scene3d-decompress.js", raw: 9500, gzip: 3800, brotli: 3300 },
   { file: "bootstrap-feature-scene3d-command.js", raw: 19505, gzip: 8196, brotli: 7493 },

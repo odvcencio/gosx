@@ -8174,7 +8174,7 @@
         postProcessor.resetTemporal();
       }
 
-      sceneWebGLSyncElioGraphs(gl, oceanResources, bundle, cam, textureCache, sceneSelenaFrameTime, false); sceneWebGLInitEngineTextures(textureCache); 
+      sceneWebGLSyncElioGraphs(gl, oceanResources, bundle, cam, textureCache, sceneSelenaFrameTime, false); sceneWebGLInitEngineTextures(textureCache);
       // Planar and screen reflections copy a full-canvas capture, and soft particles sample its depth; views have neither.
       if (!views) renderTarget = sceneReflectWebGLBegin(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, target: renderTarget, width: renderW, height: renderH });
       transmissionSettings.screen = transmissionResources.prepare(renderW, renderH, Boolean(renderTarget.hdrSupported), transmissionSettings);
@@ -8295,7 +8295,7 @@
       }
 
       // Draw points entries (after meshes, before post-processing).
-      drawOverlayPass(gl, drawList, bundle, viewMatrix, projMatrix, materials, frameMeta); 
+      drawOverlayPass(gl, drawList, bundle, viewMatrix, projMatrix, materials, frameMeta);
       activeStaticPointEntries.clear();
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);

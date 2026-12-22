@@ -225,8 +225,8 @@ test("the upscaler's velocity-only pass tracks an opaque mover without accumulat
 // without TrackInstances. Its slots move as objects enter and leave the view.
 test("a batch of ordinary meshes is tracked by object id with TrackInstances off", () => {
   const s = scene({ trackInstances: false });
-  const at = (...xs) => { const m = new Float32Array(xs.length * 16); xs.forEach((x, i) => { m.set(identity(), i * 16); m[i * 16 + 12] = x; }); return m; };
-  const place = (ids, xs) => Object.assign(s.mesh, { _gosxObjectBatch: true, sourceObjectIds: ids, count: ids.length, matrices: at(...xs) });
+  const at = (...xs: number[]) => { const m = new Float32Array(xs.length * 16); xs.forEach((x, i) => { m.set(identity(), i * 16); m[i * 16 + 12] = x; }); return m; };
+  const place = (ids: string[], xs: number[]) => Object.assign(s.mesh, { _gosxObjectBatch: true, sourceObjectIds: ids, count: ids.length, matrices: at(...xs) });
   place(["a", "b", "c"], [0, 3, 6]);
   for (let i = 0; i < 3; i++) s.step();
   place(["c", "b"], [6, 3]);

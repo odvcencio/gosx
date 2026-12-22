@@ -270,7 +270,9 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   const root = options.root || clientJS;
   const readSource = options.readSource || ((source) => fs.readFileSync(path.join(root, source), "utf8"));
   const governed = rendererBackendSources(backend, options);
-  const sources = options.leaves?.length ? orderedSceneSources(governed, options.leaves) : governed;
+  const asked = (options as { leaves?: string[] }).leaves;
+  const leaves = backend === "webgpu" && !options.root && !options.contract ? ["webgpu-post", ...(asked || [])] : asked; // the post chain is part of the renderer
+  const sources = leaves?.length ? orderedSceneSources(governed, leaves) : governed;
   const source = sources.map(readSource).join("\n");
   return eraseTypeScriptAnnotations(source);
 }

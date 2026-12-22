@@ -902,6 +902,14 @@
     return Promise.all([renderer, ensureSceneGatedFeatureLoaded(kind, key, "").catch((): any => null), ensureSceneGatedFeatureLoaded("smaa", "gosxScene3dSmaaUrl", "").catch((): any => null)]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
   }
 
+  // sceneNeedsWebGPUPost mirrors sceneprobe's NeedsWebGPUPost for the mount.
+  function sceneNeedsWebGPUPost(props: any): boolean {
+    const scene = props.scene || props, env = scene.environment || {};
+    return [props, scene].some((s) => s.postEffects?.length > 0 || s.postFX?.length > 0 || s.shaderWarmup?.postEffects?.length > 0)
+      || Boolean(env.autoExposure || env.volumetricFog)
+      || sceneDetectLazyChunks(props).some((key) => ["taau", "gi", "pathtracer", "hair-sss", "elio-vfx", "wboit", "visbuffer", "sw-raster", "radiance-cascades", "selena-effect", "optics"].includes(key));
+  }
+
   async function ensurePreferredWebGPUBackend(props: any, capability: any) {
     if (sceneCapabilityWebGPUPreference(props, capability) !== "prefer") {
       return false;
@@ -918,7 +926,12 @@
         && !(await window.__gosx_scene3d_webgpu_probe_ready())) {
         return false;
       }
+      // The post chain is fetched beside the renderer so that the first frame
+      // does not wait for it in turn; the renderer asks again if this fails.
+      // bootstrap.js carries the chain inside the renderer.
+      const post = typeof wgpuCreatePostProcessor !== "function" && sceneNeedsWebGPUPost(props) ? sceneEnsureLazyChunkLoaded("webgpu-post").catch((): any => null) : null;
       await ensureWebGPUFeatureLoaded();
+      await post;
       if (capability && (props.scene || props).waterSystems?.length) await sceneEnsureLazyChunkLoaded("webgpu-water");
       return sceneWebGPUAvailable();
     } catch (error) {
@@ -1181,13 +1194,27 @@
     ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch(function() {});
   }
 
+  // The GPU-driven host draws for both settings. One load per page: a failure is
+  // reported once, and the renderer keeps drawing the ordinary way.
+  var sceneGPUDrivenHostLoad: any = null;
+  function sceneGPUDrivenHostFeature(state: any) {
+    if (!(state?.gpuDriven || state?.environment?.gpuDriven?.enabled) || window.__gosx_scene3d_api?.createSceneGPUDrivenHost) return null;
+    return sceneGPUDrivenHostLoad = sceneGPUDrivenHostLoad || ensureSceneGatedFeatureLoaded("gpu-driven-host", "gosxScene3dGpuDrivenHostUrl", "", true).catch((): any => null);
+  }
+
   // requestSceneComputeFeatureIfNeeded starts the fetch without awaiting it.
   // A runtime program or a scene command can add a particle system after the
   // mount settled, and the renderer bridges return null until the chunk lands.
   // The scene then draws its particles one or two frames later instead of
   // throwing.
-  function requestSceneComputeFeatureIfNeeded(state: any) {
+  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void) {
     requestSceneOceanFFTIfNeeded(state);
+    // A still scene has to be asked for a frame once the host lands.
+    const host = sceneGPUDrivenHostFeature(state);
+    if (host && redraw && !state._gosxGPUDrivenHostWait) {
+      state._gosxGPUDrivenHostWait = true;
+      host.then(() => redraw("resource-ready"));
+    }
     if (!sceneNeedsComputeFeature(state)) return;
     try {
       ensureComputeFeatureLoaded().catch(function() {});
@@ -1205,7 +1232,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { await sceneTerrainFeature(state);
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await host;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }

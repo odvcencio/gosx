@@ -1410,6 +1410,7 @@ var wgslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-webgpu-water.js":     true,
 	"bootstrap-feature-scene3d-webgpu-post.js":      true,
 	"bootstrap-feature-scene3d-compute.js":          true,
+	"bootstrap-feature-scene3d-gpu-driven-host.js":  true,
 	"bootstrap-feature-scene3d-postfx-webgpu.js":    true,
 	"bootstrap-feature-scene3d-visbuffer.js":        true,
 	"bootstrap-feature-scene3d-vsm.js":              true,
@@ -1444,6 +1445,9 @@ func packChunkShaders(chunk, code string) string {
 
 func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtBundle, error) {
 	code := built.code
+	if deadFunctionChunks[entry.name] {
+		code = dropDeadFunctions(code)
+	}
 	code = packChunkShaders(entry.name, code)
 	input := code
 	sourcemap := esbuild.SourceMapNone

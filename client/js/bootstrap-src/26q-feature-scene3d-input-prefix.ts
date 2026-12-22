@@ -13,4 +13,3 @@
   const {
     sceneDragMatchesActivePointer, sceneLocalPointerSample, scenePointerCanStartDrag,
   } = window.__gosx_scene3d_controls_api;
-

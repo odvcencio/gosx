@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const H = require("./runtime-test-harness.ts");
 const { readBuilt } = require("./built-runtime.ts");
 
-const CHUNKS = ["engines", "scene3d-webgpu", "scene3d-webgl", "scene3d-postfx-webgpu", "scene3d-compute", "scene3d-command", "scene3d-selena-effect", "scene3d-webgpu-water"];
+const CHUNKS = ["engines", "scene3d-webgpu", "scene3d-webgl", "scene3d-postfx-webgpu", "scene3d-compute", "scene3d-command", "scene3d-selena-effect", "scene3d-webgpu-water", "scene3d-webgpu-post"];
 const on = { enabled: true };
 const lit = { ambientIntensity: 0.4, skyIntensity: 0.5 };
 const box = { id: "floor", kind: "box", width: 4, height: 0.2, depth: 4, y: -1, color: "#909090", wireframe: false };
@@ -63,7 +63,7 @@ async function page(scene: any, opts: any = {}) {
   });
   const script = env.document.createElement("script");
   script.setAttribute("data-gosx-script", "feature-scene3d");
-  for (const name of ["selena-effect", "postfx-webgpu"]) script.setAttribute(`data-gosx-scene3d-${name}-url`, `/gosx/bootstrap-feature-scene3d-${name}.js`);
+  for (const name of ["selena-effect", "postfx-webgpu", "webgpu-post"]) script.setAttribute(`data-gosx-scene3d-${name}-url`, `/gosx/bootstrap-feature-scene3d-${name}.js`);
   env.document.head.appendChild(script);
   env.context.GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 };
   env.context.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 };

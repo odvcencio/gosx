@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 3631,
-    "actualGovernanceLinesAtReview": 3569,
+    "actualGovernanceLinesAtReview": 3571,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 58 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -99,6 +99,7 @@
     {"file": "client/js/scene3d-xr-findings.test.mts", "source": "webgpu-contact-shadows.ts", "count": 1},
     {"file": "client/js/scene3d-beauty-review.test.mts", "source": "webgpu-lazy-feature-scene.ts", "count": 1},
     {"file": "client/js/runtime-17-scene-canvas2d-board.test.ts", "source": "webgpu-passes.ts", "count": 1},
+    {"file": "client/runtime/bundle.lock.json", "source": "webgl-frame.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgl-frame.ts", "count": 2},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "16a1-scene-webgpu-selena-uniforms.ts", "count": 2},
     {"file": "client/js/runtime-06-scene-webgpu-water.test.ts", "source": "16a1-scene-webgpu-selena-uniforms.ts", "count": 1},
@@ -244,6 +245,7 @@
     {"file": "internal/runtimebundle/main.go", "source": "webgl-vao-ubo.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgl-vao-ubo.ts", "count": 1},
     {"file": "client/runtime/scene3d/xr-session.ts", "source": "webgl-views.ts", "count": 1},
+    {"file": "client/runtime/bundle.lock.json", "source": "webgl-views.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgl-views.ts", "count": 3},
     {"file": "internal/runtimebundle/main.go", "source": "webgl-views.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgl-views.ts", "count": 2},
@@ -316,6 +318,7 @@
     {"file": "internal/runtimebundle/main.go", "source": "webgpu-inspector.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgpu-inspector.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-lazy-feature-dispatch.ts", "count": 2},
+    {"file": "client/runtime/bundle.lock.json", "source": "webgpu-lazy-feature-scene.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-lazy-feature-scene.ts", "count": 2},
     {"file": "client/runtime/bundle.lock.json", "source": "webgpu-lazy-feature-dispatch.ts", "count": 1},
     {"file": "internal/runtimebundle/main.go", "source": "webgpu-lazy-feature-dispatch.ts", "count": 1},
@@ -332,6 +335,7 @@
     {"file": "internal/runtimebundle/main.go", "source": "webgpu-ocean.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgpu-ocean.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-passes.ts", "count": 2},
+    {"file": "client/runtime/bundle.lock.json", "source": "webgpu-prepare.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-prepare.ts", "count": 2},
     {"file": "client/js/scene3d-webgpu-board-labels.test.mts", "source": "webgpu-passes.ts", "count": 1},
     {"file": "client/js/scene3d-webgpu-taa.test.ts", "source": "webgpu-passes.ts", "count": 1},
@@ -425,6 +429,7 @@
     {"file": "internal/scenechunks/registry.go", "source": "webgpu-water.ts", "count": 1},
     {"file": "client/js/16a-scene-webgpu-pick.test.mts", "source": "webgpu.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu.ts", "count": 2},
+    {"file": "client/runtime/bundle.lock.json", "source": "webgpu-post.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-post.ts", "count": 2},
     {"file": "client/js/runtime-18-scene-webgpu-board-water.test.ts", "source": "webgpu.ts", "count": 1},
     {"file": "client/js/scene3d-frame-submission.test.mts", "source": "webgpu.ts", "count": 1},

@@ -240,11 +240,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 					continue
 				}
 			}
-			// Some hints already carry the public prefix.
-			if _, prefixed := byURL[url]; !prefixed {
-				url = public(url)
-			}
-			if err := mark(url, "startup", "always"); err != nil {
+			if err := mark(public(url), "startup", "always"); err != nil {
 				return nil, err
 			}
 		}
@@ -358,8 +354,9 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
 				{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration")},
 				{"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")}, {"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post")},
+				{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host")},
 			} {
-				if gates[entry.name] {
+				if gates[entry.name] && (entry.name != "webgpu-post" && entry.name != "gpu-driven-host" || backend == "webgpu") {
 					if err := mark(public(entry.path), "startup", "always", base); err != nil {
 						return nil, err
 					}

@@ -11,4 +11,3 @@
     sceneRenderCamera, sceneVesselEnabled, sceneViewportCamera, sceneViewportValue,
     sceneWalkEnabled, gosxSubscribeSharedSignal, setSharedSignalValue,
   } = window.__gosx_scene3d_api;
-

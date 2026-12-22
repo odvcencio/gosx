@@ -10,7 +10,6 @@ import (
 
 	"m31labs.dev/gosx/hydrate"
 	"m31labs.dev/gosx/internal/sceneprobe"
-	"m31labs.dev/gosx/internal/urlpath"
 )
 
 func scenePreloadTextureDestination(src string) string {
@@ -50,6 +49,12 @@ func preloadNonceAttr(nonce string) string {
 
 //go:embed scene_backend_preload.ts
 var sceneBackendPreload string
+
+// EnableScene3DBackendPreload has no effect: a page with a scene for both
+// backends always hints the renderer chunk that its browser needs.
+//
+// Deprecated: remove the call.
+func (r *Renderer) EnableScene3DBackendPreload() {}
 
 func scene3DPreloadPath(path string) string {
 	path = strings.TrimSpace(path)
@@ -123,12 +128,15 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			if props.WebGPU && props.NeedsWebGPUPost() {
 				add(r.requiredFeaturePath("scene3d-webgpu-post"), "script")
 			}
+			if props.WebGPU && props.NeedsGPUDrivenHost() {
+				add(r.requiredFeaturePath("scene3d-gpu-driven-host"), "script")
+			}
 			input := props.NeedsSceneInput()
 			if input || props.NeedsSceneControls() {
-				add(urlpath.URL(r.basePath, r.requiredFeaturePath("scene3d-controls")), "script")
+				add(r.requiredFeaturePath("scene3d-controls"), "script")
 			}
 			if input {
-				add(urlpath.URL(r.basePath, r.requiredFeaturePath("scene3d-input")), "script")
+				add(r.requiredFeaturePath("scene3d-input"), "script")
 			}
 		}
 		s := props

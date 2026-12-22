@@ -95,6 +95,16 @@ type VisBufferConfig struct {
 	// TileClassify shades in screen tiles sorted by material, which skips the
 	// background. It applies to scenes with at most eight materials.
 	TileClassify bool `json:"tileClassify,omitempty"`
+
+	// HiZOcclusion has no effect: occlusion culling always runs.
+	//
+	// Deprecated: leave it unset.
+	HiZOcclusion bool `json:"-"`
+	// ForwardFallback has no effect: the forward renderer always draws what the
+	// visibility buffer cannot.
+	//
+	// Deprecated: leave it unset.
+	ForwardFallback bool `json:"-"`
 }
 
 // IsEnabled reports whether c explicitly opts into visibility-buffer rendering.

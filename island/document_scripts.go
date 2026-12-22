@@ -1,7 +1,6 @@
 package island
 
 import (
-	"encoding/json"
 	"html"
 	"strings"
 
@@ -18,17 +17,22 @@ import (
 //
 // A page whose islands are all compiled ahead of time, with no other runtime
 // feature, gets the island-only core in place of the selective bootstrap and
-// the patch script. A page with no bootstrap but that core, and nothing that
-// calls or needs the navigation runtime before the visitor navigates, gets the
-// loader that fetches the runtime on demand.
+// the patch script.
+//
+// A page with nothing that calls or needs the navigation runtime before the
+// visitor navigates gets the loader that fetches the runtime on demand. Its
+// bootstrap, if it has one, must be unable to add such markup later: the core,
+// the lite bootstrap, or a full one that runs only ahead-of-time islands.
 func ShapeDocumentScripts(head, htmlAttrs, bodyAttrs, body string) string {
 	bootstrap := strings.Contains(head, `data-gosx-script="bootstrap"`)
 	// PageRuntime.EnableBootstrap asks for the full runtime by name, and a VM
 	// island or an engine needs it. Neither is worth parsing the page to learn.
-	core := bootstrap && strings.Contains(head, `data-gosx-bootstrap-mode="full"`) &&
-		strings.Contains(head, `id="gosx-manifest"`) && !strings.Contains(head, "data-gosx-full-runtime") &&
+	lite := bootstrap && strings.Contains(head, `data-gosx-bootstrap-mode="lite"`)
+	islandsOnly := bootstrap && strings.Contains(head, `data-gosx-bootstrap-mode="full"`) &&
+		strings.Contains(head, `id="gosx-manifest"`) &&
 		!strings.Contains(head, `.gxi"`) && !strings.Contains(head, `"engines":[{`)
-	navigation := strings.Contains(head, `data-gosx-navigation="true"`) && (core || !bootstrap)
+	core := islandsOnly && !strings.Contains(head, "data-gosx-full-runtime")
+	navigation := strings.Contains(head, `data-gosx-navigation="true"`) && (!bootstrap || lite || islandsOnly)
 	if !core && !navigation {
 		return head
 	}
@@ -40,13 +44,14 @@ func ShapeDocumentScripts(head, htmlAttrs, bodyAttrs, body string) string {
 		return head
 	}
 	use.scan(body, false)
-	swapped := false
-	if core && !use.needsRuntime && use.aotManifest {
-		shaped := useIslandCore(head)
-		swapped = shaped != head
-		head = shaped
+	// Every bootstrap serves disclosures; without one the runtime does.
+	if use.disclosure && !bootstrap {
+		use.needsNavigation = true
 	}
-	if navigation && !use.needsNavigation && (swapped || !bootstrap) {
+	if core && !use.needsRuntime && use.aotManifest {
+		head = useIslandCore(head)
+	}
+	if navigation && !use.needsNavigation && (!bootstrap || lite || use.aotManifest) {
 		head = useNavigationLoader(head)
 	}
 	return head
@@ -58,6 +63,7 @@ type documentUse struct {
 	// needsNavigation is set by anything that may call or need the navigation
 	// runtime before the visitor navigates.
 	needsNavigation bool
+	disclosure      bool
 	aotManifest     bool
 }
 
@@ -80,9 +86,11 @@ var eagerNavigationAttributes = []string{
 	"data-gosx-watch", "data-gosx-live", "data-gosx-filter", "data-gosx-heartbeat",
 	"data-gosx-revalidate", "data-gosx-countdown", "data-gosx-navigation-beacon",
 	"data-gosx-navigation-companion", "data-gosx-cue", "data-gosx-reorder",
-	"data-gosx-transfer", "data-gosx-toast", "data-gosx-disclosure", "data-gosx-action",
+	"data-gosx-transfer", "data-gosx-toast", "data-gosx-action",
 	"data-gosx-region", "data-gosx-deferred",
 }
+
+var disclosureAttributes = []string{"data-gosx-disclosure"}
 
 // attributeMatches reports whether key is one of names or belongs to its
 // family. HTML attribute names are not case-sensitive.
@@ -252,6 +260,9 @@ func (use *documentUse) attribute(name, value string, onScript bool) {
 	if onScript || len(name) < len(prefix) || !strings.EqualFold(name[:len(prefix)], prefix) {
 		return
 	}
+	if attributeMatches(name, disclosureAttributes) {
+		use.disclosure = true
+	}
 	if attributeMatches(name, eagerNavigationAttributes) ||
 		strings.EqualFold(name, "data-gosx-prefetch") && (strings.EqualFold(value, "render") || strings.EqualFold(value, "force")) {
 		use.needsNavigation = true
@@ -270,7 +281,7 @@ func (use *documentUse) attribute(name, value string, onScript bool) {
 type scriptTag struct {
 	id, kind, role             string
 	src, navigation, companion bool
-	beacon                     bool
+	beacon, standalone         bool
 }
 
 func (tag *scriptTag) attribute(name, value string) {
@@ -289,6 +300,8 @@ func (tag *scriptTag) attribute(name, value string) {
 		tag.companion = true
 	case strings.EqualFold(name, "data-gosx-navigation-beacon"):
 		tag.beacon = true
+	case strings.EqualFold(name, "data-gosx-standalone"):
+		tag.standalone = true
 	}
 }
 
@@ -310,6 +323,9 @@ func (use *documentUse) script(tag scriptTag, text string, head bool) {
 		return // data, not code
 	}
 	switch {
+	// data-gosx-standalone is the author's word that a script calls no GoSX
+	// API and listens for no GoSX event, so nothing has to be there for it.
+	case tag.standalone:
 	case tag.src && (tag.role == "host-compat" || tag.navigation):
 	case tag.src && tag.companion:
 		// A companion is written only for a feature the runtime has to run.
@@ -330,44 +346,143 @@ func setsOnlyTelemetryConfig(text string) bool {
 }
 
 // aotOnlyManifest reports whether a page manifest declares nothing but islands
-// compiled ahead of time.
+// compiled ahead of time. It reads the text in place, because it runs on every
+// such page. Text it cannot follow is not such a manifest.
 func aotOnlyManifest(text string) bool {
-	var manifest map[string]json.RawMessage
-	if json.Unmarshal([]byte(text), &manifest) != nil {
-		return false
-	}
-	var islands []struct {
-		ProgramRef    string `json:"programRef"`
-		ProgramFormat string `json:"programFormat"`
-		Static        bool   `json:"static"`
-	}
-	for key, value := range manifest {
+	active := 0
+	ok := jsonWhole(text, func(key, value string) bool {
 		switch key {
 		case "version", "bundles", "runtime":
+			return true
 		case "islands":
-			if json.Unmarshal(value, &islands) != nil {
-				return false
-			}
-		default:
-			switch strings.TrimSpace(string(value)) {
-			case "null", "[]", "{}", `""`, "false":
-			default:
-				return false
-			}
+			return jsonElements(value, func(element string) bool {
+				var ref, format string
+				static := false
+				if !jsonWhole(element, func(key, value string) bool {
+					switch key {
+					case "programRef":
+						ref = strings.Trim(value, `"`)
+					case "programFormat":
+						format = strings.Trim(value, `"`)
+					case "static":
+						static = value == "true"
+					}
+					return true
+				}) {
+					return false
+				}
+				if static {
+					return true
+				}
+				active++
+				return strings.EqualFold(format, "aot") || strings.EqualFold(format, "wasm") ||
+					format == "" && strings.HasSuffix(ref, ".wasm")
+			})
 		}
+		switch value {
+		case "null", "[]", "{}", `""`, "false":
+			return true
+		}
+		return false
+	})
+	return ok && active > 0
+}
+
+// jsonWhole passes each member of the object that is all of text to member,
+// with the key unquoted and the value as written. It stops, and reports false,
+// when member does or when the text is not such an object.
+func jsonWhole(text string, member func(key, value string) bool) bool {
+	i := jsonSpace(text, 0)
+	if i >= len(text) || text[i] != '{' {
+		return false
 	}
-	active := 0
-	for _, island := range islands {
-		if island.Static {
-			continue
-		}
-		format := strings.ToLower(island.ProgramFormat)
-		if format != "aot" && format != "wasm" && !(format == "" && strings.HasSuffix(island.ProgramRef, ".wasm")) {
+	for i = jsonSpace(text, i+1); i < len(text) && text[i] != '}'; {
+		end := jsonValueEnd(text, i)
+		if end < 0 || text[i] != '"' {
 			return false
 		}
-		active++
+		key := text[i+1 : end-1]
+		if i = jsonSpace(text, end); i >= len(text) || text[i] != ':' {
+			return false
+		}
+		i = jsonSpace(text, i+1)
+		if end = jsonValueEnd(text, i); end < 0 || !member(key, text[i:end]) {
+			return false
+		}
+		if i = jsonSpace(text, end); i < len(text) && text[i] == ',' {
+			i = jsonSpace(text, i+1)
+		}
 	}
-	return active > 0
+	return i < len(text) && jsonSpace(text, i+1) == len(text)
+}
+
+// jsonElements is jsonWhole for an array; null is an empty one.
+func jsonElements(text string, element func(value string) bool) bool {
+	if text == "null" {
+		return true
+	}
+	if len(text) < 2 || text[0] != '[' {
+		return false
+	}
+	for i := jsonSpace(text, 1); i < len(text)-1; {
+		end := jsonValueEnd(text, i)
+		if end < 0 || !element(text[i:end]) {
+			return false
+		}
+		if i = jsonSpace(text, end); text[i] == ',' {
+			i = jsonSpace(text, i+1)
+		}
+	}
+	return true
+}
+
+func jsonSpace(text string, i int) int {
+	for i < len(text) && isSpace(text[i]) {
+		i++
+	}
+	return i
+}
+
+// jsonValueEnd returns the index after the value at i, or -1.
+func jsonValueEnd(text string, i int) int {
+	depth := 0
+	for start := i; i < len(text); i++ {
+		switch text[i] {
+		case '"':
+			for i++; i < len(text) && text[i] != '"'; i++ {
+				if text[i] == '\\' {
+					i++
+				}
+			}
+			if i >= len(text) {
+				return -1
+			}
+			if depth == 0 {
+				return i + 1
+			}
+		case '{', '[':
+			depth++
+		case '}', ']':
+			if depth == 0 {
+				return jsonScalarEnd(start, i)
+			}
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		case ',', ':', ' ', '\n', '\r', '\t':
+			if depth == 0 {
+				return jsonScalarEnd(start, i)
+			}
+		}
+	}
+	return -1
+}
+
+func jsonScalarEnd(start, end int) int {
+	if end == start {
+		return -1
+	}
+	return end
 }
 
 // rewriteTags passes each tag of rendered markup through edit, which returns

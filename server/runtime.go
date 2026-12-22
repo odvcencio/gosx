@@ -90,6 +90,12 @@ func (r *PageRuntime) EnableIslandProgramPreload() {
 	}
 }
 
+// EnableScene3DBackendPreload has no effect: a page with a scene for both
+// backends always hints the renderer chunk that its browser needs.
+//
+// Deprecated: remove the call.
+func (r *PageRuntime) EnableScene3DBackendPreload() {}
+
 // RequireFeature asks the browser loader to fetch the opt-in runtime chunk
 // bootstrap-feature-<name>.js (for example "engine-bridge") on this page. It
 // marks the page runtime active. See island.Renderer.RequireFeature.

@@ -39,12 +39,12 @@ function harness(trackInstances, blend) {
     bundle.instancedMeshes = [{ id: "ball", kind: "box", width: 1, height: 1, depth: 1, count: matrices.length / 16, instanceCount: matrices.length / 16, materialIndex: 0, castShadow: false, receiveShadow: false, transforms: Array.from(matrices) }];
   };
   const matrices = (...xs) => { const m = new F32(xs.length * 16); xs.forEach((v, i) => { m.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, v, 0, 0, 1], i * 16); }); return m; };
-  const frame = (xs) => { draws.length = 0; set(matrices(...xs)); h.renderer.render(bundle, { width: h.canvas.width, height: h.canvas.height }); return draws.slice(); };
-  const frameBatch = (ids, xs) => {
+  const frame = (xs, ids?: string[]) => {
     draws.length = 0; set(matrices(...xs));
-    Object.assign(bundle.instancedMeshes[0], { _gosxObjectBatch: true, sourceObjectIds: ids });
+    if (ids) Object.assign(bundle.instancedMeshes[0], { _gosxObjectBatch: true, sourceObjectIds: ids });
     h.renderer.render(bundle, { width: h.canvas.width, height: h.canvas.height }); return draws.slice();
   };
+  const frameBatch = (ids: string[], xs: number[]) => frame(xs, ids);
   return { ...h, gl, frame, frameBatch, matrices, draws };
 }
 
@@ -123,13 +123,13 @@ test("the velocity readback is absent while its switch is off and one float read
 });
 
 test("a batch of ordinary meshes is tracked by object id with TrackInstances off", () => {
-  const h = harness(false);
+  const h = harness(false, undefined);
   try {
     const frame = h.frameBatch;
     for (let i = 0; i < 3; i++) frame(["a", "b", "c"], [0, 3, 6]);
     assert.deepEqual(frame(["c", "b"], [6, 3]), [], "the same objects in other slots have not moved");
     const draws = frame(["b", "c"], [3, 7]);
-    assert.deepEqual(draws.map((d) => [d.kind, d.instances]), [["velocity", 2]]);
+    assert.deepEqual(draws.map((d: any) => [d.kind, d.instances]), [["velocity", 2]]);
     assert.deepEqual([draws[0].previous[12], draws[0].previous[28]], [3, 6], "each object's own last place");
   } finally { h.renderer.dispose(); }
 });

@@ -140,7 +140,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `content` | stable | yes | Loads Markdown, MDX and Markdown++ collections with typed metadata and sanitized rendering. |
 | `hub` | stable | yes | Provides long-lived server-side stateful coordinators for realtime features: chat, presence, multiplayer, subscriptions, fanout. |
 | `hub/presence` | stable | yes | Coordinates race-free collaborator presence and document revision watermarks on top of a GoSX realtime Hub. |
-| `hub/redis` | experimental | yes | Redis backplane that connects hubs of one name on several servers. |
+| `hub/redis` | experimental | yes | Connects GoSX hubs on several servers through Redis. |
 | `hub/scene3d` | stable | yes | Replicates one Scene3D scene across peers through a single CRDT document, and keeps the server authoritative over every write. |
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
@@ -216,8 +216,8 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `room/advance` | experimental | yes | Runs scheduled, per-group jobs for long-running online leagues: "advance the round when every human match is finished, or when the deadline passes". |
 | `room/group` | experimental | yes | Keeps named persistent groups (a league, a clan, a season) and their members in a room/store. |
 | `room/identity` | experimental | yes | Gives players a lightweight identity without accounts. |
-| `room/redis` | experimental | yes | Redis room ownership leases and listings, so servers find each other's rooms. |
 | `room/mode` | experimental | yes | Describes a playable game mode for package room (server) and package game/netsync (client): how many seats it has, how to build its simulation, and how a bot plays a seat. |
+| `room/redis` | experimental | yes | Keeps room ownership leases and listings in Redis, so several servers agree on which of them runs each room. |
 | `room/roomtest` | experimental | yes | A tiny generic game for testing and demonstrating package room and package game/netsync: every seat steers one body around a bounded arena, and optional props drift and bounce. |
 | `room/store` | experimental | yes | A small durable key-value and append-log store built on the Go standard library. |
 | `room/transport` | experimental | yes | Provides the room-facing WebTransport link contract without depending on any particular network transport implementation. |
@@ -274,6 +274,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `perf/scene3d_bench` | internal-use | yes | Provides a head-to-head benchmark harness comparing GoSX Scene3D against a Three.js reference harness across five canonical 3D workloads: |
 | `perf/wire` | internal-use | yes | Measures what a page costs over the network before any script runs: the document, every resource the HTML asks the browser to load, and every runtime asset the GoSX manifest tells the bootstrap to fetch. |
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
+| `perf/wire/cmd/wirepages` | internal-use | yes | Counts the bytes and requests of a set of pages, and of the first in-page navigation from one page to another. |
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
 | `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
 | `scripts` | internal-use | yes | Verifies that no client bundle listed in client/js/bootstrap-src/chunks.json is committed. |

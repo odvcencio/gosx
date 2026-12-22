@@ -46,6 +46,7 @@ func mountAttribute(t *testing.T, browser *browserPage, name string) (value stri
 func TestScene3DMirrorGlassResizePixels(t *testing.T) {
 	root := e2eRepoRoot(t)
 	props := mirrorSceneProps(&scene.PlanarReflectorConfig{Enabled: true, MirrorNode: "floor"})
+	props.AdaptiveQuality = scene.Bool(false) // the lowest quality tier, which slow software frames reach, has no screen transmission
 	cube := func(id string, x float64, material scene.Material) scene.Mesh {
 		return scene.Mesh{ID: id, Geometry: scene.CubeGeometry{Size: 0.5}, Position: scene.Vector3{X: x, Y: 0.6, Z: 1}, Material: material}
 	}
