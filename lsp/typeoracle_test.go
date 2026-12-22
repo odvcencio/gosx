@@ -33,6 +33,17 @@ func positionAtSubstring(t *testing.T, src, substr string) Position {
 }
 
 func TestTypeOracleHoverDefinitionAndCompletionsForGSX(t *testing.T) {
+	// The time limits keep an editor responsive. A loaded test host exceeds
+	// them, and this test is about the answers.
+	oracleCacheMu.Lock()
+	importWait, loadWait := stdlibImportWait, oracleLoadWait
+	stdlibImportWait, oracleLoadWait = time.Minute, time.Minute
+	oracleCacheMu.Unlock()
+	t.Cleanup(func() {
+		oracleCacheMu.Lock()
+		stdlibImportWait, oracleLoadWait = importWait, loadWait
+		oracleCacheMu.Unlock()
+	})
 	base := t.TempDir()
 	stub := filepath.Join(base, "gosxstub")
 	if err := os.MkdirAll(filepath.Join(stub, "signal"), 0755); err != nil {

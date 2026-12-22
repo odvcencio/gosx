@@ -183,9 +183,36 @@ func (w *wsIndex) contains(path string) bool {
 	return false
 }
 
-func skippedDir(name string) bool {
-	return name == "node_modules" || name == "vendor" || name == "testdata" ||
-		strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+// skippedDir reports a folder that holds no source of the workspace's own. A
+// name starting with "_" is a dynamic route, not an ignored folder.
+func skippedDir(dir string) bool {
+	switch name := filepath.Base(dir); {
+	case name == "node_modules" || name == "vendor" || name == "testdata" || strings.HasPrefix(name, "."):
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	// gosx build marks its output, a copy of the source, with this module.
+	return err == nil && modfile.ModulePath(data) == "gosx.invalid/build-output"
+}
+
+// indexable reports whether path is source below a root and no skipped folder.
+func (w *wsIndex) indexable(path string) bool {
+	if !isSourcePath(path) || strings.HasSuffix(path, ".gsx.go") {
+		return false
+	}
+	for _, root := range w.roots {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		for dir := filepath.Dir(path); dir != root && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			if skippedDir(dir) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func isSourcePath(path string) bool {
@@ -201,6 +228,14 @@ func (w *wsIndex) refresh(open map[string]string, force bool) {
 	w.pending = map[string]bool{}
 	w.pendingMu.Unlock()
 
+	// A scan reads only source, so module files are handled from their events,
+	// and one of those needs a scan.
+	for changed := range pending {
+		if !isSourcePath(changed) {
+			w.reload(changed)
+			force = true
+		}
+	}
 	if !w.scanned || force || w.rescan {
 		w.scan()
 		w.scanned = true
@@ -211,7 +246,7 @@ func (w *wsIndex) refresh(open map[string]string, force bool) {
 	}
 	for path, text := range open {
 		path = filepath.Clean(path)
-		if isSourcePath(path) && !strings.HasSuffix(path, ".gsx.go") && w.contains(path) {
+		if w.indexable(path) {
 			w.setText(path, text, false)
 		}
 	}
@@ -226,12 +261,25 @@ func (w *wsIndex) refresh(open map[string]string, force bool) {
 func (w *wsIndex) scan() {
 	seen := map[string]bool{}
 	for _, root := range w.roots {
-		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		// WalkDir does not enter a root that is a symlink. Walk its target and
+		// keep the spelling the editor opened.
+		walked := root
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			walked = real
+		}
+		_ = filepath.WalkDir(walked, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
+			if walked != root {
+				rel, relErr := filepath.Rel(walked, path)
+				if relErr != nil {
+					return nil
+				}
+				path = filepath.Join(root, rel)
+			}
 			if entry.IsDir() {
-				if path != root && skippedDir(entry.Name()) {
+				if path != root && skippedDir(path) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -266,13 +314,14 @@ func (w *wsIndex) reload(path string) {
 			w.ext.reset()
 			w.modules, w.owners, w.routers, w.servers = nil, nil, nil, nil
 			w.cache = map[string]*wsChecked{}
+			// Every file has to be parsed again, under its new package path.
 			for _, f := range w.files {
-				f.sum = [32]byte{}
+				f.sum, f.modTime = [32]byte{}, time.Time{}
 			}
 		}
 		return
 	}
-	if strings.HasSuffix(path, ".gsx.go") || !w.contains(path) {
+	if !w.indexable(path) {
 		return
 	}
 	info, err := os.Stat(path)
@@ -328,7 +377,8 @@ func (w *wsIndex) parse(file, text string, sum [32]byte, fromDisk bool) *wsFile 
 		f.excluded = err == nil && !match
 	}
 	parsed, err := goparser.ParseFile(w.fset, file, code, goparser.SkipObjectResolution|goparser.AllErrors|goparser.ParseComments)
-	if err != nil && f.sh == nil {
+	// A .gsx file whose Go form does not parse hides uses, like any other.
+	if err != nil {
 		f.broken = true
 	}
 	f.ast = parsed
@@ -543,9 +593,26 @@ func (w *wsIndex) check(pkgPath string, tests bool, run checkRun) *wsChecked {
 		w.gen++
 		res.exported, res.gen = res.pkg, w.gen
 	}
+	if old != nil {
+		w.forget(old.pkg, res)
+		w.forget(old.exported, res)
+	}
 	w.cache[cacheKey] = res
 	run[cacheKey] = res
 	return res
+}
+
+// forget drops the field names of a package that current replaced.
+func (w *wsIndex) forget(pkg *types.Package, current *wsChecked) {
+	if pkg == nil || pkg == current.pkg || pkg == current.exported {
+		return
+	}
+	delete(w.owned, pkg)
+	for field := range w.owners {
+		if field.Pkg() == pkg {
+			delete(w.owners, field)
+		}
+	}
 }
 
 // dependencies checks the workspace packages files import and lists the rest.
@@ -679,6 +746,19 @@ func exportSignature(pkg *types.Package) string {
 	return b.String()
 }
 
+func embeddedTypeName(t types.Type) *types.TypeName {
+	if pointer, ok := t.(*types.Pointer); ok {
+		t = pointer.Elem()
+	}
+	switch t := t.(type) {
+	case *types.Named:
+		return t.Obj()
+	case *types.Alias:
+		return t.Obj()
+	}
+	return nil
+}
+
 // fieldOwners names each struct field "Type.Field", which keeps equal field
 // names on two types apart.
 func fieldOwners(pkg *types.Package, owners map[*types.Var]symKey) {
@@ -702,13 +782,38 @@ func fieldOwners(pkg *types.Package, owners map[*types.Var]symKey) {
 		case *types.Array:
 			walk(prefix, t.Elem())
 		case *types.Map:
+			walk(prefix, t.Key())
 			walk(prefix, t.Elem())
+		case *types.Chan:
+			walk(prefix, t.Elem())
+		case *types.Signature:
+			for _, tuple := range []*types.Tuple{t.Params(), t.Results()} {
+				for i := 0; i < tuple.Len(); i++ {
+					walk(prefix, tuple.At(i).Type())
+				}
+			}
 		}
 	}
 	// Defined types first, so "type B A" does not rename A's fields.
 	for _, name := range pkg.Scope().Names() {
 		if typeName, ok := pkg.Scope().Lookup(name).(*types.TypeName); ok && !typeName.IsAlias() {
 			walk(name, typeName.Type().Underlying())
+		}
+	}
+	// Then structs without a name of their own, by what declares them. Named
+	// types stop the walk, so their fields keep the names above.
+	for _, name := range pkg.Scope().Names() {
+		switch obj := pkg.Scope().Lookup(name).(type) {
+		case *types.TypeName:
+			if obj.IsAlias() {
+				walk(name, types.Unalias(obj.Type()))
+			} else if named, ok := obj.Type().(*types.Named); ok {
+				for i := 0; i < named.NumMethods(); i++ {
+					walk(name+"."+named.Method(i).Name(), named.Method(i).Type())
+				}
+			}
+		case *types.Var, *types.Func:
+			walk(name, obj.Type())
 		}
 	}
 }
@@ -762,6 +867,17 @@ func (w *wsIndex) collect(res *wsChecked, deps map[string]*types.Package) {
 			return symKey{}, ""
 		case *types.Var:
 			o = o.Origin()
+			// An embedded field is named after its type, and renames with it.
+			if o.IsField() && o.Embedded() {
+				if named := embeddedTypeName(o.Type()); named != nil {
+					if named.Pkg() == nil {
+						return symKey{}, ""
+					}
+					if named.Parent() == named.Pkg().Scope() {
+						return symKey{pkg: named.Pkg().Path(), name: named.Name()}, "type"
+					}
+				}
+			}
 			if o.IsField() {
 				if key, ok := owners[o]; ok {
 					return key, "field"
@@ -1030,7 +1146,8 @@ func (w *wsIndex) scope(key symKey) []string {
 		return nil
 	}
 	declaring := strings.TrimSuffix(key.pkg, "_test")
-	if strings.Contains(key.name, ".") {
+	// An embedded type names a field, which is used like any other member.
+	if strings.Contains(key.name, ".") || w.isType(key) {
 		// A field or method can be used without importing its package.
 		return w.importers(declaring)
 	}
@@ -1047,6 +1164,20 @@ func (w *wsIndex) scope(key symKey) []string {
 		}
 	}
 	return sortedKeys(direct)
+}
+
+func (w *wsIndex) isType(key symKey) bool {
+	for _, f := range w.packages()[key.pkg] {
+		for _, symbol := range f.symbols {
+			if symbol.name == key.name && symbol.container == "" {
+				switch symbol.kind {
+				case kindStruct, kindInterface, kindClass:
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (w *wsIndex) checkAll(packages []string) []*wsChecked {

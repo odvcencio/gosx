@@ -8,9 +8,13 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"m31labs.dev/gosx"
 )
 
 type documentHighlight struct {
@@ -104,7 +108,7 @@ func (w *wsIndex) renameTarget(file string, pos Position) (occurrence, []*wsChec
 	if !ok {
 		f := w.files[filepath.Clean(file)]
 		if f != nil && f.broken {
-			return at, nil, nil, fmt.Errorf("cannot rename: %s has a syntax error", filepath.Base(f.path))
+			return at, nil, nil, fmt.Errorf("cannot rename: %s has a syntax error or an expression that is not Go", filepath.Base(f.path))
 		}
 		return at, nil, nil, errors.New("cannot rename: there is no renameable symbol here")
 	}
@@ -164,11 +168,19 @@ func (w *wsIndex) rename(file string, pos Position, newName string) (*workspaceE
 	}
 	old := at.key.shortName()
 	edit := &workspaceEdit{Changes: map[string][]textEdit{}}
+	// A rename started on a lower-case attribute, <Card title=...>, names the
+	// field behind it, which has to stay exported.
+	if at.attr && ast.IsExported(old) && at.file.text[at.start:at.end] != old {
+		newName = upperInitial(newName)
+	}
 	if newName == old {
 		return edit, nil
 	}
 	if !token.IsIdentifier(newName) || newName == "_" || types.Universe.Lookup(newName) != nil {
 		return nil, fmt.Errorf("cannot rename: %q is not a valid name", newName)
+	}
+	if err := w.checkGSXName(at, refs, newName); err != nil {
+		return nil, err
 	}
 	if err := w.checkRename(at, results, refs, newName); err != nil {
 		return nil, err
@@ -186,7 +198,11 @@ func (w *wsIndex) rename(file string, pos Position, newName string) (*workspaceE
 	if err := w.context().Err(); err != nil {
 		return nil, err
 	}
-	if err := w.verifyRename(results, edits); err != nil {
+	err = w.verifyRename(results, edits)
+	if err == nil {
+		err = w.compileRename(edits, old, newName)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("cannot rename %s to %s: %w", old, newName, err)
 	}
 	for path, list := range edits {
@@ -201,6 +217,85 @@ func (w *wsIndex) rename(file string, pos Position, newName string) (*workspaceE
 type byteEdit struct {
 	start, end int
 	text       string
+}
+
+// routerBuiltins are tags the file router renders itself. The router's source
+// adds to this list when the module depends on it.
+var routerBuiltins = []string{
+	"ActionForm", "Each", "For", "Form", "If", "Image", "Link", "Motion", "Outlet", "Scene3D",
+	"Show", "Slot", "Stylesheet", "Surface", "TextBlock", "Video", "When", "Worker",
+}
+
+// checkGSXName refuses names that compile and then render something else.
+func (w *wsIndex) checkGSXName(at occurrence, refs []occurrence, newName string) error {
+	old := at.key.shortName()
+	inGSX := false
+	for _, ref := range refs {
+		inGSX = inGSX || ref.file.sh != nil
+	}
+	if inGSX && (at.kind == "field" || at.kind == "method") && ast.IsExported(old) && !ast.IsExported(newName) {
+		return fmt.Errorf("cannot rename: %s must keep an upper-case first letter, because markup reads it", old)
+	}
+	for _, ref := range refs {
+		if !ref.decl || ref.file.sh == nil {
+			continue
+		}
+		if at.key.pkg == "" && old == "props" {
+			return errors.New("cannot rename props: the renderer binds a component's input only by that name")
+		}
+		if at.kind != "function" {
+			continue
+		}
+		picked := func(name string) bool { return name == "Page" || name == "Layout" }
+		if w.isRouted(ref.file) && (picked(old) || picked(newName)) {
+			return fmt.Errorf("cannot rename %s to %s: the file route picks the component to render in %s by name", old, newName, filepath.Base(ref.file.path))
+		}
+		_, known := w.routerNames(w.moduleDir(ref.file.path))[newName]
+		if slices.Contains(routerBuiltins, newName) || known && isComponentTag(newName) {
+			return fmt.Errorf("cannot rename: %s is a built-in component of the file router", newName)
+		}
+	}
+	return nil
+}
+
+// compileRename compiles each .gsx file the rename changes, which finds what
+// type checking does not.
+func (w *wsIndex) compileRename(edits map[string][]byteEdit, old, newName string) error {
+	for path, list := range edits {
+		f := w.files[path]
+		if f.sh == nil {
+			continue
+		}
+		_, before := gosx.Compile([]byte(f.text))
+		_, after := gosx.Compile([]byte(applyEdits(f.text, list)))
+		if after == nil {
+			continue
+		}
+		known := map[string]bool{}
+		if before != nil {
+			for _, line := range strings.Split(before.Error(), "\n") {
+				known[diagnosticPosition.ReplaceAllString(strings.ReplaceAll(line, old, newName), "")] = true
+			}
+		}
+		for _, line := range strings.Split(after.Error(), "\n") {
+			message := diagnosticPosition.ReplaceAllString(line, "")
+			if !known[message] && !known[strings.ReplaceAll(message, old, newName)] {
+				return fmt.Errorf("%s would not compile: %s", filepath.Base(path), message)
+			}
+		}
+	}
+	return nil
+}
+
+var diagnosticPosition = regexp.MustCompile(`^\d+:\d+: `)
+
+// applyEdits applies non-overlapping edits, sorting them.
+func applyEdits(text string, list []byteEdit) string {
+	sort.Slice(list, func(i, j int) bool { return list[i].start < list[j].start })
+	for i := len(list) - 1; i >= 0; i-- {
+		text = text[:list[i].start] + list[i].text + text[list[i].end:]
+	}
+	return text
 }
 
 // checkRename catches what type checking the result would not explain well.
@@ -245,7 +340,7 @@ func (w *wsIndex) checkRename(at occurrence, results []*wsChecked, refs []occurr
 	for _, res := range results {
 		for _, f := range res.files {
 			if f.broken {
-				return fmt.Errorf("cannot rename: %s has a syntax error", filepath.Base(f.path))
+				return fmt.Errorf("cannot rename: %s has a syntax error or an expression that is not Go", filepath.Base(f.path))
 			}
 		}
 		for _, missed := range res.unresolved {
@@ -271,11 +366,47 @@ func (w *wsIndex) checkRename(at occurrence, results []*wsChecked, refs []occurr
 		}
 	}
 	if local {
+		// A local bound by <Each as="x"> also names xKey.
+		if f := w.files[at.key.file]; f != nil && f.sh != nil && slices.Contains(f.sh.eachNames, at.key.start) && mentionsIdentifier(f.text, old+"Key") {
+			return fmt.Errorf("cannot rename: %s reads %sKey, which the renderer names after %s", filepath.Base(f.path), old, old)
+		}
 		return nil
 	}
+	return w.checkUnreadFiles(at.key, scope, newName)
+}
+
+// checkUnreadFiles refuses when a file that type checking leaves out, for its
+// build constraints or package name, uses the old name or declares the new one.
+func (w *wsIndex) checkUnreadFiles(key symKey, scope map[string]bool, newName string) error {
+	old := key.shortName()
+	real := !strings.HasPrefix(key.pkg, pageKeyPrefix)
+	declaring := strings.TrimSuffix(key.pkg, "_test")
+	owner, _, member := strings.Cut(key.name, ".")
+	if !member {
+		owner = ""
+	}
+	read := map[*wsFile]bool{}
+	for pkgPath := range scope {
+		for _, f := range w.packageFiles(pkgPath, true) {
+			read[f] = true
+		}
+	}
 	for _, f := range w.files {
-		if f.excluded && scope[f.pkgPath] && mentionsIdentifier(f.text, old) {
-			return fmt.Errorf("cannot rename: %s mentions %s but its build constraints exclude it here", filepath.Base(f.path), old)
+		if read[f] || !scope[f.pkgPath] {
+			continue
+		}
+		own := strings.TrimSuffix(f.pkgPath, "_test") == declaring
+		// Only its own package can use an unexported Go name.
+		if real && !ast.IsExported(old) && !own {
+			continue
+		}
+		if mentionsIdentifier(f.text, old) {
+			return fmt.Errorf("cannot rename: %s mentions %s but is not part of the type check (build constraints or package name)", filepath.Base(f.path), old)
+		}
+		for _, symbol := range f.symbols {
+			if real && own && symbol.name == newName && symbol.container == owner {
+				return fmt.Errorf("cannot rename: %s already declares %s", filepath.Base(f.path), newName)
+			}
 		}
 	}
 	return nil
@@ -309,12 +440,7 @@ func (w *wsIndex) verifyRename(before []*wsChecked, edits map[string][]byteEdit)
 		fork.cache[key] = res
 	}
 	for path, list := range edits {
-		sort.Slice(list, func(i, j int) bool { return list[i].start < list[j].start })
-		text := w.files[path].text
-		for i := len(list) - 1; i >= 0; i-- {
-			text = text[:list[i].start] + list[i].text + text[list[i].end:]
-		}
-		fork.setText(path, text, false)
+		fork.setText(path, applyEdits(w.files[path].text, list), false)
 	}
 	moved := func(path string, offset int) string {
 		delta := 0
@@ -354,7 +480,12 @@ func (w *wsIndex) verifyRename(before []*wsChecked, edits map[string][]byteEdit)
 		for _, res := range results {
 			for _, occ := range res.occurrences {
 				target, ok := declarations[occ.key]
-				if !ok {
+				switch {
+				case ok:
+				case occ.key.file != "":
+					// Such as a type switch variable, which has no declaration here.
+					target = at(occ.key.file, occ.key.start)
+				default:
 					target = fmt.Sprint(occ.key)
 				}
 				out[at(occ.file.path, occ.start)] = target
@@ -470,22 +601,41 @@ func (w *wsIndex) workspaceSymbols(query string) []workspaceSymbol {
 	}
 	sort.Strings(paths)
 	query = strings.ToLower(query)
+	var ranks []int
 	for _, path := range paths {
 		f := w.files[path]
 		for _, symbol := range f.symbols {
-			if !subsequence(strings.ToLower(symbol.name), query) {
+			name := strings.ToLower(symbol.name)
+			if !subsequence(name, query) {
 				continue
+			}
+			// The closest matches survive the limit.
+			switch {
+			case name == query:
+				ranks = append(ranks, 0)
+			case strings.HasPrefix(name, query):
+				ranks = append(ranks, 1)
+			case strings.Contains(name, query):
+				ranks = append(ranks, 2)
+			default:
+				ranks = append(ranks, 3)
 			}
 			out = append(out, workspaceSymbol{
 				Name: symbol.name, Kind: symbol.kind, ContainerName: symbol.container,
 				Location: Location{URI: pathToURI(path), Range: f.rangeAt(symbol.start, symbol.end)},
 			})
-			if len(out) == workspaceSymbolLimit {
-				return out
-			}
 		}
 	}
-	return out
+	order := make([]int, len(out))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return ranks[order[i]] < ranks[order[j]] })
+	sorted := make([]workspaceSymbol, 0, min(len(out), workspaceSymbolLimit))
+	for _, i := range order[:cap(sorted)] {
+		sorted = append(sorted, out[i])
+	}
+	return sorted
 }
 
 func subsequence(name, query string) bool {

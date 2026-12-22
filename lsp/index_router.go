@@ -890,6 +890,15 @@ func (w *wsIndex) routedScope(serverPath string) []string {
 	if f := w.files[serverPath]; f != nil {
 		seen[f.pkgPath] = true
 	}
+	// A layout above reads the data of the pages below it.
+	for above := filepath.Dir(filepath.Dir(serverPath)); w.contains(above); above = filepath.Dir(above) {
+		if f := w.files[filepath.Join(above, "layout.gsx")]; f != nil {
+			seen[f.pkgPath] = true
+		}
+		if above == filepath.Dir(above) {
+			break
+		}
+	}
 	return sortedKeys(seen)
 }
 
@@ -920,14 +929,33 @@ func (w *wsIndex) otherKeyUse(serverPath, name string, refs []occurrence) string
 			return
 		}
 		position := w.fset.PositionFor(literal.Pos(), false)
-		if value, err := strconv.Unquote(literal.Value); err == nil && value == name && !supplied[position.Filename+":"+strconv.Itoa(position.Offset+1)] {
-			found = filepath.Base(position.Filename) + ":" + strconv.Itoa(position.Line)
+		value, err := strconv.Unquote(literal.Value)
+		if err != nil || value != name {
+			return
+		}
+		offset, line := position.Offset+1, position.Line
+		if f := w.files[position.Filename]; f != nil && f.sh != nil {
+			// Positions are in the Go form; report the authored line.
+			source, ok := f.sh.toSource(offset, len(name))
+			if !ok {
+				source = 0
+			}
+			offset, line = source, positionForOffset(f.text, source).Line+1
+		}
+		if !supplied[position.Filename+":"+strconv.Itoa(offset)] {
+			found = filepath.Base(position.Filename) + ":" + strconv.Itoa(line)
 		}
 	}
-	for _, f := range w.packageFiles(server.pkgPath, false) {
-		if f.sh != nil {
-			continue
+	files := w.packageFiles(server.pkgPath, false)
+	// Markup can read by name too, in any package that sees the key.
+	for _, pkgPath := range w.routedScope(serverPath) {
+		for _, f := range w.packageFiles(pkgPath, false) {
+			if f.sh != nil && pkgPath != server.pkgPath {
+				files = append(files, f)
+			}
 		}
+	}
+	for _, f := range files {
 		ast.Inspect(f.ast, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.IndexExpr:
