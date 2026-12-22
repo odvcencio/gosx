@@ -482,7 +482,8 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 		t.Run(feature.name, func(t *testing.T) {
 			changed := differingPixels(plain, shoot(t, feature.key, feature.pass, feature.config), 1)
 			t.Logf("%d pixels changed", changed)
-			if feature.same && changed > 50 || !feature.same && changed < 50 {
+			// Two loads match exactly, so a few pixels already are a real change.
+			if visible := changed >= 10; visible == feature.same {
 				t.Errorf("%d pixels differ from the scene without the feature; want same=%v", changed, feature.same)
 			}
 		})
