@@ -36,6 +36,12 @@ func BalancedFragment(children ...Node) Node {
 // own elements. False means unknown.
 func KnownBalanced(n Node) bool { return n.flags&nodeBalanced != 0 }
 
+// UnscannedRaw returns the text of raw HTML that carries no record of its
+// companion marks.
+func UnscannedRaw(n Node) (string, bool) {
+	return n.text, n.kind == kindRawHTML && n.flags&nodeMarked == 0
+}
+
 // HasHTML reports whether n can render any output, without rendering it.
 func HasHTML(n Node) bool {
 	switch n.kind {

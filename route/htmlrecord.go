@@ -32,6 +32,8 @@ type htmlRecord struct {
 type htmlSplice struct {
 	at   int
 	node gosx.Node
+	// end, when set, closes a span of out whose marks are still unread.
+	end int
 }
 
 func (rec *htmlRecord) start(out *strings.Builder, scopeID string) {
@@ -108,31 +110,74 @@ func (r *fileProgramRenderer) writeHTML(b *strings.Builder, fragment string) {
 		b.WriteString(fragment)
 		return
 	}
-	marks, contained := scan.Fragment(fragment)
+	if rec.placeRaw(b, fragment, gosx.RawHTML(fragment)) {
+		return
+	}
+	rec.scanRaw(fragment)
+	rec.writeFragment(b, fragment)
+}
+
+// rawSpliceMin is the size from which raw HTML is worth placing without a copy.
+const rawSpliceMin = 1 << 10
+
+// placeRaw places large raw HTML that needs no rewriting. Its companion marks
+// stay unread until the server asks for them, which it does only with
+// navigation on. It reports whether it placed node.
+func (rec *htmlRecord) placeRaw(b *strings.Builder, text string, node gosx.Node) bool {
+	if len(text) < rawSpliceMin || rec.inert != 0 {
+		return false
+	}
+	if rec.walk.attr != "" && rec.walk.depth == 0 {
+		// A root takes the page's scope, so the text is copied. Only its marks
+		// are left for later, if the walk finds it closes what it opens.
+		at := b.Len()
+		if rec.writeFragment(b, text) {
+			rec.splices = append(rec.splices, htmlSplice{at: at, end: b.Len(), node: node})
+		} else {
+			rec.scanRaw(text)
+		}
+		return true
+	}
+	// A piece that does not close what it opens changes how the page around it
+	// reads, so it goes through the page's own walk.
+	var balance htmlWalk
+	balance.feed(nil, text)
+	if balance.depth != 0 || balance.underflow || balance.split {
+		return false
+	}
+	rec.splices = append(rec.splices, htmlSplice{at: b.Len(), node: node})
+	return true
+}
+
+// scanRaw records the companions of raw HTML written into the page.
+func (rec *htmlRecord) scanRaw(text string) {
+	marks, contained := scan.Fragment(text)
 	if rec.inert == 0 {
 		rec.marks |= marks
 	}
 	rec.inexact = rec.inexact || !contained
-	rec.writeFragment(b, fragment)
 }
 
-func (rec *htmlRecord) writeFragment(b *strings.Builder, fragment string) {
+// writeFragment reports whether fragment closes what it opens.
+func (rec *htmlRecord) writeFragment(b *strings.Builder, fragment string) bool {
 	if strings.IndexByte(fragment, '<') < 0 {
 		b.WriteString(fragment)
-		return
+		return true
 	}
-	// Balance is judged per fragment, so measure it from a clean state.
-	var balance htmlWalk
-	balance.feed(nil, fragment)
-	if balance.depth != 0 || balance.underflow || balance.split {
-		rec.unbalanced = true
-	}
-	if rec.walk.attr == "" {
+	// One walk serves both the page's depth and the fragment's own balance.
+	walk := &rec.walk
+	start, split, underflow := walk.depth, walk.split, walk.underflow
+	walk.low, walk.split, walk.underflow = start, false, false
+	if walk.attr == "" {
 		b.WriteString(fragment)
-		rec.walk.feed(nil, fragment)
-		return
+		walk.feed(nil, fragment)
+	} else {
+		walk.feed(b, fragment)
 	}
-	rec.walk.feed(b, fragment)
+	balanced := walk.depth == start && walk.low >= start && !walk.split && !walk.underflow
+	rec.unbalanced = rec.unbalanced || !balanced
+	walk.split, walk.underflow = walk.split || split, walk.underflow || underflow
+	return balanced
 }
 
 // writeNodeValue writes a node an expression or slot produced.
@@ -145,6 +190,9 @@ func (r *fileProgramRenderer) writeNodeValue(b *strings.Builder, node gosx.Node)
 	// A large node that needs no rewriting is placed without a copy.
 	if rec.inert == 0 && markup.KnownBalanced(node) && (rec.walk.attr == "" || rec.walk.depth > 0) {
 		rec.splices = append(rec.splices, htmlSplice{at: b.Len(), node: node})
+		return
+	}
+	if text, ok := markup.UnscannedRaw(node); ok && rec.placeRaw(b, text, node) {
 		return
 	}
 	marks, exact := markup.CompanionMarks(node, scan.Fragment)
@@ -168,9 +216,28 @@ func (r *fileProgramRenderer) writeValue(b *strings.Builder, value any) {
 		for _, node := range v {
 			r.writeNodeValue(b, node)
 		}
+	case []any:
+		// map(), append() and loaded data hold nodes in a []any.
+		if !holdsNode(v) {
+			b.WriteString(renderFileEvaluatedExpr(value))
+			return
+		}
+		for _, item := range v {
+			r.writeValue(b, item)
+		}
 	default:
 		b.WriteString(renderFileEvaluatedExpr(value))
 	}
+}
+
+func holdsNode(items []any) bool {
+	for _, item := range items {
+		switch item.(type) {
+		case gosx.Node, *gosx.Node:
+			return true
+		}
+	}
+	return false
 }
 
 // renderChildrenNode renders children the caller will place later, keeping
@@ -208,8 +275,12 @@ func (rec *htmlRecord) finish() gosx.Node {
 	parts := make([]gosx.Node, 0, 2*len(rec.splices)+1)
 	from, marks := 0, rec.marks
 	for _, splice := range rec.splices {
-		parts = append(parts, raw(out[from:splice.at], marks), splice.node)
-		from, marks = splice.at, 0
+		node, next := splice.node, splice.at
+		if splice.end > 0 {
+			node, next = gosx.RawHTML(out[splice.at:splice.end]), splice.end
+		}
+		parts = append(parts, raw(out[from:splice.at], marks), node)
+		from, marks = next, 0
 	}
 	parts = append(parts, raw(out[from:], 0))
 	if !balanced {
@@ -221,7 +292,14 @@ func (rec *htmlRecord) finish() gosx.Node {
 // unscoped returns the full output with the written scopes removed.
 func (rec *htmlRecord) unscoped(out string) string {
 	var b strings.Builder
-	scoped, splices := rec.walk.added, rec.splices
+	scoped := rec.walk.added
+	// A splice with an end is already in out.
+	var splices []htmlSplice
+	for _, splice := range rec.splices {
+		if splice.end == 0 {
+			splices = append(splices, splice)
+		}
+	}
 	for from := 0; ; {
 		next := len(out)
 		if len(scoped) > 0 {
