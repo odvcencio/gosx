@@ -509,7 +509,7 @@ component Page(props: PageProps) {
 	return <main class="shell">
 		<span class="eyebrow">GoSX</span>
 		<h1>{props.AppName}</h1>
-		<p>Server-rendered HTML, file-routed .gsx pages, session-backed form actions, root-level public assets, metadata, env loading, and JSON APIs are ready out of the box.</p>
+		<p>Server-rendered HTML, file-routed .gsx pages, session-backed form actions, root-level public assets, metadata, env loading, and JSON APIs are ready.</p>
 
 		<div class="actions">
 			<a href="/stack" data-gosx-link class="button primary">Open page transition</a>
@@ -520,7 +520,7 @@ component Page(props: PageProps) {
 		<section class="card">
 			<h2>Starter form</h2>
 			<p>
-				This page posts to a relative action, validates on the server, and restores values after a normal browser redirect.
+				This page posts to a relative action, validates on the server, and restores values after a redirect.
 			</p>
 			<form class="docs-form" method="post" action={props.Subscribe.ActionURL}>
 				<input type="hidden" name="csrf_token" value={props.Subscribe.CSRFToken}></input>
@@ -580,7 +580,7 @@ component Page(props: PageProps) {
 				<li>
 					Use
 					<span class="inline-code">app.API(...)</span>
-					for colocated JSON endpoints.
+					for JSON endpoints.
 				</li>
 			</ul>
 		</section>
