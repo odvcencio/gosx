@@ -76,8 +76,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "browser checkout redirects to main",
 			mutate: replaceBrowserOnce(
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n",
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n        with:\n          ref: main\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: main\n",
 			),
 			want: "repository checkout: unexpected field \"with\"",
 		},
@@ -113,14 +113,14 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "pinned action prefix",
 			mutate: replace(
-				"      - name: Set up pinned Chromium for perf budget\n        id: perf-chrome\n        uses: browser-actions/setup-chrome@v2",
+				"      - name: Set up pinned Chromium for perf budget\n        id: perf-chrome\n        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0",
 				"      - name: Set up pinned Chromium for perf budget\n        id: perf-chrome\n        uses: browser-actions/setup-chrome@v20",
 			),
 			want: "pinned perf browser setup.uses",
 		},
 		{
 			name:   "latest action prefix",
-			mutate: replaceBrowserOnce("        uses: browser-actions/setup-chrome@v1", "        uses: browser-actions/setup-chrome@v10"),
+			mutate: replaceBrowserOnce("        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3", "        uses: browser-actions/setup-chrome@v10"),
 			want:   "latest browser setup.uses",
 		},
 		{
@@ -596,8 +596,8 @@ func TestStableRendererProofComposition(t *testing.T) {
 		{
 			name: "stable checkout redirects to main",
 			mutate: replaceStableOnce(
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n",
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n        with:\n          ref: main\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: main\n",
 			),
 			want: "repository checkout: unexpected field \"with\"",
 		},
@@ -705,8 +705,8 @@ func TestAdapterProofComposition(t *testing.T) {
 		{
 			name: "adapter setup action regresses",
 			mutate: replaceAdapterOnce(
-				"        uses: browser-actions/setup-chrome@v2",
-				"        uses: browser-actions/setup-chrome@v1",
+				"        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0",
+				"        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3",
 			),
 			want: "Scene3D adapter proof browser setup.uses",
 		},
@@ -737,8 +737,8 @@ func TestAdapterProofComposition(t *testing.T) {
 		{
 			name: "adapter checkout redirects to main",
 			mutate: replaceAdapterOnce(
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n",
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n        with:\n          ref: main\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: main\n",
 			),
 			want: "repository checkout: unexpected field \"with\"",
 		},
@@ -1089,10 +1089,10 @@ func shadowLatestSetup(t *testing.T, source string) string {
 		"    steps:\n" +
 		"      - name: Set up Chrome\n" +
 		"        id: chrome\n" +
-		"        uses: browser-actions/setup-chrome@v1\n\n"
+		"        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3\n\n"
 	source = replaceOnce(t, source, "  browser-tests:\n", shadow+"  browser-tests:\n")
 	return replaceBrowserOnce(
-		"        uses: browser-actions/setup-chrome@v1",
+		"        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3",
 		"        uses: browser-actions/setup-chrome@v10",
 	)(t, source)
 }
@@ -1178,16 +1178,16 @@ func ensureStableProof(t *testing.T, source string) string {
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up stable Chrome for Testing
         id: chrome
-        uses: browser-actions/setup-chrome@v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with:
           chrome-version: stable
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -1237,7 +1237,7 @@ func ensureStableProof(t *testing.T, source string) string {
 
       - name: Upload Scene3D proof diagnostics
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: scene3d-v1-cubic-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gosx-cubic-proof
@@ -1601,7 +1601,7 @@ func TestBrowserEvidenceMutationsFailClosed(t *testing.T) {
 				{"browser requirement dropped", "          GOSX_REQUIRE_CHROME: \"1\"\n", "", "browser docs E2E gate.env"},
 				{"browser requirement weakened", "GOSX_REQUIRE_CHROME: \"1\"", "GOSX_REQUIRE_CHROME: \"0\"", "browser docs E2E gate.env.GOSX_REQUIRE_CHROME"},
 				{"upload skips successful evidence", "        if: always()", "        if: failure()", "browser behavior evidence upload.if"},
-				{"upload action changed", "if: always()\n        uses: actions/upload-artifact@v4", "if: always()\n        uses: actions/upload-artifact@v5", "browser behavior evidence upload.uses"},
+				{"upload action changed", "if: always()\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2", "if: always()\n        uses: actions/upload-artifact@v5", "browser behavior evidence upload.uses"},
 				{"artifact shard changed", "name: " + artifactName, "name: wrong-shard", "browser behavior evidence upload.with.name"},
 				{"upload directory redirected", "path: ${{ runner.temp }}/gosx-e2e-proof", "path: /other-proof", "browser behavior evidence upload.with.path"},
 				{"retention changed", "retention-days: 14", "retention-days: 15", "browser behavior evidence upload.with.retention-days"},
