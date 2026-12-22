@@ -2,8 +2,17 @@
 
 ## Unreleased
 
+### Security
+
+- **Known vulnerabilities in dependencies (`go.mod`):**
+  - GoSX called vulnerable code in four modules. This release uses fixed versions: `golang.org/x/net` v0.64.0, `golang.org/x/image` v0.45.0, `github.com/andybalholm/brotli` v1.2.7 and `github.com/gobwas/ws` v1.5.0. Build with Go 1.26.12 or newer, because the standard library had known vulnerabilities too.
+  - The new HTML parser changes a little of what `content` renders: a repeated attribute is dropped, a NUL byte becomes U+FFFD, and `<select>` keeps more elements. A link or image address with U+FFFD in it is removed.
+
 ### Breaking
 
+- **Go 1.26.0 (`go.mod`, `gosx`):**
+  - The fixed dependencies need Go 1.26.0. Run `go mod tidy` after the upgrade; it sets the `go` line of your module.
+  - `gosx.MinGoVersion` now reads `1.26.0` instead of `1.26`. Update any string comparison with the old value.
 - **Hubs and rooms on several servers (`hub`, `room`):**
   - `hub.ClientInfo` and `room.Config` have new fields, so unkeyed literals no longer compile.
   - Room resume tokens now have the form `CODE.hex`. A token from an older server is refused, and the player joins as new.
