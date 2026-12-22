@@ -14,6 +14,11 @@
   - The fixed dependencies need Go 1.26.0. Run `go mod tidy` after the upgrade; it sets the `go` line of your module.
   - `gosx.MinGoVersion` now reads `1.26.0` instead of `1.26`. Update any string comparison with the old value.
 
+### Added
+
+- **Editor (`lsp`, `editor/vscode`):**
+  - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
+
 ## v0.69.2
 
 ### Changed
