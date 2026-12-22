@@ -6,6 +6,8 @@ import (
 	"log"
 	"math"
 	"strings"
+
+	"m31labs.dev/gosx/det"
 )
 
 // foliageFieldWire is environment.foliage as the browser reads it, beside
@@ -109,11 +111,11 @@ func foliageSRGBHex(linear [3]float64) string {
 	for i, v := range linear {
 		v = math.Max(0, math.Min(1, v))
 		if v <= .0031308 {
-			v *= 12.92
+			v = float64(v * 12.92)
 		} else {
-			v = 1.055*math.Pow(v, 1/2.4) - .055
+			v = float64(1.055*det.Pow(v, 1/2.4)) - .055
 		}
-		channels[i] = int(math.Round(v * 255))
+		channels[i] = int(math.Round(float64(v * 255)))
 	}
 	return fmt.Sprintf("#%02x%02x%02x", channels[0], channels[1], channels[2])
 }
