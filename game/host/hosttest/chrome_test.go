@@ -97,7 +97,7 @@ func openPage(t *testing.T, page url.URL) context.Context {
 		t.Skip("no Chrome found: " + err.Error())
 	}
 	opts := append(chromedp.DefaultExecAllocatorOptions[:len(chromedp.DefaultExecAllocatorOptions):len(chromedp.DefaultExecAllocatorOptions)],
-		chromedp.ExecPath(chrome))
+		chromedp.ExecPath(chrome), chromedp.Flag("disable-component-update", true))
 	opts = append(opts, renderFlags()...)
 	allocator, stop := chromedp.NewExecAllocator(context.Background(), opts...)
 	t.Cleanup(stop)
