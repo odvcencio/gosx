@@ -13,12 +13,16 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"m31labs.dev/gosx/internal/pagecaps"
+	"m31labs.dev/gosx/internal/starttag"
 )
 
 type htmlSourceToken struct {
 	kind       html.TokenType
 	token      html.Token
 	start, end int
+	// repeated marks a tag that names an attribute twice. The tokenizer drops
+	// the second one, so token cannot show it.
+	repeated bool
 }
 type htmlElement struct {
 	element                                     atom.Atom
@@ -55,14 +59,10 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 		}
 		item := htmlSourceToken{kind: kind, start: offset, end: offset + len(raw)}
 		if kind == html.StartTagToken || kind == html.SelfClosingTagToken || kind == html.EndTagToken {
-			item.token = tokenizer.Token()
-			seen := map[string]bool{}
-			for _, attr := range item.token.Attr {
-				if seen[attr.Key] {
-					return result, measureFailure("wrong-fixture", "/html/attributes")
-				}
-				seen[attr.Key] = true
+			if starttag.Repeated(raw) {
+				return result, measureFailure("wrong-fixture", "/html/attributes")
 			}
+			item.token = tokenizer.Token()
 			if kind != html.EndTagToken && htmlNormalizedElement(item.token.DataAtom) {
 				starts[offset] = item
 			}
@@ -83,9 +83,10 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 			break
 		}
 		if kind == html.StartTagToken || kind == html.SelfClosingTagToken {
+			repeated := starttag.Repeated(raw)
 			token := tokenizer.Token()
 			if htmlNormalizedElement(token.DataAtom) {
-				starts[offset] = htmlSourceToken{kind, token, offset, offset + len(raw)}
+				starts[offset] = htmlSourceToken{kind, token, offset, offset + len(raw), repeated}
 			}
 		}
 		offset += len(raw)
@@ -183,12 +184,8 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 				if source.token.DataAtom != node.DataAtom {
 					return measureFailure("wrong-fixture", "/html")
 				}
-				seen := map[string]bool{}
-				for _, attr := range source.token.Attr {
-					if seen[attr.Key] {
-						return measureFailure("wrong-fixture", "/html/attributes")
-					}
-					seen[attr.Key] = true
+				if source.repeated {
+					return measureFailure("wrong-fixture", "/html/attributes")
 				}
 				if node.Namespace == "" && (node.DataAtom == atom.Html || node.DataAtom == atom.Body) {
 					// Root attributes merge only when their name is absent. Keep
@@ -292,11 +289,11 @@ func htmlScriptSource(body []byte, source htmlSourceToken, namespace string) (in
 	if namespace == "svg" && source.kind == html.SelfClosingTagToken {
 		return source.end, source.end, nil
 	}
-	tokenizer := html.NewTokenizerFragment(bytes.NewReader(body[source.end:]), "script")
-	if namespace == "svg" {
-		tokenizer = html.NewTokenizer(bytes.NewReader(body[source.end:]))
-		tokenizer.AllowCDATA(true)
-	}
+	// Reading the start tag again puts the tokenizer in the script data state. A
+	// fragment tokenizer for "script" reads the rest of the input as plain text.
+	tokenizer := html.NewTokenizer(bytes.NewReader(body[source.start:]))
+	tokenizer.AllowCDATA(namespace == "svg")
+	tokenizer.Next()
 	offset, depth := source.end, 1
 	for {
 		if namespace == "svg" {
