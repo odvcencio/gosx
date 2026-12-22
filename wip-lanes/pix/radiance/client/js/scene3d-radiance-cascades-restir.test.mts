@@ -117,7 +117,7 @@ test("cascade WGSL averages its rays and merges far light only where near rays s
   assert.match(trace, /textureSampleLevel/);
   assert.match(trace, /sum \/ f32\(SAMPLE_COUNT\)/);
   assert.match(trace, /const CHILDREN: u32 = 2u;/);
-  assert.match(trace, /farther\(origin, ray\) \* open/);
+  assert.match(trace, /farther\(origin, ray\) \* \(1\.0 - cover\)/);
   assert.doesNotMatch(trace, /SKY/);
   assert.doesNotMatch(buildRadianceCascadeTraceWGSL(far, null, config), /farRadiance/);
 

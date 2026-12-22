@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -404,5 +405,109 @@ func TestScene3DSelenaPostChainFringePixels(t *testing.T) {
 	}
 	if math.Abs(float64(width)-want) > 1.5 {
 		t.Errorf("the fringe near the edge is %d pixels wide, want %.1f", width, want)
+	}
+}
+
+// largeBox is a bright box about a third of the picture high, in its middle.
+var largeBox = scene.Mesh{ID: "large-box", Geometry: scene.BoxGeometry{Width: 1.8, Height: 1.8, Depth: 0.02},
+	Position: scene.Vector3{Y: 0.7}}
+
+// boxBounds finds the box that stands in the middle of the picture.
+func boxBounds(img image.Image) image.Rectangle {
+	size := img.Bounds().Size()
+	at := image.Rect(size.X/2, size.Y/2, size.X/2+1, size.Y/2+1)
+	for at.Min.X > 0 && lumaAt(img, at.Min.X-1, size.Y/2) > 100 {
+		at.Min.X--
+	}
+	for at.Max.X < size.X && lumaAt(img, at.Max.X, size.Y/2) > 100 {
+		at.Max.X++
+	}
+	for at.Min.Y > 0 && lumaAt(img, size.X/2, at.Min.Y-1) > 100 {
+		at.Min.Y--
+	}
+	for at.Max.Y < size.Y && lumaAt(img, size.X/2, at.Max.Y) > 100 {
+		at.Max.Y++
+	}
+	return at
+}
+
+// Beside a large highlight the streak must be light and not a bar: brightest at
+// the height of the box's middle, fading up and down with no step at its edge.
+func TestScene3DSelenaPostChainStreakPixels(t *testing.T) {
+	plain := selenaBoxes(t, "streak-plain", nil, largeBox)
+	bloom := selenaBoxes(t, "streak-bloom", map[string]float64{"bloomStrength": 0.8}, largeBox)
+	box := boxBounds(plain)
+	size := plain.Bounds().Size()
+	if box.Dy() < size.Y/4 || box.Dy() > size.Y/2 {
+		t.Fatalf("the box is %v in a picture of %v", box, size)
+	}
+	middle := (box.Min.Y + box.Max.Y) / 2
+	// Far enough out that the streak, not the round glow, sets the shape.
+	for _, x := range []int{box.Min.X - 1 - size.X/16, box.Max.X + size.X/16} {
+		added := make([]float64, size.Y)
+		for y := range added {
+			added[y] = lumaAt(bloom, x, y) - lumaAt(plain, x, y)
+		}
+		largest, where := 0.0, 0
+		for y := 1; y < size.Y; y++ {
+			if step := math.Abs(added[y] - added[y-1]); step > largest {
+				largest, where = step, y
+			}
+		}
+		t.Logf("column %d: added luma at the middle %.0f, edge rows %.0f and %.0f, 16 rows outside %.0f and %.0f; largest step %.1f at row %d (box rows %d to %d)",
+			x, added[middle], added[box.Min.Y], added[box.Max.Y-1], added[box.Min.Y-16], added[box.Max.Y+15], largest, where, box.Min.Y, box.Max.Y)
+		// A fade from the middle's brightness to nothing that takes half the box's
+		// height changes by this much a row on average. An edge is several times it.
+		if limit := 2 * added[middle] / float64(box.Dy()/2); largest > limit {
+			t.Errorf("column %d: the light steps by %.1f between two rows, want at most %.1f", x, largest, limit)
+		}
+		for _, direction := range []int{-1, 1} {
+			for y := middle + direction; y >= 0 && y < size.Y; y += direction {
+				if rise := added[y] - added[y-direction]; rise > 1.5 {
+					t.Errorf("column %d: the light rises again by %.1f at row %d, away from the middle", x, rise, y)
+					break
+				}
+			}
+		}
+	}
+}
+
+// PassCount repeats the default pass. The passes share the glow between them, so
+// that four do not light the surroundings much more than one.
+func TestScene3DSelenaPostChainPassCountGlowPixels(t *testing.T) {
+	added := func(count int) float64 {
+		name := fmt.Sprintf("boxes-count-%d", count)
+		box := largeBox
+		box.Material = scene.StandardMaterial{Color: "#ffffff", Emissive: 6}
+		shot := func(name string, config scene.SelenaPostChainConfig) image.Image {
+			_, img := selenaShot(t, name, map[string]any{"selenaPostChain": config}, box)
+			return img
+		}
+		// The same passes without bloom, so that only the added light differs.
+		dark := make([]scene.SelenaPostPass, count)
+		for i := range dark {
+			dark[i] = scene.SelenaPostPass{Params: map[string]float64{"bloomStrength": 0}}
+		}
+		dark[0].Label = "selena-cinematic-post-pass-0"
+		plain := shot(name+"-plain", scene.SelenaPostChainConfig{Enabled: true, Passes: dark})
+		bloom := shot(name, scene.SelenaPostChainConfig{Enabled: true, PassCount: count})
+		// A band around the box, clear of its edges and their colour fringe.
+		at := boxBounds(plain)
+		inner, outer := at.Inset(-4), at.Inset(-40).Intersect(plain.Bounds())
+		sum, pixels := 0.0, 0
+		for y := outer.Min.Y; y < outer.Max.Y; y++ {
+			for x := outer.Min.X; x < outer.Max.X; x++ {
+				if !image.Pt(x, y).In(inner) {
+					sum += lumaAt(bloom, x, y) - lumaAt(plain, x, y)
+					pixels++
+				}
+			}
+		}
+		return sum / float64(pixels)
+	}
+	one, four := added(1), added(4)
+	t.Logf("added luma around the box: %.1f with one pass, %.1f with four", one, four)
+	if one < 5 || math.Abs(four-one) > one/4 {
+		t.Errorf("four passes add %.1f around the box and one adds %.1f", four, one)
 	}
 }

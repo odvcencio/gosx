@@ -17,10 +17,12 @@ var (
 	pinnedAction = regexp.MustCompile(`^[^@]+@[0-9a-f]{40}$`)
 	pinnedImage  = regexp.MustCompile(`^.+@sha256:[0-9a-f]{64}$`)
 	pinVersion   = regexp.MustCompile(`^# v?\d+(\.\d+)*([-+][0-9A-Za-z.+-]+)?$`)
+	taggedImage  = regexp.MustCompile(`:[^/@]+@sha256:`)
+	matrixValue  = regexp.MustCompile(`^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$`)
 )
 
 // riskyTriggers run with this repository's token on input that anyone can send.
-var riskyTriggers = []string{"pull_request_target", "workflow_run", "issue_comment"}
+var riskyTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "issues", "discussion", "discussion_comment"}
 
 // allowedTriggers lists the workflows that may use a trigger in riskyTriggers,
 // as "file trigger": reason. A listed file must never run the code of a pull
@@ -34,8 +36,10 @@ func TestWorkflowsAreLockedDown(t *testing.T) {
 }
 
 // repositoryProblems judges every workflow and action of the tree at root, and
-// every local action they use, wherever it is. It does not read the Dockerfile
-// of a local docker action, or images that a `run:` script pulls.
+// every local action they use, wherever it is. It cannot see into the Dockerfile
+// of a local docker action or the images that a `run:` script pulls, and without
+// the network it cannot tell whether a pinned commit is the release its comment
+// names: the nightly job `action-pins` checks that.
 func repositoryProblems(root string) []string {
 	var files []string
 	for _, pattern := range []string{".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/*/action.yml", ".github/actions/*/action.yaml"} {
@@ -68,15 +72,15 @@ func repositoryProblems(root string) []string {
 		problems = append(problems, found...)
 		for _, local := range locals {
 			// A local reusable workflow must be in .github/workflows, read above.
-			if ext := path.Ext(local.Value); ext == ".yml" || ext == ".yaml" {
+			if ext := path.Ext(local.folder); path.Dir(local.folder) == ".github/workflows" && (ext == ".yml" || ext == ".yaml") {
 				continue
 			}
-			action := filepath.Join(root, filepath.FromSlash(local.Value), "action.yml")
+			action := filepath.Join(root, filepath.FromSlash(local.folder), "action.yml")
 			if _, err := os.Stat(action); err != nil {
 				action = strings.TrimSuffix(action, "yml") + "yaml"
 			}
 			if _, err := os.Stat(action); err != nil {
-				problems = append(problems, fmt.Sprintf("%s:%d: no action.yml or action.yaml in %s; commit the action there, so that its own `uses:` can be checked", name, local.Line, local.Value))
+				problems = append(problems, fmt.Sprintf("%s:%d: no action.yml or action.yaml in %s; commit the action in this repository, so that its own `uses:` can be checked", name, local.line, local.ref))
 				continue
 			}
 			files = append(files, action)
@@ -85,9 +89,35 @@ func repositoryProblems(root string) []string {
 	return problems
 }
 
+// localUse is a `uses:` of an action or workflow in this repository.
+type localUse struct {
+	line        int
+	ref, folder string // as written, and from the repository root
+}
+
+// ownCheckouts returns the folders that a file checks this repository out to,
+// other than the root. A folder that also receives another repository is left
+// out, because an action there is not the one committed here.
+func ownCheckouts(top *yaml.Node) map[string]bool {
+	own, other := map[string]bool{}, map[string]bool{}
+	eachEntry(top, func(key string, value *yaml.Node) {
+		if folder := child(value, "path"); key == "with" && folder != nil {
+			if child(value, "repository") != nil {
+				other[path.Clean(folder.Value)] = true
+			} else {
+				own[path.Clean(folder.Value)] = true
+			}
+		}
+	})
+	for folder := range other {
+		delete(own, folder)
+	}
+	return own
+}
+
 // workflowProblems judges one workflow or action file. It also returns the
-// local paths the file uses.
-func workflowProblems(name string, data []byte) (problems []string, locals []*yaml.Node) {
+// local actions and workflows the file uses.
+func workflowProblems(name string, data []byte) (problems []string, locals []localUse) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil || len(document.Content) == 0 {
 		return []string{fmt.Sprintf("%s: cannot read as YAML: %v", name, err)}, nil
@@ -102,25 +132,36 @@ func workflowProblems(name string, data []byte) (problems []string, locals []*ya
 			report(node.Line, "pin the image %s by digest, as `name:tag@sha256:<digest>` (`docker buildx imagetools inspect name:tag` prints the digest)", node.Value)
 		}
 	}
+	own := ownCheckouts(top)
 	eachEntry(top, func(key string, value *yaml.Node) {
 		if key != "uses" {
 			return
 		}
 		switch {
-		case strings.HasPrefix(value.Value, "./"):
-			locals = append(locals, value)
+		case strings.HasPrefix(value.Value, "./"), strings.HasPrefix(value.Value, "$/"):
+			folder := path.Clean(value.Value[2:])
+			for checkout := range own {
+				if below, ok := strings.CutPrefix(folder+"/", checkout+"/"); ok {
+					folder = path.Clean("./" + below)
+				}
+			}
+			locals = append(locals, localUse{value.Line, value.Value, folder})
 			return
 		case strings.HasPrefix(value.Value, "docker://"):
 			if !pinnedImage.MatchString(value.Value) {
 				image(value)
 				return
 			}
+			// The tag before the digest already names the version.
+			if taggedImage.MatchString(value.Value) {
+				return
+			}
 		case !pinnedAction.MatchString(value.Value):
-			report(value.Line, "pin %s to the full 40-digit commit of its release tag (`git ls-remote https://github.com/OWNER/REPO <tag>`) and put the version in a comment", value.Value)
+			report(value.Line, "pin %s to the full 40-digit commit of its release tag (`git ls-remote https://github.com/OWNER/REPO <tag> '<tag>^{}'`; if it prints two lines, use the second) and put the version in a comment", value.Value)
 			return
 		}
 		if !pinVersion.MatchString(value.LineComment) {
-			report(value.Line, "name the version of %s in a comment, such as `# v1.2.3`", value.Value)
+			report(value.Line, "name the version of %s in a comment right after it, with nothing else in the comment, such as `# v1.2.3`", value.Value)
 		}
 	})
 	if runs := child(child(top, "runs"), "image"); runs != nil && strings.HasPrefix(runs.Value, "docker://") {
@@ -130,34 +171,42 @@ func workflowProblems(name string, data []byte) (problems []string, locals []*ya
 		return problems, locals
 	}
 
-	eachEntry(child(top, "jobs"), func(key string, value *yaml.Node) {
-		switch key {
-		case "container":
-			if value.Kind == yaml.MappingNode {
-				value = child(value, "image")
+	eachValue(child(top, "jobs"), func(job *yaml.Node) {
+		// A container or a service is an image name, or a mapping with one.
+		container := func(node *yaml.Node) {
+			if node != nil && node.Kind == yaml.MappingNode {
+				node = child(node, "image")
 			}
-			image(value)
-		case "services":
-			eachEntry(value, func(key string, value *yaml.Node) {
-				if key == "image" {
-					image(value)
-				}
-			})
+			if node == nil {
+				return
+			}
+			match := matrixValue.FindStringSubmatch(node.Value)
+			if match == nil {
+				image(node)
+				return
+			}
+			values, known := matrixValues(child(child(job, "strategy"), "matrix"), match[1])
+			if !known {
+				report(node.Line, "the images of %s cannot be checked; list each one in `strategy.matrix` as a literal `name:tag@sha256:<digest>`, not as an expression, or give it its own job", node.Value)
+			}
+			for _, value := range values {
+				image(value)
+			}
 		}
+		container(child(job, "container"))
+		eachValue(child(job, "services"), container)
 	})
 
 	permissions := child(top, "permissions")
 	readOnly := false
 	if permissions != nil && permissions.Kind == yaml.MappingNode {
-		// An empty map grants nothing.
-		contents := child(permissions, "contents")
-		readOnly = len(permissions.Content) == 0 || contents != nil && contents.Value == "read"
+		readOnly = true
 		for i := 1; i < len(permissions.Content); i += 2 {
 			readOnly = readOnly && resolve(permissions.Content[i]).Value != "write"
 		}
 	}
 	if !readOnly {
-		report(1, "set `permissions:` with `contents: read` and no write scope at the top; a job that needs more declares its own `permissions:`")
+		report(1, "set `permissions:` at the top to a map with no write scope, such as `contents: read`; a job that needs more declares its own `permissions:`")
 	}
 	eachEntry(top, func(key string, value *yaml.Node) {
 		if key == "permissions" && value.Value == "write-all" {
@@ -188,6 +237,48 @@ func eachEntry(node *yaml.Node, visit func(key string, value *yaml.Node)) {
 	for _, next := range node.Content {
 		eachEntry(next, visit)
 	}
+}
+
+// eachValue calls visit for every value of one mapping.
+func eachValue(node *yaml.Node, visit func(value *yaml.Node)) {
+	for i := 1; node != nil && node.Kind == yaml.MappingNode && i < len(node.Content); i += 2 {
+		visit(resolve(node.Content[i]))
+	}
+}
+
+// matrixValues returns what `matrix.name` can be. It is known only when the
+// file spells out every value.
+func matrixValues(matrix *yaml.Node, name string) (values []*yaml.Node, known bool) {
+	known = true
+	add := func(node *yaml.Node) {
+		if node = resolve(node); node.Kind != yaml.ScalarNode || strings.Contains(node.Value, "${{") {
+			known = false
+		} else {
+			values = append(values, node)
+		}
+	}
+	if list := child(matrix, name); list != nil {
+		if list.Kind != yaml.SequenceNode {
+			return nil, false
+		}
+		for _, value := range list.Content {
+			add(value)
+		}
+	}
+	if include := child(matrix, "include"); include != nil {
+		if include.Kind != yaml.SequenceNode {
+			return nil, false
+		}
+		for _, entry := range include.Content {
+			if entry = resolve(entry); entry.Kind != yaml.MappingNode {
+				return nil, false
+			}
+			if value := child(entry, name); value != nil {
+				add(value)
+			}
+		}
+	}
+	return values, known && len(values) > 0
 }
 
 // resolve follows a YAML alias to its anchor.
@@ -226,6 +317,11 @@ func TestWorkflowRulesRejectRegressions(t *testing.T) {
 	const readOnly = "permissions:\n  contents: read\n"
 	digest := strings.Repeat("a", 64)
 	job := func(step string) string { return "jobs:\n  a:\n    steps:\n      - " + step + "\n" }
+	with := func(keys string) string { return "on: push\n" + readOnly + "jobs:\n  a:\n" + keys }
+	matrix := func(values string) string {
+		return with("    strategy:\n      matrix:\n" + values + "    container: ${{ matrix.image }}\n")
+	}
+	pinned := "node:22@sha256:" + digest
 	good := job("uses: actions/checkout@" + pin + " # v4.0.0")
 	for _, tc := range []struct{ name, body, want string }{
 		{name: "pinned", body: "on: push\n" + readOnly + good},
@@ -261,6 +357,26 @@ func TestWorkflowRulesRejectRegressions(t *testing.T) {
 		{name: "container image", body: "on: push\n" + readOnly + "jobs:\n  a:\n    container:\n      image: node:22\n", want: "node:22"},
 		{name: "service image", body: "on: push\n" + readOnly + "jobs:\n  a:\n    services:\n      db:\n        image: redis:latest\n", want: "redis:latest"},
 		{name: "images by digest", body: "on: push\n" + readOnly + "jobs:\n  a:\n    container: node@sha256:" + digest + "\n    services:\n      db:\n        image: redis:7@sha256:" + digest + "\n"},
+
+		{name: "short service", body: with("    services: {redis: redis:latest}\n"), want: "redis:latest"},
+		{name: "service from the matrix", body: with("    services:\n      db: ${{ matrix.db }}\n"), want: "matrix.db"},
+		{name: "service by alias", body: "x: &db postgres:17\n" + with("    services:\n      db: *db\n"), want: "postgres:17"},
+		{name: "input called container", body: "on: push\n" + readOnly + job("uses: actions/checkout@"+pin+" # v4\n        with: {container: assets}")},
+		{name: "matrix of pinned images", body: matrix("        image: [\"" + pinned + "\"]\n        include:\n          - image: " + pinned + "\n          - shard: 1\n")},
+		{name: "matrix with a tag", body: matrix("        image: [\"" + pinned + "\", \"node:latest\"]\n"), want: "node:latest"},
+		{name: "matrix include with a tag", body: matrix("        include:\n          - image: node:latest\n"), want: "node:latest"},
+		{name: "matrix without the name", body: matrix("        shard: [1]\n"), want: "literal"},
+		{name: "matrix list from an expression", body: matrix("        image: ${{ fromJSON(needs.x.outputs.images) }}\n"), want: "literal"},
+		{name: "matrix include from an expression", body: matrix("        image: [\"" + pinned + "\"]\n        include: ${{ fromJSON(needs.x.outputs.more) }}\n"), want: "literal"},
+		{name: "whole matrix from an expression", body: with("    strategy:\n      matrix: ${{ fromJSON(needs.x.outputs.m) }}\n    container: ${{ matrix.image }}\n"), want: "literal"},
+		{name: "issues", body: "on: issues\n" + readOnly + good, want: "`issues`"},
+		{name: "discussion", body: "on: [discussion]\n" + readOnly + good, want: "`discussion`"},
+		{name: "discussion_comment", body: "on:\n  discussion_comment:\n" + readOnly + good, want: "`discussion_comment`"},
+		{name: "annotated tag advice", body: "on: push\n" + readOnly + job("uses: actions/checkout@v4"), want: "'<tag>^{}'"},
+		{name: "docker tag and digest", body: "on: push\n" + readOnly + job("uses: docker://alpine:3.20@sha256:"+digest)},
+		{name: "docker port is not a tag", body: "on: push\n" + readOnly + job("uses: docker://host:5000/alpine@sha256:"+digest), want: "version"},
+		{name: "words after the version", body: "on: push\n" + readOnly + job("uses: actions/checkout@"+pin+" # v4.4.0, keep in step"), want: "nothing else"},
+		{name: "read scopes without contents", body: "on: push\npermissions: {pull-requests: read}\n" + good},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			problems, _ := workflowProblems(".github/workflows/x.yml", []byte(tc.body))
@@ -285,6 +401,9 @@ func TestAllowedTriggerPasses(t *testing.T) {
 func TestWorkflowRulesFollowLocalActions(t *testing.T) {
 	const head = "on: push\npermissions: {}\njobs:\n  a:\n    steps:\n"
 	uses := func(ref string) string { return "      - uses: " + ref + "\n" }
+	checkout := func(with string) string {
+		return uses("actions/checkout@0123456789012345678901234567890123456789 # v4\n        with: {" + with + "}")
+	}
 	composite := func(ref string) string { return "runs:\n  using: composite\n  steps:\n    - uses: " + ref + "\n" }
 	for _, tc := range []struct {
 		name  string
@@ -316,6 +435,22 @@ func TestWorkflowRulesFollowLocalActions(t *testing.T) {
 		{name: "action that is not there", files: map[string]string{
 			".github/workflows/x.yml": head + uses("./gone"),
 		}, want: ".github/workflows/x.yml:6: no action.yml"},
+		{name: "folder named like a workflow", files: map[string]string{
+			".github/workflows/x.yml":   head + uses("./tools/lint.yml"),
+			"tools/lint.yml/action.yml": composite("actions/cache@v4"),
+		}, want: "tools/lint.yml/action.yml:4: pin actions/cache@v4"},
+		{name: "this repository in a folder", files: map[string]string{
+			".github/workflows/x.yml": head + checkout("path: source") + uses("./source/a"),
+			"a/action.yml":            composite("actions/cache@v4"),
+		}, want: "a/action.yml:4: pin actions/cache@v4"},
+		{name: "another repository in a folder", files: map[string]string{
+			".github/workflows/x.yml": head + checkout("path: vendor, repository: o/r") + uses("./vendor/a"),
+			"a/action.yml":            composite("./a"),
+		}, want: "no action.yml or action.yaml in ./vendor/a"},
+		{name: "same repository form", files: map[string]string{
+			".github/workflows/x.yml": head + uses("$/a"),
+			"a/action.yml":            composite("actions/cache@v4"),
+		}, want: "a/action.yml:4: pin actions/cache@v4"},
 		{name: "local reusable workflow", files: map[string]string{
 			".github/workflows/x.yml": "on: push\npermissions: {}\njobs:\n  a:\n    uses: ./.github/workflows/y.yml\n",
 			".github/workflows/y.yml": "on: workflow_call\npermissions: {}\n",

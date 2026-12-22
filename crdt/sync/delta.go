@@ -87,11 +87,6 @@ func (h *HistoryCache) EncodeDelta(s *State, heads, hashes [][32]byte, chunks []
 	if len(s.NeedHashes) > 0 {
 		need = hashMapValues(s.NeedHashes)
 	}
-	for _, c := range changes {
-		if len(c) > 8<<20 {
-			println("MAPLEBIG")
-		}
-	}
 	data, err := EncodeMessage(Message{Version: MessageTypeV1, Heads: heads, Need: need, Bloom: h.filter(hashes), Changes: changes})
 	if err != nil {
 		return nil, false

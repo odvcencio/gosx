@@ -117,24 +117,26 @@ func surfacePixels(want, got image.Image, tolerance int) (count int) {
 	return count
 }
 
-// edgeScene is dark shapes on white: slanted faces, a ball, and a rod about a
-// pixel wide.
+// edgeScene is light shapes on a dark background: slanted faces, a ball, and a
+// rod about a pixel wide. A tone mapping effect makes ordinary drawing resolve
+// its samples in linear light too, as the visibility buffer's pipeline does.
 func edgeScene(t *testing.T, feature map[string]any) map[string]any {
 	t.Helper()
 	yes, no := true, false
-	dark := scene.StandardMaterial{Color: "#a00000", Roughness: 1}
+	light := scene.StandardMaterial{Color: "#b0b0b0", Roughness: 1}
 	raw, err := json.Marshal(scene.Props{
-		Width: 320, Height: 240, Background: "#ffffff", AutoRotate: &no, PreferWebGPU: &yes,
+		Width: 320, Height: 240, Background: "#101418", AutoRotate: &no, PreferWebGPU: &yes,
 		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 10}, FOV: 50, Near: 0.1, Far: 40},
+		PostFX:      scene.PostFX{Effects: []scene.PostEffect{scene.Tonemap{}}},
 		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.8},
 		Graph: scene.NewGraph(
-			scene.Mesh{ID: "steep", Geometry: scene.BoxGeometry{Width: 2, Height: 3, Depth: 0.2}, Material: dark,
+			scene.Mesh{ID: "steep", Geometry: scene.BoxGeometry{Width: 2, Height: 3, Depth: 0.2}, Material: light,
 				Position: scene.Vector3{X: -3.6}, Rotation: scene.Euler{Z: 0.31}},
-			scene.Mesh{ID: "shallow", Geometry: scene.BoxGeometry{Width: 3, Height: 2, Depth: 0.2}, Material: dark,
+			scene.Mesh{ID: "shallow", Geometry: scene.BoxGeometry{Width: 3, Height: 2, Depth: 0.2}, Material: light,
 				Position: scene.Vector3{Y: 1.6}, Rotation: scene.Euler{Z: 0.14}},
-			scene.Mesh{ID: "ball", Geometry: scene.SphereGeometry{Radius: 1.4, Segments: 64}, Material: dark,
+			scene.Mesh{ID: "ball", Geometry: scene.SphereGeometry{Radius: 1.4, Segments: 64}, Material: light,
 				Position: scene.Vector3{Y: -1.7}},
-			scene.Mesh{ID: "rod", Geometry: scene.BoxGeometry{Width: 0.035, Height: 6, Depth: 0.035}, Material: dark,
+			scene.Mesh{ID: "rod", Geometry: scene.BoxGeometry{Width: 0.035, Height: 6, Depth: 0.035}, Material: light,
 				Position: scene.Vector3{X: 3.6}, Rotation: scene.Euler{Z: -0.09}},
 		),
 	})
@@ -158,16 +160,16 @@ func edgeShades(img image.Image) (between, rodRows int) {
 	// Green is the channel the shapes and the background differ in.
 	background := pixel8(img, 1, 1)[1]
 	shape := pixel8(img, 160, 162)[1] // the middle of the ball
-	margin := (background - shape) / 10
+	margin := (shape - background) / 10
 	bounds := img.Bounds()
 	for y := 0; y < bounds.Dy(); y++ {
 		rod := false
 		for x := 0; x < bounds.Dx(); x++ {
 			green := pixel8(img, x, y)[1]
-			if green > shape+margin && green < background-margin {
+			if green > background+margin && green < shape-margin {
 				between++
 			}
-			rod = rod || (x > 230 && green < background-margin)
+			rod = rod || (x > 230 && green > background+margin)
 		}
 		if rod {
 			rodRows++

@@ -98,7 +98,7 @@ plan() {
 			# A nested module sees the root changes only if it builds against this tree.
 			local all=no
 			case "$whole" in *" $module "*) all=yes ;; esac
-			if [ "$module" != . ] && grep -qE "$root_path( v[^ ]+)? => \.\.?/" "$tree/$module/go.mod"; then
+			if [ "$module" != . ] && grep -qE "$root_path( v[^ ]+)? => \.\.?(/|[[:space:]]|$)" "$tree/$module/go.mod"; then
 				case "$whole" in *" . "*) all=yes ;; esac
 			fi
 			status=0

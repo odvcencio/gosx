@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -423,4 +424,35 @@ func TestAdd(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, repo, 0, "| `sum.TestAdd` | fail | pass |")
+}
+
+func TestDeletedRedNodeTestIsNamed(t *testing.T) {
+	repo, write := nodeFixture(t)
+	write(map[string]string{"client/js/a.test.mjs": nodeTest("is five", "assert.equal(five(), 5);")})
+	commit(t, repo)
+	if err := os.Remove(filepath.Join(repo, "client/js/a.test.mjs")); err != nil {
+		t.Fatal(err)
+	}
+	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": addTest})
+	expect(t, repo, 1, "removes `client/js/a.test.mjs: is five`, which fails on the base")
+}
+
+func TestReportStaysReadable(t *testing.T) {
+	r := report{}
+	for i := range 40 {
+		r.rows = append(r.rows, row{test: fmt.Sprint("sum.Test", i), base: failed, change: passed, baseOutput: "why"})
+	}
+	if got := strings.Count(r.markdown(), "~~~text"); got != 10 {
+		t.Errorf("%d blocks of output, want 10", got)
+	}
+	if got := (&goPackage{rel: "."}).label("TestRoot"); got != "TestRoot" {
+		t.Errorf("a test of the root package reads %q", got)
+	}
+}
+
+// The reports these tests make do not belong in the summary of the CI job that
+// runs them.
+func TestMain(m *testing.M) {
+	os.Unsetenv("GITHUB_STEP_SUMMARY")
+	os.Exit(m.Run())
 }

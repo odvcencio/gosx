@@ -125,6 +125,9 @@ func (j *job) run() error {
 		if nodeAfter, err = changeNode.run(nodeFiles); err != nil {
 			return err
 		}
+	}
+	if len(goneNode) > 0 { // also when the change only deletes a test file
+		var err error
 		// Built now, before the base checkout gets the new test files.
 		if baseNode, err = newNodeSide(j.c.repo, j.co.base, j.scratch, j.opts.timeout); err != nil {
 			j.r.notes = append(j.r.notes, "The browser bundles do not build on the base: "+firstError(err.Error()))
@@ -229,7 +232,7 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 		}
 		for name, source := range sources {
 			if !kept[name] && !moved[source] {
-				removed[dir+"."+name] = true
+				removed[testLabel(dir, name)] = true
 				suspects.add(dir, files[name], name, false)
 			}
 		}

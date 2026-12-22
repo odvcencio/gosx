@@ -424,9 +424,6 @@ func TestScene3DGPUDrivenLODRadiusPixels(t *testing.T) {
 	time.Sleep(time.Second)
 	img := stableStageShot(t, browser)
 	saveStageShot(t, "gpu-driven-lod-radius", img)
-	var dump bytes.Buffer
-	_ = png.Encode(&dump, img)
-	picEmit("gpu-driven-lod-radius", dump.Bytes())
 	drawn := func(x, y int) bool {
 		p := pixel8(img, img.Bounds().Min.X+x, img.Bounds().Min.Y+y)
 		return p[0] > 130 // the mesh is orange, the background a dark blue

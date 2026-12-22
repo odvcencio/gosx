@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -303,9 +304,8 @@ func analyze(root string) ([]finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	var all []finding
+	var runs []analysis
 	for i, dir := range modules {
-		var results []string
 		var covered map[string]bool
 		seen := map[string]bool{}
 		for _, t := range targets {
@@ -333,24 +333,32 @@ func analyze(root string) ([]finding, error) {
 			if covered == nil {
 				covered = maps.Clone(seen)
 			}
-			if len(pkgs) == 0 {
-				continue
-			}
-			start := time.Now()
 			for tests, group := range groups {
-				args := []string{"-f", "binary", "-checks", checks, "-tags", t.tags, "-tests=" + strconv.FormatBool(tests)}
-				data, err := command(dir, t, tool, append(args, group...)...)
-				if err != nil {
-					return nil, err
+				if len(group) == 0 {
+					continue
 				}
-				result := filepath.Join(tmp, fmt.Sprintf("%d-%s-%t.bin", i, t.name, tests))
-				if err := os.WriteFile(result, data, 0o600); err != nil {
-					return nil, err
-				}
-				results = append(results, result)
+				runs = append(runs, analysis{
+					module: i, dir: dir, target: t,
+					args:   append([]string{"-f", "binary", "-checks", checks, "-tags", t.tags, "-tests=" + strconv.FormatBool(tests)}, group...),
+					result: filepath.Join(tmp, fmt.Sprintf("%d-%s-%t.bin", i, t.name, tests)),
+				})
 			}
-			fmt.Fprintf(os.Stderr, "staticgate: %s: %s, %d packages in %s\n",
-				relative(root, dir), t.name, len(pkgs), time.Since(start).Round(time.Second))
+		}
+	}
+	if err := sideBySide(root, tool, runs); err != nil {
+		return nil, err
+	}
+
+	var all []finding
+	for i, dir := range modules {
+		var results []string
+		for _, r := range runs {
+			if r.module == i {
+				results = append(results, r.result)
+			}
+		}
+		if len(results) == 0 {
+			continue
 		}
 		// Merging drops an unused symbol that any other target uses.
 		data, err := command(dir, targets[0], tool, append([]string{"-merge", "-f", "json", "-checks", checks}, results...)...)
@@ -368,6 +376,40 @@ func analyze(root string) ([]finding, error) {
 	return slices.DeleteFunc(all, func(f finding) bool {
 		return f.check == "U1000" && exported(filepath.Join(root, f.file), f.line)
 	}), nil
+}
+
+// analysis is one run of staticcheck.
+type analysis struct {
+	module      int
+	dir, result string
+	target      target
+	args        []string
+}
+
+// sideBySide runs the analyses two at a time. One takes under 2 GB, so the pair
+// stays well inside a 4-core runner.
+func sideBySide(root, tool string, runs []analysis) error {
+	const atOnce = 2
+	errs := make([]error, len(runs))
+	slots := make(chan struct{}, atOnce)
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			start := time.Now()
+			data, err := command(r.dir, r.target, tool, r.args...)
+			if err == nil {
+				err = os.WriteFile(r.result, data, 0o600)
+			}
+			errs[i] = err
+			fmt.Fprintf(os.Stderr, "staticgate: %s: %s in %s\n",
+				relative(root, r.dir), r.target.name, time.Since(start).Round(time.Second))
+		}()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 func findModules(root string) ([]string, error) {

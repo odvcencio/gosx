@@ -94,9 +94,7 @@ func TestRefusedChangeIsNotEncodedAgainForEveryDigest(t *testing.T) {
 
 			var start, end runtime.MemStats
 			runtime.ReadMemStats(&start)
-			println("MAPLESTART")
 			c.rounds(10)
-			println("MAPLEEND")
 			runtime.ReadMemStats(&end)
 			// One encoding of the refused change allocates more than 12 MiB.
 			allocated := (end.TotalAlloc - start.TotalAlloc) >> 20
@@ -106,9 +104,12 @@ func TestRefusedChangeIsNotEncodedAgainForEveryDigest(t *testing.T) {
 			}
 
 			sent := c.digests.Load()
+			runtime.ReadMemStats(&start)
 			c.put(c.small[0], "k", "v")
 			c.wait("the other document", func() bool { return has(c.small[nodes-1], "k") })
 			delay := (c.digests.Load() - sent) / int64(nodes)
+			runtime.ReadMemStats(&end)
+			t.Logf("%d MiB allocated while it was on the way", (end.TotalAlloc-start.TotalAlloc)>>20)
 			t.Logf("small document arrived after %d rounds", delay)
 			if delay > 1 {
 				t.Errorf("the other document took %d rounds", delay)

@@ -79,6 +79,18 @@ printf 'package m\n\nfunc Uno() int { return 1 }\n' >m.go
 commit renamed-for-nested
 run 1 "renamed-for-nested does not pass: go vet in nested" "$nested" HEAD
 
+# A root go.mod change rechecks the nested modules that build against it. The
+# finding that is already there shows that the module was checked.
+git reset -q --hard "$base"
+mkdir nested
+printf 'module example.test/m/nested\n\ngo 1.24\n\nrequire example.test/m v0.0.0\n\nreplace example.test/m => ..\n' >nested/go.mod
+printf 'package nested\n\nimport "fmt"\n\nfunc Say() { fmt.Printf("%%d", "text") }\n' >nested/nested.go
+commit nested-finding
+nested=$(git rev-parse HEAD)
+printf '\n// changed\n' >>go.mod
+commit go-mod
+run 0 "go vet in nested (.) already fails" "$nested" HEAD
+
 # A change under client/ must leave the browser bundles buildable.
 git reset -q --hard "$base"
 mkdir -p cmd/buildbootstrap client

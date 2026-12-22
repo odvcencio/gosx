@@ -128,10 +128,12 @@ function radianceRayCount(config: RadianceCascadesConfig, cascade: number): numb
   return rays;
 }
 
-// Pixels between the probes of the first cascade. Long ray intervals allow
-// wider spacing, which keeps the cost per pixel about level at large sizes.
+// Pixels between the probes of the first cascade. With the default rays and four
+// cascades, one pixel costs about (40 x baseProbeSpacing + 270) / spacing^2
+// texture reads. This keeps that under 740, with the probes as close as that
+// allows.
 function radianceBaseSpacing(config: RadianceCascadesConfig): number {
-  let spacing = Math.max(1, Math.ceil(Math.sqrt(config.baseProbeSpacing / 12)));
+  let spacing = Math.max(1, Math.ceil(Math.sqrt((40 * config.baseProbeSpacing + 270) / 740)));
   const fits = (): boolean => Array.from({ length: config.cascadeCount - 1 }, (_unused: undefined, index: number) => {
     const probes = radianceProbeCount(config, spacing * Math.pow(config.branchingFactor, index + 1));
     const tiles = radianceAtlasTiles(radianceRayCount(config, index + 1));
@@ -210,9 +212,13 @@ const TILES: u32 = ${radianceAtlasTiles(interval.sampleCount)[0]}u;${farSource}
 fn trace(origin: vec2f, ray: u32) -> vec4f {
   let angle = (f32(ray) + 0.5) * ${float(interval.angularStep)};
   let direction = vec2f(cos(angle), sin(angle));
-  var radiance = vec3f(0.0);
-  var open = 1.0;
-  for (var index = 0u; index < RAY_STEPS; index = index + 1u) {
+  var color = vec3f(0.0);
+  var cover = 0.0;
+  var entry = 0.0;
+  // One step past the interval, only to finish reading the colour of a thing
+  // entered at its end.
+  for (var index = 0u; index <= RAY_STEPS; index = index + 1u) {
+    if (index == RAY_STEPS && cover == 0.0) { break; }
     let along = mix(RAY_NEAR, RAY_FAR, (f32(index) + 0.5) / f32(RAY_STEPS));
     let at = (origin + direction * along) / IMAGE;
     if (any(at < vec2f(0.0)) || any(at > vec2f(1.0))) { continue; }
@@ -221,13 +227,24 @@ fn trace(origin: vec2f, ray: u32) -> vec4f {
     // holds the ambient and direct light on everything else, which also lets
     // the rays through to the farther cascades.
     let weight = clamp(radianceSample.a, 0.0, 1.0) * clamp((max(radianceSample.r, max(radianceSample.g, radianceSample.b)) - 0.5) * 2.0, 0.0, 1.0);
-    // Fade out over the far half of the reach: a sharp end would draw a ring.
-    radiance += max(radianceSample.rgb, vec3f(0.0)) * weight * open * (1.0 - smoothstep(0.5 * REACH, REACH, along));
-    open *= 1.0 - weight;
+    // A ray ends behind the first bright thing it crosses.
+    if (weight <= 0.0) {
+      if (cover > 0.0) { break; }
+      continue;
+    }
+    // The thing's brightest sample: those at its edge are mixed with the dark
+    // around it by a share that depends on where they fall, which shows as
+    // spokes and rings around a light.
+    color = max(color, radianceSample.rgb);
+    if (index < RAY_STEPS) {
+      if (cover == 0.0) { entry = along; }
+      cover = max(cover, weight);
+    }
   }
-  var found = vec4f(radiance, 1.0 - open);
+  // Fade out over the far half of the reach: a sharp end would draw a ring.
+  var found = vec4f(color * cover * (1.0 - smoothstep(0.5 * REACH, REACH, entry)), cover);
   ${far ? `// Far light arrives only along the rays this interval left open.
-  if (open > 0.0) { found += farther(origin, ray) * open; }` : ""}
+  if (cover < 1.0) { found += farther(origin, ray) * (1.0 - cover); }` : ""}
   return found;
 }
 @compute @workgroup_size(8, 8, 1)

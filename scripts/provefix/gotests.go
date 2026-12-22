@@ -79,7 +79,14 @@ type goPackage struct {
 
 func (p *goPackage) browser() bool { return slices.Contains(p.tags, "e2e") }
 
-func (p *goPackage) label(name string) string { return p.rel + "." + name }
+func (p *goPackage) label(name string) string { return testLabel(p.rel, name) }
+
+func testLabel(dir, name string) string {
+	if dir == "." {
+		return name
+	}
+	return dir + "." + name
+}
 
 // target says how a test file builds here: natively or for js/wasm, and with
 // which tags.

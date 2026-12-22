@@ -3,11 +3,9 @@
 package e2e
 
 import (
-	"bytes"
 	"fmt"
 	"image"
 	imagedraw "image/draw"
-	"image/png"
 	"math"
 	"testing"
 	"time"
@@ -285,9 +283,6 @@ func TestScene3DInstancedShadowFacePixels(t *testing.T) {
 		out := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
 		imagedraw.Draw(out, out.Bounds(), img, img.Bounds().Min, imagedraw.Src)
 		saveStageShot(t, "shadow-face-"+name, out)
-		var dump bytes.Buffer
-		_ = png.Encode(&dump, out)
-		picEmit("shadow-face-"+name, dump.Bytes())
 		var instances, indirect int
 		browser.eval(t, `window.__instances`, &instances)
 		browser.eval(t, `window.__indirect`, &indirect)

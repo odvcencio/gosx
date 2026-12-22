@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const maxBlocks = 10 // of test output in one report
+
 type result string
 
 const (
@@ -196,17 +198,26 @@ func (r report) markdown() string {
 	if len(r.notes) > 0 {
 		b.WriteString("\n")
 	}
+	shown := 0 // a large change must not bury the verdict in output
+	show := func(title, output string) {
+		if output != "" && shown < maxBlocks {
+			shown++
+			block(&b, title, output)
+		}
+	}
 	for _, g := range r.gone {
 		if g.red {
-			block(&b, "`"+cell(g.test)+"` on the base:", g.output)
+			show( "`"+cell(g.test)+"` on the base:", g.output)
 		}
 	}
 	for _, row := range r.rows {
-		switch {
-		case row.change == failed || row.change == flaky || row.change == noBuild:
-			block(&b, "`"+cell(row.test)+"` with the change:", row.output)
-		case row.fixes():
-			block(&b, "`"+cell(row.test)+"` on the base, which should be the bug:", row.baseOutput)
+		if row.change == failed || row.change == flaky || row.change == noBuild {
+			show("`"+cell(row.test)+"` with the change:", row.output)
+		}
+	}
+	for _, row := range r.rows {
+		if row.fixes() {
+			show("`"+cell(row.test)+"` on the base, which should be the bug:", row.baseOutput)
 		}
 	}
 	fmt.Fprintf(&b, "%s\n", verdict)

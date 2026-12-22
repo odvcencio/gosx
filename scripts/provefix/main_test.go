@@ -28,7 +28,7 @@ func fixture(t *testing.T) (string, func(map[string]string)) {
 			"\tif Name != \"sum\" {\n\t\tt.Fatal(Name)\n\t}\n}\n",
 	})
 	for _, args := range [][]string{
-		{"init", "-q"}, {"config", "user.email", "test@example.invalid"}, {"config", "user.name", "Test"},
+		{"init", "-q"}, {"config", "user.email", "test@example.invalid"}, {"config", "user.name", "Test"}, {"config", "commit.gpgsign", "false"},
 		{"add", "-A"}, {"commit", "-qm", "base"},
 	} {
 		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {

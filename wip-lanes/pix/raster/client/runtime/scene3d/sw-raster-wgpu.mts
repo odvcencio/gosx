@@ -219,9 +219,7 @@ struct Merged { @location(0) vis: vec4u, @builtin(frag_depth) depth: f32 };
 @fragment fn mergeFragment(@builtin(position) position: vec4f, @builtin(sample_index) s: u32) -> Merged {
   let pixelIndex = (u32(position.y) * params.viewport.x + u32(position.x)) * ${samples}u + s;
   let id = visBuffer[pixelIndex];
-  // Depth 1 fails the test, so an empty sample keeps what is there. (A discard
-  // would drop the whole pixel on Metal.)
-  if (id == 0u) { return Merged(vec4u(0u), 1.0); }
+  if (id == 0u) { discard; }
   let tri = triangles[id - 1u];
   return Merged(vec4u(tri.metadata.x & 0xffffu, tri.metadata.x >> 16u, tri.metadata.y, 1u), bitcast<f32>(0xffffffffu - depthBuffer[pixelIndex]));
 }

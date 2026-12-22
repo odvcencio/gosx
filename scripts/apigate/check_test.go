@@ -88,7 +88,7 @@ func TestOutdatedBaselineOnlyNotes(t *testing.T) {
 	in.Accepted = []byte("# Baseline: v0.1.0\n" + removedStable + "\t#3\tUse Put.\n")
 	r := evaluate(in)
 	wantFailures(t, r)
-	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "`# Baseline: v0.2.0`") {
+	if len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "`# Baseline: v0.2.0`") || !strings.Contains(r.Notes[0], "calls stale") {
 		t.Fatalf("notes: %q", r.Notes)
 	}
 }

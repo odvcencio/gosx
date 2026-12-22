@@ -111,19 +111,34 @@ struct VBFog { color: vec3f, density: f32, enabled: u32, pad0: u32, pad1: u32, p
 @group(0) @binding(14) var<uniform> vbFog: VBFog;
 @group(0) @binding(15) var cascadeMaskTex: texture_2d<f32>;
 
-// A half resolution mask takes the texel whose depth is closest to this pixel.
-fn vbMaskTexel(px: vec2i, uvScreen: vec2f, dim: vec2u) -> vec2i {
+// Set where a pixel holds more than one triangle.
+var<private> vbEdgePixel: bool = false;
+// The mask holds one surface per pixel, the one in front. At an edge a surface
+// behind it takes the texel of a neighbour at its own depth, or its samples
+// would be lit as the front surface is. A half resolution mask always takes the
+// texel closest in depth.
+fn vbMaskTexel(px: vec2i, uvScreen: vec2f, dim: vec2u, surfaceDepth: f32) -> vec2i {
     let maskDim = textureDimensions(cascadeMaskTex);
-    if (all(maskDim == dim)) { return px; }
+    if (all(maskDim == dim)) {
+        var own = px;
+        if (vbEdgePixel) {
+            var closest = abs(textureLoad(depthTex, px, 0) - surfaceDepth);
+            for (var i = 0; i < 9; i++) {
+                let near = clamp(px + vec2i(i % 3 - 1, i / 3 - 1), vec2i(0), vec2i(dim) - vec2i(1));
+                let delta = abs(textureLoad(depthTex, near, 0) - surfaceDepth);
+                if (delta < closest) { closest = delta; own = near; }
+            }
+        }
+        return own;
+    }
     let base = vec2i(floor(uvScreen * vec2f(maskDim) - vec2f(0.5)));
-    let depthCenter = textureLoad(depthTex, px, 0);
     let depthDim = textureDimensions(depthTex);
     var best = 1.0;
     var texel = clamp(base, vec2i(0), vec2i(maskDim) - vec2i(1));
     for (var i = 0; i < 4; i++) {
         let candidate = clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(maskDim) - vec2i(1));
         let candidateUV = (vec2f(candidate) + vec2f(0.5)) / vec2f(maskDim);
-        let delta = abs(textureLoad(depthTex, clamp(vec2i(candidateUV * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1)), 0) - depthCenter);
+        let delta = abs(textureLoad(depthTex, clamp(vec2i(candidateUV * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1)), 0) - surfaceDepth);
         if (delta < best) { best = delta; texel = candidate; }
     }
     return texel;
@@ -153,10 +168,12 @@ fn vbShade(worldPos: vec3f, N: vec3f, albedo: vec3f, metalness: f32, roughness: 
     let NoV = max(dot(N, V), 0.0);
     let dfg = vbDFG(NoV, roughness);
     let energy = vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
-    let cascade = textureLoad(cascadeMaskTex, vbMaskTexel(px, uvScreen, dim), 0);
+    let clip = view.viewProj * vec4f(worldPos, 1.0);
+    let maskTexel = vbMaskTexel(px, uvScreen, dim, clip.z / clip.w);
+    let cascade = textureLoad(cascadeMaskTex, maskTexel, 0);
     let virtualDim = textureDimensions(shadowMaskTex);
     var virtualShadow = 1.0;
-    if (all(virtualDim == textureDimensions(cascadeMaskTex))) { virtualShadow = textureLoad(shadowMaskTex, vbMaskTexel(px, uvScreen, dim), 0).r; }
+    if (all(virtualDim == textureDimensions(cascadeMaskTex))) { virtualShadow = textureLoad(shadowMaskTex, maskTexel, 0).r; }
     var Lo = vec3f(0.0);
     var indirect = vec3f(0.0);
     for (var i = 0u; i < min(vbLights.counts.x, ${VB_MAX_LIGHTS}u); i++) {
@@ -576,6 +593,7 @@ interface VisBufferController {
       `    var colors: array<vec4f, ${samples}>;`,
       "    var normalRoughness = vec4f(0.0, 1.0, 0.0, 1.0);",
       "    var described = false;",
+      `    for (var s = 1; s < ${samples}; s++) { if (any(textureLoad(visTex, px, s) != textureLoad(visTex, px, 0))) { vbEdgePixel = true; } }`,
       `    for (var s = 0; s < ${samples}; s++) {`,
       "        let vis = textureLoad(visTex, px, s);",
       "        var found = -1;",
@@ -2337,9 +2355,7 @@ const visForwardResources = new WeakMap<object, any>();
 function visBufferSeedForwardPass(ctx: any): void {
   const { owner, device, pass, vis, samples, specular } = ctx;
   // The visibility targets have the main pass's samples, so each sample of the
-  // pass takes its own colour and depth. An empty sample is left to the depth
-  // test (its depth is not below the clear value): on Metal a discard in a
-  // per-sample shader drops the whole pixel.
+  // pass takes its own colour and depth.
   let cache = visForwardResources.get(owner);
   if (!cache || cache.samples !== samples) {
     cache = { samples, pipelines: new Map(), layout: device.createBindGroupLayout({ entries: [
@@ -2360,7 +2376,7 @@ function visBufferSeedForwardPass(ctx: any): void {
       " struct VisSeed { @location(0) color: vec4f, @builtin(frag_depth) depth: f32" + specularField + " };",
       " @fragment fn seed(@builtin(position) pos: vec4f, @builtin(sample_index) s: u32) -> VisSeed {",
       "   let px = vec2i(pos.xy); let z = textureLoad(depth, px, s);",
-      "   if (z >= 1.0) { return VisSeed(vec4f(0.0, 0.0, 1.0, 1.0), 0.5" + specularValue + "); }",
+      "   if (z >= 1.0) { discard; }",
       "   return VisSeed(textureLoad(color, px, s, 0), z" + specularValue + ");",
       " }",
     ].join("\n") });
@@ -2369,7 +2385,7 @@ function visBufferSeedForwardPass(ctx: any): void {
       vertex: { module, entryPoint: "vertexMain" },
       fragment: { module, entryPoint: "seed", targets: specular ? [{ format: "rgba16float" }, { format: "rgba16float" }] : [{ format: "rgba16float" }] },
       primitive: { topology: "triangle-list" },
-      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "always" },
       multisample: { count: samples },
     });
     cache.pipelines.set(key, pipeline);
