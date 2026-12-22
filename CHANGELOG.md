@@ -24,11 +24,16 @@
   - Broadcasts, latched messages, shared state, presence and shared documents reach clients on every server that uses the same backplane. Players find, join and resume a room from any server. See `docs/hub-backplane.md` and `docs/rooms.md`.
 - **Editor (`lsp`, `editor/vscode`):**
   - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
+- **Pages compiled to Go (`cmd/gosx`, `route`):**
+  - With `build.pages.compile` set to `true`, `gosx build` turns file-routed pages and layouts into Go functions that write the same HTML, byte for byte. The build lists what stays interpreted, and why.
 
 ### Changed
 
 - **Smaller pages (`server`, `island`, `client/runtime/host`):**
   - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before, unless the script carries `data-gosx-standalone`: your word that it calls no GoSX API.
+- **Page rendering (`route`, `markup`):**
+  - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
+  - A page with 100 items takes 37 allocations instead of 352.
 - **TypeScript only (`examples`, `editor`, `cmd/gosx`, `internal/repohygiene`):**
   - Hand-written browser scripts are TypeScript now, and a test rejects new hand-written `.js` files.
 - **Scene3D frames (`client/runtime/scene3d`):**
@@ -36,6 +41,10 @@
 
 ### Fixed
 
+- **Blank expressions on server pages (`route`, `internal/exprmethod`):**
+  - String, collection and conversion methods, such as `{data.name.ToUpper()}`, rendered nothing outside islands.
+- **Excluded folders in public files (`cmd/gosx`):**
+  - Islands and page CSS from folders in `build.bundle.exclude` were still written to `dist/assets`, which is public. If you use the setting to hide pages, rebuild and deploy.
 - **Lost edits in shared documents (`client/bridge`):**
   - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
 - **Navigation from a small page to an island page (`client/runtime/host`):**
