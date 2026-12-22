@@ -49,8 +49,9 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 
 ## What a green `test` check does not prove
 
-- **No real GPU.** GitHub's runners have none, so the browser tests that need
-  one skip there. `water-webgpu-certification` runs some of them, and only when
+- **No real GPU.** GitHub's runners have none. Many WebGPU tests run on
+  Chrome's software renderer instead; the ones that need real hardware skip.
+  `water-webgpu-certification` runs some of those, and only when
   `WATER_WEBGPU_RUNNER` is set.
 - **Skipped tests count as passed.** `test-unit`, `test-race`, `test-cli` and
   `test-e2e` list what they skipped, and why, at the end of the log and on the

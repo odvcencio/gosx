@@ -174,7 +174,6 @@ func runReadiness(t *testing.T, root, backend, texture string) readinessRun {
 func isPlaceholder(s readinessSample) bool { return s.R > 200 && s.G > 200 } // the white 1x1 stand-in
 
 func TestFirstCompleteFrameOnGPU(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	for _, backend := range renderUpgradeBackends() {
 		t.Run(backend+"/late texture", func(t *testing.T) {

@@ -184,7 +184,6 @@ func meanAbsDiff(a, b image.Image) float64 {
 
 // The focus moves from the near panel to the far one in 30 patched frames.
 func TestPostEffectParamsMoveTheFocusOnGPU(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	const margin = 1.5 // the sharper panel's stripes read at least 1.5 times the blurred one's
 	for _, backend := range renderUpgradeBackends() {
@@ -218,7 +217,6 @@ func TestPostEffectParamsMoveTheFocusOnGPU(t *testing.T) {
 // A patch for an effect the chain does not hold counts one miss and draws the
 // frame as it was.
 func TestPostEffectParamsForAMissingEffectOnGPU(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	for _, backend := range renderUpgradeBackends() {
 		t.Run(backend, func(t *testing.T) {

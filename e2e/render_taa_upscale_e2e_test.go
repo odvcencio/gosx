@@ -14,7 +14,6 @@ import (
 var taaUpscaleTestScript string
 
 func TestWebGPUTemporalUpscale(t *testing.T) {
-	requireRenderGPU(t)
 	props := scene.Props{
 		Width: 384, Height: 216, MSAASamples: 1, MaxDevicePixelRatio: 1,
 		Background: "#303030", RequiredCapabilities: scene.RequireWebGPU(), PreferWebGPU: scene.Bool(true),

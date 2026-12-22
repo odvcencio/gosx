@@ -40,14 +40,15 @@ import (
 
 func renderUpgradeBackends() []string {
 	backends := []string{"webgl"}
-	if e2eWindowsRelay() || os.Getenv("GOSX_WATER_E2E_REQUIRE_WEBGPU") == "1" {
+	if e2eWindowsRelay() || os.Getenv("GOSX_WATER_E2E_REQUIRE_WEBGPU") == "1" || !gpuRunnerAvailable() {
 		backends = append(backends, "webgpu")
 	}
 	return backends
 }
 
-// requireRenderGPU skips a real-GPU check on hosts without a GPU browser: the
-// CI browser shards run headless Chrome on a software rasterizer.
+// requireRenderGPU skips a check that needs real hardware: a frame time, or a
+// comparison with the native GPU. A test that only checks what is drawn runs on
+// Chrome's software renderer too, so CI runs it.
 func requireRenderGPU(t *testing.T) {
 	t.Helper()
 	if !gpuRunnerAvailable() {
@@ -163,7 +164,6 @@ func lumaAt(img image.Image, x, y int) float64 {
 // x = -2 casts the shadow of a light travelling down at 45 degrees toward +x
 // onto the ground near x = +1 (pixel 195 of 320); x = +4 (pixel 299) is lit.
 func TestStandardMaterialShadowOnGPU(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	for _, backend := range renderUpgradeBackends() {
 		for _, cascades := range []int{0, 4} {

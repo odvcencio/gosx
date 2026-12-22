@@ -45,7 +45,6 @@ func spinningBoxVertices() (positions, normals, uvs []float64) {
 }
 
 func TestWebGLTAAMotionVectorsOnGPU(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	positions, normals, uvs := spinningBoxVertices()
 	yes, no := true, false

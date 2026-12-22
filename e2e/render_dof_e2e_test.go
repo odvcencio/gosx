@@ -113,7 +113,6 @@ func edgeStep(img image.Image) float64 {
 }
 
 func TestDOFGatherOnGPU(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	for _, backend := range renderUpgradeBackends() {
 		t.Run(backend, func(t *testing.T) {
