@@ -140,3 +140,17 @@ func TestBuildSceneChunkIndexNamesThePageFileAndItsChunks(t *testing.T) {
 		t.Fatalf("files = %v", files)
 	}
 }
+
+// Without the index, the browser takes a chunk under its source name: see
+// sceneChunkAddress in client/runtime/scene3d/script-loader.ts.
+func TestSceneChunksHaveTheirSourceNamesWithoutABuild(t *testing.T) {
+	var entries map[string][2]string
+	if err := json.Unmarshal(sceneChunkIndexData(t, NewRenderer("main")), &entries); err != nil {
+		t.Fatal(err)
+	}
+	for key, entry := range entries {
+		if want := "bootstrap-feature-scene3d-" + key + ".js"; entry[0] != want {
+			t.Errorf("chunk %q is served as %q, want %q", key, entry[0], want)
+		}
+	}
+}

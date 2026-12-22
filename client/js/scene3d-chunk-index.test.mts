@@ -28,7 +28,8 @@ function run(existing?: any, globals?: () => any) {
 }
 
 // A page whose scene script lists only its index, plus any given attributes.
-function page(options: { dataset?: Record<string, string>; failures?: number } = {}) {
+// answer replaces the server's reply to the request for the index.
+function page(options: { dataset?: Record<string, string>; failures?: number; answer?: () => any } = {}) {
   const fetched: string[] = [];
   const loaded: Array<{ src: string; integrity: string }> = [];
   let failures = options.failures || 0;
@@ -38,7 +39,7 @@ function page(options: { dataset?: Record<string, string>; failures?: number } =
     reportIssue() {},
     host: { scripts: { load({ src, integrity, ready }: any) {
       loaded.push({ src, integrity: integrity || "" });
-      const kind = /scene3d-([a-z-]+)\./.exec(src)![1].replace(/-/g, "_");
+      const kind = /scene3d-([a-z0-9-]+)\./.exec(src)![1].replace(/-/g, "_");
       window["__gosx_scene3d_" + kind + (kind === "vsm" ? "_wgpu" : "") + "_api"] = { kind };
       return Promise.resolve(ready?.());
     } } },
@@ -51,6 +52,7 @@ function page(options: { dataset?: Record<string, string>; failures?: number } =
     fetch: async (url: string) => {
       fetched.push(url);
       if (failures-- > 0) return { ok: false, status: 503 };
+      if (options.answer) return options.answer();
       return { ok: true, json: async () => ({
         controls: ["bootstrap-feature-scene3d-controls.c1.js", "sha256-c"],
         input: ["bootstrap-feature-scene3d-input.i1.js", "sha256-i"],
@@ -87,6 +89,35 @@ test("a failed index fetch names the chunk and may be tried again", async () => 
   await p.run(gated("controls", "gosxScene3dControlsUrl"));
   assert.equal(p.fetched.length, 2);
   assert.equal(p.loaded.length, 1);
+});
+
+// A program with its own file server knows nothing of the index GoSX's server
+// publishes. Its chunks have their source names beside the scene script.
+for (const [server, answer] of [
+  ["answers 404", () => ({ ok: false, status: 404 })],
+  ["sends its page for every unknown path", () => ({ ok: true, json: async () => JSON.parse("<!doctype html>") })],
+] as const) {
+  test(`a server that ${server} still serves chunks switched on later`, async () => {
+    const p = page({ dataset: { gosxScene3dChunksUrl: "/play/gosx/scene3d-chunks.abc.json" }, answer });
+    await p.run(gated("pose-interp", "gosxScene3dPoseInterpUrl"));
+    await p.run(`ensureSceneGatedFeatureLoaded("ribbon", "gosxScene3dRibbonUrl", "", true)`);
+    await p.run(`sceneEnsureLazyChunkLoaded("vsm")`);
+    assert.deepEqual(p.loaded, ["pose-interp", "ribbon", "vsm"].map((key) => ({ src: `/play/gosx/bootstrap-feature-scene3d-${key}.js`, integrity: "" })));
+  });
+}
+
+test("one missing answer is not kept: the next chunk asks for the index again", async () => {
+  let asked = 0;
+  const p = page({ answer: () => asked++ ? { ok: true, json: async () => ({ input: ["bootstrap-feature-scene3d-input.i1.js", "sha256-i"] }) } : { ok: false, status: 404 } });
+  await p.run(gated("controls", "gosxScene3dControlsUrl"));
+  await p.run(gated("input", "gosxScene3dInputUrl"));
+  assert.deepEqual(p.loaded[1], { src: "/base/gosx/assets/runtime/bootstrap-feature-scene3d-input.i1.js", integrity: "sha256-i" });
+});
+
+test("a missing index on another host is an error, because its scripts could not be checked", async () => {
+  const p = page({ dataset: { gosxScene3dChunksUrl: "https://cdn.example/scene3d-chunks.abc.json", gosxScene3dChunksIntegrity: "sha256-x" }, answer: () => ({ ok: false, status: 404 }) });
+  await assert.rejects(p.run(gated("controls", "gosxScene3dControlsUrl")), /chunk index for scene3d-controls.*404/);
+  assert.deepEqual(p.loaded, []);
 });
 
 test("a chunk the page lists never fetches the index", async () => {

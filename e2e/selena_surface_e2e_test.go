@@ -57,6 +57,7 @@ type scene3DReading struct {
 	Backend  string `json:"backend"`
 	Fallback string `json:"fallback"`
 	Drawn    string `json:"drawn"`
+	Complete bool   `json:"complete"`
 	Error    string `json:"error"`
 }
 
@@ -194,7 +195,7 @@ func renderScene3DStable(t *testing.T, backend string, props scene.Props, files 
 	same := 0
 	start := time.Now()
 	for deadline := start.Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
-		browser.eval(t, `(() => {const e=document.getElementById('scene');return {backend:e?.getAttribute('data-gosx-scene3d-renderer')||'',fallback:e?.getAttribute('data-gosx-scene3d-render-mesh-material-fallback')||'',drawn:e?.getAttribute('data-gosx-scene3d-render-mesh-drawn')||'',error:window.mountError||''}})()`, &reading)
+		browser.eval(t, `(() => {const e=document.getElementById('scene');return {backend:e?.getAttribute('data-gosx-scene3d-renderer')||'',fallback:e?.getAttribute('data-gosx-scene3d-render-mesh-material-fallback')||'',drawn:e?.getAttribute('data-gosx-scene3d-render-mesh-drawn')||'',complete:(s=>!!s&&s.completeFrames>0&&!s.pendingResources)(e?.__gosxScene3DHandle?.getFrameStats?.()),error:window.mountError||''}})()`, &reading)
 		if reading.Error != "" {
 			t.Fatalf("%s mount failed: %s\n%s", backend, reading.Error, browser.Console())
 		}
@@ -202,6 +203,12 @@ func renderScene3DStable(t *testing.T, backend string, props scene.Props, files 
 			t.Fatalf("%s renderer failed: %s", backend, console)
 		}
 		if reading.Backend != backend || (reading.Fallback != "" && reading.Fallback != "0") {
+			continue
+		}
+		// After a slow software frame the scene does not draw for up to 0.8 s,
+		// so equal pictures alone do not show that it has settled. Wait for a
+		// frame drawn with every texture and shader ready.
+		if !reading.Complete {
 			continue
 		}
 		// Both renderers warn once when image light fails or is unsupported:

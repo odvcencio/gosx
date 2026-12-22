@@ -19,6 +19,10 @@ function resolveSceneSubFeatureURL(datasetKey: string, fallback: string) {
 // in the index the scene script names; concurrent callers share one fetch, and
 // a failed fetch may be tried again. A caller that asks before it knows the
 // scene needs the chunk passes listedOnly and never fetches the index.
+// GoSX's own server publishes the index. A program with its own file server may
+// answer 404, or its page for every unknown path: its chunks then have their
+// source names beside the scene script. An index from another host is checked
+// against its hash, and so are its chunks, so there a missing one is an error.
 const sceneChunkIndexLoads: Record<string, Promise<any> | null> = {};
 
 function sceneChunkAddress(key: string): Promise<{ url: string; integrity: string } | null> {
@@ -27,17 +31,23 @@ function sceneChunkAddress(key: string): Promise<{ url: string; integrity: strin
   const integrity = resolveSceneSubFeatureURL("gosxScene3dChunksIntegrity", "");
   const load = sceneChunkIndexLoads[index] || (sceneChunkIndexLoads[index] = fetch(index, integrity ? { integrity } : {})
     .then(function(response: any) {
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return response.json();
+      if (response.ok) return integrity ? response.json() : response.json().catch((): any => null);
+      if (integrity || response.status !== 404) throw new Error("HTTP " + response.status);
+      return null;
     })
     .catch(function(error: any) {
       sceneChunkIndexLoads[index] = null;
       throw new Error("failed to load the chunk index for scene3d-" + key + ": " + (error?.message || error));
     }));
   return load.then(function(entries: any) {
+    const folder = index.slice(0, index.lastIndexOf("/") + 1);
+    if (!entries) {
+      sceneChunkIndexLoads[index] = null;
+      return { url: folder + "bootstrap-feature-scene3d-" + key + ".js", integrity: "" };
+    }
     const entry = entries[key];
     if (!entry) return null;
-    const url = entry[0].includes("/") ? entry[0] : index.slice(0, index.lastIndexOf("/") + 1) + entry[0];
+    const url = entry[0].includes("/") ? entry[0] : folder + entry[0];
     return { url, integrity: entry[1] };
   });
 }

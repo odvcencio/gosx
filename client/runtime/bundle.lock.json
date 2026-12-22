@@ -907,8 +907,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "2cba4faa246f5843d9085104b597f6ca731de5ea0805aead1f7a4ce21c9ec794",
-      "size": 675563,
+      "sha256": "a01c93066b30586738528f00e17bab0226f1ecab42e431b3da71f43ed16ce628",
+      "size": 675714,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -986,8 +986,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "a95e347e459024032ec6996e24a7497c48c7fe001f6a3d4f3da2ba21f29c575d",
-      "size": 2585839,
+      "sha256": "6e2a75afe8514eeaeef03dfbcf560036ed0dddbc1a4fc57450830b002f9a7c58",
+      "size": 2585990,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1177,7 +1177,7 @@
     "client/js/bootstrap-src/05a-audio-mixer.ts": "13b613e13e041dae17813db02d74cf79e7dde3ca9a8c373b636d00e9704b8212",
     "client/js/bootstrap-src/06-motion-core.ts": "be8e7bbee70a886323bf7294de59b2be2009fe1cca89c46ad3dcf5292ee2090b",
     "client/js/bootstrap-src/10-runtime-primitives.ts": "bbc673fd3da6934ece7e0940a385b6f71c0abe76b197e62e96ee4c64f6effb61",
-    "client/js/bootstrap-src/10-runtime-scene-core.ts": "4aa9692395429bd66e30513a6ee5cbfef1c614707182b84fbd910c8415f4961f",
+    "client/js/bootstrap-src/10-runtime-scene-core.ts": "3c2f0ffd027afa54ee00cb2bcb5aa9e09065b553a0cc0f46faddedd7a67f8c86",
     "client/js/bootstrap-src/10-runtime-scene-utils.ts": "b7f7f1223eb3a6790997c7282bf44e4ad520e1c97f5a7c65958bb3cc259a9123",
     "client/js/bootstrap-src/11-scene-base64.ts": "49ea262182b7ba288a410cbd0d158b1264c1edd0b369202a767fc56015e5d70d",
     "client/js/bootstrap-src/11-scene-math.ts": "1f8bee557cfc76a5b485624e3c31692337beb6208df1bbefde4dabde80861dba",
@@ -1461,7 +1461,7 @@
     "client/runtime/scene3d/residency.ts": "dd14c39d3b35b35e4f53db81c177521b5339c0a7af3b51aca1d4fbf642258856",
     "client/runtime/scene3d/ribbon.ts": "11fb444095d35669d882813d5e2dd46c160dd2abc2c9e1a6888aba74508b8e9a",
     "client/runtime/scene3d/sab-transform-ring.mts": "ee2bba9238e5dfd6d5907da510b6a3fc1a83705c9b35f72163e3dd21d5570a4c",
-    "client/runtime/scene3d/script-loader.ts": "45b6c9f874c93863f14a9138f1ba198772343b4de1407e4837071d39fb477290",
+    "client/runtime/scene3d/script-loader.ts": "961679ad02e196180d59231d70e69b2bbb13c13c588e512cb8a4093c09fa4025",
     "client/runtime/scene3d/selena-effect-bridge.ts": "7dd33414ead0b88f2e807fe12cb455fb5c4062504019f9fae8a47e94884dfd6d",
     "client/runtime/scene3d/selena-effect-entry.ts": "d1a702bcc1cf9031c6f36f2cf4a66fc25ce4cfc22fa3ad87a7312e62a27fddea",
     "client/runtime/scene3d/selena-effect-wgpu.mts": "b259bdb6180fb8d26bd9818860a9f3a356be129032be1a307327c049eab0c203",
