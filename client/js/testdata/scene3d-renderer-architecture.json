@@ -1063,7 +1063,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@2735:3",
+      "name": "drawPointsEntries@2736:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -1072,7 +1072,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@3093:3",
+      "name": "drawBoardLabels@3094:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,

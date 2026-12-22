@@ -417,6 +417,44 @@ test("an agent that left its batch still skins, as a batch of one", async () => 
   assert.deepEqual(Array.from(draws, (d) => d.instanceCount).sort(), [1, 5]);
 });
 
+// The size and cull mode of each color draw of six agents.
+async function crowdCullModes(options: any, change: (agents: any[]) => void): Promise<string[]> {
+  const harness = await setup();
+  const { agents, atlas } = crowd(harness.api, 6, options);
+  change(agents);
+  harness.renderer.prepareCrowdAtlas(atlas);
+  await draw(harness, bundleOf(harness.api, agents, options));
+  const passes = mainRenderPasses(harness.fake);
+  const draws = passes[passes.length - 1].draws.filter((d: any) => d.pipeline && /^gosx-crowd-color-/.test(d.pipeline.desc.label));
+  return Array.from(draws, (d: any) => d.instanceCount + " " + d.pipeline.desc.primitive.cullMode).sort();
+}
+
+test("a crowd skips back faces unless its material shows both sides or an agent is mirrored", async () => {
+  const mirror = (agent: any) => {
+    agent.parentMatrix[0] = -1;
+    if (agent._crowdMotion) agent._crowdMotion.record[6] = agent._crowdMotion.record[16] = -1;
+  };
+  for (const motion of [false, true]) {
+    assert.deepEqual(await crowdCullModes({ motion }, () => {}), ["6 back"]);
+    assert.deepEqual(await crowdCullModes({ motion }, (agents) => agents.forEach((agent) => { agent.doubleSided = true; })), ["6 none"]);
+    assert.deepEqual(await crowdCullModes({ motion }, (agents) => mirror(agents[3])), ["6 none"]);
+  }
+  // Agents that left their batch together keep the flag too.
+  assert.deepEqual(await crowdCullModes({}, (agents) => {
+    for (const agent of [agents[2], agents[4]]) Object.assign(agent, { color: "#5fb0d9", doubleSided: true });
+  }), ["2 none", "4 back"]);
+});
+
+test("a crowd's shadow draws keep both sides", async () => {
+  const harness = await setup();
+  const { agents, atlas } = crowd(harness.api, 6, { shadows: true });
+  harness.renderer.prepareCrowdAtlas(atlas);
+  const light = { kind: "directional", directionX: 0.3, directionY: -1, directionZ: -0.4, intensity: 1, castShadow: true, color: "#ffffff", shadowSize: 256 };
+  await draw(harness, bundleOf(harness.api, agents, { lights: [light] }));
+  const shadow = harness.fake.state.renderPipelines.find((p: any) => p.desc.label === "gosx-crowd-shadow-pose");
+  assert.equal(shadow.desc.primitive.cullMode, "none");
+});
+
 test("gpuDriven culls the camera view on the GPU and draws the survivors indirectly", async () => {
   const harness = await setup({ device: { timestampQuery: false } });
   const { agents, atlas } = crowd(harness.api, 200);

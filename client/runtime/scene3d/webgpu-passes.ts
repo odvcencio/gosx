@@ -2209,6 +2209,7 @@
     wgpuRequirePipeline,
       bindAttribute: function(pass: any, slot: number, obj: any, key: string, components: number) { return webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, slot, obj, key, components); },
       bindIndex: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj); },
+      doubleSided: function(record: any, materials: any) { return wgpuObjectIsDoubleSided(record, materials[sceneNumber(record.materialIndex, 0)]); },
       materialGroup: function(record: any, materials: any) {
         var index = sceneNumber(record.materialIndex, 0);
         return webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, index, materials[index] || null, !!record.receiveShadow, false, function(m: any, r: any, o: any) { return createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, m, r, o); });

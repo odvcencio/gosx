@@ -497,7 +497,8 @@ function sceneWebGPUCrowdAgentRecord(object: any, serial: number): any {
 
 // hooks: bindAttribute(pass, slot, record, key, components) and
 // bindIndex(pass, record) bind the retained geometry of a batch record;
-// materialGroup(record, materials) returns its material bind group.
+// materialGroup(record, materials) returns its material bind group and
+// doubleSided(record, materials) says whether its back faces show.
 function sceneWebGPUCrowdSlotLayouts(): any[] {
   return [
     { arrayStride: 4, stepMode: "instance", attributes: [{ format: "uint32", offset: 0, shaderLocation: 4 }] },
@@ -506,11 +507,21 @@ function sceneWebGPUCrowdSlotLayouts(): any[] {
   ];
 }
 
-// Color and shadow share layout lifetime, topology and depth policy.
-function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string): any {
+// A negative scale mirrors an agent and turns its faces around. rows holds a
+// motion record (two poses, each with its scale) or a column-major matrix.
+function sceneWebGPUCrowdMirrored(rows: any, at: number, motion: boolean): boolean {
+  if (motion) return rows[at + 6] * rows[at + 7] * rows[at + 8] < 0 || rows[at + 16] * rows[at + 17] * rows[at + 18] < 0;
+  return rows[at] * (rows[at + 5] * rows[at + 10] - rows[at + 6] * rows[at + 9])
+    - rows[at + 4] * (rows[at + 1] * rows[at + 10] - rows[at + 2] * rows[at + 9])
+    + rows[at + 8] * (rows[at + 1] * rows[at + 6] - rows[at + 2] * rows[at + 5]) < 0;
+}
+
+// Color and shadow share layout lifetime, topology and depth policy. Color
+// draws skip back faces, as the other mesh paths do, unless bothSides is set.
+function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string, bothSides?: boolean): any {
   const mode = !shadow && (blendMode === "alpha" || blendMode === "additive") ? blendMode : "opaque";
   const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "");
-  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0);
+  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) + (bothSides ? "|ds" : "");
   if (pipelines[key]) return pipelines[key];
   return pipelines[key] = wgpuCreateValidatedPipeline(device, "render", {
     label: "gosx-crowd-" + name,
@@ -522,7 +533,7 @@ function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipeli
     },
     fragment: shadow ? { module: module("shadow-fragment", WGSL_SHADOW_FRAGMENT), entryPoint: "fragmentMain", targets: [] }
       : sceneWebGPUColorFragment(module("color-fragment", WGSL_PBR_FRAGMENT), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode)),
-    primitive: { topology: "triangle-list", cullMode: "none", frontFace: "ccw" },
+    primitive: { topology: "triangle-list", cullMode: shadow || bothSides ? "none" : "back", frontFace: "ccw" },
     multisample: { count: shadow ? 1 : Math.max(1, target.sampleCount) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: shadow || mode === "opaque", depthCompare: "less-equal" },
   });
@@ -686,7 +697,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
         resync = true;
       }
       const members = record.crowdMembers;
-      if (resync) state.flags.fill(1, 0, count);
+      if (resync) { state.flags.fill(1, 0, count); state.mirrored = false; }
       const spans = !resync && ranges ? ranges.length : 2;
       for (let r = 0; r < spans; r += 2) {
         const from = !resync && ranges ? Math.max(0, ranges[r]) : 0;
@@ -696,6 +707,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
           if (resync || motion.dirty) {
             state.packed.set(motion.record, i * stride);
             state.flags[i] = 1;
+            if (!state.mirrored) state.mirrored = sceneWebGPUCrowdMirrored(motion.record, 0, true);
             motion.dirty = false;
           }
         }
@@ -709,6 +721,8 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       }
       state.flags.fill(0, 0, count);
     } else {
+      state.mirrored = false;
+      for (let i = 0; i < count && !state.mirrored; i++) state.mirrored = sceneWebGPUCrowdMirrored(record.crowdTransforms, i * 16, false);
       device.queue.writeBuffer(state.agents, 0, record.crowdTransforms, 0, count * 16);
       device.queue.writeBuffer(state.poses, 0, record.crowdPoses, 0, count * 3);
       counters.uploads += 2;
@@ -854,7 +868,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     let state = batches.get(record.id);
     if (!state) {
       state = { id: record.id, params: null, agents: null, poses: null, tints: null, tinted: false, colorGen: -1, identity: null, visible: null, visibility: null, capacity: 0,
-        motion: false, count: 0, shape: -1, uploadedRevision: -1, packed: null, flags: null, group: null, cullGroup: null };
+        motion: false, mirrored: false, count: 0, shape: -1, uploadedRevision: -1, packed: null, flags: null, group: null, cullGroup: null };
       batches.set(record.id, state);
     }
     const atlas = prepareAtlas(record.crowdAtlas);
@@ -916,11 +930,11 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
   // bind: which list of survivors a draw reads. Slot 0 is the early camera
   // list, 1 the late camera list, 2 and 3 the two shadow lights.
-  function drawBatch(pass: any, state: any, slot: number, shadow: boolean): boolean {
+  function drawBatch(pass: any, state: any, slot: number, shadow: boolean, bothSides?: boolean): boolean {
     const record = state.record;
     const motion = state.motion;
     const indexed = record.vertices && record.vertices.indices instanceof Uint32Array && record.vertices.indices.length >= 3;
-    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass));
+    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass, bothSides));
     pass.setPipeline(pipeline);
     pass.setBindGroup(shadow ? 1 : 2, state.group);
     const attributes = shadow ? [["positions", 3, 0]] : [["positions", 3, 0], ["normals", 3, 1], ["uvs", 2, 2], ["tangents", 4, 3]];
@@ -950,7 +964,9 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       const state = frameBatches[i];
       if (state.hidden) continue;
       pass.setBindGroup(1, hooks.materialGroup(state.record, materials), [0]);
-      if (drawBatch(pass, state, slot, false)) { drawn += 1; counters.draws += 1; }
+      const parent = state.record.crowdParentMatrix;
+      const bothSides = state.mirrored || Boolean(parent && sceneWebGPUCrowdMirrored(parent, 0, false)) || hooks.doubleSided(state.record, materials);
+      if (drawBatch(pass, state, slot, false, bothSides)) { drawn += 1; counters.draws += 1; }
     }
     return drawn;
   }
@@ -1197,7 +1213,7 @@ function wgpuCrowdCoalesceGroup(id: string, group: any[], serial: number): any {
   }
   return { id, _crowdBatch: true, _crowdAgent: false, crowdMotion: false, crowdMembers: group, crowdAtlas: skin.atlas, crowdClipTable: skin.clipTable || null,
     crowdTransforms: transforms, crowdPoses: poses, crowdColors: colors, crowdRevision: serial, crowdShape: n, crowdColorGen: serial, instanceCount: n,
-    directVertices: first.directVertices, vertices: first.vertices, vertexCount: first.vertexCount, materialIndex: first.materialIndex, material: first.material, materialId: first.materialId, renderPass: first.renderPass || "opaque", castShadow: first.castShadow === true, bounds };
+    directVertices: first.directVertices, vertices: first.vertices, vertexCount: first.vertexCount, materialIndex: first.materialIndex, material: first.material, materialId: first.materialId, renderPass: first.renderPass || "opaque", castShadow: first.castShadow === true, doubleSided: first.doubleSided === true, bounds };
 }
 function wgpuCrowdChunkBatch(record: any, limits: any, out: any[]): void {
   const total = record.instanceCount, motion = record.crowdMotion === true;
@@ -1222,7 +1238,7 @@ function wgpuCrowdGatherRecords(bundle: any, serial: number, limits: any, record
       if (o.instanceCount > 0 && o.crowdAtlas) wgpuCrowdChunkBatch(o, limits, records);
     }
     else if (o._crowdSkin && o._crowdSkin.atlas && !o.skin && o.directVertices) {
-      const k = (o.materialIndex != null ? o.materialIndex : o.materialId || "") + "|" + (o.renderPass || "opaque") + "|" + (o.castShadow ? 1 : 0) + "|" + (o.vertexCount || 0) + "|" + (o._crowdSkin.batchID || "");
+      const k = (o.materialIndex != null ? o.materialIndex : o.materialId || "") + "|" + (o.renderPass || "opaque") + "|" + (o.castShadow ? 1 : 0) + "|" + (o.doubleSided ? 1 : 0) + "|" + (o.vertexCount || 0) + "|" + (o._crowdSkin.batchID || "");
       skinGroups ||= new Map();
       let g = skinGroups.get(k);
       if (!g) { g = []; skinGroups.set(k, g); }
