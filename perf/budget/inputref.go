@@ -280,17 +280,17 @@ func validateInputAt(value, raw any, pointer string) error {
 		}
 	}
 	kind := "null"
-	switch value.(type) {
+	switch value := value.(type) {
 	case string:
 		kind = "string"
 	case bool:
 		kind = "boolean"
 	case json.Number:
 		kind = "integer"
-		if _, err := value.(json.Number).Int64(); err != nil {
+		if _, err := value.Int64(); err != nil {
 			kind = "number"
 			// Public sampling seeds use the full uint64 domain.
-			if _, err := strconv.ParseUint(string(value.(json.Number)), 10, 64); err == nil {
+			if _, err := strconv.ParseUint(string(value), 10, 64); err == nil {
 				kind = "integer"
 			}
 		}

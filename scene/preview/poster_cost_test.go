@@ -1,7 +1,6 @@
 package preview_test
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -55,10 +54,10 @@ func BenchmarkPosterCost(b *testing.B) {
 			b.ReportMetric(float64(bytesOut)/1024, "KiB")
 			b.ReportMetric(float64(render.Microseconds())/runs/1000, "render-ms")
 			b.ReportMetric(float64(encode.Microseconds())/runs/1000, "encode-ms")
-			b.Log(fmt.Sprintf("%s: %d bytes (%.1f KiB), render %.2f ms, encode %.2f ms",
+			b.Logf("%s: %d bytes (%.1f KiB), render %.2f ms, encode %.2f ms",
 				size.name, bytesOut, float64(bytesOut)/1024,
 				float64(render.Microseconds())/runs/1000,
-				float64(encode.Microseconds())/runs/1000))
+				float64(encode.Microseconds())/runs/1000)
 		})
 	}
 }

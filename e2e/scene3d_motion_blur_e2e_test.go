@@ -40,12 +40,6 @@ import (
 	"m31labs.dev/gosx/scene"
 )
 
-// motionBlurScene is a row of white boxes, optionally with one box circling the origin, and an optional
-// MotionBlur effect. Ambient light keeps the flat boxes visible on both backends.
-func motionBlurScene(t *testing.T, blur bool, orbiter bool) string {
-	return motionBlurSceneQuality(t, blur, orbiter, scene.MotionBlurMedium)
-}
-
 func motionBlurSceneQuality(t *testing.T, blur bool, orbiter bool, quality scene.MotionBlurQuality) string {
 	t.Helper()
 	nodes := []scene.Node{}

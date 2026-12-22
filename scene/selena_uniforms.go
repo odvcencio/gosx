@@ -198,17 +198,6 @@ func selenaLayoutFieldMap(layout bindings.Layout) map[string]bindings.Field {
 	return out
 }
 
-func normalizeSelenaUniformForLayout(layout bindings.Layout, name string, value any) (any, error) {
-	if field, ok := selenaLayoutFieldMap(layout)[name]; ok {
-		n, err := normalizeSelenaUniformValueForField(field, value)
-		if err != nil {
-			return nil, fmt.Errorf("uniform %s: %w", name, err)
-		}
-		return n, nil
-	}
-	return normalizeSelenaUnknownUniformValue(value)
-}
-
 func normalizeSelenaUniformsForLayout(layout bindings.Layout, values map[string]any) (map[string]any, error) {
 	fields := selenaLayoutFieldMap(layout)
 	out := make(map[string]any, len(values))

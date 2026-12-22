@@ -800,30 +800,6 @@ func computeVertexNormals(positions []float32, indices []uint32) []float32 {
 	return out
 }
 
-func dominantMaterial(mats []uint32) uint32 {
-	if len(mats) == 0 {
-		return 0
-	}
-	counts := make(map[uint32]int)
-	for _, m := range mats {
-		counts[m]++
-	}
-	keys := make([]uint32, 0, len(counts))
-	for k := range counts {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	bestID := keys[0]
-	bestCount := -1
-	for _, k := range keys {
-		if counts[k] > bestCount {
-			bestCount = counts[k]
-			bestID = k
-		}
-	}
-	return bestID
-}
-
 func computeClusterDigest(c HLODCluster) string {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(c.ID))

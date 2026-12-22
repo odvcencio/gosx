@@ -40,6 +40,7 @@ func TestAwaitPromiseContextResolvedRejectedAndInvalid(t *testing.T) {
 	if _, err := AwaitPromiseContext(ctx, js.Undefined()); err == nil {
 		t.Fatal("undefined promise accepted")
 	}
+	//lint:ignore SA1012 a nil context must be rejected
 	if _, err := AwaitPromiseContext(nil, js.Undefined()); err == nil {
 		t.Fatal("nil context accepted")
 	}

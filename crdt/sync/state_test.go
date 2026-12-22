@@ -127,8 +127,8 @@ func TestStatePeerBloomIsClonedAndQueryable(t *testing.T) {
 	if !state.PeerMayHave(hash) {
 		t.Fatal("expected peer bloom to report inserted hash")
 	}
-	filter = NewBloomFilterForHashes([][32]byte{hashByte(9)})
-	if !state.PeerMayHave(hash) {
+	filter.Add(hashByte(9))
+	if state.PeerMayHave(hashByte(9)) {
 		t.Fatal("expected peer bloom to be cloned")
 	}
 	state.MarkPeerBloom(nil)

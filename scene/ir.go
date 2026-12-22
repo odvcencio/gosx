@@ -1674,31 +1674,13 @@ func vector3ListToIR(points []Vector3) []IRVector3 {
 	}
 	out := make([]IRVector3, 0, len(points))
 	for _, point := range points {
-		out = append(out, IRVector3{X: point.X, Y: point.Y, Z: point.Z})
+		out = append(out, IRVector3(point))
 	}
 	return out
 }
 
 func emitterToIR(emitter ParticleEmitterIR) IRParticleEmitter {
-	return IRParticleEmitter{
-		Kind:      emitter.Kind,
-		X:         emitter.X,
-		Y:         emitter.Y,
-		Z:         emitter.Z,
-		RotationX: emitter.RotationX,
-		RotationY: emitter.RotationY,
-		RotationZ: emitter.RotationZ,
-		SpinX:     emitter.SpinX,
-		SpinY:     emitter.SpinY,
-		SpinZ:     emitter.SpinZ,
-		Radius:    emitter.Radius,
-		Rate:      emitter.Rate,
-		Lifetime:  emitter.Lifetime,
-		Arms:      emitter.Arms,
-		Wind:      emitter.Wind,
-		Scatter:   emitter.Scatter,
-		Once:      emitter.Once,
-	}
+	return IRParticleEmitter(emitter)
 }
 
 func forcesToIR(forces []ParticleForceIR) []IRParticleForce {
@@ -1707,33 +1689,13 @@ func forcesToIR(forces []ParticleForceIR) []IRParticleForce {
 	}
 	out := make([]IRParticleForce, 0, len(forces))
 	for _, force := range forces {
-		out = append(out, IRParticleForce{
-			Kind:      force.Kind,
-			Strength:  force.Strength,
-			X:         force.X,
-			Y:         force.Y,
-			Z:         force.Z,
-			Frequency: force.Frequency,
-		})
+		out = append(out, IRParticleForce(force))
 	}
 	return out
 }
 
 func particleMaterialToIR(material ParticleMaterialIR) IRParticleMaterial {
-	return IRParticleMaterial{
-		Color:        material.Color,
-		ColorEnd:     material.ColorEnd,
-		Style:        material.Style,
-		Size:         material.Size,
-		SizeEnd:      material.SizeEnd,
-		Opacity:      material.Opacity,
-		OpacityEnd:   material.OpacityEnd,
-		BlendMode:    material.BlendMode,
-		Attenuation:  material.Attenuation,
-		MinPixelSize: material.MinPixelSize,
-		MaxPixelSize: material.MaxPixelSize,
-		SoftDistance: material.SoftDistance,
-	}
+	return IRParticleMaterial(material)
 }
 
 func derefFloat64(value *float64) float64 {

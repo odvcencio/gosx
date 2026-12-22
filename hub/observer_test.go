@@ -36,6 +36,7 @@ func (o *observedHub) ClientConnected(h *Hub, c *Client, _ *http.Request) {
 	// Reenter APIs that acquire h.mu and c.mu: dispatch must hold neither.
 	h.On("observed", func(*Context) {})
 	c.mu.Lock()
+	//lint:ignore SA2001 taking the lock proves the caller does not hold it
 	c.mu.Unlock()
 	if h.ClientCount() == 0 || h.Presence().Count() == 0 {
 		panic("connection published too early")
@@ -425,9 +426,11 @@ func (o *queueObserver) Message(h *Hub, c *Client, e TrafficEvent) {
 	// Both transport critical sections must be released before dispatch.
 	if c != nil {
 		c.mu.Lock()
+		//lint:ignore SA2001 taking the lock proves the caller does not hold it
 		c.mu.Unlock()
 	}
 	h.mu.Lock()
+	//lint:ignore SA2001 taking the lock proves the caller does not hold it
 	h.mu.Unlock()
 	count := e.Count
 	if count == 0 {
@@ -475,7 +478,8 @@ func TestQueueSamplesAreIndependentAndDropsAlwaysFire(t *testing.T) {
 	for range 192 {
 		c.trySend(nil)
 	}
-	if c.trySend(nil) || c.trySend(nil) || o.drops.Load() != 2 || c.DropStats().Text != 2 {
+	first, second := c.trySend(nil), c.trySend(nil)
+	if first || second || o.drops.Load() != 2 || c.DropStats().Text != 2 {
 		t.Fatal("full queues did not report each loss once")
 	}
 	h.removeClient(c)

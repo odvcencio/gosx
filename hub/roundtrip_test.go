@@ -127,6 +127,7 @@ func (o *transportObserver) ClientDisconnected(_ *Hub, _ *Client, e DisconnectEv
 func (o *transportObserver) RoundTrip(h *Hub, c *Client, d time.Duration) {
 	h.ClientCount()
 	c.mu.Lock()
+	//lint:ignore SA2001 taking the lock proves the caller does not hold it
 	c.mu.Unlock()
 	o.rtt <- d
 }

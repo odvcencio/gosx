@@ -272,7 +272,7 @@ func refClass(zb uint8, d lit2d.DecodedFrame) int {
 			break
 		}
 	}
-	if zb >= 255 {
+	if zb == 255 {
 		return int(d.Header.SkyClass)
 	}
 	best, cls := lit2d.DefaultDepth().Tol, world

@@ -1020,11 +1020,6 @@ func (a *chromeAudit) Entries() []string {
 	return append([]string(nil), a.entries...)
 }
 
-func newChromeContext(t *testing.T, chrome string, timeout time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel, _ := newAuditedChromeContext(t, chrome, timeout)
-	return ctx, cancel
-}
-
 func newAuditedChromeContext(t *testing.T, chrome string, timeout time.Duration) (context.Context, context.CancelFunc, *chromeAudit) {
 	t.Helper()
 	audit := &chromeAudit{}

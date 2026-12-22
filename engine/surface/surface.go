@@ -35,7 +35,6 @@ package surface
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/markup"
@@ -372,7 +371,7 @@ func encodeProps(props any) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("%s", encodeBase64(raw))
+	return string(encodeBase64(raw))
 }
 
 // encodeBase64 base64-encodes src without importing encoding/base64 — this

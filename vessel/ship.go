@@ -90,13 +90,6 @@ func clamp(v, lo, hi float64) float64 {
 	return v
 }
 
-func sign(v float64) float64 {
-	if v < 0 {
-		return -1
-	}
-	return 1
-}
-
 // wrapAngle maps a to (-pi, pi].
 func wrapAngle(a float64) float64 {
 	if a > -pi && a <= pi {

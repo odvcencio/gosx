@@ -1207,16 +1207,6 @@ func compressOpIDRuns(ids []OpID) []OpIDRun {
 	return runs
 }
 
-func expandOpIDRuns(runs []OpIDRun) []OpID {
-	var ids []OpID
-	for _, run := range runs {
-		for i := uint64(0); i < run.Count; i++ {
-			ids = append(ids, OpID{Counter: run.Start + i, Actor: run.Actor})
-		}
-	}
-	return ids
-}
-
 func (d *Doc) newObjectIDLocked() ObjID {
 	d.maxOp++
 	return ObjID(fmt.Sprintf("%s-%d", d.actorID.String(), d.maxOp))

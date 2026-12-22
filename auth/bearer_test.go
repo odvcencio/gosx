@@ -226,7 +226,7 @@ func FuzzParseBearerAuthorization(f *testing.F) {
 			if !validBearerToken(token) {
 				t.Fatalf("accepted invalid credential %q", token)
 			}
-			if strings.IndexAny(token, " \t") >= 0 {
+			if strings.ContainsAny(token, " \t") {
 				t.Fatalf("accepted credential with whitespace %q", token)
 			}
 		}

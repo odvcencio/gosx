@@ -68,7 +68,7 @@ func TestWithOperationContextEffectiveDeadlineAndCancellation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			driverCtx := context.WithValue(context.Background(), driverContextValueKey("driver"), "preserved")
-			driverCancel := func() {}
+			var driverCancel context.CancelFunc
 			if tt.driverTimeout > 0 {
 				driverCtx, driverCancel = context.WithTimeout(driverCtx, tt.driverTimeout)
 			} else {
@@ -77,7 +77,7 @@ func TestWithOperationContextEffectiveDeadlineAndCancellation(t *testing.T) {
 			defer driverCancel()
 
 			parentCtx := context.WithValue(context.Background(), driverContextValueKey("parent"), "external")
-			parentCancel := func() {}
+			var parentCancel context.CancelFunc
 			if tt.parentTimeout > 0 {
 				parentCtx, parentCancel = context.WithTimeout(parentCtx, tt.parentTimeout)
 			} else {

@@ -3,7 +3,6 @@
 package ir
 
 import (
-	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/parser"
@@ -80,5 +79,5 @@ func TestIslandAOTGoTypesRootDifferential(t *testing.T) {
 			})
 		}
 	}
-	t.Log(fmt.Sprintf("root_corpus=%d", len(roots)*len(values)))
+	t.Logf("root_corpus=%d", len(roots)*len(values))
 }
