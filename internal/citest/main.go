@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -186,7 +187,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return errors.New("usage: citest test <unit|race|full-race|ouroboros-race>")
 		}
 		printPlan(stderr, plan)
-		commandArgs := []string{"test"}
+		var commandArgs []string
 		if args[1] != "unit" {
 			commandArgs = append(commandArgs, "-race")
 		}
@@ -208,11 +209,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		commandArgs = append(commandArgs, packages...)
 		fmt.Fprintf(stderr, "citest: running %s tests across %d packages\n", args[1], len(packages))
-		command := exec.Command(goBinary, commandArgs...)
-		command.Stdout = stdout
-		command.Stderr = stderr
-		command.Stdin = os.Stdin
-		if err := command.Run(); err != nil {
+		if err := runGoTest(goBinary, commandArgs, stdout, stderr); err != nil {
 			return fmt.Errorf("%s tests: %w", args[1], err)
 		}
 		return nil
@@ -742,10 +739,7 @@ func runShard(layout shardLayout, index int, goBinary string, flags []string, pk
 	}
 	pattern := "^(" + strings.Join(names, "|") + ")$"
 	fmt.Fprintf(stderr, "citest: %s shard %d runs %d of %d tests/seed corpora\n", layout.name, index, len(names), total)
-	runArgs := append(append([]string{"test"}, flags...), "-run", pattern, pkg)
-	command := exec.Command(goBinary, runArgs...)
-	command.Stdout, command.Stderr, command.Stdin = stdout, stderr, os.Stdin
-	if err := command.Run(); err != nil {
+	if err := runGoTest(goBinary, append(slices.Clone(flags), "-run", pattern, pkg), stdout, stderr); err != nil {
 		return fmt.Errorf("%s shard %d: %w", layout.name, index, err)
 	}
 	return nil
