@@ -3,12 +3,14 @@ package hub
 import (
 	"context"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"m31labs.dev/gosx/crdt"
+	crdtsync "m31labs.dev/gosx/crdt/sync"
 )
 
 // digestCounter counts the digest rounds published for one document and notes
@@ -73,22 +75,56 @@ func (c *oversizeCluster) rounds(n int) {
 	c.wait("digest rounds", func() bool { return c.digests.Load() >= end })
 }
 
+// describe returns what a sync message says about doc: its heads and its filter.
+func (c *oversizeCluster) describe(doc *crdt.Doc, state *crdtsync.State) crdtsync.Message {
+	c.t.Helper()
+	data, _ := doc.GenerateSyncMessage(state)
+	message, err := crdtsync.DecodeMessage(data)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return message
+}
+
+// misleadFilter adds changes to the second node's document until its Bloom
+// filter wrongly claims to hold the missing change.
+func (c *oversizeCluster) misleadFilter(missing [32]byte) {
+	c.t.Helper()
+	state := crdtsync.NewState()
+	for i := range 5000 {
+		c.put(c.big[1], "other", strconv.Itoa(i))
+		if c.describe(c.big[1], state).Bloom.MaybeContains(missing) {
+			return
+		}
+	}
+	c.t.Fatal("no false positive in 5000 changes")
+}
+
 func has(doc *crdt.Doc, key string) bool {
 	_, _, ok := doc.Lookup(crdt.Root, crdt.Prop(key))
 	return ok
 }
 
 func TestRefusedChangeIsNotEncodedAgainForEveryDigest(t *testing.T) {
-	for _, nodes := range []int{2, 4} {
-		t.Run(map[int]string{2: "two nodes", 4: "four nodes"}[nodes], func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		nodes    int
+		misleads bool // the other node's filter wrongly lists the refused change
+	}{{"two nodes", 2, false}, {"four nodes", 4, false}, {"misleading filter", 2, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := tc.nodes
 			c := newOversizeCluster(t, nodes)
 			c.put(c.big[0], "before", "v")
 			c.put(c.big[0], "huge", strings.Repeat("v", 9<<20))
+			refused := c.describe(c.big[0], crdtsync.NewState()).Heads[0]
 			c.put(c.big[0], "after", "v") // depends on huge
 			c.put(c.big[1], "theirs", "v")
 			c.wait("the independent changes", func() bool {
 				return has(c.big[1], "before") && has(c.big[0], "theirs")
 			})
+			if tc.misleads {
+				c.misleadFilter(refused)
+			}
 			c.wait("the refusal", func() bool { return c.hubs[0].BackplaneStatus().Dropped > 0 })
 			c.rounds(3)
 

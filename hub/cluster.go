@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -924,15 +925,15 @@ func (c *cluster) forgetDoc(name string) {
 // generate returns the next sync message for state without the changes that
 // cannot leave this node. A change above maxChange is encoded once per relay
 // state: it and its dependents are then marked as sent in every state before
-// use. peer is the Bloom filter of the node being answered. A node that already
-// holds every oversized change, because its document was replaced, still gets
-// what depends on them.
-func (c *cluster) generate(name string, r *relayState, state *crdtsync.State, peer *crdtsync.BloomFilter) (crdtsync.Message, bool) {
+// use. peer is the message being answered. A node that already holds every
+// oversized change, because its document was replaced, still gets what depends
+// on them. Its Bloom filter can claim so wrongly; it then asks for the change.
+func (c *cluster) generate(name string, r *relayState, state *crdtsync.State, peer *crdtsync.Message) (crdtsync.Message, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	peerHasAll := peer != nil && len(r.oversized) > 0
 	for _, hash := range r.oversized {
-		peerHasAll = peerHasAll && peer.MaybeContains(hash)
+		peerHasAll = peerHasAll && peer.Bloom.MaybeContains(hash) && !slices.Contains(peer.Need, hash)
 	}
 	if !peerHasAll {
 		for hash := range r.held {
@@ -1088,7 +1089,7 @@ func (c *cluster) receiveSync(env Envelope) {
 	if env.Kind == EnvelopeChanges && !lacking {
 		return
 	}
-	decoded, ok := c.generate(env.Key, r, state, message.Bloom)
+	decoded, ok := c.generate(env.Key, r, state, &message)
 	if !ok || (len(decoded.Changes) == 0 && !lacking) {
 		return
 	}
