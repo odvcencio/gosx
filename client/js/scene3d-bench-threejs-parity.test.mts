@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const require = createRequire(import.meta.url);
 const {
@@ -180,7 +181,7 @@ interface BenchEncoderRecord {
 test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU device", async () => {
   const encoders: any[] = [];
   const submits: any[] = [];
-  const harness = await createBoardWebGPUHarness({
+  const harness = await createBoardWebGPUHarness({ modelChunk: true,
     fresh: true,
     fakeDeviceOptions: { renderBundles: true, timestampQuery: true },
     configureDevice(device: any) {
@@ -444,7 +445,7 @@ test("pin source-level Metal >= 10k crowd limits and fixed guards across rendere
   const indirectTS = readRepoFile("client/runtime/scene3d/indirect-instancing.ts");
   const elioTS = readRepoFile("client/runtime/scene3d/elio-graph-compute.ts");
   const webgpuTS = webgpuBundleSrc;
-  const sceneCoreTS = readRepoFile("client/js/bootstrap-src/10-runtime-scene-core.ts");
+  const sceneCoreTS = readSceneCoreSource();
   const workloadsGO = readRepoFile("examples/gosx-docs/app/demos/scene3d-bench/v060_workloads.go");
 
   // 1. Existing docs demo workload baseline remains intact (out of runtime scope).

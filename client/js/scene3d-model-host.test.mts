@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { createRequire } from "node:module"; const { sceneFactoryProbe } = createRequire(import.meta.url)("./scene3d-test-source.ts");
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const read = (name: string) =>
   readFileSync(new URL(`../runtime/scene3d/${name}`, import.meta.url), "utf8");
-const mount = read("mount-webgl.ts");
+const mount = readSceneMountWebGLSource();
 const hydration = read("model-hydration.ts");
 const names = (text: string) =>
   text.split(",").map((part) => part.trim()).filter((part) => /^(host\.)?[A-Za-z_$][\w$]*$/.test(part));

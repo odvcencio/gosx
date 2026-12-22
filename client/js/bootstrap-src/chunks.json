@@ -36,6 +36,7 @@
         "bootstrap-src/10-runtime-scene-utils.ts",
         "../runtime/scene3d/instanced-data.ts",
         "bootstrap-src/10-runtime-scene-core.ts",
+        "bootstrap-src/17c-scene-crowd-batch.ts",
         "bootstrap-src/11-scene-math.ts",
         "bootstrap-src/11-scene-base64.ts",
         "bootstrap-src/11a-scene-decompress.ts",
@@ -141,6 +142,7 @@
         "bootstrap-src/16d-scene-webgl-bridge.ts",
         "../runtime/scene3d/mount-backend.ts",
         "../runtime/scene3d/model-pose-data.ts",
+        "../runtime/scene3d/mount-model-live.ts",
         "../runtime/scene3d/mount-webgl.ts",
         "../runtime/scene3d/model-looks.ts",
         "../runtime/scene3d/mount-quality.ts",
@@ -424,7 +426,6 @@
         "../runtime/scene3d/mount-webgl.ts",
         "../runtime/scene3d/model-looks.ts",
         "../runtime/scene3d/mount-quality.ts",
-        "../runtime/scene3d/overlays.ts",
         "../runtime/scene3d/mount-viewport.ts",
         "../runtime/scene3d/mount-controls.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
@@ -437,8 +438,6 @@
         "../runtime/scene3d/geometry-assets.ts",
         "../runtime/scene3d/mount-lifecycle.ts",
         "../runtime/scene3d/mount-frame-driver.ts",
-        "../runtime/scene3d/offscreen-worker-mirror.ts",
-        "../runtime/scene3d/mount-offscreen.ts",
         "../runtime/scene3d/mount-parts.ts",
         "../runtime/scene3d/mount.ts",
         "bootstrap-src/26d1-feature-scene3d-parts-bridge.ts",
@@ -853,6 +852,10 @@
       "name": "bootstrap-feature-scene3d-model-hydration.js",
       "sourceMap": "debug-only",
       "sources": [
+        "bootstrap-src/26u-feature-scene3d-model-live-prefix.ts",
+        "../runtime/scene3d/mount-model-live.ts",
+        "bootstrap-src/17c-scene-crowd-batch.ts",
+        "bootstrap-src/26u-feature-scene3d-model-live-suffix.ts",
         "../runtime/scene3d/model-hydration.ts"
       ]
     },
@@ -1181,6 +1184,25 @@
         "../runtime/scene3d/water-wakes-wgpu.mts",
         "../runtime/scene3d/water-wakes-bridge.ts",
         "../runtime/scene3d/water-wakes-entry.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-offscreen-host.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26v-feature-scene3d-offscreen-host-prefix.ts",
+        "../runtime/scene3d/offscreen-worker-mirror.ts",
+        "../runtime/scene3d/mount-offscreen.ts",
+        "bootstrap-src/26v-feature-scene3d-offscreen-host-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-overlays.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26t-feature-scene3d-overlays-prefix.ts",
+        "../runtime/scene3d/overlays.ts",
+        "bootstrap-src/26t-feature-scene3d-overlays-suffix.ts"
       ]
     },
     {

@@ -125,13 +125,19 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 		// Every page with a split scene chunk loads these parts from it, so
 		// they are hinted whatever the runtime bootstrap is.
 		if r.bootstrapFeatureScene3dPath != "" {
-			if props.WebGPU && props.NeedsWebGPUPost() {
+			if gpu && !gl && props.NeedsWebGPUPost() { // a scene that allows WebGL2 fetches it from the mount
 				add(r.requiredFeaturePath("scene3d-webgpu-post"), "script")
 			}
 			if props.WebGPU && props.NeedsGPUDrivenHost() {
 				add(r.requiredFeaturePath("scene3d-gpu-driven-host"), "script")
 			}
+			if props.NeedsOffscreenWorker() {
+				add(r.requiredFeaturePath("scene3d-offscreen-host"), "script")
+			}
 			input := props.NeedsSceneInput()
+			if props.NeedsSceneOverlays() {
+				add(r.requiredFeaturePath("scene3d-overlays"), "script")
+			}
 			if input || props.NeedsSceneControls() {
 				add(r.requiredFeaturePath("scene3d-controls"), "script")
 			}

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -5,10 +6,11 @@ import path from "node:path";
 import vm from "node:vm";
 import { transpileScene3DSource } from "./scene3d-test-source.ts";
 import { fileURLToPath } from "node:url";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mountFile = "../runtime/scene3d/mount-webgl.ts";
-const source = fs.readFileSync(path.join(here, mountFile), "utf8");
+const source = readSceneMountWebGLSource();
 const start = source.indexOf("  async function sceneApplyMountedTextureProfile(");
 const end = source.indexOf("  function sceneModelTransform(", start);
 assert.ok(start > 0 && end > start);

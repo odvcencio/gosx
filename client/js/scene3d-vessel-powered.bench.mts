@@ -90,6 +90,8 @@ async function loadEnvironment() {
   const run = source => new Function(...GLOBAL_NAMES, source)(...GLOBAL_NAMES.map(key => key === 'globalThis' ? c : (c[key] !== undefined ? c[key] : globalThis[key])));
   run(H.bootstrapSource);
   await H.flushAsyncWork();
+  // Crowd batching has its own file; in a browser, model loading fetches it first.
+  run(readBuilt('bootstrap-feature-scene3d-model-hydration.js'));
   run(readBuilt('bootstrap-feature-scene3d-animation.js'));
   await H.flushAsyncWork();
   const window = c.window || c;
@@ -107,8 +109,8 @@ function loadFrameRuntime(window) {
   window.document = window.document || {};
   new Function('window', 'document', 'TextDecoder', 'Date', 'Promise', 'setTimeout', transpile(read('client/runtime/scene3d/command-runtime.ts')))(
     window, window.document, TextDecoder, Date, Promise, setTimeout);
-  const webglMount = fs.readFileSync(path.join(root, 'client', 'runtime', 'scene3d', 'mount-webgl.ts'), 'utf8');
-  const writer = section(webglMount, 'function sceneUpdateRigidInstanceMotion(', 'function sceneRigidMembershipModelID(');
+  const modelLive = read('client/runtime/scene3d/mount-model-live.ts');
+  const writer = section(modelLive, 'function sceneUpdateRigidInstanceMotion(', 'function sceneRigidMembershipModelID(');
   const updateRigidMotion = new Function('window', transpile(writer) + '\nreturn sceneUpdateRigidInstanceMotion;')(window);
   return { bridge: window.__gosx_scene3d_command_bridge, updateRigidMotion };
 }

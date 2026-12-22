@@ -497,7 +497,7 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 	// __gosx_stripe left this list when client/js/stripe-bridge.js stopped being
 	// committed: the audit scans client/js/bootstrap-src and client/wasm, and
 	// the bridge's source is client/runtime/host/stripe-bridge.ts.
-	wantFullOnly := []string{"__gosx_bench_exports", "__gosx_current_event", "__gosx_current_handler", "__gosx_loaded_scripts", "__gosx_manifest", "__gosx_mount_late_engine_factory", "__gosx_page_cache", "__gosx_relay_enabled", "__gosx_relay_register_peer", "__gosx_scene3d_apply_instance_stream_frame", "__gosx_scene3d_assets", "__gosx_scene3d_html", "__gosx_scene3d_instance_stream_apply", "__gosx_scene3d_instance_stream_bridge", "__gosx_scene3d_walk_api", "__gosx_stop_island_fanout", "__gosx_submit_action", "__gosx_surface_discover"}
+	wantFullOnly := []string{"__gosx_bench_exports", "__gosx_current_event", "__gosx_current_handler", "__gosx_loaded_scripts", "__gosx_manifest", "__gosx_mount_late_engine_factory", "__gosx_page_cache", "__gosx_relay_enabled", "__gosx_relay_register_peer", "__gosx_scene3d_apply_instance_stream_frame", "__gosx_scene3d_assets", "__gosx_scene3d_html", "__gosx_scene3d_instance_stream_apply", "__gosx_scene3d_instance_stream_bridge", "__gosx_scene3d_offscreen_host_api", "__gosx_scene3d_walk_api", "__gosx_stop_island_fanout", "__gosx_submit_action", "__gosx_surface_discover"}
 	// The shared wave packer and optional query, vessel and walk-surface
 	// authorities extend the full source inventory. Keep the pinned historical
 	// receipt unchanged and explicitly reconcile every added authority name.
@@ -506,6 +506,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 	wantFullOnly = uniqueStrings(append(wantFullOnly,
 		"__gosx_scene3d_hierarchy_api",         // Opt-in shared parent-transform evaluation for animated groups.
 		"__gosx_scene3d_model_preparation_api", // Opt-in mounted model/material preparation authority.
+		"__gosx_scene3d_model_live_api",        // Live patches, poses and crowd batches of hydrated models, in the model chunk.
+		"__gosx_scene3d_overlays_api",          // Stats overlay and inspector, loaded only by scenes that show one.
 		"__gosx_scene3d_neural_mll_api",        // Lazy Q8 inference shared by material, sky, path tracing and splat passes.
 		"__gosx_scene3d_webgpu_pass_timing",    // Opt-in per-pass GPU timestamp diagnostics.
 		"__gosx_scene3d_webgl_taa_readback",    // Test-only velocity readback, gated by render truth.

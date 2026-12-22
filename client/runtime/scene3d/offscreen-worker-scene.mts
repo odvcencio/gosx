@@ -123,7 +123,8 @@ function installSceneWorker(scope: any) {
     async createRenderer(canvas: any, options: any) {
       const realm = installSceneWorkerRealm(scope, options);
       await realm.load(options.coreURL);
-      if (!scope.__gosx_scene3d_worker_host) throw new Error("the scene chunk did not publish its worker host");
+      if (options.hostURL) await realm.load(options.hostURL);
+      if (!scope.__gosx_scene3d_worker_host) throw new Error("the offscreen host chunk did not publish its worker host");
       host = await scope.__gosx_scene3d_worker_host.create(canvas, options, {
         decoder: scope.__gosx_scene3d_worker_host.createDecoder(),
         post(message: any) { scope.postMessage(message); },

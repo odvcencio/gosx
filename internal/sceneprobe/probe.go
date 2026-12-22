@@ -220,7 +220,9 @@ type Probe struct {
 	lazyFlags                                    map[string]bool `json:"-"`
 	MaterialMotionProgram                        json.RawMessage `json:"materialMotionProgram,omitempty"`
 
-	Controls string
+	Controls  string
+	Stats     Presence `json:"stats"`
+	Inspector Presence `json:"inspector"`
 
 	DragToRotate                                                                                          bool
 	PickSignalNamespace, EventSignalNamespace, CursorOutputSignal, SelectionInputSignal, GizmoInputSignal string
@@ -1159,6 +1161,11 @@ func (p *Probe) NeedsSceneControls() bool {
 		return true
 	}
 	return p.ControlZoom || p.HasOptics() || p.Vessel != nil && p.Vessel.NodeID != ""
+}
+
+// NeedsSceneOverlays matches sceneUsesOverlays in mount-parts.ts.
+func (p *Probe) NeedsSceneOverlays() bool {
+	return p != nil && (p.Stats.Truthy || p.Inspector.Truthy)
 }
 
 // NeedsSceneInput reports whether the props ask for picking, object drag or a
