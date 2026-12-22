@@ -358,8 +358,11 @@ async function movingObject(page: any, gpu: boolean, evidence: any) {
           mount[key] = null;
           w[flag] = true;
         }
+        const drawn = h.getFrameStats().completeFrames, stepLimit = performance.now() + 4000;
         await h.applyCommands([{ kind: 2, objectId: "target", data: { x } }]);
-        await next();
+        // Software WebGL draws waiting commands as one frame after a slow one.
+        // Velocity needs a frame for every step, so wait until this one is drawn.
+        do await next(); while (h.getFrameStats().completeFrames === drawn && performance.now() < stepLimit);
       }
       const limit = performance.now() + 4000;
       while (!mount[key] && performance.now() < limit) await next();
