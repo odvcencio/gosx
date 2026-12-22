@@ -756,6 +756,7 @@ var inlineAssets = []output{
 		sourceFile(tailEventDelegationFile),
 		sourceFile(tailIslandDisposeFile),
 		sourceFile(tailHydrationFile),
+		sourceFile("../runtime/host/request.ts"),
 		sourceFile("../runtime/host/island-core.ts"),
 		sourceFile("bootstrap-src/26a-island-core-suffix.ts"),
 	}, requires: []string{hostCompatOutput}},

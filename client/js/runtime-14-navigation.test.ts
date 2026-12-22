@@ -7645,7 +7645,7 @@ test("navigation reuse decision honors a changed litSurface", async () => {
 // with bootstrap-lite to a page with islands needs the selective runtime.
 const documentListenerCount = (env: ReturnType<typeof createContext>, type: string) => (env.document.eventListeners.get(type) || []).length;
 
-function upgradeSite(start: string) {
+function upgradeSite(start: string, options: Record<string, any> = {}) {
   const origin = "http://localhost:3000";
   const docs = new Map();
   const pages = { "/lite": "lite", "/island": "full", "/island-two": "full" };
@@ -7657,7 +7657,7 @@ function upgradeSite(start: string) {
   // The selective runtime asks for its feature by path.
   routes["/gosx/bootstrap-feature-islands.js"] = routes[origin + "/gosx/bootstrap-feature-islands.js"];
   for (const [path, mode] of Object.entries(pages)) routes[origin + path] = { text: path, url: origin + path };
-  const env = createContext({ fetchRoutes: routes, parseHTML: (html: string) => docs.get(html)() });
+  const env = createContext({ ...options, fetchRoutes: routes, parseHTML: (html: string) => docs.get(html)() });
   for (const [path, mode] of Object.entries(pages)) {
     docs.set(path, () => {
       const script = new FakeElement("script", null);
@@ -7667,6 +7667,7 @@ function upgradeSite(start: string) {
       const main = new FakeElement("main", null);
       main.id = path.slice(1) + "-page";
       const body = [main];
+      if (mode === "full" && options.hover) body.push(options.hover);
       if (mode === "lite") {
         // The fake DOM keeps the id of a removed node registered, so the lite
         // page carries an empty manifest to replace the island page's.
@@ -7712,6 +7713,46 @@ test("a lite page upgrades to the selective runtime once and hydrates the island
   assert.equal(site.env.context.__fullLoads, 1);
   assert.deepEqual(site.hydrated(), ["gosx-island-0"]);
 });
+
+// The lite bundle's motion and audio systems must not outlive it beside the
+// full bundle's own.
+test("upgrading from lite leaves no more observers than starting full", async () => {
+  const live = async (start: "lite" | "full") => {
+    const site = upgradeSite(start);
+    await site.boot();
+    await site.go("/island");
+    return site.env.mutationObservers.filter((observer: any) => observer.targets.size > 0).length;
+  };
+  assert.equal(await live("lite"), await live("full"));
+});
+
+// Sound and motion outlive a page: the full bootstrap takes over what the lite
+// one set up instead of starting a second copy of each.
+for (const start of ["lite", "full"] as const) {
+  test("sound and motion survive the move from a " + start + " page to an island page", async () => {
+    const hover = new FakeElement("div", null);
+    hover.setAttribute("data-gosx-motion-program", JSON.stringify({ version: 1, id: "card", signals: [{ id: "over", source: { kind: "hover", selector: "#card" } }] }));
+    const card = new FakeElement("button", null);
+    card.id = "card";
+    hover.appendChild(card);
+    const site = upgradeSite(start, { hover, AudioContext: createFakeAudioContextHarness({}).AudioContext });
+    await site.boot();
+    const gosx = () => site.env.context.__gosx;
+    gosx().audioMixer.setMuted("master", true);
+    await gosx().audio.load("music", "/music.mp3");
+    await gosx().audio.play("music", { loop: true });
+    const scheduler = gosx().motion.scheduler;
+    await site.go("/island");
+    assert.equal(gosx().audioMixer.muted("master"), true, "the visitor's mute setting is kept");
+    assert.equal(gosx().audio.stop("music"), true, "the page can still stop what is playing");
+    assert.equal(gosx().motion.scheduler, scheduler, "one scheduler and one motion engine");
+    assert.equal(site.env.document.getElementById("card").listeners.get("pointerenter")?.length, 1, "the hover program is attached once");
+    const full = upgradeSite("full");
+    await full.boot();
+    await full.go("/island");
+    assert.equal(documentListenerCount(site.env, "gosx:navigate"), documentListenerCount(full.env, "gosx:navigate"));
+  });
+}
 
 test("back to the lite page and forward again keeps the one full runtime", async () => {
   const site = upgradeSite("lite");
