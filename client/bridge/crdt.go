@@ -90,8 +90,17 @@ func (b *CRDTBridge) InitDoc(data []byte) error {
 		b.state = crdtsync.NewState()
 		return nil
 	}
+	return b.loadReplica(data)
+}
+
+// loadReplica loads saved bytes as a new writer. Other browsers may hold the
+// same bytes, and two writers with one actor drop each other's edits.
+func (b *CRDTBridge) loadReplica(data []byte) error {
 	doc, err := crdt.Load(data)
 	if err != nil {
+		return err
+	}
+	if err := doc.RenewActor(); err != nil {
 		return err
 	}
 	b.doc = doc
@@ -194,13 +203,7 @@ func (b *CRDTBridge) LoadDoc(data []byte) error {
 	if len(data) == 0 {
 		return fmt.Errorf("crdt load: empty data")
 	}
-	doc, err := crdt.Load(data)
-	if err != nil {
-		return err
-	}
-	b.doc = doc
-	b.state = crdtsync.NewState()
-	return nil
+	return b.loadReplica(data)
 }
 
 func (b *CRDTBridge) TextToString(text crdt.ObjID) (string, error) {
