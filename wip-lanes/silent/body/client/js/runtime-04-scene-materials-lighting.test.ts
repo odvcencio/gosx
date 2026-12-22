@@ -2077,7 +2077,7 @@ test("a material table reaches the nodes it lists", async () => {
   }, { tier: "full" });
   api.applySceneCommands(state, [{ kind: 9, data: { materials: [{ kind: "flat", color: "#94a3b8", nodes: ["crate"] }] } }]);
 
-  const colors = api.sceneStateObjectsWithMaterials(state).map((object) => object.color);
+  const colors = api.sceneStateObjectsWithMaterials(state).map((object: { color: string }) => object.color);
   assert.equal(colors.join(" "), "#94a3b8 #ffffff");
 });
 

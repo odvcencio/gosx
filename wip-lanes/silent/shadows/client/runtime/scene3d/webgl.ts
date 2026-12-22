@@ -8067,14 +8067,11 @@
         // cascade counts against the shared texture budget BEFORE creating
         // slots, fitting matrices, or rendering depth passes. Authored lights
         // are never modified; light.shadowCascades is only a request.
-        var shadowCandidates = [];
-        // The atlas takes the second sampler, and the lights it holds.
-        var atlasLights = sceneShadowAtlasLights(bundle);
-        for (var li = 0; li < lightArray.length && shadowCandidates.length < (atlasLights ? 1 : 2); li++) {
+        var shadowCandidates = [], atlasLights = sceneShadowAtlasLights(bundle);
+        for (var li = 0; li < lightArray.length && shadowCandidates.length < sceneWebGLShadowSlotCount(atlasLights); li++) {
           var light = lightArray[li];
-          if (!light || !light.castShadow || atlasLights?.[li]) continue;
-          var kind = typeof light.kind === "string" ? light.kind.toLowerCase() : "";
-          var isSpot = kind === "spot";
+          if (!sceneWebGLOwnsShadowSlot(light, atlasLights, li)) continue;
+          var kind = typeof light.kind === "string" ? light.kind.toLowerCase() : "", isSpot = kind === "spot";
           if (kind !== "directional" && !isSpot) continue;
 
           // Validate a spot's one-map projection before it can consume either
@@ -8098,7 +8095,7 @@
           });
         }
 
-        shadowState.maskKey = sceneShadowMaskKey(bundle, textureCache._gosxGeneration.shadowRevision, shadowCandidates.length > 0 || !!atlasLights);
+        shadowState.maskKey = sceneShadowMaskKey(bundle, textureCache._gosxGeneration.shadowRevision, shadowCandidates.length + Number(!!atlasLights) > 0);
         var negotiatedCounts = shadowCandidates.length > 0
           ? scenePBRNegotiateShadowCascades(
               shadowCandidates.map(function (c) { return c.requestedCascades; }),
@@ -8161,11 +8158,7 @@
           }
           shadowLightIndices[staleSlot] = -1;
         }
-        if (atlasLights) {
-          shadowSlots[1] = shadowAtlas.render(sceneWebGLPlanShadowAtlas(atlasLights, bundle.shadowAtlasSize || SCENE_SHADOW_ATLAS_DEFAULT_SIZE, bundle.shadowAtlasMaxPixels || 0, shadowMaxPixels,
-            { camera: cam, view: viewMatrix, aspect, bounds: sceneBounds || (sceneBounds = sceneShadowComputeBounds(bundle)) }),
-          function (record: any, matrix: any) { renderSceneShadowPass(gl, shadowProgram, record, matrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch); });
-        } else shadowAtlas.clear();
+        sceneWebGLShadowAtlasPass(shadowAtlas, atlasLights, shadowSlots, bundle, shadowMaxPixels, { camera: cam, view: viewMatrix, aspect, bounds: sceneBounds }, function (record: any, matrix: any) { renderSceneShadowPass(gl, shadowProgram, record, matrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch); });
       }
 
       // --- Main Render Pass ---
@@ -8353,7 +8346,7 @@
       if (usePostProcessing && postProcessor) {
         var velocityView = postProcessor.temporalMotion(bundle, motionHelpers);
         exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam);
-        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView, sunShadow: sceneWebGLFogSun(shadowSlots[0], bundle.lights?.[shadowLightIndices[0]!]), atlas: shadowSlots[1]?.external ? shadowSlots[1].depthTexture : null });
+        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView, ...sceneWebGLFogShadows(shadowSlots, shadowLightIndices, bundle) });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {
@@ -9061,11 +9054,7 @@
           else { gl.disableVertexAttribArray(ip.attributes.instanceColor); gl.vertexAttrib4f(ip.attributes.instanceColor, 1, 1, 1, 1); }
           sceneBindShadowCutout(gl, shadowState, mask, lightMatrix);
         } else if (authored) {
-          for (const [name, size] of [["uv", 2], ["normal", 3], ["tangent", 4]] as any[]) {
-            const location = ip.attributes[name];
-            if (location >= 0 && bindInstancedVertexAttribute(location, geom[name + "s"], size, [0, 1, 0, 0])) allowed[location] = true;
-          }
-          shadowState.authored.use(authored, material, lightMatrix);
+          shadowState.authored.use(authored, material, lightMatrix, geom, bindInstancedVertexAttribute, allowed);
           shadowState.pendingMask = true;
         } else {
           gl.useProgram(ip.program);

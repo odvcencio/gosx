@@ -1474,40 +1474,7 @@ return rad;
   // Three-band, real SH in world space. Convolve with the diffuse cosine
   // kernel and divide by pi here. Each fragment then needs just two RGB
   // dot-product groups and the x²-y² term, regardless of the probe count.
-  function sceneAddSH(out, c, channel, gain) {
-    var k = Array.isArray(c[0]) ? channel : "xyz"[channel], a = 4 * channel;
-    var l1 = gain * 0.325735008, l2 = gain * 0.273137108;
-    var z2 = sceneNumber(c[6]?.[k], 0) * gain * 0.078847891;
-    out[a] += sceneNumber(c[3]?.[k], 0) * l1;
-    out[a+1] += sceneNumber(c[1]?.[k], 0) * l1;
-    out[a+2] += sceneNumber(c[2]?.[k], 0) * l1;
-    out[a+3] += sceneNumber(c[0]?.[k], 0) * gain * 0.282094792 - z2;
-    out[a+12] += sceneNumber(c[4]?.[k], 0) * l2;
-    out[a+13] += sceneNumber(c[5]?.[k], 0) * l2;
-    out[a+14] += 3 * z2;
-    out[a+15] += sceneNumber(c[7]?.[k], 0) * l2;
-    out[24+channel] += sceneNumber(c[8]?.[k], 0) * gain * 0.136568554;
-  }
-
-  // Turns the packed polynomial about Y, as envRotation turns an environment
-  // image: the value for a normal is the one stored for the rotated normal.
-  function sceneRotateSH(sh, radians) {
-    var c = Math.cos(radians), s = Math.sin(radians);
-    for (var j = 0; j < 3; j++) {
-      var a = 4 * j, x = sh[a], z = sh[a+2];
-      var xy = sh[a+12], yz = sh[a+13], zz = sh[a+14], zx = sh[a+15], w = sh[24+j];
-      sh[a] = c * x - s * z; sh[a+2] = s * x + c * z;
-      var xx = w * c * c + zz * s * s - zx * s * c, level = (xx - w) / 2;
-      sh[a+12] = xy * c - yz * s; sh[a+13] = xy * s + yz * c;
-      sh[a+14] = w * s * s + zz * c * c + zx * s * c - level;
-      sh[a+15] = 2 * s * c * (w - zz) + zx * (c * c - s * s);
-      sh[24+j] = (xx + w) / 2; sh[a+3] += level;
-    }
-  }
-
-  // environment, when given, adds its image lighting coefficients: the diffuse
-  // light while no environment image is drawn.
-  function scenePackProbeSH(out, lights, count, physical, environment) {
+  function scenePackProbeSH(out, lights, count, physical) {
     if (out) out.fill(0);
     for (var i = 0; i < count; i++) {
       var light = lights[i], c = light && light.coefficients;
@@ -1515,23 +1482,24 @@ return rad;
       if (!out) out = new Float32Array(28);
       var tint = sceneColorRGBA(light.color, [1, 1, 1, 1]);
       for (var j = 0; j < 3; j++) {
-        var v = tint[j];
+        var v = tint[j], k = "xyz"[j], a = 4 * j;
         if (physical) v = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-        sceneAddSH(out, c, j, v * sceneNumber(light.intensity, 1));
+        var gain = v * sceneNumber(light.intensity, 1);
+        var l1 = gain * 0.325735008, l2 = gain * 0.273137108;
+        var z2 = sceneNumber(c[6]?.[k], 0) * gain * 0.078847891;
+        out[a] += sceneNumber(c[3]?.[k], 0) * l1;
+        out[a+1] += sceneNumber(c[1]?.[k], 0) * l1;
+        out[a+2] += sceneNumber(c[2]?.[k], 0) * l1;
+        out[a+3] += sceneNumber(c[0]?.[k], 0) * gain * 0.282094792 - z2;
+        out[a+12] += sceneNumber(c[4]?.[k], 0) * l2;
+        out[a+13] += sceneNumber(c[5]?.[k], 0) * l2;
+        out[a+14] += 3 * z2;
+        out[a+15] += sceneNumber(c[7]?.[k], 0) * l2;
+        out[24+j] += sceneNumber(c[8]?.[k], 0) * gain * 0.136568554;
       }
       // WebGL has eight light slots. WebGPU keeps the flag per light and
       // only tests this component for the presence of any coefficients.
       out[27] |= 1 << (i & 7);
-    }
-    var own = environment?.ibl?.sphericalHarmonics;
-    if (Array.isArray(own) && own.length >= 9) {
-      var sh = new Float32Array(28);
-      for (var channel = 0; channel < 3; channel++) sceneAddSH(sh, own, channel, Math.max(0, sceneNumber(environment.envIntensity, 1)));
-      sceneRotateSH(sh, sceneNumber(environment.envRotation, 0));
-      if (!out) out = new Float32Array(28);
-      for (var n = 0; n < 27; n++) out[n] += sh[n];
-      // Bit 8 marks probe light without taking a light slot.
-      out[27] |= 256;
     }
     return out;
   }

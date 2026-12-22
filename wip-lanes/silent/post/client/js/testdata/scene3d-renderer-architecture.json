@@ -1032,7 +1032,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-post.ts",
-      "name": "anonymous@446:14",
+      "name": "anonymous@448:14",
       "lines": 288,
       "cyclomatic": 41,
       "cognitive": 96,

@@ -123,7 +123,7 @@ void main() {
 float hw = max(poolWidth, 0.001), hl = max(poolLength, 0.001), fy = -max(poolHeight, 0.001), ry = max(poolHeight * 2.0 / 12.0, 0.025);
 float radius = clamp(cornerRadius, 0.0, max(0.0, min(hw, hl) - 0.001));
 vec3 wp = vec3(0.0), n = vec3(0.0, 1.0, 0.0); vec2 tile = vec2(0.0);
-int vi = gl_VertexID;
+int vi = gl_VertexID - gl_VertexID % 3 + 2 - gl_VertexID % 3; // wound to match the pool pass's front-face cull
 if (poolShape > 0.5 && radius > 0.0001) {
   if (vi < 132) { int c = vi % 3; vec2 p = c == 0 ? vec2(0.0) : boundary(c == 1 ? (vi / 3 + 1) % 44 : vi / 3, vec2(hw, hl), radius); wp = vec3(p.x, fy, p.y); tile = p * 0.42; }
   else {

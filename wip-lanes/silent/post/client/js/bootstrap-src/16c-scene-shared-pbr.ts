@@ -1725,9 +1725,20 @@ return rad;
     return bg.map(function(value, index) {
       if (index === 3) return value;
       var y = filmic ? value : sceneDecodeSRGB(value), a = c[0] - c[2] * y, b = c[1] - c[3] * y;
-      var x = 2 * c[4] * y / Math.max(1e-6, Math.sqrt(b * b + 4 * a * c[4] * y) + b);
+      var x = mode === "gt" ? sceneInverseGT(y) : 2 * c[4] * y / Math.max(1e-6, Math.sqrt(b * b + 4 * a * c[4] * y) + b);
       return sceneClamp((x + (filmic ? 0.004 : 0)) / Math.max(1e-6, sceneNumber(effect.exposure, 1)), 0, 65504);
     });
+  }
+
+  // gtCurve at contrast 1 is straight up to 0.532, with a toe below 0.22.
+  /** @param {number} y */
+  function sceneInverseGT(y) {
+    var x = y > 0.532 ? 0.532 - 0.468 * Math.log(Math.max(1e-4, 1 - y) / 0.468) : y;
+    for (var i = 0; y < 0.22 && i < 8; i++) {
+      var u = sceneClamp(x / 0.22, 0, 1), t = u * u * (3 - 2 * u);
+      x += y - (0.22 * Math.pow(x / 0.22, 1.33) * (1 - t) + x * t);
+    }
+    return x;
   }
 
   /** @param {*} mount @param {*} state */

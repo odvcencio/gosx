@@ -167,3 +167,14 @@ func TestRenderBundlesAreNotACapabilityCell(t *testing.T) {
 		}
 	}
 }
+
+// TestDeformablesRendererEvidence ties the deformables row to the solver: only
+// the WebGPU renderer runs it.
+func TestDeformablesRendererEvidence(t *testing.T) {
+	evidenceFor(t, FeatureDeformables, BackendWebGPU).
+		needs(webgpuRendererPath, readRenderer(t, webgpuRendererPath), "createDeformableHost?.(", "syncAndStep(").
+		assertAgrees("the deformable host steps in compute passes")
+	evidenceFor(t, FeatureDeformables, BackendWebGL).
+		refutedBy(webglRendererPath, readRenderer(t, webglRendererPath), "createDeformableHost", "syncAndStep(").
+		assertAgrees("WebGL2 has no compute stage and no code runs the solver")
+}

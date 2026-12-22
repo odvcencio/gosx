@@ -103,7 +103,7 @@ export function buildRadianceCascadesConfig(input: Partial<RadianceCascadesConfi
     height,
     baseProbeSpacing: bounded(input.baseProbeSpacing, 1, 0.01, 10000),
     // Fewer rays leave gaps between them that show as rosettes around a light.
-    baseAngularIntervals: Math.floor(bounded(input.baseAngularIntervals, 32, 1, 128)),
+    baseAngularIntervals: Math.floor(bounded(input.baseAngularIntervals, (globalThis as any).__rcExp?.rays ?? 32, 1, 128)),
     branchingFactor: Math.floor(bounded(input.branchingFactor, 2, 2, 8)),
     // Rays may cross the whole picture, so the far cascades keep their own ranges at any size.
     maxRayDistance: bounded(input.maxRayDistance, Math.max(width, height), 0.01, 100000),
@@ -133,7 +133,7 @@ function radianceRayCount(config: RadianceCascadesConfig, cascade: number): numb
 // texture reads. This keeps that under 740, with the probes as close as that
 // allows.
 function radianceBaseSpacing(config: RadianceCascadesConfig): number {
-  let spacing = Math.max(1, Math.ceil(Math.sqrt((40 * config.baseProbeSpacing + 270) / 740)));
+  let spacing = Math.max((globalThis as any).__rcExp?.spacing ?? 1, Math.ceil(Math.sqrt((40 * config.baseProbeSpacing + 270) / 740)));
   const fits = (): boolean => Array.from({ length: config.cascadeCount - 1 }, (_unused: undefined, index: number) => {
     const probes = radianceProbeCount(config, spacing * Math.pow(config.branchingFactor, index + 1));
     const tiles = radianceAtlasTiles(radianceRayCount(config, index + 1));
@@ -208,10 +208,19 @@ const IMAGE: vec2f = vec2f(${float(config.width)}, ${float(config.height)});
 const SPACING: f32 = ${float(interval.probeSpacing)};
 const PROBES: vec2u = ${pair(radianceProbeCount(config, interval.probeSpacing))};
 const TILES: u32 = ${radianceAtlasTiles(interval.sampleCount)[0]}u;${farSource}
+// Adds a thing behind what the ray has already crossed: it shows as far as that
+// is still open. alpha is the share of the ray that is blocked.
+fn behind(found: vec4f, color: vec3f, cover: f32, entry: f32) -> vec4f {
+  let added = (1.0 - found.a) * cover;
+  // Fade out over the far half of the reach: a sharp end would draw a ring.
+  return found + vec4f(color * added * (1.0 - smoothstep(0.5 * REACH, REACH, entry)), added);
+}
 // Light one ray finds in its interval, with what it blocks in alpha.
 fn trace(origin: vec2f, ray: u32) -> vec4f {
   let angle = (f32(ray) + 0.5) * ${float(interval.angularStep)};
   let direction = vec2f(cos(angle), sin(angle));
+  var found = vec4f(0.0);
+  // The thing the ray is inside, if cover is above zero.
   var color = vec3f(0.0);
   var cover = 0.0;
   var entry = 0.0;
@@ -227,9 +236,14 @@ fn trace(origin: vec2f, ray: u32) -> vec4f {
     // holds the ambient and direct light on everything else, which also lets
     // the rays through to the farther cascades.
     let weight = clamp(radianceSample.a, 0.0, 1.0) * clamp((max(radianceSample.r, max(radianceSample.g, radianceSample.b)) - 0.5) * 2.0, 0.0, 1.0);
-    // A ray ends behind the first bright thing it crosses.
     if (weight <= 0.0) {
-      if (cover > 0.0) { break; }
+      if (cover > 0.0) {
+        found = behind(found, color, cover, entry);
+        // Nothing shows through a ray that is fully blocked.
+        if (found.a >= 0.999) { break; }
+        color = vec3f(0.0);
+        cover = 0.0;
+      }
       continue;
     }
     // The thing's brightest sample: those at its edge are mixed with the dark
@@ -241,10 +255,10 @@ fn trace(origin: vec2f, ray: u32) -> vec4f {
       cover = max(cover, weight);
     }
   }
-  // Fade out over the far half of the reach: a sharp end would draw a ring.
-  var found = vec4f(color * cover * (1.0 - smoothstep(0.5 * REACH, REACH, entry)), cover);
+  // The thing the interval ended in; with no cover it adds nothing.
+  found = behind(found, color, cover, entry);
   ${far ? `// Far light arrives only along the rays this interval left open.
-  if (cover < 1.0) { found += farther(origin, ray) * (1.0 - cover); }` : ""}
+  if (found.a < 1.0) { found += farther(origin, ray) * (1.0 - found.a); }` : ""}
   return found;
 }
 @compute @workgroup_size(8, 8, 1)

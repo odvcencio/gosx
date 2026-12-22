@@ -212,7 +212,8 @@
     if (rotLoc) gl.uniform3f?.(rotLoc, camera.rotationX, camera.rotationY, camera.rotationZ);
     if (aspLoc) gl.uniform1f?.(aspLoc, aspect);
     // TAA moves the frame by part of a pixel, and the lines move with it.
-    if (canvas.clipJitter) gl.uniform2f(gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM), "u_jitter"), canvas.clipJitter[0], canvas.clipJitter[1]);
+    const jitter = canvas.clipJitter;
+    if (jitter && (jitter[0] || jitter[1])) gl.uniform2f(gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM), "u_jitter"), jitter[0], jitter[1]);
     if (modeLoc) gl.uniform1f?.(modeLoc, camera.kind === "orthographic" ? 1 : 0);
     if (orthoLoc && gl.uniform4f) {
       const b = sceneOrthographicBounds(camera, canvas.width, canvas.height);
@@ -888,12 +889,12 @@
     "float ox = ((local.x - u_ortho.x) / max(u_ortho.y - u_ortho.x, 0.0001)) * 2.0 - 1.0;",
     "float oy = ((local.y - u_ortho.w) / max(u_ortho.z - u_ortho.w, 0.0001)) * 2.0 - 1.0;",
     "float clipDepth = ((depth - nearDepth) / max(farDepth - nearDepth, 0.0001)) * 2.0 - 1.0;",
-    "return vec4(ox + u_jitter.x, oy + u_jitter.y, clipDepth, 1.0);",
+    "return vec4(ox, oy, clipDepth, 1.0) + vec4(u_jitter, 0.0, 0.0);",
     "}",
     "float focal = 1.0 / tan(radians(u_camera.w) * 0.5);",
     "float rangeInv = 1.0 / (nearDepth - farDepth);",
     "float clipZ = ((nearDepth + farDepth) * rangeInv) * local.z + (2.0 * nearDepth * farDepth * rangeInv);",
-    "return vec4(local.x * focal / max(u_aspect, 0.0001) + u_jitter.x * depth, local.y * focal + u_jitter.y * depth, clipZ, depth);",
+    "return vec4(local.x * focal / max(u_aspect, 0.0001), local.y * focal, clipZ, depth) + vec4(u_jitter * depth, 0.0, 0.0);",
     "}",
     "vec4 projectLegacyPoint(vec3 world) { return projectLegacyLocal(vec3(world.x - u_camera.x, world.y - u_camera.y, world.z - u_camera.z)); }",
   ].join("\n");

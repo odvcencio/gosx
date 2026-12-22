@@ -115,6 +115,22 @@ function sceneShaderWarmupCounts(renderer: any): any {
 // sceneShaderWarmupStep returns the warm-up bundle for this frame, or null.
 // A replacement renderer (WebGPU device loss, WebGL fallback) restarts the
 // warm-up.
+// Builds the pass of a listed post effect before a frame draws it, and hands it
+// to the first slot that asks the pass chunk for one. formats are the WebGPU
+// output formats; WebGL2 has none.
+function sceneWarmupPass(kinds: any, state: any, effect: any, formats?: string[]): void {
+  const kind = effect.kind, host = state.device || state.gl, held = kinds?.[kind];
+  if (!held || held.host === host || Object.values(state).some((e: any) => e && e.kind === kind)) return;
+  const make = held.make || held;
+  try {
+    const pass = make(host);
+    pass.prepare?.(effect, formats);
+    kinds[kind] = Object.assign((other: any) => other === host ? (kinds[kind] = make, pass) : make(other), { host, make });
+  } catch (error: any) {
+    console.warn("[gosx] " + kind + " warm-up:", error && error.message || error);
+  }
+}
+
 function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: any): any {
   const pipelines = props && (props.pipelineWarmup || props.scene?.pipelineWarmup);
   let spec = props && (props.shaderWarmup || (props.scene && props.scene.shaderWarmup));
@@ -162,7 +178,7 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
     state.currentBundle.prepared.pipelineVariantHash += ":" + state.cursor;
     state.currentBundle.warmupState = state;
     // WebGPU lays every draw out for the richest listed material.
-    state.currentBundle.listedMaterials = state.plan.map((entry: any) => sceneObjectMaterialProfile(entry.material || {}));
+    state.currentBundle.listedMaterials = state.plan.map((entry: any) => profile(entry.material || {}));
   }
   sceneShaderWarmupPublish(mount, state, sceneShaderWarmupCounts(renderer));
   sceneShaderWarmupPoll(state);
@@ -260,5 +276,5 @@ function sceneWarmupPipelines(device: any, list: any[]) {
   }
 }
 
-(window as any).__gosx_scene3d_warmup_api = { frame: sceneShaderWarmupStep, settle: sceneShaderWarmupFinish, pipelines: sceneWarmupPipelines };
+(window as any).__gosx_scene3d_warmup_api = { frame: sceneShaderWarmupStep, settle: sceneShaderWarmupFinish, pipelines: sceneWarmupPipelines, effect: sceneWarmupPass };
 })();

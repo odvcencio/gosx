@@ -19,8 +19,9 @@ func flat(color string) scene.Material {
 // on black.
 func outputScene(change func(*scene.Props)) scene.Props {
 	p := scene.Props{
-		Background: "#000000",
-		Camera:     scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 50, Near: 0.1, Far: 50},
+		Background:  "#000000",
+		MSAASamples: 4, // a software GPU gets no antialiasing by default
+		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 50, Near: 0.1, Far: 50},
 		Graph: scene.NewGraph(scene.Mesh{
 			ID: "cube", Geometry: scene.CubeGeometry{Size: 1.6},
 			Rotation: scene.Euler{X: 0.4, Y: 0.5, Z: 0.3}, Material: flat("#ffffff"),

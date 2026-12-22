@@ -39,6 +39,7 @@ var corroborationIndex = map[Feature]corroborationEntry{
 	FeatureComputeParts:              {"computeparticles_test.go", "FeatureComputeParts"},
 	FeatureGPUCull:                   {"gpucull_test.go", "FeatureGPUCull"},
 	FeatureGPUDrivenBatches:          {"gpucull_test.go", "FeatureGPUDrivenBatches"},
+	FeatureDeformables:               {"gpucull_test.go", "FeatureDeformables"},
 	FeatureWaterSim:                  {"watersim_test.go", "FeatureWaterSim"},
 	FeatureWaterObjectTexturePass:    {"water_shadow_test.go", "FeatureWaterObjectTexturePass"},
 	FeatureWaterObjectMeshShadowPass: {"water_shadow_test.go", "FeatureWaterObjectMeshShadowPass"},

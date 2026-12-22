@@ -162,26 +162,10 @@
     if (!make) return null;
     let entry = state[index];
     if (!entry || entry.kind !== effect.kind) {
-      if (entry && entry.pass) entry.pass.dispose();
-      const warm = state["warm " + effect.kind];
-      entry = state[index] = { kind: effect.kind, pass: warm && warm.pass || make(state.device || state.gl) };
-      if (warm) warm.pass = null; // the slot owns it now
+      if (entry) entry.pass.dispose();
+      entry = state[index] = { kind: effect.kind, pass: make(state.device || state.gl) };
     }
     return entry.pass;
-  }
-
-  // Builds the pass of a listed effect, with its programs, before a frame draws
-  // it. formats are the WebGPU output formats; WebGL2 has none.
-  function prepare(state: any, effect: any, formats?: string[]): void {
-    const make = (state.device ? api.webgpu : api.webgl)?.[effect.kind], key = "warm " + effect.kind;
-    if (!make || state[key] || Object.values(state).some((e: any) => e && e.kind === effect.kind)) return;
-    try {
-      const pass = make(state.device || state.gl);
-      state[key] = { kind: effect.kind, pass };
-      if (pass.prepare) pass.prepare(effect, formats);
-    } catch (error: any) {
-      console.warn("[gosx] " + effect.kind + " warm-up:", error && error.message || error);
-    }
   }
 
   // WebGPU hook: draws the effect from input into output and returns the view
@@ -217,7 +201,7 @@
     mul, invert, frustumPlanes, sphereVisible, parseColor, lightSummary, qualityTier, loadBitmap,
     // Kinds this chunk draws.
     handles: (kind: string): boolean => kind === "decals" || kind === "motionBlur",
-    webgpuRun, webglRun, prepare, dispose: disposeState,
+    webgpuRun, webglRun, dispose: disposeState,
     // Counters for tests and diagnostics: frames each pass drew, and for motion blur whether mover velocity was bound.
     stats: { decals: { frames: 0, visible: 0 }, motionBlur: { frames: 0, moverFrames: 0 } },
     webgpu: {} as any,

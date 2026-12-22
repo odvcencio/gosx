@@ -63,6 +63,7 @@ async function mountPendingModel(renderBeforeModels, options = {}) {
   const renders = [];
   let rendererDisposals = 0;
   env.context.__gosx_scene3d_perf = true;
+  env.context.__gosx_scene3d_webgl_water_api = { create: (factory, gl, canvas, waterProps) => factory(gl, canvas, waterProps.scene) };
   env.context.__gosx_scene3d_webgl_api = {
     createSceneWaterRendererWebGL: () => ({ kind: "webgl", render() {}, dispose() { rendererDisposals++; } }),
     createScenePBRRendererOrFallback: () => ({

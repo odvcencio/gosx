@@ -3642,6 +3642,6 @@ function wgpuUploadEnvironmentSH(uniformState: any, gpuRes: any, device: any, en
   uniformState._envSH = want;
   const sh = uniformState._probeSH ||= wgpuRetainFloatUpload(new Float32Array(28));
   const lights = uniformState._lights || [];
-  scenePackProbeSH(sh.data, lights, Math.min(lights.length, uniformState._lightCapacity), physical, want ? env : null);
+  sh.data.set(sceneEnvironmentSH(lights, Math.min(lights.length, uniformState._lightCapacity), physical, want ? env : null));
   wgpuWriteChangedFloats(device, gpuRes.envUniformBuffer, sh, 28, SCENE_WEBGPU_PROBE_SH_OFFSET);
 }

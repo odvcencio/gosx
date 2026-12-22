@@ -10,7 +10,10 @@ const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+
 function source(name: string): string {
+  if (name === "webgl" || name === "webgpu") return readSceneRendererBackendSrc(name);
   return fs.readFileSync(path.join(here, name), "utf8");
 }
 
@@ -83,7 +86,7 @@ test("model material overrides carry the specular variants of a Selena material"
 });
 
 test("WebGL2 reads override values by @id as WebGPU does", () => {
-  const context = load("../runtime/scene3d/webgl-selena-surface.ts", ["sceneWebGLSelenaEmitOverrides", "sceneWebGLSelenaOverrideVal"], {
+  const context = load("webgl", ["sceneWebGLSelenaEmitOverrides", "sceneWebGLSelenaOverrideVal"], {
     sceneWebGLSelenaSurfaceMeta: (m: any) => m.shaderLayout.surface,
   });
   const spec = { name: "amount", type: "f32", default: 0, id: 7 };
@@ -113,7 +116,7 @@ test("a map whose descriptor names another channel is copied to the sampled one"
 
 test("a data texture entry binds the texture param of the same name", () => {
   const material = { textureDescriptors: { data: { ramp: { uri: "/ramp.png" } } } };
-  for (const [file, name] of [["../runtime/scene3d/webgl.ts", "sceneSelenaTextureURL"], ["../runtime/scene3d/webgpu-helpers.ts", "wgpuSceneSelenaTextureURL"]]) {
+  for (const [file, name] of [["webgl", "sceneSelenaTextureURL"], ["webgpu", "wgpuSceneSelenaTextureURL"]]) {
     const context = load(file, [name], { sceneSelenaMaterialValue: () => undefined, sceneSelenaParseResourceRef: () => null });
     assert.equal(context[name](material, { name: "ramp" }, 0), "/ramp.png", file);
   }

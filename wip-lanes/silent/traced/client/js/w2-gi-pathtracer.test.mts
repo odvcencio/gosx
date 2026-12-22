@@ -676,6 +676,16 @@ test("GI knows its mode names, warns once about others and follows a live Hyster
     gi.dispose();
   }
   assert.equal(warned.length, 1, warned.join("\n"));
+
+  const frame = (hysteresis: number) => {
+    mock.writes.length = 0;
+    api.renderGIFrame({ device: mock.device, width: 32, height: 24, gi: { enabled: true, hysteresis } });
+    const params = mock.writes.find(w => w.data?.byteLength >= 224 && /gi/.test(w.buffer.label) && /params|uniform/.test(w.buffer.label));
+    assert.ok(params, mock.writes.map(w => w.buffer.label).join());
+    return new Float32Array(params.data.buffer || params.data)[39];
+  };
+  near([frame(0.5)!], [0.5], "first frame");
+  near([frame(0.9)!], [0.9], "after a live change");
 });
 
 test("NeuralDenoise without a model says so once", () => {
@@ -688,5 +698,5 @@ test("NeuralDenoise without a model says so once", () => {
   pt.render(mock.device.createCommandEncoder({}));
   assert.equal(warned.length, 1, warned.join("\n"));
   assert.match(warned[0]!, /DenoiseModel/);
-  assert.equal(pt.getStats().neuralDenoise, "failed");
+  assert.match(pt.getStats().neuralError, /DenoiseModel/);
 });

@@ -300,7 +300,6 @@
     "",
     "layout(location=0) out vec4 fragColor;",
     "layout(location=1) out vec4 gosxSpecularOutput;",
-    "float gosxRoughness = 0.5;", // screen-fx.ts reads it for reflections
     "",
     "const float PI = 3.14159265359;",
     "",
@@ -511,7 +510,6 @@
     "        orm = texture(u_roughnessMap, materialUV).rgb; roughness *= orm.g;",
     "    }",
     "    roughness = clamp(roughness, 0.04, 1.0);",
-    "    gosxRoughness = roughness;",
     "    float volumePathLength = volumeThickness(materialUV) * volumeThicknessScale(u_modelMatrix);",
     "",
     "    float metalness = u_metalness;",
@@ -5534,7 +5532,7 @@
       fragmentShader = gl.createShader(gl.FRAGMENT_SHADER);
       if (!vertexShader || !fragmentShader) throw new Error("shader allocation failed");
       gl.shaderSource(vertexShader, vertexSource);
-      const screen = sceneWebGLScreenFX();
+      const screen = (globalThis as any).__gosx_scene3d_screen_fx_api;
       gl.shaderSource(fragmentShader, screen?.source(fragmentSource) ?? fragmentSource);
       gl.compileShader(vertexShader);
       gl.compileShader(fragmentShader);
@@ -5594,7 +5592,7 @@
     state[key] = null;
     if (!state.base && !state.crowd) scenePBRInitialPrograms.delete(gl);
     // screen-fx.ts arrived after this program was built: build one with its outputs.
-    if (record.screen !== sceneWebGLScreenFX()) { scenePBRDisposeInitialProgram(gl, record); return null; }
+    if (record.screen !== (globalThis as any).__gosx_scene3d_screen_fx_api) { scenePBRDisposeInitialProgram(gl, record); return null; }
     return record;
   }
 
@@ -6096,7 +6094,7 @@
 
   function scenePBRCompileShader(gl: WebGL2RenderingContext, type: number, source: string) {
     const shader = gl.createShader(type);
-    gl.shaderSource(shader, type === gl.FRAGMENT_SHADER ? sceneWebGLScreenFX()?.source(source) ?? source : source);
+    gl.shaderSource(shader, type === gl.FRAGMENT_SHADER ? (globalThis as any).__gosx_scene3d_screen_fx_api?.source(source) ?? source : source);
     gl.compileShader(shader);
     if (!scenePBRCompileContext(gl).extension && !gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       const label = type === gl.VERTEX_SHADER ? "vertex" : "fragment";
@@ -6113,7 +6111,7 @@
     var program = gl.createProgram();
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
-    gl.linkProgram(program); sceneWebGLScreenFX()?.track(gl, program);
+    gl.linkProgram(program); (globalThis as any).__gosx_scene3d_screen_fx_api?.track(gl, program);
     const queue = scenePBRCompileContext(gl); queue.total++; // shaderPrograms() counts every link
     if (queue.extension) {
       const record = { program, vertexShader, fragmentShader, label, status: "pending", programInitializers: [] as Array<() => void> };
@@ -8171,7 +8169,7 @@
       var authoredPostEffects = postEffects.length > 0;
       var postFXMaxPixels = typeof bundle.postFXMaxPixels === "number" ? bundle.postFXMaxPixels : 0;
       transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !views;
-      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, sceneWebGLScreenChain(transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects, bundle.environment));
+      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, sceneWebGLScreenChain(transmissionSettings.screen || bundle.environment?.toneMapping === "gt" ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects, bundle.environment));
       const canvasFXAAFallback = !views && scenePBRPostCanvasAntialiasFallback.has(gl) && postEffects.length === 0;
       if (canvasFXAAFallback) {
         postEffects = scenePBRCanvasFXAAEffects;

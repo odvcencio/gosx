@@ -61,7 +61,7 @@
     let instCenter = new Float32Array(0); // x, y, z, radius per sorted instance
     let total = 0;
     let setVersion = 0;
-    let poolSig = new Float64Array(0); // [count, revision] per pool name
+    const poolSig: number[] = []; // [count, revision] per pool name
     let dropped = false;
     let lastPrepared = -1;
     let prepareCached = false;
@@ -84,7 +84,7 @@
       staticRecords = Array.isArray(next.records) ? Float32Array.from(next.records) : new Float32Array(0);
       poolNames = Array.isArray(next.pools) ? next.pools.filter((n: any) => typeof n === "string") : [];
       maxDistance = typeof next.maxDistance === "number" && next.maxDistance > 0 ? next.maxDistance : 120;
-      poolSig = new Float64Array(poolNames.length * 2).fill(-1);
+      poolSig.length = 0;
       setVersion++;
     }
 
@@ -118,7 +118,7 @@
         stores.push(store);
         if (store && store.data) n += Math.min(store.count | 0, (store.data.length / REC) | 0);
       }
-      if (n > MAX_DECALS && !dropped) { dropped = true; console.warn("[gosx] decals: " + n + " placed, only " + MAX_DECALS + " are drawn"); }
+      if (n > MAX_DECALS && !dropped) dropped = !console.warn("[gosx] decals: " + n + " over " + MAX_DECALS);
       n = Math.min(n, MAX_DECALS);
       grow(n);
       let at = 0;

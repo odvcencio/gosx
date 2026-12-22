@@ -50,7 +50,7 @@
     return entry.pass;
   }
 
-  // Builds slot's pass before a frame draws it, as depthfx.ts prepare does.
+  // Builds slot's pass before a frame draws it.
   function prepare(state: any, effect: any, formats?: string[]): void {
     const make = state.device ? api.webgpu : api.webgl;
     if (effect.kind !== "smaa" || !make || state["warm smaa"] || Object.values(state).some((e: any) => e && e.kind === "smaa")) return;

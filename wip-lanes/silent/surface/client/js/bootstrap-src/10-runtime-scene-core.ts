@@ -9067,7 +9067,7 @@
     normalizeSceneLight,
     normalizeSceneObject,
     notifySceneTextureLoaded,
-    sceneGizmoTargetAnchor,
+    sceneGizmoTargetAnchor, sceneGizmoForm, sceneGizmoAxes,
     normalizeSceneSprite,
     normalizeSceneSpriteFit,
     listSceneMaterialProfiles: typeof listSceneMaterialProfiles === "function" ? listSceneMaterialProfiles : undefined,

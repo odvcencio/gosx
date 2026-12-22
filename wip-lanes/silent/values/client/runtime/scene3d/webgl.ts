@@ -10264,5 +10264,5 @@
     uniforms._envSH = want;
     const physical = String(environment?.lightModel || "").trim().toLowerCase() === "physical";
     const count = Array.isArray(lights) ? Math.min(lights.length, 8) : 0;
-    gl.uniform4fv(uniforms.probeSH, scenePackProbeSH(null, lights, count, physical, want ? environment : null) || new Float32Array(28));
+    gl.uniform4fv(uniforms.probeSH, sceneEnvironmentSH(lights, count, physical, want ? environment : null));
   }

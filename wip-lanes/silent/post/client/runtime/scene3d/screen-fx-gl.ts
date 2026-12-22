@@ -63,7 +63,7 @@ void main() {
   float viewRadius = max(0.15, abs(u_projection[2][3] * p.z + u_projection[3][3]) * pixels * texel.y / max(abs(u_projection[1][1]), 0.1));
   float range = viewRadius * max(u_settings.w, 0.05);
   float turn = screenNoise(gl_FragCoord.xy) * PI, jitter = screenNoise(gl_FragCoord.xy + vec2(17.0, 31.0));
-  float visible = 0.0, weight = 0.0;
+  float visible = 0.0, lengths = 0.0, weight = 0.0;
   vec3 bent = normal;
   for (int s = 0; s < slices; s++) {
     float phi = turn + float(s) / float(slices) * PI;
@@ -85,11 +85,12 @@ void main() {
     float open = arc(n - HALF_PI, n) + arc(n + HALF_PI, n);
     float access = clamp((arc(h1, n) + arc(h2, n)) / max(open, 1e-4), 0.0, 1.0);
     visible += access * flatLength;
+    lengths += flatLength;
     weight += access;
     float middle = (h1 + h2) * 0.5;
     bent += normalize(V * cos(middle) + normalize(cross(V, axis)) * sin(middle)) * access;
   }
-  float ao = clamp(1.0 - (1.0 - clamp(visible / float(slices), 0.0, 1.0)) * clamp(u_settings.y, 0.0, 2.0), 0.04, 1.0);
+  float ao = clamp(1.0 - (1.0 - clamp(visible / max(lengths, 1e-4), 0.0, 1.0)) * clamp(u_settings.y, 0.0, 2.0), 0.04, 1.0);
   fragColor = vec4(ao, octEncode(normalize(mix(normal, normalize(bent), clamp(weight / float(slices), 0.0, 1.0)))), 1.0);
 }`;
 

@@ -119,9 +119,9 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "@group(0) @binding(11) var<uniform> atlas: FogAtlas; @group(0) @binding(12) var atlasTex: texture_depth_2d_array;",
     "fn froxelCasterShadow(i: u32, wp: vec3f) -> f32 { let caster = i32(extra.casters[i / 4u][i % 4u]) - 1;",
     "for (var a = 0u; a < min(atlas.lightCount, 16u); a++) { let al = atlas.lights[a]; if (al.lightIndex != caster || al.tileCount == 0u) { continue; }",
-    "var tile = al.tileStart; var from = wp; var bias = atlas.tiles[tile].params.x;",
-    "if (al.kind == 2u) { let d = wp - al.posRange.xyz; let m = abs(d); var face = select(select(4u, 5u, d.z < 0.0), select(2u, 3u, d.y < 0.0), m.y >= m.z); if (m.x >= m.y && m.x >= m.z) { face = select(0u, 1u, d.x < 0.0); } tile += min(face, al.tileCount - 1u); from = mix(al.posRange.xyz, wp, 1.0 - atlas.tiles[tile].params.x); bias = 0.0; }",
-    "let t = atlas.tiles[tile]; let p = t.matrix * vec4f(from, 1.0); if (p.w <= 0.0) { return 1.0; }",
+    "var tile = al.tileStart; var moved = wp; var bias = atlas.tiles[tile].params.x;",
+    "if (al.kind == 2u) { let d = wp - al.posRange.xyz; let m = abs(d); var face = select(select(4u, 5u, d.z < 0.0), select(2u, 3u, d.y < 0.0), m.y >= m.z); if (m.x >= m.y && m.x >= m.z) { face = select(0u, 1u, d.x < 0.0); } tile += min(face, al.tileCount - 1u); moved = mix(al.posRange.xyz, wp, 1.0 - atlas.tiles[tile].params.x); bias = 0.0; }",
+    "let t = atlas.tiles[tile]; let p = t.matrix * vec4f(moved, 1.0); if (p.w <= 0.0) { return 1.0; }",
     "let n = p.xyz / p.w; let uv = vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5); if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || n.z < 0.0 || n.z > 1.0) { return 1.0; }",
     "return textureSampleCompareLevel(atlasTex, shadowSamp, t.uvRect.xy + uv * t.uvRect.zw, 0, n.z - bias); }",
     "return 1.0; }",
@@ -387,7 +387,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       const runComp = (nm: string, pipe: any, bgl: any, cache: VolBGCache, resList: any[], wx: number, wy: number, wz: number) =>
         volRunComputePass(encoder, runCtx, { name: nm, pipeline: pipe, layout: bgl, cache, resources: resList, workgroups: [wx, wy, wz] });
       runComp("cloud-shadow", cloudP, cloudL, bgCloud, ["extra", cloudOutput], Math.ceil(cloudDims[0] / 8), Math.ceil(cloudDims[1] / 8), 1);
-      runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra", cloudOutput, cloudSamp, frame?.shadowAtlas?.uniformBuffer() || noAtlas, frame?.shadowAtlas?.atlasView() || fbSV], gx4, gy4, gz4);
+      runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra", cloudOutput, cloudSamp, ...volAtlasResources(frame, noAtlas, fbSV)], gx4, gy4, gz4);
       runComp("temporal", tP, tL, bgT[hi], [pBuf, rawV, readHist, lSamp, writeHist, "extra"], gx4, gy4, gz4);
       let raymarchSrc = writeHist;
       if (denoiseCfg.enabled) {
@@ -425,7 +425,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
         prevCam ??= [0, 0, 0];
         prevCam[0] = paramFloats[32]!; prevCam[1] = paramFloats[33]!; prevCam[2] = paramFloats[34]!;
         volPackLights(lightFloats, cfg.lights);
-        for (let i = 0; i < 64; i++) extraFloats[VOL_CASTER_AT + i] = cfg.lights?.[i]?.caster || 0;
+        volPackCasters(extraFloats, cfg.lights);
         device.queue.writeBuffer(pBuf, 0, paramFloats);
         device.queue.writeBuffer(lBuf, 0, lightFloats);
         if (volNeedsExtraUniforms(fc, frame, extraFloats)) device.queue.writeBuffer(lBuf, VOL_MAX_LIGHTS * 48, extraFloats);
@@ -629,6 +629,14 @@ let sharedAerialPerspectiveLUT: VolumetricAerialPerspectiveLUTDescriptor | null 
 function volPublishAerialPerspectiveLUT(descriptor: VolumetricAerialPerspectiveLUTDescriptor): void {
   sharedAerialPerspectiveLUT = descriptor;
   if (typeof window !== "undefined") (window as any).__gosx_scene3d_aerial_perspective_lut = descriptor;
+}
+function volPackCasters(extra: Float32Array, lights: VolumetricLightInput[] | undefined): void {
+  for (let i = 0; i < 64; i++) extra[VOL_CASTER_AT + i] = lights?.[i]?.caster || 0;
+}
+// The inject pass's atlas block and texture, or blanks without an atlas.
+function volAtlasResources(frame: VolumetricsFrameInput | undefined, block: any, view: any): any[] {
+  const atlas = frame?.shadowAtlas;
+  return [atlas?.uniformBuffer() || block, atlas?.atlasView() || view];
 }
 function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undefined): void {
   out.fill(0);

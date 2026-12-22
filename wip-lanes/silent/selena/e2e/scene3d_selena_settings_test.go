@@ -149,7 +149,7 @@ func TestScene3DSelenaSettings(t *testing.T) {
 	framed := wire
 	framed.Wireframe = scene.Bool(true)
 
-	backdrop := scene.Mesh{ID: "backdrop", Geometry: scene.BoxGeometry{Width: 4, Height: 3, Depth: 0.1}, Material: scene.FlatMaterial{Color: "#ff0000"}, Position: scene.Vec3(0, 0, -2)}
+	backdrop := scene.Mesh{ID: "backdrop", Geometry: scene.BoxGeometry{Width: 4, Height: 3, Depth: 0.1}, Material: scene.StandardMaterial{Color: "#000000", Emissive: 1, EmissiveColor: &[3]float64{1, 0, 0}}, Position: scene.Vec3(0, 0, -2)}
 	glassy := func(p *scene.Props) {
 		p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.WBOIT{}}}
 	}
@@ -176,7 +176,20 @@ func TestScene3DSelenaSettings(t *testing.T) {
 	// The standard twin of Clay: its linear tint 0.8 is #e7e7e7.
 	clay := scene.StandardMaterial{Color: "#e7e7e7", Roughness: 0.8}
 
+	moved := surface("Clay", func(s *scene.SelenaSurfaceV3Options) {
+		s.Displace = &scene.SelenaVertexDisplacement{
+			GLSL: "vec3 selenaDisplace(vec3 p, vec3 n, vec2 uv, float t) { return p + vec3(1.2, 0.0, 0.0); }",
+			WGSL: "fn selenaDisplace(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, t: f32) -> vec3<f32> { return p + vec3<f32>(1.2, 0.0, 0.0); }",
+		}
+	})
+	gpuDriven := func(material scene.Material) scene.Props {
+		return selenaStage(nil, func(p *scene.Props) { p.GPUDriven = &scene.GPUDriven{} },
+			scene.InstancedMesh{ID: "subject", Count: 1, Geometry: scene.CubeGeometry{Size: 1.4}, Material: material, Positions: []scene.Vector3{{}}})
+	}
+
 	runSettingCases(t, []settingCase{
+		{name: "gpu-driven-displacement", backends: []string{"webgpu"}, without: gpuDriven(surface("Clay", nil)), with: gpuDriven(moved),
+			check: pixelIs(245, 120, "the displaced instance", func(c [3]int) bool { return c[0] > 90 })},
 		{name: "custom-standard-fields", without: selenaStage(plain, nil), with: selenaStage(glowing, nil),
 			check: pixelIs(160, 120, "the green emissive color", greenPixel)},
 		{name: "custom-wireframe", without: selenaStage(framed, nil), with: selenaStage(wire, nil),
@@ -211,7 +224,7 @@ func TestScene3DSelenaSettings(t *testing.T) {
 		}), nil), check: pixelIs(235, 120, "the moved green sphere", greenPixel)},
 		{name: "surface-standard-emissive", without: selenaStage(surface("Cloth", nil), nil), with: selenaStage(surface("Cloth", func(s *scene.SelenaSurfaceV3Options) {
 			s.Standard.Emissive, s.Standard.EmissiveColor = 2, &[3]float64{0, 1, 0}
-		}), nil), check: pixelIs(160, 120, "the green glow", greenPixel)},
+		}), nil), check: pixelIs(160, 120, "the green glow", func(c [3]int) bool { return c[1] > c[0]+80 })},
 		{name: "surface-override-by-id", without: selenaStage(overridden(0), nil), with: selenaStage(overridden(1), nil),
 			check: pixelIs(160, 120, "green", greenPixel)},
 		{name: "surface-transmission", without: selenaStage(surface("Clay", nil), nil, backdrop), with: selenaStage(surface("Glass", nil), nil, backdrop),

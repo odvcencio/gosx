@@ -564,6 +564,7 @@
               currentTexView = outputView;
               break;
             }
+            case SCENE_POST_SSAO: // drawn by the GTAO passes
             default: currentTexView = wgpuPostfxExtendedOrDepthPass(extPost, effect, i, encoder, currentTexView, outputView, { scaledW, scaledH, camera, lights, outputFormat, stats, depthTexView, getPipeline, getParamBuffer, getSSAOLayout, getPostParamsLayout, postCachedBindGroup, bindGroupOwner: postEffectBindGroupOwner(effect, i), linearSampler, fullscreenPass, device, depthFx, atmosphereContext, postChain, index: i }); break;
           }
           wgpuTrackPostPassEffect(stats, currentTexView !== beforeTexView, effect.kind);

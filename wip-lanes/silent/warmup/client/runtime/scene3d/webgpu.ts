@@ -1397,7 +1397,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       SCENE_POST_VIGNETTE, SCENE_POST_FXAA, "smaa"].includes(effect.kind);
   }
   function wgpuDepthFxPass(state: any, effect: any, i: number, ...rest: any[]) { var api = effect.kind === "smaa" ? window.__gosx_scene3d_smaa_api : window.__gosx_scene3d_depthfx_api; return api ? api.webgpuRun(state, effect, i, ...rest) : rest[1]; } // decals, motion blur (depthfx.ts) and SMAA (smaa.ts)
-  function wgpuDepthFxPrepare(state: any, effect: any, formats: string[]) { window.__gosx_scene3d_smaa_api?.prepare?.(state, effect, formats); window.__gosx_scene3d_depthfx_api?.prepare?.(state, effect, formats); }
+  function wgpuDepthFxPrepare(state: any, effect: any, formats: string[]) { window.__gosx_scene3d_smaa_api?.prepare?.(state, effect, formats); window.__gosx_scene3d_warmup_api?.effect?.(window.__gosx_scene3d_depthfx_api?.webgpu, state, effect, formats); }
   function wgpuDepthFxDispose(state: any) { window.__gosx_scene3d_smaa_api?.dispose(state); window.__gosx_scene3d_depthfx_api?.dispose(state); }
   function wgpuPostPipelineName(name: string, canvasVariant: boolean) { return canvasVariant && name !== "present" ? "canvas-" + name : name; }
 

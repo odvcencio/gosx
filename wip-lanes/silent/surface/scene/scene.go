@@ -167,32 +167,32 @@ type Props struct {
 	RequiredCapabilities []string `json:"-"`
 	// Width and Height are the canvas size in CSS pixels and give its aspect
 	// ratio. Unset means 720 by 420.
-	Width                int      `json:"width,omitempty"`
-	Height               int      `json:"height,omitempty"`
-	Label                string   `json:"label,omitempty"`
-	AriaLabel            string   `json:"ariaLabel,omitempty"`
-	Background           string   `json:"background,omitempty"`
-	Controls             string   `json:"controls,omitempty"`
-	Walk                 *Walk    `json:"walk,omitempty"`
-	Vessel               *Vessel  `json:"vessel,omitempty"`
+	Width      int     `json:"width,omitempty"`
+	Height     int     `json:"height,omitempty"`
+	Label      string  `json:"label,omitempty"`
+	AriaLabel  string  `json:"ariaLabel,omitempty"`
+	Background string  `json:"background,omitempty"`
+	Controls   string  `json:"controls,omitempty"`
+	Walk       *Walk   `json:"walk,omitempty"`
+	Vessel     *Vessel `json:"vessel,omitempty"`
 	// AutoRotate turns the camera around ControlTarget, one turn in 30 seconds
 	// times ControlRotateSpeed. It works with orbit controls and without
 	// controls; first-person, fly, walk and vessel cameras ignore it. A drag
 	// holds it, as do a paused scene and reduced motion. The default is false.
-	AutoRotate           *bool    `json:"autoRotate,omitempty"`
-	Responsive           *bool    `json:"responsive,omitempty"`
-	FillHeight           *bool    `json:"fillHeight,omitempty"`
-	PreferWebGPU         *bool    `json:"preferWebGPU,omitempty"`
-	PreferWebGL          *bool    `json:"preferWebGL,omitempty"`
-	ForceWebGL           *bool    `json:"forceWebGL,omitempty"`
-	RequireWebGL         *bool    `json:"requireWebGL,omitempty"`
-	PreferCanvas         *bool    `json:"preferCanvas,omitempty"`
+	AutoRotate   *bool `json:"autoRotate,omitempty"`
+	Responsive   *bool `json:"responsive,omitempty"`
+	FillHeight   *bool `json:"fillHeight,omitempty"`
+	PreferWebGPU *bool `json:"preferWebGPU,omitempty"`
+	PreferWebGL  *bool `json:"preferWebGL,omitempty"`
+	ForceWebGL   *bool `json:"forceWebGL,omitempty"`
+	RequireWebGL *bool `json:"requireWebGL,omitempty"`
+	PreferCanvas *bool `json:"preferCanvas,omitempty"`
 	// OffscreenWorker draws the scene in a web worker. The page keeps controls,
 	// picking and DOM layers; scenes whose renderer needs the page, and browsers
 	// without OffscreenCanvas, draw on the main thread as before.
-	OffscreenWorker      *bool  `json:"offscreenWorker,omitempty"`
-	UnsupportedMessage   string `json:"unsupportedMessage,omitempty"`
-	CanvasAlpha          *bool  `json:"canvasAlpha,omitempty"`
+	OffscreenWorker    *bool  `json:"offscreenWorker,omitempty"`
+	UnsupportedMessage string `json:"unsupportedMessage,omitempty"`
+	CanvasAlpha        *bool  `json:"canvasAlpha,omitempty"`
 	// DragToRotate lets a horizontal drag turn the camera around ControlTarget
 	// in a scene without orbit controls (orbit controls drag anyway). With a
 	// DragSignalNamespace the drag is published as signals instead, and the
@@ -246,7 +246,7 @@ type Props struct {
 	// ControlRotateDirection selects how orbit pointer deltas map to camera
 	// motion. "orbit" preserves the historical camera-following direction;
 	// "grab" makes the viewport track the pointer like a grabbed scene.
-	ControlRotateDirection string  `json:"controlRotateDirection,omitempty"`
+	ControlRotateDirection string `json:"controlRotateDirection,omitempty"`
 	// ControlRotateSpeed scales orbit drag, arrow keys and AutoRotate. Unset
 	// means 1. Drag and keys use at least 0.1; scene.Zero stops AutoRotate.
 	ControlRotateSpeed float64 `json:"controlRotateSpeed,omitempty"`
@@ -274,8 +274,8 @@ type Props struct {
 	// each way, up to π/2. Unset means 1.4 for orbit controls, which use at
 	// least 0.1, and 1.52 for first-person and fly, which accept scene.Zero.
 	ControlPitchLimit float64 `json:"controlPitchLimit,omitempty"`
-	ScrollCameraStart  float64 `json:"scrollCameraStart,omitempty"`
-	ScrollCameraEnd    float64 `json:"scrollCameraEnd,omitempty"`
+	ScrollCameraStart float64 `json:"scrollCameraStart,omitempty"`
+	ScrollCameraEnd   float64 `json:"scrollCameraEnd,omitempty"`
 	// ScrollCameraOffset applies a camera-position delta per CSS pixel scrolled.
 	// It complements ScrollCameraStart/End, which preserve the legacy z-range
 	// interpolation contract.
@@ -616,6 +616,9 @@ type Mesh struct {
 	// (handle cubes). Compared against Props.GizmoInputSignal's live value by
 	// the client to decide which single form is visible at a time.
 	GizmoFormMode string
+	// litShare is how much of the unshadowed surface CycloramaFloor blends
+	// over its shadows.
+	litShare      float64
 	OutlineColor  string
 	OutlineWidth  float64
 	CastShadow    bool
@@ -1410,7 +1413,7 @@ type HTMLSurface struct {
 	// plane, so Rotation.X = -math.Pi/2 makes an upright wall panel.
 	Rotation Euler
 	// Spin adds constant angular velocity in radians per second.
-	Spin             Euler
+	Spin Euler
 	// SurfaceWidth and SurfaceHeight are the panel size in world units. Unset
 	// means a width of 1.8 and the height of the texture's aspect ratio.
 	SurfaceWidth  float64
@@ -1455,7 +1458,7 @@ type HTMLSurface struct {
 	RenderMode string
 	TextQuad   *HTMLTextQuad
 	Transition Transition
-	Live             []string
+	Live       []string
 }
 
 // Model instances a framework-owned scene model asset with a transform and
@@ -3542,6 +3545,9 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	for _, child := range mesh.Children {
 		l.lowerNode(child, world)
 	}
+	if lit, ok := cycloramaLitLayer(mesh); ok {
+		l.lowerMesh(lit, parent)
+	}
 }
 
 func (l *graphLowerer) lowerPoints(pts Points, parent worldTransform) {
@@ -4654,41 +4660,41 @@ func (l *graphLowerer) resolveLabel(item pendingLabel) (LabelIR, bool) {
 	}
 	position := l.resolveLabelPosition(item)
 	return LabelIR{
-		ParentNode:  l.anchoredParent(item.parent, item.label.Target),
-		ID:          l.nextSceneLabelID(item.label.ID),
-		Text:        text,
+		ParentNode:   l.anchoredParent(item.parent, item.label.Target),
+		ID:           l.nextSceneLabelID(item.label.ID),
+		Text:         text,
 		ClassName:    strings.TrimSpace(item.label.ClassName),
 		Target:       strings.TrimSpace(item.label.Target),
 		TargetOffset: l.targetOffset(item.label.Target, item.label.Position),
-		X:           position.X,
-		Y:           position.Y,
-		Z:           position.Z,
-		Priority:    item.label.Priority,
-		ShiftX:      item.label.Shift.X,
-		ShiftY:      item.label.Shift.Y,
-		ShiftZ:      item.label.Shift.Z,
-		DriftSpeed:  item.label.DriftSpeed,
-		DriftPhase:  item.label.DriftPhase,
-		MaxWidth:    item.label.MaxWidth,
-		MaxLines:    item.label.MaxLines,
-		Overflow:    strings.TrimSpace(item.label.Overflow),
-		Font:        strings.TrimSpace(item.label.Font),
-		LineHeight:  item.label.LineHeight,
-		Color:       strings.TrimSpace(item.label.Color),
-		Background:  strings.TrimSpace(item.label.Background),
-		BorderColor: strings.TrimSpace(item.label.BorderColor),
-		OffsetX:     item.label.OffsetX,
-		OffsetY:     item.label.OffsetY,
-		AnchorX:     item.label.AnchorX,
-		AnchorY:     item.label.AnchorY,
-		Collision:   strings.TrimSpace(item.label.Collision),
-		Occlude:     item.label.Occlude,
-		WhiteSpace:  strings.TrimSpace(item.label.WhiteSpace),
-		TextAlign:   strings.TrimSpace(item.label.TextAlign),
-		Transition:  lowerTransition(item.label.Transition),
-		InState:     item.label.InState.legacyProps(),
-		OutState:    item.label.OutState.legacyProps(),
-		Live:        normalizeLive(item.label.Live),
+		X:            position.X,
+		Y:            position.Y,
+		Z:            position.Z,
+		Priority:     item.label.Priority,
+		ShiftX:       item.label.Shift.X,
+		ShiftY:       item.label.Shift.Y,
+		ShiftZ:       item.label.Shift.Z,
+		DriftSpeed:   item.label.DriftSpeed,
+		DriftPhase:   item.label.DriftPhase,
+		MaxWidth:     item.label.MaxWidth,
+		MaxLines:     item.label.MaxLines,
+		Overflow:     strings.TrimSpace(item.label.Overflow),
+		Font:         strings.TrimSpace(item.label.Font),
+		LineHeight:   item.label.LineHeight,
+		Color:        strings.TrimSpace(item.label.Color),
+		Background:   strings.TrimSpace(item.label.Background),
+		BorderColor:  strings.TrimSpace(item.label.BorderColor),
+		OffsetX:      item.label.OffsetX,
+		OffsetY:      item.label.OffsetY,
+		AnchorX:      item.label.AnchorX,
+		AnchorY:      item.label.AnchorY,
+		Collision:    strings.TrimSpace(item.label.Collision),
+		Occlude:      item.label.Occlude,
+		WhiteSpace:   strings.TrimSpace(item.label.WhiteSpace),
+		TextAlign:    strings.TrimSpace(item.label.TextAlign),
+		Transition:   lowerTransition(item.label.Transition),
+		InState:      item.label.InState.legacyProps(),
+		OutState:     item.label.OutState.legacyProps(),
+		Live:         normalizeLive(item.label.Live),
 	}, true
 }
 
@@ -4699,35 +4705,35 @@ func (l *graphLowerer) resolveSprite(item pendingSprite) (SpriteIR, bool) {
 	}
 	position := l.resolveAnchoredPosition(item.parent, item.sprite.Target, item.sprite.Position)
 	return SpriteIR{
-		ParentNode: l.anchoredParent(item.parent, item.sprite.Target),
-		ID:         l.nextSceneSpriteID(item.sprite.ID),
-		Src:        src,
-		ClassName:  strings.TrimSpace(item.sprite.ClassName),
+		ParentNode:   l.anchoredParent(item.parent, item.sprite.Target),
+		ID:           l.nextSceneSpriteID(item.sprite.ID),
+		Src:          src,
+		ClassName:    strings.TrimSpace(item.sprite.ClassName),
 		Target:       strings.TrimSpace(item.sprite.Target),
 		TargetOffset: l.targetOffset(item.sprite.Target, item.sprite.Position),
-		X:          position.X,
-		Y:          position.Y,
-		Z:          position.Z,
-		Priority:   item.sprite.Priority,
-		ShiftX:     item.sprite.Shift.X,
-		ShiftY:     item.sprite.Shift.Y,
-		ShiftZ:     item.sprite.Shift.Z,
-		DriftSpeed: item.sprite.DriftSpeed,
-		DriftPhase: item.sprite.DriftPhase,
-		Width:      item.sprite.Width,
-		Height:     item.sprite.Height,
-		Scale:      item.sprite.Scale,
-		Opacity:    item.sprite.Opacity,
-		OffsetX:    item.sprite.OffsetX,
-		OffsetY:    item.sprite.OffsetY,
-		AnchorX:    item.sprite.AnchorX,
-		AnchorY:    item.sprite.AnchorY,
-		Occlude:    item.sprite.Occlude,
-		Fit:        strings.TrimSpace(item.sprite.Fit),
-		Transition: lowerTransition(item.sprite.Transition),
-		InState:    item.sprite.InState.legacyProps(),
-		OutState:   item.sprite.OutState.legacyProps(),
-		Live:       normalizeLive(item.sprite.Live),
+		X:            position.X,
+		Y:            position.Y,
+		Z:            position.Z,
+		Priority:     item.sprite.Priority,
+		ShiftX:       item.sprite.Shift.X,
+		ShiftY:       item.sprite.Shift.Y,
+		ShiftZ:       item.sprite.Shift.Z,
+		DriftSpeed:   item.sprite.DriftSpeed,
+		DriftPhase:   item.sprite.DriftPhase,
+		Width:        item.sprite.Width,
+		Height:       item.sprite.Height,
+		Scale:        item.sprite.Scale,
+		Opacity:      item.sprite.Opacity,
+		OffsetX:      item.sprite.OffsetX,
+		OffsetY:      item.sprite.OffsetY,
+		AnchorX:      item.sprite.AnchorX,
+		AnchorY:      item.sprite.AnchorY,
+		Occlude:      item.sprite.Occlude,
+		Fit:          strings.TrimSpace(item.sprite.Fit),
+		Transition:   lowerTransition(item.sprite.Transition),
+		InState:      item.sprite.InState.legacyProps(),
+		OutState:     item.sprite.OutState.legacyProps(),
+		Live:         normalizeLive(item.sprite.Live),
 	}, true
 }
 

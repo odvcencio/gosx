@@ -30,7 +30,7 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "let V = normalize(-vp); let slices = i32(clamp(params.settings1.x, 1.0, 8.0)); let steps = i32(clamp(params.settings1.y, 2.0, 12.0));",
   "let fo = max(params.settings0.w, 0.05); let bs = max(params.settings0.z, 0.0001); let sr = clamp(clamp(params.settings0.x, 1.0, 64.0) * 4.0, 4.0, 96.0);",
   "let vr = max(0.15, abs(vp.z) * sr * params.settings1.w / max(abs(params.proj[1][1]), 0.1));",
-  "let p0 = gtaoIGN(pos.xy, params.settings2.z) * PI; let sj = gtaoIGN(pos.xy + vec2f(17.0, 31.0), params.settings2.z); var vs = 0.0; var bent = vn; var horizonConfidence = 0.0;",
+  "let p0 = gtaoIGN(pos.xy, params.settings2.z) * PI; let sj = gtaoIGN(pos.xy + vec2f(17.0, 31.0), params.settings2.z); var vs = 0.0; var vw = 0.0; var bent = vn; var horizonConfidence = 0.0;",
   "for (var s = 0; s < slices; s = s + 1) { let phi = p0 + (f32(s) / f32(slices)) * PI; let om = vec2f(cos(phi), sin(phi));",
   "let ar = cross(vec3f(om.x, -om.y, 0.0), V); let al = length(ar); let av = select(vec3f(0.0, 1.0, 0.0), ar / max(al, 1e-5), al > 1e-5);",
   "let projNorm = vn - av * dot(vn, av); let pl = length(projNorm);",
@@ -40,8 +40,8 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "m1 = gtaoTap(uv, so, dims, vp, V, bs, vr, fo, m1); m2 = gtaoTap(uv, -so, dims, vp, V, bs, vr, fo, m2); }",
   "let h1 = na + max(-acos(clamp(m2, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m1, -1.0, 1.0)) - na, HP);",
   "let uo = gtaoIntegrateArc(na - HP, na) + gtaoIntegrateArc(na + HP, na);",
-  "let accessibility = clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0); vs = vs + accessibility * pl; horizonConfidence = horizonConfidence + accessibility; let hb = (h1 + h2) * 0.5; bent = bent + normalize(V * cos(hb) + normalize(cross(V, av)) * sin(hb)) * accessibility; }",
-  "let ao = clamp(1.0 - (1.0 - clamp(vs / f32(slices), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); let horizonWeight = clamp(horizonConfidence / f32(slices), 0.0, 1.0); let bentOct = gtaoEncodeOct(normalize(mix(vn, normalize(bent), horizonWeight))); return vec4f(ao, bentOct, -vp.z); }",
+  "let accessibility = clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0); vs = vs + accessibility * pl; vw = vw + pl; horizonConfidence = horizonConfidence + accessibility; let hb = (h1 + h2) * 0.5; bent = bent + normalize(V * cos(hb) + normalize(cross(V, av)) * sin(hb)) * accessibility; }",
+  "let ao = clamp(1.0 - (1.0 - clamp(vs / max(vw, 1e-4), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); let horizonWeight = clamp(horizonConfidence / f32(slices), 0.0, 1.0); let bentOct = gtaoEncodeOct(normalize(mix(vn, normalize(bent), horizonWeight))); return vec4f(ao, bentOct, -vp.z); }",
 ].join("\n");
 
 const WGSL_POST_GTAO_TEMPORAL_FRAGMENT = [

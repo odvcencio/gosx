@@ -1147,9 +1147,7 @@
           handle.source.stop(0);
         } catch (_error) {}
       }
-      if (handle.element && typeof handle.element.pause === "function") {
-        handle.element.pause();
-      }
+      handle.element?.pause?.();
       gosxAudioState.handles.delete(handleID);
       stopped = true;
     }
@@ -1194,10 +1192,7 @@
 
   function gosxAudioUnlock() {
     const audioContext = gosxAudioEnsureContext();
-    if (audioContext && typeof audioContext.resume === "function") {
-      return audioContext.resume();
-    }
-    return Promise.resolve();
+    return audioContext?.resume?.() || Promise.resolve();
   }
 
   const gosxAudioAPI = {

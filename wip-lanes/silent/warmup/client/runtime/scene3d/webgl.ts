@@ -4021,7 +4021,7 @@
   }
 
   function sceneWebGLDepthFxPass(state: any, effect: any, i: number, ...rest: any[]) { var api = effect.kind === "smaa" ? window.__gosx_scene3d_smaa_api : window.__gosx_scene3d_depthfx_api; return api ? api.webglRun(state, effect, i, ...rest) : rest[0]; } // decals, motion blur (depthfx.ts) and SMAA (smaa.ts)
-  function sceneWebGLDepthFxPrepare(state: any, effects: any) { for (const effect of effects || []) { window.__gosx_scene3d_smaa_api?.prepare?.(state, effect); window.__gosx_scene3d_depthfx_api?.prepare?.(state, effect); } }
+  function sceneWebGLDepthFxPrepare(state: any, effects: any) { for (const effect of effects || []) { window.__gosx_scene3d_smaa_api?.prepare?.(state, effect); window.__gosx_scene3d_warmup_api?.effect?.(window.__gosx_scene3d_depthfx_api?.webgl, state, effect); } }
   function sceneWebGLDepthFxDispose(state: any) { window.__gosx_scene3d_smaa_api?.dispose(state); window.__gosx_scene3d_depthfx_api?.dispose(state); }
   // The WebGL2 post chain's tone mapping name to u_toneMapMode (no closure state).
   function scenePostToneMapMode(mode: any) {
@@ -5837,17 +5837,17 @@
   }
 
   function scenePBRPrepareBundlePrograms(gl: WebGL2RenderingContext, bundle: any, hooks: any) {
-    const materialsToPrepare = bundle.materials || [], shadows = (bundle.lights || []).some((l: any) => l?.castShadow);
+    // Listed variants also need the programs a live draw asks for when it first draws.
+    const materialsToPrepare = bundle.materials || [], listed = Boolean(bundle.warmupState), shadows = listed && (bundle.lights || []).some((l: any) => l?.castShadow);
     for (const obj of bundle.meshObjects || []) {
       if (!obj) continue;
       const material = materialsToPrepare[obj.materialIndex] || null, skinned = objectIsSkinned(obj);
       const selena = hooks.ensureSelenaProgram(material, skinned);
-      if (!selena) { hooks.ensureSelenaSurface?.(material, skinned); if (skinned) hooks.ensureSkinnedProgram(); else hooks.ensureCustomProgram(material); hooks.ensureDetail?.(material, skinned); }
+      if (!selena) { hooks.ensureSelenaSurface?.(material, skinned); if (skinned) hooks.ensureSkinnedProgram(); else hooks.ensureCustomProgram(material); if (listed) hooks.ensureDetail?.(material, skinned); }
       if (shadows && obj.castShadow) hooks.ensureShadow?.(material, skinned ? "skinned" : "static");
     }
     if ((bundle.instancedMeshes || []).length) { hooks.ensureInstancedProgram(); if (hooks.ensureSelenaSurface) for (const inst of bundle.instancedMeshes) if (inst && materialsToPrepare[inst.materialIndex]) hooks.ensureSelenaSurface(materialsToPrepare[inst.materialIndex], "instanced"); }
-    for (const inst of bundle.instancedMeshes || []) {
-      if (!inst) continue;
+    for (const inst of listed ? bundle.instancedMeshes || [] : []) {
       const material = materialsToPrepare[inst.materialIndex] || null;
       hooks.ensureInstancedDetail?.(material);
       if (shadows && inst.castShadow) hooks.ensureShadow?.(material, "instanced");

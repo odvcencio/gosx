@@ -248,7 +248,6 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
-			sourceFile("bootstrap-src/15a2-scene-shadow-atlas-plan.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-authored.ts"),
 			sourceFile("../runtime/scene3d/webgpu-vsm-forward.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),

@@ -156,7 +156,7 @@ func TestScene3DWaterSettings(t *testing.T) {
 			Graph: scene.NewGraph(
 				scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: -0.4, Y: -0.7, Z: -0.5}},
 				// The volume itself is nearly invisible.
-				scene.Mesh{ID: "hold", Geometry: scene.BoxGeometry{Width: 4, Height: 2, Depth: 4}, Material: scene.FlatMaterial{Color: "#000000", Opacity: scene.Float(0.01)}},
+				scene.Mesh{ID: "hold", Geometry: scene.BoxGeometry{Width: 4, Height: 2, Depth: 4}, Material: scene.StandardMaterial{Color: "#000000", Opacity: scene.Float(0.01)}},
 			),
 		}
 	}

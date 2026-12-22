@@ -19,14 +19,16 @@ flat out vec4 v_rect; flat out vec4 v_tint;
 flat out vec3 v_ax; flat out vec3 v_ay; flat out vec3 v_az;
 const int CUBE[36] = int[36](${CUBE.join(",")});
 void main() {
-  int c = CUBE[gl_VertexID];
-  vec3 corner = vec3((c & 1) != 0 ? 0.5 : -0.5, (c & 2) != 0 ? 0.5 : -0.5, (c & 4) != 0 ? 0.5 : -0.5);
-  mat4 model = mat4(a_m0, a_m1, a_m2, a_m3);
-  gl_Position = u_viewProj * (model * vec4(corner, 1.0));
-  v_i0 = a_i0; v_i1 = a_i1; v_i2 = a_i2; v_i3 = a_i3; v_rect = a_rect; v_tint = a_tint;
-  v_ax = normalize(a_m0.xyz); v_ay = normalize(a_m1.xyz); v_az = normalize(a_m2.xyz);
+int c = CUBE[gl_VertexID];
+vec3 corner = vec3((c & 1) != 0 ? 0.5 : -0.5, (c & 2) != 0 ? 0.5 : -0.5, (c & 4) != 0 ? 0.5 : -0.5);
+mat4 model = mat4(a_m0, a_m1, a_m2, a_m3);
+gl_Position = u_viewProj * (model * vec4(corner, 1.0));
+v_i0 = a_i0; v_i1 = a_i1; v_i2 = a_i2; v_i3 = a_i3; v_rect = a_rect; v_tint = a_tint;
+v_ax = normalize(a_m0.xyz); v_ay = normalize(a_m1.xyz); v_az = normalize(a_m2.xyz);
 }`;
 
+  // The shader picks the closest valid surface before unprojecting: a clear texel
+  // is sky and may unproject to infinity with a reversed camera.
   const FRAG = `#version 300 es
 precision highp float;
 precision highp int;
@@ -40,73 +42,71 @@ uniform sampler2D u_depth; uniform sampler2D u_albedo; uniform sampler2D u_norma
 uniform vec4 u_fade; uniform vec4 u_pbr; uniform vec4 u_emissiveColor; uniform vec4 u_color;
 out vec4 fragColor;
 float depthAt(ivec2 t) {
-  ivec2 dims = textureSize(u_depth, 0);
-  return texelFetch(u_depth, clamp(t, ivec2(0), dims - ivec2(1)), 0).r;
+ivec2 dims = textureSize(u_depth, 0);
+return texelFetch(u_depth, clamp(t, ivec2(0), dims - ivec2(1)), 0).r;
 }
 vec3 worldAt(ivec2 t, float d) {
-  vec2 uv = (vec2(t) + 0.5) / vec2(textureSize(u_depth, 0));
-  vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-  return w.xyz / w.w;
+vec2 uv = (vec2(t) + 0.5) / vec2(textureSize(u_depth, 0));
+vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+return w.xyz / w.w;
 }
-// Pick the closest valid surface before unprojecting. A clear texel
-// represents sky and may unproject to infinity with a reversed camera.
 vec3 decalGradient(ivec2 tc, ivec2 axis, vec3 p, float center) {
-  ivec2 prev = tc - axis, next = tc + axis;
-  ivec2 size = textureSize(u_depth, 0);
-  float a = any(lessThan(prev, ivec2(0))) ? 1.0 : depthAt(prev);
-  float b = any(greaterThanEqual(next, size)) ? 1.0 : depthAt(next);
-  if (a >= 0.999999 && b >= 0.999999) return vec3(0.0);
-  if (a >= 0.999999 || (b < 0.999999 && abs(b - center) < abs(a - center))) return worldAt(next, b) - p;
-  return p - worldAt(prev, a);
+ivec2 prev = tc - axis, next = tc + axis;
+ivec2 size = textureSize(u_depth, 0);
+float a = any(lessThan(prev, ivec2(0))) ? 1.0 : depthAt(prev);
+float b = any(greaterThanEqual(next, size)) ? 1.0 : depthAt(next);
+if (a >= 0.999999 && b >= 0.999999) return vec3(0.0);
+if (a >= 0.999999 || (b < 0.999999 && abs(b - center) < abs(a - center))) return worldAt(next, b) - p;
+return p - worldAt(prev, a);
 }
 void main() {
-  vec2 dims = vec2(textureSize(u_depth, 0));
-  ivec2 tc = ivec2(gl_FragCoord.xy / u_size * dims);
-  float d = depthAt(tc);
-  if (d >= 0.999999) discard;
-  mat4 inv = mat4(v_i0, v_i1, v_i2, v_i3);
-  vec3 p = worldAt(tc, d);
-  vec3 lp = (inv * vec4(p, 1.0)).xyz;
-  if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
-  vec3 dx = decalGradient(tc, ivec2(1,0), p, d);
-  vec3 dy = decalGradient(tc, ivec2(0,1), p, d);
-  vec3 gradient = cross(dx, dy);
-  float norm2 = dot(gradient, gradient);
-  vec3 n = norm2 > 1e-16 ? gradient * inversesqrt(norm2) : normalize(u_eye - p);
-  vec3 toEye = u_eye - p;
-  if (dot(n, toEye) < 0.0) n = -n;
-  float facing = abs(dot(n, normalize(toEye)));
-  float angle = smoothstep(u_fade.y, u_fade.x, facing);
-  float e = max(u_fade.z, 1e-4);
-  vec3 edgeDist = vec3(0.5) - abs(lp);
-  float edge = smoothstep(0.0, e + fwidth(min(edgeDist.x, min(edgeDist.y, edgeDist.z))), min(edgeDist.x, min(edgeDist.y, edgeDist.z)));
-  vec2 inset = 0.5 / vec2(textureSize(u_albedo, 0));
-  vec2 uv = clamp(vec2(lp.x + 0.5, 0.5 - lp.y) * v_rect.zw + v_rect.xy, v_rect.xy + inset, v_rect.xy + v_rect.zw - inset);
-  vec2 lx = (inv * vec4(dx + p, 1.0)).xy - lp.xy;
-  vec2 ly = (inv * vec4(dy + p, 1.0)).xy - lp.xy;
-  vec2 ddx = vec2(lx.x, -lx.y) * v_rect.zw;
-  vec2 ddy = vec2(ly.x, -ly.y) * v_rect.zw;
-  vec4 albedo = textureGrad(u_albedo, uv, ddx, ddy);
-  float alpha = albedo.a * v_tint.a * edge * angle;
-  if (alpha <= 0.002) discard;
-  vec3 base = albedo.rgb * v_tint.rgb * u_color.rgb;
-  if (u_color.a > 0.5) { fragColor = vec4(mix(vec3(1.0), base, alpha), 0.0); return; }
-  vec3 nm = n;
-  if (u_pbr.z > 0.5) {
-    vec3 t = textureGrad(u_normal, uv, ddx, ddy).xyz * 2.0 - 1.0;
-    nm = normalize(n + (v_ax * t.x + v_ay * t.y) * u_fade.w);
-  }
-  float rough = u_pbr.x;
-  if (u_pbr.w > 0.5) rough *= textureGrad(u_rough, uv, ddx, ddy).g;
-  rough = clamp(rough, 0.04, 1.0);
-  vec3 toSun = -u_sunDir;
-  float ndl = max(dot(nm, toSun), 0.0);
-  vec3 light = u_ambient + u_sunColor * ndl;
-  vec3 h = normalize(toSun + normalize(toEye));
-  float shininess = 2.0 / (rough * rough) - 2.0;
-  vec3 spec = ndl > 0.0 ? u_sunColor * pow(max(dot(nm, h), 0.0), shininess) * (1.0 - rough) * 0.25 : vec3(0.0);
-  vec3 emit = u_emissiveColor.w > 0.5 ? textureGrad(u_emissive, uv, ddx, ddy).rgb * u_emissiveColor.rgb * u_pbr.y : u_emissiveColor.rgb * u_pbr.y;
-  fragColor = vec4((base * light + spec + emit) * alpha, alpha);
+vec2 dims = vec2(textureSize(u_depth, 0));
+ivec2 tc = ivec2(gl_FragCoord.xy / u_size * dims);
+float d = depthAt(tc);
+if (d >= 0.999999) discard;
+mat4 inv = mat4(v_i0, v_i1, v_i2, v_i3);
+vec3 p = worldAt(tc, d);
+vec3 lp = (inv * vec4(p, 1.0)).xyz;
+if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
+vec3 dx = decalGradient(tc, ivec2(1,0), p, d);
+vec3 dy = decalGradient(tc, ivec2(0,1), p, d);
+vec3 gradient = cross(dx, dy);
+float norm2 = dot(gradient, gradient);
+vec3 n = norm2 > 1e-16 ? gradient * inversesqrt(norm2) : normalize(u_eye - p);
+vec3 toEye = u_eye - p;
+if (dot(n, toEye) < 0.0) n = -n;
+float facing = abs(dot(n, normalize(toEye)));
+float angle = smoothstep(u_fade.y, u_fade.x, facing);
+float e = max(u_fade.z, 1e-4);
+vec3 edgeDist = vec3(0.5) - abs(lp);
+float edge = smoothstep(0.0, e + fwidth(min(edgeDist.x, min(edgeDist.y, edgeDist.z))), min(edgeDist.x, min(edgeDist.y, edgeDist.z)));
+vec2 inset = 0.5 / vec2(textureSize(u_albedo, 0));
+vec2 uv = clamp(vec2(lp.x + 0.5, 0.5 - lp.y) * v_rect.zw + v_rect.xy, v_rect.xy + inset, v_rect.xy + v_rect.zw - inset);
+vec2 lx = (inv * vec4(dx + p, 1.0)).xy - lp.xy;
+vec2 ly = (inv * vec4(dy + p, 1.0)).xy - lp.xy;
+vec2 ddx = vec2(lx.x, -lx.y) * v_rect.zw;
+vec2 ddy = vec2(ly.x, -ly.y) * v_rect.zw;
+vec4 albedo = textureGrad(u_albedo, uv, ddx, ddy);
+float alpha = albedo.a * v_tint.a * edge * angle;
+if (alpha <= 0.002) discard;
+vec3 base = albedo.rgb * v_tint.rgb * u_color.rgb;
+if (u_color.a > 0.5) { fragColor = vec4(mix(vec3(1.0), base, alpha), 0.0); return; }
+vec3 nm = n;
+if (u_pbr.z > 0.5) {
+vec3 t = textureGrad(u_normal, uv, ddx, ddy).xyz * 2.0 - 1.0;
+nm = normalize(n + (v_ax * t.x + v_ay * t.y) * u_fade.w);
+}
+float rough = u_pbr.x;
+if (u_pbr.w > 0.5) rough *= textureGrad(u_rough, uv, ddx, ddy).g;
+rough = clamp(rough, 0.04, 1.0);
+vec3 toSun = -u_sunDir;
+float ndl = max(dot(nm, toSun), 0.0);
+vec3 light = u_ambient + u_sunColor * ndl;
+vec3 h = normalize(toSun + normalize(toEye));
+float shininess = 2.0 / (rough * rough) - 2.0;
+vec3 spec = ndl > 0.0 ? u_sunColor * pow(max(dot(nm, h), 0.0), shininess) * (1.0 - rough) * 0.25 : vec3(0.0);
+vec3 emit = u_emissiveColor.w > 0.5 ? textureGrad(u_emissive, uv, ddx, ddy).rgb * u_emissiveColor.rgb * u_pbr.y : u_emissiveColor.rgb * u_pbr.y;
+fragColor = vec4((base * light + spec + emit) * alpha, alpha);
 }`;
 
   const BLIT_VERT = `#version 300 es
@@ -189,8 +189,6 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
       instanceBuffer = gl.createBuffer();
       vao = gl.createVertexArray();
     }
-
-    function prepare(): void { if (!program) setup(); }
 
     function bindInstances(first: number): void {
       gl.bindVertexArray(vao);
@@ -279,7 +277,7 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
     }
 
     return {
-      apply, prepare,
+      apply, prepare: setup,
       stats: () => ({ visible: set.visible, runs: set.runs }),
       dispose() {
         disposed = true;

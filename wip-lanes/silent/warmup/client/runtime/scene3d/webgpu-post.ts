@@ -399,7 +399,7 @@
     }
     function prepareEffect(effect: any, pb: any, pp: any, sl: any, depthSamples: number) { wgpuDepthFxPrepare(depthFx, effect, [targetFormat, presentationFormat]);
         if (wgpuIsVolumetricEffect(effect)) volumetricsPost.prepare(targetFormat);
-        if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat); if (effect.kind === "atmosphere") atmospherePost.prepare(effect, depthSamples);
+        if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat); if (effect.kind === "atmosphere") atmospherePost.prepare?.(effect, depthSamples);
         if (effect.kind === SCENE_POST_BLOOM) {
           if (effect.mode === "mip") mipBloom.preparePipelines();
           else { getPipeline("bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, builtinSelenaPost.layout(false)); getPipeline("blur", postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT, pp); getPipeline("bloomComposite", WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, getBloomCompositeLayout()); }

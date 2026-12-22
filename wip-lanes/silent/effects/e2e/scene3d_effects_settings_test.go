@@ -33,7 +33,6 @@ func colourCount(img image.Image, region image.Rectangle, is func(r, g, b int) b
 }
 
 func isGreen(r, g, b int) bool   { return g > 90 && g > r+40 && g > b+40 }
-func isTinted(r, g, b int) bool  { return g > r+12 && g > b+12 }
 func isMagenta(r, g, b int) bool { return r > 60 && b > 60 && r > g+40 && b > g+40 }
 func isWarm(r, g, b int) bool    { return r > 80 && r > b+50 }
 
@@ -140,15 +139,71 @@ func decalScene(material scene.DecalMaterial, position scene.Vector3, normal sce
 		})
 }
 
-// particleScene holds still particles, so two pictures of it can be compared.
-func particleScene(scatter, soft float64) scene.Props {
-	emitter := scene.ParticleEmitter{Kind: "sphere", Position: scene.Vec3(0, 1.5, 0), Radius: 0.4, Lifetime: 1000, Scatter: scatter}
+// particleSystem is one compute particle system with a box that always shows.
+func particleSystem(emitter scene.ParticleEmitter, soft float64, colour string) scene.Props {
 	return litScene([]scene.Node{
 		scene.Mesh{ID: "marker", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vec3(-3.4, 3.6, 0), Material: scene.FlatMaterial{Color: "#8899aa"}},
 		scene.ComputeParticles{ID: "dots", Count: 24, Emitter: emitter,
-			Material: scene.ParticleMaterial{Color: "#00ff00", ColorEnd: "#00ff00", Size: 8, SizeEnd: 8, Opacity: 1, OpacityEnd: 1, SoftDistance: soft}},
+			Material: scene.ParticleMaterial{Color: colour, ColorEnd: colour, Size: 8, SizeEnd: 8, Opacity: 1, OpacityEnd: 1, SoftDistance: soft}},
 	}, nil)
 }
+
+// particleScene holds still particles, so two pictures of it can be compared.
+func particleScene(scatter, soft float64, colour string) scene.Props {
+	return particleSystem(scene.ParticleEmitter{Kind: "sphere", Position: scene.Vec3(0, 1.5, 0), Radius: 0.4, Lifetime: 1000, Scatter: scatter}, soft, colour)
+}
+
+// Soft sprites on WebGL2 need the post chain.
+func postParticleScene(soft float64) scene.Props {
+	p := particleScene(8, soft, "#008000")
+	p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.ColorGrade{}}}
+	return p
+}
+
+// bloomingParticles is an authored particle shader that draws a dim green
+// square. Its specular fragment also sends a bright light to the bloom.
+func bloomingParticles(specular bool) scene.Props {
+	const glsl = "#version 300 es\nprecision highp float;\nlayout(location=0) out vec4 color;\n"
+	material := &scene.CustomMaterial{
+		VertexGLSL:   "#version 300 es\nvoid main(){ gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 40.0; }",
+		FragmentGLSL: glsl + "void main(){ color = vec4(0.0, 0.5, 0.0, 1.0); }",
+		VertexWGSL: "@vertex fn vertexStorageMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {" +
+			" var q = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));" +
+			" return vec4f(q[i] * vec2f(0.125, 0.167), 0.5, 1.0); }",
+		FragmentWGSL: "@fragment fn fragmentMain() -> @location(0) vec4f { return vec4f(0.0, 0.5, 0.0, 1.0); }",
+	}
+	if specular {
+		material.SpecularFragmentGLSL = glsl + "layout(location=1) out vec4 light;\nvoid main(){ color = vec4(0.0, 0.5, 0.0, 1.0); light = vec4(0.0, 4.0, 0.0, 1.0); }"
+		material.SpecularFragmentWGSL = "struct Out { @location(0) color: vec4f, @location(1) light: vec4f };" +
+			" @fragment fn fragmentMain() -> Out { return Out(vec4f(0.0, 0.5, 0.0, 1.0), vec4f(0.0, 4.0, 0.0, 1.0)); }"
+	}
+	p := litScene([]scene.Node{
+		scene.Mesh{ID: "marker", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vec3(-3.4, 3.6, 0), Material: scene.StandardMaterial{Color: "#8899aa"}},
+		scene.ComputeParticles{ID: "glow", Count: 1, Emitter: scene.ParticleEmitter{Kind: "sphere", Lifetime: 1000}, RenderMaterial: material},
+	}, nil)
+	p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Bloom{Source: scene.BloomSourceSpecular, Threshold: 0.5, Strength: 2, Radius: 24}}}
+	return p
+}
+
+func onceScene() scene.Props {
+	return particleSystem(scene.ParticleEmitter{Kind: "sphere", Position: scene.Vec3(0, 1.5, 0), Radius: 1, Lifetime: 0.4, Once: true}, 0, "#00ff00")
+}
+
+// spiralScene turns the spiral to face the camera, with its arms straight.
+func spiralScene(arms int) scene.Props {
+	return particleSystem(scene.ParticleEmitter{Kind: "spiral", Position: scene.Vec3(0, 1.5, 0), Rotation: scene.Rotate(math.Pi/2, 0, 0), Radius: 2, Arms: arms, Lifetime: 1000}, 0, "#00ff00")
+}
+
+func ribbonScene(shown bool) scene.Props {
+	nodes := []scene.Node{scene.Mesh{ID: "marker", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vec3(-3.4, 3.6, 0), Material: scene.FlatMaterial{Color: "#8899aa"}}}
+	if shown {
+		nodes = append(nodes, scene.Ribbon{Points: []scene.Vector3{scene.Vec3(-2, 1.5, 0), scene.Vec3(2, 1.5, 0)}, Color: "#00ff00", HeadWidth: 0.4, TailWidth: 0.4, HeadAlpha: 1, TailAlpha: 1})
+	}
+	return litScene(nodes, nil)
+}
+
+func isTinted(r, g, b int) bool      { return g > r+12 && g > b+12 }
+func isBrightGreen(r, g, b int) bool { return g > 180 && g > r+40 && g > b+40 }
 
 func TestScene3DEffectSettings(t *testing.T) {
 	recipe := cellRecipe()
@@ -243,7 +298,7 @@ func TestScene3DEffectSettings(t *testing.T) {
 			})},
 
 		// Particle systems, both backends.
-		{name: "particle-scatter", without: particleScene(0, 0), with: particleScene(8, 0),
+		{name: "particle-scatter", without: particleScene(0, 0, "#00ff00"), with: particleScene(8, 0, "#00ff00"),
 			check: func(without, with image.Image) error {
 				outside := image.Rect(0, 0, 110, settingHeight)
 				if err := wantColour(without, "births outside the sphere", outside, isGreen, 0, 0); err != nil {
@@ -251,15 +306,36 @@ func TestScene3DEffectSettings(t *testing.T) {
 				}
 				return wantColour(with, "scattered births", outside, isGreen, 50, 1<<20)
 			}},
-		// With nothing behind them, soft particles are the plain squares: no
-		// halo adds tinted pixels around them.
-		{name: "particle-soft-distance", without: particleScene(8, 0), with: particleScene(8, 0.5),
-			check: func(_, with image.Image) error {
-				if err := wantColour(with, "soft particles", wholeSetting, isGreen, 900, 1700); err != nil {
+		// With nothing behind them, soft particles are the plain squares: not
+		// shrunk to round blobs and not brightened.
+		{name: "particle-once", moving: true, without: particleScene(8, 0, "#00ff00"), with: onceScene(),
+			check: after(3*time.Second, func(_, with image.Image) error {
+				return wantColour(with, "particles of a finished burst", wholeSetting, isGreen, 0, 0)
+			})},
+		{name: "particle-odd-arms", moving: true, without: spiralScene(2), with: spiralScene(3),
+			check: after(2*time.Second, func(without, with image.Image) error {
+				above := image.Rect(0, 0, settingWidth, 95)
+				if err := wantColour(without, "two arms above their line", above, isGreen, 0, 0); err != nil {
 					return err
 				}
-				return wantColour(with, "green tint", wholeSetting, isTinted, 900, 1700)
+				return wantColour(with, "the third arm", above, isGreen, 100, 1<<20)
+			})},
+		{name: "ribbon-without-id", without: ribbonScene(false), with: ribbonScene(true),
+			check: func(_, with image.Image) error {
+				return wantColour(with, "the ribbon", wholeSetting, isGreen, 500, 1<<20)
 			}},
+		{name: "particle-soft-distance", moving: true, without: postParticleScene(0), with: postParticleScene(0.5),
+			check: after(2*time.Second, func(_, with image.Image) error {
+				if err := wantColour(with, "soft particles", wholeSetting, isGreen, 1100, 1900); err != nil {
+					return err
+				}
+				return wantColour(with, "brightened pixels", wholeSetting, isBrightGreen, 0, 0)
+			})},
+
+		{name: "particle-specular-fragment", moving: true, without: bloomingParticles(false), with: bloomingParticles(true),
+			check: after(2*time.Second, func(_, with image.Image) error {
+				return wantColour(with, "the bloom around the square", image.Rect(100, 60, 135, 180), isTinted, 200, 1<<20)
+			})},
 
 		// Decals: the surface turns away from the projection, not from the camera.
 		{name: "decal-angle-fade", without: decalScene(scene.DecalMaterial{}, decalAt, facing, box),

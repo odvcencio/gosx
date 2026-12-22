@@ -70,6 +70,8 @@ func TestScene3DTracedSettings(t *testing.T) {
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 6, Height: 0.2, Depth: 3}, Material: matte("#e0e0e0"), Position: scene.Vector3{Y: -1.2}},
 		scene.Mesh{ID: "back", Geometry: scene.BoxGeometry{Width: 6, Height: 3, Depth: 0.2}, Material: matte("#e0e0e0"), Position: scene.Vector3{Y: 0.2, Z: -1.5}},
 		scene.DirectionalLight{ID: "sun", Color: "#ff0000", Intensity: 3, Direction: scene.Vector3{Y: -0.7, Z: -0.7}})
+	// Red light only, so a bounce that carries the scene's own colour adds no blue.
+	bounce.Environment.AmbientColor = "#ff0000"
 	gi := bounce
 	gi.GI = &scene.GIConfig{Enabled: true, IndirectStrength: 3}
 

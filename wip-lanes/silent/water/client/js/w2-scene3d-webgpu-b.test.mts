@@ -327,7 +327,7 @@ test("F9: queued water drops bind distinct uniform ranges carrying their own eve
     wgpuCreateTrackedBuffer: (_ms: unknown, device: MockDevice, usage: number, size: number) => device.createBuffer({ size, usage }),
   };
   const api = ctx.createSceneWebGPUWater(host);
-  const scratch = new ArrayBuffer(256);
+  const scratch = new ArrayBuffer(384);
   const waterState = { waterUniformScratch: scratch, waterUniformScratchF: new Float32Array(scratch), waterUniformScratchU: new Uint32Array(scratch),
     waterObjectSphereScratch: new Float32Array(128), waterComputeBindGroupLayout: { id: "compute-layout" } };
   const bufferA = device.createBuffer({ label: "A", size: 4096 }), bufferB = device.createBuffer({ label: "B", size: 4096 });

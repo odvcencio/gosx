@@ -169,6 +169,8 @@ func TestScene3DValueSettings(t *testing.T) {
 		return p
 	}
 
+	physical := func(e *scene.Environment) { e.Sky = &scene.Sky{Mode: "physical"} }
+
 	// Red from +X, blue from above: constant and first band only.
 	harmonics := [][3]float64{{1.2, 1.2, 1.2}, {0, 0, 1.6}, {0, 0, 0}, {1.6, 0, 0}, {}, {}, {}, {}, {}}
 
@@ -181,9 +183,10 @@ func TestScene3DValueSettings(t *testing.T) {
 		{name: "mirror-roughness", without: ball(surface(func(m *scene.StandardMaterial) { m.Roughness, m.Metalness = 0, 1 })),
 			with: ball(surface(func(m *scene.StandardMaterial) { m.Roughness, m.Metalness = zero, 1 }))},
 		{name: "camera-z-zero", without: above(zero), with: above(0), check: samePicture},
-		{name: "orthographic-empty", without: ball(), with: ball(props(func(p *scene.Props) {
-			p.Camera, p.OrthographicCamera = scene.PerspectiveCamera{}, &scene.OrthographicCamera{}
-		}))},
+		{name: "orthographic-empty", without: ball(props(func(p *scene.Props) { p.Camera = scene.PerspectiveCamera{} })),
+			with: ball(props(func(p *scene.Props) {
+				p.Camera, p.OrthographicCamera = scene.PerspectiveCamera{}, &scene.OrthographicCamera{}
+			}))},
 		{name: "pointer-effects", without: ball(), with: ball(props(func(p *scene.Props) { p.PostFX.Effects = []scene.PostEffect{&scene.Vignette{Intensity: 1}} })), check: darkerBy(2)},
 		{name: "surface-presets-solid", without: solid(scene.FlatMaterial{Color: "#e08040", Wireframe: scene.Bool(true)}), with: solid(scene.FlatMaterial{Color: "#e08040"}), check: changesPixels(3000, 40)},
 		{name: "contact-shadow-unset", without: floorSeenFromAbove(nil), with: floorSeenFromAbove(&scene.ContactShadowOptions{Width: 4, Depth: 4}), check: softShadow},
@@ -200,7 +203,8 @@ func TestScene3DValueSettings(t *testing.T) {
 		{name: "fog-even-height", backends: webgpu, without: fog(scene.VolumetricFogConfig{}), with: fog(scene.VolumetricFogConfig{HeightFalloff: zero})},
 		{name: "fog-scatters-evenly", backends: webgpu, without: fog(scene.VolumetricFogConfig{}), with: fog(scene.VolumetricFogConfig{Anisotropy: zero})},
 		{name: "day-cycle-without-sky", without: ball(), with: day()},
-		{name: "day-cycle-keeps-authored", without: day(), with: day(func(e *scene.Environment) { e.FogColor, e.FogDensity = "#ff2000", 0.12 }), check: redder},
+		// A physical sky: there the day also drives the fog colour.
+		{name: "day-cycle-keeps-authored", without: day(physical), with: day(physical, func(e *scene.Environment) { e.FogColor, e.FogDensity = "#ff2000", 0.12 }), check: redder},
 		{name: "environment-harmonics", without: ball(dim), with: ball(dim, environment(func(e *scene.Environment) { e.IBL.SphericalHarmonics = harmonics })), check: redRightBlueTop},
 	})
 }

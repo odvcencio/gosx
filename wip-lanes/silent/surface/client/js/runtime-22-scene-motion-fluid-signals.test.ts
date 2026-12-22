@@ -1740,7 +1740,9 @@ test("P7 sceneGizmoTargetAnchor: falls back to vertex bounding-box center for wo
 test("gizmo drags use the helpers' size and mode and the anchor's turned axes", async () => {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");
-  runScript(fs.readFileSync(require("./built-runtime.ts").builtFile("bootstrap-feature-scene3d-input.js"), "utf8"), env.context, "input.js");
+  for (const chunk of ["controls", "input"]) {
+    runScript(fs.readFileSync(require("./built-runtime.ts").builtFile("bootstrap-feature-scene3d-" + chunk + ".js"), "utf8"), env.context, chunk + ".js");
+  }
   await flushAsyncWork();
   const api = env.context.__gosx_scene3d_api;
   const form = api.sceneGizmoForm([

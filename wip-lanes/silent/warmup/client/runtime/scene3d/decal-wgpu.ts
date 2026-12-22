@@ -13,8 +13,8 @@
 @group(0) @binding(1) var samp: sampler;
 struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> V {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  var o: V; o.p = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o;
+let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+var o: V; o.p = vec4f(p * 2.0 - 1.0, 0.0, 1.0); o.uv = vec2f(p.x, 1.0 - p.y); return o;
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { return textureSample(src, samp, v.uv); }`;
 
@@ -34,83 +34,83 @@ struct Mat { fade: vec4f, pbr: vec4f, emissive: vec4f, color: vec4f };
 var<private> CUBE = array<u32, 36>(${CUBE_INDICES});
 struct VOut { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) id: u32 };
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
-  let c = CUBE[vi];
-  let corner = vec3f(select(-0.5, 0.5, (c & 1u) != 0u), select(-0.5, 0.5, (c & 2u) != 0u), select(-0.5, 0.5, (c & 4u) != 0u));
-  var o: VOut;
-  o.pos = frame.viewProj * (insts[ii].model * vec4f(corner, 1.0));
-  o.id = ii;
-  return o;
+let c = CUBE[vi];
+let corner = vec3f(select(-0.5, 0.5, (c & 1u) != 0u), select(-0.5, 0.5, (c & 2u) != 0u), select(-0.5, 0.5, (c & 4u) != 0u));
+var o: VOut;
+o.pos = frame.viewProj * (insts[ii].model * vec4f(corner, 1.0));
+o.id = ii;
+return o;
 }
 fn depthAt(t: vec2i) -> f32 {
-  let dims = vec2i(textureDimensions(depthTex));
-  return textureLoad(depthTex, clamp(t, vec2i(0), dims - vec2i(1)), 0);
+let dims = vec2i(textureDimensions(depthTex));
+return textureLoad(depthTex, clamp(t, vec2i(0), dims - vec2i(1)), 0);
 }
 fn worldAt(t: vec2i, d: f32) -> vec3f {
-  let dims = vec2f(textureDimensions(depthTex));
-  let uv = (vec2f(t) + 0.5) / dims;
-  let w = frame.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
-  return w.xyz / w.w;
+let dims = vec2f(textureDimensions(depthTex));
+let uv = (vec2f(t) + 0.5) / dims;
+let w = frame.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+return w.xyz / w.w;
 }
 struct FOut { @location(0) color: vec4f };
 @fragment fn fs(in: VOut) -> FOut {
-  let dims = vec2f(textureDimensions(depthTex));
-  let tc = vec2i(in.pos.xy / frame.size.xy * dims);
-  let d = depthAt(tc);
-  if (d >= 0.999999) { discard; }
-  let inst = insts[in.id];
-  let p = worldAt(tc, d);
-  let lp = (inst.inv * vec4f(p, 1.0)).xyz;
-  if (any(abs(lp) > vec3f(0.5))) { discard; }
-  let dl = depthAt(tc + vec2i(-1, 0)); let dr = depthAt(tc + vec2i(1, 0));
-  let du = depthAt(tc + vec2i(0, -1)); let dd = depthAt(tc + vec2i(0, 1));
-  let pl = worldAt(tc + vec2i(-1, 0), select(d, dl, dl < 0.999999)); let pr = worldAt(tc + vec2i(1, 0), select(d, dr, dr < 0.999999));
-  let pu = worldAt(tc + vec2i(0, -1), select(d, du, du < 0.999999)); let pd = worldAt(tc + vec2i(0, 1), select(d, dd, dd < 0.999999));
-  let useR = dr < 0.999999 && (dl >= 0.999999 || length(pr - p) < length(p - pl));
-  let useD = dd < 0.999999 && (du >= 0.999999 || length(pd - p) < length(p - pu));
-  let dx = select(p - pl, pr - p, useR);
-  let dy = select(p - pu, pd - p, useD);
-  var n = normalize(cross(dx, dy));
-  let toEye = frame.eye.xyz - p;
-  if (dot(n, toEye) < 0.0) { n = -n; }
-  let axisX = normalize(inst.model[0].xyz); let axisY = normalize(inst.model[1].xyz); let axisZ = normalize(inst.model[2].xyz);
-  let localNormal = normalize((inst.inv * vec4f(n, 0.0)).xyz);
-  let angle = smoothstep(0.08, 0.35, abs(localNormal.z));
-  let e = max(mat.fade.z, 0.015);
-  let edge = (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.x))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.y))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.z)));
-  let inset = 0.5 / vec2f(textureDimensions(albedoTex, 0));
-  let uv = clamp(vec2f(lp.x + 0.5, 0.5 - lp.y) * inst.rect.zw + inst.rect.xy, inst.rect.xy + inset, inst.rect.xy + inst.rect.zw - inset);
-  let lx = (inst.inv * vec4f(select(p - pl, pr - p, useR) + p, 1.0)).xy - lp.xy;
-  let ly = (inst.inv * vec4f(select(p - pu, pd - p, useD) + p, 1.0)).xy - lp.xy;
-  let ddx = vec2f(lx.x, -lx.y) * inst.rect.zw;
-  let ddy = vec2f(ly.x, -ly.y) * inst.rect.zw;
-  let albedo = textureSampleGrad(albedoTex, samp, uv, ddx, ddy);
-  let alpha = albedo.a * inst.tint.a * edge * angle;
-  if (alpha <= 0.002) { discard; }
-  let base = albedo.rgb * inst.tint.rgb * mat.color.rgb;
-  var o: FOut;
-  if (mat.color.w > 0.5) {
-    o.color = vec4f(mix(vec3f(1.0), base, alpha), 0.0);
-    return o;
-  }
-  var nm = n;
-  if (mat.pbr.z > 0.5) {
-    let t = textureSampleGrad(normalTex, samp, uv, ddx, ddy).xyz * 2.0 - 1.0;
-    nm = normalize(n + (axisX * t.x + axisY * t.y) * mat.fade.w);
-  }
-  var rough = mat.pbr.x;
-  if (mat.pbr.w > 0.5) { rough = rough * textureSampleGrad(roughTex, samp, uv, ddx, ddy).g; }
-  rough = clamp(rough, 0.04, 1.0);
-  let toSun = -frame.sunDir.xyz;
-  let ndl = max(dot(nm, toSun), 0.0);
-  var light = frame.ambient.rgb + frame.sunColor.rgb * ndl;
-  let h = normalize(toSun + normalize(toEye));
-  let shininess = 2.0 / (rough * rough) - 2.0;
-  let spec = frame.sunColor.rgb * pow(max(dot(nm, h), 0.0), shininess) * (1.0 - rough) * 0.25 * select(0.0, 1.0, ndl > 0.0);
-  var emit = vec3f(0.0);
-  if (mat.emissive.w > 0.5) { emit = textureSampleGrad(emissiveTex, samp, uv, ddx, ddy).rgb * mat.emissive.rgb * mat.pbr.y; }
-  else { emit = mat.emissive.rgb * mat.pbr.y; }
-  o.color = vec4f((base * light + spec + emit) * alpha, alpha);
-  return o;
+let dims = vec2f(textureDimensions(depthTex));
+let tc = vec2i(in.pos.xy / frame.size.xy * dims);
+let d = depthAt(tc);
+if (d >= 0.999999) { discard; }
+let inst = insts[in.id];
+let p = worldAt(tc, d);
+let lp = (inst.inv * vec4f(p, 1.0)).xyz;
+if (any(abs(lp) > vec3f(0.5))) { discard; }
+let dl = depthAt(tc + vec2i(-1, 0)); let dr = depthAt(tc + vec2i(1, 0));
+let du = depthAt(tc + vec2i(0, -1)); let dd = depthAt(tc + vec2i(0, 1));
+let pl = worldAt(tc + vec2i(-1, 0), select(d, dl, dl < 0.999999)); let pr = worldAt(tc + vec2i(1, 0), select(d, dr, dr < 0.999999));
+let pu = worldAt(tc + vec2i(0, -1), select(d, du, du < 0.999999)); let pd = worldAt(tc + vec2i(0, 1), select(d, dd, dd < 0.999999));
+let useR = dr < 0.999999 && (dl >= 0.999999 || length(pr - p) < length(p - pl));
+let useD = dd < 0.999999 && (du >= 0.999999 || length(pd - p) < length(p - pu));
+let dx = select(p - pl, pr - p, useR);
+let dy = select(p - pu, pd - p, useD);
+var n = normalize(cross(dx, dy));
+let toEye = frame.eye.xyz - p;
+if (dot(n, toEye) < 0.0) { n = -n; }
+let axisX = normalize(inst.model[0].xyz); let axisY = normalize(inst.model[1].xyz); let axisZ = normalize(inst.model[2].xyz);
+let localNormal = normalize((inst.inv * vec4f(n, 0.0)).xyz);
+let angle = smoothstep(0.08, 0.35, abs(localNormal.z));
+let e = max(mat.fade.z, 0.015);
+let edge = (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.x))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.y))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.z)));
+let inset = 0.5 / vec2f(textureDimensions(albedoTex, 0));
+let uv = clamp(vec2f(lp.x + 0.5, 0.5 - lp.y) * inst.rect.zw + inst.rect.xy, inst.rect.xy + inset, inst.rect.xy + inst.rect.zw - inset);
+let lx = (inst.inv * vec4f(select(p - pl, pr - p, useR) + p, 1.0)).xy - lp.xy;
+let ly = (inst.inv * vec4f(select(p - pu, pd - p, useD) + p, 1.0)).xy - lp.xy;
+let ddx = vec2f(lx.x, -lx.y) * inst.rect.zw;
+let ddy = vec2f(ly.x, -ly.y) * inst.rect.zw;
+let albedo = textureSampleGrad(albedoTex, samp, uv, ddx, ddy);
+let alpha = albedo.a * inst.tint.a * edge * angle;
+if (alpha <= 0.002) { discard; }
+let base = albedo.rgb * inst.tint.rgb * mat.color.rgb;
+var o: FOut;
+if (mat.color.w > 0.5) {
+o.color = vec4f(mix(vec3f(1.0), base, alpha), 0.0);
+return o;
+}
+var nm = n;
+if (mat.pbr.z > 0.5) {
+let t = textureSampleGrad(normalTex, samp, uv, ddx, ddy).xyz * 2.0 - 1.0;
+nm = normalize(n + (axisX * t.x + axisY * t.y) * mat.fade.w);
+}
+var rough = mat.pbr.x;
+if (mat.pbr.w > 0.5) { rough = rough * textureSampleGrad(roughTex, samp, uv, ddx, ddy).g; }
+rough = clamp(rough, 0.04, 1.0);
+let toSun = -frame.sunDir.xyz;
+let ndl = max(dot(nm, toSun), 0.0);
+var light = frame.ambient.rgb + frame.sunColor.rgb * ndl;
+let h = normalize(toSun + normalize(toEye));
+let shininess = 2.0 / (rough * rough) - 2.0;
+let spec = frame.sunColor.rgb * pow(max(dot(nm, h), 0.0), shininess) * (1.0 - rough) * 0.25 * select(0.0, 1.0, ndl > 0.0);
+var emit = vec3f(0.0);
+if (mat.emissive.w > 0.5) { emit = textureSampleGrad(emissiveTex, samp, uv, ddx, ddy).rgb * mat.emissive.rgb * mat.pbr.y; }
+else { emit = mat.emissive.rgb * mat.pbr.y; }
+o.color = vec4f((base * light + spec + emit) * alpha, alpha);
+return o;
 }`;
 
   function createWebGPUDecals(device: any) {

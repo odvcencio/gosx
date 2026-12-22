@@ -4705,6 +4705,16 @@
     return ensureSceneGatedFeatureLoaded("motion", "gosxScene3dMotionUrl", "/gosx/bootstrap-feature-scene3d-motion.js", true).catch(function() {});
   }
 
+  // Meshes and group transforms take timeline and engine bindings without the
+  // motion chunk. It is loaded for a binding on any other record the scene has.
+  function sceneLoadMotionFor(state, id, properties) {
+    if (window.__gosx_scene3d_motion_api || state.objects?.has?.(id)) return null;
+    const named = list => Array.from(list?.values?.() || []).some(record => record?.id === id);
+    const needed = ["models", "labels", "sprites", "html", "lights", "points", "instancedMeshes", "computeParticles"]
+      .some(field => named(state[field])) || properties.includes("opacity") && named(state.groups);
+    return needed ? sceneLoadMotion() : null;
+  }
+
   // sceneCommandsAnimate is true when a command needs the motion chunk: it
   // brings a transition, a state to move from or to, or clips, or it patches
   // uniforms of records that are not the ones drawn.

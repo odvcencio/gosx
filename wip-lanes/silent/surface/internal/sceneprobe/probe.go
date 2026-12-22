@@ -228,7 +228,7 @@ type Probe struct {
 	PickSignalNamespace, EventSignalNamespace, CursorOutputSignal, SelectionInputSignal, GizmoInputSignal string
 
 	Scene                                                                                                                                                    *Probe
-	ParticleBursts, Timelines, ControlZoom, AutoRotate, ModelPreparation                                                                                                 bool
+	ParticleBursts, Timelines, ControlZoom, AutoRotate, ModelPreparation                                                                                     bool
 	PostEffects, PostFX                                                                                                                                      json.RawMessage
 	HTML                                                                                                                                                     json.RawMessage `json:"html"`
 	Scene3DRules                                                                                                                                             json.RawMessage `json:"scene3dRules"`

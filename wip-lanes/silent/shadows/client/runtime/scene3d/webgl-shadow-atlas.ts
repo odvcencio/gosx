@@ -1,7 +1,7 @@
 // The WebGL2 shadow atlas: every light it holds draws into its own tiles of one
 // depth texture, which the surface shader reads through the second shadow
 // sampler. The planner and the uniform block are shared with WebGPU
-// (shadow-atlas-plan.ts).
+// (15a2-scene-shadow-atlas-plan.ts).
 
 // Above the bindings of the frame, material and light blocks.
 const SCENE_WEBGL_SHADOW_ATLAS_BINDING = 8;
@@ -197,4 +197,24 @@ function createSceneWebGLShadowAtlasHelper(gl: any, atlasSize: number = SCENE_SH
     upload();
   }
   return { ensure, beginTile, render, clear, dispose };
+}
+
+// Draws the frame's atlas into the second shadow slot, or frees it. draw draws
+// the casters of one tile. frame carries { camera, view, aspect, bounds }.
+function sceneWebGLShadowAtlasPass(atlas: any, lights: any[] | null, slots: any[], bundle: any, maxMapPixels: number, frame: any, draw: (record: any, matrix: any) => void) {
+  if (!lights) {
+    atlas.clear();
+    return;
+  }
+  frame.bounds ||= sceneShadowComputeBounds(bundle);
+  slots[1] = atlas.render(sceneWebGLPlanShadowAtlas(lights, bundle.shadowAtlasSize || SCENE_SHADOW_ATLAS_DEFAULT_SIZE, bundle.shadowAtlasMaxPixels || 0, maxMapPixels, frame), draw);
+}
+
+// The atlas takes the second sampler, and the lights it holds.
+function sceneWebGLShadowSlotCount(atlasLights: any[] | null): number {
+  return atlasLights ? 1 : 2;
+}
+
+function sceneWebGLOwnsShadowSlot(light: any, atlasLights: any[] | null, index: number): boolean {
+  return Boolean(light?.castShadow && !atlasLights?.[index]);
 }

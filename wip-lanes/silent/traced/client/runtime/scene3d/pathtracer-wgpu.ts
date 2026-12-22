@@ -1244,9 +1244,11 @@ interface PathTracerController {
     function requestDenoiser(): void {
       if (denoiseState !== "waiting") return;
       if (!cfg.denoiseModel) {
-        denoiseState = "failed";
-        denoiseError = "NeuralDenoise needs a DenoiseModel URL";
-        console.warn(`[gosx] PathTracer: ${denoiseError}; SVGF settings apply instead`);
+        // Weights can still be handed to loadDenoiseWeights, so it stays waiting.
+        if (!denoiseError) {
+          denoiseError = "NeuralDenoise needs a DenoiseModel URL";
+          console.warn(`[gosx] PathTracer: ${denoiseError}; SVGF settings apply instead`);
+        }
         return;
       }
       const mll = (globalThis as any).__gosx_scene3d_neural_mll_api;

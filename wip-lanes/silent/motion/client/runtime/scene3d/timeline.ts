@@ -170,9 +170,8 @@ interface SceneTimelineContext {
         }
       }
       layers.set('timeline', entries);
-      // Bindings on records other than meshes need the motion chunk.
-      if (!(window as any).__gosx_scene3d_motion_api && (commands as { kind: number; objectId?: string }[]).some(command => command.kind !== 5 && !state.objects?.has?.(command.objectId))) {
-        window.__gosx_scene3d_api.loadMotion?.().then(() => invalidate('timeline'));
+      for (const command of commands as { kind: number; objectId?: string; data: object }[]) {
+        if (command.kind !== 5) window.__gosx_scene3d_api.loadMotionFor?.(state, command.objectId, Object.keys(command.data))?.then(() => invalidate('timeline'));
       }
       installed = entries;
       const result = apply(state, commands);

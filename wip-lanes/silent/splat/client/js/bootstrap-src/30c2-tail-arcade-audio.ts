@@ -218,16 +218,12 @@
 
   function arcadeConnectToOutput(audio, node, opts, nodes) {
     let tail = node;
-    if (typeof audio.createStereoPanner === "function" && Math.abs(opts.pan) > 0.001) {
-      const panner = audio.createStereoPanner();
-      panner.pan.value = opts.pan;
-      tail.connect(panner);
-      tail = panner;
-      nodes.push(panner);
+    const add = (node) => { tail.connect(node); nodes.push(node); tail = node; return node; };
+    if (audio.createStereoPanner && Math.abs(opts.pan) > 0.001) {
+      add(audio.createStereoPanner()).pan.value = opts.pan;
     }
     // Depth: nearer is louder, farther is quieter and duller.
     if (opts.depth) {
-      const add = (node) => { tail.connect(node); nodes.push(node); tail = node; return node; };
       add(audio.createGain()).gain.value = 1 + opts.depth * 0.4;
       if (opts.depth < 0 && audio.createBiquadFilter) {
         const air = add(audio.createBiquadFilter());

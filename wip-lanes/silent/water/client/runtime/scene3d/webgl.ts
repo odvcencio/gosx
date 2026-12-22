@@ -2681,6 +2681,7 @@
       var material = bundle.materials && bundle.materials[object.materialIndex];
       var color = material && material.customUniforms && material.customUniforms.baseColor;
       if (Array.isArray(color) && color.length >= 4) return color;
+      if (material && material.color) return sceneColorRGBA(material.color, fallback);
     }
     return fallback;
   }
@@ -3851,6 +3852,7 @@
 
       // ---- 3. surface (above) ----
       var under = cameraPos[1] < 0 && scenePBRProgramReady(gl, belowProgram);
+      (window as any).__dbg = [cameraPos, under, !!belowProgram, belowProgram && gl.getProgramParameter(belowProgram, gl.LINK_STATUS), belowProgram && gl.getProgramInfoLog(belowProgram), String(entry.surfaceBelowFragmentGLES).slice(0, 90), liveEntry.paused];
       var [shownProgram, shownDesc] = under ? [belowProgram, belowDesc] : [surfaceProgram, surfaceDesc];
       gl.useProgram(shownProgram);
       gl.bindVertexArray(emptyVAO);
@@ -3878,6 +3880,7 @@
         reflectionMatrix: objectReflectionMatrix,
       });
       gl.drawArrays(gl.TRIANGLES, 0, surfaceVertexCount);
+      (window as any).__dbg.push(["err", gl.getError(), under, gl.getParameter(gl.CURRENT_PROGRAM) === belowProgram, gl.isEnabled(gl.CULL_FACE), gl.getUniform(belowProgram, gl.getUniformLocation(belowProgram, "poolWidth") || gl.getUniformLocation(belowProgram, "mvp") as any) + "", !!compositeWorld, gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) != null]);
 
       gl.depthMask(true);
       gl.disable(gl.BLEND);

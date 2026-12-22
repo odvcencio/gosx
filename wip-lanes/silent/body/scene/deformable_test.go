@@ -141,8 +141,9 @@ func TestDeformableDefaultKindAndRemountDiff(t *testing.T) {
 		t.Fatalf("empty Kind should default to cloth, got %+v", irDef.Deformables)
 	}
 	diff := DiffScene(irBase, irDef, DiffOptions{})
-	if !reflect.DeepEqual(diff.RemountFields, []string{"Deformables"}) {
-		t.Fatalf("DiffScene RemountFields = %v, want [Deformables]", diff.RemountFields)
+	// The first deformable also changes which backends draw the scene in full.
+	if !reflect.DeepEqual(diff.RemountFields, []string{"BackendCaps", "Deformables"}) {
+		t.Fatalf("DiffScene RemountFields = %v, want [BackendCaps Deformables]", diff.RemountFields)
 	}
 }
 

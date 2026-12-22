@@ -429,7 +429,7 @@ test("Scene3D WebGPU water renders upstream-style above and below surface passes
   assert.match(webgpu, /let refractEta = select\(1\.0 \/ 1\.333, 1\.333 \/ 1\.0, WATER_SURFACE_VIEW_BELOW\)/);
   assert.match(webgpu, /let refractDir = refract\(-viewDir, n, refractEta\)/);
   assert.match(webgpu, /var reflectedColor = select\(params\.deepColor\.rgb \* 0\.55, sampleWaterSky\(reflectDir\), reflectionEnabled > 0\.0\)/);
-  assert.match(webgpu, /var refractedColor = mix\(params\.deepColor\.rgb, params\.shallowColor\.rgb, depthMix\)/);
+  assert.match(webgpu, /var refractedColor = mix\(params\.deepColor\.rgb, params\.shallowColor\.rgb, select\(0\.0, depthMix, refractionEnabled > 0\.0\)\)/);
   assert.match(webgpu, /if \(params\.objectParams\.x >= 2\.5 && params\.opticsFlags\.w > 0\.0\)/);
   assert.match(webgpu, /reflectedColor = mix\(reflectedColor, clippedReflectionTexel\.rgb, clippedReflectionTexel\.a \* reflectionEnabled\)/);
   assert.match(webgpu, /return vec4f\(mix\(reflectedColor, refractedColor, \(1\.0 - fresnel\) \* length\(refractDir\)\), shapeAlpha\)/);
@@ -681,7 +681,7 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.match(controls, /typeof sceneRotatePoint === "function"/);
   assert.match(controls, /\{ x: 0, y: 0, z: 1 \}/);
   assert.match(controls, /const nz = -sceneNumber\(cam && cam\.z, 0\) - hz/);
-  assert.match(controls, /sceneRayIntersectPlane\(raySample\.ray, drag\.previousHit, drag\.dragPlaneNormal\)/);
+  assert.match(controls, /sceneRayIntersectPlane\(sceneManagedFluidObjectPoolRay\(form, raySample\.ray\), drag\.previousHit, drag\.dragPlaneNormal\)/);
   assert.match(controls, /sceneManagedFluidObjectConsumePointerEvent/);
   assert.match(controls, /addEventListener\("pointerdown", onPointerDown, true\)/);
   assert.match(controls, /let suppressMouseUntil = 0/);
@@ -1229,7 +1229,7 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(webgpu, /waterKind === 2\) return kind\.indexOf\("box"\) >= 0 \|\| kind\.indexOf\("cube"\) >= 0/);
   assert.match(webgpu, /function sceneWaterObjectMeshCandidateProfile/);
   assert.match(webgpu, /function sceneWaterObjectMeshList/);
-  assert.match(webgpu, /if \(targetID\) \{/);
+  assert.match(webgpu, /window\.__gosx_scene3d_water_common\.meshes\(objects, entry\)/);
   assert.doesNotMatch(webgpu, /var caster = objects\[k\]/);
   assert.doesNotMatch(webgpu, /!caster\.castShadow/);
   assert.match(webgpu, /function drawWaterObjectMeshObjects/);
@@ -2059,9 +2059,9 @@ test("Scene3D WebGL2 water consumes live events and renderer inputs", () => {
   exerciseWebGLWaterEventDrain(webgl);
   assert.match(forcedWater[0], /var livePoolWidth = sceneWaterNum\(liveEntry\.poolWidth/);
   assert.match(webgl, /var light = \[[\s\S]{0,240}entry\.lightDirectionZ/);
-  assert.match(forcedWater[0], /var liveOpticsEnable = \(liveEntry\.reflection \|\| liveEntry\.refraction\) \? 1 : 0/);
-  assert.match(forcedWater[0], /sceneWaterRenderHexColor\(liveEntry\.shallowColor/);
-  assert.match(forcedWater[0], /liveEntry\.aboveWaterColorB/);
+  assert.match(webgl, /optics: \(entry\.reflection \|\| entry\.refraction\) \? 1 : 0/);
+  assert.match(webgl, /sceneWaterRenderHexColor\(entry\.shallowColor/);
+  assert.match(webgl, /entry\.aboveWaterColorB/);
 });
 
 test("Scene3D WebGL2 water refreshes analytic meshes by live transform signature", () => {

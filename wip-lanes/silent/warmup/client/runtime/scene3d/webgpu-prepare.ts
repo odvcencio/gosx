@@ -7,7 +7,7 @@
   // Warm-up variants compile beside the frame and leave its prepared state alone.
   function prepareWarmupPipelines(s: any, device: any, warmup: any, live: any, effects: any[], post: boolean) { warmup.taken = true;
     var frame = { lean: s.pipeState._lp, shadows: s.pipeState.pbrShadowsActive, key: s.preparedPipelineKey, warm: s.warmPipelineKey };
-    var wfx = sceneAtmosphereEffects(warmup.postEffects || [], live.environment); // the passes the post chain draws them with
+    var wfx = warmup.postEffects || [], fuse = window.__gosx_scene3d_api?.sceneAtmosphereEffects; if (fuse) wfx = fuse(wfx, live.environment); // the passes the post chain draws them with
     window.__gosx_scene3d_warmup_api?.pipelines?.(device, warmup.pipelines);
     s.preparedPipelineKey = s.warmupPipelineKey || "";
     for (var set of wgpuWarmupSets(s, live, warmup, post, wfx.length > 0)) prepareBundleSet(s, device, set, set.prepared, wfx.length ? wfx : effects, post || wfx.length > 0);
@@ -37,7 +37,6 @@
       for (var object of objects) prepareBundleMeshPipeline(s, device, object, materials[object.materialIndex], blend === "overlay" ? scenePBRObjectBlendPass(object, materials[object.materialIndex]) : blend, depth, shadows);
     }
     for (var mesh of bundle.instancedMeshes || []) prepareBundleInstancedPipeline(s, device, mesh, materials, shadows);
-    if ((bundle.instancedMeshes || []).some(webGPUBuiltinCullEligible)) window.__gosx_scene3d_api?.sceneWarmupInstancedCull?.(device);
     prepareBundlePointPipelines(s, device, bundle);
     if (bundle.waterSystems && bundle.waterSystems.length) sceneWebGPUWaterAPI()?.ensureWaterPipelines(s.waterState, s.pipeState, device);
     if (post) {

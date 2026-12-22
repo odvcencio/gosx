@@ -200,7 +200,12 @@ void main() {
     fragColor = vec4(scene.rgb * clear + light, scene.a);
 }`;
 
-// The sun's widest shadow cascade, for the fog. slot is the first shadow slot.
+// The shadow maps the fog reads: the sun's widest cascade and the atlas.
+function sceneWebGLFogShadows(slots: any[], lightIndices: number[], bundle: any): any {
+  const atlas = slots[1]?.external ? slots[1].depthTexture : null;
+  return { sunShadow: sceneWebGLFogSun(slots[0], bundle.lights?.[lightIndices[0]!]), atlas };
+}
+
 function sceneWebGLFogSun(slot: any, light: any): any {
   const last = slot?.depthTexture && String(light?.kind || "").toLowerCase() === "directional" ? slot.numCascades - 1 : -1;
   const matrix = last >= 0 ? slot.cascades[last]?.lightMatrix : null;
@@ -215,7 +220,9 @@ function sceneVolumetricFogUniforms(config: any, context: any, out: Float32Array
   // Zero leaves a setting at its default, as in the Go API.
   const near = num(config.near || 0.1, 0.1, 0.01, 100), far = num(config.far || 120, 120, near + 1, 1e4);
   out.fill(0);
-  out.set(sceneAtmosphereInverse(context.viewProj), 0);
+  const atmosphere = new Float32Array(64);
+  sceneAtmospherePostUniforms({}, context, false, atmosphere); // vec4 0 to 3 hold the inverse view.
+  out.set(atmosphere.subarray(0, 16), 0);
   out.set([camera.x || 0, camera.y || 0, camera.z || 0, 0], 16);
   out.set([near, far, num(config.depthDistribution || 2, 2, 0.5, 4), config.jitter === false ? 0 : 1], 20);
   out.set([num(config.baseDensity || 0.015, 0.015, 0, 2), num(config.heightFalloff, 0.08, 0, 4), num(config.baseHeight, 0, -1e4, 1e4), num(config.extinctionScale || 1, 1, 0, 8)], 24);

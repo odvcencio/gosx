@@ -1655,7 +1655,7 @@
   }
 
   // Return the number of skin or morph shadow draws, or -1 for other objects.
-  function drawSharedBufferShadowCaster(drawState: any, device: any, pass: any, shadowBG: any, baseMatrixOffset: any, sp: any, shadowState: any, obj: any, pbrBuffers?: any, casterMat?: any) {
+  function drawSharedBufferShadowCaster(drawState: any, device: any, pass: any, shadowBG: any, baseMatrixOffset: any, sp: any, shadowState: any, obj: any) {
     var skinnedBuffer = null, morphRecord = null;
     if (webGPUObjectIsSkinned(obj)) {
       skinnedBuffer = obj._gosxWGPUElioSkinOutputBuffer;
@@ -1664,8 +1664,9 @@
       morphRecord = webGPUObjectComputedMorphDrawRecord(obj);
       if (!morphRecord) return -1;
     }
+    var casterMat = shadowState.materials?.[sceneNumber(obj.materialIndex, 0)];
     var cutoff = drawState.gpuRes ? wgpuShadowMaterialAlphaCutoff(casterMat) : 0;
-    var alphaPipe = cutoff > 0 && webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, { slot: 1, source: "uvs", components: 2 }, obj, obj.vertexOffset, obj.vertexCount)
+    var alphaPipe = cutoff > 0 && webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, shadowState.pbrBuffers, { slot: 1, source: "uvs", components: 2 }, obj, obj.vertexOffset, obj.vertexCount)
       ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, false) : null;
     var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, cutoff) : null;
     bindShadowCasterPipeline(drawState, device, pass, shadowState, alphaBG ? "shadow-alpha" : "static", alphaBG ? alphaPipe : sp, alphaBG);
@@ -1779,7 +1780,7 @@
     wgpuShadowArenaSet(drawState, baseMatrixOffset, lightMatrix);
     var shadowBG = wgpuShadowFrameBindGroup(device, drawState.shadowFrameBindGroups, drawState.pipeState.shadowBindGroupLayout, drawState.shadowFrameBuffer);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-    var shadowState = { pipeline: "" }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
+    var shadowState = { pipeline: "", pbrBuffers, materials: bundle.materials }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
     var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
     // The static layer pass draws only the static casters, and the cascade passes
     // leave them out while that layer holds a map (shadowResource.skipStatic).
@@ -1797,7 +1798,7 @@
         pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
         continue;
       }
-      var sharedBufferDraws = drawSharedBufferShadowCaster(drawState, device, pass, shadowBG, baseMatrixOffset, sp, shadowState, obj, pbrBuffers, casterMat);
+      var sharedBufferDraws = drawSharedBufferShadowCaster(drawState, device, pass, shadowBG, baseMatrixOffset, sp, shadowState, obj);
       if (sharedBufferDraws >= 0) { casterDraws += sharedBufferDraws; continue; }
       if (obj.retainedGeometry && obj.directVertices) {
         if (drawRetainedShadowCaster(drawState, device, pass, shadowState, lightMatrix, obj, { casterMat, matrixSlot: retainedShadowMatrixSlot++, shadowBG })) casterDraws++;

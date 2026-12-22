@@ -177,8 +177,20 @@ func glowScene(t *testing.T, cascades map[string]any, meshes ...scene.Mesh) map[
 // they add at a point relative to the middle of the picture, in 8-bit levels.
 func addedRed(t *testing.T, root, name string, cascades map[string]any, meshes ...scene.Mesh) func(dx, dy float64) float64 {
 	t.Helper()
-	off := shootWebGPUScene(t, root, name, glowScene(t, nil, meshes...))
-	on := shootWebGPUScene(t, root, name+"-radiance", glowScene(t, cascades, meshes...), "radiance-cascades-composite-pass")
+	return addedRedAt(t, root, name, 320, 240, cascades, meshes...)
+}
+
+// addedRedAt is addedRed on a canvas of the given size.
+func addedRedAt(t *testing.T, root, name string, width, height int, cascades map[string]any, meshes ...scene.Mesh) func(dx, dy float64) float64 {
+	t.Helper()
+	shoot := func(name string, cascades map[string]any, passes ...string) image.Image {
+		props := glowScene(t, cascades, meshes...)
+		props["width"], props["height"] = width, height
+		img, _ := openWebGPUSceneSized(t, root, name, width, height, props, passes...)
+		return img
+	}
+	off := shoot(name, nil)
+	on := shoot(name+"-radiance", cascades, "radiance-cascades-composite-pass")
 	red := func(img image.Image, x, y int) float64 {
 		r, _, _, _ := img.At(x, y).RGBA()
 		return float64(r >> 8)
@@ -186,7 +198,7 @@ func addedRed(t *testing.T, root, name string, cascades map[string]any, meshes .
 	at := func(x, y int) float64 { return red(on, x, y) - red(off, x, y) }
 	// Bilinear, so that a ring is not blurred by rounding to whole pixels.
 	return func(dx, dy float64) float64 {
-		x, y := 160+dx-0.5, 120+dy-0.5
+		x, y := float64(width)/2+dx-0.5, float64(height)/2+dy-0.5
 		x0, y0 := int(math.Floor(x)), int(math.Floor(y))
 		fx, fy := x-float64(x0), y-float64(y0)
 		return (at(x0, y0)*(1-fx)+at(x0+1, y0)*fx)*(1-fy) + (at(x0, y0+1)*(1-fx)+at(x0+1, y0+1)*fx)*fy
@@ -283,6 +295,11 @@ func TestScene3DRadianceCascadesFalloffPixels(t *testing.T) {
 		// Eight cascades pass the longest ray, so the last interval is empty.
 		checkFalloff(t, addedRed(t, root, "sphere-longest", map[string]any{"enabled": true, "cascadeCount": 8}, sphere), 16, 110, true)
 	})
+	t.Run("sphere-wide-canvas", func(t *testing.T) {
+		// Past 752 px the probes are 2 px or more apart and the light between
+		// them is interpolated. Everything is 2.5 times the size it is above.
+		checkFalloff(t, addedRedAt(t, root, "sphere-wide", 800, 600, far, sphere), 40, 275, true)
+	})
 	t.Run("square", func(t *testing.T) {
 		added := addedRed(t, root, "square", far, glowMesh("lamp", 0, "#ffc080", 4, scene.BoxGeometry{Width: 0.8, Height: 0.8, Depth: 0.8}))
 		// A square looks wider from its corners than from its sides, so its
@@ -309,6 +326,28 @@ func TestScene3DRadianceCascadesFalloffPixels(t *testing.T) {
 		t.Logf("added red 50 px from the lamp: %.1f behind the bar, %.1f on the open side", behind, open)
 		if open < 10 || behind > open/2 {
 			t.Errorf("the bar must block the lamp: %.1f behind it, %.1f on the open side", behind, open)
+		}
+	})
+	t.Run("faint-strip", func(t *testing.T) {
+		// A barely glowing strip between the lamp and what is past it covers
+		// only a little, so it must dim the lamp's light, not end it.
+		strip := glowMesh("strip", 1, "#ff4040", 0.4, scene.BoxGeometry{Width: 0.1, Height: 3, Depth: 0.1})
+		open := addedRed(t, root, "no-strip", far, sphere)
+		crossed := addedRed(t, root, "strip", far, sphere, strip)
+		for _, x := range []float64{80, 92, 100, 108} {
+			var want, got float64
+			for y := -4.0; y <= 4; y++ {
+				want += open(x, y) / 9
+				got += crossed(x, y) / 9
+			}
+			t.Logf("added red %.0f px from the lamp: %.1f past the strip, %.1f without it", x, got, want)
+			if want < 6 || got < 0.75*want {
+				t.Errorf("%.0f px from the lamp: %.1f red past a faint strip, %.1f without it; want at least three quarters", x, got, want)
+			}
+		}
+		// The strip is bright enough to count: it gives light of its own.
+		if own := addedRed(t, root, "strip-alone", far, strip)(16, 0); own < 0.5 {
+			t.Errorf("the faint strip adds %.1f red beside it; the test needs it to be faintly bright", own)
 		}
 	})
 	t.Run("dark-blocker", func(t *testing.T) {

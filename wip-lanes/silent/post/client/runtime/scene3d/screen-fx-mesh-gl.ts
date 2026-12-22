@@ -20,11 +20,12 @@
     let second = /layout\s*\(\s*location\s*=\s*1\s*\)\s*out\s+(?:\w+\s+)?vec4\s+(\w+)\s*;/.exec(text)?.[1];
     let declare = "";
     if (!second) { second = "gosxSecond"; declare = "layout(location=1) out highp vec4 gosxSecond;\n"; }
-    // The PBR shader writes the roughness; the others keep one in the middle.
-    const rough = text.includes("gosxRoughness") ? "" : "float gosxRoughness = 0.5;\n";
+    // The PBR shader has a roughness to hand over; the others keep one in the middle.
+    declare += "float gosxRoughness = 0.5;\n";
     return text
       .replace(first[0], "layout(location=0) out highp vec4 " + colour + ";\n" + declare)
-      .replace(main, rough + "void gosxShade()") + `
+      .replace(main, "void gosxShade()")
+      .replace("roughness = clamp(roughness, 0.04, 1.0);", "$&\n    gosxRoughness = roughness;") + `
 uniform highp vec3 gosxScreenPass;
 void main() {
   gosxShade();

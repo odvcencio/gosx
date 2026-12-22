@@ -3431,6 +3431,7 @@
   // effect moves them to the post chain's target.
   function wgpuWarmupSets(s: any, live: any, warmup: any, post: boolean, effects: boolean): any[] {
     wgpuWarmTextureMips(s, warmup.listedMaterials || []);
+    if ((warmup.instancedMeshes || []).some(webGPUBuiltinCullEligible)) window.__gosx_scene3d_api?.sceneWarmupInstancedCull?.(s.device);
     var listed = warmup.listedMaterials || [], withListed = function(bundle: any) { return Object.assign({}, bundle, { materials: (bundle.materials || []).concat(listed) }); };
     var full = wgpuBundleNeedsFullLayouts({ materials: listed }, s.pipeState);
     var moved = (full && s.pipeState._lp) || (effects && !post);

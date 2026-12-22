@@ -8,7 +8,7 @@ const WGPU_VSM_MAGIC = 0x56534d31;
 const WGPU_VSM_LTC_BYTES = 65536;
 const WGPU_VSM_LIGHTS = 8, WGPU_VSM_RECORDS = 72, WGPU_VSM_TABLE = 584;
 
-const WGSL_VSM_FORWARD = [
+var WGSL_VSM_FORWARD = [
   "fn gosxVSMWord(i: u32) -> u32 { return rectLTCTable[4096u + i / 4u][i % 4u]; }",
   // Lit share of a light at a point, or -1 where VSM does not cover the light.
   "fn gosxVSMShadow(light: u32, worldPos: vec3f) -> f32 {",

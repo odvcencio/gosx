@@ -457,7 +457,7 @@ test("Live Elio VFX: unset switches stay off, and a changed capacity makes a new
   const api = ctx.window.__gosx_scene3d_elio_vfx_api;
   const { device, state } = makeMockWebGPU();
   const owner = {};
-  const step = (config) => api.stepAndRenderVFX({ device, owner, colorView: { id: "c" }, dt: 1 / 60, environment: { elioVFX: config } });
+  const step = (config: any) => api.stepAndRenderVFX({ device, owner, colorView: { id: "c" }, dt: 1 / 60, environment: { elioVFX: config } });
 
   const plain = step({ enabled: true });
   assert.equal(plain.ribbonRendered, false);
@@ -474,15 +474,15 @@ test("Live Elio VFX: unset switches stay off, and a changed capacity makes a new
   const full = step({ enabled: true, ribbonTrails: true, xpbdCloth: true, cloth: { columns: 4, rows: 3 } });
   assert.equal(full.ribbonRendered, true);
   assert.equal(full.stats.clothVertices, 12);
-  assert.ok(state.computePasses.some((p) => p.label.includes("cloth-solve-7")));
+  assert.ok(state.computePasses.some((p: any) => p.label.includes("cloth-solve-7")));
 
   // A floor quad, wound upward: cells above are outside, cells below inside.
   const field = api.meshDistanceField({
     meshObjects: [{ vertexOffset: 0, vertexCount: 6 }],
     worldMeshPositions: new Float32Array([-1, 0, -1, -1, 0, 1, 1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0, -1]),
   }, 16);
-  const distanceAt = (y) => {
-    const cell = [0, y, 0].map((v, axis) => Math.floor((v - field.min[axis]) * field.scale[axis] * 16));
+  const distanceAt = (y: number) => {
+    const cell = [0, y, 0].map((v: number, axis: number) => Math.floor((v - field.min[axis]) * field.scale[axis] * 16));
     return field.data[((cell[2] * 16 + cell[1]) * 16 + cell[0]) * 4 + 3];
   };
   assert.ok(distanceAt(0.2) > 0, "above " + distanceAt(0.2));

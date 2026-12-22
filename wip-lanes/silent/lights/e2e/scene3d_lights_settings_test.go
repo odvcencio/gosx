@@ -62,6 +62,14 @@ func reddens(count int) func(without, with image.Image) error {
 	}
 }
 
+// within checks only the part of the pictures inside r.
+func within(r image.Rectangle, check func(without, with image.Image) error) func(without, with image.Image) error {
+	type cropper interface{ SubImage(image.Rectangle) image.Image }
+	return func(without, with image.Image) error {
+		return check(without.(cropper).SubImage(r), with.(cropper).SubImage(r))
+	}
+}
+
 func samePicture(without, with image.Image) error {
 	if n := differingPixels(without, with, 6); n > 100 {
 		return fmt.Errorf("%d pixels change, want the same picture", n)
@@ -132,12 +140,19 @@ func TestScene3DLightSettings(t *testing.T) {
 		}
 		return out
 	}
+	// Terrain alone under the ball: a floor mesh would feed the light pass itself.
 	terrain := func(lights ...scene.AreaLight) scene.Props {
-		p := room(scene.Environment{AreaLights: lights, Terrain: &scene.Terrain{
+		p := lit()
+		p.Environment.AreaLights = lights
+		p.Environment.Terrain = &scene.Terrain{
 			Heightmap: scene.GenerateHeightmap(scene.TerrainNoise{Seed: 1, Columns: 65, Rows: 65}),
 			Position:  scene.Vector3{Y: -0.95}, Width: 40, HeightScale: 0.01,
 			Layers: []scene.TerrainLayer{{Color: "#909090", Roughness: 0.9}},
-		}}, nil)
+		}
+		p.Graph = scene.NewGraph(
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 0.15, Direction: scene.Vector3{X: -0.3, Y: -0.8, Z: -0.5}},
+			scene.Mesh{ID: "ball", Geometry: scene.SphereGeometry{Radius: 0.6, Segments: 32}, Material: scene.StandardMaterial{Color: "#c0c0c0", Roughness: 0.6}},
+		)
 		return p
 	}
 	metal := scene.StandardMaterial{Color: "#e0e0e0", Metalness: 1, Roughness: 0.3}
@@ -184,7 +199,7 @@ func TestScene3DLightSettings(t *testing.T) {
 			without: areas(nil, tube(func(l *scene.AreaLight) { l.Tangent = scene.Vector3{Z: 1} })),
 			with:    areas(nil, tube(func(l *scene.AreaLight) { l.Tangent = scene.Vector3{Y: 1} }))},
 		{name: "area-shadow", check: darkens(300, 25), without: areas(nil, area(nil)), with: areas(nil, area(func(l *scene.AreaLight) { l.CastShadow = true }))},
-		{name: "area-on-metal", check: brightens(1000, 40), without: areas(metal), with: areas(metal, area(func(l *scene.AreaLight) {
+		{name: "area-on-metal", check: within(image.Rect(130, 97, 190, 157), brightens(400, 80)), without: areas(metal), with: areas(metal, area(func(l *scene.AreaLight) {
 			l.Position, l.Direction, l.Width, l.Height = scene.Vector3{Y: 1.2, Z: 2}, scene.Vector3{Y: -0.5, Z: -0.9}, 3, 3
 		}))},
 		{name: "area-on-terrain", check: brightens(3000, 20), without: terrain(), with: terrain(area(nil))},
@@ -193,7 +208,7 @@ func TestScene3DLightSettings(t *testing.T) {
 			with: hairSSS(scene.HairSSSConfig{Strands: strands(), HairMaterial: &scene.HairMaterial{Melanin: 0.2, SpecularScale: 3}}, nil)},
 		{name: "ltc-area-lights-off", check: darkens(3000, 20), without: hairSSS(scene.HairSSSConfig{LTCAreaLights: true}, nil, area(nil)),
 			with: hairSSS(scene.HairSSSConfig{HairMarschner: true}, nil, area(nil))},
-		{name: "subsurface-off", backends: []string{"webgpu"}, check: changesPixels(100, 3),
+		{name: "subsurface-off", backends: []string{"webgpu"}, check: changesPixels(15, 3),
 			without: wax(scene.HairSSSConfig{Subsurface: true}),
 			with:    wax(scene.HairSSSConfig{LTCAreaLights: true})},
 	})

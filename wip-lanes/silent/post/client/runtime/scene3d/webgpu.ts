@@ -3445,7 +3445,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var hasTransmission = sceneTransmissionPresent(bundle);
     var transmissionSettings = sceneTransmissionSettings(frameMeta, s.canvas.parentNode);
     transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !s.postFXForceDisabled && !pipelineGuard.disabled.has("post");
-    if (transmissionSettings.screen) postEffects = sceneTransmissionEffects(postEffects, bundle.environment);
+    if (transmissionSettings.screen || bundle.environment?.toneMapping === "gt") postEffects = sceneTransmissionEffects(postEffects, bundle.environment);
     postEffects = wgpuLazyOutputEffects(postEffects, bundle.environment);
     postEffects = wgpuViewEffects(s, postEffects, bundle.environment);
     var scaleRes = wgpuComputeFrameScaling(s, bundle, postEffects, width, height);
