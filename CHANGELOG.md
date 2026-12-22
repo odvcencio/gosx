@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## v0.69.1
+
+### Added
+
+- **Live Lazy-Chunk Wiring for Wave 45 Subsystems (`internal/scenechunks`, `internal/sceneprobe`, `internal/runtimebundle`, `scene`, `island`, `client/runtime/scene3d`):**
+  - Wired `gpu-driven` (subgroup culling + `SharedArrayBuffer` transform ring, `DemandOrder: 29`), `foliage` (`DemandOrder: 30`), and `water-wakes` (`DemandOrder: 31`) as content-gated lazy chunks with ES-module bridges/entries, `scene.Environment`/`SceneIR` opt-in configs (`GPUDrivenConfig`, `FoliageConfig`, `WaterWakesConfig`), probe detection, and live WebGPU pre/post/dispose hooks while keeping `wire-gate` 11/11 within budget (no budget raises).
+
+### Fixed
+
+- **Classic-Script `.mts` Export Stripping (`internal/runtimebundle`):**
+  - Added line-preserving `stripClassicMTSExports` for concatenated `.mts` lazy chunks (`sw-raster`, `visbuffer-tile`, `radiance-cascades`, `optics`, `planar-reflector`, `studio-ibl`) so none leak raw ES `export` syntax (`Uncaught SyntaxError: Unexpected token 'export'`) in browsers. Covered by `TestClassicMTSChunksHaveNoRawExports`.
+- **Determinism Lint, Nested Modules & WASM Zero-Alloc (`motion/animgraph`, `scene`, `examples/native-webgpu`, `client/wasm`):**
+  - Resolved all 58 `make lint-deterministic` violations across `motion/animgraph/motionmatch.go`, `scene/behaviors.go`, `scene/builder.go`, `scene/cyclorama.go`, `scene/foliage.go`, `scene/material_presets.go`, and `scene/water_wake.go`.
+  - Updated `examples/native-webgpu/go.{mod,sum}` to match root `m31labs.dev/selena` pin.
+  - Fixed `TestSharedSignalBatchArgsUseStackAndStayReentrant` allocation regression in `client/wasm` using per-invocation string scratch.
+- **Synchronous Scene3D Disposal & JS Suite Repairs (`client/runtime/scene3d`, `client/js`):**
+  - Made `disposeMountedScene()` in `mount.ts` execute cleanup synchronously while still returning the worker-disposal promise, fixing `scene3d-followup-lifecycle`, `scene3d-render-before-models`, and Chromium CUBICSPLINE disposal mismatches.
+  - Restored moved `webgl-brdf.ts` comment lines so `SCENE_PBR_FRAGMENT_SOURCE` hash matches `swarm-wave-c-webgl2-turbo.test.mts`, fixed bundle exclusion reasons, ocean removal status, crowd/DOF/detail/atmosphere/basis/frontier test suites, and refreshed `docs/packages.md` and `perf-loader` fixtures.
+- **Honest Vulkan Recorder Documentation (`render/gpu/vulkan`):**
+  - Clarified package, `ProbeLoader()`, `Open()`, and `Device` docs to state plainly that `render/gpu/vulkan` is currently a pure-Go deterministic command recorder (`RecordingDriver`) and `Open()` returns `LoaderError` wrapping `gpu.ErrUnsupported` until loader entry points are bound.
+
 ## v0.69.0
 
 ### Added

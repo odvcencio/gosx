@@ -1100,6 +1100,34 @@
         "../runtime/scene3d/animation-graph.ts",
         "bootstrap-src/26n-feature-scene3d-animation-graph-suffix.ts"
       ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-gpu-driven.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/gpu-driven-subgroups.mts",
+        "../runtime/scene3d/sab-transform-ring.mts",
+        "../runtime/scene3d/gpu-driven-bridge.ts",
+        "../runtime/scene3d/gpu-driven-entry.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-foliage.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/foliage-wgpu.mts",
+        "../runtime/scene3d/foliage-bridge.ts",
+        "../runtime/scene3d/foliage-entry.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-water-wakes.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/water-wakes-wgpu.mts",
+        "../runtime/scene3d/water-wakes-bridge.ts",
+        "../runtime/scene3d/water-wakes-entry.ts"
+      ]
     }
   ],
   "embedded": [

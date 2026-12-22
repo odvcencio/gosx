@@ -1329,11 +1329,11 @@ test("cpu-cull S3-T5b: WebGL instanced draw validates attribute capacity before 
 
   assert.match(webgl, /function sceneInstancedAttributeCapacity\(data\s*,\s*components\s*\)/,
     "instanced path must measure typed-array capacity");
-  assert.match(webgl, /function bindInstancedVertexAttribute\(location\s*,\s*data\s*,\s*components\s*,\s*fallback\s*\)/,
+  assert.match(webgl, /function bindInstancedVertexAttribute\(location\s*,\s*data\s*,\s*components\s*,\s*fallback\s*,\s*bindings\s*\)/,
     "instanced path must bind per-vertex attributes through a capacity-aware helper");
   assert.match(webgl, /gl\.disableVertexAttribArray\(location\);\s*\n\s*gl\.vertexAttrib4f\(location/,
     "short optional streams must use a constant attribute instead of a zero-length VBO");
-  assert.match(webgl, /var positionCapacity = bindInstancedVertexAttribute\(ip\.attributes\.position, geom\.positions, 3, \[0, 0, 0\]\);/,
+  assert.match(webgl, /var positionCapacity = bindInstancedVertexAttribute\(ip\.attributes\.position, geom\.positions, 3, \[0, 0, 0\], bindings\);/,
     "required position stream must be validated");
   assert.match(webgl, /var drawVertexCount = Math\.min\(geom\.vertexCount, positionCapacity\);/,
     "draw vertex count must not exceed supplied position vertices");

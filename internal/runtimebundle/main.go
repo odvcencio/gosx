@@ -1317,6 +1317,8 @@ func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool
 			buildSources[i] = bundled
 		} else if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 			buildSources[i] = compactBrowserSource(entry.sources[i], raw)
+		} else if strings.HasSuffix(strings.ToLower(entry.sources[i].rel), ".mts") {
+			buildSources[i] = stripClassicMTSExports(raw)
 		}
 	}
 	joinedRaw, sectionStartLines := joinChunkSources(buildSources)

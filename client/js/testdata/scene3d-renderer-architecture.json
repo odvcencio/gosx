@@ -4,8 +4,8 @@
   "canopyVersion": "v0.18.0-19-g01a5f95-dirty",
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
-    "revisedGovernanceLineBudget": 3610,
-    "actualGovernanceLinesAtReview": 3610,
+    "revisedGovernanceLineBudget": 3630,
+    "actualGovernanceLinesAtReview": 3630,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 58 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -435,6 +435,7 @@
     {"file": "client/js/scene3d-beauty-live-wire.test.mts", "source": "webgpu-lazy-feature-dispatch.ts", "count": 1},
     {"file": "client/js/scene3d-frontier-live-wire.test.mts", "source": "webgpu-lazy-feature-dispatch.ts", "count": 2},
     {"file": "client/js/scene3d-w45-flagship-bridges.test.mts", "source": "webgpu-lazy-feature-dispatch.ts", "count": 1},
+    {"file": "client/js/scene3d-w46-live-wiring.test.mts", "source": "webgpu-lazy-feature-dispatch.ts", "count": 1},
     {"file": "internal/runtimebundle/wgsl_naga_cert_test.go", "source": "webgpu-bloom.ts", "count": 1},
     {"file": "scripts/scene3d-frontier-browser-proof.mts", "source": "webgpu-bloom.ts", "count": 1},
     {"file": "scripts/scene3d-frontier-browser-proof.mts", "source": "webgpu.ts", "count": 1}
@@ -905,7 +906,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "uploadCustomUniforms@7746:5",
+      "name": "uploadCustomUniforms@7749:5",
       "lines": 24,
       "cyclomatic": 21,
       "cognitive": 31,
@@ -914,7 +915,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderFrame@7932:5",
+      "name": "renderFrame@7935:5",
       "lines": 346,
       "cyclomatic": 119,
       "cognitive": 170,
@@ -923,7 +924,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "prepareRigidMeshBatches@8726:5",
+      "name": "prepareRigidMeshBatches@8729:5",
       "lines": 148,
       "cyclomatic": 86,
       "cognitive": 198,
@@ -932,7 +933,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPBRObjectList@9087:5",
+      "name": "drawPBRObjectList@9091:5",
       "lines": 258,
       "cyclomatic": 88,
       "cognitive": 207,
@@ -941,7 +942,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPointsEntries@9522:5",
+      "name": "drawPointsEntries@9526:5",
       "lines": 187,
       "cyclomatic": 59,
       "cognitive": 120,
@@ -950,7 +951,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawInstancedMeshes@9695:5",
+      "name": "drawInstancedMeshes@9699:5",
       "lines": 171,
       "cyclomatic": 55,
       "cognitive": 109,
@@ -1016,7 +1017,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@4413:3",
+      "name": "createSceneWebGPURenderer@4416:3",
       "lines": 622,
       "cyclomatic": 64,
       "cognitive": 73,
@@ -1032,6 +1033,16 @@
       "cognitive": 59,
       "maxNesting": 5,
       "parameters": 1
+    },
+    {
+      "source": "../runtime/scene3d/sab-transform-ring.mts",
+      "name": "createRingView@89:1",
+      "lines": 205,
+      "cyclomatic": 46,
+      "cognitive": 66,
+      "maxNesting": 5,
+      "parameters": 2,
+      "reason": "Wave 46 registered the existing Wave 45 gpu-driven lazy chunk (which includes sab-transform-ring.mts) in governedModules; recorded at its measured baseline without expanding limits."
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
@@ -1080,7 +1091,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "render@3735:3",
+      "name": "render@3738:3",
       "lines": 731,
       "cyclomatic": 267,
       "cognitive": 327,
@@ -1622,6 +1633,15 @@
       "sources": [
         "../runtime/scene3d/bvh-refit.ts",
         "../runtime/scene3d/gpu-bvh-wgpu.ts"
+      ]
+    },
+    "gpu-driven": {
+      "chunk": "bootstrap-feature-scene3d-gpu-driven.js",
+      "sources": [
+        "../runtime/scene3d/gpu-driven-subgroups.mts",
+        "../runtime/scene3d/sab-transform-ring.mts",
+        "../runtime/scene3d/gpu-driven-bridge.ts",
+        "../runtime/scene3d/gpu-driven-entry.ts"
       ]
     }
   },

@@ -6990,12 +6990,13 @@
       bindInstanceColors(ip, buffer);
       gl.uniform1i(ip.uniforms.hasInstanceColor, 1);
     }
-    function bindInstanceColors(ip: any, buffer: WebGLBuffer | null) {
+    function bindInstanceColors(ip: any, buffer: WebGLBuffer | null, bindings?: SceneWebGLVAOAttributeSpec[]) {
       const location = ip.attributes.instanceColor;
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.enableVertexAttribArray(location);
       gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 0, 0);
       gl.vertexAttribDivisor(location, 1);
+      bindings?.push({ location, buffer, size: 4, type: gl.FLOAT, divisor: 1 });
     }
     function finishCrowdBatchColors(ip: any) {
       const location = ip.attributes.instanceColor;
@@ -7509,7 +7510,7 @@
       }
     }
 
-    function bindInstancedVertexAttribute(location: any, data: any, components: any, fallback: any) {
+    function bindInstancedVertexAttribute(location: any, data: any, components: any, fallback: any, bindings?: SceneWebGLVAOAttributeSpec[]) {
       if (location < 0) {
         return 0;
       }
@@ -7519,9 +7520,11 @@
         gl.vertexAttrib4f(location, fallback[0] || 0, fallback[1] || 0, fallback[2] || 0, fallback.length > 3 ? fallback[3] : 1);
         return 0;
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, ensureStaticArrayVBO(staticMeshArrayVBOs, data));
+      const buffer = ensureStaticArrayVBO(staticMeshArrayVBOs, data);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.enableVertexAttribArray(location);
       gl.vertexAttribPointer(location, components, gl.FLOAT, false, 0, 0);
+      bindings?.push({ location, buffer, size: components, type: gl.FLOAT });
       return capacity;
     }
 
@@ -8868,11 +8871,12 @@
       return true;
     }
 
-    function bindInstanceMatrixAttributes(base: number) {
+    function bindInstanceMatrixAttributes(base: number, bindings?: SceneWebGLVAOAttributeSpec[], buffer?: WebGLBuffer, byteLength?: number) {
       for (let col = 0; col < 4; col++) {
         gl.enableVertexAttribArray(base + col);
         gl.vertexAttribPointer(base + col, 4, gl.FLOAT, false, 64, col * 16);
         gl.vertexAttribDivisor(base + col, 1);
+        if (buffer) bindings?.push({ location: base + col, buffer, size: 4, type: gl.FLOAT, stride: 64, offset: col * 16, divisor: 1, byteLength });
       }
     }
 
@@ -9738,12 +9742,15 @@
 
         const vaoState = typeof sceneWebGLGetTurboState === "function" ? sceneWebGLGetTurboState(gl) : null;
         if (vaoState && typeof sceneWebGLResetVAOBinding === "function") sceneWebGLResetVAOBinding(gl, vaoState.vaoCache);
-        var positionCapacity = bindInstancedVertexAttribute(ip.attributes.position, geom.positions, 3, [0, 0, 0]);
+        // Record exactly what this pass binds. Reading the VAO back from the
+        // driver for every instance batch can stall the entire command queue.
+        const bindings: SceneWebGLVAOAttributeSpec[] | undefined = vaoState ? [] : undefined;
+        var positionCapacity = bindInstancedVertexAttribute(ip.attributes.position, geom.positions, 3, [0, 0, 0], bindings);
         if (positionCapacity <= 0) continue;
         var drawVertexCount = Math.min(geom.vertexCount, positionCapacity);
-        bindInstancedVertexAttribute(ip.attributes.normal, geom.normals, 3, [0, 1, 0]);
-        bindInstancedVertexAttribute(ip.attributes.uv, geom.uvs, 2, [0, 0]);
-        bindInstancedVertexAttribute(ip.attributes.tangent, geom.tangents, 4, [1, 0, 0, 1]);
+        bindInstancedVertexAttribute(ip.attributes.normal, geom.normals, 3, [0, 1, 0], bindings);
+        bindInstancedVertexAttribute(ip.attributes.uv, geom.uvs, 2, [0, 0], bindings);
+        bindInstancedVertexAttribute(ip.attributes.tangent, geom.tangents, 4, [1, 0, 0, 1], bindings);
 
         const prep = prepareInstancedTransformsClamped(mesh, i, instanceCount);
         if (!prep) continue;
@@ -9772,11 +9779,10 @@
         sceneDisableUnownedVertexAttribArrays(instancedAllowedAttribs);
         const matrixBuffer = uploadInstancedStream(mesh, i, "transforms", transformData, instanceCount * 16);
         gl.bindBuffer(gl.ARRAY_BUFFER, matrixBuffer);
-        bindInstanceMatrixAttributes(baseLoc);
+        bindInstanceMatrixAttributes(baseLoc, bindings, matrixBuffer, instanceCount * 64);
         const colorBuffer = hasInstanceColor ? uploadInstancedStream(mesh, i, "colors", instanceColorData, instanceCount * 4) : null;
-        if (hasInstanceColor) bindInstanceColors(ip, colorBuffer);
-        const drawInfo = { buffer: matrixBuffer, colorBuffer, bufferByteLength: instanceCount * 16 * 4, geometryRevision: geom.revision || geom.generation || 0, program: ip.program, attributes: ip.attributes };
-        if (vaoState) vaoState.instancedDrawInfo = drawInfo;
+        if (hasInstanceColor) bindInstanceColors(ip, colorBuffer, bindings);
+        if (vaoState) vaoState.instancedDrawInfo = { program: ip.program, bindings };
         try {
           sceneWebGLWithDoubleSided(gl, mesh, mat, () => sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, drawVertexCount, instanceCount, sceneCachedBuffer));
         } finally {
@@ -10304,16 +10310,7 @@
       ? cachedBufferFn((cacheOwner as any)._elem || ((cacheOwner as any)._elem = new WeakMap()), geom.indices, () => { const b = gl.createBuffer(); ownedBuffers.add(b); return b; }, (b: any, d: Uint32Array) => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); })
       : null;
     if (indexBuffer && (vertexCount < geom.vertexCount || (typeof sceneWebGLInstancedIndicesValid === "function" && !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount, geom)))) return;
-    const attributes: any[] = [];
-    if (resolvedDrawInfo && st && gl.getVertexAttrib) {
-      const max = Number(gl.getParameter(gl.MAX_VERTEX_ATTRIBS)) || 0;
-      for (let location = 0; location < max; location++) {
-        if (!gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_ENABLED)) continue;
-        const buffer = gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
-        if (!buffer) continue;
-        attributes.push({ location, buffer, size: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_SIZE), type: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_TYPE), normalized: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED), stride: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_STRIDE), offset: gl.getVertexAttribOffset(location, gl.VERTEX_ATTRIB_ARRAY_POINTER), divisor: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_DIVISOR), byteLength: buffer === resolvedDrawInfo.buffer ? resolvedDrawInfo.bufferByteLength : undefined });
-      }
-    }
+    const attributes = resolvedDrawInfo?.bindings || [];
     const acq = attributes.length && st ? sceneWebGLAcquireVAO(gl, st.vaoCache, attributes, indexBuffer, indexBuffer ? geom.indices.byteLength : undefined, false, resolvedDrawInfo?.program || st.activeProgram) : null;
     if (!acq && indexBuffer) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
     if (indexBuffer) gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount);

@@ -31,36 +31,32 @@ interface SceneLazyLoadOptions {
   resolveChunk?: (spec: SceneLazyChunkSpec) => { url?: string; integrity?: string } | string | null | undefined;
 }
 
-const sceneLazyChunkSpecs: readonly SceneLazyChunkSpec[] = [...SCENE_LAZY_CHUNK_SPECS,
-  { key: "gpu-driven", datasetKey: "gosxScene3dGpuDrivenUrl", integrityKey: "gosxScene3dGpuDrivenIntegrity", urlAttr: "data-gosx-scene3d-gpu-driven-url", integrityAttr: "data-gosx-scene3d-gpu-driven-integrity", apiKey: "__gosx_scene3d_gpu_driven_api" },
-  { key: "foliage", datasetKey: "gosxScene3dFoliageUrl", integrityKey: "gosxScene3dFoliageIntegrity", urlAttr: "data-gosx-scene3d-foliage-url", integrityAttr: "data-gosx-scene3d-foliage-integrity", apiKey: "__gosx_scene3d_foliage_api" },
-  { key: "water-wakes", datasetKey: "gosxScene3dWaterWakesUrl", integrityKey: "gosxScene3dWaterWakesIntegrity", urlAttr: "data-gosx-scene3d-water-wakes-url", integrityAttr: "data-gosx-scene3d-water-wakes-integrity", apiKey: "__gosx_scene3d_water_wakes_api" },
-].filter((spec, index, all) => all.findIndex(candidate => candidate.key === spec.key) === index);
-
-const sceneLazyInFlight: Record<string, Promise<any>> = Object.create(null);
-const sceneLazyReported: Record<string, boolean> = Object.create(null);
-const sceneLazyTelemetryEntries: Record<string, SceneLazyTelemetryEntry> = Object.create(null);
-const sceneLazyReady = new Map<string, Set<(api: any) => void>>();
+const lazyFlight: Record<string, Promise<any>> = Object.create(null);
+const lazyRep: Record<string, boolean> = Object.create(null);
+const lazyTel: Record<string, SceneLazyTelemetryEntry> = Object.create(null);
+const lazyWait = new Map<string, Set<(api: any) => void>>();
+const hasStr = (v: any) => typeof v === "string" && Boolean(v.trim());
+const errMsg = (e: any) => String(e && e.message || e);
 
 // A live binding can still be satisfied by a later mount after this load exhausts its retries.
 function sceneOnChunkReady(key: string, bind: (api: any) => void) {
-  const listeners = sceneLazyReady.get(key) || new Set<(api: any) => void>();
-  sceneLazyReady.set(key, listeners);
+  const listeners = lazyWait.get(key) || new Set<(api: any) => void>();
+  lazyWait.set(key, listeners);
   listeners.add(bind);
   sceneEnsureLazyChunkLoaded(key).catch(() => {});
   return () => {
     listeners.delete(bind);
-    if (!listeners.size && sceneLazyReady.get(key) === listeners) sceneLazyReady.delete(key);
+    if (!listeners.size && lazyWait.get(key) === listeners) lazyWait.delete(key);
   };
 }
 
 function sceneNotifyChunkReady(key: string, api: any) {
-  const listeners = sceneLazyReady.get(key);
-  sceneLazyReady.delete(key);
+  const listeners = lazyWait.get(key);
+  lazyWait.delete(key);
   listeners?.forEach(bind => bind(api));
 }
 
-let sceneLazyDedupHits = 0;
+let lazyDup = 0;
 
 function sceneLazyEnabled(val: any): boolean {
   return val === true || Boolean(val && typeof val === "object" && val.enabled === true);
@@ -91,41 +87,36 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
   const on = (k: string) => sceneLazyEnabled(src[k]);
   const fx = (k: string) => sceneHasPostEffectKind(src.postEffects, k) || sceneHasPostEffectKind(src.postFX, k);
   const nodes = (a: string, b: string) => on(a) || on(b) || sceneNodesOptIn(src.materials, a, b) || sceneNodesOptIn(src.objects, a, b);
-  if (on("visBuffer")) flags["visbuffer"] = true;
+  for (const [k, f] of [
+    ["visBuffer", "visbuffer"], ["vsm", "vsm"], ["gpuDriven", "gpu-driven"],
+    ["foliage", "foliage"], ["waterWakes", "water-wakes"], ["studioIBL", "studio-ibl"],
+    ["planarReflector", "planar-reflector"],
+  ] as const) if (on(k)) flags[f] = true;
   const visBuffer = src.visBuffer;
   if (on("swRaster") || sceneLazyEnabled(visBuffer?.hybridSW)) flags["sw-raster"] = true;
   if (sceneLazyEnabled(visBuffer?.tileClassify)) flags["visbuffer-tile"] = true;
   if (on("radianceCascades") || sceneLazyEnabled(src.gi?.radianceCascades)) flags["radiance-cascades"] = true;
   if (on("optics") || src.toneMapping === "agx" || src.toneMapping === "pbr-neutral") flags["optics"] = true;
-  if (on("vsm")) flags["vsm"] = true;
   if (on("taau") || fx("taau")) { flags["taau"] = true; flags["postfx-webgpu"] = true; }
   if (nodes("hairSSS", "hair-sss") || src.areaLights?.length > 0 ||
-      (Array.isArray(src.lights) && src.lights.some((light: any) => light?.kind === "rect-area"))) flags["hair-sss"] = true;
+      (Array.isArray(src.lights) && src.lights.some((l: any) => l?.kind === "rect-area"))) flags["hair-sss"] = true;
   if (on("gpuBVH") || on("gpu-bvh")) flags["gpu-bvh"] = true;
   if (on("gi")) flags["gi"] = flags["gpu-bvh"] = true;
   for (const list of [src.materials, src.objects, src.models, src.instancedMeshes]) {
-    if (Array.isArray(list) && list.some(m => typeof m?.neuralBRDF === "string" && m.neuralBRDF.trim())) {
-      flags["neural-ml"] = true;
-      break;
-    }
+    if (Array.isArray(list) && list.some(m => hasStr(m?.neuralBRDF))) { flags["neural-ml"] = true; break; }
   }
-  if ((Array.isArray(src.splats) && src.splats.some((s: any) => typeof s?.relight?.model === "string" && s.relight.model.trim())) ||
-      (Array.isArray(src.nodes) && src.nodes.some((n: any) => typeof n?.splat?.relight?.model === "string" && n.splat.relight.model.trim()))) flags["neural-ml"] = true;
+  if ((Array.isArray(src.splats) && src.splats.some((s: any) => hasStr(s?.relight?.model))) ||
+      (Array.isArray(src.nodes) && src.nodes.some((n: any) => hasStr(n?.splat?.relight?.model)))) flags["neural-ml"] = true;
   if (on("pathTracer") || on("pathtracer")) {
     flags["pathtracer"] = flags["gpu-bvh"] = true;
     const pt = src.pathTracer || src.pathtracer;
-    if (pt.neuralDenoise === true && typeof pt.denoiseModel === "string" && pt.denoiseModel.trim()) flags["neural-ml"] = true;
+    if (pt.neuralDenoise === true && hasStr(pt.denoiseModel)) flags["neural-ml"] = true;
   }
   if (on("elioVFX") || on("elio-vfx") || sceneNodesOptIn(src.computeParticles, "elioVFX", "elio-vfx")) flags["elio-vfx"] = true;
   if (nodes("elioSynth", "elio-synth")) flags["elio-synth"] = true;
   if (on("worldStream") || on("world-stream") || on("floatingOrigin") || on("floating-origin")) flags["world-stream"] = true;
   if (on("pipelineIDBCache") || on("pipeline-idb-cache")) flags["pipeline-idb-cache"] = true;
   if (on("wboit") || ["wboit", "gtao", "ssr", "taau"].some(fx)) flags["postfx-webgpu"] = true;
-  if (on("gpuDriven")) flags["gpu-driven"] = true;
-  if (on("foliage")) flags["foliage"] = true;
-  if (on("waterWakes")) flags["water-wakes"] = true;
-  if (on("studioIBL")) flags["studio-ibl"] = true;
-  if (on("planarReflector")) flags["planar-reflector"] = true;
   if (on("selenaEffect") || on("selenaPostChain") || on("frameGraph")) flags["selena-effect"] = true;
 }
 
@@ -141,13 +132,13 @@ function sceneDetectLazyChunks(bundle: any): string[] {
     collectLazyFlagsFromSource(bundle.scene, flags);
     if (bundle.scene.environment) collectLazyFlagsFromSource(bundle.scene.environment, flags);
   }
-  const keys = sceneLazyChunkSpecs.filter(s => flags[s.key]).map(s => s.key);
+  const keys = SCENE_LAZY_CHUNK_SPECS.filter(s => flags[s.key]).map(s => s.key);
   return keys.concat(Object.keys(flags).filter(k => flags[k] && !keys.includes(k)));
 }
 
 function findLazyChunkSpec(key: string): SceneLazyChunkSpec | null {
   const norm = typeof key === "string" ? key.trim().toLowerCase() : "";
-  return sceneLazyChunkSpecs.find(s => s.key === norm) || null;
+  return SCENE_LAZY_CHUNK_SPECS.find(s => s.key === norm) || null;
 }
 
 function publishedLazyChunkAPI(spec: SceneLazyChunkSpec): any {
@@ -175,9 +166,9 @@ function resolveLazyChunkMeta(spec: SceneLazyChunkSpec, opts?: SceneLazyLoadOpti
 
 function reportLazyChunkIssue(key: string, url: string, error: any): void {
   const name = "scene3d-" + key;
-  if (sceneLazyReported[name]) return;
-  sceneLazyReported[name] = true;
-  const message = String(error && error.message || error);
+  if (lazyRep[name]) return;
+  lazyRep[name] = true;
+  const message = errMsg(error);
   if (typeof console !== "undefined") console.error?.("[gosx] " + message + (url ? " (" + url + ")" : ""));
   if (typeof window !== "undefined") {
     (window as any).__gosx?.reportIssue?.({ scope: "scene3d", type: "chunk", component: "GoSXScene3D", ref: name, source: url, message, error, fallback: "none" });
@@ -185,44 +176,45 @@ function reportLazyChunkIssue(key: string, url: string, error: any): void {
 }
 
 function recordLazyTelemetry(entry: SceneLazyTelemetryEntry): void {
-  const prev = sceneLazyTelemetryEntries[entry.key];
+  const prev = lazyTel[entry.key];
   if (prev) entry.dedupHits += prev.dedupHits;
-  sceneLazyTelemetryEntries[entry.key] = entry;
+  lazyTel[entry.key] = entry;
 }
+
+const tel = (key: string, status: SceneLazyTelemetryEntry["status"], extra?: Partial<SceneLazyTelemetryEntry>) =>
+  recordLazyTelemetry({ key, status, url: "", integrity: "", durationMs: 0, dedupHits: 0, ...extra });
 
 // sceneEnsureLazyChunkLoaded demand-loads a single Lazy chunk URL with
 // deduplicated in-flight promise coalescing, SRI integrity, and telemetry.
 function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): Promise<any> {
   const spec = findLazyChunkSpec(key);
-  if (!spec) {
-    return Promise.reject(new Error("unknown Lazy chunk: " + String(key)));
-  }
+  if (!spec) return Promise.reject(new Error("unknown Lazy chunk: " + String(key)));
   key = spec.key;
   const existing = publishedLazyChunkAPI(spec);
   if (existing) {
     sceneNotifyChunkReady(key, existing);
-    recordLazyTelemetry({ key: spec.key, status: "already-loaded", url: "", integrity: "", durationMs: 0, dedupHits: 0 });
-    return Promise.resolve({ key: spec.key, api: existing, status: "already-loaded" });
+    tel(key, "already-loaded");
+    return Promise.resolve({ key, api: existing, status: "already-loaded" });
   }
-  const inflight = sceneLazyInFlight[spec.key];
+  const inflight = lazyFlight[key];
   if (inflight) {
-    sceneLazyDedupHits++;
-    if (sceneLazyTelemetryEntries[spec.key]) sceneLazyTelemetryEntries[spec.key]!.dedupHits++;
+    lazyDup++;
+    if (lazyTel[key]) lazyTel[key]!.dedupHits++;
     return inflight;
   }
 
   const meta = resolveLazyChunkMeta(spec, opts);
   if (!meta.url) {
-    const missingErr = new Error("scene3d-" + spec.key + " chunk URL was not advertised");
-    recordLazyTelemetry({ key: spec.key, status: "missing-url", url: "", integrity: meta.integrity, durationMs: 0, dedupHits: 0, error: missingErr.message });
-    reportLazyChunkIssue(spec.key, "", missingErr);
+    const missingErr = new Error("scene3d-" + key + " chunk URL was not advertised");
+    tel(key, "missing-url", { integrity: meta.integrity, error: missingErr.message });
+    reportLazyChunkIssue(key, "", missingErr);
     return Promise.reject(missingErr);
   }
 
   const startMs = Date.now();
   function attempt(): Promise<any> {
     if (typeof document === "undefined" || !document.head) {
-      return Promise.reject(new Error("document unavailable for loading scene3d-" + spec!.key));
+      return Promise.reject(new Error("document unavailable for loading scene3d-" + key));
     }
     return window.__gosx.host.scripts.load({
       src: meta.url, role: "feature-scene3d-" + key, async: false, integrity: meta.integrity, parent: document.head,
@@ -231,9 +223,10 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
       timeoutError() { return new Error("timed out loading scene3d-" + key); },
       failure() { return new Error("failed to load scene3d-" + key + " chunk"); },
       ready() {
-        if (!publishedLazyChunkAPI(spec!)) throw new Error("scene3d-" + key + " did not publish " + spec!.apiKey);
-        recordLazyTelemetry({ key, status: "loaded", ...meta, durationMs: Date.now() - startMs, dedupHits: 0 });
-        return { key, api: publishedLazyChunkAPI(spec!), ...meta, status: "loaded" };
+        const api = publishedLazyChunkAPI(spec!);
+        if (!api) throw new Error("scene3d-" + key + " did not publish " + spec!.apiKey);
+        tel(key, "loaded", { ...meta, durationMs: Date.now() - startMs });
+        return { key, api, ...meta, status: "loaded" };
       },
     });
   }
@@ -251,18 +244,17 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
     }
   }
   const promise = load().then(result => {
-    delete sceneLazyInFlight[key];
+    delete lazyFlight[key];
     sceneNotifyChunkReady(key, result.api);
     return result;
   }).catch((err: any) => {
-    delete sceneLazyInFlight[spec.key];
-    const msg = String(err && err.message || err);
-    recordLazyTelemetry({ key: spec.key, status: "failed", url: meta.url, integrity: meta.integrity, durationMs: Math.max(0, Date.now() - startMs), dedupHits: 0, error: msg });
-    reportLazyChunkIssue(spec.key, meta.url, err);
+    delete lazyFlight[key];
+    tel(key, "failed", { url: meta.url, integrity: meta.integrity, durationMs: Math.max(0, Date.now() - startMs), error: errMsg(err) });
+    reportLazyChunkIssue(key, meta.url, err);
     return Promise.reject(err);
   });
 
-  sceneLazyInFlight[spec.key] = promise;
+  lazyFlight[key] = promise;
   return promise;
 }
 
@@ -278,7 +270,7 @@ function sceneLoadLazyChunks(bundle: any, opts?: SceneLazyLoadOptions): Promise<
   const tasks = requested.map((key) =>
     sceneEnsureLazyChunkLoaded(key, opts).then(
       () => { loaded.push(key); },
-      (err: any) => { failed.push({ key, error: String(err && err.message || err) }); }
+      (err: any) => { failed.push({ key, error: errMsg(err) }); }
     )
   );
   return Promise.all(tasks).then(() => {
@@ -292,12 +284,8 @@ function sceneLoadLazyChunks(bundle: any, opts?: SceneLazyLoadOptions): Promise<
 
 function sceneGetLazyChunkTelemetry(): { dedupHits: number; entries: Record<string, SceneLazyTelemetryEntry> } {
   const entries: Record<string, SceneLazyTelemetryEntry> = {};
-  const keys = Object.keys(sceneLazyTelemetryEntries);
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i]!;
-    entries[k] = { ...sceneLazyTelemetryEntries[k] };
-  }
-  return { dedupHits: sceneLazyDedupHits, entries };
+  for (const k of Object.keys(lazyTel)) entries[k] = { ...lazyTel[k] };
+  return { dedupHits: lazyDup, entries };
 }
 
 // sceneShaderWarmupSpec is the scene's warm-up declaration. Props carry it flat
@@ -351,12 +339,15 @@ function sceneTextAtlasURL(url: any): any {
 
 // The lazy renderer chunks read the resolver and lazy chunk loader through the scene API.
 const sceneApiRef = (window as any).__gosx_scene3d_api || ((window as any).__gosx_scene3d_api = {});
-sceneApiRef.sceneTextAtlasURL = sceneTextAtlasURL;
-sceneApiRef.detectLazyChunks = sceneDetectLazyChunks;
-sceneApiRef.loadLazyChunks = sceneLoadLazyChunks;
-sceneApiRef.ensureLazyChunkLoaded = sceneEnsureLazyChunkLoaded;
-sceneApiRef.getLazyChunkTelemetry = sceneGetLazyChunkTelemetry;
-sceneApiRef.lazyChunkSpecs = sceneLazyChunkSpecs;
+Object.assign(sceneApiRef, {
+  sceneTextAtlasURL,
+  detectLazyChunks: sceneDetectLazyChunks,
+  loadLazyChunks: sceneLoadLazyChunks,
+  ensureLazyChunkLoaded: sceneEnsureLazyChunkLoaded,
+  getLazyChunkTelemetry: sceneGetLazyChunkTelemetry,
+  lazyChunkSpecs: SCENE_LAZY_CHUNK_SPECS,
+  applyScenePostUniformsCommand,
+});
 
 // Keep revisions in the base so invalidation works before the first HTML surface.
 function sceneCreateHTMLTextureRevisions() {
@@ -457,4 +448,3 @@ function sceneLazyDOMRegionTracker(mount: any, canvas: any, state: any, render: 
     dispose() { disposed = true; tracker?.dispose(); },
   };
 }
-sceneApiRef.applyScenePostUniformsCommand = applyScenePostUniformsCommand;

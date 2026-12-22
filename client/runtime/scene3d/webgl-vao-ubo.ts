@@ -712,7 +712,7 @@ function sceneWebGLTurboDrawInstancedMesh(gl: any, cacheOwner: WeakMap<object, a
   const st = gl && vertexCount > 0 && instanceCount > 0 ? sceneWebGLGetTurboState(gl) : null;
   if (!st) return false;
   const multi = Array.isArray(geom?.multiDrawItems) && geom.multiDrawItems.length ? geom.multiDrawItems : null;
-  let attrs: SceneWebGLVAOAttributeSpec[] = Array.isArray(geom?._vaoAttributes) ? geom._vaoAttributes : [];
+  const attrs: SceneWebGLVAOAttributeSpec[] = st.instancedDrawInfo?.bindings ?? (Array.isArray(geom?._vaoAttributes) ? geom._vaoAttributes : []);
   if (!attrs.length && gl.getVertexAttrib) for (let l = 0, n = Number(gl.getParameter?.(gl.MAX_VERTEX_ATTRIBS)) || 0; l < n; l++) { const b = gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_ENABLED) ? gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) : null; if (b) attrs.push({ location: l, buffer: b, size: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_SIZE), type: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_TYPE), normalized: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED), stride: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_STRIDE), offset: gl.getVertexAttribOffset(l, gl.VERTEX_ATTRIB_ARRAY_POINTER), divisor: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_DIVISOR) }); }
   if (geom?.indices && geom.indexCount > 0) {
     if (vertexCount < geom.vertexCount || (typeof sceneWebGLInstancedIndicesValid === "function" && !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount))) return true;

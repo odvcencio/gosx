@@ -9,13 +9,14 @@ function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
   s._gosxLazyIDBWarmed = true;
   const configured = setting && typeof setting === "object" ? setting : {};
   const descriptors = Array.isArray(manifest) ? manifest : Array.isArray(configured.manifest) ? configured.manifest : [];
+  const defKey = "gosx-scene3d-default";
   const cacheKey = typeof configured.cacheKey === "string" && configured.cacheKey.trim()
     ? configured.cacheKey
-    : descriptors.length > 0 ? undefined : "gosx-scene3d-default";
+    : descriptors.length > 0 ? undefined : defKey;
   const needsKey = typeof api.prewarmKey === "function" && !cacheKey;
   const publish = (result: any) => {
     const telemetry = {
-      key: result?.key || cacheKey || "gosx-scene3d-default",
+      key: result?.key || cacheKey || defKey,
       hit: result?.manifestHit === true || result?.cacheHit === true,
       miss: result?.manifestMiss === true || result?.found === false,
       warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
@@ -26,7 +27,7 @@ function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
     }
   };
   const fail = () => {
-    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey || "gosx-scene3d-default", hit: false, miss: true, warmed: 0, backend: "error" };
+    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey || defKey, hit: false, miss: true, warmed: 0, backend: "error" };
   };
   try {
     if (needsKey) {
@@ -36,7 +37,7 @@ function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
         .catch(fail);
       return;
     }
-    api.warmFromCache(s.device, cacheKey || "gosx-scene3d-default", { owner: s })
+    api.warmFromCache(s.device, cacheKey || defKey, { owner: s })
       .then(publish)
       .catch(fail);
   } catch (_error) {
@@ -226,7 +227,9 @@ function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   const env = bundle && bundle.environment;
   if (!s || !s.device || !env) return null;
   wgpuLazyWarmIDB(s, env, frame?.pipelineManifest || bundle?.pipelineWarmupManifest || env?.pipelineIDBCache?.manifest || s._gosxPipelineManifestForWarmup); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
-  wgpuLazySWRasterPreFrame(s, encoder, bundle, env, frame); if (wgpuLazyFlag(env.studioIBL)) wgpuLazyGlobal("studio_ibl_api")?.renderStudioIBLFrame?.(wgpuLazyCtx(s, encoder, env, frame, null)); if (wgpuLazyFlag(env.planarReflector)) wgpuLazyGlobal("planar_reflector_api")?.renderPlanarReflectorFrame?.(wgpuLazyCtx(s, encoder, env, frame, null)); if (wgpuLazyFlag(env.gpuDriven)) wgpuLazyGlobal("gpu_driven_api")?.renderGPUDrivenFrame?.(wgpuLazyCtx(s, encoder, env, frame, null));
+  wgpuLazySWRasterPreFrame(s, encoder, bundle, env, frame);
+  for (const [k, g, m] of [["studioIBL", "studio_ibl", "StudioIBL"], ["planarReflector", "planar_reflector", "PlanarReflector"], ["gpuDriven", "gpu_driven", "GPUDriven"]])
+    if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["render" + m + "Frame"]?.(wgpuLazyCtx(s, encoder, env, frame, null));
   const vis = wgpuLazyVisVSM(s, encoder, bundle, env, frame);
   return wgpuLazyVisBufferTileShade(s, encoder, bundle, env, frame, vis);
 }
@@ -270,7 +273,8 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   if (elioVFX) wgpuLazyElioVFX(s, encoder, f, env, hdr, active);
   const opticsOutput = f.opticsOutputView ? wgpuLazyOpticsTonemap(s, encoder, f, active, f.opticsOutputView) : null;
   if (opticsOutput) active = opticsOutput;
-  if (wgpuLazyFlag(env.selenaEffect) || wgpuLazyFlag(env.selenaPostChain)) wgpuLazyGlobal("selena_effect_api")?.renderSelenaFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.frameGraph)) wgpuLazyGlobal("frame_graph_api")?.runAliasedFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.foliage)) wgpuLazyGlobal("foliage_api")?.renderFoliageFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.waterWakes)) wgpuLazyGlobal("water_wakes_api")?.renderWaterWakesFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); wgpuLazyFrameGraphTelemetry(s, f, env);
+  if (wgpuLazyFlag(env.selenaEffect) || wgpuLazyFlag(env.selenaPostChain)) wgpuLazyGlobal("selena_effect_api")?.renderSelenaFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.frameGraph)) wgpuLazyGlobal("frame_graph_api")?.runAliasedFrame?.(wgpuLazyCtx(s, encoder, env, f, active));
+  for (const [k, g, m] of [["foliage", "foliage", "Foliage"], ["waterWakes", "water_wakes", "WaterWakes"]]) if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["render" + m + "Frame"]?.(wgpuLazyCtx(s, encoder, env, f, active)); wgpuLazyFrameGraphTelemetry(s, f, env);
   return elioVFX ? (opticsOutput || hdr) : active;
 }
 function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocityView: any): any {
@@ -298,11 +302,7 @@ function wgpuLazyCameraAfterJitter(camera: any): void {
 function wgpuLazyDispose(owner: any): void {
   if (!owner) return;
   const call = (sub: string, m: string, a: any) => { try { wgpuLazyGlobal(sub)?.[m]?.(a); } catch (_e) {} };
-  for (const s of ["visbuffer", "vsm", "wboit"]) call(s + "_wgpu_api", "dispose", owner);
-  for (const [s, m] of [["gi", "GI"], ["pathtracer", "PathTracer"]]) call(s + "_wgpu_api", "dispose" + m + "Resources", owner);
-  call("taau_wgpu_api", "disposeTAAUResources", owner); call("hair_sss_wgpu_api", "disposeHairSSSResources", owner);
-  call("pipeline_idb_cache_api", "dispose", owner); call("studio_ibl_api", "disposeStudioIBL", owner); call("planar_reflector_api", "disposePlanarReflector", owner); call("selena_effect_api", "disposeSelenaEffect", owner); call("gpu_driven_api", "disposeGPUDriven", owner); call("foliage_api", "disposeFoliage", owner); call("water_wakes_api", "disposeWaterWakes", owner);
-  for (const [s, m] of [["elio_vfx_api", "disposeDevice"], ["elio_synth_api", "disposeDevice"]]) call(s, m, owner);
+  for (const [s, m] of [["visbuffer_wgpu", ""], ["vsm_wgpu", ""], ["wboit_wgpu", ""], ["gi_wgpu", "GIResources"], ["pathtracer_wgpu", "PathTracerResources"], ["taau_wgpu", "TAAUResources"], ["hair_sss_wgpu", "HairSSSResources"], ["pipeline_idb_cache", ""], ["studio_ibl", "StudioIBL"], ["planar_reflector", "PlanarReflector"], ["selena_effect", "SelenaEffect"], ["gpu_driven", "GPUDriven"], ["foliage", "Foliage"], ["water_wakes", "WaterWakes"], ["elio_vfx", "Device"], ["elio_synth", "Device"]]) call(s + "_api", "dispose" + m, owner);
   call("floating_origin_api", "rebaseFrame", { owner, dispose: true }); call("world_stream_api", "disposeOwner", owner);
   for (const f of ["_gosxSWRasterController", "_gosxRadianceCascadesController"]) {
     const c = owner[f]?.controller;
