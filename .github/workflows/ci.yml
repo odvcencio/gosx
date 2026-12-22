@@ -911,7 +911,7 @@ jobs:
   # wire by type, request count, largest inline script, and the compression,
   # cache and cookie policies. No browser runs, so a failure is a real change
   # in what the page ships, not scheduler noise. The ratchet step fails when a
-  # limit rises or a required policy is dropped without a reason in the
+  # limit rises or a required policy is dropped without a new reason in the
   # route's raise map. CPU time and LCP are measured by paired A/B runs
   # outside this gate.
   wire-gates:

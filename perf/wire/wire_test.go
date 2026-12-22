@@ -397,6 +397,12 @@ func TestCheckUpdateAndRatchet(t *testing.T) {
 	if f := Ratchet(b, head); len(f) != 0 {
 		t.Fatalf("reasoned ratchet findings = %v", f)
 	}
+	// A reason that the base already carries does not excuse the next raise.
+	again := head
+	again.Apps = map[string]AppBudget{"app": {"/page": withLimit(reasoned, MetricTotalWireBytes, rb.Limits[MetricTotalWireBytes]+2)}}
+	if f := Ratchet(head, again); len(f) != 1 || f[0].Subject != MetricTotalWireBytes {
+		t.Fatalf("second raise with the old reason: findings = %v", f)
+	}
 	if f := Ratchet(b, b); len(f) != 0 {
 		t.Fatalf("identical ratchet findings = %v", f)
 	}

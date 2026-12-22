@@ -30,6 +30,14 @@ func TestRatchetRouteRaiseReason(t *testing.T) {
 			if reason == "interim headroom" && findings[0].Subject != PolicyNoCookie {
 				t.Fatalf("route reason excused a dropped policy: %v", findings)
 			}
+			if reason == "interim headroom" {
+				again := Budget{Schema: BudgetSchema, Apps: map[string]AppBudget{"app": {
+					"/": {Limits: map[string]int64{MetricTotalWireBytes: 1200, MetricJSWireBytes: 600}, RaiseReason: reason},
+				}}}
+				if findings := Ratchet(head, again); len(findings) != 1 || findings[0].Subject != MetricTotalWireBytes {
+					t.Fatalf("second raise with the old reason: findings = %v", findings)
+				}
+			}
 		})
 	}
 }

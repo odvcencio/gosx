@@ -10,7 +10,8 @@ reads as red until you mark the pull request ready for review.
 ## Hosted jobs and their Make targets
 
 Run a gate locally with `make <target>`. Between them the gates need TinyGo,
-Binaryen, Chrome, Node, `jq`, `curl`, `python3` and `openssl`. The size gates
+Binaryen, Chrome, Node, `naga`, `glslangValidator`, `jq`, `curl`, `python3` and
+`openssl`. The size gates
 (`wasm-size-budget`, `wire-gate`) can also fail on your machine only because
 your Go patch version differs from the one CI uses; compare against the CI
 version before you chase the number. A page's compressed HTML also moves by a
@@ -64,9 +65,8 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 the native macOS desktop job, the Scene3D v1 proofs, the water WebGPU
 certification or the docs tutorial end-to-end test. It runs the
 unsharded forms: `test` covers the CLI tests, and one `test-e2e` and one
-`test-js` run instead of the shards. It needs TinyGo,
-Binaryen, Chrome and Node, and it takes a long time; run the targets for the
-area you changed first.
+`test-js` run instead of the shards. It takes a long time; run the targets for
+the area you changed first.
 
 ## Two gates that live outside Make
 
