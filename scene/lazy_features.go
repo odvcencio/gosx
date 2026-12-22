@@ -3,6 +3,7 @@ package scene
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"m31labs.dev/gosx/internal/scenechunks"
@@ -37,6 +38,8 @@ const (
 // GPUDrivenConfig opts a Scene3D into the optional GPU-driven subgroup path.
 type GPUDrivenConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
+	// Batches configures level of detail and depth order; see GPUDriven.Batches.
+	Batches []GPUDrivenBatch `json:"batches,omitempty"`
 }
 
 func (c *GPUDrivenConfig) IsEnabled() bool { return c != nil && c.Enabled }
@@ -44,13 +47,19 @@ func (c *GPUDrivenConfig) IsEnabled() bool { return c != nil && c.Enabled }
 // FoliageConfig opts a Scene3D into procedural WebGPU foliage.
 type FoliageConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
+	// Field describes the grass field. Nil uses DefaultFoliageField. Start from
+	// NewFoliageField so every value is set.
+	Field *FoliageField `json:"-"`
 }
 
 func (c *FoliageConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
-// WaterWakesConfig opts a Scene3D into WebGPU water wake simulation.
+// WaterWakesConfig opts a Scene3D into WebGPU water wake simulation. Enabled
+// alone uses DefaultWaterWakeConfig and has no emitters.
 type WaterWakesConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
+	WaterWakeConfig
+	Emitters []WaterWakeEmitter `json:"emitters,omitempty"`
 }
 
 func (c *WaterWakesConfig) IsEnabled() bool { return c != nil && c.Enabled }
@@ -130,30 +139,70 @@ func (c *StudioIBLConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
 // PlanarReflectorConfig opts into planar reflection rendering.
 type PlanarReflectorConfig struct {
-	Enabled    bool    `json:"enabled,omitempty"`
-	BlurPasses int     `json:"blurPasses,omitempty"`
-	Roughness  float64 `json:"roughness,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// BlurPasses is how often a rough reflection is blurred, 1 to 4.
+	BlurPasses int `json:"blurPasses,omitempty"`
+	// Roughness from 0 (sharp mirror) to 1 widens the blur.
+	Roughness float64 `json:"roughness,omitempty"`
+	// MirrorNode is the ID of the flat mesh that reflects. Empty selects the
+	// first plane mesh in the scene.
+	MirrorNode string `json:"mirrorNode,omitempty"`
+	// Reflectivity from 0 to 1 is the share of the reflection in the surface
+	// colour. Zero selects 0.8.
+	Reflectivity float64 `json:"reflectivity,omitempty"`
 }
 
 func (c *PlanarReflectorConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
-// SelenaEffectConfig opts into Selena curl-particle effects.
+// SelenaEffectConfig opts into Selena curl-particle effects (WebGPU only).
+// Particles start inside a sphere, follow a curl-noise flow around its centre,
+// and are hidden by opaque objects in front of them.
 type SelenaEffectConfig struct {
-	Enabled       bool `json:"enabled,omitempty"`
-	ParticleCount int  `json:"particleCount,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// ParticleCount defaults to 1024 and is limited to 262144.
+	ParticleCount int `json:"particleCount,omitempty"`
+	// Center of the sphere in world units. Nil means the origin.
+	Center *Vector3 `json:"center,omitempty"`
+	// Radius of the sphere in world units. Zero means 1.5.
+	Radius float64 `json:"radius,omitempty"`
+	// ParticleSize is the half width of one particle. Zero means 0.035.
+	ParticleSize float64 `json:"particleSize,omitempty"`
+	// Color is "#rrggbb" or "#rgb". Empty means a light blue.
+	Color string `json:"color,omitempty"`
+	// Speed scales the flow, up to 20. Nil means 1; 0 holds the particles still.
+	Speed *float64 `json:"speed,omitempty"`
 }
 
 func (c *SelenaEffectConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
-// SelenaPostChainConfig opts into the Selena post-processing chain.
+// SelenaPostChainConfig opts into the Selena post-processing chain (WebGPU
+// only). Every pass is the built-in cinematic pass: bloom, colour fringe,
+// vignette and grain on the linear HDR image, before tone mapping. To run a
+// Selena shader of your own, use a CustomPost post effect instead.
 type SelenaPostChainConfig struct {
-	Enabled   bool `json:"enabled,omitempty"`
-	PassCount int  `json:"passCount,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// PassCount runs that many passes with default settings, at most 8. Zero
+	// means 1. It is ignored when Passes is set.
+	PassCount int `json:"passCount,omitempty"`
+	// Passes gives each pass its own settings, at most 8.
+	Passes []SelenaPostPass `json:"passes,omitempty"`
+}
+
+// SelenaPostPass is one pass of the Selena post chain.
+type SelenaPostPass struct {
+	Label string `json:"label,omitempty"`
+	// Params sets bloomStrength (default 0.55), chromaticAberration (pixels,
+	// 0.8), vignetteStrength (0.32), grainStrength (0.01), exposure (1) or
+	// depthFade (0). Other names are ignored.
+	Params map[string]float64 `json:"params,omitempty"`
 }
 
 func (c *SelenaPostChainConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
 // FrameGraphConfig opts into an explicit frame graph built from Selena passes.
+// It places the SelenaPostChain targets so that the scene image is reused as one
+// of them: a chain of two or more passes then holds one extra texture, not two.
+// The picture does not change. Without a post chain it has nothing to place.
 type FrameGraphConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
 }
@@ -696,6 +745,10 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 		out.SWRaster = cfg
 		out.Flags.SWRaster = true
 	}
+	// The software rasterizer fills the visibility buffer, so it needs its code.
+	if out.Flags.SWRaster {
+		out.Flags.VisBuffer = true
+	}
 	if cfg, ok := decodeOptInConfig[OpticsConfig](env.Optics, func(c *OpticsConfig) { c.Enabled = true }); ok && cfg.Enabled {
 		out.Optics = cfg
 		out.Flags.Optics = true
@@ -1055,6 +1108,35 @@ func normalizeWorldStreamConfig(cfg *WorldStreamConfig) *WorldStreamConfig {
 	return &norm
 }
 
+// withBatches returns c with the other form's batches added. A batch named in
+// both keeps the Environment declaration.
+func (c *GPUDrivenConfig) withBatches(other *GPUDrivenConfig) *GPUDrivenConfig {
+	if !c.IsEnabled() || other == nil {
+		return c
+	}
+	merged := *c
+	merged.Batches = append([]GPUDrivenBatch(nil), c.Batches...)
+	for _, batch := range other.Batches {
+		if !slices.ContainsFunc(c.Batches, func(held GPUDrivenBatch) bool { return held.Name == batch.Name }) {
+			merged.Batches = append(merged.Batches, batch)
+		}
+	}
+	return &merged
+}
+
+// gpuDrivenMode is the scene mode either form asks for.
+func gpuDrivenMode(props *GPUDriven, environment *GPUDrivenConfig) *GPUDriven {
+	if !environment.IsEnabled() {
+		return props
+	}
+	var mode GPUDriven
+	if props != nil {
+		mode = *props
+	}
+	mode.Batches = environment.Batches
+	return &mode
+}
+
 func applyPropsLazyConfigs(dst *EnvironmentIR, p Props) {
 	if dst == nil {
 		return
@@ -1077,6 +1159,11 @@ func applyPropsLazyConfigs(dst *EnvironmentIR, p Props) {
 	if dst.HairSSS == nil {
 		dst.HairSSS = cloneEnabledConfig(p.HairSSS, (*HairSSSConfig).IsEnabled)
 	}
+	if dst.GPUDriven == nil {
+		dst.GPUDriven = p.GPUDriven.controllerConfig()
+	} else {
+		dst.GPUDriven = dst.GPUDriven.withBatches(p.GPUDriven.controllerConfig())
+	}
 	if dst.GPUBVH == nil {
 		dst.GPUBVH = cloneEnabledConfig(p.GPUBVH, (*GPUBVHConfig).IsEnabled)
 	}
@@ -1094,6 +1181,12 @@ func applyPropsLazyConfigs(dst *EnvironmentIR, p Props) {
 	}
 	if dst.PipelineIDBCache == nil {
 		dst.PipelineIDBCache = cloneEnabledConfig(p.PipelineIDBCache, (*PipelineIDBCacheConfig).IsEnabled)
+	}
+	if dst.SWRaster == nil {
+		dst.SWRaster = cloneEnabledConfig(p.SWRaster, (*SWRasterConfig).IsEnabled)
+	}
+	if dst.RadianceCascades == nil {
+		dst.RadianceCascades = cloneEnabledConfig(p.RadianceCascades, (*RadianceCascadesConfig).IsEnabled)
 	}
 	if len(dst.AreaLights) == 0 && len(p.AreaLights) > 0 {
 		dst.AreaLights = normalizeAreaLights(p.AreaLights)

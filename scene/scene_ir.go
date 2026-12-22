@@ -1338,6 +1338,9 @@ type EnvironmentIR struct {
 	InState           map[string]any          `json:"inState,omitempty"`
 	OutState          map[string]any          `json:"outState,omitempty"`
 	Live              []string                `json:"live,omitempty"`
+	SWRaster          *SWRasterConfig         `json:"swRaster,omitempty"`
+	RadianceCascades  *RadianceCascadesConfig `json:"radianceCascades,omitempty"`
+	Optics            *OpticsConfig           `json:"optics,omitempty"`
 }
 
 // SceneIR lowers typed scene props into a typed intermediate representation.
@@ -1392,7 +1395,7 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	if len(p.Splats) > 0 {
 		ir.Splats = append([]SplatIR(nil), p.Splats...)
 	}
-	ir.GPUDriven = p.GPUDriven.sceneIR()
+	ir.GPUDriven = gpuDrivenMode(p.GPUDriven, ir.Environment.GPUDriven).sceneIR()
 	ir.QualityLadder = qualityLadderSceneIR(p.QualityLadder)
 	if len(ir.QualityLadder) > 0 {
 		ir.QualityStartRung = resolveQualityStartRung(p.QualityLadder, p.QualityStartRung)
@@ -3932,6 +3935,12 @@ func (item EnvironmentIR) IsZero() bool {
 		item.SelenaEffect == nil &&
 		item.SelenaPostChain == nil &&
 		item.FrameGraph == nil &&
+		item.SWRaster == nil &&
+		item.RadianceCascades == nil &&
+		item.Optics == nil &&
+		item.GPUDriven == nil &&
+		item.Foliage == nil &&
+		item.WaterWakes == nil &&
 		len(item.AreaLights) == 0 &&
 		item.Transition.IsZero() &&
 		len(item.InState) == 0 &&
@@ -4042,6 +4051,24 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 	if item.FrameGraph != nil {
 		record["frameGraph"] = item.FrameGraph
 	}
+	if item.SWRaster != nil {
+		record["swRaster"] = item.SWRaster
+	}
+	if item.RadianceCascades != nil {
+		record["radianceCascades"] = item.RadianceCascades
+	}
+	if item.Optics != nil {
+		record["optics"] = item.Optics
+	}
+	if item.GPUDriven != nil {
+		record["gpuDriven"] = item.GPUDriven
+	}
+	if item.Foliage != nil {
+		record["foliage"] = item.Foliage
+	}
+	if item.WaterWakes != nil {
+		record["waterWakes"] = item.WaterWakes
+	}
 	if len(item.AreaLights) > 0 {
 		record["areaLights"] = item.AreaLights
 	}
@@ -4092,10 +4119,13 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		PlanarReflector:   cloneEnabledConfig(environment.PlanarReflector, (*PlanarReflectorConfig).IsEnabled),
 		SelenaEffect:      cloneEnabledConfig(environment.SelenaEffect, (*SelenaEffectConfig).IsEnabled),
 		GPUDriven:         cloneEnabledConfig(environment.GPUDriven, (*GPUDrivenConfig).IsEnabled),
-		Foliage:           cloneEnabledConfig(environment.Foliage, (*FoliageConfig).IsEnabled),
+		Foliage:           lowerFoliage(environment.Foliage),
 		WaterWakes:        cloneEnabledConfig(environment.WaterWakes, (*WaterWakesConfig).IsEnabled),
 		SelenaPostChain:   cloneEnabledConfig(environment.SelenaPostChain, (*SelenaPostChainConfig).IsEnabled),
 		FrameGraph:        cloneEnabledConfig(environment.FrameGraph, (*FrameGraphConfig).IsEnabled),
+		SWRaster:          cloneEnabledConfig(environment.SWRaster, (*SWRasterConfig).IsEnabled),
+		RadianceCascades:  cloneEnabledConfig(environment.RadianceCascades, (*RadianceCascadesConfig).IsEnabled),
+		Optics:            cloneEnabledConfig(environment.Optics, (*OpticsConfig).IsEnabled),
 		AreaLights:        normalizeAreaLights(environment.AreaLights),
 		Transition:        lowerTransition(environment.Transition),
 		InState:           environment.InState.legacyProps(),

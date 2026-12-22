@@ -181,15 +181,19 @@ type Props struct {
 	ForceWebGL           *bool    `json:"forceWebGL,omitempty"`
 	RequireWebGL         *bool    `json:"requireWebGL,omitempty"`
 	PreferCanvas         *bool    `json:"preferCanvas,omitempty"`
-	UnsupportedMessage   string   `json:"unsupportedMessage,omitempty"`
-	CanvasAlpha          *bool    `json:"canvasAlpha,omitempty"`
-	DragToRotate         *bool    `json:"dragToRotate,omitempty"`
-	PointerLock          *bool    `json:"pointerLock,omitempty"`
-	DeferPostFX          *bool    `json:"deferPostFX,omitempty"`
-	DeferPostFXDelayMS   int      `json:"deferPostFXDelayMS,omitempty"`
-	DragSignalNamespace  string   `json:"dragSignalNamespace,omitempty"`
-	PickSignalNamespace  string   `json:"pickSignalNamespace,omitempty"`
-	EventSignalNamespace string   `json:"eventSignalNamespace,omitempty"`
+	// OffscreenWorker draws the scene in a web worker. The page keeps controls,
+	// picking and DOM layers; scenes whose renderer needs the page, and browsers
+	// without OffscreenCanvas, draw on the main thread as before.
+	OffscreenWorker      *bool  `json:"offscreenWorker,omitempty"`
+	UnsupportedMessage   string `json:"unsupportedMessage,omitempty"`
+	CanvasAlpha          *bool  `json:"canvasAlpha,omitempty"`
+	DragToRotate         *bool  `json:"dragToRotate,omitempty"`
+	PointerLock          *bool  `json:"pointerLock,omitempty"`
+	DeferPostFX          *bool  `json:"deferPostFX,omitempty"`
+	DeferPostFXDelayMS   int    `json:"deferPostFXDelayMS,omitempty"`
+	DragSignalNamespace  string `json:"dragSignalNamespace,omitempty"`
+	PickSignalNamespace  string `json:"pickSignalNamespace,omitempty"`
+	EventSignalNamespace string `json:"eventSignalNamespace,omitempty"`
 	// Timelines advertises the optional runtime for finite object and camera playback.
 	Timelines *bool `json:"timelines,omitempty"`
 	// ParticleBursts advertises the optional runtime and compute support for event effects.
@@ -275,6 +279,8 @@ type Props struct {
 	// ShaderWarmup compiles the listed materials and draw variants before the
 	// first frame and reports progress. See ShaderWarmup.
 	ShaderWarmup *ShaderWarmup `json:"-"`
+	// XR offers the scene in a WebXR headset. See XR.
+	XR *XR `json:"-"`
 	// PipelineWarmup describes renderer-specific pipeline variants to prepare.
 	PipelineWarmup []PipelineWarmupDescriptor `json:"pipelineWarmup,omitempty"`
 	// TextAtlases are label textures (numbers, nameplates) drawn in the
@@ -2335,6 +2341,7 @@ func (p Props) legacyBaseProps() map[string]any {
 	setBool(out, "forceWebGL", p.ForceWebGL)
 	setBool(out, "requireWebGL", p.RequireWebGL)
 	setBool(out, "preferCanvas", p.PreferCanvas)
+	setBool(out, "offscreenWorker", p.OffscreenWorker)
 	setString(out, "unsupportedMessage", p.UnsupportedMessage)
 	setBool(out, "canvasAlpha", p.CanvasAlpha)
 	setBool(out, "dragToRotate", p.DragToRotate)
@@ -2407,6 +2414,9 @@ func (p Props) legacyBaseProps() map[string]any {
 	setBool(out, "modelPreparation", p.ModelPreparation)
 	if warmup := p.ShaderWarmup.legacyProps(); warmup != nil {
 		out["shaderWarmup"] = warmup
+	}
+	if xr := p.XR.xrProps(); xr != nil {
+		out["xr"] = xr
 	}
 	if len(p.PipelineWarmup) > 0 {
 		out["pipelineWarmup"] = p.PipelineWarmup
