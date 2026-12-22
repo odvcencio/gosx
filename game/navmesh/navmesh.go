@@ -1222,7 +1222,7 @@ func (m *NavMesh) FindPath(start, end Vec3, filter QueryFilter) (PathResult, boo
 		for _, cand := range m.nearbyPolys(start, snap, filter, startPoly) {
 			cCorridor, cLinks, cCost, cReached := m.astarCorridor(cand.poly, endPoly, cand.pt, endPt, extraRadius, filter)
 			if cReached && len(cCorridor) > 0 {
-				startPoly, startPt = cand.poly, cand.pt
+				startPt = cand.pt
 				corridor, linkSteps, totalCost, reached = cCorridor, cLinks, cCost, true
 				break
 			}

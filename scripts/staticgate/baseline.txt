@@ -1,0 +1,169 @@
+# Accepted staticcheck findings: file, check, message and an optional note, tab separated.
+# Do not add lines. `make test-static-update` removes the ones you fix.
+# staticcheck v0.8.2
+action/action_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+action/action_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+action/return_target_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+action/return_target_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+action/return_target_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/auth_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/magic_link_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/magic_link_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/magic_link_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/magic_link_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/magic_link_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/magic_link_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/magic_link_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/oauth_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/oauth_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/oauth_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/origin_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/redis/flow_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/redis/flow_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/session_rotation_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/session_rotation_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/session_rotation_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/wave5_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/wave5_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_security_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+auth/webauthn_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+client/vm/canvas_board_adapter.go	U1000	func buildCanvasBoardRenderBundle is unused
+client/vm/reuse.go	U1000	field valid is unused
+client/vm/reuse_rows_test.go	U1000	field byObject is unused
+client/vm/value.go	U1000	const kindScalar is unused	busy
+client/wasm/batch_direct.go	U1000	field failure is unused
+cmd/gosx/installerhost/winapi_windows.go	U1000	var procPostQuitMessage is unused
+cmd/gosx/runtime_bundle_cache_test.go	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated: read the processor from the CLI runtime build instead.
+desktop/bridge/router.go	U1000	field handlers is unused
+desktop/ctrl_darwin.go	U1000	func impApplicationShouldTerminate is unused
+desktop/ctrl_darwin.go	U1000	func impMenuAction is unused
+desktop/ctrl_darwin.go	U1000	func impNavigationFailed is unused
+desktop/ctrl_darwin.go	U1000	func impNavigationFinished is unused
+desktop/ctrl_darwin.go	U1000	func impOpenFiles is unused
+desktop/ctrl_darwin.go	U1000	func impOpenURLs is unused
+desktop/ctrl_darwin.go	U1000	func impRecord is unused
+desktop/ctrl_darwin.go	U1000	func impWebAlert is unused
+desktop/ctrl_darwin.go	U1000	func impWebConfirm is unused
+desktop/ctrl_darwin.go	U1000	func impWebFilePanel is unused
+desktop/ctrl_darwin.go	U1000	func impWebMessage is unused
+desktop/ctrl_darwin.go	U1000	func impWebPrompt is unused
+desktop/ctrl_darwin.go	U1000	func impWebUIRecord is unused
+desktop/ctrl_darwin.go	U1000	func impWindowShouldClose is unused
+desktop/enginehost/enginehost_test.go	U1000	field seen is unused
+desktop/objc_darwin.go	U1000	func msgSend4F is unused
+desktop/objc_darwin.go	U1000	func msgSendRect is unused
+desktop/objc_darwin.go	U1000	func msgSendZeroFP3 is unused
+desktop/webui_darwin.go	U1000	func webBlockInvoke is unused
+desktop/win32_windows.go	SA1019	syscall.StringToUTF16Ptr has been deprecated since Go 1.1: Use [UTF16PtrFromString] instead.
+dev/server.go	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since Go 1.26 and an alternative has been available since Go 1.20: Use Rewrite instead.
+dev/server.go	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since Go 1.26 and an alternative has been available since Go 1.20: Use Rewrite instead.
+dev/session_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+e2e/embedded_app_e2e_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+editor/editor.go	U1000	func (*Editor).hasPanel is unused
+editor/editor.go	U1000	func (*Editor).renderFullscreen is unused
+editor/editor.go	U1000	func (*Editor).renderGalleryPanel is unused
+editor/editor.go	U1000	func (*Editor).renderHistoryPanel is unused
+editor/editor.go	U1000	func (*Editor).renderMetaField is unused
+editor/editor.go	U1000	func (*Editor).renderMetadataPanel is unused
+editor/editor.go	U1000	func (*Editor).renderMoodField is unused
+editor/editor.go	U1000	func (*Editor).renderOutlinePanel is unused
+editor/editor.go	U1000	func (*Editor).renderPanelButtons is unused
+editor/editor.go	U1000	func (*Editor).renderPreviewPanel is unused
+editor/editor.go	U1000	func (*Editor).renderPublishControls is unused
+editor/editor.go	U1000	func (*Editor).renderToolbar is unused
+editor/editor.go	U1000	func (*Editor).renderToolbarGroup is unused
+editor/editor.go	U1000	func (*Editor).renderTopbar is unused
+engine/surface/runtime_handler.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+examples/game-stress/engine/main.go	U1000	field posted is unused
+examples/game-stress/engine/main.go	U1000	field started is unused
+examples/game-stress/web/page.go	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated: read the processor from the CLI runtime build instead.
+examples/gosx-docs/main.go	SA1019	strings.Title has been deprecated since Go 1.18 and an alternative has been available since Go 1.0: The rule Title uses for word boundaries does not handle Unicode punctuation properly. Use golang.org/x/text/cases instead.
+examples/native-webgpu/window_windows_amd64.go	SA1019	syscall.StringToUTF16Ptr has been deprecated since Go 1.1: Use [UTF16PtrFromString] instead.
+examples/native-webgpu/window_windows_amd64.go	SA1019	syscall.StringToUTF16Ptr has been deprecated since Go 1.1: Use [UTF16PtrFromString] instead.
+game/actions/map.go	U1000	field deadzone is unused
+game/audio/deps_test.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+game/audio/speech/deps_test.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+game/audio/speech/deps_test.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+game/audio/speech/voice/player_test.go	U1000	field dest is unused
+game/audio/speech/voicerender/cache.go	U1000	func cache.has is unused
+game/audio/worklet/browser_boundary_test.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+game/netsync/e2e_test.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+game/storage/idb.go	U1000	func (*IndexedDBStore).settleQueuedWrite is unused
+internal/runtimebundle/lock.go	U1000	func bundleLock is unused
+internal/runtimebundle/lock.go	U1000	func updateBundleLock is unused
+internal/runtimebundle/main.go	U1000	func buildCompactedTypeScriptChunk is unused	busy
+internal/runtimebundle/typescript.go	U1000	func transpileChunkBody is unused
+internal/runtimebundle/typescript.go	U1000	func transpileSource is unused
+internal/studiomotion/source.go	SA1019	go/ast.Object has been deprecated since Go 1.22 and an alternative has been available since Go 1.0: The relationship between Idents and Objects cannot be correctly computed without type information. For example, the expression T{K: 0} may denote a struct, map, slice, or array literal, depending on the type of T. If T is a struct, then K refers to a field of T, whereas for the other types it refers to a value in the environment.
+internal/studiomotion/source.go	SA1019	go/ast.Object has been deprecated since Go 1.22 and an alternative has been available since Go 1.0: The relationship between Idents and Objects cannot be correctly computed without type information. For example, the expression T{K: 0} may denote a struct, map, slice, or array literal, depending on the type of T. If T is a struct, then K refers to a field of T, whereas for the other types it refers to a value in the environment.
+ir/exprparse.go	U1000	field chainDepth is unused	busy
+ir/island_aot_walk_test.go	S1038	should use t.Fatalf(...) instead of t.Fatal(fmt.Sprintf(...))	busy
+ir/lower.go	S1017	should replace this if statement with an unconditional strings.TrimPrefix	busy
+ir/lower.go	S1017	should replace this if statement with an unconditional strings.TrimPrefix	busy
+island/island.go	U1000	func renderResolvedNode is unused	busy
+lsp/index_shadow.go	U1000	func (*shadow).toShadow is unused	busy
+lsp/index_workspace.go	U1000	type wsModule is unused	busy
+lsp/selena_elio.go	U1000	var scene3DCommentRe is unused
+netplay/relay.go	U1000	field events is unused
+netplay/relay_history_test.go	U1000	func (*failingArchive).ReadAt is unused
+netplay/relay_history_test.go	U1000	func (*failingArchive).WriteAt is unused
+netplay/relay_history_test.go	U1000	type failingArchive is unused
+netplay/relay_test.go	U1000	field mutate is unused
+netplay/session_test.go	U1000	field frames is unused
+perf/ouroboros/inventory.go	SA1019	archive/tar.TypeRegA has been deprecated since Go 1.11 and an alternative has been available since Go 1.1: Use TypeReg instead.
+perf/wire/references_shipped_test.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+perf/wire/references_shipped_test.go	SA1019	runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT.
+physics/world.go	U1000	field queryOut is unused
+render/bundle/particles.go	U1000	field initialized is unused
+render/bundle/pick.go	U1000	func (*Renderer).describePick is unused
+render/bundle/pick.go	U1000	type pickState is unused
+render/bundle/postfx.go	U1000	type presentResources is unused
+room/store/store.go	U1000	field err is unused
+route/exprcache.go	U1000	func fileProgramExprTableFor is unused	busy
+route/fileeval.go	U1000	func fileRenderEnv.withProgramExprs is unused	busy
+route/filesystem_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+route/filesystem_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+scene/preview/material_coverage_test.go	U1000	func greenRGBA is unused
+scene/vesseldeck/vesseldeck.go	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated: Use vesseldeck.FromLayout when targeting the current API.
+scene/vesseldeck/vesseldeck_test.go	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated: Use vesseldeck.FromLayout when targeting the current API.
+scene/vesseldeck/vesseldeck_test.go	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated: Use vesseldeck.FromLayout when targeting the current API.
+server/immutable_asset_cache_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+server/navigation_asset_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.	busy
+server/public_assets_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+server/redis/env_test.go	U1000	func testServer.advance is unused
+server/runtime_scripts_test.go	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated: read the processor from the CLI runtime build instead.
+server/scene_splat_handler.go	U1000	func runSplatGeneration is unused
+server/session_cache_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+server/session_cache_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+server/session_cache_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+server/session_cache_test.go	SA1019	m31labs.dev/gosx/session.MustNew is deprecated: use New and handle the returned error. MustNew returns nil when configuration is invalid.
+server/youtube_audio.go	U1000	func serveYouTubeAudioBridge is unused
+signal/revision_test.go	U1000	field n is unused
+signal/revision_test.go	U1000	field noCompare is unused
+signal/revision_test.go	U1000	field num is unused
+signal/revision_test.go	U1000	field ptr is unused
+signal/revision_test.go	U1000	field tag is unused
+signal/revision_test.go	U1000	field typ is unused
+sim/fluid/grid.go	U1000	func (*Grid).trace is unused
+strictcheck/check.go	S1008	should use 'return os.IsNotExist(err)' instead of 'if os.IsNotExist(err) { return true }; return false'	busy

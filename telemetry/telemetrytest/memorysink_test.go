@@ -134,6 +134,7 @@ func TestMemorySinkFailuresContextAndClose(t *testing.T) {
 	if err := s.FailNext("private-operation-canary", nil); !errors.Is(err, telemetryerr.ErrInvalidOptions) || strings.Contains(err.Error(), "canary") {
 		t.Fatal(err)
 	}
+	//lint:ignore SA1012 a nil context must be rejected
 	if err := s.Write(nil, r); !errors.Is(err, telemetryerr.ErrInvalidOptions) {
 		t.Fatal(err)
 	}

@@ -85,38 +85,6 @@ func Batch(fn func()) {
 	fn()
 }
 
-// batchNotify calls subs now, or queues them when a batch is open.
-func batchNotify(subs []Subscriber) {
-	if len(subs) == 0 {
-		return
-	}
-	if openBatches.Load() > 0 {
-		if notifyInFlight.Add(1) > 1 {
-			notifyInFlight.Add(-1)
-			panic("signal: two goroutines wrote signals while a Batch was open; " +
-				"a Batch belongs to the goroutine that opened it")
-		}
-		batchMu.Lock()
-		batching := batchDepth > 0
-		if batching {
-			for _, fn := range subs {
-				batchQueue = append(batchQueue, subscriberEntry{fn: fn})
-			}
-		}
-		batchMu.Unlock()
-		// Release the count before any subscriber runs, so a subscriber that
-		// writes a signal cannot look like a second goroutine.
-		notifyInFlight.Add(-1)
-		if batching {
-			return
-		}
-	}
-
-	for _, sub := range subs {
-		sub()
-	}
-}
-
 // batchNotifyEntries calls entry callbacks now, or queues them when a batch is open.
 func batchNotifyEntries(entries []subscriberEntry) {
 	if len(entries) == 0 {

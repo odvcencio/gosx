@@ -147,7 +147,7 @@ func checkDeploymentBundle(dir string) (report deploymentCheckReport, resultErr 
 	if err != nil {
 		return report, fmt.Errorf("bundle-policy.json: %w", err)
 	}
-	if diagnostics := bundlepolicy.AuditArtifact(abs, bundlepolicy.Config{Allow: policy.Allow, AllowPublic: policy.AllowPublic, Exclude: policy.Exclude}); !diagnostics.Empty() {
+	if diagnostics := bundlepolicy.AuditArtifact(abs, bundlepolicy.Config(policy)); !diagnostics.Empty() {
 		return report, errors.New(diagnostics.Error())
 	}
 	data, err = readDeploymentMetadata(root, "build.json")

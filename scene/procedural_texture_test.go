@@ -695,7 +695,7 @@ func TestProceduralCurlFlowFloatsDeterminismBoundsAndVariation(t *testing.T) {
 	}
 	for i := range scaled {
 		c := i % 4
-		want := scaled[i]
+		var want float32
 		if c == 3 {
 			continue
 		}

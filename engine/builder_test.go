@@ -17,12 +17,7 @@ func TestBuilderDeclaresViewportInputSignals(t *testing.T) {
 	if len(prog.Signals) != 5 {
 		t.Fatalf("expected five input signals, got %d", len(prog.Signals))
 	}
-	if input.CenterX < 0 || input.CenterY < 0 {
-		t.Fatalf("expected center expressions to be initialized, got %#v", input)
-	}
-	if input.PointerX < 0 || input.PointerY < 0 {
-		t.Fatalf("expected pointer signals to be usable expressions, got %#v", input)
-	}
+	requireExprs(t, len(prog.Exprs), input.CenterX, input.CenterY, input.PointerX, input.PointerY)
 }
 
 func TestBuilderIncludeRemapsExprsAndChildren(t *testing.T) {
@@ -71,9 +66,8 @@ func TestBuilderDeclaresSceneEventSignals(t *testing.T) {
 	if len(prog.Signals) != 42 {
 		t.Fatalf("expected 42 scene event signals (36 + 6 pick-ray fields), got %d", len(prog.Signals))
 	}
-	if events.Type < 0 || events.SelectedID < 0 || events.UVX < 0 || events.Depth < 0 || events.RayOriginX < 0 || events.RayDirZ < 0 || core.Hovered < 0 || core.ClickCount < 0 {
-		t.Fatalf("expected usable scene event expressions, got %#v / %#v", events, core)
-	}
+	requireExprs(t, len(prog.Exprs), events.Type, events.SelectedID, events.UVX, events.Depth,
+		events.RayOriginX, events.RayDirZ, core.Hovered, core.ClickCount)
 	if got := prog.Signals[len(prog.Signals)-4].Name; got != "$scene.runtime.event.object.runtime-core.hovered" {
 		t.Fatalf("expected canonical object signal slug, got %q", got)
 	}
@@ -92,5 +86,17 @@ func TestBuilderSpriteCreatesSpriteNode(t *testing.T) {
 	}
 	if len(prog.EngineNodes) != 1 || prog.EngineNodes[0].Kind != "sprite" {
 		t.Fatalf("expected one sprite node, got %#v", prog.EngineNodes)
+	}
+}
+
+// requireExprs checks that each ID names its own expression in the program.
+func requireExprs(t *testing.T, count int, ids ...islandprogram.ExprID) {
+	t.Helper()
+	seen := map[islandprogram.ExprID]bool{}
+	for _, id := range ids {
+		if int(id) >= count || seen[id] {
+			t.Fatalf("expression IDs %v are not distinct entries of %d expressions", ids, count)
+		}
+		seen[id] = true
 	}
 }

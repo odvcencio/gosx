@@ -632,5 +632,5 @@ func waitForFile(t *testing.T, path string) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal(fmt.Sprintf("timed out waiting for %s", path))
+	t.Fatalf("timed out waiting for %s", path)
 }

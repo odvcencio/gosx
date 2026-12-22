@@ -172,11 +172,3 @@ func ValidParentMatrix(values []float64) bool {
 func validAffineMatrix(matrix affineMatrix) bool {
 	return sceneaffine.ValidParentMatrix(matrix[:])
 }
-
-func affineLinearMaxAbs(matrix affineMatrix) float64 {
-	maximum := 0.0
-	for _, index := range [...]int{0, 1, 2, 4, 5, 6, 8, 9, 10} {
-		maximum = math.Max(maximum, math.Abs(matrix[index]))
-	}
-	return maximum
-}

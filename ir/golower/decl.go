@@ -183,7 +183,7 @@ func (c *lowerCtx) orderPackageSignals() {
 		visited := make(map[program.ExprID]bool)
 		var walk func(program.ExprID)
 		walk = func(id program.ExprID) {
-			if id < 0 || int(id) >= len(c.exprs) || visited[id] {
+			if int(id) >= len(c.exprs) || visited[id] {
 				return
 			}
 			visited[id] = true

@@ -30,12 +30,13 @@ import (
 
 type contextKey string
 
+const storeContextKey contextKey = "gosx.session.store"
+
 const (
-	storeContextKey  contextKey = "gosx.session.store"
-	defaultFlashKey             = "__gosx_flash"
-	defaultCSRFKey              = "__gosx_csrf"
-	defaultCSRFField            = "csrf_token"
-	hostCookiePrefix            = "__Host-"
+	defaultFlashKey  = "__gosx_flash"
+	defaultCSRFKey   = "__gosx_csrf"
+	defaultCSRFField = "csrf_token"
+	hostCookiePrefix = "__Host-"
 
 	// HKDF info strings for the v3 cookie format. Encryption and signing
 	// use separate derived keys so a leak or misuse of one does not
@@ -212,9 +213,8 @@ func New(secret string, opts Options) (*Manager, error) {
 	if !opts.Secure && !opts.AllowInsecure {
 		opts.Secure = true
 	}
-	if opts.HTTPOnly == false {
-		opts.HTTPOnly = true
-	}
+	// The session cookie is never readable from scripts.
+	opts.HTTPOnly = true
 	if opts.SameSite == 0 {
 		opts.SameSite = http.SameSiteLaxMode
 	}
@@ -1042,17 +1042,6 @@ func deriveSessionV3Keys(secret []byte) (sessionV3Keys, error) {
 	return sessionV3Keys{encryption: encryption, signing: signing}, nil
 }
 
-// encryptSessionPayloadV3 seals payload with the HKDF-derived AES-256-GCM
-// key, binding []byte(cookieName+":v3") as AAD. The returned bytes are
-// nonce || sealed payload, matching the v2 layout.
-func encryptSessionPayloadV3(secret []byte, cookieName string, payload []byte) ([]byte, error) {
-	encryptionKey, err := deriveSessionV3EncryptionKey(secret)
-	if err != nil {
-		return nil, err
-	}
-	return encryptSessionPayloadV3WithKey(encryptionKey, cookieName, payload)
-}
-
 func encryptSessionPayloadV3WithKey(encryptionKey []byte, cookieName string, payload []byte) ([]byte, error) {
 	block, err := aes.NewCipher(encryptionKey)
 	if err != nil {
@@ -1070,16 +1059,6 @@ func encryptSessionPayloadV3WithKey(encryptionKey []byte, cookieName string, pay
 	out = append(out, nonce...)
 	out = aead.Seal(out, nonce, payload, []byte(cookieName+":v3"))
 	return out, nil
-}
-
-// decryptSessionPayloadV3 opens a payload sealed by
-// encryptSessionPayloadV3, requiring the same cookie-name AAD.
-func decryptSessionPayloadV3(secret []byte, cookieName string, ciphertext []byte) ([]byte, error) {
-	encryptionKey, err := deriveSessionV3EncryptionKey(secret)
-	if err != nil {
-		return nil, err
-	}
-	return decryptSessionPayloadV3WithKey(encryptionKey, cookieName, ciphertext)
 }
 
 func decryptSessionPayloadV3WithKey(encryptionKey []byte, cookieName string, ciphertext []byte) ([]byte, error) {

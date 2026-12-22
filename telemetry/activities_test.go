@@ -184,6 +184,7 @@ func TestActivityCheckpointDirtyAndCopiedRevision(t *testing.T) {
 	if err != nil || third.state == first.state {
 		t.Fatal("dirty checkpoint was not admitted", err)
 	}
+	//lint:ignore SA1012 a nil context must be rejected
 	if err = third.Wait(nil); err == nil {
 		t.Fatal("nil context")
 	}

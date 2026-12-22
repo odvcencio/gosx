@@ -131,13 +131,6 @@ window.setPool = function(n, size) {
 };
 </script></body></html>`
 
-type decalRun struct {
-	t       *testing.T
-	ctx     context.Context
-	url     string
-	backend string
-}
-
 func decalServer(t *testing.T, withDecal bool) (string, func()) {
 	return decalServerSized(t, withDecal, decalShotW, decalShotH)
 }

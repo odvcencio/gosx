@@ -46,6 +46,7 @@ func TestEnableDisabledAndZeroHandles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, handle := range []*Telemetry{nil, {}, tel} {
+		//lint:ignore SA1012 a disabled handle accepts a nil context
 		if handle.Enabled() || handle.Addr() != nil || handle.Metrics() != nil || handle.Flush(nil) != nil || handle.Close(nil) != nil {
 			t.Fatal("disabled handle owns resources")
 		}

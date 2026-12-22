@@ -287,14 +287,6 @@ func findScene3DAtRule(source string, start int) int {
 	return -1
 }
 
-func parseScene3DRules(body string) []Scene3DStyleRule {
-	return parseScene3DRulesWithMedia(body, "")
-}
-
-func parseScene3DRulesWithMedia(body, media string) []Scene3DStyleRule {
-	return parseScene3DRulesWithContext(body, media, nil, 0, nil)
-}
-
 func parseScene3DRulesWithContext(body, media string, conditions []string, sourceOffset int, diagnostics *[]Scene3DDiagnostic) []Scene3DStyleRule {
 	rules := []Scene3DStyleRule{}
 	for pos := 0; pos < len(body); {
@@ -643,10 +635,6 @@ func parseScene3DHexColor(raw string) ([]float64, bool) {
 		}
 	}
 	return nil, false
-}
-
-func parseScene3DDeclarations(block string) []Scene3DDeclaration {
-	return parseScene3DDeclarationsWithDiagnostics(block, 0, nil)
 }
 
 func parseScene3DDeclarationsWithDiagnostics(block string, sourceOffset int, diagnostics *[]Scene3DDiagnostic) []Scene3DDeclaration {

@@ -1592,8 +1592,6 @@ func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder
 }
 
 func (r *fileProgramRenderer) renderLocalIsland(name string, node *ir.Node, env fileRenderEnv) string {
-	if comp := r.components[name]; comp != nil {
-	}
 	if env.renderIsland == nil {
 		return defaultRenderedComponent(node.Tag, r.componentHTMLAttrs(node.Attrs, env), r.renderChildren(node.Children, env))
 	}

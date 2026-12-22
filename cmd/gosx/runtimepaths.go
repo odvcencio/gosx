@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"strings"
 )
 
 const gosxModuleImportPath = "m31labs.dev/gosx"
@@ -32,14 +31,4 @@ func resolveGoSXModuleRoot(projectDir string) (string, error) {
 		return "", fmt.Errorf("resolve %s module root: empty result", gosxModuleImportPath)
 	}
 	return module.Dir, nil
-}
-
-func goListDir(projectDir string, importPath string) (string, error) {
-	cmd := exec.Command("go", "list", "-f", "{{.Dir}}", importPath)
-	cmd.Dir = projectDir
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
 }

@@ -28,9 +28,6 @@ func TestClosureRoundTripFilterByField(t *testing.T) {
 
 	machine := vm.NewVM(&program.Program{Name: "round-trip", Exprs: exprs}, map[string]vm.Value{"items": items})
 	got := machine.Eval(rootID)
-	if got.Type != program.TypeAny {
-		// ArrayVal carries TypeAny; the underlying Items slice is what matters.
-	}
 	gotItems := got.List()
 	if len(gotItems) != 2 {
 		t.Fatalf("expected 2 active items, got %d (%+v)", len(gotItems), gotItems)

@@ -797,9 +797,6 @@ func simplifyDeterministicQEM(positions []float32, indices []uint32, locked []bo
 				if tr[k] == c.a {
 					tr[k] = c.b
 				}
-				if tr[k] == c.b && k != 0 {
-					// checked below
-				}
 			}
 			if tr[0] == tr[1] || tr[1] == tr[2] || tr[2] == tr[0] {
 				hasB = true

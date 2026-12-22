@@ -80,10 +80,6 @@ func normalizeLive(events []string) []string {
 	return out
 }
 
-type transitionState interface {
-	legacyProps() map[string]any
-}
-
 // MeshProps is a partial mesh prop bag used for transition enter/exit states.
 type MeshProps struct {
 	Kind          *string

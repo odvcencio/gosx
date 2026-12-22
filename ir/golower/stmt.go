@@ -520,13 +520,9 @@ func (c *lowerCtx) lowerBranchStmt(s *ast.BranchStmt) program.ExprID {
 		// OpBreak itself; a switch sets its break flag instead so
 		// the VM control value cannot escape past the switch into
 		// an enclosing loop.
-		for i := len(c.breaks) - 1; i >= 0; i-- {
-			target := c.breaks[i]
-			if target.isSwitch {
-				trueID := c.addExpr(program.Expr{Op: program.OpLitBool, Value: "true", Type: program.TypeBool})
-				return c.addExpr(program.Expr{Op: program.OpAssign, Value: target.flag, Operands: []program.ExprID{trueID}})
-			}
-			break
+		if n := len(c.breaks); n > 0 && c.breaks[n-1].isSwitch {
+			trueID := c.addExpr(program.Expr{Op: program.OpLitBool, Value: "true", Type: program.TypeBool})
+			return c.addExpr(program.Expr{Op: program.OpAssign, Value: c.breaks[n-1].flag, Operands: []program.ExprID{trueID}})
 		}
 		return c.addExpr(program.Expr{Op: program.OpBreak})
 	case token.CONTINUE:

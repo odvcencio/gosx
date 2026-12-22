@@ -9,10 +9,6 @@ import (
 	"m31labs.dev/gosx/internal/strictcomponent"
 )
 
-func readGoStructSchemas(path, packageName string) (GoStructSchemas, error) {
-	return readGoStructSchemasWithContext(path, packageName, build.Default)
-}
-
 func readGoStructSchemasWithContext(path, packageName string, ctx build.Context) (GoStructSchemas, error) {
 	files, err := strictcomponent.ReadGoSchemaDirWithContext(ctx, filepath.Dir(path))
 	if err != nil {

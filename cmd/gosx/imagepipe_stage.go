@@ -168,17 +168,6 @@ func stageImageVariantsFromPublicDir(publicDir, distDir string) ([]buildmanifest
 	return assets, nil
 }
 
-// processImagePipeSource probes, resizes, and encodes one source image and
-// writes its variants into imagesDir. ok is false (with a nil error) when
-// the source has no usable ladder rungs, or no output format applies to it
-// at all (an extension imagePipeNativeFormat does not recognize, with no
-// imagePipeExtraFormats encoder registered either); err is non-nil when the
-// source could not be probed, decoded, or its variants could not be
-// written.
-func processImagePipeSource(srcPath, source, ext, imagesDir string, candidates []int) (buildmanifest.ImageAsset, bool, error) {
-	return processImagePipeSourceWithBudget(srcPath, source, ext, imagesDir, candidates, nil)
-}
-
 func processImagePipeSourceWithBudget(srcPath, source, ext, imagesDir string, candidates []int, budget *imagepipe.WorkerBudget) (buildmanifest.ImageAsset, bool, error) {
 	file, err := os.Open(srcPath)
 	if err != nil {
