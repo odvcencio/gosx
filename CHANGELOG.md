@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Changed
+
+- **Releases need passing CI (`scripts`, `.github/workflows`):**
+  - `scripts/release.fw` and the release workflow refuse a new tag on a commit whose `ci.yml` run did not pass, or when the newest `determinism-arm64` run on the default branch failed.
+- **Runtime build cache (`runtimetest`, `cmd/gosx`):**
+  - Entries under the user cache folder that no build has used for 48 hours are removed. Before, the cache only grew.
+
+### Fixed
+
+- **WebGL features missing from the shipped bundles (`client/runtime/scene3d`, `internal/runtimebundle`):**
+  - The bundle build shortens shader text. Several features patch a shader by searching for the original text, found nothing, and were left out without an error. These draw again: crowd colours and shade variation, a second texture coordinate set for occlusion and emissive maps, more than eight lights on plain meshes, and 2D culling in very large scenes.
+  - The bundle tests now check every shader patch against the shortened text.
+- **WebGL terrain (`client/runtime/scene3d`):**
+  - Terrain did not draw. Its shader used 18 textures where WebGL2 guarantees 16, and it never wrote a vertex position.
+- **White sheen on WebGL materials (`client/runtime/scene3d`):**
+  - Skinned, detail-mapped and Selena materials, and other programs that read the material uniform block, drew a full white sheen when the material set none. They now match plain materials.
+- **WebGPU features that switched the whole scene to WebGL2 (`client/runtime/scene3d`):**
+  - Global illumination, the path tracer, area lights and subsurface scattering wrote to the texture they were reading. The particle simulation and the subsurface pass also used bindings that did not match their shaders. Scenes with these features now stay on WebGPU.
+- **Area lights from Go (`client/runtime/scene3d`):**
+  - The client ignored the position, direction, normal, tangent and shape that Go sends, and one-sided lights shone out of their backs.
+- **Second texture coordinates on WebGPU (`client/runtime/scene3d`):**
+  - Static models use them for occlusion and emissive maps. Before, they used the first set.
+- **Image encoder slots (`imagepipe`):**
+  - An image takes only as many encoder slots as it can use at once, so single-format work leaves room for other images.
+
 ## v0.69.1
 
 ### Added
