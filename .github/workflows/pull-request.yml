@@ -1,0 +1,38 @@
+name: pull-request
+
+# The check of the pull request's text, which every pull request needs,
+# documentation-only ones included, so do not add a paths filter. It runs again
+# when the title, text or labels change, which ci.yml does not. The check of the
+# tracked files is part of release-gate in ci.yml.
+#
+# The title and text are untrusted input. The programs read them from the event
+# file; never write them into a `run:` line.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  description:
+    name: description
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the pull request text against the template
+        run: go run ./scripts/prtext -event "$GITHUB_EVENT_PATH"
