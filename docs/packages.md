@@ -140,7 +140,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `content` | stable | yes | Loads Markdown, MDX and Markdown++ collections with typed metadata and sanitized rendering. |
 | `hub` | stable | yes | Provides long-lived server-side stateful coordinators for realtime features: chat, presence, multiplayer, subscriptions, fanout. |
 | `hub/presence` | stable | yes | Coordinates race-free collaborator presence and document revision watermarks on top of a GoSX realtime Hub. |
-| `hub/redis` | stable | yes | Connects GoSX hubs on several servers through Redis. |
+| `hub/redis` | experimental | yes | Connects GoSX hubs on several servers through Redis. |
 | `hub/scene3d` | stable | yes | Replicates one Scene3D scene across peers through a single CRDT document, and keeps the server authoritative over every write. |
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
