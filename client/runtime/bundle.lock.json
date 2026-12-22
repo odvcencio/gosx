@@ -115,8 +115,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-engines.js",
-      "sha256": "d96a09ba85d8133065003a285e3805896f5382e78c08c72f7db41afece7f423e",
-      "size": 61015,
+      "sha256": "505d3a7a78b82d83cd5438766bccc2d4efad1e9b79c7bd9b68986768dc623695",
+      "size": 61044,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -938,8 +938,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "f7b8eec159bea1281d3a3c9f92eab04c1f74aa68cfc45e0317581e2ef78694ed",
-      "size": 2591940,
+      "sha256": "6fb270c4125b336032bcaa35bc97da6f0f13c596036003d2c3c087507ecfab1e",
+      "size": 2591969,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1203,7 +1203,7 @@
     "client/js/bootstrap-src/26o-feature-scene3d-postfx-webgpu-api.ts": "9eded6a7894bbb0abfb9a82d3aecb9a7eeee787d252ab35896e48d9c4c27615d",
     "client/js/bootstrap-src/26o-feature-scene3d-postfx-webgpu-prefix.ts": "d52f89e6491b3728707b4442319c4eb46270364fa7ccae35b733a4a898f271d8",
     "client/js/bootstrap-src/28-video-sync-fallback.ts": "3ad0011bf232ba6b3b05ff640cd75a38271c6dd03256aa45829045e76e7600a5",
-    "client/js/bootstrap-src/30b-tail-engine-mounting.ts": "4dab4587fb01d432b80f911ab192ec6ef32db524816b0b7b272feedf67ef3994",
+    "client/js/bootstrap-src/30b-tail-engine-mounting.ts": "d536cefa8963436d74426d2af9ad9374d964c760969e318747e1380c6ee91aa1",
     "client/js/bootstrap-src/30c1-tail-hub-fight-input.ts": "9d14de5dfc65cf29f3252ef4ed1705abb4d06637de802a3ef7656eacc113e4f1",
     "client/js/bootstrap-src/30c2-tail-arcade-audio.ts": "197a153754f6bad8e1bc9fbc55f89a3c7308ae8fa5fa7fef9c92e6da81cc3974",
     "client/js/bootstrap-src/30h-tail-capability-probe.ts": "d06287c7dec50bbefbd3cd4ec7ddbcd941ae5efff424d0a604e6db9994f956e9",
