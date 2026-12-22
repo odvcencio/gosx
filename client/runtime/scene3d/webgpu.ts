@@ -4344,7 +4344,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
 
     selenaState.textureContext = {
       device: s.device, textureCache: gpuRes.textureCache, iblResources: uniformState.iblResources, placeholderCubeView: gpuRes.placeholderCubeView, placeholderView: gpuRes.placeholderView,
-      envMapSampler: gpuRes.envMapSampler, linearSampler: gpuRes.linearSampler, liveView: function(m: any, t: any) { return sceneSelenaLiveTextureView(selenaState, m, t); }, url: wgpuSceneSelenaTextureURL, frame: selenaState.frame,
+      envMapSampler: gpuRes.envMapSampler, linearSampler: gpuRes.linearSampler, liveView: function(m: any, t: any) { return sceneSelenaLiveTextureView(selenaState, m, t); }, url: wgpuSceneSelenaTextureURL, frame: selenaState.frame, ownedTextures: s.startupTextures,
     };
 
     // Water RENDER passes route through generic Selena WebGPU render/post paths; feedback compute kernels are out of scope.
