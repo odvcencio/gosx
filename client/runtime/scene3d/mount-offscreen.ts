@@ -9,6 +9,14 @@ declare function createOffscreenWorkerRunner<TRenderer = unknown>(port: any, opt
 
 const SCENE_WORKER_DATA_URL = "gosxScene3dOffscreenWorkerUrl";
 
+// The worker loads this file after the scene chunk: it holds the worker host.
+function sceneOffscreenHostURL(): string {
+  const tag = typeof document.querySelector === "function"
+    ? document.querySelector('script[data-gosx-script="feature-scene3d-offscreen-host"]') as HTMLScriptElement | null : null;
+  return tag?.getAttribute("src") || resolveSceneSubFeatureURL("gosxScene3dOffscreenHostUrl", "") ||
+    "/gosx/bootstrap-feature-scene3d-offscreen-host.js";
+}
+
 // sceneOffscreenDOMNeed names the part of a scene whose renderer needs the page.
 function sceneOffscreenDOMNeed(props: any): string {
   const scene = props.scene || props;
@@ -57,7 +65,7 @@ async function sceneOffscreenWorkerPlan(props: any, capability: any): Promise<an
   }, { webgpu, webgl: true });
   const backend = verdict ? verdict.backend : (webgpu ? "webgpu-worker" : "webgl2-worker");
   if (backend !== "webgpu-worker" && backend !== "webgl2-worker") return unavailable("offscreen-worker-backend: " + backend);
-  return { backend, url, coreURL, dataset: Object.assign({}, tag?.dataset), fallbackReason: "" };
+  return { backend, url, coreURL, hostURL: sceneOffscreenHostURL(), dataset: Object.assign({}, tag?.dataset), fallbackReason: "" };
 }
 
 // The options of the worker's "init" message.
@@ -65,34 +73,13 @@ function sceneOffscreenWorkerOptions(plan: any, props: any, capability: any) {
   return {
     backend: plan.backend,
     coreURL: plan.coreURL,
+    hostURL: plan.hostURL,
     dataset: plan.dataset,
     baseURL: document.baseURI,
     devicePixelRatio: Number(window.devicePixelRatio) || 1,
     props: JSON.parse(JSON.stringify(props)),
     capability: JSON.parse(JSON.stringify(capability)),
   };
-}
-
-// sceneLoadRendererFeatures loads the optional chunks a renderer draws with,
-// on the page and in the worker alike. A scene draws without one that fails.
-async function sceneLoadRendererFeatures(props: any): Promise<void> {
-  const scene = props.scene || props;
-  const warmupEffects = sceneShaderWarmupSpec(props)?.postEffects;
-  const usesDepthFX = function(effect: any) {
-    const kind = typeof effect === "string" ? effect : effect?.kind;
-    return kind === "decals" || kind === "motionBlur";
-  };
-  const load = function(kind: string, key: string) {
-    return Promise.resolve(ensureSceneGatedFeatureLoaded(kind, key, "")).catch(function() {});
-  };
-  await Promise.all([
-    // Without the FFT chunk the renderer keeps the Gerstner ocean.
-    (scene.environment?.ocean?.spectrum || (scene.computeGraphs || props.computeGraphs)?.length)
-      ? load("ocean-fft", "gosxScene3dOceanFftUrl") : null,
-    // Warmup may declare a depth effect before it appears in the live chain.
-    (scenePostEffects(props).some(usesDepthFX) || (Array.isArray(warmupEffects) && warmupEffects.some(usesDepthFX)))
-      ? load("depthfx", "gosxScene3dDepthfxUrl") : null,
-  ]);
 }
 
 // The warm-up bundle carries the page's warm-up state (the mount element and

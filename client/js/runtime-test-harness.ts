@@ -4517,7 +4517,7 @@ function bootstrapChunkSources(bundleName) {
 function readBootstrapSrc(...names) {
   return names
     .map((name) => fs.readFileSync(
-      name.startsWith("../") ? path.join(__dirname, name) : path.join(__dirname, "bootstrap-src", name),
+      name.startsWith("../") ? path.join(__dirname, name) : path.join(__dirname, "bootstrap-src", name.replace(/^bootstrap-src\//, "")),
       "utf8",
     ))
     .join("\n");
@@ -4530,6 +4530,7 @@ function readBootstrapSrc(...names) {
 function readSceneMountSrc(options = {}) {
   const core = [
     "../runtime/scene3d/mount-backend.ts",
+    "../runtime/scene3d/mount-model-live.ts",
     "../runtime/scene3d/mount-webgl.ts",
     "../runtime/scene3d/mount-quality.ts",
     "../runtime/scene3d/overlays.ts",
@@ -4641,6 +4642,7 @@ async function createBoardWebGPUHarness(options) {
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(scene3DSource, env.context, "bootstrap-feature-scene3d.js");
+  if ((opts as any).modelChunk) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-model-hydration", undefined) : readBuilt("bootstrap-feature-scene3d-model-hydration.js"), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
   // The GPU instanced cull moved to bootstrap-feature-scene3d-compute.js. Any
   // board scene here carries instanced meshes, so the mount would fetch the
   // chunk in a browser. Load it the same way.
@@ -5656,6 +5658,8 @@ function createWebGLRendererForPost(options) {
   if (opts.fresh) {
     runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
     runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
+    // Crowd agents come from hydration, which loads this chunk first.
+    if ((opts as any).modelChunk) runScript(freshFeatureBundleSource("scene3d-model-hydration", undefined), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
     runScript(freshFeatureBundleSource("scene3d-compute"), env.context, "bootstrap-feature-scene3d-compute.js");
     runScript(freshFeatureBundleSource("scene3d-webgl"), env.context, "bootstrap-feature-scene3d-webgl.js");
     runScript(freshFeatureBundleSource("scene3d-postfx-webgl"), env.context, "bootstrap-feature-scene3d-postfx-webgl.js");

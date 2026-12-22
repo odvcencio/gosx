@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readSceneCoreSource } = require("./scene3d-test-source.ts");
 
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
@@ -36,7 +37,7 @@ function createContext() {
   for (const name of FRAGMENTS) {
     vm.runInContext(readBootstrapSource(name), context, { filename: name });
   }
-  const core = readBootstrapSource("10-runtime-scene-core.ts");
+  const core = readSceneCoreSource();
   const at = core.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core export marker located");
   vm.runInContext(core.slice(0, at), context, { filename: "10-runtime-scene-core.ts" });

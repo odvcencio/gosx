@@ -353,7 +353,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
 				{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration")},
-				{"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")}, {"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post")},
+				{"offscreen-host", r.requiredFeaturePath("scene3d-offscreen-host")}, {"overlays", r.requiredFeaturePath("scene3d-overlays")}, {"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")}, {"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post")},
 				{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host")},
 			} {
 				if gates[entry.name] && (entry.name != "webgpu-post" && entry.name != "gpu-driven-host" || backend == "webgpu") {

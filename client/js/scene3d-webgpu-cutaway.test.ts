@@ -48,7 +48,7 @@ function bundleOf(api, objects, retained) {
 }
 
 async function setup() {
-  const harness = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions: { renderBundles: true } });
+  const harness = await createBoardWebGPUHarness({ modelChunk: true, fresh: true, fakeDeviceOptions: { renderBundles: true } });
   harness.writes = [];
   const queue = harness.fake.device.queue;
   const writeBuffer = queue.writeBuffer;
