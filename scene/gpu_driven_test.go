@@ -127,3 +127,43 @@ func TestGPUDrivenChangeIsReportedForRemount(t *testing.T) {
 		t.Fatalf("commands = %#v, want none", diff.Commands)
 	}
 }
+
+func TestGPUDrivenBatchSettingsReachTheBrowser(t *testing.T) {
+	batch := NewGPUDrivenBatch("crates",
+		WithLODThresholds([]GPUDrivenLODLevel{
+			{MeshID: "crates", MaxDistance: 20, MinScreenRadius: 8, IndexCount: 36},
+			{MeshID: "crates-far", MaxDistance: 100, IndexCount: 12, FirstIndex: 3, BaseVertex: 1},
+		}),
+		WithHiZOcclusion(true), WithSubgroupCulling(true), WithSABTransformRing(true), WithDepthRadixSort(true),
+	)
+	ir := gpuDrivenTestProps(&GPUDriven{Batches: []GPUDrivenBatch{batch}}).SceneIR()
+
+	// A batch that asks for occlusion turns it on for the camera.
+	if !ir.GPUDriven.Occlusion {
+		t.Fatalf("GPUDriven = %#v, want occlusion on", ir.GPUDriven)
+	}
+	data, err := json.Marshal(ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"gpuDriven":{"enabled":true,"batches":[{"name":"crates","lods":[` +
+		`{"meshId":"crates","maxDistance":20,"minScreenRadius":8,"indexCount":36},` +
+		`{"meshId":"crates-far","maxDistance":100,"indexCount":12,"firstIndex":3,"baseVertex":1}],` +
+		`"maxInstances":100000,"hiZOcclusion":true,"subgroupCulling":true,"sabTransformRing":true,"sortByDepth":true}]}`
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("wire = %s\nwant it to contain %s", data, want)
+	}
+	if !DetectLazyFeatures(data).GPUDriven {
+		t.Fatal("the batch settings do not ask for the gpu-driven chunk")
+	}
+}
+
+func TestGPUDrivenWithoutBatchesLoadsNoController(t *testing.T) {
+	data, err := json.Marshal(gpuDrivenTestProps(&GPUDriven{Occlusion: true}).SceneIR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DetectLazyFeatures(data).GPUDriven {
+		t.Fatalf("instancing alone asks for the controller chunk: %s", data)
+	}
+}

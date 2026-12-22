@@ -74,6 +74,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -551,10 +552,45 @@ func (d *Doc) encodeCommands(commands []scene.Command) ([]func() error, error) {
 			if !ok {
 				return nil, fmt.Errorf("scene3d: unknown command kind %d", command.Kind)
 			}
+			if slot == slotEnvironment {
+				payload = d.mergeEnvironment(payload)
+			}
 			writes = append(writes, d.putWrite(d.slotKey(slot), payload))
 		}
 	}
 	return writes, nil
+}
+
+// mergeEnvironment keeps the settings a canonical IR environment has no field
+// for. When the slot holds a SceneIR environment, a canonical write replaces
+// only the fields IREnvironment carries, so a late joiner still gets the rest.
+func (d *Doc) mergeEnvironment(payload string) string {
+	held, ok := d.slotValue(slotEnvironment)
+	if !ok {
+		return payload
+	}
+	type stored struct {
+		Environment map[string]json.RawMessage `json:"environment"`
+		Shape       string                     `json:"shape"`
+	}
+	var old, next stored
+	if json.Unmarshal([]byte(held), &old) != nil || json.Unmarshal([]byte(payload), &next) != nil ||
+		old.Shape != scene.EnvironmentShapeSceneIR || next.Shape != scene.EnvironmentShapeCanonicalIR || old.Environment == nil {
+		return payload
+	}
+	// A canonical field that is absent is off, so it does not survive.
+	for i, fields := 0, reflect.TypeOf(scene.IREnvironment{}); i < fields.NumField(); i++ {
+		name, _, _ := strings.Cut(fields.Field(i).Tag.Get("json"), ",")
+		delete(old.Environment, name)
+	}
+	for name, value := range next.Environment {
+		old.Environment[name] = value
+	}
+	merged, err := json.Marshal(old)
+	if err != nil {
+		return payload
+	}
+	return string(merged)
 }
 
 func (d *Doc) putWrite(key crdt.Prop, payload string) func() error {

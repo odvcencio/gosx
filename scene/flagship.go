@@ -149,7 +149,10 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 		props.Environment.RadianceCascades = nil
 	}
 	if config.EnableSelenaPost {
-		props.Environment.SelenaPostChain = &SelenaPostChainConfig{Enabled: true, PassCount: 4}
+		// The preset has its own bloom and colour grade, so its pass only adds a light vignette.
+		props.Environment.SelenaPostChain = &SelenaPostChainConfig{Enabled: true, Passes: []SelenaPostPass{{Params: map[string]float64{
+			"bloomStrength": 0, "chromaticAberration": 0, "vignetteStrength": 0.12, "grainStrength": 0,
+		}}}}
 	} else {
 		props.Environment.SelenaPostChain = nil
 	}

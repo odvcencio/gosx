@@ -8,9 +8,10 @@ package scene
 // KHR_parallel_shader_compile, WebGPU through createRenderPipelineAsync), but
 // a frame still waits for every program it needs, so an object that spawns
 // mid-game with a new material freezes the scene while its program links.
-// Listing that material here moves the work to boot: the first frame waits
-// until every listed variant is compiled, and later first uses find the
-// program in the renderer's cache.
+// Listing that material here moves the work to boot, and later first uses find
+// the program in the renderer's cache. On WebGL2 the first frame waits until
+// every listed variant is compiled. WebGPU draws while they compile, so hold a
+// loading screen on the progress below if nothing may stall.
 //
 // Materials already on visible objects compile for the first frame anyway.
 // List what is not on screen at boot: spawned objects, hidden objects,

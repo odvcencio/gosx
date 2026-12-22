@@ -13,12 +13,12 @@ import (
 // projected radius at which this level is selected; MaxDistance is the
 // distance threshold associated with the level.
 type GPUDrivenLODLevel struct {
-	MeshID          string
-	MaxDistance     float32
-	MinScreenRadius float32
-	IndexCount      uint32
-	FirstIndex      uint32
-	BaseVertex      int32
+	MeshID          string  `json:"meshId,omitempty"`
+	MaxDistance     float32 `json:"maxDistance,omitempty"`
+	MinScreenRadius float32 `json:"minScreenRadius,omitempty"`
+	IndexCount      uint32  `json:"indexCount,omitempty"`
+	FirstIndex      uint32  `json:"firstIndex,omitempty"`
+	BaseVertex      int32   `json:"baseVertex,omitempty"`
 }
 
 // CompactInstance64 is a tightly packed 4x4 transform matrix containing
@@ -37,13 +37,13 @@ type DrawIndexedIndirectArgs struct {
 
 // GPUDrivenBatch describes one multi-LOD GPU-driven draw batch.
 type GPUDrivenBatch struct {
-	Name             string
-	LODs             []GPUDrivenLODLevel
-	MaxInstances     int
-	HiZOcclusion     bool
-	SubgroupCulling  bool
-	SABTransformRing bool
-	SortByDepth      bool
+	Name             string              `json:"name"`
+	LODs             []GPUDrivenLODLevel `json:"lods,omitempty"`
+	MaxInstances     int                 `json:"maxInstances,omitempty"`
+	HiZOcclusion     bool                `json:"hiZOcclusion,omitempty"`
+	SubgroupCulling  bool                `json:"subgroupCulling,omitempty"`
+	SABTransformRing bool                `json:"sabTransformRing,omitempty"`
+	SortByDepth      bool                `json:"sortByDepth,omitempty"`
 }
 
 // GPUDrivenOption configures a GPUDrivenBatch created by NewGPUDrivenBatch.
