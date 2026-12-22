@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestRuntimeCacheReusesAndInvalidatesBuilds(t *testing.T) {
@@ -35,12 +36,20 @@ func TestRuntimeCacheReusesAndInvalidatesBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A hit counts as a use, so an entry in use never ages out.
+	longAgo := time.Now().Add(-2 * cacheMaxAge)
+	if err := os.Chtimes(cold.Root, longAgo, longAgo); err != nil {
+		t.Fatal(err)
+	}
 	warm, err := CompileCached(root, cacheRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !warm.Hit || warm.Root != cold.Root {
 		t.Fatal("warm build did not reuse the cache")
+	}
+	if used, err := os.Stat(warm.Root); err != nil || time.Since(used.ModTime()) > cacheMaxAge {
+		t.Fatalf("a hit did not mark the entry as used: %v", err)
 	}
 	after, err := os.Stat(filepath.Join(warm.Root, "complete.json"))
 	if err != nil || !after.ModTime().Equal(info.ModTime()) {
@@ -63,9 +72,23 @@ func TestRuntimeCacheReusesAndInvalidatesBuilds(t *testing.T) {
 		t.Fatalf("corruption was not rebuilt: %+v, %v", repaired, err)
 	}
 	f.overwrite(source, "window.fixtureRuntime = 2;\n")
+	unused := filepath.Join(filepath.Dir(cold.Root), "unused")
+	if err := os.MkdirAll(filepath.Join(unused, "client/js"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(unused, longAgo, longAgo); err != nil {
+		t.Fatal(err)
+	}
 	changed, err := CompileCached(root, cacheRoot)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Storing an entry removes the unused ones and keeps the recent ones.
+	if _, err := os.Stat(unused); !os.IsNotExist(err) {
+		t.Fatalf("an unused entry stayed in the cache: %v", err)
+	}
+	if _, err := os.Stat(cold.Root); err != nil {
+		t.Fatalf("a recently used entry was removed: %v", err)
 	}
 	if changed.Hit || changed.Root == cold.Root {
 		t.Fatal("source bytes did not invalidate cache")
