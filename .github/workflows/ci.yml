@@ -173,7 +173,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          # pkgmap compares layer exceptions with origin/main's merge base.
+          # pkgmap compares layer exceptions with BASE_SHA's version.
           fetch-depth: 0
 
       - name: Set up Go
@@ -224,6 +224,8 @@ jobs:
         run: go test ./scene/harness -run '^TestV1CorpusContract' -count=1
 
       - name: Non-CLI unit and integration tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: make test-unit
 
       - name: Telemetry contract tests

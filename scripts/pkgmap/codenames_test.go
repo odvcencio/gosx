@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,6 +118,41 @@ func codenameViolations(path string, data []byte, words []string) []string {
 func TestPublicSurfaceHasNoCodenames(t *testing.T) {
 	words := readCodenames(t)
 	root := filepath.Join("..", "..")
+	files, err := publicFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range files {
+		if rel == "scripts/pkgmap/codenames.txt" || rel == "scripts/pkgmap/codenames_test.go" {
+			continue
+		}
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		// Skip symlinks and other non-regular entries: a lane's node_modules link
+		// would otherwise be read as a file. A tracked file may also be deleted.
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, violation := range codenameViolations(rel, data, words) {
+			t.Error(violation)
+		}
+	}
+}
+
+// publicFiles lists the files git tracks and the new ones it does not ignore,
+// as slash paths. Build output and other checkouts inside the tree stay out. A
+// source archive has no git metadata, so there it walks the tree.
+func publicFiles(root string) ([]string, error) {
+	if out, err := gitOutput(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"); err == nil {
+		files := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+		if slices.Contains(files, "go.mod") {
+			return files, nil
+		}
+	}
+	var files []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -128,30 +164,34 @@ func TestPublicSurfaceHasNoCodenames(t *testing.T) {
 			}
 			return nil
 		}
-		// Skip symlinks and other non-regular entries: WalkDir does not follow
-		// them, and a lane's node_modules link would otherwise be read as a file.
-		if !d.Type().IsRegular() {
-			return nil
-		}
 		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "scripts/pkgmap/codenames.txt" || rel == "scripts/pkgmap/codenames_test.go" {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for _, violation := range codenameViolations(rel, data, words) {
-			t.Error(violation)
-		}
-		return nil
+		files = append(files, filepath.ToSlash(rel))
+		return err
 	})
-	if err != nil {
-		t.Fatal(err)
+	return files, err
+}
+
+func TestPublicFilesLeavesOutIgnoredCheckouts(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"go.mod", "new.go", ".gitignore", "other/copy.go"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("other/\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := publicFiles(root)
+	if want := []string{".gitignore", "go.mod", "new.go", "other/copy.go"}; err != nil || !slices.Equal(files, want) {
+		t.Fatalf("source archive: %v, %v; want %v", files, err, want)
+	}
+	if _, err := gitOutput(root, "init", "--quiet"); err != nil {
+		t.Skip("git unavailable")
+	}
+	files, err = publicFiles(root)
+	if want := []string{".gitignore", "go.mod", "new.go"}; err != nil || !slices.Equal(files, want) {
+		t.Fatalf("checkout: %v, %v; want %v", files, err, want)
 	}
 }
 
