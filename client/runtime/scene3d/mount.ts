@@ -3234,12 +3234,12 @@
       }
       if (disposed || sceneState._hierarchyPending) return;
       const frameStart = sceneFrameNowMS();
-      if (capability.softwareWebGL && renderer.kind === "webgl" && sceneCanRender() &&
-          softwareFrames.defer(frameStart)) {
+      if (capability.softwareWebGL && renderer.kind === "webgl" && sceneCanRender() && softwareFrames.defer(frameStart)) {
         // Coalesce pending changes into the next complete frame, including
-        // a one-shot refresh for scenes with no continuous animation.
-        scheduleRender(reason || "software-pending");
-        return;
+        // a one-shot refresh for scenes with no continuous animation. Only
+        // drawing waits: an engine's hook still steps its simulation.
+        sceneFrameOwnerRun(frameOwner, now, sceneNowMilliseconds());
+        scheduleRender(reason || "software-pending"); return;
       }
       const perfEnabled = typeof window !== "undefined" && window.__gosx_scene3d_perf === true;
       recordScenePerfCounter("render:" + (reason || "animation"));
