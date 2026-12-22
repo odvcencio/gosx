@@ -118,7 +118,7 @@ test("engine/wasm registers and disposes through the version-matched standard-Go
   }
 });
 
-function stalledWasmFixture() {
+function stalledWasmFixture(wasmAPI: object = WebAssembly) {
   const src = fs.readFileSync(path.join(__dirname,"bootstrap-src/30b-tail-engine-mounting.ts"),"utf8");
   const body = src.slice(src.indexOf("async function compileGoWASMEngine"),src.indexOf("function invalidateGoWASMEngineModule"));
   const requests: {url:string;options:{signal:AbortSignal}; resolve:(r:Response)=>void; reject:(e:Error)=>void}[] = [];
@@ -126,7 +126,7 @@ function stalledWasmFixture() {
   let cancel: (error:Error)=>void;
   const record = {programRef:"/client.wasm", controller:new AbortController(), cancellation:new Promise((_,reject)=>{cancel=reject})};
   const compile = vm.runInNewContext(body+";compileGoWASMEngine",{
-    URL, AbortController, WebAssembly, location: {origin:"https://example.test"}, document:{baseURI:"https://example.test/"},
+    URL, AbortController, WebAssembly: wasmAPI, location: {origin:"https://example.test"}, document:{baseURI:"https://example.test/"},
     setTimeout(callback:()=>void, ms:number) {assert.equal(ms,8000);timer=callback;return 1},
     clearTimeout() {timer=null},
     goWASMEngineError(code:string) {return Error(code)},
@@ -176,5 +176,18 @@ test("a valid WASM response needs only one fetch, including the non-streaming fa
   response.headers.set("Content-Type","application/octet-stream");
   f.requests[0].resolve(response);
   assert.ok(await module instanceof WebAssembly.Module);
+  assert.equal(f.requests.length,1);
+});
+
+test("a rejected streaming compilation uses the bytes that are already downloaded", async () => {
+  let streams = 0;
+  const f = stalledWasmFixture({
+    compileStreaming: async () => { streams++; throw Error("stream rejected"); },
+    compile: (bytes: ArrayBuffer) => WebAssembly.compile(bytes),
+  });
+  const module = f.start();
+  f.requests[0].resolve(f.wasm());
+  assert.ok(await module instanceof WebAssembly.Module);
+  assert.equal(streams,1);
   assert.equal(f.requests.length,1);
 });

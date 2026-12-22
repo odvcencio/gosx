@@ -128,7 +128,8 @@
       try {
         // Static servers sometimes serve .wasm as application/octet-stream.
         if (typeof WebAssembly.compileStreaming === "function" && response.headers?.get("Content-Type")?.toLowerCase() === "application/wasm") {
-          return await WebAssembly.compileStreaming(response);
+          // The clone keeps the bytes, so a failed stream needs no second fetch.
+          try { return await WebAssembly.compileStreaming(response.clone()); } catch (_streamError) {}
         }
         return await WebAssembly.compile(await response.arrayBuffer());
       } catch (cause) {
