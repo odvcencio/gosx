@@ -59,6 +59,9 @@ func buildEmbeddedScript(dir string, entry embeddedScript) ([]byte, error) {
 }
 
 func generateEmbeddedScripts(dir string, check bool) error {
+	if err := generatePageScripts(dir, check); err != nil {
+		return err
+	}
 	for _, entry := range embeddedScripts {
 		code, err := buildEmbeddedScript(dir, entry)
 		if err != nil {

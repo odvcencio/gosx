@@ -1,3 +1,18 @@
+// The parts of the runtime document API this script reads.
+interface WatchDocumentState {
+  page?: { pattern?: string; path?: string };
+  assets?: { runtime?: { bootstrapMode?: string }; scripts?: unknown[] };
+  enhancement?: { navigation?: boolean; bootstrap?: boolean; ready?: boolean };
+}
+interface WatchDocumentAPI {
+  get?: () => WatchDocumentState | null;
+  observe?: (listener: (state: unknown, reason: unknown) => void) => void;
+}
+interface WatchGlobals {
+  __gosx?: { document?: WatchDocumentAPI };
+  __gosx_runtime_watch_transport?: { render?: (trigger: string) => void };
+}
+
 (function() {
   "use strict";
 
@@ -12,7 +27,7 @@
       + String(window.location.hash || "");
   }
 
-  function text(value, fallback) {
+  function text(value: unknown, fallback: string) {
     if (typeof value === "string" && value.trim() !== "") {
       return value.trim();
     }
@@ -26,7 +41,7 @@
     return document.querySelector("[data-runtime-watch]");
   }
 
-  function setField(root, name, value) {
+  function setField(root: Element | null, name: string, value: string) {
     if (!root) {
       return;
     }
@@ -36,11 +51,13 @@
     }
   }
 
-  function snapshot(trigger) {
-    const documentAPI = window.__gosx && window.__gosx.document;
+  const host = window as unknown as WatchGlobals;
+
+  function snapshot(trigger: string) {
+    const documentAPI = host.__gosx && host.__gosx.document;
     const state = documentAPI && typeof documentAPI.get === "function" ? documentAPI.get() : null;
-    const runtime = state && state.assets && state.assets.runtime ? state.assets.runtime : {};
-    const enhancement = state && state.enhancement ? state.enhancement : {};
+    const runtime: { bootstrapMode?: string } = state && state.assets && state.assets.runtime ? state.assets.runtime : {};
+    const enhancement: NonNullable<WatchDocumentState["enhancement"]> = state && state.enhancement ? state.enhancement : {};
     const scripts = state && state.assets && Array.isArray(state.assets.scripts) ? state.assets.scripts : [];
 
     return {
@@ -54,7 +71,7 @@
     };
   }
 
-  function render(trigger) {
+  function render(trigger: string) {
     const root = watchRoot();
     if (!root) {
       return;
@@ -83,18 +100,19 @@
     document.addEventListener("gosx:navigate", function() {
       render("gosx:navigate");
     });
-    if (window.__gosx && window.__gosx.document && typeof window.__gosx.document.observe === "function") {
-      window.__gosx.document.observe(function(_state, reason) {
+    if (host.__gosx && host.__gosx.document && typeof host.__gosx.document.observe === "function") {
+      host.__gosx.document.observe(function(_state, reason) {
         render("document:" + text(reason, "refresh"));
       });
     }
   }
 
-  if (window[KEY] && typeof window[KEY].render === "function") {
-    window[KEY].render("reenter");
+  const installed = host[KEY];
+  if (installed && typeof installed.render === "function") {
+    installed.render("reenter");
     return;
   }
 
-  window[KEY] = { render };
+  host[KEY] = { render };
   install();
 })();

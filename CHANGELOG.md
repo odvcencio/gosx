@@ -25,10 +25,19 @@
 - **Editor (`lsp`, `editor/vscode`):**
   - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
 
+### Changed
+
+- **TypeScript only (`examples`, `editor`, `cmd/gosx`, `internal/repohygiene`):**
+  - Hand-written browser scripts are TypeScript now, and a test rejects new hand-written `.js` files.
+- **Scene3D frames (`client/runtime/scene3d`):**
+  - Scenes repeat less work between frames. After a slow frame with software rendering, drawing pauses so that input and game steps keep running.
+
 ### Fixed
 
 - **Lost edits in shared documents (`client/bridge`):**
   - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
+- **WebAssembly start (`client/runtime`):**
+  - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
 
 ## v0.69.2
 

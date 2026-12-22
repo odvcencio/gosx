@@ -82,7 +82,9 @@ jobs:
           emit_flag desktop desktop/ ':(glob)cmd/gosx/desktop_*' \
             cmd/gosx/installerhost/ test/desktop/
           emit_flag js_client client/ island/ server/ hydrate/ cmd/buildbootstrap/ \
-            internal/runtimebundle/ perf/
+            internal/runtimebundle/ perf/ examples/gosx-docs/client/ \
+            examples/gosx-docs/app/capabilities/ editor/vscode/ cmd/gosx/template-scripts/ \
+            dev/devtools_inspector_motion.ts game/audio/ game/boot/bootpage/ game/kitui/ gameboy/src/
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
             ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \
