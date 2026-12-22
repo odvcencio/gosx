@@ -122,6 +122,12 @@ type relayState struct {
 	doc             *crdt.Doc
 	changes, digest *crdtsync.State
 	floor           uint64 // first history position retained when created
+
+	// mu makes generating and checking a message one step, so two goroutines
+	// cannot both encode a change before it is known to be too large.
+	mu        sync.Mutex
+	oversized [][32]byte        // changes above maxChange
+	held      map[[32]byte]bool // those and the changes that depend on them
 }
 
 // UseBackplane joins this hub to the hubs of the same name on other nodes. Call
@@ -879,7 +885,7 @@ func (c *cluster) relayFor(name string, prime bool) *relayState {
 	if prime {
 		// The digest exchange covers existing history; do not relay all of it
 		// with the first change.
-		binding.doc.GenerateSyncMessage(r.changes)
+		c.generate(name, r, r.changes, nil)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -915,32 +921,89 @@ func (c *cluster) forgetDoc(name string) {
 	delete(c.refused, name)
 }
 
+// generate returns the next sync message for state without the changes that
+// cannot leave this node. A change above maxChange is encoded once per relay
+// state: it and its dependents are then marked as sent in every state before
+// use. peer is the Bloom filter of the node being answered. A node that already
+// holds every oversized change, because its document was replaced, still gets
+// what depends on them.
+func (c *cluster) generate(name string, r *relayState, state *crdtsync.State, peer *crdtsync.BloomFilter) (crdtsync.Message, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	peerHasAll := peer != nil && len(r.oversized) > 0
+	for _, hash := range r.oversized {
+		peerHasAll = peerHasAll && peer.MaybeContains(hash)
+	}
+	if !peerHasAll {
+		for hash := range r.held {
+			state.MarkSent(hash)
+		}
+	}
+	msg, ok := r.doc.GenerateSyncMessage(state)
+	if !ok {
+		return crdtsync.Message{}, false
+	}
+	message, err := crdtsync.DecodeMessage(msg)
+	if err != nil {
+		return crdtsync.Message{}, false
+	}
+	send := message.Changes[:0]
+	for _, chunk := range message.Changes {
+		big := len(chunk) > maxChange
+		if !big && len(r.oversized) == 0 {
+			send = append(send, chunk)
+			continue
+		}
+		change, err := crdt.DecodeChangeChunk(chunk)
+		if err != nil {
+			continue
+		}
+		hash, dependent := [32]byte(change.Hash), false
+		for _, dep := range change.Deps {
+			dependent = dependent || r.held[[32]byte(dep)]
+		}
+		if big && !r.held[hash] {
+			r.oversized = append(r.oversized, hash)
+			c.refuse(name)
+		}
+		if big || dependent {
+			if r.held == nil {
+				r.held = map[[32]byte]bool{}
+			}
+			r.held[hash] = true
+		}
+		if !big && (!dependent || peerHasAll) {
+			send = append(send, chunk)
+		}
+	}
+	message.Changes = send
+	return message, true
+}
+
+// refuse counts a change that is too large to publish.
+func (c *cluster) refuse(name string) {
+	c.mu.Lock()
+	first := !c.refused[name]
+	c.refused[name] = true
+	c.dropped++
+	c.mu.Unlock()
+	if first {
+		log.Printf("[hub/%s] doc %q has a change over %d MiB; it and the changes that depend on it stay on this node", c.h.name, name, maxChange>>20)
+	}
+}
+
 // publishSync queues a sync message, in parts when its changes are large. Only
 // the last part carries heads and asks for an answer. Changes stay in history
 // order, so each part's dependencies arrive first.
 func (c *cluster) publishSync(env Envelope, message crdtsync.Message) {
 	var parts [][][]byte
 	var part [][]byte
-	size, oversized := 0, false
+	size := 0
 	for _, change := range message.Changes {
-		if len(change) > maxChange {
-			oversized = true
-			continue
-		}
 		if size+len(change) > syncPart && len(part) > 0 {
 			parts, part, size = append(parts, part), nil, 0
 		}
 		part, size = append(part, change), size+len(change)
-	}
-	if oversized {
-		c.mu.Lock()
-		first := !c.refused[env.Key]
-		c.refused[env.Key] = true
-		c.dropped++
-		c.mu.Unlock()
-		if first {
-			log.Printf("[hub/%s] doc %q has a change over %d MiB; it and the changes that depend on it stay on this node", c.h.name, env.Key, maxChange>>20)
-		}
 	}
 	for _, changes := range parts {
 		data, err := crdtsync.EncodeMessage(crdtsync.Message{Version: message.Version, Changes: changes})
@@ -965,12 +1028,8 @@ func (c *cluster) sendChanges(name string) {
 	if r == nil {
 		return
 	}
-	msg, ok := r.doc.GenerateSyncMessage(r.changes)
-	if !ok {
-		return
-	}
-	decoded, err := crdtsync.DecodeMessage(msg)
-	if err != nil || len(decoded.Changes) == 0 {
+	decoded, ok := c.generate(name, r, r.changes, nil)
+	if !ok || len(decoded.Changes) == 0 {
 		return
 	}
 	// A lost publish is repaired by the next digest.
@@ -987,19 +1046,14 @@ func (c *cluster) sendDigest(name string) error {
 	}
 	defer c.trim(name, r)
 	r.digest.Initialized = false // always describe the current heads
-	msg, ok := r.doc.GenerateSyncMessage(r.digest)
+	decoded, ok := c.generate(name, r, r.digest, nil)
 	if !ok {
 		return nil
 	}
-	decoded, err := crdtsync.DecodeMessage(msg)
+	decoded.Changes = nil
+	msg, err := crdtsync.EncodeMessage(decoded)
 	if err != nil {
 		return nil
-	}
-	if len(decoded.Changes) != 0 {
-		decoded.Changes = nil
-		if msg, err = crdtsync.EncodeMessage(decoded); err != nil {
-			return nil
-		}
 	}
 	return c.direct(Envelope{Kind: EnvelopeSync, Key: name, Data: msg}, nil)
 }
@@ -1034,12 +1088,8 @@ func (c *cluster) receiveSync(env Envelope) {
 	if env.Kind == EnvelopeChanges && !lacking {
 		return
 	}
-	reply, ok := r.doc.GenerateSyncMessage(state)
-	if !ok {
-		return
-	}
-	decoded, err := crdtsync.DecodeMessage(reply)
-	if err != nil || (len(decoded.Changes) == 0 && !lacking) {
+	decoded, ok := c.generate(env.Key, r, state, message.Bloom)
+	if !ok || (len(decoded.Changes) == 0 && !lacking) {
 		return
 	}
 	c.publishSync(Envelope{Kind: EnvelopeSync, Key: env.Key, To: env.Node, Hops: env.Hops + 1}, decoded)
