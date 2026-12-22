@@ -1854,6 +1854,7 @@ type CustomMaterial struct {
 	VertexWGSL        string
 	FragmentWGSL      string
 	// SpecularFragment variants preserve coverage while writing color0/specular1.
+	// The WGSL one names its entry point fragmentMainSpecular.
 	SpecularFragmentGLSL string
 	SpecularFragmentWGSL string
 	Uniforms             map[string]any

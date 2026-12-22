@@ -1120,4 +1120,16 @@ test("Scene3D particle settings reach the particle systems", async () => {
   });
   spread.update(0.001, 0.001);
   assert.ok(Math.max(...Array.from(spread.positions as Float32Array).map(Math.abs)) > 0.5);
+
+  // What the CPU path cannot do as asked, it says once.
+  const said: string[] = [];
+  env.context.console.warn = (message: unknown) => said.push(String(message));
+  for (let i = 0; i < 2; i++) {
+    api.createSceneParticleSystem(null, {
+      id: "odd", count: 20000, emitter: { kind: "cone", lifetime: 1 }, forces: [{ kind: "magnet", strength: 1 }], material: {},
+    }).update(0.1, 0.1 * (i + 1));
+  }
+  for (const word of ["10000", "cone", "magnet"]) {
+    assert.equal(said.filter((line) => line.includes(word)).length, 1, word + " in " + said.join(" | "));
+  }
 });

@@ -117,13 +117,21 @@ test("cascade WGSL averages its rays and merges far light only where near rays s
   assert.match(trace, /textureSampleLevel/);
   assert.match(trace, /sum \/ f32\(SAMPLE_COUNT\)/);
   assert.match(trace, /const CHILDREN: u32 = 2u;/);
-  assert.match(trace, /farther\(origin, ray\) \* \(1\.0 - cover\)/);
+  assert.match(trace, /farther\(origin, ray\) \* \(1\.0 - found\.a\)/);
   assert.doesNotMatch(trace, /SKY/);
   assert.doesNotMatch(buildRadianceCascadeTraceWGSL(far, null, config), /farRadiance/);
 
   assert.deepEqual(mergeRadianceCascade([8, 2, 1], [0, 3, 0], 1, 1), [8, 2, 1, 1]);
   assert.deepEqual(mergeRadianceCascade([0, 0, 0], null, 0, 0), [0, 0, 0, 0]);
   assert.deepEqual(mergeRadianceCascade([4, 0, 0], [0, 2, 0], 0.5, 0.5), [4, 1, 0, 0.75]);
+});
+
+test("one or two cascades on a wide image place their probes twice as far apart", () => {
+  const spacing = (width: number, cascadeCount: number) =>
+    buildRadianceCascadeIntervals({ cascadeCount, width, height: width * 9 / 16, baseProbeSpacing: width / 64 })[0]!.probeSpacing;
+  assert.deepEqual([1, 2, 4].map((count) => spacing(1920, count)), [4, 4, 2]);
+  // Only where the reach still spans seven of the wider gaps.
+  assert.deepEqual([spacing(320, 1), spacing(320, 2), spacing(1280, 1)], [1, 1, 2]);
 });
 
 test("a cascade past the longest ray still compiles", () => {

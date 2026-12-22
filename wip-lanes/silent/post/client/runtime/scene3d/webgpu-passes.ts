@@ -2294,14 +2294,14 @@
   // Points supply position, size and color at stride 32. Compute particles
   // read storage by instance index. Both bind PointsUniforms in group 2.
 
+  function wgpuAuthoredSource(entry: any, key: string) {
+    var source = entry[key];
+    return typeof source === "string" ? source : "";
+  }
   // Selective bloom adds a specular attachment, which an authored shader leaves empty.
   function wgpuParticleTargets(pipeState: any, blendMode: any): any[] {
     const color = { format: pipeState.targetFormat, blend: wgpuBlendState(blendMode) };
     return pipeState.selectiveBloom ? [color, { format: "rgba16float", writeMask: 0 }] : [color];
-  }
-  function wgpuAuthoredSource(entry: any, key: string) {
-    var source = entry[key];
-    return typeof source === "string" ? source : "";
   }
   function buildAuthoredParticleOrPointsPipelineAsync(drawState: any, device: any, entry: any, blendMode: any, depthWrite: any, systemID: any, isParticle: boolean) {
     var rawVert = wgpuAuthoredSource(entry, isParticle ? "renderVertexWGSL" : "customVertexWGSL");

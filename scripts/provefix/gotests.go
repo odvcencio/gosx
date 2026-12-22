@@ -114,16 +114,27 @@ func target(dir, name string, preferJS bool) (js bool, tags []string, ok bool) {
 	}
 	native, wasm := build.Default, build.Default
 	wasm.GOOS, wasm.GOARCH, wasm.CgoEnabled = "js", "wasm", false
-	native.BuildTags, wasm.BuildTags = tags, tags
-	onNative, _ := native.MatchFile(dir, name)
-	onJS, _ := wasm.MatchFile(dir, name)
-	switch {
-	case onJS && (preferJS || !onNative):
-		return true, tags, true
-	case onNative:
-		return false, tags, true
+	for _, set := range [][]string{nil, tags} { // first without tags, as most files build
+		native.BuildTags, wasm.BuildTags = set, set
+		onNative, _ := native.MatchFile(dir, name)
+		onJS, _ := wasm.MatchFile(dir, name)
+		switch {
+		case onJS && (preferJS || !onNative):
+			return true, set, true
+		case onNative:
+			return false, set, true
+		}
 	}
 	return false, nil, false
+}
+
+// plain reports whether a file builds in a run without tags, natively or for js/wasm.
+func plain(dir, name string) bool {
+	native, wasm := build.Default, build.Default
+	wasm.GOOS, wasm.GOARCH, wasm.CgoEnabled = "js", "wasm", false
+	onNative, _ := native.MatchFile(dir, name)
+	onJS, _ := wasm.MatchFile(dir, name)
+	return onNative || onJS
 }
 
 func moduleOf(dir, pkg string) string {
@@ -206,7 +217,7 @@ func (pl *planner) add(dir, file, name string, edited bool) {
 		}
 		return
 	}
-	key := fmt.Sprint(dir, " ", js, " ", slices.Contains(tags, "e2e"))
+	key := fmt.Sprint(dir, " ", js, " ", tags)
 	p := pl.packages[key]
 	if p == nil {
 		p = &goPackage{module: moduleOf(pl.root, dir), rel: dir, js: js, edited: map[string]bool{}}
@@ -374,7 +385,9 @@ func runGo(ctx context.Context, limit time.Duration, p *goPackage, root string, 
 	}
 	if events.buildFailed || len(r.results) == 0 && (!events.started || compileError.MatchString(stderr.String())) {
 		r.results = map[string]result{}
-		r.broken = all
+		if r.broken = all; strings.TrimSpace(all) == "" { // it was killed, for example by a full memory
+			r.broken = runErr.Error()
+		}
 		r.gaveUp = !events.buildFailed && !compileError.MatchString(all)
 		return r, nil
 	}
@@ -453,7 +466,7 @@ func parseGoJSON(data []byte, names []string) goEvents {
 func runTrimmed(ctx context.Context, limit time.Duration, p *goPackage, root string, names []string, race bool) (goRun, string, error) {
 	total := goRun{results: map[string]result{}, output: map[string]string{}}
 	note, remaining := "", slices.Clone(names)
-	for attempt := 0; attempt < 10 && len(remaining) > 0; attempt++ {
+	for len(remaining) > 0 {
 		got, err := runGo(ctx, limit, p, root, remaining, race)
 		if err != nil {
 			return total, note, err

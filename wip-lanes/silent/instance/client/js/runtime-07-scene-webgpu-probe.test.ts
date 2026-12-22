@@ -120,7 +120,7 @@ test("Scene3D world lines and textured surfaces are WebGPU-native", () => {
   assert.match(webgpu, /function drawSurfaceEntries\(drawState\s*, device\s*, renderPass\s*, bundle\s*, materials\s*, passName\s*, frameBindGroup\s*\)/);
   assert.match(webgpu, /buildSceneWorldDrawPlan\(bundle, drawState\.worldDrawScratch\)/);
   assert.match(webgpu, /expandSceneThickLineIntoScratch\(/);
-  assert.match(webgpu, /setIndexBuffer\(indexBuffer, "uint32"\)/);
+  assert.match(webgpu, /setIndexBuffer\(indexBuffer, indexData\.data\.BYTES_PER_ELEMENT === 4 \? "uint32" : "uint16"\)/);
   assert.match(webgpu, /getSceneColorPipeline\(drawState\.pipeState, drawState\.gpuRes, device, entry\.space === "clip" \? "clip" : "world", topology, blend, depthWrite\)/);
   assert.doesNotMatch(webgpu, /Array\.isArray\(bundle && bundle\.surfaces\)[\s\S]{0,120}return false/);
   assert.doesNotMatch(webgpu, /Array\.isArray\(bundle && bundle\.lines\)[\s\S]{0,120}return false/);

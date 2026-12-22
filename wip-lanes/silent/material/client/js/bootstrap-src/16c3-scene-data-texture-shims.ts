@@ -4,7 +4,7 @@
   // WebGPU calls View and Sampler; WebGL calls Bind.
   var sceneDataTextureRequested = false;
   function sceneDataTextureAPI(material, texture) {
-    var api = window.__gosx_scene3d_data_texture_api, values = material && material.customUniforms, ref = !api && !sceneDataTextureRequested && values && texture && values[texture.name];
+    var api = window.__gosx_scene3d_data_texture_api, values = material && material.customUniforms, ref = !api && !sceneDataTextureRequested && texture && ((values && values[texture.name]) || texture.uri);
     if (ref && typeof ref === "object") ref = ref.resource || ref.ref || ref.sceneResource;
     if (typeof ref === "string" && ref.trim().indexOf("gosx:data:") === 0) {
       sceneDataTextureRequested = true;

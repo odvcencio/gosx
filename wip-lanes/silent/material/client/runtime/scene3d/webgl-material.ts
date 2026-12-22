@@ -18,11 +18,11 @@ const GLSL_RELIEF_SHADOW = `
 `;
 
 const SCENE_WEBGL_PBR_LOBE_SLOTS = [
-  { prop: "clearcoatRoughnessMap", descriptor: "clearcoatRoughness", role: "data" },
+  { prop: "clearcoatRoughnessMap", descriptor: "clearcoatRoughness", role: "data", strength: ["clearcoatMap", "clearcoat"] },
   { prop: "clearcoatNormalMap", descriptor: "clearcoatNormal", role: "normal" },
   { prop: "sheenColorMap", descriptor: "sheenColor", role: "sheen-color" },
   { prop: "sheenRoughnessMap", descriptor: "sheenRoughness", role: "data" },
-  { prop: "iridescenceThicknessMap", descriptor: "iridescenceThickness", role: "data" },
+  { prop: "iridescenceThicknessMap", descriptor: "iridescenceThickness", role: "data", strength: ["iridescenceMap", "iridescence"] },
   { prop: "anisotropyMap", descriptor: "anisotropy", role: "data" },
   { prop: "transmissionMap", descriptor: "transmission", role: "data" },
   { prop: "heightMap", descriptor: "height", role: "data" },
@@ -121,7 +121,7 @@ function sceneWebGLMaterialHasPBRLobeMaps(mat: any): boolean {
     const s = SCENE_WEBGL_PBR_LOBE_SLOTS[i];
     const desc = mat.textureDescriptors && mat.textureDescriptors[s.descriptor];
     const url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : mat[s.prop];
-    if (typeof url === "string" && url.trim() !== "") return true;
+    if (typeof url === "string" && url.trim() !== "" || s.strength && (mat[s.strength[0]] || mat.textureDescriptors?.[s.strength[1]])) return true;
   }
   return false;
 }
@@ -206,20 +206,19 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
   if (!res) res = sceneWebGLCreatePBRLobeResources();
   let mask = 0;
   const urls: string[] = [];
-  const records: any[] = [];
+  const records: any[] = [], strengths: any[] = [];
   const descriptors = mat.textureDescriptors;
   const layers = mat.diffuseTransmissionMap || descriptors?.diffuseTransmission ||
     mat.diffuseTransmissionColorMap || descriptors?.diffuseTransmissionColor ? 10 : readyOut.height ? 8 : 7;
+  const load = function(layer: number, prop: string, name: string, role: string): any {
+    const desc = mat.textureDescriptors && mat.textureDescriptors[name], url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : (typeof mat[prop] === "string" ? mat[prop].trim() : "");  urls.push(url);
+    const rec = url ? scenePBRLoadTexture(gl, url, textureCache, desc, role, "linear") : null, ready = Boolean(rec && rec.texture && rec.loaded && !rec.failed);
+    if (rec && !rec.loaded && !rec.failed) readyOut.ready = false;  if (ready) mask |= (1 << layer);
+    return ready ? rec.texture : null;
+  };
   for (let i = 0; i < layers; i++) {
     if (i === 7 && !readyOut.height) { urls.push(""); records.push(null); continue; }
-    const s = SCENE_WEBGL_PBR_LOBE_SLOTS[i];
-    const desc = mat.textureDescriptors && mat.textureDescriptors[s.descriptor];
-    const url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : (typeof mat[s.prop] === "string" ? mat[s.prop].trim() : "");
-    urls.push(url);
-    const rec = url ? scenePBRLoadTexture(gl, url, textureCache, desc, s.role, "linear") : null;
-    records.push(rec);
-    if (rec && !rec.loaded && !rec.failed) readyOut.ready = false;
-    if (rec && rec.texture && rec.loaded && !rec.failed) mask |= (1 << i);
+    const s: any = SCENE_WEBGL_PBR_LOBE_SLOTS[i];  records.push(load(i, s.prop, s.descriptor, s.role)); if (s.strength) strengths[i] = load(i, s.strength[0], s.strength[1], "data");
   }
   if (mask === 0) return { texture: sceneWebGLPBRLobePlaceholder(gl, res), mask: 0 };
   const key = JSON.stringify(urls);
@@ -234,7 +233,7 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
     res.atlases.set(key, atlas);
   }
-  const textures = records.map(function(r: any) { return r && r.loaded && !r.failed && r.texture ? r.texture : null; });
+  const textures = records.concat(Array.from({ length: layers }, function(_, i) { return strengths[i] || null; }));
   if (atlas.mask !== mask || textures.some(function(t: any, idx: number) { return atlas.textures[idx] !== t; })) {
     const bake = sceneWebGLPBRLobeBakeResources(gl, res);
     const prev = {
@@ -244,12 +243,13 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
     };
     gl.useProgram(bake.program); gl.bindVertexArray(bake.vao); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bake.fbo);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.viewport(0, 0, 512, 512);
+    const draw = function(texture: any) { scenePBRBindTexture(gl, 15, texture, gl.TEXTURE_2D); gl.uniform1i(bake.srcLoc, 15); gl.drawArrays(gl.TRIANGLES, 0, 3); };
     for (let layer = 0; layer < layers; layer++) {
-      if (!textures[layer] || atlas.textures[layer] === textures[layer]) continue;
+      const main = textures[layer], strength = textures[layers + layer]; if ((!main && !strength) || (atlas.textures[layer] === main && atlas.textures[layers + layer] === strength)) continue;
       gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, atlas.texture, 0, layer);
-      scenePBRBindTexture(gl, 15, textures[layer], gl.TEXTURE_2D);
-      gl.uniform1i(bake.srcLoc, 15);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!(SCENE_WEBGL_PBR_LOBE_SLOTS[layer] as any).strength) { draw(main); continue; }
+      gl.clearBufferfv?.(gl.COLOR, 0, [1, 1, 1, 1]); // one layer, two maps: strength in red, the other in green
+      if (main) { gl.colorMask?.(false, true, false, false); draw(main); }  if (strength) { gl.colorMask?.(true, false, false, false); draw(strength); }  gl.colorMask?.(true, true, true, true);
     }
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, prev.draw); gl.bindVertexArray(prev.vao); gl.useProgram(prev.program);
     gl.viewport(prev.viewport[0], prev.viewport[1], prev.viewport[2], prev.viewport[3]);
@@ -379,7 +379,7 @@ function sceneWebGLBindDataTextureSlot(gl: any, mat: any, tm: any, desc: any, ur
   if (!url || typeof url !== "string") return 0;
   if (url.indexOf("gosx:data:") === 0) {
     const loaded = typeof sceneDataTextureBind === "function" &&
-      sceneDataTextureBind(gl, null, tm.unit, uniforms[tm.sampler], mat, Object.assign({ name: tm.descriptor }, desc), ph);
+      sceneDataTextureBind(gl, null, tm.unit, uniforms[tm.sampler], mat, Object.assign({ name: tm.descriptor }, desc, { uri: url }), ph);
     if (uniforms[tm.has] != null) gl.uniform1i(uniforms[tm.has], loaded ? 1 : 0);
     return loaded ? 1 : -1;
   }

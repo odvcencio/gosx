@@ -17,7 +17,7 @@ function sceneWebGLSelenaShadowCutout(material: any): string {
   const hook = sceneWebGLSelenaSurfaceHook(material);
   const time = /\bu_time\b/.test(hook) && !/uniform\s+float\s+u_time\b/.test(hook) ? "uniform float u_time;\n" : "";
   return "#version 300 es\nprecision highp float;\nprecision highp int;\n" +
-    "in vec3 v_worldPosition; in vec3 v_normal; in vec2 v_uv; in vec3 v_tangent; in vec3 v_bitangent; in vec4 v_instanceColor;\n" +
+    "in vec3 v_worldPosition; in vec3 v_normal; in vec2 v_uv; in vec3 v_tangent; in vec3 v_bitangent; flat in vec4 v_instanceColor;\n" +
     "uniform float u_opacity; uniform float u_alphaCutoff;\n" + time + slots + sceneWebGLSelenaEmitOverrides(material, "fragment", hook) + hook + "\n" +
     "void main() {\n" +
     "SelenaSurface s = selenaSurface(SelenaSurfaceGeo(v_worldPosition, normalize(v_normal), v_uv, v_tangent, v_bitangent, normalize(v_normal), v_instanceColor));\n" +
@@ -51,7 +51,11 @@ function sceneWebGLShadowProgramFor(ctx: any, material: any, variant: "static" |
   const key = kind + variant + JSON.stringify([material.shaderLayout, material.customVertex, material.alphaCutoff > 0 && material.customFragment, material.shaderOverrides]);
   let info = programs.get(key);
   if (info === undefined) programs.set(key, info = sceneWebGLShadowBuild(gl, host, material, kind, variant) || null);
-  if (!info || !scenePBRPassReady(gl, info)) return null;
+  if (!info || !scenePBRPassReady(gl, info)) {
+    // A program that is still linking must not leave a cached map behind.
+    if (info && !scenePBRProgramFailed(info.program)) host.pending();
+    return null;
+  }
   info.kind = kind;
   return info;
 }
@@ -211,9 +215,10 @@ function sceneWebGLShadowDrawGround(ctx: any, mesh: any, program: any) {
 
 // host: textures (the renderer's cache), attribute/data/indices (retained
 // buffers), surfaceValue, selenaProgram/selenaUpload/selenaStreams (full Selena
-// shaders), customVertex/customUniforms (CustomMaterial hooks).
+// shaders), customVertex/customUniforms (CustomMaterial hooks), pending (draw
+// this pass again).
 function createSceneWebGLAuthoredShadows(gl: any, host: any) {
-  const ctx = { gl, host, programs: new Map<string, any>(), buffers: {} as Record<string, any>, ground: null as any };
+  const ctx = { gl, host, programs: new Map(), buffers: {} as Record<string, any>, ground: null as any };
   return {
     // Draws one object. False leaves it to the plain depth programs.
     object: (obj: any, bundle: any, light: any) => sceneWebGLShadowObject(ctx, obj, bundle, light),

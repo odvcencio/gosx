@@ -141,7 +141,7 @@ The built-in `WGSL_DEFORMABLE_CLOTH_SURFACE` shader adapts to material propertie
 
 ### Targets and soft bodies
 
-`TargetObjectID` names a mesh, or a model: a model's ID selects its first part (`id/part`). Deforming instanced meshes is not supported, and a target that matches nothing is reported in the console after a few seconds.
+`TargetObjectID` names a mesh, or a model: a model's ID selects its first part (`id/part`). Deforming instanced meshes is not supported, and The target must be drawn as solid triangles: a wireframe or line mesh cannot deform. A target that matches nothing is reported in the console after a few seconds.
 
 A soft body is a lattice of 5 by 5 by 5 cells. A box fills its bounds; on any other closed mesh the lattice is pulled onto the surface along rays from the centre, which suits convex and star-shaped meshes. A direction with no surface, as through the hole of a torus, keeps the lattice point.
 

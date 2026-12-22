@@ -175,7 +175,7 @@ func bloomingParticles(specular bool) scene.Props {
 	if specular {
 		material.SpecularFragmentGLSL = glsl + "layout(location=1) out vec4 light;\nvoid main(){ color = vec4(0.0, 0.5, 0.0, 1.0); light = vec4(0.0, 4.0, 0.0, 1.0); }"
 		material.SpecularFragmentWGSL = "struct Out { @location(0) color: vec4f, @location(1) light: vec4f };" +
-			" @fragment fn fragmentMain() -> Out { return Out(vec4f(0.0, 0.5, 0.0, 1.0), vec4f(0.0, 4.0, 0.0, 1.0)); }"
+			" @fragment fn fragmentMainSpecular() -> Out { return Out(vec4f(0.0, 0.5, 0.0, 1.0), vec4f(0.0, 4.0, 0.0, 1.0)); }"
 	}
 	p := litScene([]scene.Node{
 		scene.Mesh{ID: "marker", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vec3(-3.4, 3.6, 0), Material: scene.StandardMaterial{Color: "#8899aa"}},

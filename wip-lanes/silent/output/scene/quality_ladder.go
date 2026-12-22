@@ -74,6 +74,8 @@ type QualityRung struct {
 	// creation, passes bundle.computeBudgetScale to scale VolumetricFog froxel
 	// dispatch dimensions, and forwards it to Elio scene compute graphs, in
 	// addition to publishing data-gosx-scene3d-quality-rung-compute-budget-scale.
+	// A graph reads it as a parameter named computeBudgetScale; its dispatch
+	// sizes are not scaled, and a budget of none stops the graphs.
 	ComputeBudgetScale float64
 
 	// PointBudgetScale scales Points draw counts at this rung. Range [0, 1];

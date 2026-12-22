@@ -155,9 +155,10 @@
   // --- material references ---
 
   // refKey returns the data texture key a material binds to a texture
-  // descriptor, or null when the value is not a "gosx:data:" reference.
+  // descriptor, through a custom uniform or as the map's own URI, or null when
+  // neither is a "gosx:data:" reference.
   function refKey(material: any, tex: any) {
-    var values = material && material.customUniforms, value = values && tex && tex.name ? values[tex.name] : undefined;
+    var values = material && material.customUniforms, value = (values && tex && tex.name ? values[tex.name] : undefined) || (tex && tex.uri);
     if (value && typeof value === "object") value = value.resource || value.ref || value.sceneResource;
     value = typeof value === "string" ? value.trim() : "";
     return value.indexOf(REF_PREFIX) === 0 ? value.slice(REF_PREFIX.length) : null;

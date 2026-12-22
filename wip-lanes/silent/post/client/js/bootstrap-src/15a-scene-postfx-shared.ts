@@ -593,7 +593,8 @@ function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string,
     if (mount && mount.removeAttribute) mount.removeAttribute("data-gosx-scene3d-specular-bloom");
     return effects;
   }
-  let reason = unsupported ? "unsupported-draw-path" : "";
+  // Only particles with their own shaders draw the specular target on WebGPU.
+  let reason = unsupported || (backend === "webgpu" && bundle.computeParticles?.some((p: any) => p && !p.renderFragmentWGSL && p.renderShaderBackend !== "selena")) ? "unsupported-draw-path" : "";
   for (const material of bundle.materials || []) {
     if (typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(material)) continue;
     const custom = material.customFragment || material.customFragmentWGSL || material.customVertex || material.customVertexWGSL;

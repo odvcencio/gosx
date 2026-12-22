@@ -136,6 +136,7 @@
         "../runtime/scene3d/asset-ext.ts",
         "../runtime/scene3d/asset-meshopt.ts",
         "../runtime/scene3d/animation.ts",
+        "../runtime/scene3d/asset-streams.ts",
         "../runtime/scene3d/model-hydration.ts",
         "bootstrap-src/scene3d-control-forms.ts",
         "bootstrap-src/19b-scene-control-forms.ts",
@@ -856,6 +857,7 @@
         "../runtime/scene3d/mount-model-live.ts",
         "bootstrap-src/17c-scene-crowd-batch.ts",
         "bootstrap-src/26u-feature-scene3d-model-live-suffix.ts",
+        "../runtime/scene3d/asset-streams.ts",
         "../runtime/scene3d/model-hydration.ts"
       ]
     },

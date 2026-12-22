@@ -64,7 +64,9 @@ func reddens(count int) func(without, with image.Image) error {
 
 // within checks only the part of the pictures inside r.
 func within(r image.Rectangle, check func(without, with image.Image) error) func(without, with image.Image) error {
-	type cropper interface{ SubImage(image.Rectangle) image.Image }
+	type cropper interface {
+		SubImage(image.Rectangle) image.Image
+	}
 	return func(without, with image.Image) error {
 		return check(without.(cropper).SubImage(r), with.(cropper).SubImage(r))
 	}
@@ -199,7 +201,7 @@ func TestScene3DLightSettings(t *testing.T) {
 			without: areas(nil, tube(func(l *scene.AreaLight) { l.Tangent = scene.Vector3{Z: 1} })),
 			with:    areas(nil, tube(func(l *scene.AreaLight) { l.Tangent = scene.Vector3{Y: 1} }))},
 		{name: "area-shadow", check: darkens(300, 25), without: areas(nil, area(nil)), with: areas(nil, area(func(l *scene.AreaLight) { l.CastShadow = true }))},
-		{name: "area-on-metal", check: within(image.Rect(130, 97, 190, 157), brightens(400, 80)), without: areas(metal), with: areas(metal, area(func(l *scene.AreaLight) {
+		{name: "area-on-metal", check: within(image.Rect(141, 108, 179, 146), brightens(300, 300)), without: areas(metal), with: areas(metal, area(func(l *scene.AreaLight) {
 			l.Position, l.Direction, l.Width, l.Height = scene.Vector3{Y: 1.2, Z: 2}, scene.Vector3{Y: -0.5, Z: -0.9}, 3, 3
 		}))},
 		{name: "area-on-terrain", check: brightens(3000, 20), without: terrain(), with: terrain(area(nil))},

@@ -300,6 +300,11 @@ func TestScene3DRadianceCascadesFalloffPixels(t *testing.T) {
 		// them is interpolated. Everything is 2.5 times the size it is above.
 		checkFalloff(t, addedRedAt(t, root, "sphere-wide", 800, 600, far, sphere), 40, 275, true)
 	})
+	t.Run("sphere-two-cascades-wide-canvas", func(t *testing.T) {
+		// Two cascades on a wide picture keep their probes 4 px apart. The
+		// ball is 36 px wide here and its light reaches 40 px past it.
+		checkFalloff(t, addedRedAt(t, root, "sphere-two", 1280, 720, map[string]any{"enabled": true, "cascadeCount": 2}, sphere), 40, 76, true)
+	})
 	t.Run("square", func(t *testing.T) {
 		added := addedRed(t, root, "square", far, glowMesh("lamp", 0, "#ffc080", 4, scene.BoxGeometry{Width: 0.8, Height: 0.8, Depth: 0.8}))
 		// A square looks wider from its corners than from its sides, so its

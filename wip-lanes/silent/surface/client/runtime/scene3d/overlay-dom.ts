@@ -738,7 +738,8 @@ function createSceneOverlayDom(host: any) {
     setAttrValue(
       element,
       "data-gosx-scene-html-texture-mirror",
-      sceneHTMLTextureSurfaceIsLive(htmlEntry) ? "true" : "false"
+      // A one-sided panel seen from behind shows nothing, as the drawn one does.
+      sceneHTMLTextureSurfaceIsLive(htmlEntry) || htmlEntry.facingAway ? "true" : "false"
     );
     setAttrValue(element, "data-gosx-scene-html-occlude", htmlEntry.occlude ? "true" : "false");
     setAttrValue(element, "data-gosx-scene-html-occluded", occluded ? "true" : "false");

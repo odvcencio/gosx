@@ -293,6 +293,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),
 			sourceFile("../runtime/scene3d/animation.ts"),
+			sourceFile("../runtime/scene3d/asset-streams.ts"),
 			sourceFile("../runtime/scene3d/model-hydration.ts"),
 			sourceFile("bootstrap-src/scene3d-control-forms.ts"),
 			sourceFile("bootstrap-src/19b-scene-control-forms.ts"),

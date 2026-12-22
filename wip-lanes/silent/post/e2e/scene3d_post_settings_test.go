@@ -184,6 +184,7 @@ func TestScene3DPostSettings(t *testing.T) {
 		}
 	}
 
+	ambient := scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.2}
 	sun := image.Rect(120, 96, 150, 126)
 	beside := image.Rect(196, 108, 224, 132) // next to the lamp, at its height
 	runSettingCases(t, []settingCase{
@@ -201,8 +202,9 @@ func TestScene3DPostSettings(t *testing.T) {
 		{name: "glare-anamorphic", without: lamp(scene.OpticsConfig{Glare: true, GlareStrength: 1.5}),
 			with: lamp(scene.OpticsConfig{Glare: true, GlareStrength: 1.5, AnamorphicGlare: 8, ChromaticGlare: 1}), check: changesPixels(200, 6)},
 		{name: "gt-default-contrast", without: tonemap(scene.Tonemap{Mode: scene.TonemapGT, Contrast: 1}), with: tonemap(scene.Tonemap{Mode: scene.TonemapGT}), check: samePicture},
-		{name: "gt-environment", without: tonemap(scene.Tonemap{Mode: scene.TonemapGT, Contrast: 1}),
-			with: steps("#101820", scene.Environment{ToneMapping: "gt"}), check: samePicture},
+		// An environment with any setting drops the default light, so both name one.
+		{name: "gt-environment", without: steps("#101820", ambient, scene.Tonemap{Mode: scene.TonemapGT, Contrast: 1}),
+			with: steps("#101820", scene.Environment{AmbientColor: ambient.AmbientColor, AmbientIntensity: ambient.AmbientIntensity, ToneMapping: "gt"}), check: samePicture},
 		{name: "grade-to-grey", without: room(scene.ColorGrade{}), with: room(scene.ColorGrade{Saturation: scene.Zero}), check: changesPixels(500, 8)},
 		{name: "taa-with-lines", without: grid(scene.FXAA{}), with: grid(scene.TAA{}), check: changesPixels(100, 4), moving: true},
 		{name: "specular-bloom-with-particles", backends: []string{"webgpu"}, without: sparks(),

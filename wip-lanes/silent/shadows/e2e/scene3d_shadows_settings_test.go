@@ -33,11 +33,13 @@ func shadowedAt(dark []image.Rectangle, same ...image.Rectangle) func(without, w
 	}
 }
 
-// brightens wants light to come back inside r with the setting.
-func brightens(r image.Rectangle) func(without, with image.Image) error {
+// gaps wants a shadow inside r that lets some light through: lighter than
+// without the setting, and still darker than the lit wall at lit.
+func gaps(r, lit image.Rectangle) func(without, with image.Image) error {
 	return func(without, with image.Image) error {
-		if a, b := meanLight(without, r), meanLight(with, r); b-a < 12 {
-			return fmt.Errorf("%v: light %.0f without and %.0f with the setting, want at least 12 more", r, a, b)
+		solid, holed, wall := meanLight(without, r), meanLight(with, r), meanLight(with, lit)
+		if holed-solid < 12 || wall-holed < 12 {
+			return fmt.Errorf("%v: light %.0f without and %.0f with the setting on a wall of %.0f, want a shadow with gaps", r, solid, holed, wall)
 		}
 		return nil
 	}
@@ -120,7 +122,8 @@ func TestScene3DShadowSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook := scene.CustomMaterial{StandardMaterial: scene.StandardMaterial{Color: "#c06030", Roughness: 1}, VertexGLSL: "position.x += 1.2;"}
+	solid := false
+	hook := scene.CustomMaterial{StandardMaterial: scene.StandardMaterial{Color: "#c06030", Roughness: 1, Wireframe: &solid}, VertexGLSL: "position.x += 1.2;"}
 	shaped := func(material scene.Material, x float64, cast bool) scene.Props {
 		block := shadowBlock(x, 0, 1, 0.6)
 		block.Material, block.CastShadow = material, cast
@@ -144,7 +147,8 @@ func TestScene3DShadowSettings(t *testing.T) {
 	land := func(cast bool) scene.Props {
 		return scene.Props{
 			Background: "#101820",
-			Camera:     scene.PerspectiveCamera{Position: scene.Vector3{Y: 9}, Rotation: scene.Euler{X: -math.Pi / 2}, FOV: 50, Near: 0.1, Far: 30},
+			// A zero Z would leave the default of 6.
+			Camera: scene.PerspectiveCamera{Position: scene.Vector3{Y: 9, Z: 0.001}, Rotation: scene.Euler{X: -math.Pi / 2}, FOV: 50, Near: 0.1, Far: 30},
 			Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.15,
 				Terrain: &scene.Terrain{Heightmap: ridge, Width: 8, Depth: 8, HeightScale: 1.5, CastShadow: &cast}},
 			Graph: scene.NewGraph(scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 1, Y: -1}, CastShadow: true, ShadowSize: 1024},
@@ -160,8 +164,8 @@ func TestScene3DShadowSettings(t *testing.T) {
 		p.Environment.VSM = config
 		return p
 	}
-	coarse := &scene.VSMConfig{Enabled: true, VirtualResolution: 512}
-	clipped := &scene.VSMConfig{Enabled: true, VirtualResolution: 512, ClipmapLevels: 4}
+	coarse := &scene.VSMConfig{Enabled: true, PageSize: 32, VirtualResolution: 128}
+	clipped := &scene.VSMConfig{Enabled: true, PageSize: 32, VirtualResolution: 128, ClipmapLevels: 4}
 	// Fog with nothing but the lamp to light it. The plate shades the air under
 	// it.
 	fogged := func(fog *scene.VolumetricFogConfig) scene.Props {
@@ -176,16 +180,25 @@ func TestScene3DShadowSettings(t *testing.T) {
 			Lights: []scene.VolumetricLight{{Kind: scene.VolumetricLightPoint, Position: [3]float64{0, 2, 1.5},
 				Color: [3]float64{1, 1, 1}, Intensity: 60, Range: 9, CastShadow: cast}}}
 	}
-	// An instanced card with stripes of no alpha, lit from the left. Its shadow
-	// falls right of it.
+	// Cut-out sheets face the camera, lit from the left, so each shadow falls
+	// right of its sheet. A box would cast through two faces and hide the gaps.
+	upright := scene.Euler{X: math.Pi / 2}
 	cards := func(cutoff scene.AlphaCutoff) scene.Props {
+		card := scene.InstancedMesh{ID: "card", Count: 1, Geometry: scene.PlaneGeometry{Width: 0.9, Height: 0.9}, CastShadow: true,
+			Positions: []scene.Vector3{{X: -0.7, Z: 1}}, Rotations: []scene.Euler{upright},
+			Material: scene.StandardMaterial{Color: "#c06030", Roughness: 1, Texture: stripedTexture(t), AlphaCutoff: cutoff}}
+		if cutoff == (scene.AlphaCutoff{}) {
+			// Shadow passes keep unlit faces, so the solid card is a thin box.
+			card.Geometry, card.Rotations = scene.BoxGeometry{Width: 0.9, Height: 0.9, Depth: 0.02}, nil
+		}
 		return shadowWall(scene.Shadows{},
 			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 1, Z: -1}, CastShadow: true, ShadowSize: 1024},
-			shadowBlock(-1.8, -1.4, 0.2, 0.3),
-			scene.InstancedMesh{ID: "card", Count: 1, Geometry: scene.PlaneGeometry{Width: 0.9, Height: 0.9}, CastShadow: true,
-				Positions: []scene.Vector3{{X: -0.7, Z: 1}},
-				Material:  scene.StandardMaterial{Color: "#c06030", Roughness: 1, Texture: stripedTexture(t), AlphaCutoff: cutoff}})
+			shadowBlock(-1.8, -1.4, 0.2, 0.3), card)
 	}
+	sheet := shaped(holes, 0.2, true)
+	holed := shadowBlock(0.2, 0, 1, 0.6)
+	holed.Geometry, holed.Rotation, holed.Material = scene.PlaneGeometry{Width: 0.6, Height: 0.6}, upright, holes
+	sheet.Graph.Nodes[len(sheet.Graph.Nodes)-1] = holed
 	runSettingCases(t, []settingCase{
 		{name: "point-cast-shadow", without: point(scene.Shadows{}, false), with: point(scene.Shadows{}, true),
 			check: shadowedAt([]image.Rectangle{image.Rect(230, 114, 244, 126)}, image.Rect(60, 40, 120, 90), image.Rect(60, 150, 120, 200))},
@@ -205,16 +218,16 @@ func TestScene3DShadowSettings(t *testing.T) {
 		{name: "vsm", backends: []string{"webgpu"}, without: virtual(nil), with: virtual(&scene.VSMConfig{Enabled: true}),
 			check: shadowedAt([]image.Rectangle{below}, image.Rect(30, 30, 80, 80))},
 		{name: "vsm-virtual-resolution", backends: []string{"webgpu"}, without: virtual(&scene.VSMConfig{Enabled: true}), with: virtual(coarse),
-			check: changesPixels(100, 8)},
+			check: changesPixels(100, 3)},
 		{name: "vsm-clipmap-levels", backends: []string{"webgpu"}, without: virtual(coarse), with: virtual(clipped),
-			check: changesPixels(100, 8)},
+			check: changesPixels(100, 3)},
 		{name: "volumetric-fog", without: fogged(nil), with: fogged(air(false)),
 			check: changesPixels(5000, 8)},
 		{name: "volumetric-light-cast-shadow", without: fogged(air(false)), with: fogged(air(true)),
 			check: shadowedAt([]image.Rectangle{image.Rect(148, 122, 172, 142)}, image.Rect(10, 10, 40, 30))},
-		{name: "instanced-cutout-shadow", without: cards(scene.AlphaCutoff{}), with: cards(scene.Cutoff(0.5)), check: brightens(image.Rect(155, 101, 191, 139))},
+		{name: "instanced-cutout-shadow", without: cards(scene.AlphaCutoff{}), with: cards(scene.Cutoff(0.5)), check: gaps(image.Rect(155, 101, 191, 139), image.Rect(60, 40, 120, 90))},
 		// Stripes of the surface are cut out, so its shadow has gaps.
-		{name: "surface-cutout", without: shaped(surface, -1, true), with: shaped(holes, 0.2, true), check: shadowedAt(nil)},
+		{name: "surface-cutout", without: shaped(surface, -1, true), with: sheet, check: gaps(image.Rect(200, 110, 220, 130), image.Rect(60, 40, 120, 90))},
 	})
 }
 

@@ -148,7 +148,7 @@ test('every named pool is drawn, and the 8192 decal limit is reported once', () 
   const warned = [];
   lastWindow.console.warn = text => warned.push(text);
   const names = Array.from({ length: 10 }, (_, i) => 'pool' + i);
-  window_pools(fx, Object.fromEntries(names.map(name => [name, { data: record({}), count: 1, revision: 1 }])));
+  window_pools(fx, Object.fromEntries(names.map(name => [name, { data: Float32Array.from(record({})), count: 1, revision: 1 }])));
   const set = fx.createDecalSet();
   set.update({ materials: [material()], pools: names });
   assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 10);

@@ -4,8 +4,8 @@ Report a vulnerability in private. Do not put details in a public issue, pull re
 
 ## How to report
 
-1. Open the [Security tab](https://github.com/odvcencio/gosx/security) and choose **Report a vulnerability**. Only you and the maintainers can read the report.
-2. If you do not see that button, open an issue that only asks a maintainer for a private channel. Include no details.
+1. Open the [Security tab](https://github.com/odvcencio/gosx/security). If it has a **Report a vulnerability** button, use it. Only you and the maintainers can read the report.
+2. If there is no button, open an issue that only asks a maintainer for a private channel. Include no details.
 
 ## What to include
 

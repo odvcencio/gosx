@@ -103,6 +103,8 @@ func TestAuthoredValuesReachTheBrowser(t *testing.T) {
 		{name: "area light switched off", got: wire(AreaLight{Intensity: Zero}), want: []string{`"intensity":1e-30`}},
 		{name: "light switched off", got: light(PointLight{ID: "l", Intensity: Zero}), want: []string{`"intensity":1e-30`}},
 		{name: "mirror-smooth material", got: mesh(StandardMaterial{Roughness: Zero}), want: []string{`"roughness":1e-30`}},
+		{name: "zeros over an imported material", got: wire(Props{Graph: NewGraph(Model{ID: "m", Src: "/m.glb", Material: StandardMaterial{Roughness: Zero, Metalness: Zero, Clearcoat: Zero}})}.SceneIR().Models[0]),
+			want: []string{`"roughness":1e-30`, `"metalness":1e-30`, `"clearcoat":1e-30`}},
 		{name: "label at its top left", got: wire(Props{Graph: NewGraph(Label{ID: "l", Text: "t", AnchorX: Zero, AnchorY: Zero, OffsetY: Zero})}.SceneIR().Labels[0]),
 			want: []string{`"anchorX":1e-30`, `"anchorY":1e-30`, `"offsetY":1e-30`}},
 		{name: "invisible sprite", got: wire(Props{Graph: NewGraph(Sprite{ID: "s", Src: "/s.png", Opacity: Zero, AnchorX: Zero, AnchorY: Zero})}.SceneIR().Sprites[0]),

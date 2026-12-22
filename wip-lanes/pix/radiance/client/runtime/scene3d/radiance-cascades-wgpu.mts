@@ -103,7 +103,7 @@ export function buildRadianceCascadesConfig(input: Partial<RadianceCascadesConfi
     height,
     baseProbeSpacing: bounded(input.baseProbeSpacing, 1, 0.01, 10000),
     // Fewer rays leave gaps between them that show as rosettes around a light.
-    baseAngularIntervals: Math.floor(bounded(input.baseAngularIntervals, (globalThis as any).__rcExp?.rays ?? 32, 1, 128)),
+    baseAngularIntervals: Math.floor(bounded(input.baseAngularIntervals, 32, 1, 128)),
     branchingFactor: Math.floor(bounded(input.branchingFactor, 2, 2, 8)),
     // Rays may cross the whole picture, so the far cascades keep their own ranges at any size.
     maxRayDistance: bounded(input.maxRayDistance, Math.max(width, height), 0.01, 100000),
@@ -131,14 +131,18 @@ function radianceRayCount(config: RadianceCascadesConfig, cascade: number): numb
 // Pixels between the probes of the first cascade. With the default rays and four
 // cascades, one pixel costs about (40 x baseProbeSpacing + 270) / spacing^2
 // texture reads. This keeps that under 740, with the probes as close as that
-// allows.
+// allows. One or two cascades have far shorter rays to share the work, so on a
+// wide image their probes are twice as far apart again, as long as the reach
+// still spans seven of those gaps; closer than that the light looks blocky.
 function radianceBaseSpacing(config: RadianceCascadesConfig): number {
-  let spacing = Math.max((globalThis as any).__rcExp?.spacing ?? 1, Math.ceil(Math.sqrt((40 * config.baseProbeSpacing + 270) / 740)));
+  let spacing = Math.max(1, Math.ceil(Math.sqrt((40 * config.baseProbeSpacing + 270) / 740)));
   const fits = (): boolean => Array.from({ length: config.cascadeCount - 1 }, (_unused: undefined, index: number) => {
     const probes = radianceProbeCount(config, spacing * Math.pow(config.branchingFactor, index + 1));
     const tiles = radianceAtlasTiles(radianceRayCount(config, index + 1));
     return probes[0] * tiles[0] <= MAX_ATLAS_SIZE && probes[1] * tiles[1] <= MAX_ATLAS_SIZE;
   }).every(Boolean);
+  const reach = config.baseProbeSpacing * Math.pow(config.branchingFactor, config.cascadeCount - 1);
+  if (config.cascadeCount <= 2 && reach >= 14 * spacing) spacing *= 2;
   while (!fits()) spacing++;
   return spacing;
 }

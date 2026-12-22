@@ -54,6 +54,7 @@ type Record struct {
 	Texture, NormalMap, RoughnessMap, MetalnessMap                    string
 	OcclusionMap, EmissiveMap, SpecularIntensityMap, SpecularColorMap string
 	TileTexture, CubeMap                                              string
+	ORMMap, HeightMap, ThicknessMap                                   string
 	TextureDescriptors                                                map[string]Texture
 	// ShaderLayout is the Selena binding descriptor of a custom material;
 	// only the parts that gate the Selena lighting chunk are decoded.
@@ -345,11 +346,11 @@ func (p *Probe) NeedsSelenaLighting() bool {
 	return p.Scene.NeedsSelenaLighting()
 }
 
-// NeedsSelenaDataTexture reports whether any Selena material in the scene reads
-// a data texture: a texture the descriptor marks sampleMode "load" or "both",
-// one with an explicit float format, or a uniform that references a host-written
-// texture ("gosx:data:<key>"). Only such a scene advertises the data-texture
-// chunk.
+// NeedsSelenaDataTexture reports whether any material in the scene reads a data
+// texture: a material map or uniform that names a host-written texture
+// ("gosx:data:<key>"), or a Selena texture the descriptor marks sampleMode "load"
+// or "both", or one with an explicit float format. Only such a scene advertises
+// the data-texture chunk.
 func (p *Probe) NeedsSelenaDataTexture() bool {
 	if p == nil {
 		return false
@@ -398,6 +399,12 @@ func (r Record) readsDataTexture() bool {
 }
 
 func (r Record) referencesDataTexture() bool {
+	for _, uri := range []string{r.Texture, r.NormalMap, r.RoughnessMap, r.MetalnessMap, r.OcclusionMap, r.EmissiveMap,
+		r.SpecularIntensityMap, r.SpecularColorMap, r.ThicknessMap, r.ORMMap, r.HeightMap} {
+		if strings.HasPrefix(strings.TrimSpace(uri), "gosx:data:") {
+			return true
+		}
+	}
 	for _, uniforms := range []map[string]json.RawMessage{r.CustomUniforms, r.Uniforms, r.RenderUniforms} {
 		for _, raw := range uniforms {
 			if bytes.Contains(raw, []byte("gosx:data:")) {

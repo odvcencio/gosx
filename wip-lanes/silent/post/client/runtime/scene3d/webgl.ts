@@ -8169,7 +8169,7 @@
       var authoredPostEffects = postEffects.length > 0;
       var postFXMaxPixels = typeof bundle.postFXMaxPixels === "number" ? bundle.postFXMaxPixels : 0;
       transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !views;
-      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, sceneWebGLScreenChain(transmissionSettings.screen || bundle.environment?.toneMapping === "gt" ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects, bundle.environment));
+      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, sceneWebGLScreenChain(transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects, bundle.environment));
       const canvasFXAAFallback = !views && scenePBRPostCanvasAntialiasFallback.has(gl) && postEffects.length === 0;
       if (canvasFXAAFallback) {
         postEffects = scenePBRCanvasFXAAEffects;

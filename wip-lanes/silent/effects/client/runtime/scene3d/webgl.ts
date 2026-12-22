@@ -9406,7 +9406,7 @@
 
     function ensurePointsAuthoredGLProgram(entry: any, layerID: any) {
       var vertSrc = typeof entry.customVertex === "string" ? entry.customVertex.trim() : "";
-      var fragSrc = String((selectiveBloom && entry.specularFragment) || entry.customFragment || "").trim();
+      var fragSrc = String((entry.specularFragment && selectiveBloom ? entry.specularFragment : entry.customFragment) || "").trim();
       if (!vertSrc || !fragSrc) return null; var cacheKey = layerID + "\x00" + vertSrc + "\x00" + fragSrc, cached = pointsAuthoredGLPrograms.get(cacheKey);
       if (cached) return cached.failed ? null : scenePBRUsableProgramInfo(cached);
       var vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, sceneWebGLNormalizeCustomShaderSource(vertSrc));

@@ -74,12 +74,14 @@ function sceneWebGLInstancedSelenaProgram(gl: any, cache: Map<string, any>, mate
 function sceneWebGLInstancedHookVertex(material: any): string {
   const declarations = scenePBRCustomUniformDeclarations(material.customUniforms);
   const hook = scenePBRCustomHookSource(material.customVertex, "gosxApplyCustomVertex", "(inout vec3 position, inout vec3 normal, inout vec2 uv)");
-  if (!hook) return SCENE_PBR_INSTANCED_VERTEX_SOURCE.replace("void main() {", declarations + "\nvoid main() {");
+  // The shipped shader is packed, so every search allows both spellings.
+  const main = /void\s+main\s*\(\s*\)\s*\{/;
+  if (!hook) return SCENE_PBR_INSTANCED_VERTEX_SOURCE.replace(main, declarations + "\n$&");
   return SCENE_PBR_INSTANCED_VERTEX_SOURCE
-    .replace("void main() {", declarations + "\n" + hook + "\nvoid main() {\nvec3 gosxPosition = a_position; vec3 gosxNormal = a_normal; vec2 gosxUV = a_uv;\ngosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);")
-    .replace("vec4(a_position, 1.0); worldPos.xyz += gosxWindOffset(a_instanceMatrix, a_position)", "vec4(gosxPosition, 1.0); worldPos.xyz += gosxWindOffset(a_instanceMatrix, gosxPosition)")
-    .replace("gosxAffineNormal(m,a_normal)", "gosxAffineNormal(m,gosxNormal)")
-    .replace("v_uv = a_uv;", "v_uv = gosxUV;");
+    .replace(main, declarations + "\n" + hook + "\n$&\nvec3 gosxPosition = a_position; vec3 gosxNormal = a_normal; vec2 gosxUV = a_uv;\ngosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);")
+    .replace(/vec4\(a_position,\s*1\.0\);(\s*worldPos\.xyz\s*\+=\s*gosxWindOffset\(a_instanceMatrix,\s*)a_position\)/, "vec4(gosxPosition, 1.0);$1gosxPosition)")
+    .replace(/(gosxAffineNormal\(m,\s*)a_normal\)/, "$1gosxNormal)")
+    .replace(/(v_uv\s*=\s*)a_uv;/, "$1gosxUV;");
 }
 
 function sceneWebGLInstancedHookProgram(gl: any, cache: Map<string, any>, material: any): any {

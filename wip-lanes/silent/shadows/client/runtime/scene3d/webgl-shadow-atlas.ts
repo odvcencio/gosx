@@ -6,7 +6,7 @@
 // Above the bindings of the frame, material and light blocks.
 const SCENE_WEBGL_SHADOW_ATLAS_BINDING = 8;
 
-// Uses shadowLit and v_worldPosition of the surface shader.
+// Uses gosxHardTap, shadowLit and v_worldPosition of the surface shader.
 const SCENE_WEBGL_SHADOW_ATLAS_GLSL = `
 layout(std140) uniform SceneShadowAtlasUBO {
     uvec4 u_atlasHeader;
@@ -52,7 +52,7 @@ float gosxAtlasTile(int tile, vec3 position, float bias) {
     float lit = 0.0;
     for (int i = 0; i < 12; i++) {
         if (i >= taps) break;
-        vec2 offset = kShadowHard4[i % 4];
+        vec2 offset = gosxHardTap(i);
         if (taps == 12) offset = vec2(cos(float(i) * 2.39996323 + turn), sin(float(i) * 2.39996323 + turn)) * sqrt((float(i) + 0.5) / 12.0);
         lit += gosxAtlasTap(at + offset * radius, lo, hi, reference);
     }
@@ -90,7 +90,7 @@ float gosxShadowAtlas(int lightIndex, float viewDepth) {
 }`;
 
 // Every program with the block needs a buffer behind it, atlas or not.
-const sceneWebGLShadowAtlasBuffers = new WeakMap<object, any>();
+const sceneWebGLShadowAtlasBuffers = new WeakMap();
 
 function sceneWebGLShadowAtlasBuffer(gl: any) {
   let buffer = sceneWebGLShadowAtlasBuffers.get(gl);
@@ -136,7 +136,7 @@ function sceneWebGLPlanShadowAtlas(lights: any[], atlasSize: number = SCENE_SHAD
 // it last drew, so an unchanged tile is not drawn again.
 function createSceneWebGLShadowAtlasHelper(gl: any, atlasSize: number = SCENE_SHADOW_ATLAS_DEFAULT_SIZE) {
   let framebuffer: any = null, texture: any = null, size = 0;
-  const tiles = new Map<string, any>(), block = new ArrayBuffer(SCENE_SHADOW_ATLAS_BYTES);
+  const tiles = new Map(), block = new ArrayBuffer(SCENE_SHADOW_ATLAS_BYTES);
   const slot: any = { external: true, numCascades: 0, cascades: [], depthTexture: null };
   function dispose() {
     if (framebuffer) gl.deleteFramebuffer(framebuffer);

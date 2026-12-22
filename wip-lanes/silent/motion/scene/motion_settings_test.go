@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"m31labs.dev/gosx/motion"
 )
 
 // Settings of motion, transitions and live changes must reach the payload the
@@ -82,5 +84,36 @@ func TestClipRotationTakesQuaternions(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"rotationZ":1.57079`) {
 		t.Fatalf("half of a half turn about Z: %s", raw)
+	}
+}
+
+// Loop and Duration set the length of a pass and what follows it.
+func TestMaterialAnimationLoopAndDuration(t *testing.T) {
+	cases := []struct {
+		name     string
+		loop     bool
+		duration float64
+		at, want float64
+	}{
+		{"holds the last value", false, 0, 1.5, 1},
+		{"loops after the last time", true, 0, 1.25, 0.25},
+		{"a longer pass holds until it ends", true, 2, 1.5, 1},
+		{"a longer pass then starts again", true, 2, 2.5, 0.5},
+		{"a shorter pass is cut", true, 0.5, 0.75, 0.25},
+	}
+	for _, c := range cases {
+		ir := Props{Graph: NewGraph(Mesh{ID: "mesh", Geometry: BoxGeometry{Width: 1}, MaterialAnims: []MaterialUniformAnim{
+			{Uniform: "gain", Times: []float64{0, 1}, Values: []float64{0, 1}, Loop: c.loop, Duration: c.duration},
+		}})}.SceneIR()
+		timeline, _, _, err := motion.DecodeProgram(ir.MaterialMotionProgram)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := motion.NewWriteBuf(16)
+		motion.Eval(timeline, c.at, motion.Policy{}, out)
+		// One write: target, property, arity and the value.
+		if got := out.F[3]; math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("%s: at %v s the value is %v, want %v", c.name, c.at, got, c.want)
+		}
 	}
 }

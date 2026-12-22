@@ -113,7 +113,7 @@ for rule in \
 	/cmd/buildbootstrap/buildbootstrap \
 	/cmd/buildbootstrap/buildbootstrap.exe \
 	/tmp/ \
-	/examples/gosx-docs/dist/
+	'/examples/*/dist/'
 do
 	assert_ignored_rule "$rule"
 done
@@ -203,7 +203,11 @@ if [ -f "$allowlist" ]; then
 fi
 
 # Root Go files are not listed: a new one is ordinary code.
-findings="$(git -C "$repo_root" -c core.quotePath=false ls-files --format='%(objectsize)%x09%(path)' -- ':(top)' |
+if ! tracked="$(git -C "$repo_root" -c core.quotePath=false ls-files --format='%(objectsize)%x09%(path)' -- ':(top)')"; then
+	echo "check-repo-hygiene: git cannot list the files; it needs version 2.38 or newer" >&2
+	exit 2
+fi
+findings="$(printf '%s\n' "$tracked" |
 	ALLOWED="$allowed" TOPS="$tops" awk -F '\t' '
 	BEGIN {
 		n = split(ENVIRON["ALLOWED"], list, "\n"); for (i = 1; i <= n; i++) ok[list[i]] = 1
@@ -221,7 +225,7 @@ findings="$(git -C "$repo_root" -c core.quotePath=false ls-files --format='%(obj
 			top = path; nested = sub(/\/.*/, "", top)
 			if (!(top in known) && !(top in seen) && (nested || top !~ /\.go$/)) {
 				seen[top] = 1
-				print top ": new at the top of the repository. Move it into an existing folder, or add \047top: " top "  # why it must be here\047 to scripts/repo-hygiene-allowlist.txt."
+				print top ": new at the top of the repository. Put reports, notes and evidence in the pull request text and code in an existing folder. If it must be here, add \047top: " top "  # why it must be here\047 to scripts/repo-hygiene-allowlist.txt."
 			}
 			if (path in ok) continue
 			if (size[i] + 0 > 1000000)
@@ -231,20 +235,25 @@ findings="$(git -C "$repo_root" -c core.quotePath=false ls-files --format='%(obj
 			why = ""
 			# Words such as plans and reports also name product features, so the
 			# folder rule covers only documents and evidence outside apps and code.
-			if (lower ~ /(^|\/)(evidence|plans|specs|reports|research|handoffs|roadmaps|superpowers|status-reports)\// &&
-				name ~ /\.(md|mdx|txt|pdf|docx|json|jsonl|csv|log|png|jpe?g|gif|webp|svg)$/ &&
+			if (lower ~ /(^|\/)([^\/]*[-_.])?(evidence|artifacts|screenshots|results|plans|specs|reports|research|handoffs|roadmaps|superpowers)([-_.][^\/]*)?\// &&
+				name ~ /\.(md|mdx|txt|html|pdf|docx|json|jsonl|csv|log|png|jpe?g|gif|webp|svg)$/ &&
 				lower !~ /(^|\/)(app|public)\// && !(folder(path) in gofolder))
 				why = "is in a folder for plans, reports or evidence"
 			else if (name ~ /(^|[-_.])(plan|spec|roadmap|status|report|handoff|research|evidence|receipt|postmortem)s?\.(md|mdx|txt|pdf|docx)$/ &&
 				# A guide in docs/ may be about a status, plan or report feature.
 				!(lower ~ /^docs\/[^\/]*\.md$/ && name ~ /(status|plan|report)s?\.md$/ && name !~ /^(status|plan|report)s?\.md$/))
 				why = "is named like a plan, spec or status report"
+			else if ((name ~ /(^|[-_.])(handoff|findings|wave[0-9]+)s?([-_.].*)?\.(md|mdx|txt|html|pdf|docx)$/ || name ~ /^(plan|roadmap|status|report)\.html$/) &&
+				lower !~ /(^|\/)(app|public)\//)
+				why = "is named like notes or a report"
+			else if (name ~ /\.(csv|log|pdf|docx|jsonl)$/ && lower !~ /(^|\/)(app|public)\//)
+				why = "is raw evidence"
 			else if (lower ~ /^(docs\/.*|[^\/]*)$/ && name ~ /20[0-9][0-9]-?[01][0-9]-?[0-3][0-9].*\.(md|json|txt|pdf)$/)
 				why = "is a dated report"
 			else if (lower ~ /^docs\/.*\.(log|csv|jsonl|pprof|patch|tar|gz|tgz|zip|zst)$/)
 				why = "is raw evidence, not a user guide"
 			if (why != "")
-				print path ": " why "." way_out path "  # why it must be here\047 to scripts/repo-hygiene-allowlist.txt."
+				print path ": " why "." (lower ~ /^docs\/.*\.md$/ ? " Rename the guide, for example without the word plan, spec, status, report or handoff." : way_out path "  # why it must be here\047 to scripts/repo-hygiene-allowlist.txt.")
 		}
 	}')"
 if [ -n "$findings" ]; then

@@ -210,3 +210,19 @@ test("the pipeline cache settings reach the watched cache", () => {
   sandbox.wgpuLazyWarmIDB({ rawDevice: "raw", device: "guarded" }, { pipelineIDBCache: { enabled: true, dbName: "mine", maxEntries: 9 } });
   assert.deepEqual(calls, [["raw", "mine", 9, "gosx-scene3d-default/arena"], ["gosx-scene3d-default/arena", "cache"]]);
 });
+
+test("a warmed post pass is the one the first slot of its device receives", () => {
+  const api = warmupContext();
+  let made = 0, prepared = 0;
+  const factory = (host: any) => ({ id: ++made, host, prepare() { prepared++; } });
+  const kinds: any = { motionBlur: factory };
+  const state = { gl: "context" };
+  api.effect(kinds, state, { kind: "motionBlur" });
+  api.effect(kinds, state, { kind: "motionBlur" });
+  assert.deepEqual([made, prepared], [1, 1], "a second warm-up builds nothing");
+  assert.equal(kinds.motionBlur("context").id, 1);
+  assert.equal(kinds.motionBlur, factory, "the warm pass is handed out once");
+  api.effect(kinds, { gl: "context", 0: { kind: "motionBlur" } }, { kind: "motionBlur" });
+  api.effect(kinds, state, { kind: "unknown" });
+  assert.equal(made, 1, "a live or unknown effect is left alone");
+});

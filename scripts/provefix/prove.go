@@ -13,10 +13,9 @@ import (
 	"time"
 )
 
-const (
-	repeats       = 3 // more runs of a test that went from fail to pass
-	browserBudget = 5 * time.Minute
-)
+const repeats = 3 // more runs of a test that went from fail to pass
+
+var browserBudget = 5 * time.Minute // a variable so that its test can shorten it
 
 // job is one proof in progress.
 type job struct {
@@ -28,12 +27,18 @@ type job struct {
 }
 
 func prove(opts options) (report, error) {
+	// A git hook sets GIT_DIR and more, and git then ignores the folder it is given.
+	if vars, err := exec.Command("git", "rev-parse", "--local-env-vars").Output(); err == nil {
+		for _, name := range strings.Fields(string(vars)) {
+			os.Unsetenv(name)
+		}
+	}
 	c, err := loadChange(opts)
 	if err != nil {
 		return report{}, err
 	}
 	r := report{base: c.base, head: c.head, limit: opts.timeout}
-	if !slices.ContainsFunc(c.paths, product) {
+	if !c.changesProduct() {
 		r.nothing = "no product code changed (only documentation, CI files, tools or tests), so there is nothing to prove."
 		if slices.ContainsFunc(c.paths, func(p string) bool { return path.Base(p) == "go.mod" || path.Base(p) == "go.sum" }) {
 			r.nothing = "no product code changed; the dependencies check judges go.mod and go.sum."
@@ -87,6 +92,7 @@ func (j *job) run() error {
 		}
 	}
 	if !testChanged {
+		j.r.existing = true
 		return j.existing()
 	}
 	var goRuns, browserRuns []*goPackage
@@ -156,6 +162,9 @@ func (j *job) run() error {
 		}
 		if note != "" {
 			j.r.notes = append(j.r.notes, note)
+			if err := j.checkTrimmed(p, before); err != nil {
+				return err
+			}
 		}
 		j.goRows(p, before, after[p])
 	}
@@ -166,6 +175,15 @@ func (j *job) run() error {
 	}
 	if err := j.repeatGo(context.Background(), goRuns, false); err != nil {
 		return err
+	}
+	if err := j.unsteady(goRuns, changeNode); err != nil {
+		return err
+	}
+	// A red test that the change repairs proves it too, beside any edited test.
+	if !j.r.proven() {
+		if err := j.existing(); err != nil {
+			return err
+		}
 	}
 	if !j.r.proven() {
 		if err := j.race(goRuns); err != nil {
@@ -181,12 +199,38 @@ func (j *job) run() error {
 	return nil
 }
 
+// checkTrimmed runs the tests that failed on the base with the same shortened
+// test files on the change. One that fails there too needs the code that went,
+// for example init or TestMain, so its failure on the base says nothing.
+func (j *job) checkTrimmed(p *goPackage, before goRun) error {
+	red := slices.DeleteFunc(slices.Clone(p.names), func(n string) bool { return before.results[n] != failed })
+	if len(red) == 0 {
+		return nil
+	}
+	for _, file := range goFiles(j.co.change, p.rel, "_test.go") {
+		if err := copyPath(j.co.base, j.co.change, file); err != nil {
+			return err
+		}
+	}
+	got, err := runGo(context.Background(), j.opts.timeout, p, j.co.change, red, false)
+	if err != nil {
+		return err
+	}
+	for _, name := range red {
+		if got.results[name] != passed {
+			before.results[name] = noBuild
+		}
+	}
+	_, err = git(j.co.change, "checkout", "--quiet", "HEAD", "--", p.rel)
+	return err
+}
+
 // goRows adds a row for each test of a run. Tests the change did not edit show
 // only when their result says something.
 func (j *job) goRows(p *goPackage, before, after goRun) {
 	for _, name := range p.names {
 		item := row{test: p.label(name), base: before.results[name], change: after.results[name], edited: p.edited[name],
-			output: after.output[name], baseOutput: before.output[name], pkg: p, name: name}
+			output: after.output[name], baseOutput: before.output[name], pkg: p, name: name, cut: before.cut}
 		if item.base == "" {
 			item.base = notRun
 		}
@@ -213,6 +257,9 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 		}
 		dirs[path.Dir(p)] = true
 		if src, err := os.ReadFile(filepath.Join(j.co.change, filepath.FromSlash(p))); err == nil {
+			if !plain(filepath.Join(j.co.change, filepath.FromSlash(path.Dir(p))), path.Base(p)) {
+				continue
+			}
 			for _, fn := range testFuncs(src) {
 				moved[fn.source] = true
 			}
@@ -220,17 +267,27 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 	}
 	suspects := &planner{c: j.c, root: j.co.base, packages: map[string]*goPackage{}}
 	removed := map[string]bool{}
+	rewritten := &planner{c: j.c, root: j.co.base, packages: map[string]*goPackage{}}
 	for dir := range dirs {
 		sources, files := j.c.baseTests(dir)
 		kept := map[string]bool{}
 		for _, file := range goFiles(j.co.change, dir, "_test.go") {
-			if src, err := os.ReadFile(filepath.Join(j.co.change, filepath.FromSlash(file))); err == nil {
-				for _, fn := range testFuncs(src) {
+			src, err := os.ReadFile(filepath.Join(j.co.change, filepath.FromSlash(file)))
+			if err != nil {
+				continue
+			}
+			runs := plain(filepath.Join(j.co.change, filepath.FromSlash(dir)), path.Base(file))
+			for _, fn := range testFuncs(src) {
+				// A new build constraint or file name can take a test out of every run.
+				if runs || files[fn.name] == "" || !plain(filepath.Join(j.co.base, filepath.FromSlash(dir)), path.Base(files[fn.name])) {
 					kept[fn.name] = true
 				}
 			}
 		}
 		for name, source := range sources {
+			if kept[name] && !moved[source] {
+				rewritten.add(dir, files[name], name, false)
+			}
 			if !kept[name] && !moved[source] {
 				removed[testLabel(dir, name)] = true
 				suspects.add(dir, files[name], name, false)
@@ -264,12 +321,33 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 		}
 	}
 	sort.Slice(j.r.gone, func(a, b int) bool { return j.r.gone[a].test < j.r.gone[b].test })
+	for _, p := range rewritten.list() {
+		if p.browser() {
+			continue
+		}
+		before, err := runGo(context.Background(), j.opts.timeout, p, j.co.base, p.names, false)
+		if err != nil {
+			return err
+		}
+		for _, name := range p.names {
+			if before.results[name] == failed {
+				j.r.notes = append(j.r.notes, fmt.Sprintf("Check the edit of `%s`, which fails on the base before this change edits it.", p.label(name)))
+			}
+		}
+	}
 	return nil
 }
 
 func (j *job) goneNode(base nodeSide, files []string, after map[string]*nodeFile) error {
 	suspects := map[string][]string{} // file -> test names
 	removed := map[string]bool{}
+	moved := map[string]bool{} // name and source of every test in a changed file
+	for _, file := range files {
+		current, _ := os.ReadFile(filepath.Join(j.co.change, filepath.FromSlash(file)))
+		for name, source := range nodeBlocks(current) {
+			moved[name+"\x00"+source] = true
+		}
+	}
 	for _, file := range files {
 		old, ok := j.c.before(file)
 		if !ok {
@@ -277,8 +355,9 @@ func (j *job) goneNode(base nodeSide, files []string, after map[string]*nodeFile
 		}
 		current, _ := os.ReadFile(filepath.Join(j.co.change, filepath.FromSlash(file)))
 		now := nodeBlocks(current)
-		for name := range nodeBlocks(old) {
+		for name, source := range nodeBlocks(old) {
 			_, kept := now[name]
+			kept = kept || moved[name+"\x00"+source]
 			skips := after[file] != nil && after[file].results[name] == skipped
 			if !kept || skips {
 				suspects[file] = append(suspects[file], name)
@@ -345,8 +424,8 @@ func (j *job) node(base, changed nodeSide, files []string, after map[string]*nod
 			silent++
 		}
 		for i := range rows {
-			rows[i].file = file
-			if rows[i].fixes() {
+			rows[i].file, rows[i].cut = file, b.cut
+			if rows[i].fixes() && !b.cut {
 				candidates = append(candidates, file)
 			}
 		}
@@ -370,7 +449,7 @@ func (j *job) node(base, changed nodeSide, files []string, after map[string]*nod
 		}
 		for i := range j.r.rows {
 			item := &j.r.rows[i]
-			if item.file == "" || !item.fixes() || b[item.file] == nil || a[item.file] == nil {
+			if item.file == "" || item.cut || !item.fixes() || b[item.file] == nil || a[item.file] == nil {
 				continue
 			}
 			name := strings.TrimPrefix(item.test, item.file+": ")
@@ -380,13 +459,60 @@ func (j *job) node(base, changed nodeSide, files []string, after map[string]*nod
 	return nil
 }
 
+// unsteady runs a test that the change did not edit, and that failed with it,
+// a few more times. One that then passes is flaky, and does not block.
+func (j *job) unsteady(runs []*goPackage, changed nodeSide) error {
+	suspect := func(r row) bool { return !r.edited && r.change == failed }
+	passes := map[string]bool{}
+	for range repeats {
+		for _, p := range runs {
+			var names []string
+			for _, item := range j.r.rows {
+				if item.pkg == p && suspect(item) && !passes[item.test] {
+					names = append(names, item.name)
+				}
+			}
+			if len(names) == 0 {
+				continue
+			}
+			got, err := runGo(context.Background(), j.opts.timeout, p, j.co.change, names, false)
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				passes[p.label(name)] = got.results[name] == passed
+			}
+		}
+		for _, item := range j.r.rows {
+			if item.file == "" || !suspect(item) || passes[item.test] {
+				continue
+			}
+			got, err := changed.run([]string{item.file})
+			if err != nil {
+				return err
+			}
+			if f := got[item.file]; f != nil {
+				passes[item.test] = f.results[strings.TrimPrefix(item.test, item.file+": ")] == passed
+			}
+		}
+	}
+	j.r.rows = slices.DeleteFunc(j.r.rows, func(item row) bool {
+		if !suspect(item) || !passes[item.test] {
+			return false
+		}
+		j.r.notes = append(j.r.notes, fmt.Sprintf("`%s` is flaky: it failed once and passed on another run. This change does not edit it.", cell(item.test)))
+		return true
+	})
+	return nil
+}
+
 // repeatGo runs each test that went from fail to pass again, on both sides.
 func (j *job) repeatGo(ctx context.Context, runs []*goPackage, race bool) error {
 	for _, p := range runs {
 		for range repeats {
 			var names []string
 			for _, item := range j.r.rows {
-				if item.pkg == p && item.race == race && item.fixes() {
+				if item.pkg == p && item.race == race && item.fixes() && !item.cut {
 					names = append(names, item.name)
 				}
 			}
@@ -401,13 +527,13 @@ func (j *job) repeatGo(ctx context.Context, runs []*goPackage, race bool) error 
 			if err != nil {
 				return err
 			}
+			if ctx.Err() != nil { // only browser tests have one limit for all runs
+				j.r.notes = append(j.r.notes, "The time for browser tests ran out, so their result was not repeated as often as others.")
+				return nil
+			}
 			for i := range j.r.rows {
 				item := &j.r.rows[i]
 				if item.pkg != p || !slices.Contains(names, item.name) || item.race != race {
-					continue
-				}
-				if ctx.Err() != nil {
-					item.change = notRun
 					continue
 				}
 				item.confirm(before.results[item.name], after.results[item.name], after.output[item.name])
@@ -520,7 +646,6 @@ func (j *job) browser(runs []*goPackage) error {
 // existing runs the tests the changed packages already have, for a change that
 // edits no test: one that goes from red to green is the proof.
 func (j *job) existing() error {
-	j.r.existing = true
 	pl := &planner{c: j.c, root: j.co.change, packages: map[string]*goPackage{}}
 	var dirs []string
 	for _, p := range j.c.paths {
@@ -546,7 +671,9 @@ func (j *job) existing() error {
 		if err != nil {
 			return err
 		}
-		red := slices.DeleteFunc(slices.Clone(p.names), func(n string) bool { return before.results[n] != failed })
+		red := slices.DeleteFunc(slices.Clone(p.names), func(n string) bool {
+			return before.results[n] != failed || slices.ContainsFunc(j.r.rows, func(r row) bool { return r.test == p.label(n) })
+		})
 		if len(red) == 0 {
 			continue
 		}

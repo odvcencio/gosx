@@ -267,6 +267,7 @@ type HairSSSConfig struct {
 	HairMarschner bool `json:"hairMarschner,omitempty"`
 	// Subsurface scatters light under materials whose Subsurface weight is
 	// above 0.
+	// It needs WebGPU: WebGL2 does not scatter.
 	Subsurface bool `json:"subsurface,omitempty"`
 	// LTCAreaLights draws Environment.AreaLights. Without a HairSSSConfig the
 	// area lights are always drawn.

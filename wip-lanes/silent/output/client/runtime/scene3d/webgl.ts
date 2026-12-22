@@ -4054,7 +4054,7 @@
     var pingPong: any = null;
     // The canvas cannot antialias a scene drawn offscreen, so the scene draws into multisampled buffers that resolve into sceneFBO.
     var msaa = createSceneWebGLMSAAResolveHelper(gl);
-    const resolveScene = () => { msaa.resolve(sceneFBO); return sceneFBO.fbo; };
+    const resolveScene = () => { msaa.resolve(sceneFBO, true, false); return sceneFBO.fbo; };
     var atmospherePost = createSceneAtmospherePostWebGL({ gl, quad, getProgram, beginPostPass });
     var mipBloom = createSceneWebGLMipBloom({ gl: gl, quad: quad, getProgram: getProgram, beginPostPass: beginPostPass, compositeSource: SCENE_POST_BLOOM_COMPOSITE_SOURCE });
     function postFrameContext(projection: any, view: any, lights: any) { return projection && projection.projection ? projection : { projection: projection, view: view, lights: lights }; }
@@ -4417,7 +4417,7 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
         return temporalEnabled;
       },
-      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { msaa.resolve(sceneFBO); return temporal?.motion(bundle, helpers, sceneFBO); },
+      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { resolveScene(); return temporal?.motion(bundle, helpers, sceneFBO); },
       diagnostics: function() {
         var hdrSupported = Boolean(sceneFBO && sceneFBO.hdrSupported);
         return {

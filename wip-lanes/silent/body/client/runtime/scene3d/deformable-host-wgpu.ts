@@ -876,7 +876,7 @@
   function sceneWarnMissingDeformableTarget(targetId: string): void {
     const frames = (missingTargetFrames.get(targetId) || 0) + 1;
     missingTargetFrames.set(targetId, frames);
-    if (frames === 300) console.warn("[gosx] deformable target " + JSON.stringify(targetId) + " is no mesh or model in the scene");
+    if (frames === 300) console.warn("[gosx] deformable target " + JSON.stringify(targetId) + " matches no solid mesh or model in the scene");
   }
   interface BoneCapsuleDef { joint: number; a: [number, number, number]; b: [number, number, number]; radius: number; }
   function isFiniteVec3Strict(value: any): value is [number, number, number] {

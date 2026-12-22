@@ -26,12 +26,19 @@ fn oceanMasked(p: vec3f) -> bool {
 
   // triangles returns the world positions of every mask mesh, nine numbers per triangle.
   function triangles(ocean: any, bundle: any): number[] {
-    const ids: string[] = ocean?.masks || [], positions = bundle?.worldMeshPositions, out: number[] = [];
-    if (!ids.length || !positions) return out;
-    for (const object of bundle.meshObjects || []) {
+    const ids: string[] = ocean?.masks || [], out: number[] = [];
+    if (!ids.length) return out;
+    for (const object of bundle?.meshObjects || []) {
       if (!ids.some(id => owns(object, id))) continue;
-      const end = (object.vertexOffset + Math.floor(object.vertexCount / 3) * 3) * 3;
-      for (let i = object.vertexOffset * 3; i < end; i++) out.push(positions[i]);
+      // A renderer that keeps geometry on the GPU is given local positions and the matrix that places them.
+      const local = object.directVertices && object.vertices?.positions, m = local && object.modelMatrix;
+      const positions = local || bundle.worldMeshPositions;
+      const count = Math.floor(object.vertexCount / 3) * 3, first = local ? 0 : object.vertexOffset;
+      for (let v = first; v < first + count; v++) {
+        const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+        if (m) out.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]);
+        else out.push(x, y, z);
+      }
     }
     return out;
   }

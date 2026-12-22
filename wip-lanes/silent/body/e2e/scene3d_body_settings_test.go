@@ -271,11 +271,12 @@ func TestScene3DBodyInstancedModel(t *testing.T) {
 // drape is a red cloth or soft body over the Collider3D shapes of the scene,
 // seen from the front, with a small white marker that always shows.
 func drape(target scene.Mesh, body scene.Deformable, shapes []scene.Collider3D, change func(*scene.Props)) scene.Props {
-	target.ID, target.Material = "body", scene.FlatMaterial{Color: "#e00000"}
+	target.ID, target.Material = "body", scene.StandardMaterial{Color: "#e00000", Roughness: 0.9}
 	body.ID, body.TargetObjectID, body.UsePhysicsColliders = "drape", "body", len(shapes) > 0
 	p := scene.Props{
-		Background: "#101820",
-		Camera:     scene.PerspectiveCamera{Position: scene.Vector3{Y: 0.5, Z: 6}, FOV: 50, Near: 0.1, Far: 100},
+		Background:  "#101820",
+		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Y: 2.5, Z: 6}, Rotation: scene.Euler{X: -0.4}, FOV: 50, Near: 0.1, Far: 100},
+		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 1.2},
 		Graph: scene.NewGraph(target,
 			scene.Mesh{ID: "marker", Geometry: scene.CubeGeometry{Size: 0.2}, Position: scene.Vector3{X: 3, Y: 2}, Material: scene.FlatMaterial{Color: "#ffffff"}}),
 		Physics:     scene.PhysicsWorld{Colliders: shapes},
@@ -295,12 +296,14 @@ func TestScene3DBodyDeformables(t *testing.T) {
 	stretchy := scene.DeformableMaterial{Density: 400, Mu: 60, Lambda: 60}
 	held := scene.Deformable{PinnedVertices: corners, Material: stretchy}
 	torn := held
-	torn.Material.FractureStretchThreshold = 1.05
+	torn.Material.FractureStretchThreshold = 1.35
 	floor := scene.Collider3D{Shape: "plane", Normal: scene.Vector3{Y: 1}, Distance: -1.5}
 	slab := scene.Collider3D{Shape: "box", Offset: scene.Vector3{Y: -0.6}, Width: 2.4, Height: 0.3, Depth: 4}
 	tilted := slab
 	tilted.Rotation = scene.Euler{Z: 0.6}
-	cloth := scene.Deformable{Material: scene.DeformableMaterial{Density: 200}, Solver: scene.DeformableSolverConfig{HistoryAtStepStart: "clear", ScaleResponse: "log_reciprocal"}}
+	cloth := scene.Deformable{Material: scene.DeformableMaterial{Density: 200}}
+	shrinking := cloth
+	shrinking.Solver = scene.DeformableSolverConfig{HistoryAtStepStart: "clear", ScaleResponse: "log_reciprocal"}
 	ball := scene.Mesh{Geometry: scene.SphereGeometry{Radius: 1, Segments: 32}}
 	soft := scene.Deformable{Kind: scene.DeformableSoftBody, Material: scene.DeformableMaterial{Density: 20, Mu: 4000, Lambda: 8000}}
 	sea := func(p *scene.Props) { p.Environment.Ocean = &scene.Ocean{Level: -0.8, WaveHeight: 0.05} }
@@ -309,6 +312,7 @@ func TestScene3DBodyDeformables(t *testing.T) {
 		{name: "tear", backends: webgpu, moving: true, without: drape(flag, held, nil, nil), with: drape(flag, torn, nil, nil), check: atMost(bodyRed, 0.85)},
 		{name: "collider-shapes", backends: webgpu, moving: true, without: drape(sheet, cloth, nil, nil), with: drape(sheet, cloth, []scene.Collider3D{slab}, nil), check: moreOf(bodyRed, 1500)},
 		{name: "collider-turn", backends: webgpu, moving: true, without: drape(sheet, cloth, []scene.Collider3D{slab, floor}, nil), with: drape(sheet, cloth, []scene.Collider3D{tilted, floor}, nil)},
+		{name: "solver-policies", backends: webgpu, moving: true, without: drape(sheet, cloth, []scene.Collider3D{slab, floor}, nil), with: drape(sheet, shrinking, []scene.Collider3D{slab, floor}, nil)},
 		{name: "soft-ball", backends: webgpu, moving: true, without: drape(scene.Mesh{Geometry: scene.CubeGeometry{Size: 2}}, soft, []scene.Collider3D{floor}, nil), with: drape(ball, soft, []scene.Collider3D{floor}, nil), check: atMost(bodyRed, 0.9)},
 		{name: "ocean", backends: webgpu, moving: true, without: drape(sheet, scene.Deformable{Material: floating.Material}, nil, sea), with: drape(sheet, floating, nil, sea), check: moreOf(bodyRed, 1500)},
 	})

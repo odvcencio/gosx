@@ -130,7 +130,7 @@ func TestScene3DInstanceSettings(t *testing.T) {
 	// S156: a cylinder without a top radius is a cone, as a mesh and on instances.
 	cylinders := func(top float64) scene.Props {
 		g := scene.CylinderGeometry{RadiusTop: top, RadiusBottom: 1, Height: 3, Segments: 32}
-		return instanceScene(scene.Mesh{ID: "mesh", Geometry: g, Material: white, Position: scene.Vector3{X: -1.7}}, one(g, white, 1.7, 0))
+		return instanceScene(scene.Mesh{ID: "mesh", Geometry: g, Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 1}, Position: scene.Vector3{X: -1.7}}, one(g, white, 1.7, 0))
 	}
 	knot := func(g scene.Geometry) scene.Props {
 		return instanceScene(scene.Mesh{ID: "knot", Geometry: g, Material: white})
@@ -178,7 +178,7 @@ func TestScene3DInstanceSettings(t *testing.T) {
 		g := scene.PlaneGeometry{Width: 1.5, Height: 1.5}
 		m := scene.StandardMaterial{Color: "#ffffff", Roughness: 1, DoubleSided: double}
 		glass := m
-		glass.Color, glass.Opacity, glass.BlendMode = "#ffffff", 0.8, scene.BlendAlpha
+		glass.Opacity, glass.BlendMode = scene.Float(0.8), scene.BlendAlpha
 		turned := scene.Euler{X: -math.Pi / 2}
 		b := one(g, m, 0, 0)
 		b.Rotations = []scene.Euler{turned}
@@ -228,7 +228,8 @@ func TestScene3DInstanceSettings(t *testing.T) {
 	// S171: a custom shader on a plain mesh reads the wind.
 	windy := func(wind *scene.Wind) scene.Props {
 		p := instanceScene(scene.Mesh{ID: "flag", Geometry: scene.CubeGeometry{Size: 1}, Material: scene.CustomMaterial{
-			VertexGLSL: "uniform vec4 u_wind[3];\nvoid gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) { position.x += u_wind[0].x * u_wind[0].z * 0.25; }",
+			StandardMaterial: scene.StandardMaterial{Color: "#ffffff", Roughness: 1, Wireframe: scene.Bool(false)},
+			VertexGLSL:       "uniform vec4 u_wind[3];\nvoid gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) { position.x += u_wind[0].x * u_wind[0].z * 0.25; }",
 		}})
 		p.Environment.Wind = wind
 		return p
@@ -285,7 +286,7 @@ func TestScene3DInstanceSettings(t *testing.T) {
 			brightShare{"mesh", -2.5, -0.3, -1.9, 0.3, 0.9, 1, 0, 0.02},
 			brightShare{"batch", -0.3, -0.3, 0.3, 0.3, 0.9, 1, 0, 0.02},
 			brightShare{"see-through mesh", 1.9, -0.3, 2.5, 0.3, 0.9, 1, 0, 0.02})},
-		{name: "instanced-selena", without: boxes(white), with: boxes(selena.Material), check: tinted},
+		{name: "instanced-selena", without: boxes(white), with: boxes(selena), check: tinted},
 		{name: "instanced-hooks", backends: webgl, without: hooked(scene.FlatMaterial{Color: "#808080"}), with: hooked(hooks), check: brightShares(
 			brightShare{"moved", 1.9, 0.15, 2.1, 0.35, 0, 0.05, 0.9, 1},
 			brightShare{"left behind", -0.1, -1.1, 0.1, -0.9, 0.9, 1, 0, 0.05})},

@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 )
 
 // change is what differs between the base commit and the change.
@@ -19,7 +23,7 @@ type change struct {
 }
 
 func git(repo string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-C", repo, "-c", "core.quotePath=false"}, args...)...)
+	cmd := exec.Command("git", append([]string{"-C", repo, "-c", "core.quotePath=false", "-c", "core.hooksPath=" + os.DevNull}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -73,6 +77,51 @@ func loadChange(opts options) (change, error) {
 	return c, nil
 }
 
+// onlyComments reports whether a Go file differs from the base in comments and
+// layout alone. Lines such as //go:build are code.
+func (c change) onlyComments(p string) bool {
+	if !strings.HasSuffix(p, ".go") {
+		return false
+	}
+	old, ok := c.before(p)
+	if !ok {
+		return false
+	}
+	var current []byte
+	var err error
+	if c.head == "" {
+		current, err = os.ReadFile(filepath.Join(c.repo, filepath.FromSlash(p)))
+	} else {
+		current, err = git(c.repo, "show", c.head+":"+p)
+	}
+	return err == nil && slices.Equal(tokens(old), tokens(current))
+}
+
+func tokens(src []byte) []string {
+	var s scanner.Scanner
+	fset := token.NewFileSet()
+	s.Init(fset.AddFile("", fset.Base(), len(src)), src, nil, scanner.ScanComments)
+	var list []string
+	for {
+		_, tok, text := s.Scan()
+		switch {
+		case tok == token.EOF:
+			return list
+		case tok == token.COMMENT && !strings.HasPrefix(text, "//go:") && !strings.HasPrefix(text, "//export ") && !strings.HasPrefix(text, "// +build"):
+		case tok == token.SEMICOLON: // the scanner adds them at line ends
+		default:
+			list = append(list, tok.String()+text)
+		}
+	}
+}
+
+// changesProduct reports whether any changed file can change what a user gets.
+// A change of comments alone does not, unless it comes with tests to judge.
+func (c change) changesProduct() bool {
+	tests := slices.ContainsFunc(c.paths, testSide)
+	return slices.ContainsFunc(c.paths, func(p string) bool { return product(p) && (tests || !c.onlyComments(p)) })
+}
+
 // before returns a file as the base has it.
 func (c change) before(p string) ([]byte, bool) {
 	data, err := git(c.repo, "show", c.base+":"+p)
@@ -93,13 +142,15 @@ func testSide(p string) bool {
 }
 
 var toolFolders = []string{".github/", "docs/", "scripts/", "e2e/", "internal/repohygiene/", "internal/ciscope/",
-	"internal/citest/", "internal/perfbrowserpin/"}
+	"internal/citest/", "internal/perfbrowserpin/", "perf/budgets/", "examples/gosx-docs/app/docs/"}
 
 // product reports whether a change to the file can change what a user gets.
-// go.mod and go.sum are left to the dependency gate.
+// Module and package files are left to the dependency gate.
 func product(p string) bool {
-	switch path.Base(p) {
-	case "go.mod", "go.sum", "Makefile", "LICENSE", ".gitignore", ".gitattributes", ".editorconfig":
+	switch name := path.Base(p); {
+	case name == "go.mod", name == "go.sum", name == "package.json", name == "package-lock.json", name == "pnpm-lock.yaml",
+		name == "Makefile", name == "LICENSE", name == ".gitignore", name == ".gitattributes", name == ".editorconfig",
+		strings.HasPrefix(name, "tsconfig") && strings.HasSuffix(name, ".json"):
 		return false
 	}
 	for _, folder := range toolFolders {
@@ -170,7 +221,13 @@ func (c change) share(dir, commit string) error {
 	if err != nil {
 		return err
 	}
-	if out, err := exec.Command("git", "init", "--quiet", dir).CombinedOutput(); err != nil {
+	format, err := git(c.repo, "rev-parse", "--show-object-format")
+	if err != nil {
+		return err
+	}
+	init := exec.Command("git", "-c", "core.hooksPath="+os.DevNull, "init", "--quiet", dir)
+	init.Env = append(os.Environ(), "GIT_DEFAULT_REF_FORMAT=files", "GIT_DEFAULT_HASH="+strings.TrimSpace(string(format)))
+	if out, err := init.CombinedOutput(); err != nil {
 		return fmt.Errorf("git init: %w: %s", err, out)
 	}
 	files := map[string]string{
@@ -189,6 +246,13 @@ func (c change) share(dir, commit string) error {
 	}
 	if _, err := git(dir, "checkout", "--quiet", "--detach", commit); err != nil {
 		return err
+	}
+	missing, err := git(dir, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("files are missing from a checkout of %s, as in a partial clone; run this in a full clone", short(commit))
 	}
 	_, err = git(dir, "update-ref", "refs/remotes/origin/main", c.base)
 	return err
@@ -221,13 +285,16 @@ func commitAll(dir, message string) error {
 func copyPath(from, to, p string) error {
 	source, dest := filepath.Join(from, filepath.FromSlash(p)), filepath.Join(to, filepath.FromSlash(p))
 	info, err := os.Lstat(source)
-	if errors.Is(err, fs.ErrNotExist) {
-		return os.RemoveAll(dest)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		if err := os.RemoveAll(dest); !errors.Is(err, syscall.ENOTDIR) { // a file stands where the folder was
+			return err
+		}
+		return nil
 	}
 	if err != nil || info.IsDir() { // a nested repository stays as it is
 		return err
 	}
-	if err := os.RemoveAll(dest); err != nil {
+	if err := os.RemoveAll(dest); err != nil && !errors.Is(err, syscall.ENOTDIR) { // writeFile clears the way
 		return err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
@@ -248,6 +315,14 @@ func copyPath(from, to, p string) error {
 }
 
 func writeFile(dest string, data []byte, mode fs.FileMode) error {
+	// A file may stand where a folder has to be.
+	for dir := filepath.Dir(dest); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(dir); err == nil && info.Mode().IsRegular() {
+			if err := os.Remove(dir); err != nil {
+				return err
+			}
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}

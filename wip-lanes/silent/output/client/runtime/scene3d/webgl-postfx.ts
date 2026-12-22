@@ -240,7 +240,7 @@ function sceneWebGLApplySharpen(gl: any, pass: any, inputTex: any, effect: any, 
 
 // MSAA renderbufferStorageMultisample + blitFramebuffer resolve helper for WebGL2 postfx.
 function createSceneWebGLMSAAResolveHelper(gl: any) {
-  var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null, curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false;
+  var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null, curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false, maxSamples = 0;
 
   function dispose() {
     if (fbo) gl.deleteFramebuffer(fbo);
@@ -251,7 +251,7 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
 
   // Null leaves the target single-sample: one sample, or an incomplete framebuffer.
   function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean, qualityOptions: any = {}) {
-    const maxSamples = Number(gl.getParameter(gl.MAX_SAMPLES)) || 1;
+    maxSamples = maxSamples || Number(gl.getParameter(gl.MAX_SAMPLES)) || 1;
     const samples = Math.floor(Math.min(maxSamples, sceneNumber(qualityOptions.msaaSampleCap, maxSamples), sceneNumber(requestedSamples, 4)));
     selective = selective && qualityOptions.selectiveSpecular !== false;
     if (samples <= 1) return (dispose(), null);
@@ -284,12 +284,12 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     return { framebuffer: fbo, width: curW, height: curH, samples: curSamples };
   }
 
-  function resolve(targetFBO: any, resolveDepth: boolean = true) {
+  function resolve(targetFBO: any, resolveDepth: boolean = true, restore = true) {
     if (!fbo || !targetFBO || !targetFBO.fbo) return false;
     var w = Math.min(curW, Math.max(1, Math.floor(targetFBO.width || curW)));
     var h = Math.min(curH, Math.max(1, Math.floor(targetFBO.height || curH)));
-    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
-    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const read = restore ? gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) : null; // a frame that rebinds anyway skips the queries
+    const draw = restore ? gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) : null;
     try {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targetFBO.fbo);

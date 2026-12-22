@@ -884,13 +884,16 @@
       endpoints: new Float32Array(0),
       widths: new Float32Array(0),
       dashes: new Float32Array(0),
+      // Zeros, for a renderer that uploads dashes only when some segment has one.
+      solid: new Float32Array(0),
+      dashed: false,
       // Three pooled index buffers — one per render pass. Writing them
       // separately lets the draw path issue up to three drawElements
       // calls with different blend/depth states so additive thick lines
       // composite correctly against opaque and alpha passes.
-      opaqueIndices: new Uint32Array(0),
-      alphaIndices: new Uint32Array(0),
-      additiveIndices: new Uint32Array(0),
+      opaqueIndices: new Uint16Array(0),
+      alphaIndices: new Uint16Array(0),
+      additiveIndices: new Uint16Array(0),
       opaqueIndexCount: 0,
       alphaIndexCount: 0,
       additiveIndexCount: 0,
@@ -911,10 +914,13 @@
     scratch.endpoints = new Float32Array(totalVerts);
     scratch.widths = new Float32Array(totalVerts);
     scratch.dashes = new Float32Array(totalVerts * 2);
-    // Worst case: all segments belong to one pass. Sized for that.
-    scratch.opaqueIndices = new Uint32Array(nextCapacity * 6);
-    scratch.alphaIndices = new Uint32Array(nextCapacity * 6);
-    scratch.additiveIndices = new Uint32Array(nextCapacity * 6);
+    scratch.solid = new Float32Array(totalVerts * 2);
+    // Worst case: all segments belong to one pass. Sized for that, with
+    // 32-bit indices only once 16 bits cannot name every vertex.
+    const Indices = totalVerts > 65536 ? Uint32Array : Uint16Array;
+    scratch.opaqueIndices = new Indices(nextCapacity * 6);
+    scratch.alphaIndices = new Indices(nextCapacity * 6);
+    scratch.additiveIndices = new Indices(nextCapacity * 6);
     scratch.segmentCapacity = nextCapacity;
   }
 
@@ -936,6 +942,7 @@
   function expandSceneThickLineIntoScratch(scratch, worldPositions, worldColors, worldLineWidths, worldLinePasses, segmentCount, bundle, dashScale) {
     ensureSceneThickLineScratchCapacity(scratch, segmentCount);
     const dashed = bundle && bundle.worldLineDashes;
+    scratch.dashed = false;
 
     const positionsA = scratch.positionsA;
     const positionsB = scratch.positionsB;
@@ -973,6 +980,7 @@
 
       let dash = 0, gap = 0;
       if (dashed && dashed[seg]) {
+        scratch.dashed = true;
         const scale = dashScale > 0 ? dashScale : 1;
         dash = (bundle.worldLineDashSizes[seg] > 0 ? bundle.worldLineDashSizes[seg] : width * 2.5) * scale;
         gap = bundle.worldLineGapSizes[seg] > 0 ? bundle.worldLineGapSizes[seg] * scale : dash;

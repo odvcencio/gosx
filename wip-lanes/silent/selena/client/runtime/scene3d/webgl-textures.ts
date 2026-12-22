@@ -360,7 +360,7 @@
       const image = new Image();
       record.image = image;
       image.onload = function() {
-        if (record.image === image) scenePBRUploadImageTexture(gl, record, record.descriptor?.channels ? sceneTextureChannelSource(image, record.descriptor) : image);
+        if (record.image === image) scenePBRUploadImageTexture(gl, record, typeof sceneTextureChannelSource === "function" ? sceneTextureChannelSource(image, record.descriptor) : image);
       };
       image.onerror = function() {
         if (record.image !== image || !scenePBRTextureLive(record)) return;

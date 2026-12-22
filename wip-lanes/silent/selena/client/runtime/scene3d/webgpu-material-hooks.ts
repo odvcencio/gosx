@@ -66,20 +66,17 @@ function sceneWebGPUHookUniforms(values: any, group: number): { decl: string; lo
 }
 
 function sceneWebGPUHookFragment(source: string, hook: string, uniforms: { decl: string; load: string }): string {
-  const end = "return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }";
+  // The end of both returns of the PBR colour function: unlit first, then lit.
+  const end = "blendOpacity, 1.0, alphaEnabled)); }";
   const call = (normal: string) => uniforms.load + "var gosxOpacity = blendOpacity; gosxApplyCustomFragment(&color, &gosxOpacity, " +
     normal + ", in.worldPos, in.uv); ";
   const applied = end.replace("blendOpacity", "gosxOpacity");
   const unlit = "gosxLastDiffuseAlbedo = vec4f(albedo, 1.0); ";
   const at = source.indexOf("fn gosxPBRColor(");
-  if (at < 0 || !source.includes(unlit) || !source.includes(end)) throw new Error("[gosx] PBR fragment lost a custom hook anchor");
-  let body = source.slice(at)
-    .replace(unlit, unlit + call("normalize(in.normal)"))
-    .replace(end, applied);
-  // The lit return is the last one: the hook sees the tone mapped colour.
-  const last = body.indexOf("\n" + end);
-  if (last < 0) throw new Error("[gosx] PBR fragment lost a custom hook anchor");
-  body = body.slice(0, last) + "\n" + call("N") + applied + body.slice(last + 1 + end.length);
+  let body = source.slice(at).replace(unlit, unlit + call("normalize(in.normal)")).replace(end, applied);
+  const lit = body.lastIndexOf("return", body.indexOf(end));
+  if (at < 0 || lit < 0 || !source.includes(unlit) || !body.includes(end)) throw new Error("[gosx] PBR fragment lost a custom hook anchor");
+  body = body.slice(0, lit) + call("N") + body.slice(lit).replace(end, applied);
   return source.slice(0, at) + uniforms.decl + hook + "\n" + body;
 }
 

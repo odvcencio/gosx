@@ -119,6 +119,11 @@ func TestScene3DSelenaSettings(t *testing.T) {
 		}
 		return m
 	}
+	// The plain surface path, with the standard state a surface takes.
+	plainSurface := func(name string, standard scene.StandardMaterial) scene.Material {
+		t.Helper()
+		return mesh(scene.SelenaMaterialOptions{Material: name, Standard: standard})
+	}
 	grey := scene.StandardMaterial{Color: "#808080", Roughness: 0.6}
 	hooks := func(standard scene.StandardMaterial) scene.CustomMaterial {
 		return scene.CustomMaterial{
@@ -142,7 +147,6 @@ func TestScene3DSelenaSettings(t *testing.T) {
 	red := solidTexture(t, color.NRGBA{R: 230, A: 255})
 	half := solidTexture(t, color.NRGBA{R: 128, G: 128, B: 128, A: 255})
 	detail := &scene.Detail{Ground: &scene.DetailLayer{Albedo: red, Scale: 1, AlbedoMix: 1}, Steep: &scene.DetailLayer{Albedo: red, Scale: 1, AlbedoMix: 1}}
-	detailed := func(s *scene.SelenaSurfaceV3Options) { s.Standard.Detail = detail }
 
 	wire := hooks(grey)
 	wire.VertexGLSL, wire.VertexWGSL, wire.Uniforms = "", "", nil
@@ -187,6 +191,10 @@ func TestScene3DSelenaSettings(t *testing.T) {
 			scene.InstancedMesh{ID: "subject", Count: 1, Geometry: scene.CubeGeometry{Size: 1.4}, Material: material, Positions: []scene.Vector3{{}}})
 	}
 
+	sheen := func(colorMap string) scene.StandardMaterial {
+		return scene.StandardMaterial{SheenColor: &[3]float64{1, 1, 1}, SheenRoughness: scene.Float(0.4), SheenColorMap: colorMap}
+	}
+
 	runSettingCases(t, []settingCase{
 		{name: "gpu-driven-displacement", backends: []string{"webgpu"}, without: gpuDriven(surface("Clay", nil)), with: gpuDriven(moved),
 			check: pixelIs(245, 120, "the displaced instance", func(c [3]int) bool { return c[0] > 90 })},
@@ -207,14 +215,10 @@ func TestScene3DSelenaSettings(t *testing.T) {
 			m.Detail = detail
 			return m
 		}(), nil), check: pixelIs(160, 120, "the red detail layer", redPixel)},
-		{name: "surface-detail", without: selenaStage(surface("Clay", nil), nil), with: selenaStage(surface("Clay", detailed), nil),
+		{name: "surface-detail", without: selenaStage(plainSurface("Clay", scene.StandardMaterial{}), nil), with: selenaStage(plainSurface("Clay", scene.StandardMaterial{Detail: detail}), nil),
 			check: pixelIs(160, 120, "the red detail layer", redPixel)},
-		{name: "surface-lobe-map", without: selenaStage(surface("Cloth", func(s *scene.SelenaSurfaceV3Options) {
-			s.Standard.SheenColor, s.Standard.SheenRoughness = &[3]float64{1, 1, 1}, scene.Float(0.4)
-		}), nil), with: selenaStage(surface("Cloth", func(s *scene.SelenaSurfaceV3Options) {
-			s.Standard.SheenColor, s.Standard.SheenRoughness = &[3]float64{1, 1, 1}, scene.Float(0.4)
-			s.Standard.SheenColorMap = red
-		}), nil), check: changesPixels(400, 6)},
+		{name: "surface-lobe-map", without: selenaStage(plainSurface("Cloth", sheen("")), nil), with: selenaStage(plainSurface("Cloth", sheen(red)), nil),
+			check: changesPixels(400, 6)},
 		{name: "surface-hooks", without: selenaStage(surface("Clay", nil), nil), with: selenaStage(surface("Clay", func(s *scene.SelenaSurfaceV3Options) {
 			s.Hooks = map[string]string{
 				"fragSurfaceOverride.glsl": "s.baseColor = vec3(0.0, 1.0, 0.0);",
@@ -222,16 +226,16 @@ func TestScene3DSelenaSettings(t *testing.T) {
 				"vertDisplace":             "gosxPos.x += 1.2;",
 			}
 		}), nil), check: pixelIs(235, 120, "the moved green sphere", greenPixel)},
-		{name: "surface-standard-emissive", without: selenaStage(surface("Cloth", nil), nil), with: selenaStage(surface("Cloth", func(s *scene.SelenaSurfaceV3Options) {
-			s.Standard.Emissive, s.Standard.EmissiveColor = 2, &[3]float64{0, 1, 0}
-		}), nil), check: pixelIs(160, 120, "the green glow", func(c [3]int) bool { return c[1] > c[0]+80 })},
+		{name: "surface-standard-emissive", without: selenaStage(plainSurface("Cloth", scene.StandardMaterial{}), nil),
+			with:  selenaStage(plainSurface("Cloth", scene.StandardMaterial{Emissive: 2, EmissiveColor: &[3]float64{0, 1, 0}}), nil),
+			check: pixelIs(160, 120, "the green glow", func(c [3]int) bool { return c[1] > c[0]+80 })},
 		{name: "surface-override-by-id", without: selenaStage(overridden(0), nil), with: selenaStage(overridden(1), nil),
 			check: pixelIs(160, 120, "green", greenPixel)},
-		{name: "surface-transmission", without: selenaStage(surface("Clay", nil), nil, backdrop), with: selenaStage(surface("Glass", nil), nil, backdrop),
+		{name: "surface-transmission", without: selenaStage(plainSurface("Clay", scene.StandardMaterial{}), nil, backdrop), with: selenaStage(plainSurface("Glass", scene.StandardMaterial{}), nil, backdrop),
 			check: pixelIs(160, 120, "the red backdrop through the glass", func(c [3]int) bool { return c[0] > c[1]+40 })},
 		{name: "surface-normals-for-gtao", backends: []string{"webgpu"},
 			without: selenaStage(clay, gtao, wall),
-			with:    selenaStage(surface("Clay", nil), gtao, wall),
+			with:    selenaStage(plainSurface("Clay", scene.StandardMaterial{}), gtao, wall),
 			check: func(without, with image.Image) error {
 				// The same record as the standard material must shade the same.
 				if n := differingPixels(without, with, 14); n > 600 {

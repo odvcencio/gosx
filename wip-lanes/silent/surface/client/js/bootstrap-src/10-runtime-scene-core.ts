@@ -8733,7 +8733,7 @@
     const texture = sceneHTMLTextureMetadata(entry);
     // Offsets are in screen pixels at the panel's depth.
     const pixel = size.width > 0 ? Math.max(0.05, sceneNumber(entry.width, 1.25)) * Math.max(0.05, sceneNumber(entry.scale, 1)) / size.width : 0;
-    appendSceneHTMLTextureSurfaceToBundle(bundle, materialLookup, camera, entry, point, texture, timeSeconds, pixel);
+    const facingAway = appendSceneHTMLTextureSurfaceToBundle(bundle, materialLookup, camera, entry, point, texture, timeSeconds, pixel);
     bundle.html.push({
       id: entry.id,
       target: entry.target,
@@ -8773,7 +8773,7 @@
       occlude: Boolean(entry.occlude), world: point, maxTexturePixels: entry.maxTexturePixels,
       pointerEvents: normalizeSceneHTMLPointerEvents(entry.pointerEvents, "none"),
       selector: entry.selector, interactive: entry.interactive, wheelScroll: entry.wheelScroll,
-      renderMode: entry.renderMode, textQuad: entry.textQuad,
+      renderMode: entry.renderMode, textQuad: entry.textQuad, facingAway,
     });
   }
 
@@ -8850,7 +8850,7 @@
     const surfaceObject = sceneHTMLTextureSurfaceObject(entry, point, pixel);
     const corners = scenePlaneSurfaceCorners(surfaceObject, timeSeconds);
     if (entry.singleSided && sceneHTMLPanelFacesAway(corners, camera)) {
-      return;
+      return true;
     }
     const bounds = renderBoundsFromPoints(corners);
     if (!bounds) {

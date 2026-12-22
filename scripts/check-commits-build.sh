@@ -36,9 +36,11 @@ clean() { tr '\r' ' ' | sed -e 's/##\[/## [/g' -e 's/::/: :/g'; }
 describe() { git -C "$repo" log -1 --format='%h %s' "$1" | clean; }
 
 checked=$count
+skipped=""
 if [ "$count" -gt "$cap" ]; then
 	left=""
-	for commit in $(printf '%s\n' "$commits" | head -n $((count - cap))); do
+	skipped=$(printf '%s\n' "$commits" | head -n $((count - cap)))
+	for commit in $skipped; do
 		left="$left${left:+, }$(describe "$commit")"
 	done
 	message="$count commits are over the limit of $cap, so only the newest $cap are built. To have all of them checked, squash some. These were not built: $left"
@@ -57,7 +59,9 @@ export GOWORK=off
 unpack() {
 	rm -rf "$tree"
 	mkdir "$tree"
-	git -C "$repo" archive "$1" | tar -x -C "$tree"
+	# Not `git archive`: it leaves out files marked export-ignore.
+	GIT_INDEX_FILE=$work/index git -C "$repo" read-tree "$1"
+	GIT_INDEX_FILE=$work/index git -C "$repo" --work-tree="$tree" checkout-index -a -f
 }
 
 # module_of prints the folder of the go.mod that owns a folder of the tree.
@@ -70,13 +74,15 @@ module_path() { awk '$1 == "module" { print $2; exit }' "$tree/$1/go.mod"; }
 
 # plan prints the steps that check a commit: a kind, a module folder, packages.
 plan() {
-	local commit=$1 files file dir module root_path changed=" " whole=" " list status pkgs
+	local commit=$1 files file dir module root_path changed=" " whole=" " data=no list status pkgs
 	echo "build ."
 	# What the commit changes, against its first parent.
 	files=$(git -C "$repo" -c core.quotePath=false diff-tree -r --root --no-commit-id --name-only --no-renames -m --first-parent "$commit")
 	root_path=$(module_path .)
 	while IFS= read -r file; do
 		dir=$(dirname "$file")
+		# A test may embed any other file, testdata included.
+		case "$file" in *.go) ;; *) data=yes ;; esac
 		# The root folder is "."; skip only what go itself skips.
 		case "/${dir#.}/" in */testdata/* | */vendor/* | */_* | */.[!/]*) continue ;; esac
 		case "$file" in
@@ -91,7 +97,12 @@ plan() {
 			;;
 		esac
 	done <<<"$files"
-	[ "$changed$whole" != "  " ] || changed=""
+	# The step list splits at spaces, so such a module would be passed by.
+	if (cd "$tree" && find . -name go.mod -path '* *' -not -path '*/node_modules/*' -not -path '*/testdata/*' | grep -q .); then
+		echo "unsupported ."
+		return
+	fi
+	[ "$changed$whole$data" != "  no" ] || changed=""
 
 	if [ -n "$changed" ]; then
 		while IFS= read -r module; do
@@ -102,7 +113,7 @@ plan() {
 				case "$whole" in *" . "*) all=yes ;; esac
 			fi
 			status=0
-			list=$(cd "$tree/$module" && go list -e -f '{{.ImportPath}} {{.Dir}} {{len .GoFiles}}{{len .CgoFiles}}{{len .TestGoFiles}}{{len .XTestGoFiles}} {{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... 2>/dev/null) || status=$?
+			list=$(cd "$tree/$module" && go list -e -f '{{.ImportPath}} {{.Dir}} {{len .GoFiles}}{{len .CgoFiles}}{{len .TestGoFiles}}{{len .XTestGoFiles}} {{len .TestEmbedPatterns}}{{len .XTestEmbedPatterns}} {{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... 2>/dev/null) || status=$?
 			if [ "$status" != 0 ]; then
 				echo "vet $module ./..."
 				continue
@@ -110,11 +121,11 @@ plan() {
 			# Packages with files for this system that changed or import one that did.
 			local root=$tree
 			[ "$module" = . ] || root=$tree/$module
-			pkgs=$(printf '%s\n' "$list" | awk -v changed="$changed" -v all="$all" -v root="$root" '
+			pkgs=$(printf '%s\n' "$list" | awk -v changed="$changed" -v all="$all" -v data="$data" -v root="$root" '
 				BEGIN { n = split(changed, c, " "); for (i = 1; i <= n; i++) hit[c[i]] = 1 }
-				NF >= 3 && $3 != "0000" {
-					use = all == "yes" || ($1 in hit)
-					for (i = 4; i <= NF && !use; i++) use = ($i in hit)
+				NF >= 4 && $3 != "0000" {
+					use = all == "yes" || ($1 in hit) || (data == "yes" && $4 != "00")
+					for (i = 5; i <= NF && !use; i++) use = ($i in hit)
 					if (use) printf " .%s", substr($2, length(root) + 1)
 				}')
 			[ -z "$pkgs" ] || echo "vet $module$pkgs"
@@ -122,7 +133,7 @@ plan() {
 			sed -e 's,/go\.mod$,,' -e 's,^\./,,' | sort)
 	fi
 
-	if [ -d "$tree/cmd/buildbootstrap" ] && grep -qE '^(client|cmd/buildbootstrap|internal/runtimebundle|internal/scenechunks)/' <<<"$files"; then
+	if [ -d "$tree/cmd/buildbootstrap" ] && grep -qE '^(client|cmd/buildbootstrap|internal/runtimebundle|internal/scenechunks)/|\.m?ts$' <<<"$files"; then
 		echo "bundles ."
 	fi
 }
@@ -133,6 +144,7 @@ run_step() {
 	shift 2
 	case $kind in
 	build) (cd "$tree" && go build ./...) 2>&1 ;;
+	unsupported) echo "a folder with a go.mod has a space in its name; rename it"; return 1 ;;
 	bundles) (cd "$tree" && go run -tags 'grammar_subset grammar_subset_typescript' ./cmd/buildbootstrap) 2>&1 ;;
 	vet)
 		local here=()
@@ -151,6 +163,7 @@ findings() { sed -e "s|$tree|.|g" -e 's/:[0-9][0-9]*:[0-9][0-9]*:/:/' -e 's/:[0-
 step_name() {
 	case $1 in
 	build) echo "go build ./..." ;;
+	unsupported) echo "the module folder check" ;;
 	bundles) echo "the browser bundle build (make build-bootstrap)" ;;
 	vet)
 		local kind=$1 module=$2
@@ -173,21 +186,26 @@ for commit in $commits; do
 			continue
 		fi
 		# Blame the commit only for what its parent does not already report.
+		findings <"$work/out" >"$work/new"
+		parents=$(git -C "$repo" rev-parse "$commit^@")
+		# A folder the check cannot read is never excused: nothing under it was checked.
+		[ "${words[0]}" != unsupported ] || parents=""
+		for parent in $parents; do
+			case $skipped in *"$parent"*) parent=$(git -C "$repo" merge-base "$base" "$head") ;; esac
+			unpack "$parent"
+			run_step "${words[@]}" >"$work/parent" ||
+				{ comm -23 "$work/new" <(findings <"$work/parent") >"$work/left"; mv "$work/left" "$work/new"; }
+		done
+		unpack "$commit"
 		new=yes
-		if git -C "$repo" rev-parse --verify --quiet "$commit^" >/dev/null; then
-			unpack "$commit^"
-			if ! run_step "${words[@]}" >"$work/parent"; then
-				[ -n "$(comm -23 <(findings <"$work/out") <(findings <"$work/parent"))" ] || new=no
-			fi
-			unpack "$commit"
-		fi
+		[ -s "$work/new" ] || new=no
 		clean <"$work/out" >&2
 		if [ "$new" = no ]; then
 			old=yes
-			echo "check-commits-build: $(step_name "${words[@]}") already fails this way before this commit, so it is not counted against it"
+			echo "check-commits-build: $(step_name "${words[@]}" | clean) already fails this way before this commit, so it is not counted against it"
 			continue
 		fi
-		echo "check-commits-build: commit $(describe "$commit") does not pass: $(step_name "${words[@]}")" >&2
+		echo "check-commits-build: commit $(describe "$commit") does not pass: $(step_name "${words[@]}" | clean)" >&2
 		echo "Fix that commit itself (git rebase -i $base), not only a later one, then push again." >&2
 		exit 1
 	done <<<"$steps"
@@ -195,5 +213,5 @@ done
 if [ "$old" = yes ]; then
 	echo "check-commits-build: checked $checked commit(s); none adds a build or go vet failure"
 else
-	echo "check-commits-build: all $checked commit(s) build and pass go vet"
+	echo "check-commits-build: all $checked commit(s) build on this system and pass go vet"
 fi

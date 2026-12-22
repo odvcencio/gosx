@@ -217,6 +217,7 @@ var outputs = append([]output{
 			// The Environment.Ocean passes ship beside the renderer that calls them.
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
+			sourceFile("../runtime/scene3d/webgl-volumetric-fog.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgl-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgl-bloom.ts"),

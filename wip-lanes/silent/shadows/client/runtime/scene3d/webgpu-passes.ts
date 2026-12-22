@@ -2265,10 +2265,12 @@
         indirectBound = drew = false;
         continue;
       }
-      var alphaBG = cutoff && geom.uvs ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, cutoff) : null;
+      // The pipeline comes first: it creates the layout the bind group uses.
+      var alphaPipe = cutoff && geom.uvs ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, false, true) : null;
+      var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, cutoff) : null;
       if (alphaBG) {
         indirectBound = drew = false;
-        pass.setPipeline(wgpuRequirePipeline(getShadowAlphaCutoutPipeline(drawState.pipeState, device, false, true)));
+        pass.setPipeline(wgpuRequirePipeline(alphaPipe));
         pass.setBindGroup(1, alphaBG);
         pass.setVertexBuffer(2, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
         pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));

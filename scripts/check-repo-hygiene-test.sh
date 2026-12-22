@@ -47,7 +47,7 @@ make_fixture() {
 /cmd/buildbootstrap/buildbootstrap
 /cmd/buildbootstrap/buildbootstrap.exe
 /tmp/
-/examples/gosx-docs/dist/
+/examples/*/dist/
 EOF
 
 	cat >"$repo/client/js/bootstrap-src/chunks.json" <<'EOF'
@@ -356,7 +356,65 @@ expect_fail stale-top "$repo" "nothing named gone at the top"
 
 # The local docs build stays out of git.
 repo="$(make_fixture docs-build)"
-grep -v '^/examples/gosx-docs/dist/$' "$repo/.gitignore" >"$repo/ignore" && mv "$repo/ignore" "$repo/.gitignore"
-expect_fail docs-build "$repo" "examples/gosx-docs/dist"
+grep -v '^/examples/\*/dist/$' "$repo/.gitignore" >"$repo/ignore" && mv "$repo/ignore" "$repo/.gitignore"
+expect_fail docs-build "$repo" "/examples/*/dist/"
+
+# Notes, raw evidence and evidence folders under other names.
+for path in \
+	docs/HANDOFF_NOTES.md \
+	assets/WAVE47_NOTES.md \
+	assets/roadmap.html \
+	perf/findings.md \
+	perf/trace.log \
+	perf/run.csv \
+	perf/evidence-2026-12-22/frames.json \
+	client/screenshots/before.png \
+	perf/results/2026-12-22.json
+do
+	name="$(printf '%s' "$path" | tr '/' '-')"
+	repo="$(make_fixture "notes-$name")"
+	add_file "$repo" "$path"
+	expect_fail "notes-$name" "$repo" "$path"
+done
+repo="$(make_fixture product-files)"
+for path in \
+	docs/release-notes.md \
+	examples/blog/app/notes.html \
+	examples/blog/public/findings.html \
+	examples/blog/public/table.csv \
+	assets/testdata/run.log \
+	client/search-results/list.ts
+do
+	add_file "$repo" "$path"
+done
+expect_pass "$repo"
+
+# The advice for a new evidence folder must not be to move it somewhere it passes.
+repo="$(make_fixture new-top-advice)"
+add_file "$repo" evidence-2026-12-22/frames.json
+expect_fail new-top-advice "$repo" "Put reports, notes and evidence in the pull request text"
+
+# An allowlist line does not get a guide past the docs folder test: say rename.
+repo="$(make_fixture docs-name)"
+add_file "$repo" docs/openapi-spec.md
+expect_fail docs-name "$repo" "Rename the guide"
+
+# Git older than 2.38 cannot list sizes; that must not look like a clean tree.
+repo="$(make_fixture old-git)"
+mkdir -p "$tmp_dir/old-git-bin"
+cat >"$tmp_dir/old-git-bin/git" <<EOF
+#!/bin/sh
+for arg; do
+	case \$arg in --format=%\(objectsize\)*) echo "error: unknown option" >&2; exit 129 ;; esac
+done
+exec $(command -v git) "\$@"
+EOF
+chmod +x "$tmp_dir/old-git-bin/git"
+if PATH="$tmp_dir/old-git-bin:$PATH" "$check_script" --root "$repo" >"$tmp_dir/old-git.out" 2>&1 ||
+	! grep -F "version 2.38 or newer" "$tmp_dir/old-git.out" >/dev/null; then
+	echo "check-repo-hygiene-test: an old git must stop the check" >&2
+	cat "$tmp_dir/old-git.out" >&2
+	exit 1
+fi
 
 echo "check-repo-hygiene-test: all checks passed"

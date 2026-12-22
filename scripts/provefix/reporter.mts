@@ -1,6 +1,8 @@
 // The node --test reporter provefix uses: one JSON line for each finished test,
 // with the file it came from. It has no type annotations, so that any supported
 // Node can run a copy of it.
+import { inspect } from "node:util";
+
 export default async function* report(source) {
   for await (const { type, data } of source) {
     if (type === "test:stderr" || type === "test:stdout") {
@@ -13,7 +15,7 @@ export default async function* report(source) {
         file: data.file,
         name: data.name,
         nesting: data.nesting,
-        text: type === "test:fail" ? String(cause?.stack ?? cause ?? error ?? "") : "",
+        text: type === "test:fail" ? cause?.stack ?? (typeof cause === "string" ? cause : inspect(cause ?? error)) : "",
       }) + "\n";
     }
   }

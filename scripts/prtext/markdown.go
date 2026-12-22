@@ -9,14 +9,17 @@ import (
 // comments are gone, and code says that nothing in it is a heading or a box.
 type line struct {
 	text string
-	code bool // in a code block, <pre>, or the rest of a comment block
-	mark bool // the fence that opens or closes a code block
+	src  string // the line as written, comments included
+	code bool   // in a code block or <pre>
+	mark bool   // the fence that opens or closes a code block
+	html bool   // the rest of a comment block: text, but no Markdown
 }
 
 var (
 	// A list marker may stand before the fence that opens a block.
 	fenceOpen = regexp.MustCompile("^([ \t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$")
 	rawOpen   = regexp.MustCompile(`(?i)^ {0,3}<(pre|script|style|textarea)([ \t>]|$)`)
+	listItem  = regexp.MustCompile(`^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+`)
 	newBlock  = regexp.MustCompile("^ {0,3}(#|```|~~~|[-*+] |[0-9]+[.)] )")
 )
 
@@ -29,6 +32,7 @@ func read(text string) []line {
 	var (
 		fence            string // the open fence
 		column, inside   int    // its column, and the indent of its list item
+		item             int    // the indent of the text in the open list item
 		raw              string // the closing tag of an open <pre>
 		comment, block   bool   // in a comment; one that started its line
 		span             int    // the backticks of a code span that goes on
@@ -41,6 +45,13 @@ func read(text string) []line {
 		blank = s == ""
 		if fence != "" && inside > 0 && !blank && indent < inside {
 			fence = "" // the list item ended, and its code block with it
+		}
+		if fence == "" && raw == "" && !comment && !blank {
+			if m := listItem.FindString(s); m != "" {
+				item = len(m)
+			} else if indent < item {
+				item = 0
+			}
 		}
 		switch {
 		case fence != "":
@@ -62,17 +73,14 @@ func read(text string) []line {
 			}
 			comment = false
 			rest, open, n := inline(s[end+3:], src[i+1:], 0)
-			out[i], comment, span = line{text: rest, code: block}, open, n
+			out[i], comment, span = line{text: rest, html: block}, open, n
 		case indent >= 4 && !blank && (wasBlank || indenting) && !fenceListed(s):
 			indenting = true
 			out[i] = line{text: s, code: true}
 			continue
 		default:
 			if m := fenceOpen.FindStringSubmatch(s); m != nil && !(m[2][0] == '`' && strings.Contains(m[3], "`")) {
-				fence, column, inside = m[2], len(m[1]), 0
-				if strings.TrimSpace(m[1]) != "" {
-					inside = column
-				}
+				fence, column, inside = m[2], len(m[1]), item
 				out[i] = line{text: s, code: true, mark: true}
 			} else if m := rawOpen.FindStringSubmatch(s); m != nil {
 				out[i] = line{text: s, code: true}
@@ -83,7 +91,7 @@ func read(text string) []line {
 				// A comment that starts a line hides everything up to "-->".
 				if end := strings.Index(t[2:], "-->"); end >= 0 {
 					rest, open, n := inline(t[2+end+3:], src[i+1:], 0)
-					out[i], comment, block, span = line{text: rest, code: true}, open, false, n
+					out[i], comment, block, span = line{text: rest, html: true}, open, false, n
 				} else {
 					comment, block = true, true
 				}
@@ -99,6 +107,9 @@ func read(text string) []line {
 			}
 		}
 		indenting = false
+	}
+	for i := range out {
+		out[i].src = src[i]
 	}
 	return out
 }

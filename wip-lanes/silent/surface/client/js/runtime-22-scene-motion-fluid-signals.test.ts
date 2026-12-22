@@ -1737,39 +1737,49 @@ test("P7 sceneGizmoTargetAnchor: falls back to vertex bounding-box center for wo
 });
 
 // === P5 cursorOutputSignal: normalized pointer published into signal ===
-test("gizmo drags use the helpers' size and mode and the anchor's turned axes", async () => {
-  const env = createContext({});
-  runScript(bootstrapSource, env.context, "bootstrap.js");
-  for (const chunk of ["controls", "input"]) {
-    runScript(fs.readFileSync(require("./built-runtime.ts").builtFile("bootstrap-feature-scene3d-" + chunk + ".js"), "utf8"), env.context, chunk + ".js");
-  }
-  await flushAsyncWork();
-  const api = env.context.__gosx_scene3d_api;
-  const form = api.sceneGizmoForm([
+test("gizmo drags use the helpers' size and mode and the anchor's turned axes", () => {
+  const { stripTypeScriptTypes } = require("node:module");
+  const slice = (file, from, to) => {
+    const source = fs.readFileSync(__dirname + "/bootstrap-src/" + file, "utf8");
+    return stripTypeScriptTypes(source.slice(source.indexOf("function " + from), source.indexOf("function " + to)), { mode: "strip" });
+  };
+  const listeners: any = {};
+  const context: any = {
+    document: { addEventListener: (type, fn) => { listeners["document " + type] = fn; }, removeEventListener() {} },
+    sceneNumber: (value, fallback) => typeof value === "number" && Number.isFinite(value) ? value : fallback,
+    sceneDragViewportMetrics: () => ({ width: 720, height: 420 }),
+    // A camera 6 units up the z axis with a 60 degree view.
+    sceneScreenToRay: (x, y) => {
+      const half = Math.tan(Math.PI / 6), dir = { x: (x - 360) / 210 * half, y: (210 - y) / 210 * half, z: -1 };
+      const length = Math.hypot(dir.x, dir.y, dir.z);
+      return { origin: { x: 0, y: 0, z: 6 }, dir: { x: dir.x / length, y: dir.y / length, z: dir.z / length } };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(slice("11-scene-math.ts", "sceneRotatePoint(", "sceneInverseRotatePoint(") +
+    slice("10-runtime-scene-core.ts", "sceneGizmoForm(", "sceneColorOnlyPatchColor(") +
+    slice("17b-scene-input-interactions.ts", "sceneGizmoAxisParameter(", "setupSceneDragInteractions("), context);
+  const form = context.sceneGizmoForm([
     { gizmoHelper: true, gizmoFormMode: "translate", visible: false, points: [{ x: 0, y: 0, z: 0 }, { x: 3, y: 0, z: 0 }] },
     { gizmoHelper: true, gizmoFormMode: "scale", visible: true, points: [] },
   ]);
   assert.deepEqual({ ...form }, { mode: "scale", size: 3 });
 
-  const listeners = {};
   const canvas = {
     addEventListener(type, fn) { listeners[type] = fn; }, removeEventListener() {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 720, height: 420 }),
   };
-  env.context.document.addEventListener = (type, fn) => { listeners["document " + type] = fn; };
-  const payloads = [];
+  const payloads: any[] = [];
   const anchor = { x: 0, y: 0, z: 0, rotationZ: Math.PI / 2 };
-  env.context.__gosx_scene3d_input_api.setupSceneGizmoDragInteractions(canvas, { width: 720, height: 420 },
-    () => ({ cssWidth: 720, cssHeight: 420 }), () => ({ camera: { x: 0, y: 0, z: 6, fov: 60 } }),
+  context.setupSceneGizmoDragInteractions(canvas, {}, null, () => ({ camera: {} }),
     () => ({ targetID: "a", mode: "translate", anchor, size: 3 }), (payload) => payloads.push(payload));
-  // 2.5 units up the turned x axis: outside the fixed reach of 1.25.
+  // 2.5 units up the turned x axis: outside a reach of 1.25.
   const event = (y) => ({ button: 0, pointerId: 1, clientX: 360, clientY: y, preventDefault() {} });
   listeners.pointerdown(event(58));
   listeners["document pointermove"](event(20));
   assert.equal(payloads.length, 2, "the drag starts and moves");
-  const moved = payloads[1];
-  assert.equal(moved.axis, "x");
-  assert.ok(moved.position.y > 0.3 && Math.abs(moved.position.x) < 0.01, JSON.stringify(moved.position));
+  assert.equal(payloads[1].axis, "x");
+  assert.ok(payloads[1].position.y > 0.3 && Math.abs(payloads[1].position.x) < 0.01, JSON.stringify(payloads[1].position));
 });
 
 test("P5 cursorOutputSignal: pointermove publishes normalized cursor position", async () => {

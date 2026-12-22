@@ -456,6 +456,7 @@
     "    }",
     "    return lit;",
     "}",
+    "vec2 gosxHardTap(int i) { return kShadowHard4[i % 4]; }",
     SCENE_WEBGL_SHADOW_ATLAS_GLSL,
     "",
     "vec3 rotateEnvY(vec3 dir, float radians) {",
@@ -728,7 +729,7 @@
     "        if (NdotL <= 0.0 && thin.a == 0.0) continue;",
     // Shadow attenuation follows the light associated with each slot.
     "        float shadow = 1.0;",
-    "        if (u_receiveShadow) {",
+    "        if (u_receiveShadow && (lightType == 1 || lightType == 3)) {",
     "            if (u_hasShadow0 && i == u_shadowLightIndex0) {",
     "                shadow = shadowFactorSlot0(viewDepth);",
     "            } else if (u_hasShadow1 && i == u_shadowLightIndex1) {",
@@ -736,6 +737,8 @@
     "            } else {",
     "                shadow = gosxShadowAtlas(i, viewDepth);",
     "            }",
+    "        } else if (u_receiveShadow) {",
+    "            shadow = gosxShadowAtlas(i, viewDepth);",
     "        }",
     "        if (NdotL <= 0.0) { Lo += back * lightColor * intensity * attenuation * shadow * (-NdotL / PI); continue; }",
     "        vec3 specular;",
@@ -7731,6 +7734,7 @@
       },
     };
     shadowState.authored = createSceneWebGLAuthoredShadows(gl, {
+      pending() { shadowState.pendingMask = true; },
       textures: textureCache, terrain: terrainResources, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer,
       surfaceValue: selenaUniformValue, isSelena: sceneSelenaIsMaterial, hasHooks: scenePBRHasCustomHooks, customVertex: scenePBRBuildCustomVertexSource,
       customUniforms(info: any, material: any) {

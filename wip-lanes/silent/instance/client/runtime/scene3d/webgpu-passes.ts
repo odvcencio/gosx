@@ -2554,9 +2554,9 @@
     renderPass.setVertexBuffer(4, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineSide", scratch.sides.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
     renderPass.setVertexBuffer(5, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineEndpoint", scratch.endpoints.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
     renderPass.setVertexBuffer(6, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineWidth", scratch.widths.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
-    renderPass.setVertexBuffer(7, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineDash", scratch.dashes.subarray(0, usedVerts * 2), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
+    renderPass.setVertexBuffer(7, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, scratch.dashed ? "_gosxWGPUThickLineDash" : "_gosxWGPUThickLineSolid", scratch.dashed ? scratch.dashes.subarray(0, usedVerts * 2) : scratch.solid, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, scratch.dashed));
     var indexBuffer = wgpuCachedTrackedBuffer(drawState.meshState, device, owner, indexData.slot, indexData.data, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, true);
-    renderPass.setIndexBuffer(indexBuffer, "uint32");
+    renderPass.setIndexBuffer(indexBuffer, indexData.data.BYTES_PER_ELEMENT === 4 ? "uint32" : "uint16");
     renderPass.drawIndexed(indexData.count);
     return true;
   }

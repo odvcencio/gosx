@@ -2,6 +2,8 @@
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
+# Nothing set for the calling job may reach the fixtures or its summary page.
+unset GITHUB_STEP_SUMMARY COMMIT_BUILD_CAP
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 repo=$tmp/repo
@@ -140,6 +142,88 @@ if grep -qE '##\[|::add-mask' "$tmp/out"; then
 	echo "check-commits-build-test: a commit subject reached the output as a runner command" >&2
 	exit 1
 fi
+
+# A break in a commit that was left out is not excused in the checked ones.
+git reset -q --hard "$base"
+printf 'package m\n\nfunc Five() int { return missing }\n' >five.go
+commit early-break
+printf 'a\n' >a.txt
+commit later-a
+printf 'b\n' >b.txt
+commit later-b
+COMMIT_BUILD_CAP=2 run 1 "does not pass: go build" "$base" HEAD
+
+# Merging the main branch does not blame the author for what main already has.
+git reset -q --hard "$base"
+git checkout -q -b main-side
+mkdir theirs
+printf 'package theirs\n\nimport "fmt"\n\nfunc Say() { fmt.Printf("%%d", "text") }\n' >theirs/theirs.go
+commit main-finding
+git checkout -q -b work "$base"
+printf 'mine\n' >mine.txt
+commit mine
+git merge -q --no-ff -m "merge main" main-side
+run 0 "none adds a build or go vet failure" main-side HEAD
+git checkout -q --detach
+
+# A file that a test embeds can be renamed away without a Go change.
+git reset -q --hard "$base"
+mkdir -p data/testdata
+printf 'package data\n' >data/data.go
+printf 'package data\n\nimport (\n\t_ "embed"\n\t"testing"\n)\n\n//go:embed testdata/x.txt\nvar x string\n\nfunc TestX(t *testing.T) { _ = x }\n' >data/data_test.go
+printf 'x\n' >data/testdata/x.txt
+commit with-data
+data=$(git rev-parse HEAD)
+git mv data/testdata/x.txt data/testdata/y.txt
+commit renamed-data
+run 1 "renamed-data does not pass: go vet" "$data" HEAD
+
+# export-ignore must not hide a file from the check.
+git reset -q --hard "$base"
+mkdir app
+printf 'package app\n\nfunc X() int { return missing }\n' >app/x.go
+printf 'app/x.go export-ignore\n' >.gitattributes
+printf 'package app\n' >app/doc.go
+commit hidden
+run 1 "hidden does not pass: go build" "$base" HEAD
+
+# A folder name cannot command the runner, and a space must not skip a module.
+for name in 'a##[error]b' 'my app'; do
+	git reset -q --hard "$base"
+	mkdir "$name"
+	printf 'module example.test/other\n\ngo 1.24\n' >"$name/go.mod"
+	printf 'package other\n\nfunc X() int { return missing }\n' >"$name/x.go"
+	commit "odd-folder"
+	run 1 "odd-folder does not pass" "$base" HEAD
+	if grep -qF '##[' "$tmp/out"; then
+		echo "check-commits-build-test: a folder name reached the output as a runner command" >&2
+		exit 1
+	fi
+done
+
+# TypeScript outside client/ goes into the bundles too.
+git reset -q --hard "$base"
+mkdir -p cmd/buildbootstrap server
+cat >cmd/buildbootstrap/main.go <<'EOF'
+package main
+
+import (
+	"bytes"
+	"os"
+)
+
+func main() {
+	if source, _ := os.ReadFile("server/a.ts"); bytes.Contains(source, []byte("= ;")) {
+		os.Exit(1)
+	}
+}
+EOF
+printf 'const a = 1;\n' >server/a.ts
+commit with-server-script
+scripts=$(git rev-parse HEAD)
+printf 'const a = ;\n' >server/a.ts
+commit broken-server-script
+run 1 "broken-server-script does not pass: the browser bundle build" "$scripts" HEAD
 
 run 2 "commit not found" nowhere HEAD
 run 2 "usage" "$base"

@@ -19,6 +19,8 @@ New to the repository? Start with [CONTRIBUTING.md](CONTRIBUTING.md) for setup a
 - Every claim needs a command and a number or result, written in the pull request. Do not commit evidence files.
 - Do not claim a browser, GPU or renderer backend that you did not run.
 - Budgets and ratchets only move down: `perf/budgets/wire.json`, the type-check ratchets and the allowlists.
+- A change to a gate (a check that can fail a pull request) comes with a test that shows one case it passes and one it fails.
+- A new shell or Python test is run by a Make target or a workflow.
 - A new package needs a row in `scripts/pkgmap/layers.txt`. Then run `go run ./scripts/pkgmap` to update `docs/packages.md`.
 - A new file in `docs/` needs a link in `docs/README.md`.
 - Every package must build for `js/wasm`. Packages marked `//gosx:deterministic` must give the same bits on every platform.
@@ -38,12 +40,13 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | Go unit tests | `make test-unit` | Every pull request. |
 | Contract tests | `make test-telemetry test-island-aot test-wasmgen test-editor` | Every pull request. |
 | Scene3D v1 contract | `go test ./scene/harness -run '^TestV1CorpusContract' -count=1` | Every pull request. |
-| Exported API | `make test-api` | Every pull request (job `api-gate`): compares the exported Go API with the last release. |
+| Exported API | `make test-api` | Every pull request (job `api-gate`): compares the exported Go API with the last release. Needs full history and `git fetch --tags` from the main repository. |
 | Static analysis | `make test-static` | Every pull request (job `static-analysis`). After fixing an old finding, run `make test-static-update`. |
 | Dependencies | `make test-deps` | Every pull request (job `dependencies`): checks dependencies, including known vulnerabilities. |
-| Proof of a fix | `make prove-fix BASE=origin/main` | Ready for review (job `prove-fix`), when the title starts with `fix`: the new test must fail on the base commit and pass with the fix. |
+| Work counts | `make test-counters` | Every pull request (job `counters`). The ledger holds Linux numbers. |
+| Proof of a fix | `make prove-fix BASE=origin/main` | Ready for review (job `prove-fix`), when the title says it is a fix: a test must fail on the base commit and pass with the fix. |
 | Every commit builds | `make check-commits-build BASE=origin/main` | Ready for review (job `commits-build`). |
-| Pull request gate tests | `make test-pr-gates` | Changes to `scripts/provefix`, `scripts/prtext` or `scripts/check-commits-build.sh`. |
+| Pull request gate tests | `make test-pr-gates` | Changes to `scripts/provefix`, `scripts/prtext`, `scripts/check-commits-build.sh` or `.github/scripts`. |
 | Pull request text | `make check-pr-text BODY=<file with your text>` | Every pull request (check `description`): each template section and box is filled in. |
 | Race tests | `make test-race-pr` | Ready for review. |
 | `gosx` command tests | `make test-cli CLI_SHARD=0`, then `1` and `2` | Ready for review. Needs TinyGo. |
@@ -61,7 +64,14 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | WebAssembly size and heap | `make wasm-size-budget wasm-heap-gate` | The same WebAssembly paths. Needs TinyGo. |
 | Production water page | `make test-water-prod` | The same WebAssembly paths. |
 | Network budgets | `make wire-gate` | Ready: browser runtime, WebAssembly, `route`, `router`, `session`, `auth`, `scene`, `examples`. Needs TinyGo and Binaryen. |
-| Browser tests | `make test-e2e E2E_SHARD=0`, then `1` and `2` | Ready: the Scene3D and host runtimes, the bundle builder, `scene`, `e2e`. Needs Chrome. |
+| Browser tests | `GOSX_REQUIRE_CHROME=1 make test-e2e E2E_SHARD=0`, then `1` and `2` | Ready: the Scene3D and host runtimes, the bundle builder, `scene`, `e2e`, `island`, `hydrate`. Needs Chrome and TinyGo; without the variable a missing Chrome is a skip. |
+| Perf driver and budgets | `make test-perf-browser perf-budget-ci` | The same paths. Needs Chrome. |
+| Page memory probe | `node --test perf/memory/*.test.mts` | With network budgets. CI also runs `perf/memory/run.mts` with a pinned Chromium. |
+| First-app tutorial and docs site | `go test -tags docs_tutorial -run '^TestFirstAppTutorialBuildsAndServesEveryStep$' -timeout 40m ./examples/gosx-docs`, then `make build-cli && ./gosx build --dev ./examples/gosx-docs` | Ready for review. Needs TinyGo. |
+| Ouroboros media | `GOSX_CHROME_BIN=<Google Chrome> go test ./examples/ouroboros-corpus -run '^TestFixtureMP4BrowserLoadsMetadata$' -count=1` | With the browser tests. Needs a Chrome with the MP4 codec. |
+| Temporal reference metrics | `make test-temporal-metrics` | The 3D paths. Needs numpy. |
+
+CI also runs the Scene3D v1 browser proofs (3D paths) and a native macOS GUI test (`scripts/test-desktop-macos-gui.py`, desktop paths); their steps are in `ci.yml`.
 
 ## Kinds of change, and when each is done
 

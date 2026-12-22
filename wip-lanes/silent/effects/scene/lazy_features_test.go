@@ -1,7 +1,11 @@
 package scene
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
+	"math"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -634,6 +638,8 @@ func TestEffectSettingsReachTheSceneIR(t *testing.T) {
 			Mesh{ID: "dressed", Geometry: BoxGeometry{}, Material: StandardMaterial{Texture: stone, RoughnessMap: "/own.png"}},
 			Mesh{ID: "plain", Geometry: BoxGeometry{}, Material: StandardMaterial{Texture: "/wall.png"}},
 			ComputeParticles{ID: "sparks", Count: 4, Material: ParticleMaterial{}},
+			Decal{ID: "hidden", Opacity: Zero},
+			Decal{ID: "unset"},
 		),
 	}.SceneIR()
 	wire, err := json.Marshal(ir.Environment)
@@ -656,8 +662,26 @@ func TestEffectSettingsReachTheSceneIR(t *testing.T) {
 	if plain.NormalMap != "" || plain.RoughnessMap != "" {
 		t.Errorf("a plain texture gained recipe maps: %+v", plain)
 	}
+	// scene.Zero hides a decal; an unset opacity stays opaque.
+	for i, want := range []float64{0, 1} {
+		if got := ir.Objects[2+i].Opacity; got == nil || math.Abs(*got-want) > 1e-6 {
+			t.Errorf("decal %s opacity = %v, want %g", ir.Objects[2+i].ID, got, want)
+		}
+	}
 	if ir.BackendCaps == nil || !slices.Contains(ir.BackendCaps.Degraded[capability.BackendWebGL], capability.FeatureElioVFX) {
 		t.Errorf("WebGL is not told about elio-vfx: %+v", ir.BackendCaps)
+	}
+}
+
+// A species too dense to place is left out, and the server says so.
+func TestScatterTooDenseSaysSo(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	flat := &Terrain{Heightmap: &Heightmap{Columns: 2, Rows: 2, Data: []uint16{0, 0, 0, 0}}, Width: 1000}
+	s := Scatter{Terrain: flat, Species: []ScatterSpecies{{Name: "moss", Density: 100, LODs: []ScatterLOD{{Geometry: BoxGeometry{}}}}}}
+	if placed := len(s.Placements()); placed != 0 || !strings.Contains(out.String(), `"moss" is left out`) {
+		t.Fatalf("placed %d, logged %q", placed, out.String())
 	}
 }
 

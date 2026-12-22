@@ -35,7 +35,7 @@ func TestCheck(t *testing.T) {
 		{"section missing", strings.Replace(good, "## Checks", "Checks", 1), `section "Checks" is missing`},
 		{"text empty", strings.Replace(good, "The cache key now includes the tag.", "", 1), `"What changes" has no answer`},
 		{"only a comment", strings.Replace(good, "The cache key now includes the tag.", "<!-- todo\r\nlater -->", 1), `"What changes" has no answer`},
-		{"box deleted", strings.Replace(good, "- [x] Tests ran\r\n", "", 1), `box "tests ran" is missing`},
+		{"box deleted", strings.Replace(good, "- [x] Tests ran\r\n", "", 1), "this line is missing: - [ ] Tests ran"},
 		{"box without reason", strings.Replace(good, "  No page describes the cache key.\r\n", "", 1), `is not ticked`},
 		{"box then box", strings.Replace(good, "[x]", "[ ]", 1), `box "Tests ran" is not ticked`},
 		{"not verified empty", strings.Replace(good, "Windows.", "", 1), `"Not verified" has no answer`},
@@ -83,7 +83,8 @@ func TestMarkdownAsAReaderSeesIt(t *testing.T) {
 		"inside a comment":                   "<!--\r\n" + good + "-->\r\n",
 	} {
 		got := strings.Join(check(template, body), "\n")
-		if !strings.Contains(got, `section "What changes" is missing`) && !strings.Contains(got, `section "Not verified" is missing`) {
+		if !strings.Contains(got, `section "What changes" is missing`) && !strings.Contains(got, `section "Not verified" is missing`) &&
+			!strings.Contains(got, "does not use the template") {
 			t.Errorf("%s: hidden headings were counted:\n%s", name, got)
 		}
 	}
@@ -229,7 +230,7 @@ func TestEvent(t *testing.T) {
 	}
 	// The runner reads "::" and "##[" in output as commands.
 	out.Reset()
-	body := good + "\n- [ ] ##[error]a ::warning::b :::c\n"
+	body := strings.Replace(good, "- [x] Tests ran", "- [ ] Tests ran ##[error]a ::warning::b :::c", 1)
 	run(tmpl, "", file("cmd.md", strings.Replace(body, "## Not verified", "## Not verified\n\n- [ ] ###[add-mask]d\r::error::e\n", 1)), &out)
 	if !strings.Contains(out.String(), "error]a") || strings.Contains(out.String(), "##[") || strings.Contains(out.String(), "::") || strings.Contains(out.String(), "\r") {
 		t.Errorf("command left in the output: %q", out.String())

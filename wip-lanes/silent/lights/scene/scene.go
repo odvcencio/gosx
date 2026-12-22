@@ -1564,11 +1564,11 @@ type PointLight struct {
 
 // SpotLight adds a positioned cone light with falloff.
 type SpotLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Direction      Vector3
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	Direction Vector3
 	// Angle is the angle in radians between the axis and the edge of the cone; 0
 	// means pi/6 (30 degrees).
 	Angle    float64

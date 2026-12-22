@@ -1146,13 +1146,13 @@
       gl.vertexAttribPointer(thickProgram[locKey], size, floatType, false, 0, 0);
     }
     const elementArrayBuffer = typeof gl.ELEMENT_ARRAY_BUFFER === "number" ? gl.ELEMENT_ARRAY_BUFFER : 0x8893;
-    const unsignedInt = typeof gl.UNSIGNED_INT === "number" ? gl.UNSIGNED_INT : 0x1405;
+    const unsignedInt = typeof gl.UNSIGNED_INT === "number" ? gl.UNSIGNED_INT : 0x1405, unsignedShort = typeof gl.UNSIGNED_SHORT === "number" ? gl.UNSIGNED_SHORT : 0x1403;
     for (const [depth, blend, cntKey, bufKey] of [["opaque", "opaque", "opaqueIndexCount", "opaqueIndex"], ["translucent", "alpha", "alphaIndexCount", "alphaIndex"], ["translucent", "additive", "additiveIndexCount", "additiveIndex"]]) {
       if (scratch[cntKey] > 0) {
         applySceneWebGLDepth(gl, depth, resources.stateCache);
         applySceneWebGLBlend(gl, blend, resources.stateCache);
         gl.bindBuffer(elementArrayBuffer, buffers[bufKey]);
-        gl.drawElements(resources.trianglesMode, scratch[cntKey], unsignedInt, 0);
+        gl.drawElements(resources.trianglesMode, scratch[cntKey], scratch.opaqueIndices.BYTES_PER_ELEMENT === 4 ? unsignedInt : unsignedShort, 0);
       }
     }
     return true;

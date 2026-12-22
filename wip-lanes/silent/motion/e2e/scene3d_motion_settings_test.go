@@ -117,7 +117,7 @@ func TestScene3DMotionSettings(t *testing.T) {
 		{name: "clips", without: motionScene(batch, dots, bar), with: motionScene(batch, dots, bar, clip),
 			check: every(moved(red, 60, 0), moved(green, 0, 34), covers(blue, 3, 5))},
 		{name: "lod-points", without: motionScene(near, far),
-			with: motionScene(scene.LODGroup{ID: "lod", Levels: []scene.LODLevel{{Node: near}, {Node: far, Distance: 30}}}),
+			with:  motionScene(scene.LODGroup{ID: "lod", Levels: []scene.LODLevel{{Node: near}, {Node: far, Distance: 30}}}),
 			check: every(covers(red, 0.9, 1.1), covers(green, 0, 0.05))},
 	})
 }

@@ -1539,7 +1539,18 @@ func Page() Node {
 				<span class="inline-code">Constraints</span>
 				carries joints; the first supported kind is
 				<span class="inline-code">distance</span>
-				.
+				. Bodies may sit anywhere in the graph, inside groups too. A shape or joint that the world cannot use is reported in the server log.
+			</p>
+			<p>
+				A
+				<span class="inline-code">physics/hubrunner</span>
+				runner publishes the body poses on
+				<span class="inline-code">PhysicsWorld.Topic</span>
+				(default
+				<span class="inline-code">sim:tick</span>
+				). With
+				<span class="inline-code">Options.SceneEvent</span>
+				set, it also broadcasts scene commands under that event, which a page applies by binding the hub to the scene's mount.
 			</p>
 			<h3>Audio</h3>
 			<p>

@@ -83,6 +83,10 @@ test("Ocean.Masks maps the lowest and highest point of the named meshes", () => 
   const middle = (map.width * (map.height / 2 | 0) + map.width / 2) * 2;
   assert.deepEqual([map.data[middle], map.data[middle + 1]], [-1, 2]);
   assert.deepEqual(Array.from(map.data.slice(0, 2)), [-1, -1]);
+  // A mesh kept on the GPU has local positions and the matrix that places them.
+  const moved = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1];
+  const held = { meshObjects: [{ id: "hold", vertexOffset: 0, vertexCount: 3, directVertices: true, vertices: { positions: [1, 0, 0, 0, 1, 0, 0, 0, 1] }, modelMatrix: moved }] };
+  assert.deepEqual(Array.from(mask.triangles({ masks: ["hold"] }, held)), [4, 4, 5, 3, 5, 5, 3, 4, 6]);
 });
 
 test("an update of a water system takes its false and zero values", async () => {

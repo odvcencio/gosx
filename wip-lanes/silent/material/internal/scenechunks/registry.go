@@ -259,6 +259,7 @@ func specs() []Spec {
 				"../runtime/scene3d/mount-model-live.ts",
 				"bootstrap-src/17c-scene-crowd-batch.ts",
 				"bootstrap-src/26u-feature-scene3d-model-live-suffix.ts",
+				"../runtime/scene3d/asset-streams.ts",
 				"../runtime/scene3d/model-hydration.ts"),
 			chunk(HDR, "__gosx_scene3d_hdr_api", "", "Radiance HDR environment", 0, 19, true,
 				"bootstrap-src/16b-scene-hdr.ts"),

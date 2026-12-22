@@ -646,7 +646,7 @@
     "    vec3 frontAlbedo = albedo * (1.0 - thin.a), tint = thin.rgb * thin.a, envAlbedo = frontAlbedo + tint;",
     "    vec3 back = tint * (1.0 - metalness) * (1.0 - transmission) * (1.0 - max(specF0.x, max(specF0.y, specF0.z)));",
     "    float iridescence = clamp(u_iridescence, 0.0, 1.0);",
-    "    if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), u_iridescenceIOR, gosxLobeResult.z, F0, NoV), iridescence); }",
+    "    if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), u_iridescenceIOR, gosxLobeResult.z, F0, NoV), iridescence * gosxIriStrength); }",
     "    GosxLayer gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness);",
     "    vec3 Lo = vec3(0.0); vec3 indirectLight = vec3(0.0);",
     "    if (u_probeSH[6].w > 0.0) {",
@@ -4942,8 +4942,12 @@
     const raw = String(source || SCENE_PBR_FRAGMENT_SOURCE);
     const hasDetail = raw.includes("u_detailAtlas");
     const hasLobes = raw.includes("#define GOSX_PBR_LOBE_MAPS 1");
-    const hdrOK = scenePBRHDRIBLAvailable(gl, hasDetail) && (!hasLobes || scenePBRMaxTextureUnits(gl) >= scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, true));
-    return raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0"));
+    if (scenePBRHDRIBLAvailable(gl, hasDetail) && (!hasLobes || scenePBRMaxTextureUnits(gl) >= scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, true))) return raw;
+    // The BRDF LUT shares the unit of u_envMap, and an absent thickness map is never read.
+    const units = scenePBRMaxTextureUnits(gl), over = scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, hasLobes) - units;
+    if (units < 16 || over > (gl._gosxSpareThickness ? 2 : 1)) return raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL 2"); // occlusion only
+    const shared = raw.replace("uniform sampler2D u_iblBRDFLUT;", "#define u_iblBRDFLUT u_envMap");
+    return over > 1 ? shared.replace("uniform sampler2D u_thicknessMap;", "#define u_thicknessMap u_albedoMap") : shared;
   }
 
   function sceneWebGLClusteredPBRFragment(source: any) {
@@ -6483,7 +6487,7 @@
     var env = environment || {};
     var ibl = env.ibl && typeof env.ibl === "object" ? env.ibl : null;
     var envMap = typeof env.envMap === "string" ? env.envMap.trim() : "";
-    var hdrIBLAvailable = scenePBRHDRIBLAvailable(gl, Boolean(uniforms.detail));
+    var hdrIBLAvailable = uniforms.iblIrradiance !== null && scenePBRMaxTextureUnits(gl) >= 16; // null: the program has no image light
     var maxUnits = scenePBRMaxTextureUnits(gl);
     var layout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, env, maxUnits);
     var unit = layout && layout.ibl ? layout.ibl.brdfLUT : null;
@@ -7701,7 +7705,9 @@
       const hasLobes = sceneWebGLMaterialHasPBRLobeMaps(mat);
       if (!hasLobes && !(mat && mat.detail)) return null;
       if (!hasLobes) return sceneWebGLDetailProgram(gl, detailResources, kind);
-      const prog = sceneWebGLPBRLobeProgram(gl, lobeResources, (mat && mat.detail ? "detail:" : "") + kind, builder);
+      gl._gosxSpareThickness = Boolean(mat && mat.detail && !mat.thicknessMap);
+      const prog = sceneWebGLPBRLobeProgram(gl, lobeResources, (mat && mat.detail ? (mat.thicknessMap ? "detail-thick:" : "detail:") : "") + kind, builder);
+      gl._gosxSpareThickness = false;
       if (prog && mat && mat.detail && !prog._detailUniformsBound) {
         prog._detailUniformsBound = true;
         Object.assign(prog.uniforms, { detail: gl.getUniformLocation(prog.program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(prog.program, "u_detailAtlas") });

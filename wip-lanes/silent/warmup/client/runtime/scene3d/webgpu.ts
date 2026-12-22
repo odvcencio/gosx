@@ -4044,7 +4044,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       shaderDiagnostics: truthApi.shaderCounts?.() ?? { messages: 0, errors: 0 },
       uniformTime: selenaState.frame.time,
       textureVariantContext: { backend: s.textureVariantContext.backend, uploadReady: s.textureVariantContext.uploadReady, tokens: s.textureVariantContext.tokens.slice() },
-      retainedGeometry: webGPURetainedMeshBufferStats(meshState),
+      retainedGeometry: webGPURetainedMeshBufferStats(meshState), selenaSurfaces: sceneWebGPUSelenaSurfaceStats(pipeState.selenaSurfaces),
     });
     wgpuAssignDiagnosticsPassMetrics(out, telemetryState.lastWebGPUFrameStats, pipelineGuard);
     out.ibl = Object.assign({}, uniformState.iblResources.diagnostics);

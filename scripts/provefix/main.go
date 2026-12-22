@@ -29,7 +29,7 @@ import (
 const waiverLabel = "no-regression-test"
 
 var (
-	fixTitle     = regexp.MustCompile(`(?i)^\s*[\[(]?\s*(?:fix(?:es|ed)?|bug[ -]?fix|hotfix)\b`)
+	fixTitle     = regexp.MustCompile(`(?i)^\s*(?:[\[(]?wip[\])]?:?\s*)?[\[(]?\s*(?:fix(?:es|ed|ing)?|bug[ -]?fix(?:es)?|hotfix(?:es)?)\b`)
 	htmlComment  = regexp.MustCompile(`(?s)<!--.*?-->`)
 	waiverReason = regexp.MustCompile(`(?im)^[\s>*-]*no regression test:[ \t]*(.*)$`)
 )
@@ -124,7 +124,7 @@ func run(opts options, eventPath string, out io.Writer) (int, error) {
 func gate(ev event) (done bool, code int, message string) {
 	pr := ev.PullRequest
 	if !fixTitle.MatchString(pr.Title) {
-		return true, 0, `provefix: the title does not say that this is a fix, so no proof is asked for. If it fixes a bug, start the title with "fix:".`
+		return true, 0, `provefix: the title does not start with "fix:", so no proof is asked for. If it fixes a bug, start the title with "fix:".`
 	}
 	for _, label := range pr.Labels {
 		if label.Name != waiverLabel {

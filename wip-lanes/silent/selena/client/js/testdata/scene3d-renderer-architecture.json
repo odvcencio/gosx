@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 3631,
-    "actualGovernanceLinesAtReview": 3580,
+    "actualGovernanceLinesAtReview": 3578,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 63 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -762,7 +762,7 @@
     "../runtime/scene3d/webgl-selena-surface.ts": 423,
     "../runtime/scene3d/webgpu-brdf.ts": 560,
     "../runtime/scene3d/webgpu-selena-surface.ts": 666,
-    "../runtime/scene3d/webgpu-material-hooks.ts": 214,
+    "../runtime/scene3d/webgpu-material-hooks.ts": 211,
     "../runtime/scene3d/webgl-postfx.ts": 338,
     "../runtime/scene3d/webgpu-postfx.ts": 354,
     "../runtime/scene3d/webgpu-probes.ts": 124,

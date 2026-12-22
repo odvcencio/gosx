@@ -30,22 +30,28 @@ env:
 
 jobs:
   # Every browser test, on a hosted runner without a GPU, so Chrome renders in
-  # software. The three shares are the ones ci uses.
+  # software: the three shares that pull requests run and the two that run only
+  # here.
   browser-pictures:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        include:
+          - { share: shard-0, target: E2E_SHARD=0 }
+          - { share: shard-1, target: E2E_SHARD=1 }
+          - { share: shard-2, target: E2E_SHARD=2 }
+          - { share: night-0, target: E2E_NIGHTLY=0 }
+          - { share: night-1, target: E2E_NIGHTLY=1 }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
       - id: chrome
-        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
       - name: Install TinyGo
         env:
           TINYGO_VERSION: 0.41.1
@@ -55,20 +61,20 @@ jobs:
           GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
           GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
           GOSX_REQUIRE_CHROME: '1'
-        run: make test-e2e E2E_SHARD=${{ matrix.shard }}
+        run: make test-e2e ${{ matrix.target }}
       - name: Set up Node.js
-        if: matrix.shard == 0 && !cancelled()
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.share == 'shard-0' && !cancelled()
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
       - name: Perf driver browser tests
-        if: matrix.shard == 0 && !cancelled()
+        if: matrix.share == 'shard-0' && !cancelled()
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
           GOSX_CHROME_NO_SANDBOX: '1'
         run: make test-perf-browser
       - name: WebGPU post-effect pixels
-        if: matrix.shard == 0 && !cancelled()
+        if: matrix.share == 'shard-0' && !cancelled()
         env:
           GOSX_VERIFY_POST_PIXELS: software
           GOSX_POST_PIXEL_CHROME: ${{ steps.chrome.outputs.chrome-path }}
@@ -77,9 +83,9 @@ jobs:
           GOSX_BUILT_RUNTIME_ROOT="$(go run ./runtimetest/cmd/root)" \
             node --test client/js/scene3d-webgpu-post-pixels.test.ts
       - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: browser-proof-${{ matrix.shard }}
+          name: browser-proof-${{ matrix.share }}
           path: ${{ runner.temp }}/gosx-e2e-proof
           if-no-files-found: ignore
           retention-days: 14
@@ -88,8 +94,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -121,8 +127,8 @@ jobs:
       matrix:
         shard: [0, 1, 2]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -140,8 +146,8 @@ jobs:
     outputs:
       targets: ${{ steps.list.outputs.targets }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -164,8 +170,8 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.fuzz-targets.outputs.targets) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -177,7 +183,7 @@ jobs:
         run: go test "$FUZZ_PACKAGE" -run '^$' -fuzz "^${FUZZ_TARGET}\$" -fuzztime "$FUZZ_TIME"
       - name: Keep the failing input
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-crasher-${{ matrix.target }}-${{ strategy.job-index }}
           path: '**/testdata/fuzz/${{ matrix.target }}'
@@ -188,16 +194,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
       - id: chrome
-        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
       - name: Install TinyGo
         env:
           TINYGO_VERSION: 0.41.1
@@ -214,7 +220,7 @@ jobs:
           GOSX_CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: make bench BENCH_FULL=1
       - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bench-report
           path: build/bench/report.json
@@ -227,17 +233,56 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
       - run: go run ./scripts/depgate -scheduled
 
+  # The pull request rules need no network, so they cannot tell whether a pinned
+  # commit is the release its comment names. This job can.
+  action-pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Each pinned commit belongs to the version in its comment
+        run: |
+          set -euo pipefail
+          # Lines like "owner/repo@<commit> # v1.2.3", as "owner/repo@<commit> v1.2.3".
+          pins=$(git grep -hoE "[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}[\"']? +# +[^ ]+" \
+            -- .github/workflows '*action.yml' '*action.yaml' | tr -d "\"'" | awk '{print $1, $3}' | sort -u)
+          history=$(mktemp -d)
+          git init -q --bare "$history"
+          bad=0
+          while read -r pin version; do
+            sha=${pin#*@}
+            url=https://github.com/$(cut -d/ -f1,2 <<<"${pin%@*}")
+            want=${version#v}
+            tags=$(git ls-remote --tags "$url")
+            # An annotated tag has a second line, ending in ^{}, with its commit.
+            if awk -v sha="$sha" -v want="$want" '
+                 { t = $2; sub(/^refs\/tags\/v?/, "", t); if (sub(/\^\{\}$/, "", t)) peeled[t] = $1; else plain[t] = $1 }
+                 END { for (t in plain) if ((t in peeled ? peeled[t] : plain[t]) == sha && (t == want || index(t, want ".") == 1)) found = 1
+                       exit !found }' <<<"$tags"; then
+              continue
+            fi
+            # A major tag such as v1 moves with each release; an older commit stays in its history.
+            if [[ $want =~ ^[0-9]+$ ]] &&
+              git -C "$history" fetch -q --filter=tree:0 "$url" "refs/tags/v$want" &&
+              git -C "$history" merge-base --is-ancestor "$sha" FETCH_HEAD 2>/dev/null; then
+              continue
+            fi
+            echo "::error::$pin is not the commit of $version. Pin the commit that the release tag names (git ls-remote --tags $url), or correct the comment."
+            bad=1
+          done <<<"$pins"
+          exit "$bad"
+
   # The only job that may write issues. A manual run reports only when asked,
   # and only for main.
   report:
-    needs: [browser-pictures, race, race-cli, fuzz-targets, fuzz, bench, dependencies]
+    needs: [browser-pictures, race, race-cli, fuzz-targets, fuzz, bench, dependencies, action-pins]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.report) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -245,7 +290,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: make test-nightly-report
       - name: Open, update or close the issue
         env:

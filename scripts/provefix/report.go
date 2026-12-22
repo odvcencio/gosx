@@ -23,6 +23,7 @@ type row struct {
 	test               string
 	base, change       result
 	edited, race       bool
+	cut                bool   // the base run reached its limit; a second hang says nothing new
 	output, baseOutput string // why it failed
 
 	pkg        *goPackage // how to run a Go test again
@@ -76,7 +77,8 @@ func (r report) proven() bool {
 }
 
 const twoWays = `Two ways out: write a test that uses only what already exists on the base and fails there, or ask a maintainer ` +
-	`for the label "no-regression-test" and add the line "No regression test: <reason>" to the pull request text.`
+	`for the label "no-regression-test" and add the line "No regression test: <reason>" to the pull request text. ` +
+	`If this is not a bug fix, start the title with docs:, update: or refactor:.`
 
 // verdict applies the rule: every test passes with the change, at least one
 // failed on the base, and no test that was red is removed or skipped. A test
@@ -133,10 +135,11 @@ func (r report) verdict() (string, bool) {
 	case len(unbuilt) > 0:
 		return "NO PROOF. These tests do not build or load on the base, so they do not show the bug: " + list(unbuilt) + ". " + twoWays, false
 	case r.existing:
-		where := "no package with tests holds the changed code"
+		where := "no Go package with tests holds the changed code"
 		if len(r.checked) > 0 {
-			where = "no existing test of " + list(r.checked) + " went from fail to pass"
+			where = "no existing Go test of " + list(r.checked) + " went from fail to pass"
 		}
+		where += " (Node tests are not tried unless the change edits them)"
 		return "NO PROOF. The change edits product code but no test changed, and " + where +
 			". Add a test that fails without the fix. " + twoWays, false
 	case len(r.rows) == 0:
@@ -207,7 +210,7 @@ func (r report) markdown() string {
 	}
 	for _, g := range r.gone {
 		if g.red {
-			show( "`"+cell(g.test)+"` on the base:", g.output)
+			show("`"+cell(g.test)+"` on the base:", g.output)
 		}
 	}
 	for _, row := range r.rows {

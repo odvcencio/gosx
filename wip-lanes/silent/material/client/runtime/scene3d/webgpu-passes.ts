@@ -1014,7 +1014,7 @@
     return entries;
   }
 
-  var WGPU_MATERIAL_PREP_FIELDS = ["color","roughness","metalness","emissive","opacity","clearcoat","clearcoatRoughness","clearcoatNormalScale","sheen","sheenColor","sheenColorMap","sheenRoughness","sheenRoughnessMap","transmission","iridescence","iridescenceIOR","iridescenceThicknessMin","iridescenceThicknessMax","anisotropy","anisotropyRotation","dispersion","unlit","kind","materialKind","wind","subsurface","diffuseTransmissionColor","normalUVScale","ior","specularIntensity","specularColor","alphaCutoff","normalScale","occlusionStrength","emissiveColor","rimPower","rimStrength","rimColor","specularAA","diffuseTransmission","revision","materialRevision","version","alphaMap","aoMap","baseColorMap","colorMap","emissiveMap","metallicRoughnessMap","normalMap","ormMap","heightMap","occlusionMap","specularColorMap","specularIntensityMap","thicknessMap","clearcoatRoughnessMap","clearcoatNormalMap","iridescenceThicknessMap","anisotropyMap","transmissionMap","diffuseTransmissionMap","diffuseTransmissionColorMap","detail","neuralBRDF"];
+  var WGPU_MATERIAL_PREP_FIELDS = ["color","roughness","metalness","emissive","opacity","clearcoat","clearcoatRoughness","clearcoatNormalScale","clearcoatMap","iridescenceMap","sheen","sheenColor","sheenColorMap","sheenRoughness","sheenRoughnessMap","transmission","iridescence","iridescenceIOR","iridescenceThicknessMin","iridescenceThicknessMax","anisotropy","anisotropyRotation","dispersion","unlit","kind","materialKind","wind","subsurface","diffuseTransmissionColor","normalUVScale","ior","specularIntensity","specularColor","alphaCutoff","normalScale","occlusionStrength","emissiveColor","rimPower","rimStrength","rimColor","specularAA","diffuseTransmission","revision","materialRevision","version","alphaMap","aoMap","baseColorMap","colorMap","emissiveMap","metallicRoughnessMap","normalMap","ormMap","heightMap","occlusionMap","specularColorMap","specularIntensityMap","thicknessMap","clearcoatRoughnessMap","clearcoatNormalMap","iridescenceThicknessMap","anisotropyMap","transmissionMap","diffuseTransmissionMap","diffuseTransmissionColorMap","detail","neuralBRDF"];
   var WGPU_MATERIAL_PREP_DESCRIPTOR_FIELDS = ["uri","role","colorSpace","view","format","width","height","faces","mipLevels","previewURI","refinementURI","wrapS","wrapT","sampler","minFilter","magFilter"];
   var WGPU_MATERIAL_PREP_OMIT = {};
   var WGPU_MATERIAL_PREP_CACHE = new WeakMap(), WGPU_MATERIAL_PREP_STAMP = 0;
@@ -1096,7 +1096,9 @@
       var desc = mat.textureDescriptors && mat.textureDescriptors[map.descriptor];
       var url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : mat[map.prop];
       var rec = url && typeof url === "string" && url.indexOf("gosx:data:") !== 0 && cache && typeof cache.get === "function" ? cache.get(wgpuTextureCacheKey(wgpuTextureDescriptor(desc, url, map.role, map.colorSpace), device)) : null; if (url && typeof url === "string" && url.indexOf("gosx:data:") !== 0 && !rec) return null;
-      parts.push(map.descriptor, url || "", rec || null, !!(rec && rec.loaded), !!(rec && rec.failed), rec && rec.view || null, rec && rec.levels || 0, desc && desc.sampler || null);
+      // A data texture is uploaded when its view is read, and its view arrives with its chunk.
+      var data = typeof url === "string" && url.indexOf("gosx:data:") === 0 && typeof sceneDataTextureView === "function" ? sceneDataTextureView({ device: device }, mat, Object.assign({ name: map.descriptor }, desc, { uri: url })) : null;
+      parts.push(map.descriptor, url || "", rec || data || null, !!(rec && rec.loaded), !!(rec && rec.failed), rec && rec.view || null, rec && rec.levels || 0, desc && desc.sampler || null);
     }
     return parts;
   }
@@ -1108,7 +1110,7 @@
       var tm = textureMaps[ti], descriptor = mat.textureDescriptors && mat.textureDescriptors[tm.descriptor];
       var url = descriptor && typeof descriptor.uri === "string" && descriptor.uri.trim() ? descriptor.uri.trim() : mat[tm.prop];
       if (url && typeof url === "string" && url.indexOf("gosx:data:") === 0) {
-        var dataView = typeof sceneDataTextureView === "function" ? sceneDataTextureView({ device: device }, mat, Object.assign({ name: tm.descriptor }, descriptor)) : null;
+        var dataView = typeof sceneDataTextureView === "function" ? sceneDataTextureView({ device: device }, mat, Object.assign({ name: tm.descriptor }, descriptor, { uri: url })) : null;
         u[tm.index] = dataView ? 1 : 0; texViews.push(dataView || gpuRes.placeholderView); texSamplers.push((typeof sceneDataTextureSampler === "function" && sceneDataTextureSampler({ device: device }, descriptor)) || gpuRes.linearSampler); continue;
       }
       var record = url ? wgpuLoadTexture(device, url, gpuRes.textureCache, descriptor, tm.role, tm.colorSpace) : null, loaded = Boolean(record && record.loaded);

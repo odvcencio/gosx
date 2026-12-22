@@ -511,3 +511,46 @@ func TestScene3DMaterialSettings(t *testing.T) {
 		{name: "attachment-shadow", without: geared(false), with: geared(true), check: changesPixels(400, 25)},
 	})
 }
+
+// A material map may name a texture the host writes at run time.
+func TestScene3DMaterialDataTextureMap(t *testing.T) {
+	enc := scene.NewDataTextureEncoder()
+	// Red is occlusion: none on the left half, full on the right.
+	create, err := enc.Create("e2e/orm", 2, 1, scene.TextureRGBA8Unorm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := []string{base64.StdEncoding.EncodeToString(create)}
+	write, err := enc.WriteTexture("e2e/orm", 2, 1, scene.TextureRGBA8Unorm, []byte{0, 255, 0, 255, 255, 255, 0, 255}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames = append(frames, base64.StdEncoding.EncodeToString(write))
+	list, err := json.Marshal(frames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wall := func(orm string) scene.Props {
+		return litScene(1, scene.Vector3{Z: -1}, scene.Mesh{ID: "wall", Geometry: scene.BoxGeometry{Width: 2, Height: 1.5, Depth: 0.1},
+			Material: scene.StandardMaterial{Color: "#808080", Roughness: 1, ORMMap: orm}})
+	}
+	for _, backend := range []string{"webgl", "webgpu"} {
+		t.Run(backend, func(t *testing.T) {
+			s := openSettingStudio(t, backend)
+			s.mount(t, wall(""))
+			without, err := s.settled(t, false, func(image.Image) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.mount(t, wall(scene.DataTextureRef("e2e/orm")))
+			s.browser.eval(t, `(async()=>{const h=document.getElementById("setting").__gosxScene3DHandle;for(const b of `+string(list)+`)await h.applyDataTexture(Uint8Array.from(atob(b),c=>c.charCodeAt(0)))})()`, nil)
+			// The box maps u from right to left on its front face.
+			with, err := s.settled(t, false, func(with image.Image) error { return halfChanges(false, 30)(without, with) })
+			s.keep(t, "data-texture-orm-without", without)
+			s.keep(t, "data-texture-orm-with", with)
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}

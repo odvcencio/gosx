@@ -2790,6 +2790,9 @@ func (item ModelIR) legacyProps() map[string]any {
 	if item.Emissive != nil {
 		record["emissive"] = *item.Emissive
 	}
+	setColor3Ptr(record, "emissiveColor", item.EmissiveColor)
+	setNumericPtr(record, "normalScale", item.NormalScale)
+	setNumericPtr(record, "occlusionStrength", item.OcclusionStrength)
 	setNumeric(record, "roughness", item.Roughness)
 	setNumeric(record, "metalness", item.Metalness)
 	setNumeric(record, "clearcoat", item.Clearcoat)

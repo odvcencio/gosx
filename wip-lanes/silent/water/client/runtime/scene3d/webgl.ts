@@ -2699,7 +2699,7 @@
   // Load a 2D texture from a URL. Returns a texture immediately (1x1 grey
   // placeholder) and uploads the decoded image when it arrives.
   function sceneWaterRenderLoad2D(gl: any, url: any) {
-    var tex = sceneWaterRenderSolidTexture(gl, 128, 128, 128, 255);
+    var tex = sceneWaterRenderSolidTexture(gl, 255, 255, 255, 255);
     if (!url || typeof Image === "undefined") return tex;
     var img = new Image();
     img.crossOrigin = "anonymous";
@@ -3852,8 +3852,7 @@
 
       // ---- 3. surface (above) ----
       var under = cameraPos[1] < 0 && scenePBRProgramReady(gl, belowProgram);
-      (window as any).__dbg = [cameraPos, under, !!belowProgram, belowProgram && gl.getProgramParameter(belowProgram, gl.LINK_STATUS), belowProgram && gl.getProgramInfoLog(belowProgram), String(entry.surfaceBelowFragmentGLES).slice(0, 90), liveEntry.paused];
-      var [shownProgram, shownDesc] = under ? [belowProgram, belowDesc] : [surfaceProgram, surfaceDesc];
+      var shownProgram = under ? belowProgram : surfaceProgram, shownDesc = under ? belowDesc : surfaceDesc;
       gl.useProgram(shownProgram);
       gl.bindVertexArray(emptyVAO);
       gl.enable(gl.BLEND);
@@ -3880,7 +3879,6 @@
         reflectionMatrix: objectReflectionMatrix,
       });
       gl.drawArrays(gl.TRIANGLES, 0, surfaceVertexCount);
-      (window as any).__dbg.push(["err", gl.getError(), under, gl.getParameter(gl.CURRENT_PROGRAM) === belowProgram, gl.isEnabled(gl.CULL_FACE), gl.getUniform(belowProgram, gl.getUniformLocation(belowProgram, "poolWidth") || gl.getUniformLocation(belowProgram, "mvp") as any) + "", !!compositeWorld, gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) != null]);
 
       gl.depthMask(true);
       gl.disable(gl.BLEND);

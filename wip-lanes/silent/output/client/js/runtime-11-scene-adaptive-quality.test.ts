@@ -1340,3 +1340,20 @@ test("Scene3D quality, environment and curve settings act where they are read", 
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /vivid/);
 });
+
+test("Scene3D live governor settings and the compute budget of a graph apply to what is running", () => {
+  const quality = runtimeFunctions("runtime/scene3d/mount-quality.ts", ["sceneApplyGovernorSettings"], { sceneNumber: (v: unknown, f: number) => Number.isFinite(Number(v)) && v != null ? Number(v) : f });
+  const state: Record<string, number> = {};
+  quality.sceneApplyGovernorSettings(state, {});
+  quality.sceneApplyGovernorSettings(state, { adaptiveCooldownMS: 8000, autoQualityGovernor: { badFrames: 4 } });
+  assert.deepEqual([state.cooldownMS, state.severeCooldownMS, state.badFramesNeeded], [8000, 750, 4]);
+
+  let runs = 0;
+  const set: number[] = [];
+  const runner = { hasParam: (k: string) => k === "computeBudgetScale", setValue: (_k: string, v: number) => set.push(v), run: () => { runs++; }, exports: () => ({ a: 1 }) };
+  const elio = runtimeFunctions("runtime/scene3d/elio-graph.ts", ["syncSceneGraphs"], { create: () => runner });
+  const owner = {}, graphs = [{ id: "sim", module: {} }];
+  for (const budget of [undefined, 0.5, 1e-30]) assert.ok(elio.syncSceneGraphs(owner, graphs, "webgl2", {}, { computeBudgetScale: budget }).sim);
+  assert.deepEqual(set, [1, 0.5, 1e-30]);
+  assert.equal(runs, 2, "a budget of none runs no graph and keeps its exports");
+});

@@ -133,8 +133,8 @@ func TestNeedsShaderWarmupAndTextAtlasesReadBothShapes(t *testing.T) {
 		`{"shaderWarmup":{"materials":[]}}`:                            {true, false},
 		`{"scene":{"textAtlases":[{"id":"numbers"}]}}`:                 {false, true},
 		`{"shaderWarmup":{"materials":[]},"textAtlases":[{"id":"a"}]}`: {true, true},
-		`{"pipelineWarmup":[{"wgsl":""}]}`:                            {true, false},
-		`{"scene":{"pipelineWarmup":[{"wgsl":""}]}}`:                  {true, false},
+		`{"pipelineWarmup":[{"wgsl":""}]}`:                             {true, false},
+		`{"scene":{"pipelineWarmup":[{"wgsl":""}]}}`:                   {true, false},
 	} {
 		probe := Decode(json.RawMessage(raw))
 		if got := [2]bool{probe.NeedsShaderWarmup(), probe.NeedsTextAtlases()}; got != want {

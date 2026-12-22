@@ -5,7 +5,9 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -63,6 +65,7 @@ type nodeFile struct {
 	results map[string]result
 	output  map[string]string
 	loaded  bool
+	cut     bool   // it did not finish within the limit
 	text    string // what the file printed, for one that did not load
 }
 
@@ -140,7 +143,7 @@ func newNodeSide(repo, dir, scratch string, limit time.Duration) (nodeSide, erro
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		return s, err
 	}
-	if err := os.Symlink(modules, link); err != nil && !os.IsExist(err) {
+	if err := linkTree(modules, link); err != nil {
 		return s, err
 	}
 	cmd := exec.Command("go", "run", "./runtimetest/cmd/root")
@@ -154,6 +157,31 @@ func newNodeSide(repo, dir, scratch string, limit time.Duration) (nodeSide, erro
 	}
 	s.bundles = strings.TrimSpace(string(out))
 	return s, nil
+}
+
+// linkTree copies a folder with hard links. A symbolic link would lead tools
+// that resolve links out of the checkout.
+func linkTree(from, to string) error {
+	from, err := filepath.EvalSymlinks(from)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, p)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(to, rel), 0o755)
+		}
+		if d.Type().IsRegular() && os.Link(p, filepath.Join(to, rel)) == nil {
+			return nil
+		}
+		return copyPath(from, to, filepath.ToSlash(rel))
+	})
 }
 
 // call runs files in one node --test, and reports whether the limit stopped it.
@@ -174,7 +202,8 @@ func (s nodeSide) call(files []string) (map[string]*nodeFile, bool, error) {
 		return nil, true, nil
 	}
 	found := parseNode(stdout.Bytes(), s.dir, files)
-	if err != nil && stdout.Len() == 0 {
+	var exit *exec.ExitError
+	if err != nil && (stdout.Len() == 0 || !errors.As(err, &exit) || exit.ExitCode() != 1) { // 1: a test failed
 		return nil, false, fmt.Errorf("node --test did not run: %w\n%s", err, tail(stderr.String()))
 	}
 	return found, false, nil
@@ -219,7 +248,7 @@ func (s nodeSide) run(files []string) (map[string]*nodeFile, error) {
 			if err != nil {
 				return nil, err
 			}
-			f := &nodeFile{results: map[string]result{}, output: map[string]string{}, loaded: true}
+			f := &nodeFile{results: map[string]result{}, output: map[string]string{}, loaded: true, cut: true}
 			for name := range nodeBlocks(src) {
 				f.results[name], f.output[name] = failed, fmt.Sprintf("the file did not finish within %s", s.limit)
 			}
