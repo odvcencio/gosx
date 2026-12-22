@@ -289,7 +289,8 @@ const api = {
     if (!mount) return;
     const cam = normalizeCamera(opts);
     mount.lastCamera = cam;
-    stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
+    // A second eye draws the frame the first one stepped.
+    if (!opts.frameMeta?.sceneViewRepeat) stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
     mount.controller.prepareWebGPUSync(encoder, cam, opts);
   },
   drawWebGPU(pass: any, opts: any = {}) {
@@ -305,7 +306,8 @@ const api = {
     if (!mount) return;
     const cam = normalizeCamera(opts);
     mount.lastCamera = cam;
-    stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
+    // A second eye draws the frame the first one stepped.
+    if (!opts.frameMeta?.sceneViewRepeat) stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
     mount.controller.drawWebGLSync(gl, cam);
     if (opts.program && gl?.useProgram) gl.useProgram(opts.program);
   },

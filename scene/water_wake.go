@@ -23,7 +23,9 @@ type WaterWakeEmitter struct {
 	Foam       float64 `json:"foam,omitempty"`
 }
 
-// WaterCaustics configures chromatic underwater caustic projection and absorption.
+// WaterCaustics configures how a wake focuses light on a pool floor, colour by
+// colour. Flat water leaves the floor as it is. An unset Depth is the pool's own
+// depth in the browser.
 type WaterCaustics struct {
 	Depth        float64    `json:"depth,omitempty"`
 	IORRed       float64    `json:"iorRed,omitempty"`

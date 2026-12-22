@@ -361,7 +361,7 @@ test("default VisBuffer negotiation, WGSL, and render path preserve legacy behav
 
   const shadeBGL = calls.bindGroupLayouts.find((l) => l.desc.label === "gosx-visbuffer-shade-bgl");
   assert.ok(shadeBGL);
-  assert.equal(shadeBGL!.desc.entries.length, 10);
+  assert.equal(shadeBGL!.desc.entries.length, 14);
   const indexedDraws = calls.draws.filter((d) => d.type === "drawIndexedIndirect");
   assert.equal(indexedDraws.length, 4);
   const st = ctrl.stats();
@@ -449,7 +449,7 @@ test("texture table WGSL gates array vs bindless modes and handles sentinel/out-
   }
 });
 
-test("controller falls back to scalar when texture table absent and binds 12-entry <=4 storage BGL when present", () => {
+test("controller falls back to scalar when texture table absent and binds 16-entry <=4 storage BGL when present", () => {
   const { gs, vb, device, calls } = loadContext();
   const ctrl = vb.createVisBufferController({ device }, { enableTextureTable: true });
   uploadClusters(ctrl, gs, 2);
@@ -494,7 +494,7 @@ test("controller falls back to scalar when texture table absent and binds 12-ent
 
   const shadeTexBGL = calls.bindGroupLayouts.find((l) => l.desc.label === "gosx-visbuffer-shade-tex-bgl");
   assert.ok(shadeTexBGL);
-  assert.equal(shadeTexBGL!.desc.entries.length, 12);
+  assert.equal(shadeTexBGL!.desc.entries.length, 16);
   const storageEntries = shadeTexBGL!.desc.entries.filter(
     (e: any) => e.buffer && (e.buffer.type === "storage" || e.buffer.type === "read-only-storage")
   );

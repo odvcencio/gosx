@@ -29,6 +29,8 @@ export interface SelenaVisBufferMaterialShader {
   readonly materialId: number;
   readonly pipeline: unknown;
   readonly createBindGroup: (resources: VisBufferTileClassifierResources) => unknown;
+  /** Group 1, for a shader that keeps its tile list apart. */
+  readonly createTileBindGroup?: (resources: VisBufferTileClassifierResources) => unknown;
 }
 
 export interface SelenaVisBufferComputePass {
@@ -75,6 +77,7 @@ fn classifyVisBufferTiles(
       let instanceBase = view.offsets.x + instanceId * 8u;
       let instanceMeta = instancesMaterials[instanceBase + 5u];
       materialId = meshlets[instanceMeta.x + localMeshlet].materialId;
+      if (materialId == 0xffffffffu) { materialId = instanceMeta.z; }
       if (materialId >= params.materialCount) { materialId = 0xffffffffu; }
     }
   }
@@ -178,6 +181,7 @@ export class SelenaVisBufferShaderRegistry {
       if (shader.materialId >= resources.materialCount) continue;
       pass.setPipeline(shader.pipeline);
       pass.setBindGroup(0, shader.createBindGroup(resources));
+      if (shader.createTileBindGroup) pass.setBindGroup(1, shader.createTileBindGroup(resources));
       pass.dispatchWorkgroupsIndirect(resources.dispatchArgs, shader.materialId * VISBUFFER_INDIRECT_DISPATCH_BYTES);
       dispatched++;
     }
@@ -219,7 +223,7 @@ function ensureTileBuffers(device: any, owner: object, materialCount: number, ti
     materialCounts: device.createBuffer({ size: (materialCount + entryCapacity * 2) * 4, usage: 128 | 8, label: `${label}-material-counts` }),
     // One bounded compact tile-ID slot for each of up to eight unique materials per tile.
     materialTiles: device.createBuffer({ size: entryCapacity * 4, usage: 128, label: `${label}-material-tiles` }),
-    dispatchArgs: device.createBuffer({ size: materialCount * 16, usage: 128 | 256, label: `${label}-material-dispatch-args` }),
+    dispatchArgs: device.createBuffer({ size: materialCount * 16, usage: 128 | 256 | 8, label: `${label}-material-dispatch-args` }),
     params: device.createBuffer({ size: 16, usage: 64 | 8, label: `${label}-tile-params` }),
   };
   tileBufferCaches.set(owner, next);

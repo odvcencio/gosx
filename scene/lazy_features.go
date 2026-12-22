@@ -75,21 +75,36 @@ func AllLazyFeatureKeys() []string {
 
 // VisBufferConfig opts a Scene3D into GPU-driven meshlet visibility-buffer
 // rendering with two-pass Hi-Z occlusion culling and deferred compute PBR.
+// Meshes and materials it cannot draw, and devices that lack what it needs, use
+// the forward renderer.
 type VisBufferConfig struct {
-	Enabled             bool `json:"enabled,omitempty"`
-	HiZOcclusion        bool `json:"hiZOcclusion,omitempty"`
-	MeshletMaxVertices  int  `json:"meshletMaxVertices,omitempty"`
-	MeshletMaxTriangles int  `json:"meshletMaxTriangles,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// MeshletMaxVertices and MeshletMaxTriangles limit the size of the meshlets
+	// built in the browser. Zero means no vertex limit and 64 triangles; a
+	// meshlet never holds more than 64.
+	MeshletMaxVertices  int `json:"meshletMaxVertices,omitempty"`
+	MeshletMaxTriangles int `json:"meshletMaxTriangles,omitempty"`
 	// DAGURL loads a same-origin meshlet.WriteDAG asset in world space.
 	// Its material IDs index the scene palette. Regular draws remain available
 	// while loading and on devices that use the forward fallback.
 	DAGURL string `json:"dagURL,omitempty"`
 	// LODErrorPixels selects a common cut for each instance of a meshlet
 	// hierarchy. Zero draws the finest available level.
-	LODErrorPixels  float64 `json:"lodErrorPixels,omitempty"`
-	ForwardFallback bool    `json:"forwardFallback,omitempty"`
-	HybridSW        bool    `json:"hybridSW,omitempty"`
-	TileClassify    bool    `json:"tileClassify,omitempty"`
+	LODErrorPixels float64 `json:"lodErrorPixels,omitempty"`
+	HybridSW       bool    `json:"hybridSW,omitempty"`
+	// TileClassify shades in screen tiles sorted by material, which skips the
+	// background. It applies to scenes with at most eight materials.
+	TileClassify bool `json:"tileClassify,omitempty"`
+
+	// HiZOcclusion has no effect: occlusion culling always runs.
+	//
+	// Deprecated: leave it unset.
+	HiZOcclusion bool `json:"-"`
+	// ForwardFallback has no effect: the forward renderer always draws what the
+	// visibility buffer cannot.
+	//
+	// Deprecated: leave it unset.
+	ForwardFallback bool `json:"-"`
 }
 
 // IsEnabled reports whether c explicitly opts into visibility-buffer rendering.

@@ -57,6 +57,7 @@ test("BRDF, gtCurve, DOF, PathTracer, and VisBuffer shaders guard NaN/+Inf/oppos
   assert.match(vbSrc, /fn vbHalfVector\(N: vec3f, V: vec3f, L: vec3f\) -> vec3f/);
   assert.match(vbSrc, /let VdotH = clamp\(dot\(V, H\), 0\.0, 1\.0\);/);
   assert.match(vbSrc, /clamp\(mat2\.w, 0\.06, 1\.0\)/);
-  assert.match(vbSrc, /min\(clearcoat \* coatD \* coatF \* 0\.25, 64\.0\)/);
+  // The clearcoat lobe stays bounded.
+  assert.match(vbSrc, /min\(vec3f\(lobe\), vec3f\(64\.0\)\)/);
   assert.doesNotMatch(vbSrc, /normalize\(V \+ L\)/);
 });

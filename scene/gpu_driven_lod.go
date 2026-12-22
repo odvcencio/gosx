@@ -35,7 +35,10 @@ type DrawIndexedIndirectArgs struct {
 	FirstInstance uint32
 }
 
-// GPUDrivenBatch describes one multi-LOD GPU-driven draw batch.
+// GPUDrivenBatch describes one GPU-driven draw batch. It has at most four
+// LODs. With none, the batch draws its own mesh at one level. A MaxInstances of
+// zero means 100,000. A batch that Validate rejects is reported in the log and
+// left out of the scene.
 type GPUDrivenBatch struct {
 	Name             string              `json:"name"`
 	LODs             []GPUDrivenLODLevel `json:"lods,omitempty"`
@@ -49,7 +52,10 @@ type GPUDrivenBatch struct {
 // GPUDrivenOption configures a GPUDrivenBatch created by NewGPUDrivenBatch.
 type GPUDrivenOption func(*GPUDrivenBatch)
 
-const defaultGPUDrivenMaxInstances = 100_000
+const (
+	defaultGPUDrivenMaxInstances = 100_000
+	maxGPUDrivenLODs             = 4
+)
 
 // NewGPUDrivenBatch returns a batch with a default capacity of 100,000
 // instances, configured by opts. LODs and other configuration can be edited
@@ -94,8 +100,9 @@ func WithDepthRadixSort(enabled bool) GPUDrivenOption {
 	return func(batch *GPUDrivenBatch) { batch.SortByDepth = enabled }
 }
 
-// Validate checks that the batch has the data required for a GPU draw and that
-// its LOD screen-radius thresholds are ordered from detailed to coarse.
+// Validate checks that the batch has a name and a capacity, at most four LODs
+// that each name a mesh, and finite LOD thresholds ordered from detailed to
+// coarse. A level with an IndexCount of zero draws its whole mesh.
 func (batch GPUDrivenBatch) Validate() error {
 	if strings.TrimSpace(batch.Name) == "" {
 		return errors.New("GPU-driven batch name must not be empty")
@@ -103,8 +110,8 @@ func (batch GPUDrivenBatch) Validate() error {
 	if batch.MaxInstances <= 0 {
 		return fmt.Errorf("GPU-driven batch %q MaxInstances must be greater than zero", batch.Name)
 	}
-	if len(batch.LODs) == 0 {
-		return fmt.Errorf("GPU-driven batch %q must have at least one LOD", batch.Name)
+	if len(batch.LODs) > maxGPUDrivenLODs {
+		return fmt.Errorf("GPU-driven batch %q has %d LODs, more than %d", batch.Name, len(batch.LODs), maxGPUDrivenLODs)
 	}
 
 	for i, lod := range batch.LODs {
@@ -116,9 +123,6 @@ func (batch GPUDrivenBatch) Validate() error {
 		}
 		if !finiteNonNegative(lod.MinScreenRadius) {
 			return fmt.Errorf("GPU-driven batch %q LOD %d MinScreenRadius must be finite and non-negative", batch.Name, i)
-		}
-		if lod.IndexCount == 0 {
-			return fmt.Errorf("GPU-driven batch %q LOD %d IndexCount must be greater than zero", batch.Name, i)
 		}
 		if i > 0 && lod.MinScreenRadius > batch.LODs[i-1].MinScreenRadius {
 			return fmt.Errorf("GPU-driven batch %q LOD %d MinScreenRadius must not exceed the previous LOD threshold", batch.Name, i)

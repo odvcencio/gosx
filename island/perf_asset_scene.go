@@ -170,6 +170,8 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["hierarchy"] = gates["hierarchy"] || len(list(p.Groups, scene.Groups)) > 0
 		mode := strings.ToLower(strings.TrimSpace(p.Controls))
 		gates["zoom"] = gates["zoom"] || p.ControlZoom
+		gates["controls"] = gates["controls"] || p.NeedsSceneControls()
+		gates["input"] = gates["input"] || p.NeedsSceneInput()
 		gates["walk"] = gates["walk"] || p.Walk != nil && (mode == "first-person" || mode == "firstperson" || mode == "fps")
 		gates["vessel"] = gates["vessel"] || p.Vessel != nil && p.Vessel.NodeID != ""
 		gates["ocean-query"] = gates["vessel"]

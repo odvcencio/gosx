@@ -1,5 +1,7 @@
 package scene
 
+import "log"
+
 // GPUDriven opts a scene into GPU-driven instancing on the WebGPU backend.
 //
 // When set, the WebGPU renderer culls every eligible InstancedMesh on the GPU
@@ -45,7 +47,8 @@ type GPUDriven struct {
 	// MinScreenRadius (in pixels) to pick a level, and FirstIndex and
 	// IndexCount as the vertex range of the level's unindexed geometry. It does
 	// not use MaxDistance or BaseVertex. HiZOcclusion on any batch turns on
-	// Occlusion. SubgroupCulling needs a device with the subgroups feature.
+	// Occlusion. SubgroupCulling needs a device with the subgroups feature. A
+	// batch that its Validate method rejects is logged and left out.
 	Batches []GPUDrivenBatch
 }
 
@@ -63,7 +66,8 @@ func (g *GPUDriven) sceneIR() *GPUDrivenIR {
 		return nil
 	}
 	occlusion := g.Occlusion
-	for _, batch := range g.Batches {
+	batches, _ := g.validBatches()
+	for _, batch := range batches {
 		occlusion = occlusion || batch.HiZOcclusion
 	}
 	shadowCulling := true
@@ -76,10 +80,41 @@ func (g *GPUDriven) sceneIR() *GPUDrivenIR {
 // controllerConfig is the environment setting that loads and configures the
 // browser's controller. Without batches there is nothing for it to do.
 func (g *GPUDriven) controllerConfig() *GPUDrivenConfig {
-	if g == nil || len(g.Batches) == 0 {
+	if g == nil {
 		return nil
 	}
-	return &GPUDrivenConfig{Enabled: true, Batches: append([]GPUDrivenBatch(nil), g.Batches...)}
+	batches, invalid := g.validBatches()
+	for _, err := range invalid {
+		log.Printf("gosx: scene leaves out a %v", err)
+	}
+	if len(batches) == 0 {
+		return nil
+	}
+	return &GPUDrivenConfig{Enabled: true, Batches: batches}
+}
+
+// validBatches splits Batches into those the browser can draw and the errors of
+// the rest. It fills in what a batch may leave out before checking it: the
+// capacity, and the mesh of a level that draws the batch's own.
+func (g *GPUDriven) validBatches() (valid []GPUDrivenBatch, invalid []error) {
+	for _, batch := range g.Batches {
+		checked := batch
+		if checked.MaxInstances == 0 {
+			checked.MaxInstances = defaultGPUDrivenMaxInstances
+		}
+		checked.LODs = append([]GPUDrivenLODLevel(nil), batch.LODs...)
+		for i := range checked.LODs {
+			if checked.LODs[i].MeshID == "" {
+				checked.LODs[i].MeshID = checked.Name
+			}
+		}
+		if err := checked.Validate(); err != nil {
+			invalid = append(invalid, err)
+			continue
+		}
+		valid = append(valid, batch)
+	}
+	return valid, invalid
 }
 
 // legacyProps mirrors the reflection marshal of GPUDrivenIR for the map-tree

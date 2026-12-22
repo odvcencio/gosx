@@ -128,7 +128,7 @@ function scene() {
     color: "#88ccff", pickable: false, castShadow: true, receiveShadow: true, x: i }, 0));
 }
 
-test("the planner signature follows every field and matrix entry of a retained record", () => {
+test("the planner signature follows every field and the matrix handedness of a retained record", () => {
   const bundle = bundleOf(scene());
   const record = bundle.meshObjects[1];
   assert.equal(record.retainedGeometry, true, "the record is retained");
@@ -146,13 +146,17 @@ test("the planner signature follows every field and matrix entry of a retained r
     record[key] = before;
     assert.equal(sig(), base, `restoring ${key} restores the signature`);
   }
-  for (let i = 0; i < 16; i++) {
-    const before = record.modelMatrix[i];
-    record.modelMatrix[i] = before + 0.5;
-    assert.notEqual(sig(), base, `modelMatrix[${i}] changes the signature`);
-    record.modelMatrix[i] = before;
-    assert.equal(sig(), base, `restoring modelMatrix[${i}] restores the signature`);
+  // Only the sign of the matrix determinant reaches the passes, so a move
+  // keeps the plan and a mirror does not.
+  const held = Array.from(record.modelMatrix as Float32Array);
+  for (const i of [12, 13, 14]) {
+    record.modelMatrix[i] += 0.5;
+    assert.equal(sig(), base, `modelMatrix[${i}] keeps the signature`);
   }
+  record.modelMatrix[0] = -held[0];
+  assert.notEqual(sig(), base, "mirroring changes the signature");
+  record.modelMatrix.set(held);
+  assert.equal(sig(), base, "restoring the matrix restores the signature");
 });
 
 test("a fresh record of the same content hashes like the cached one", () => {

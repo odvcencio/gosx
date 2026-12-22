@@ -53,15 +53,19 @@ test("offscreen worker handoff waits for ready, routes frame resize and input, a
 });
 
 test("mount falls back from worker errors and waits for the disposed acknowledgement before termination", () => {
-  const source = fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/mount.ts"), "utf8");
+  const source = ["mount-offscreen.ts", "mount.ts"]
+    .map((name) => fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d", name), "utf8")).join("\n");
   assert.match(source, /await sceneWorkerRoute\.ready/);
   assert.match(source, /sceneWorkerRoute\.onFailure/);
   assert.match(source, /prepareSceneReplacementCanvas\(\)/);
   assert.match(source, /(?:message|m)\?\.type === "disposed"/);
-  assert.match(source, /await sceneWorkerRoute\.dispose\(\)/);
-  assert.ok(source.indexOf("await sceneWorkerRoute.dispose()") < source.indexOf("worker.terminate?.()"));
+  assert.match(source, /return sceneDisposeOffscreenWorkerRoute\(sceneWorkerRoute, mount\)/);
+  assert.match(source, /await route\.dispose\(\)/);
+  assert.match(source, /await sceneDisposeOffscreenWorker\(\)/);
+  assert.ok(source.indexOf("await route.dispose()") < source.indexOf("worker.terminate?.()"));
   assert.match(source, /sceneWorkerRoute\.sendFrame/);
   assert.match(source, /sceneWorkerRoute\.sendResize/);
-  assert.match(source, /sceneWorkerRoute\.sendInput/);
+  assert.match(source, /sceneForwardWorkerInput\(canvas, sceneWorkerRoute\)/);
+  assert.match(source, /route\.sendInput/);
 });
 

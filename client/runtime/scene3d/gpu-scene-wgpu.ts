@@ -61,6 +61,7 @@ interface GPUSceneNegotiation {
 }
 
 interface GPUSceneCullFrameInput {
+  swThresholdPx?: number; swCapacity?: number;
   viewProj: ArrayLike<number>;
   invViewProj?: ArrayLike<number>;
   prevViewProj?: ArrayLike<number>;
@@ -598,6 +599,18 @@ interface GPUSceneHostController {
     "    return true;",
     "}",
     "",
+    // A meshlet goes to the software rasterizer when its triangles are only a
+    // few pixels wide (shadowParams.x, 0 off) and it lies wholly in front of
+    // the camera. Its diameter then bounds every triangle's screen box.
+    "fn swTest(center: vec3f, radius: f32, triCount: u32) -> bool {",
+    "    let vp = view.viewProj;",
+    "    let clip = vp * vec4f(center, 1.0);",
+    "    let wNear = clip.w - radius * length(vec3f(vp[0].w, vp[1].w, vp[2].w));",
+    "    if (wNear <= 0.0001 || clip.z - radius * length(vec3f(vp[0].z, vp[1].z, vp[2].z)) <= 0.0) { return false; }",
+    "    let diameter = radius * max(length(vec3f(vp[0].x, vp[1].x, vp[2].x)) * view.viewportAndLod.x, length(vec3f(vp[0].y, vp[1].y, vp[2].y)) * view.viewportAndLod.y) / wNear;",
+    "    return diameter <= view.shadowParams.x * sqrt(f32(triCount));",
+    "}",
+    "",
     "@compute @workgroup_size(64, 1, 1)",
     "fn cullClusters(@builtin(global_invocation_id) gid: vec3u) {",
     "    let clusterSlot = gid.x;",
@@ -667,6 +680,20 @@ interface GPUSceneHostController {
     "    if (phase == 1u) {",
     "        atomicOr(&drawArgsAndVis[prevBitWordOff], bitMask);",
     "    }",
+    "    let triCount = m.counts & 0xffffu;",
+    // The software list follows both sets of draw records: three indirect
+    // dispatch words, then one word per meshlet. Words 12 and 13 count the
+    // triangles sent to hardware and to software.
+    "    if (view.shadowParams.x > 0.0 && triCount <= 64u && swTest(worldCenter, worldRadius, triCount)) {",
+    "        let list = view.offsets.z + view.offsets.w * 10u;",
+    "        let slot = atomicAdd(&drawArgsAndVis[list], 1u);",
+    "        if (slot < u32(view.shadowParams.z)) {",
+    "            atomicStore(&drawArgsAndVis[list + 3u + slot], (instId << 14u) | (localMeshlet & 0x3fffu));",
+    "            atomicAdd(&drawArgsAndVis[13], triCount);",
+    "            return;",
+    "        }",
+    "        atomicSub(&drawArgsAndVis[list], 1u);",
+    "    }",
     // Header words 4..7 and 8..11 hold two drawIndirect records.
     // Their instance counts double as compaction cursors.
     "    let compact = (view.control.w & 0x80000000u) != 0u;",
@@ -674,7 +701,7 @@ interface GPUSceneHostController {
     "    let drawIdx = atomicAdd(&drawArgsAndVis[select(phase, header + 1u, compact)], 1u);",
     "    if (drawIdx >= view.offsets.w) { return; }",
     "    let argBase = view.offsets.z + (phase * view.offsets.w + drawIdx) * 5u;",
-    "    let triCount = m.counts & 0xffffu;",
+    "    atomicAdd(&drawArgsAndVis[12], triCount);",
     "    if (compact) { atomicMax(&drawArgsAndVis[header], triCount * 3u); }",
     "    atomicStore(&drawArgsAndVis[argBase + 0u], triCount * 3u);",
     "    atomicStore(&drawArgsAndVis[argBase + 1u], 1u);",
@@ -944,6 +971,7 @@ interface GPUSceneHostController {
         maxDrawArgs: st.maxDrawArgs,
         drawIndirectByteOffset: st.drawArgsU32Offset * 4,
         dispatchVec4Offset: st.dispatchVec4Offset,
+        swListByteOffset: (st.drawArgsU32Offset + st.maxDrawArgs * 10) * 4,
       }),
       stats: () => gpuSceneHostStats(st),
       dispose: () => gpuSceneDisposeHostState(st, host),
@@ -976,6 +1004,7 @@ interface GPUSceneHostController {
     computeHiZLevels,
     createGPUSceneHost,
     partitionGPUSceneSurvivors,
+    extractStats: () => ({ ...gpuSceneExtractCounts }),
   };
 })();
 
@@ -1175,7 +1204,8 @@ function gpuSceneHashInstances(instances: GPUSceneInstanceInput[]): string {
     const inst = instances[i]!;
     h = gpuSceneHashNumberArray(h, inst.model, 16);
     h = gpuSceneHashNumberArray(h, inst.boundsCenter, 3);
-    h = gpuSceneHashNumberArray(h, [inst.boundsRadius, inst.firstMeshlet, inst.meshletCount, inst.materialId, inst.flags || 0], 5);
+    h = gpuSceneHashNumberArray(h, [inst.boundsRadius, inst.firstMeshlet, inst.meshletCount, inst.materialId], 4);
+    h = Math.imul(h ^ ((inst.flags || 0) >>> 0), 0x01000193) >>> 0;
   }
   return instances.length + ":" + h.toString(16);
 }
@@ -1353,7 +1383,7 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
   const bitsetWords = Math.max(1, Math.ceil(Math.max(1, st.totalClusterDraws) / 32));
   st.drawArgsU32Offset = st.DRAW_ARGS_HEADER_U32S + bitsetWords;
   st.maxDrawArgs = Math.max(64, st.totalClusterDraws);
-  const drawArgsBytes = (st.drawArgsU32Offset + st.maxDrawArgs * 2 * 5) * 4;
+  const drawArgsBytes = (st.drawArgsU32Offset + st.maxDrawArgs * 2 * 5 + 3 + st.maxDrawArgs) * 4;
   const needResetVis = !st.drawArgsAndVisBuf || st.drawArgsAndVisBuf.size < drawArgsBytes ||
     g.uploaded || st.totalClusterDraws !== st.lastTotalClusterDraws || input.force === true;
   st.drawArgsAndVisBuf = gpuSceneEnsureStorageBuf(device, st.drawArgsAndVisBuf, "gosx-gpusecene-draw-args-vis", drawArgsBytes, GPUBufferUsage.INDIRECT | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC);
@@ -1429,7 +1459,7 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
   }
   const sky = frame.skyColor || [0.42, 0.62, 0.92], ground = frame.groundColor || [0.14, 0.12, 0.10];
   f32.set([sky[0], sky[1], sky[2], frame.iblStrength ?? 1.0, ground[0], ground[1], ground[2], frame.envIntensity ?? 1.0,
-    frame.hasShadowMap ? 1.0 : 0.0, frame.shadowStrength ?? 1.0, frame.shadowBias ?? 0.002, frame.hasVSM ? 1.0 : 0.0], 132);
+    frame.swThresholdPx ?? 0.0, frame.shadowStrength ?? 1.0, frame.swCapacity ?? 0.0, frame.hasVSM ? 1.0 : 0.0], 132);
   for (let i = 0; i < 16; i++) f32[144 + i] = frame.shadowMatrix ? (frame.shadowMatrix[i] ?? (i % 5 === 0 ? 1 : 0)) : (i % 5 === 0 ? 1 : 0);
   device.queue.writeBuffer(targetBuf, 0, buf);
 }
@@ -1456,6 +1486,10 @@ function gpuSceneRunCullPhase(st: any, encoder: any, frame: GPUSceneCullFrameInp
     clear((st.drawArgsU32Offset + phase * st.maxDrawArgs * 5) * 4, st.maxDrawArgs * 5 * 4);
   }
 
+  if (phase === 0) {
+    device.queue.writeBuffer(st.drawArgsAndVisBuf, 48, new Uint32Array(4));
+    device.queue.writeBuffer(st.drawArgsAndVisBuf, (st.drawArgsU32Offset + st.maxDrawArgs * 10) * 4, new Uint32Array([0, 1, 1]));
+  }
   const uniformTarget = phase === 0 ? st.viewUniformBuf : st.viewUniformBufLate;
   gpuSceneWriteViewUniforms(st, frame, phase, uniformTarget);
   const cullBG = st.cullBG || (st.cullBG = []);
@@ -1544,33 +1578,102 @@ function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
   }
 }
 
+// The material fields the visibility buffer draws correctly: the ones its shader
+// reads, the ones that only route the draw, and parameters that do nothing
+// without a field outside this list. Any other field that is set keeps the mesh
+// in the forward pass, so a new material setting is never silently dropped.
+const GPU_SCENE_MATERIAL_FIELDS = new Set((
+  "color baseColor emissive emissiveColor roughness metalness metallic ior clearcoat clearcoatRoughness unlit flags doubleSided " +
+  "albedoTex normalTex mrTex " +
+  "kind materialKind key name id label revision materialRevision wireframe shaderData _blendModeDerived _renderPassDerived " +
+  "opacity blendMode renderPass alphaMode transparent alphaCutoff transmission " +
+  "normalScale normalUVScale occlusionStrength occlusionTexCoord emissiveTexCoord clearcoatNormalScale sheenColor sheenRoughness " +
+  "diffuseTransmissionColor dispersion thickness attenuationDistance attenuationColor iridescenceIOR iridescenceThicknessMin " +
+  "iridescenceThicknessMax anisotropyRotation dashSize gapSize parallaxScale customUniforms shaderLayout " +
+  "specularIntensity specularColor"
+).split(" "));
+const GPU_SCENE_MATERIAL_KINDS = new Set(["", "flat", "standard", "matte", "ghost", "glass", "glow"]);
+
+function gpuSceneMaterialNeedsForward(mat: any): boolean {
+  if (!GPU_SCENE_MATERIAL_KINDS.has(String(mat.kind || "").toLowerCase())) return true;
+  if (mat.specularIntensity != null && Number(mat.specularIntensity) !== 1) return true;
+  if (mat.specularColor != null && mat.specularColor !== "" &&
+    !(Array.isArray(mat.specularColor) && mat.specularColor.every((c: any) => Number(c) === 1))) return true;
+  for (const key in mat) {
+    if (mat[key] && !GPU_SCENE_MATERIAL_FIELDS.has(key)) return true;
+  }
+  return false;
+}
+
+function gpuSceneUsesCustomShader(obj: any, mat: any): boolean {
+  if (obj && (obj.selena || obj.selenaShader || obj.surface || obj.customShader || obj.shaderName)) return true;
+  return Boolean(mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.customFragmentWGSL || mat.customVertexWGSL ||
+    mat.shader || mat.shaderName || mat.shaderBackend || mat.detail));
+}
+
+// Texture maps and these lobes exist only in the forward shader.
+function gpuSceneUsesMapsOrLobes(mat: any): boolean {
+  if (!mat) return false;
+  const maps = ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"];
+  if (maps.some(key => typeof mat[key] === "string" && mat[key])) return true;
+  if (mat.anisotropy !== undefined && Number(mat.anisotropy) !== 0) return true;
+  return Number(mat.sheen) > 0 || Number(mat.iridescence) > 0 || Number(mat.rimStrength) > 0;
+}
+
+function gpuSceneBlendMode(obj: any, mat: any): string {
+  return String((obj && (obj.renderPass || obj.blendMode)) || (mat && (mat.renderPass || mat.blendMode)) || (mat && mat.alphaMode) || "opaque").toLowerCase();
+}
+
+function gpuSceneIsSeeThrough(blend: string, mat: any): boolean {
+  if (blend === "alpha" || blend === "blend") return true;
+  if (!mat) return false;
+  const opacity = typeof mat.opacity === "number" ? mat.opacity
+    : Array.isArray(mat.baseColor) && typeof mat.baseColor[3] === "number" ? mat.baseColor[3] : 1;
+  return Number(mat.alphaCutoff) > 0 || mat.transparent === true || Number(mat.transmission) > 0 || opacity < 0.999;
+}
+
 function gpuSceneClassifyDrawMaterial(obj: any, mat: any): "alpha" | "additive" | "selena" | "opaque" {
-  if ((obj && (obj.selena || obj.selenaShader || obj.surface || obj.customShader || obj.shaderName)) ||
-    (mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.customFragmentWGSL || mat.customVertexWGSL || mat.shader || mat.shaderName || mat.shaderBackend || mat.detail))) {
-    return "selena";
-  }
-  const blend = String((obj && (obj.renderPass || obj.blendMode)) || (mat && (mat.renderPass || mat.blendMode)) || (mat && mat.alphaMode) || "opaque").toLowerCase();
+  if (gpuSceneUsesCustomShader(obj, mat) || gpuSceneUsesMapsOrLobes(mat)) return "selena";
+  const blend = gpuSceneBlendMode(obj, mat);
   if (blend === "additive") return "additive";
-  const opacity = mat && typeof mat.opacity === "number" ? mat.opacity : (mat && Array.isArray(mat.baseColor) && typeof mat.baseColor[3] === "number" ? mat.baseColor[3] : 1);
-  if (blend === "alpha" || blend === "blend" || (mat && Number(mat.alphaCutoff) > 0) || (mat && mat.transparent === true) || (mat && Number(mat.transmission) > 0) || opacity < 0.999) {
-    return "alpha";
-  }
-  return "opaque";
+  if (gpuSceneIsSeeThrough(blend, mat)) return "alpha";
+  return mat && gpuSceneMaterialNeedsForward(mat) ? "selena" : "opaque";
+}
+
+// The bundle authors colors as CSS strings. Shading wants linear values, as
+// the forward renderer converts them.
+function gpuSceneLinearColor(value: any): [number, number, number] | null {
+  if (typeof value !== "string") return null;
+  const parse = (window as any).__gosx_scene3d_api?.sceneColorRGBA;
+  const hex = /^#([0-9a-f]{6})$/i.exec(value.trim());
+  const rgba = parse ? parse(value, [0.8, 0.8, 0.8, 1])
+    : hex ? [0, 2, 4].map(at => parseInt(hex[1]!.slice(at, at + 2), 16) / 255) : null;
+  if (!rgba) return null;
+  const linear = (c: number) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  return [linear(rgba[0]), linear(rgba[1]), linear(rgba[2])];
 }
 
 function gpuSceneToMaterial(mat: any): GPUSceneMaterialInput {
   if (!mat || typeof mat !== "object") return {};
+  const linear = gpuSceneLinearColor(mat.color);
   const bc: [number, number, number, number] = Array.isArray(mat.baseColor)
     ? [Number(mat.baseColor[0] ?? 1), Number(mat.baseColor[1] ?? 1), Number(mat.baseColor[2] ?? 1), Number(mat.baseColor[3] ?? 1)]
-    : Array.isArray(mat.color) ? [Number(mat.color[0] ?? 1), Number(mat.color[1] ?? 1), Number(mat.color[2] ?? 1), Number(mat.opacity ?? 1)] : [1, 1, 1, Number(mat.opacity ?? 1)];
+    : Array.isArray(mat.color) ? [Number(mat.color[0] ?? 1), Number(mat.color[1] ?? 1), Number(mat.color[2] ?? 1), Number(mat.opacity ?? 1)]
+    : linear ? [...linear, Number(mat.opacity ?? 1)] : [1, 1, 1, Number(mat.opacity ?? 1)];
+  // A numeric emissive is a strength for emissiveColor, or for the base color.
+  const glow = typeof mat.emissive === "number" ? mat.emissive : 0;
+  const glowColor = Array.isArray(mat.emissiveColor) ? mat.emissiveColor : bc;
   const em: [number, number, number] = Array.isArray(mat.emissive)
-    ? [Number(mat.emissive[0] ?? 0), Number(mat.emissive[1] ?? 0), Number(mat.emissive[2] ?? 0)] : [0, 0, 0];
+    ? [Number(mat.emissive[0] ?? 0), Number(mat.emissive[1] ?? 0), Number(mat.emissive[2] ?? 0)]
+    : [glow * Number(glowColor[0] ?? 0), glow * Number(glowColor[1] ?? 0), glow * Number(glowColor[2] ?? 0)];
+  const unlit = mat.unlit || mat.kind === "flat" || mat.materialKind === "flat";
   return {
     baseColor: bc, emissive: em, roughness: typeof mat.roughness === "number" ? mat.roughness : 0.5,
     metallic: typeof mat.metallic === "number" ? mat.metallic : (typeof mat.metalness === "number" ? mat.metalness : 0),
     ior: typeof mat.ior === "number" ? mat.ior : 1.5, clearcoat: typeof mat.clearcoat === "number" ? mat.clearcoat : 0,
     clearcoatRoughness: typeof mat.clearcoatRoughness === "number" ? mat.clearcoatRoughness : 0.1,
-    albedoTex: Number(mat.albedoTex || 0), normalTex: Number(mat.normalTex || 0), mrTex: Number(mat.mrTex || 0), flags: Number(mat.flags || 0),
+    albedoTex: Number(mat.albedoTex || 0), normalTex: Number(mat.normalTex || 0), mrTex: Number(mat.mrTex || 0),
+    flags: (Number(mat.flags || 0) | (unlit ? 1 : 0)) >>> 0,
   };
 }
 
@@ -1617,12 +1720,26 @@ function gpuSceneBuildMeshlets(opts: {
   positions: ArrayLike<number>; normals?: ArrayLike<number>; indices: ArrayLike<number>;
   indexStart: number; indexCount: number; vertexBase: number; vertexCount: number;
   materialId: number; outIndexPool: number[]; outMeshlets: GPUSceneMeshletInput[];
+  // The scene's meshlet limits. A meshlet holds at most 64 triangles.
+  maxTriangles?: number; maxVertices?: number;
 }) {
   const firstMeshlet = opts.outMeshlets.length;
   const totalTris = Math.floor(opts.indexCount / 3);
   const boxAll = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
-  for (let tStart = 0; tStart < totalTris; tStart += 64) {
-    const tCount = Math.min(64, totalTris - tStart);
+  const maxTris = Math.max(1, Math.min(64, Math.floor(Number(opts.maxTriangles) || 64)));
+  const maxVerts = Number(opts.maxVertices) >= 3 ? Math.floor(Number(opts.maxVertices)) : Infinity;
+  const used = new Set<number>();
+  for (let tStart = 0, tCount = 0; tStart < totalTris; tStart += tCount) {
+    tCount = Math.min(maxTris, totalTris - tStart);
+    if (maxVerts < tCount * 3) {
+      used.clear();
+      let fit = 0;
+      for (; fit < tCount; fit++) {
+        for (let corner = 0; corner < 3; corner++) used.add(Number(opts.indices[opts.indexStart + (tStart + fit) * 3 + corner]));
+        if (used.size > maxVerts) break;
+      }
+      tCount = Math.max(1, fit);
+    }
     const mIndexOffset = opts.outIndexPool.length;
     const box = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
     let nxSum = 0, nySum = 0, nzSum = 0;
@@ -1694,6 +1811,32 @@ function gpuSceneResolveInlineGeom(obj: any): any {
   return { ...obj, _gosxVisSource: obj, positions, normals: obj.normals || g?.normals, uvs: obj.uvs || g?.uvs, tangents: obj.tangents || g?.tangents, indices: obj.indices || g?.indices };
 }
 
+function gpuSceneSlice(data: any, start: number, end: number): any {
+  return data ? (data.subarray ? data.subarray(start, end) : data.slice(start, end)) : undefined;
+}
+
+// A record without a model matrix was baked by the scene core: its place is in
+// the bundle's world-space streams, and its own vertices are still local.
+function gpuSceneWorldSlice(bundle: any, obj: any): any {
+  if (obj.directVertices || obj.modelMatrix || obj.model || obj.transform) return null;
+  const world = bundle.worldMeshPositions;
+  const start = Math.max(0, Number(obj.vertexOffset) | 0), count = Math.max(0, Number(obj.vertexCount) | 0);
+  if (!world || obj.vertexOffset === undefined || count < 3 || world.length < (start + count) * 3) return null;
+  const local = obj.vertices;
+  return {
+    ...obj, _gosxVisSource: obj, meshGeometry: null, geometry: null,
+    positions: gpuSceneSlice(world, start * 3, (start + count) * 3),
+    normals: gpuSceneSlice(bundle.worldMeshNormals, start * 3, (start + count) * 3),
+    uvs: gpuSceneSlice(bundle.worldMeshUVs, start * 2, (start + count) * 2),
+    tangents: gpuSceneSlice(bundle.worldMeshTangents, start * 4, (start + count) * 4),
+    indices: gpuSceneSequentialIndices(count),
+    // The same immutable source under the same transform bakes the same slice.
+    _gosxVisToken: local?.immutable === true && obj._worldBakedMatrix
+      ? [local, local.positions, obj.geometryRevision ?? local.revision, ...Array.from(obj._worldBakedMatrix as ArrayLike<number>)]
+      : null,
+  };
+}
+
 function gpuSceneCollectInlineMeshes(ctx: any, meshObjects: any[], rawMats: any[], gpuMaterials: GPUSceneMaterialInput[], fallbackDraws: GPUSceneFallbackDraws): GPUSceneExtractedBundle | null {
   const perObjMeshes: any[] = [];
   for (let i = 0; i < meshObjects.length; i++) {
@@ -1707,32 +1850,171 @@ function gpuSceneCollectInlineMeshes(ctx: any, meshObjects: any[], rawMats: any[
 
 function gpuScenePushBundleObject(
   ctx: any, bundle: any, obj: any, rawMats: any[], fallbackDraws: GPUSceneFallbackDraws,
-  eligible: Array<{ obj: any; matId: number; vStart: number; vCount: number; iStart: number; iCount: number; idxArr: ArrayLike<number>; model: ArrayLike<number> }>,
-  gpuMaterials: GPUSceneMaterialInput[]
-): GPUSceneExtractedBundle | null {
+  pooled: any[], inline: any[]
+): null {
   if (!obj || obj.visible === false || obj.viewCulled === true) return null;
   const matId = Math.max(0, (obj.materialIndex ?? obj.materialId ?? 0) | 0);
   const matKind = gpuSceneClassifyDrawMaterial(obj, rawMats[matId]);
   if (matKind !== "opaque") { if (!ctx.drawList || matKind === "selena") gpuScenePushFallback(fallbackDraws, matKind, obj); return null; }
-  const topologyOk = (!obj.topology || obj.topology === "triangle-list") && obj.nonIndexed !== true;
-  if (!topologyOk || obj.skinned || obj._gosxWGPUElioSkinOutputBuffer || obj.morphTargets || obj._crowdBatch || obj._crowdSkin || obj.cutaway) { gpuScenePushFallback(fallbackDraws, "nonIndexed", obj); return null; }
+  const topologyOk = !obj.topology || obj.topology === "triangle-list";
+  if (!topologyOk || gpuSceneMeshRequiresForwardDraw(obj, rawMats[matId])) { gpuScenePushFallback(fallbackDraws, "nonIndexed", obj); return null; }
   const totalWorldVerts = Math.floor(bundle.worldMeshPositions.length / 3);
   const vStart = Math.max(0, Number(obj.vertexOffset ?? obj.offset ?? obj.vertexStart ?? obj.baseVertex ?? 0) | 0);
   const vCount = Math.max(0, Number(obj.vertexCount ?? obj.count ?? (totalWorldVerts - vStart)) | 0);
   const iStart = Math.max(0, Number(obj.indexOffset ?? obj.indexStart ?? obj.firstIndex ?? 0) | 0);
   const iCount = Math.max(0, Number(obj.indexCount ?? 0) | 0);
-  const indices: ArrayLike<number> | undefined = bundle.worldMeshIndices;
+  const indices: any = bundle.worldMeshIndices;
   const effICount = indices && iCount < 3 && bundle.meshObjects.length === 1 && iStart === 0 && vStart === 0 ? indices.length : iCount;
   const model = obj.modelMatrix || obj.model || obj.transform || GPU_SCENE_IDENTITY_MAT4;
-  if (indices && effICount >= 3) { eligible.push({ obj, matId, vStart, vCount: Math.max(vCount, totalWorldVerts - vStart), iStart, iCount: effICount, idxArr: indices, model }); return null; }
-  const inlineObj = gpuSceneResolveInlineGeom(obj);
-  if (inlineObj) { const inlineRes = gpuSceneExtractFromMeshes(ctx, [inlineObj], rawMats, gpuMaterials, fallbackDraws); return inlineRes && eligible.length === 0 ? inlineRes : null; }
-  if (vCount >= 3) { const seq = gpuSceneSequentialIndices(vCount); if (seq.length >= 3) eligible.push({ obj, matId, vStart, vCount, iStart: 0, iCount: seq.length, idxArr: seq, model }); return null; }
+  // A packed bundle: ranges into shared vertex and index streams.
+  const pool = (start: number, end: number, idx: any) => ({
+    ...obj, _gosxVisSource: obj, meshGeometry: null, geometry: null, model,
+    positions: gpuSceneSlice(bundle.worldMeshPositions, start * 3, end * 3),
+    normals: gpuSceneSlice(bundle.worldMeshNormals, start * 3, end * 3),
+    uvs: gpuSceneSlice(bundle.worldMeshUVs, start * 2, end * 2),
+    tangents: gpuSceneSlice(bundle.worldMeshTangents, start * 4, end * 4),
+    indices: idx,
+  });
+  if (indices && effICount >= 3) {
+    pooled.push(pool(vStart, Math.max(vStart + vCount, totalWorldVerts), gpuSceneSlice(indices, iStart, iStart + effICount)));
+    return null;
+  }
+  const mesh = gpuSceneWorldSlice(bundle, obj) || gpuSceneResolveInlineGeom(obj);
+  if (mesh) { inline.push(mesh); return null; }
+  if (vCount >= 3) { inline.push(pool(vStart, vStart + vCount, gpuSceneSequentialIndices(vCount))); return null; }
   gpuScenePushFallback(fallbackDraws, "nonIndexed", obj);
   return null;
 }
 
-let gpuSceneBundleExtractCache: { positions: any; indices: any; geometryHash: any; result: GPUSceneExtractedBundle } | null = null;
+// Meshlets, packed vertices and the index pool depend only on mesh geometry.
+// Each renderer keeps them per mesh, and keeps them in its pool while the mesh
+// is hidden or culled, so that only the instance list changes. A mesh is rebuilt
+// when its geometry changes. Arrays the scene core marks immutable are
+// recognised by identity; other arrays by their contents, unless the caller
+// vouches for them with geometryDirty false or a geometryHash.
+interface GPUSceneBuiltMesh {
+  key: unknown;
+  token: unknown[] | null;
+  sources: Array<ArrayLike<number> | undefined> | null;
+  vertexCount: number;
+  indexCount: number;
+  meshHash: string;
+  explicitHash: string | null;
+  vouched: boolean;
+  vertexPool: Uint8Array;
+  indices: Uint32Array;
+  meshlets: GPUSceneMeshletInput[];
+  boundsCenter: [number, number, number];
+  boundsRadius: number;
+}
+
+interface GPUSceneGeometryState {
+  meshes: Map<unknown, GPUSceneBuiltMesh>;
+  resident: Map<GPUSceneBuiltMesh, number>; // mesh -> its first meshlet in the pool
+  pool: { vertexPool: Uint8Array; indexPool: Uint32Array; meshlets: GPUSceneMeshletInput[]; geometryHash: string } | null;
+  revision: number;
+  explicit?: string | null;
+}
+
+const gpuSceneGeometryCache = new WeakMap<object, GPUSceneGeometryState>();
+const gpuSceneDefaultOwner = {};
+const gpuSceneExtractCounts = { meshletBuilds: 0, meshletReuses: 0 };
+// The shading passes take the material from the instance for this meshlet id, so
+// a recoloured object keeps its meshlets. Meshlet hierarchies name their own.
+const GPU_SCENE_INSTANCE_MATERIAL = 0xffffffff;
+
+function gpuSceneSameContents(a: ArrayLike<number> | undefined, b: ArrayLike<number> | undefined): boolean {
+  if (!a || !b) return a === b;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// The identity of one mesh's geometry when the scene core promises that the
+// arrays never change in place.
+function gpuSceneMeshToken(mesh: any): unknown[] | null {
+  if (mesh._gosxVisToken !== undefined) return mesh._gosxVisToken;
+  const v = mesh.vertices;
+  return v && v.immutable === true
+    // Generated indices are new arrays each frame, so only authored ones count.
+    ? [mesh.positions, mesh.normals, mesh.uvs, mesh.tangents, v.indices, mesh.geometryRevision ?? v.revision]
+    : null;
+}
+
+function gpuSceneBuiltMesh(ctx: any, state: GPUSceneGeometryState, key: unknown, mesh: any, indices: ArrayLike<number>): GPUSceneBuiltMesh {
+  const vertexCount = Math.floor(mesh.positions.length / 3);
+  const explicitHash = gpuSceneExplicitHash(ctx.geometryHash);
+  const vouched = ctx.geometryDirty === false;
+  const token = gpuSceneMeshToken(mesh);
+  const maxTriangles = ctx.options?.meshletMaxTriangles, maxVertices = ctx.options?.meshletMaxVertices;
+  // A change of meshlet limits rebuilds, like a change of geometry.
+  const meshHash = [mesh.geometryHash ?? "", maxTriangles ?? "", maxVertices ?? ""].join("/");
+  const cached = state.meshes.get(key);
+  const sources = [mesh.positions, mesh.normals, mesh.uvs, mesh.tangents, indices];
+  if (cached && ctx.geometryDirty !== true && cached.vertexCount === vertexCount && cached.indexCount === indices.length &&
+    cached.meshHash === meshHash && cached.explicitHash === explicitHash && (!vouched || cached.vouched) &&
+    (explicitHash !== null || vouched ||
+      (token && cached.token ? token.every((value, i) => value === cached.token![i])
+        : Boolean(cached.sources) && sources.every((source, i) => gpuSceneSameContents(source, cached.sources![i]))))) {
+    gpuSceneExtractCounts.meshletReuses++;
+    return cached;
+  }
+  gpuSceneExtractCounts.meshletBuilds++;
+  const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  const meshlets: GPUSceneMeshletInput[] = [], indexList: number[] = [];
+  const bounds = gpuSceneBuildMeshlets({
+    positions: mesh.positions, normals: mesh.normals, indices, indexStart: 0, indexCount: indices.length,
+    vertexBase: 0, vertexCount, materialId: GPU_SCENE_INSTANCE_MATERIAL, outIndexPool: indexList, outMeshlets: meshlets,
+    maxTriangles, maxVertices,
+  });
+  const built: GPUSceneBuiltMesh = {
+    key, token, vertexCount, indexCount: indices.length, meshHash, explicitHash, vouched,
+    sources: token ? null : sources.map((source) => source && Float64Array.from(source)),
+    vertexPool: api.packGPUVertexPool(mesh.positions, mesh.normals, mesh.uvs, mesh.tangents, 0) as Uint8Array,
+    indices: new Uint32Array(indexList), meshlets,
+    boundsCenter: bounds.boundsCenter, boundsRadius: bounds.boundsRadius,
+  };
+  state.meshes.set(key, built);
+  return built;
+}
+
+// Joins the meshes into one vertex pool, index pool and meshlet list. The pool
+// stays as it is while it already holds every mesh of this frame.
+function gpuSceneGeometryPool(ctx: any, state: GPUSceneGeometryState, frame: GPUSceneBuiltMesh[]) {
+  const active = new Set(frame);
+  if (state.pool && frame.every((mesh) => state.resident.has(mesh))) return state.pool;
+  let hidden = [...state.resident.keys()].filter((mesh) => !active.has(mesh) && state.meshes.get(mesh.key) === mesh);
+  const vertices = (list: GPUSceneBuiltMesh[]) => list.reduce((sum, mesh) => sum + mesh.vertexCount, 0);
+  if (vertices(hidden) > vertices([...active])) {
+    for (const mesh of hidden) state.meshes.delete(mesh.key);
+    hidden = [];
+  }
+  const meshes = [...hidden, ...active];
+  const vertexPool = new Uint8Array(meshes.reduce((sum, mesh) => sum + mesh.vertexPool.length, 0));
+  const indexPool = new Uint32Array(meshes.reduce((sum, mesh) => sum + mesh.indices.length, 0));
+  const meshlets: GPUSceneMeshletInput[] = [];
+  state.resident = new Map();
+  let vertexBase = 0, indexBase = 0, byteBase = 0;
+  for (const mesh of meshes) {
+    state.resident.set(mesh, meshlets.length);
+    vertexPool.set(mesh.vertexPool, byteBase);
+    for (let i = 0; i < mesh.indices.length; i++) indexPool[indexBase + i] = mesh.indices[i]! + vertexBase;
+    for (const m of mesh.meshlets) meshlets.push({ ...m, vertexOffset: vertexBase >>> 0, indexOffset: (m.indexOffset + indexBase) >>> 0 });
+    vertexBase += mesh.vertexCount; indexBase += mesh.indices.length; byteBase += mesh.vertexPool.length;
+  }
+  const explicit = gpuSceneExplicitHash(ctx.geometryHash);
+  state.revision++;
+  // A second pool under one explicit hash must still reach the GPU.
+  const geometryHash = explicit === null ? "meshlets:" + state.revision : explicit === state.explicit ? explicit + "#" + state.revision : explicit;
+  state.explicit = explicit;
+  state.pool = { vertexPool, indexPool, meshlets, geometryHash };
+  return state.pool;
+}
+
+// flags bit 31 tells the shading pass that the object receives shadows.
+function gpuSceneInstanceFlags(object: any): number {
+  return ((Number(object.flags || 0) & 0x7fffffff) | (object.receiveShadow ? 0x80000000 : 0)) >>> 0;
+}
 
 function gpuSceneExtractFromBundle(
   ctx: any,
@@ -1743,125 +2025,52 @@ function gpuSceneExtractFromBundle(
 ): GPUSceneExtractedBundle | null {
   if (!bundle || !Array.isArray(bundle.meshObjects)) return null;
   if (!bundle.worldMeshPositions) return gpuSceneCollectInlineMeshes(ctx, bundle.meshObjects, rawMats, gpuMaterials, fallbackDraws);
-  const positions: ArrayLike<number> = bundle.worldMeshPositions;
-  const indicesKey = bundle.worldMeshIndices;
-  const geometryHashKey = ctx.geometryHash;
-  const cached = gpuSceneBundleExtractCache;
-  const normals: ArrayLike<number> | undefined = bundle.worldMeshNormals;
-  const eligible: Array<{ obj: any; matId: number; vStart: number; vCount: number; iStart: number; iCount: number; idxArr: ArrayLike<number>; model: ArrayLike<number> }> = [];
-  for (let i = 0; i < bundle.meshObjects.length; i++) {
-    const inlineEarly = gpuScenePushBundleObject(ctx, bundle, bundle.meshObjects[i], rawMats, fallbackDraws, eligible, gpuMaterials);
-    if (inlineEarly) return inlineEarly;
-  }
-  if (eligible.length === 0) return null;
-
-  const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
-  const vertexPool = cached && cached.positions === positions && cached.indices === indicesKey && cached.geometryHash === geometryHashKey
-    ? cached.result.uploadInput.vertexPool
-    : api.packGPUVertexPool(positions, normals, bundle.worldMeshUVs, bundle.worldMeshTangents, 0);
-  const instances: GPUSceneInstanceInput[] = [];
-  const meshlets: GPUSceneMeshletInput[] = [];
-  const indexPoolList: number[] = [];
-  for (let i = 0; i < eligible.length; i++) {
-    const item = eligible[i]!;
-    const built = gpuSceneBuildMeshlets({
-      positions, normals, indices: item.idxArr, indexStart: item.iStart, indexCount: item.iCount,
-      vertexBase: item.vStart, vertexCount: item.vCount, materialId: item.matId, outIndexPool: indexPoolList, outMeshlets: meshlets,
-    });
-    instances.push({
-      model: item.model, boundsCenter: built.boundsCenter, boundsRadius: built.boundsRadius,
-      firstMeshlet: built.firstMeshlet, meshletCount: built.meshletCount, materialId: item.matId, flags: Number(item.obj.flags || 0),
-    });
-  }
-  fallbackDraws.opaqueVisCount = instances.length;
-  fallbackDraws.coveredDraws = eligible.map(item => item.obj);
-  const indexPool = new Uint32Array(indexPoolList);
-  const explicitHash = gpuSceneExplicitHash(ctx.geometryHash);
-  const geomHash = cached && cached.positions === positions && cached.indices === indicesKey && cached.geometryHash === geometryHashKey
-    ? cached.result.geometryHash
-    : explicitHash !== null ? explicitHash : "bundle:" + gpuSceneHashPackedGeometry(vertexPool, gpuSceneIndexBytes(indexPool), api.packGPUMeshletDescs(meshlets));
-  const result: GPUSceneExtractedBundle = {
-    uploadInput: {
-      vertexPool, indexPool, meshlets, instances, materials: gpuMaterials, geometryHash: geomHash,
-      geometryDirty: ctx.geometryDirty, instancesDirty: ctx.instancesDirty, materialsDirty: ctx.materialsDirty,
-    },
-    fallbackDraws,
-    geometryHash: geomHash,
-  };
-  gpuSceneBundleExtractCache = { positions, indices: indicesKey, geometryHash: geometryHashKey, result };
-  return result;
+  const pooled: any[] = [], inline: any[] = [];
+  for (let i = 0; i < bundle.meshObjects.length; i++) gpuScenePushBundleObject(ctx, bundle, bundle.meshObjects[i], rawMats, fallbackDraws, pooled, inline);
+  const meshes = pooled.concat(inline);
+  return meshes.length > 0 ? gpuSceneExtractFromMeshes(ctx, meshes, rawMats, gpuMaterials, fallbackDraws) : null;
 }
 
-function gpuSceneWriteVertexAttrs(
-  mesh: any,
-  vBase: number,
-  vCount: number,
-  posOut: Float32Array,
-  normOut: Float32Array,
-  uvOut: Float32Array,
-  tanOut: Float32Array
-): void {
-  const p = mesh.positions, n = mesh.normals, u = mesh.uvs, t = mesh.tangents;
-  for (let v = 0; v < vCount; v++) {
-    const gv = vBase + v;
-    const i3 = gv * 3, v3 = v * 3;
-    posOut[i3] = Number(p[v3] || 0);
-    posOut[i3 + 1] = Number(p[v3 + 1] || 0);
-    posOut[i3 + 2] = Number(p[v3 + 2] || 0);
-    if (n) {
-      normOut[i3] = Number(n[v3] || 0);
-      normOut[i3 + 1] = Number(n[v3 + 1] || 1);
-      normOut[i3 + 2] = Number(n[v3 + 2] || 0);
-    } else {
-      normOut[i3 + 1] = 1;
-    }
-    const i2 = gv * 2, v2 = v * 2;
-    if (u) {
-      uvOut[i2] = Number(u[v2] || 0);
-      uvOut[i2 + 1] = Number(u[v2 + 1] || 0);
-    }
-    const i4 = gv * 4, v4 = v * 4;
-    if (t) {
-      tanOut[i4] = Number(t[v4] || 1);
-      tanOut[i4 + 1] = Number(t[v4 + 1] || 0);
-      tanOut[i4 + 2] = Number(t[v4 + 2] || 0);
-      tanOut[i4 + 3] = Number(t[v4 + 3] || 1);
-    } else {
-      tanOut[i4] = 1;
-      tanOut[i4 + 3] = 1;
-    }
-  }
+function gpuSceneDeterminantSign(m: ArrayLike<number> | undefined): number {
+  return m ? Math.sign(m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[4]! * (m[1]! * m[10]! - m[2]! * m[9]!) +
+    m[8]! * (m[1]! * m[6]! - m[2]! * m[5]!)) : 1;
 }
 
-function gpuSceneMeshRequiresForwardDraw(mesh: any): boolean {
-  return mesh.nonIndexed || mesh.skinned || mesh._gosxWGPUElioSkinOutputBuffer ||
-    mesh.morphTargets || mesh._crowdBatch || mesh._crowdSkin || mesh.cutaway;
+// The raster passes cull back faces, assume counterclockwise front faces and
+// draw fixed positions. Everything else stays in the forward pass.
+function gpuSceneMeshRequiresForwardDraw(mesh: any, material: any): boolean {
+  return Boolean(mesh.nonIndexed || mesh.skinned || mesh.skin || mesh._gosxWGPUElioSkinOutputBuffer ||
+    mesh.morphTargets || mesh.computedMorph || mesh.vertices?.dynamic || mesh._crowdBatch || mesh._crowdSkin ||
+    mesh.cutaway || mesh.cut || mesh.wind || mesh.texture || mesh.overlay || mesh.depthWrite === false ||
+    mesh.doubleSided || mesh.kind === "sprite" || material?.doubleSided || material?.kind === "sprite" ||
+    gpuSceneDeterminantSign(mesh.modelMatrix || mesh.model) < 0);
 }
 
 function gpuSceneFilterMeshEntry(
   mesh: any,
   rawMats: any[],
   fallbackDraws: GPUSceneFallbackDraws
-): { mesh: any; matId: number; vCount: number; indices: ArrayLike<number> } | null {
+): { mesh: any; matId: number; indices: ArrayLike<number> } | null {
   if (!mesh || mesh.visible === false) return null;
+  const source = mesh._gosxVisSource || mesh;
   const matId = Math.max(0, (mesh.materialId ?? mesh.materialIndex ?? 0) | 0);
-  const matKind = gpuSceneClassifyDrawMaterial(mesh, mesh.material || rawMats[matId]);
+  const material = mesh.material || rawMats[matId];
+  const matKind = gpuSceneClassifyDrawMaterial(mesh, material);
   if (matKind !== "opaque") {
-    gpuScenePushFallback(fallbackDraws, matKind, mesh);
+    gpuScenePushFallback(fallbackDraws, matKind, source);
     return null;
   }
   const geomObj = mesh.meshGeometry || (mesh.vertices && !Array.isArray(mesh.vertices) && !ArrayBuffer.isView(mesh.vertices) ? mesh.vertices : null) || mesh.geometry || null;
   const p = mesh.positions || (geomObj && geomObj.positions) || ((Array.isArray(mesh.vertices) || ArrayBuffer.isView(mesh.vertices)) ? mesh.vertices : null);
   const rawIdx = mesh.indices || (geomObj && geomObj.indices);
   const topologyOk = !mesh.topology || mesh.topology === "triangle-list";
-  if (!p || p.length < 9 || !topologyOk || gpuSceneMeshRequiresForwardDraw(mesh)) {
-    gpuScenePushFallback(fallbackDraws, "nonIndexed", mesh);
+  if (!p || p.length < 9 || !topologyOk || gpuSceneMeshRequiresForwardDraw(mesh, material)) {
+    gpuScenePushFallback(fallbackDraws, "nonIndexed", source);
     return null;
   }
-  const vCount = Math.floor(p.length / 3);
-  const idx = (rawIdx && rawIdx.length >= 3) ? rawIdx : gpuSceneSequentialIndices(vCount);
+  const idx = (rawIdx && rawIdx.length >= 3) ? rawIdx : gpuSceneSequentialIndices(Math.floor(p.length / 3));
   if (!idx || idx.length < 3) {
-    gpuScenePushFallback(fallbackDraws, "nonIndexed", mesh);
+    gpuScenePushFallback(fallbackDraws, "nonIndexed", source);
     return null;
   }
   const normalizedMesh = p === mesh.positions && idx === mesh.indices
@@ -1874,10 +2083,8 @@ function gpuSceneFilterMeshEntry(
       tangents: mesh.tangents || (geomObj && geomObj.tangents),
       indices: idx,
     };
-  return { mesh: normalizedMesh, matId, vCount, indices: idx };
+  return { mesh: normalizedMesh, matId, indices: idx };
 }
-
-const gpuSceneVertexPoolMemo = new WeakMap<any[], { vertexPool: Uint8Array; geomKey: string; explicitHash: string | null; eligibleMeshes: any[] }>();
 
 function gpuSceneExtractFromMeshes(
   ctx: any,
@@ -1886,72 +2093,73 @@ function gpuSceneExtractFromMeshes(
   gpuMaterials: GPUSceneMaterialInput[],
   fallbackDraws: GPUSceneFallbackDraws
 ): GPUSceneExtractedBundle | null {
-  if (ctx.geometryDirty === true || (ctx.geometryDirty !== false && ctx.geometryHash == null)) {
-    gpuSceneVertexPoolMemo.delete(meshes);
-  }
-  let totalVerts = 0, geomKey = "meshes:" + meshes.length;
-  const eligibleMeshes: Array<{ mesh: any; matId: number; vBase: number; vCount: number; indices: ArrayLike<number> }> = [];
+  const owner: object = ctx.owner || ctx.controller || gpuSceneDefaultOwner;
+  let state = gpuSceneGeometryCache.get(owner);
+  if (!state) gpuSceneGeometryCache.set(owner, state = { meshes: new Map(), resident: new Map(), pool: null, revision: 0 });
 
+  // A mesh too large for the pool's bindings stays forward by itself.
+  const device = ctx.device || ctx.resources?.device;
+  const byteLimit = Math.min(device?.limits?.maxStorageBufferBindingSize || 134217728, device?.limits?.maxBufferSize || 268435456);
+  let vertexBytes = 0, indexCount = 0;
+  const keys = new Set<unknown>();
+  const eligible: Array<{ mesh: any; matId: number; built: GPUSceneBuiltMesh }> = [];
+  const frame: GPUSceneBuiltMesh[] = [];
   for (let i = 0; i < meshes.length; i++) {
     const ok = gpuSceneFilterMeshEntry(meshes[i], rawMats, fallbackDraws);
     if (!ok) continue;
-    const vBase = totalVerts;
-    totalVerts += ok.vCount;
-    geomKey += "|" + ok.vCount + ":" + ok.indices.length + ":" + ok.matId + ":" + (ok.mesh.geometryHash ?? "");
-    eligibleMeshes.push({ mesh: ok.mesh, matId: ok.matId, vBase, vCount: ok.vCount, indices: ok.indices });
+    const mesh = ok.mesh;
+    // Retained meshes that share immutable vertices share their meshlets too.
+    const shared = mesh.vertices && mesh.vertices.immutable === true && mesh._gosxVisToken === undefined;
+    let key: unknown = shared ? mesh.vertices : mesh.id ?? i;
+    while (!shared && keys.has(key)) key = String(key) + "#" + i;
+    const firstUse = !keys.has(key);
+    keys.add(key);
+    const bytes = Math.floor(mesh.positions.length / 3) * 32;
+    if (firstUse && (vertexBytes + bytes > byteLimit || (indexCount + ok.indices.length) * 4 > byteLimit)) {
+      keys.delete(key);
+      gpuScenePushFallback(fallbackDraws, "nonIndexed", mesh._gosxVisSource || mesh);
+      gpuSceneWarnOnce("too-large", "Scene3D visibility buffer: mesh " + (mesh.id ?? i) + " does not fit a " + byteLimit + " byte buffer; the forward pass draws it.");
+      continue;
+    }
+    const built = firstUse ? gpuSceneBuiltMesh(ctx, state, key, mesh, ok.indices) : state.meshes.get(key)!;
+    if (firstUse) { vertexBytes += bytes; indexCount += ok.indices.length; frame.push(built); }
+    eligible.push({ mesh, matId: ok.matId, built });
   }
-  if (eligibleMeshes.length === 0) return null;
+  if (eligible.length === 0) return null;
+  for (const [key, built] of state.meshes) if (!keys.has(key) && !state.resident.has(built)) state.meshes.delete(key);
 
-  const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
-  const explicitHash = gpuSceneExplicitHash(ctx.geometryHash);
-  const memo = gpuSceneVertexPoolMemo.get(meshes);
-  const trustedVertexPool = ctx.geometryDirty === false || explicitHash !== null;
-  const memoHit = trustedVertexPool && memo !== undefined && ctx.geometryDirty !== true && memo.geomKey === geomKey && memo.explicitHash === explicitHash && memo.eligibleMeshes.length === eligibleMeshes.length && eligibleMeshes.every((item, idx) => memo.eligibleMeshes[idx] === item.mesh);
-  let vertexPool: Uint8Array;
-  if (memoHit) {
-    vertexPool = memo.vertexPool;
-  } else {
-    if (!trustedVertexPool) gpuSceneVertexPoolMemo.delete(meshes);
-    const posOut = new Float32Array(totalVerts * 3);
-    const normOut = new Float32Array(totalVerts * 3);
-    const uvOut = new Float32Array(totalVerts * 2);
-    const tanOut = new Float32Array(totalVerts * 4);
-    for (let i = 0; i < eligibleMeshes.length; i++) {
-      const item = eligibleMeshes[i]!;
-      gpuSceneWriteVertexAttrs(item.mesh, item.vBase, item.vCount, posOut, normOut, uvOut, tanOut);
-    }
-    vertexPool = api.packGPUVertexPool(posOut, normOut, uvOut, tanOut, 0) as Uint8Array;
-    if (trustedVertexPool) {
-      gpuSceneVertexPoolMemo.set(meshes, { vertexPool, geomKey, explicitHash, eligibleMeshes: eligibleMeshes.map(({ mesh }) => mesh) });
+  const pool = gpuSceneGeometryPool(ctx, state, frame);
+  const instances: GPUSceneInstanceInput[] = [];
+  for (const { mesh, matId, built } of eligible) {
+    const first = state.resident.get(built)!;
+    // Local meshlet ids have 14 bits, so a large mesh takes several instances.
+    for (let at = 0; at < built.meshlets.length; at += 0x3fff) {
+      instances.push({
+        model: mesh.model || mesh.modelMatrix || GPU_SCENE_IDENTITY_MAT4,
+        boundsCenter: built.boundsCenter, boundsRadius: built.boundsRadius,
+        firstMeshlet: first + at, meshletCount: Math.min(0x3fff, built.meshlets.length - at),
+        materialId: matId, flags: gpuSceneInstanceFlags(mesh),
+      });
     }
   }
-  const meshlets: GPUSceneMeshletInput[] = [], indexPoolList: number[] = [], instances: GPUSceneInstanceInput[] = [];
-  for (let i = 0; i < eligibleMeshes.length; i++) {
-    const item = eligibleMeshes[i]!, m = item.mesh;
-    const built = gpuSceneBuildMeshlets({
-      positions: m.positions, normals: m.normals, indices: item.indices, indexStart: 0, indexCount: item.indices.length,
-      vertexBase: 0, vertexCount: item.vCount, materialId: item.matId, outIndexPool: indexPoolList, outMeshlets: meshlets,
-    });
-    for (let k = built.firstMeshlet; k < meshlets.length; k++) meshlets[k]!.vertexOffset = item.vBase >>> 0;
-    for (let j = meshlets[built.firstMeshlet]!.indexOffset; j < indexPoolList.length; j++) indexPoolList[j] = (indexPoolList[j]! + item.vBase) >>> 0;
-    instances.push({
-      model: m.model || m.modelMatrix || GPU_SCENE_IDENTITY_MAT4, boundsCenter: built.boundsCenter, boundsRadius: built.boundsRadius,
-      firstMeshlet: built.firstMeshlet, meshletCount: built.meshletCount, materialId: item.matId, flags: Number(m.flags || 0),
-    });
-  }
-  const indexPool = new Uint32Array(indexPoolList);
-  const builtMeshlets = meshlets;
-  const fullGeomHash = explicitHash !== null ? explicitHash : geomKey + ":" + gpuSceneHashPackedGeometry(vertexPool, gpuSceneIndexBytes(indexPool), api.packGPUMeshletDescs(builtMeshlets));
   fallbackDraws.opaqueVisCount = instances.length;
-  fallbackDraws.coveredDraws = eligibleMeshes.map(({ mesh }) => mesh._gosxVisSource || mesh);
+  fallbackDraws.coveredDraws = eligible.map(({ mesh }) => mesh._gosxVisSource || mesh);
   return {
     uploadInput: {
-      vertexPool, indexPool, meshlets: builtMeshlets, instances, materials: gpuMaterials, geometryHash: fullGeomHash,
+      vertexPool: pool.vertexPool, indexPool: pool.indexPool, meshlets: pool.meshlets, instances, materials: gpuMaterials,
+      geometryHash: pool.geometryHash,
       geometryDirty: ctx.geometryDirty, instancesDirty: ctx.instancesDirty, materialsDirty: ctx.materialsDirty,
     },
     fallbackDraws,
-    geometryHash: fullGeomHash,
+    geometryHash: pool.geometryHash,
   };
+}
+
+const gpuSceneWarned = new Set<string>();
+function gpuSceneWarnOnce(code: string, message: string): void {
+  if (gpuSceneWarned.has(code)) return;
+  gpuSceneWarned.add(code);
+  console.warn(message);
 }
 
 function gpuSceneExtractSceneForVisBuffer(ctx: any): GPUSceneExtractedBundle {

@@ -345,7 +345,7 @@
   "../js/scene3d-webgpu-upload-costs.test.ts": 41,
   "../js/scene3d-wgsl-reserved-words.test.ts": 3,
   "../js/scene3d-work-measure.ts": 120,
-  "../js/scene3d-zoom.test.ts": 140,
+  "../js/scene3d-zoom.test.ts": 139,
   "../js/signal-batch-depth.mts": 22,
   "../js/signal-batch-page.mts": 22,
   "../js/signal-batch.bench.mts": 59,

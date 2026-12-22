@@ -339,6 +339,31 @@ func packBuiltinWGSL(code string) string {
 // regexEscape matches an escape in a RegExp literal, such as \b or \(.
 var regexEscape = regexp.MustCompile(`\\.`)
 
+// shaderIndentEdits removes the indentation of a generated kernel, whose names
+// stay as they are. Text around a substitution is not known here, so a literal
+// that has one ships as authored.
+func shaderIndentEdits(code []byte, literal *gotreesitter.Node, grammar *gotreesitter.Language) []shaderEdit {
+	for i := 0; i < int(literal.ChildCount()); i++ {
+		if literal.Child(i).Type(grammar) == "template_substitution" {
+			return nil
+		}
+	}
+	var edits []shaderEdit
+	for i := int(literal.StartByte()) + 1; i < int(literal.EndByte())-1; i++ {
+		if code[i] != '\n' {
+			continue
+		}
+		end := i + 1
+		for code[end] == ' ' || code[end] == '\t' {
+			end++
+		}
+		if end > i+1 {
+			edits = append(edits, shaderEdit{i + 1, end, ""})
+		}
+	}
+	return edits
+}
+
 func packBuiltinShaders(code string, wgsl bool) string {
 	grammar := grammars.TypescriptLanguage()
 	tree, err := gotreesitter.NewParser(grammar).Parse([]byte(code))
@@ -377,9 +402,18 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			pinReplacement(node.Child(i))
 		}
 	}
+	var edits []shaderEdit
 	var walk func(*gotreesitter.Node)
 	walk = func(node *gotreesitter.Node) {
 		kind := node.Type(grammar)
+		if kind == "pair" && wgsl {
+			key := node.ChildByFieldName("key", grammar)
+			value := node.ChildByFieldName("value", grammar)
+			if key != nil && value != nil && value.Type(grammar) == "template_string" &&
+				(key.Text(bytes) == "wgsl" || key.Text(bytes) == "glsl") {
+				edits = append(edits, shaderIndentEdits(bytes, value, grammar)...)
+			}
+		}
 		if kind == "call_expression" {
 			callee := node.ChildByFieldName("function", grammar)
 			arguments := node.ChildByFieldName("arguments", grammar)
@@ -410,7 +444,6 @@ func packBuiltinShaders(code string, wgsl bool) string {
 		}
 	}
 	walk(tree.RootNode())
-	var edits []shaderEdit
 	for _, constant := range constants {
 		var pieces []shaderPiece
 		var joined strings.Builder
@@ -498,7 +531,9 @@ func packBuiltinShaders(code string, wgsl bool) string {
 				if end+2 <= next && bytes[end] == '/' && bytes[end+1] == '/' && (end+2 == next || bytes[end+2] == ' ' || bytes[end+2] == '\t') {
 					keepComment := false
 					for _, span := range protected {
-						if end < span.end && next > span.start {
+						// A shorter argument is some JavaScript edit, such
+						// as a RegExp flag, not a comment this shader needs.
+						if span.end-span.start >= 4 && end < span.end && next > span.start {
 							keepComment = true
 							break
 						}

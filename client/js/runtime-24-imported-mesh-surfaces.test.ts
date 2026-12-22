@@ -906,8 +906,12 @@ test("early rigid imported cohorts require an explicit shared-appearance contrac
 test("failed instanced shader preflight preserves ordinary imported records", () => {
   const h=earlyRigidFixture(true,[0,1],{}, {rejectShaderSources:["in mat4 a_instanceMatrix;"]});
   assert.equal(h.renderer.supportsRigidImportedBatches,false);
+  // What the mount tells the builder about this renderer.
+  const mountSource=require("node:fs").readFileSync(require("node:path").join(__dirname,"../runtime/scene3d/mount.ts"),"utf8");
+  assert.match(mountSource,/objectBatches: renderer\?\.kind !== "webgl" \|\| renderer\.supportsRigidImportedBatches === true,/);
   const bundle=h.build(h.objects,{retainedGeometry:true,
-    rigidImportedBatches:h.renderer.supportsRigidImportedBatches});
+    rigidImportedBatches:h.renderer.supportsRigidImportedBatches,
+    objectBatches:h.renderer.supportsRigidImportedBatches});
   assert.equal(bundle.meshObjects.length,2,"shader failure must not collapse records that the fallback cannot draw");
   assert.equal(bundle.meshObjects.some(object=>object._rigidImportedBatch===true),false);
   h.renderer.dispose();
@@ -988,7 +992,8 @@ test("early rigid cohort identity cache is bounded across immutable appearance r
 test("early rigid imported cohorts reduce an 832-member bundle to one planner record", () => {
   const h=earlyRigidFixture(true,Array.from({length:832},(_,i)=>(i%32)*.05-1));
   const batched=h.build();
-  const fallback=h.build(h.objects,{retainedGeometry:true});
+  // One record per object: ordinary meshes would otherwise batch too.
+  const fallback=h.build(h.objects,{retainedGeometry:true,objectBatches:false});
   assert.equal(batched.meshObjects.length,1);
   assert.equal(batched.meshObjects[0].instanceCount,832);
   assert.equal(fallback.meshObjects.length,832);

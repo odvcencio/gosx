@@ -35,7 +35,8 @@ test("WGSL selects either mapper and carries optional chromatic/anamorphic EDR g
   assert.match(agx, /anamorphicGlare/);
   assert.match(agx, /edrHeadroom/);
   assert.match(neutral, /opticsPbrNeutral/);
-  assert.match(neutral, /return vec4f\(edr, 1\.0\)/);
+  // The source alpha passes through, plus the share of an uncovered flat background.
+  assert.match(neutral, /return vec4f\(max\(edr \+ correction, vec3f\(0\.0\)\), clamp\(texel\.a, 0\.0, 1\.0\) \+ optics\.background\.a \* uncovered\)/);
   assert.equal(opticsTonemapParams({ mapper: "pbr-neutral", edrHeadroom: 4 }).length, 8);
 });
 

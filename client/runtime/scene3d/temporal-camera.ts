@@ -59,3 +59,16 @@ function sceneTemporalCameraResetReason(prev: TemporalCameraState, next: Tempora
   }
   return next.at - prev.at > 250 ? "gap" : "";
 }
+
+// An automatic batch stands for ordinary meshes, and its slots move as objects
+// enter and leave the view. This reorders the previous matrices to this frame's
+// slots by object id; a new object keeps its current matrix.
+function taaAlignHistory(history: Float32Array, heldIds: string[] | undefined, current: Float32Array, ids: string[]): Float32Array {
+  const held = new Map<string, number>(heldIds?.map((id, at) => [id, at]));
+  const aligned = current.slice();
+  ids.forEach((id, i) => {
+    const from = held.get(id);
+    if (from !== undefined) aligned.set(history.subarray(from * 16, from * 16 + 16), i * 16);
+  });
+  return aligned;
+}

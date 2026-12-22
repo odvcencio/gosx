@@ -1018,3 +1018,16 @@ function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {
     }
     return { backend: null, fallbackReason: exclusionReason || "no-capable-backend", degraded: [] };
   }
+
+// A live event can switch on a setting that needs its own chunk. Ask for it
+// once, and redraw when it arrives so a still scene shows the effect.
+function sceneEnvironmentChunkLoader(sceneState: any, mount: any, loaded: () => void) {
+  const asked = new Set<string>();
+  return function() {
+    const added = { environment: sceneState.environment };
+    const keys = sceneDetectLazyChunks(added);
+    if (keys.every((key: string) => asked.has(key))) return;
+    keys.forEach((key: string) => asked.add(key));
+    sceneLoadLazyChunks(added, { mount }).then(loaded);
+  };
+}

@@ -185,7 +185,8 @@ var Matrix = map[Feature]map[Backend]bool{
 	//
 	// The pick CONTRACT — the gosx:scene3d:input events, the pick/drag/event
 	// signal namespaces, and every hit field including the world-space ray — is
-	// produced by setupScenePickInteractions in 17-scene-input.ts. That function
+	// produced by setupScenePickInteractions in 17b-scene-input-interactions.ts,
+	// which ships in the on-demand input chunk. That function
 	// takes no renderer argument and has no backend branch, so a page returns
 	// identical pick results whichever GPU backend draws it.
 	//

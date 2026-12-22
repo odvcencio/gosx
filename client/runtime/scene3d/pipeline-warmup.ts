@@ -149,6 +149,8 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
     });
     state.currentBatchSize = end - state.cursor;
     state.currentBundle = sceneShaderWarmupBundle(batchSpec, profile);
+    // Two batches of one size must not share a variant key.
+    state.currentBundle.prepared.pipelineVariantHash += ":" + state.cursor;
     state.currentBundle.warmupState = state;
   }
   sceneShaderWarmupPublish(mount, state, sceneShaderWarmupCounts(renderer));
@@ -156,28 +158,33 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
   return state.currentBundle;
 }
 
-// sceneShaderWarmupFinish runs after render. A submitted frame that carried the
-// warm-up bundle proves every program it requested is linked, because both
-// backends return "pending" while any program is still compiling. Until then,
-// a poll publishes progress each animation frame: the mount itself waits for
-// the backend's ready event and starts no frames while programs link.
+// sceneShaderWarmupFinish runs after render. A batch is done when a frame that
+// carried it was submitted and no program is still compiling: WebGPU submits
+// while warm-up pipelines compile. Until then, a poll publishes progress each
+// animation frame; the backend's ready event asks for the next frame.
 function sceneShaderWarmupFinish(meta: any, outcome: any): any {
   const state = meta && meta.warmup && meta.warmup.warmupState;
   if (!state || state.phase === "ready") return outcome;
   const counts = sceneShaderWarmupCounts(state.renderer);
-  if (outcome === "submitted") {
+  if (outcome === "submitted" && !counts.pending) {
     state.cursor += state.currentBatchSize;
     state.currentBatchSize = 0;
     state.currentBundle = null;
-    if (state.cursor >= state.plan.length) {
-      state.phase = "ready";
-      counts.pending = 0;
-    }
+    if (state.cursor >= state.plan.length) state.phase = "ready";
+    else sceneShaderWarmupNextBatch(state);
   } else if (!state.poll) {
     sceneShaderWarmupPoll(state);
   }
   sceneShaderWarmupPublish(state.mount, state, counts);
   return outcome;
+}
+
+// A still scene draws no further frame by itself, so ask the mount for one.
+function sceneShaderWarmupNextBatch(state: any) {
+  if (typeof requestAnimationFrame !== "function" || typeof CustomEvent !== "function") return;
+  requestAnimationFrame(function() {
+    if (sceneShaderWarmups.get(state.mount) === state) state.mount.dispatchEvent?.(new CustomEvent("gosx:scene3d:program-ready"));
+  });
 }
 
 function sceneShaderWarmupPoll(state: any) {
@@ -192,7 +199,7 @@ function sceneShaderWarmupPoll(state: any) {
     // gate's own stall timer reports a warm-up that never finishes.
     if (state.phase === "ready" || sceneShaderWarmups.get(state.mount) !== state || state.mount.isConnected === false || Date.now() - state.started > 120000) return;
     const counts = sceneShaderWarmupCounts(state.renderer);
-    if (state.backend === "webgl" && state.currentBundle && counts.total > 0 && counts.pending === 0) {
+    if (state.backend === "webgl" && !state.renderer.settlesByResult && state.currentBundle && counts.total > 0 && counts.pending === 0) {
       state.cursor += state.currentBatchSize;
       state.currentBatchSize = 0;
       state.currentBundle = null;
