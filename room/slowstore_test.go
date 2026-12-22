@@ -65,7 +65,7 @@ func (s *slowStore) Release(l OwnershipLease) bool {
 	s.wait("Release")
 	return s.InMemoryOwnershipStore.Release(l)
 }
-func (s *slowStore) Owner(c string, now time.Time) (OwnershipLease, bool) {
+func (s *slowStore) Owner(c string, now time.Time) (OwnershipLease, bool, error) {
 	s.wait("Owner")
 	return s.InMemoryOwnershipStore.Owner(c, now)
 }

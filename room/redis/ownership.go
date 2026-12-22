@@ -79,12 +79,13 @@ redis.call("SET", KEYS[1], epoch .. ":" .. ARGV[1], "PX", ARGV[2])
 return epoch
 `)
 
-// The epoch key outlives every lease, so when both keys are gone while the
-// holder's lease has not expired, Redis lost its data. ARGV[4] is the holder's
-// epoch in that case and empty otherwise.
+// A missing owner key while the holder's lease has not expired means Redis lost
+// data: everything, or what it wrote since a snapshot. The lease is restored
+// unless the epoch key shows that someone acquired or released the room later.
+// ARGV[4] is the holder's epoch while its lease lasts and empty otherwise.
 var renewScript = goredis.NewScript(`
 local held = redis.call("GET", KEYS[1])
-if not held and ARGV[4] ~= "" and redis.call("EXISTS", KEYS[2]) == 0 then
+if not held and ARGV[4] ~= "" and tonumber(redis.call("GET", KEYS[2]) or "0") <= tonumber(ARGV[4]) then
   redis.call("SET", KEYS[2], ARGV[4])
   redis.call("SET", KEYS[1], ARGV[1])
 elseif held ~= ARGV[1] then
@@ -97,7 +98,10 @@ return 1
 
 var releaseScript = goredis.NewScript(`
 if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
-return redis.call("DEL", KEYS[1])
+redis.call("DEL", KEYS[1])
+redis.call("INCR", KEYS[2])
+redis.call("PEXPIRE", KEYS[2], ARGV[2])
+return 1
 `)
 
 func leaseValue(l room.OwnershipLease) string {
@@ -156,29 +160,30 @@ func (s *OwnershipStore) Release(lease room.OwnershipLease) bool {
 	}
 	ctx, cancel := s.context()
 	defer cancel()
-	ok, err := releaseScript.Run(ctx, s.client, []string{s.key(lease.RoomCode, "owner")}, leaseValue(lease)).Int64()
+	ok, err := releaseScript.Run(ctx, s.client, []string{s.key(lease.RoomCode, "owner"), s.key(lease.RoomCode, "epoch")},
+		leaseValue(lease), epochRetention.Milliseconds()).Int64()
 	return err == nil && ok == 1
 }
 
 // Owner returns the live lease on roomCode.
-func (s *OwnershipStore) Owner(roomCode string, now time.Time) (room.OwnershipLease, bool) {
+func (s *OwnershipStore) Owner(roomCode string, now time.Time) (room.OwnershipLease, bool, error) {
 	if s == nil || s.client == nil || roomCode == "" {
-		return room.OwnershipLease{}, false
+		return room.OwnershipLease{}, false, nil
 	}
 	ctx, cancel := s.context()
 	defer cancel()
 	pipe := s.client.Pipeline()
 	get := pipe.Get(ctx, s.key(roomCode, "owner"))
 	ttl := pipe.PTTL(ctx, s.key(roomCode, "owner"))
-	if _, err := pipe.Exec(ctx); err != nil {
-		return room.OwnershipLease{}, false
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, goredis.Nil) {
+		return room.OwnershipLease{}, false, err
 	}
 	text, owner, ok := strings.Cut(get.Val(), ":")
 	epoch, err := strconv.ParseUint(text, 10, 64)
 	if !ok || err != nil || ttl.Val() <= 0 {
-		return room.OwnershipLease{}, false
+		return room.OwnershipLease{}, false, nil
 	}
-	return room.OwnershipLease{RoomCode: roomCode, OwnerID: owner, Epoch: epoch, ExpiresAt: now.Add(ttl.Val())}, true
+	return room.OwnershipLease{RoomCode: roomCode, OwnerID: owner, Epoch: epoch, ExpiresAt: now.Add(ttl.Val())}, true, nil
 }
 
 // Advertise publishes listing until ttl passes.

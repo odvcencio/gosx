@@ -328,6 +328,8 @@ srv, err := room.NewServer(room.Config{
   shows what players see meanwhile.
 - `MaxRooms` and the create rate limit stay per server.
 - With `Manual` set, call `Server.Announce` to advertise rooms.
+- When the store cannot be read or written, a join that needs it closes with
+  1013 and the server logs why. `netsync` retries and keeps its resume token.
 - No store call holds up other players. A server waits at most 200 ms for a new
   room's advertisement or for other servers' listings, then carries on; while
   the store is slow it matches from what it already knows. Creating a room still
@@ -371,7 +373,8 @@ Close codes a client can read from `CloseEvent.code`:
 | 4008 | room closed: nobody connected | offline |
 | 4009 | server shutting down | reconnect, then offline |
 | 4029 | too many connections | offline |
-| 1011 | the room's game code panicked; the server closed that room | reconnect, then offline |
+| 1011 | the room's game code panicked, or the room lost its lease; the server closed that room | reconnect, then offline |
+| 1013 | the room store could not be read or written | reconnect, then offline |
 
 ## 7. Bandwidth
 

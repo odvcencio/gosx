@@ -202,6 +202,10 @@ func (h *Hub) SyncDoc(name string, doc *crdt.Doc) {
 		oldBinding.unsubscribe()
 	}
 
+	if c := h.cluster.Load(); c != nil && (oldBinding == nil || oldBinding.doc != doc) {
+		c.ownActor(name, doc)
+	}
+
 	unsubscribe := doc.OnChangeCancel(func(_ []crdt.Patch) {
 		h.broadcastSyncDoc(binding)
 		if c := h.cluster.Load(); c != nil {

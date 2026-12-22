@@ -11,6 +11,8 @@ package redis
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,12 +32,31 @@ type Options struct {
 	// Prefix namespaces every key and channel. Set it per deployment when
 	// several share a Redis. Default "gosx".
 	Prefix string
+	// Retention is how long latched messages and state outlive the last node
+	// of their hub. Default 24 h; negative keeps them until you delete them.
+	Retention time.Duration
 }
 
 // Backplane is a Redis implementation of hub.Backplane.
 type Backplane struct {
-	client goredis.UniversalClient
-	prefix string
+	client    goredis.UniversalClient
+	prefix    string
+	retention time.Duration // 0 keeps stored values
+}
+
+const (
+	defaultRetention = 24 * time.Hour
+	// Redis drops a subscriber whose pending output passes a limit (32 MB, or
+	// 8 MB for 60 s, by default), so payloads above inlineLimit are stored
+	// under a key and only its name is published.
+	inlineLimit = 256 << 10
+	blobTTL     = 2 * time.Minute
+)
+
+// message is what travels on a channel.
+type message struct {
+	hub.Envelope
+	Ref string `json:"ref,omitempty"` // the key suffix of a stored payload
 }
 
 var _ hub.Backplane = (*Backplane)(nil)
@@ -55,7 +76,11 @@ func New(client goredis.UniversalClient, opts Options) *Backplane {
 		bounded.Options().ContextTimeoutEnabled = true
 		client = bounded
 	}
-	return &Backplane{client: client, prefix: prefix}
+	retention := opts.Retention
+	if retention == 0 {
+		retention = defaultRetention
+	}
+	return &Backplane{client: client, prefix: prefix, retention: max(retention, 0)}
 }
 
 func (b *Backplane) key(channel, name string) string {
@@ -90,12 +115,28 @@ func (b *Backplane) Publish(ctx context.Context, channel string, env hub.Envelop
 	if err != nil {
 		return err
 	}
+	if len(payload) > inlineLimit {
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return err
+		}
+		ref := "blob:" + hex.EncodeToString(id[:])
+		if err := b.client.Set(ctx, b.key(channel, ref), payload, blobTTL).Err(); err != nil {
+			return err
+		}
+		head := message{Envelope: env, Ref: ref}
+		head.Data, head.Members = nil, nil
+		if payload, err = json.Marshal(head); err != nil {
+			return err
+		}
+	}
 	return b.client.Publish(ctx, b.key(channel, "events"), payload).Err()
 }
 
 type subscription struct {
 	client goredis.UniversalClient
 	key    string
+	fetch  func(ctx context.Context, ref string) ([]byte, error)
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
@@ -137,6 +178,11 @@ func (b *Backplane) Subscribe(ctx context.Context, channel string, sink hub.Sink
 	}
 	run, cancel := context.WithCancel(context.Background())
 	s := &subscription{client: b.client, key: key, pubsub: pubsub, cancel: cancel, done: make(chan struct{})}
+	s.fetch = func(ctx context.Context, ref string) ([]byte, error) {
+		ctx, stop := context.WithTimeout(ctx, idlePing)
+		defer stop()
+		return b.client.Get(ctx, b.key(channel, ref)).Bytes()
+	}
 	go s.receive(run, sink)
 	return s, nil
 }
@@ -212,20 +258,47 @@ func (s *subscription) receive(ctx context.Context, sink hub.Sink) {
 		}
 		pinged = false
 		if m, ok := message.(*goredis.Message); ok {
-			if env, err := decodeEnvelope([]byte(m.Payload)); err == nil {
-				sink.Deliver(env)
-			}
+			s.deliver(ctx, sink, []byte(m.Payload))
 		}
 	}
+}
+
+// deliver hands one channel message to the sink, fetching a stored payload if
+// this node wants it. A payload that cannot be read is skipped: the gap in the
+// sequence makes the hub reload.
+func (s *subscription) deliver(ctx context.Context, sink hub.Sink, payload []byte) {
+	var m message
+	if json.Unmarshal(payload, &m) != nil {
+		return
+	}
+	if m.Ref != "" {
+		if w, ok := sink.(interface{ Wants(hub.Envelope) bool }); !ok || w.Wants(m.Envelope) {
+			stored, err := s.fetch(ctx, m.Ref)
+			if err != nil {
+				return
+			}
+			env, err := decodeEnvelope(stored)
+			if err != nil {
+				return
+			}
+			m.Envelope = env
+		}
+	}
+	sink.Deliver(m.Envelope)
 }
 
 // Versions compare as strings, because Lua numbers cannot hold a nanosecond
 // stamp exactly.
 var putScript = goredis.NewScript(`
 local old = redis.call("HGET", KEYS[2], ARGV[1])
-if old and old >= ARGV[2] then return 0 end
-redis.call("HSET", KEYS[2], ARGV[1], ARGV[2])
-redis.call("HSET", KEYS[1], ARGV[1], ARGV[3])
+local newer = not old or old < ARGV[2] or redis.call("HEXISTS", KEYS[1], ARGV[1]) == 0
+if newer then
+  redis.call("HSET", KEYS[2], ARGV[1], ARGV[2])
+  redis.call("HSET", KEYS[1], ARGV[1], ARGV[3])
+end
+for _, key in ipairs(KEYS) do
+  if tonumber(ARGV[4]) > 0 then redis.call("PEXPIRE", key, ARGV[4]) else redis.call("PERSIST", key) end
+end
 return 1
 `)
 
@@ -240,7 +313,7 @@ func (b *Backplane) Put(ctx context.Context, channel string, entry hub.Entry) er
 	}
 	field := fmt.Sprintf("%d:%s", entry.Kind, entry.Key)
 	version := fmt.Sprintf("%020d:%s", entry.Version.Stamp, entry.Version.Node)
-	return putScript.Run(ctx, b.client, []string{b.key(channel, "values"), b.key(channel, "versions")}, field, version, payload).Err()
+	return putScript.Run(ctx, b.client, []string{b.key(channel, "values"), b.key(channel, "versions")}, field, version, payload, b.retention.Milliseconds()).Err()
 }
 
 // Entries returns every stored latched message and state value.
@@ -274,6 +347,12 @@ func (b *Backplane) PutPresence(ctx context.Context, channel, node string, membe
 	pipe := b.client.TxPipeline()
 	pipe.Set(ctx, b.key(channel, "node:"+node), payload, max(ttl, time.Millisecond))
 	pipe.SAdd(ctx, b.key(channel, "nodes"), node)
+	if b.retention > 0 {
+		// A live node keeps its hub's values.
+		keep := max(b.retention, 2*ttl)
+		pipe.PExpire(ctx, b.key(channel, "values"), keep)
+		pipe.PExpire(ctx, b.key(channel, "versions"), keep)
+	}
 	_, err = pipe.Exec(ctx)
 	return err
 }

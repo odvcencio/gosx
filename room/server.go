@@ -246,6 +246,9 @@ var (
 	ErrUnknownMode = &Error{wire.CloseBadRequest, "unknown mode"}
 	ErrRateLimited = &Error{wire.CloseRateLimited, "too many connections"}
 	ErrShutdown    = &Error{wire.CloseShutdown, "server shutting down"}
+	// ErrUnavailable: the store could not be read or written. The client
+	// retries.
+	ErrUnavailable = &Error{wire.CloseUnavailable, "try again later"}
 )
 
 // Server is a registry of rooms and the HTTP handler clients connect through.
@@ -278,6 +281,8 @@ type Server struct {
 
 // NewServer validates cfg and returns a server with no rooms.
 func NewServer(cfg Config) (*Server, error) {
+	// The default store is private to this server: nothing to route by.
+	shared := cfg.OwnershipStore != nil
 	cfg, err := cfg.normalized()
 	if err != nil {
 		return nil, err
@@ -304,7 +309,9 @@ func NewServer(cfg Config) (*Server, error) {
 		s.groups = group.New(cfg.Store, group.Options{})
 	}
 	s.reject.CheckOrigin = s.checkOrigin
-	s.directory, _ = cfg.OwnershipStore.(RoomDirectory)
+	if shared {
+		s.directory, _ = cfg.OwnershipStore.(RoomDirectory)
+	}
 	s.stop = make(chan struct{})
 	if s.advertises() && !cfg.Manual {
 		s.wg.Add(1)
@@ -381,7 +388,12 @@ func (s *Server) join(req JoinRequest, key string, forwarded bool) (*Room, ticke
 	req.Name = sanitizeName(req.Name)
 	now := s.now()
 	if !forwarded {
-		if loc, ok := s.elsewhere(req); ok {
+		loc, ok, err := s.elsewhere(req)
+		if err != nil {
+			s.cfg.Logf("room: look up %s: %v", loc.Code, err)
+			return nil, ticket{}, ErrUnavailable
+		}
+		if ok {
 			return nil, ticket{}, &RemoteRoomError{Location: loc, resume: req.Code == ""}
 		}
 	}
@@ -514,9 +526,9 @@ func (s *Server) resumeLocked(token string, now time.Duration) (*Room, ticket, b
 
 // elsewhere finds the other node that owns the room req names, by code or by
 // a resume token, which starts with its room's code.
-func (s *Server) elsewhere(req JoinRequest) (Location, bool) {
+func (s *Server) elsewhere(req JoinRequest) (Location, bool, error) {
 	if s.directory == nil {
-		return Location{}, false
+		return Location{}, false, nil
 	}
 	code := req.Code
 	if code == "" {
@@ -525,10 +537,13 @@ func (s *Server) elsewhere(req JoinRequest) (Location, bool) {
 		}
 	}
 	if code == "" {
-		return Location{}, false
+		return Location{}, false, nil
 	}
-	loc, ok := s.Locate(code)
-	return loc, ok && !loc.Local && loc.NodeURL != ""
+	loc, ok, err := s.locate(code)
+	if err != nil {
+		return Location{Code: NormalizeCode(code)}, false, err
+	}
+	return loc, ok && !loc.Local && loc.NodeURL != "", nil
 }
 
 func (s *Server) claimLocked(r *Room, req JoinRequest, now time.Duration) (*Room, ticket, error) {
@@ -637,9 +652,14 @@ func (s *Server) commitRoom(m mode.Mode, code string, public bool, now time.Dura
 		}
 	}()
 	lease, ok := s.ownership.Acquire(code, s.ownerID, time.Now(), s.cfg.OwnershipLeaseTTL)
-	taken := false
+	// A refused lease is either another node's, or a store that failed.
+	taken, failed := false, false
 	if !ok && s.directory != nil {
-		_, taken = s.directory.Owner(code, time.Now())
+		_, held, err := s.directory.Owner(code, time.Now())
+		taken, failed = held && err == nil, !held || err != nil
+		if failed {
+			s.cfg.Logf("room: acquire %s: the store refused or could not be reached: %v", code, err)
+		}
 	}
 	r, err := func() (*Room, error) {
 		s.mu.Lock()
@@ -649,6 +669,8 @@ func (s *Server) commitRoom(m mode.Mode, code string, public bool, now time.Dura
 		switch {
 		case s.closed:
 			return nil, ErrShutdown
+		case failed:
+			return nil, ErrUnavailable
 		case !ok:
 			return nil, ErrOwnershipUnavailable
 		}
@@ -819,7 +841,7 @@ func (s *Server) HandleSocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
-	key, forwarded := s.clientKey(r), r.Header.Get(headerForwarded) != ""
+	key, forwarded := s.clientKey(r), s.directory != nil && r.Header.Get(headerForwarded) != ""
 	if forwarded && s.trusted(r) {
 		key = r.Header.Get(headerClient)
 	}
@@ -873,6 +895,13 @@ func (s *Server) HandleSocket(w http.ResponseWriter, r *http.Request) {
 		req.Code = "" // the room another node picked from a listing filled up
 		room, t, err = s.join(req, key, true)
 	}
+	// Another node's quick match may have picked a room that filled meanwhile.
+	// Its player asked to play, so give a seat elsewhere, not a place to watch.
+	if err == nil && forwarded && r.Header.Get(headerQuick) != "" && !req.Spectate && t.seat < 0 {
+		room.releaseSpectatorReservation(t.token)
+		req.Code = ""
+		room, t, err = s.join(req, key, true)
+	}
 	if err != nil {
 		s.refuse(w, r, err)
 		return
@@ -897,6 +926,7 @@ func (s *Server) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	var re *Error
 	if !errors.As(err, &re) {
 		re = &Error{Code: 1011, Reason: "internal error"}
+		s.cfg.Logf("room: join failed: %v", err)
 	}
 	conn, uerr := s.reject.Upgrade(w, r, nil)
 	if uerr != nil {

@@ -186,7 +186,7 @@ func (r *Room) RenewOwnership(now time.Time) bool {
 		return false
 	}
 	r.mu.Lock()
-	if _, local := r.srv.ownership.(*InMemoryOwnershipStore); local {
+	if !r.srv.renewsInBackground() {
 		defer r.mu.Unlock()
 		return r.renewOwnershipLocked(now)
 	}
@@ -209,12 +209,20 @@ func (r *Room) RenewOwnership(now time.Time) bool {
 	return true
 }
 
-// keepOwnershipLocked runs on every advance. A process-local store renews at
-// once. A shared store is renewed in the background when a third of the lease
+// renewsInBackground reports a store that servers share over a network: a
+// RoomDirectory other than the in-memory one. Any other OwnershipStore is
+// called where it always was, on the caller's goroutine.
+func (s *Server) renewsInBackground() bool {
+	_, local := s.ownership.(*InMemoryOwnershipStore)
+	return s.directory != nil && !local
+}
+
+// keepOwnershipLocked runs on every advance. A store that is not shared over a
+// network renews at once. A shared store is renewed in the background when a third of the lease
 // has passed, so the room never waits for the network; the room stops when the
 // lease it holds expires.
 func (r *Room) keepOwnershipLocked(now time.Time) bool {
-	if _, local := r.srv.ownership.(*InMemoryOwnershipStore); local {
+	if !r.srv.renewsInBackground() {
 		return r.renewOwnershipLocked(now)
 	}
 	if r.ownerLease.Epoch == 0 || r.ownershipLost {

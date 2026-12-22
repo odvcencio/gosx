@@ -813,7 +813,10 @@ func (r *Room) claim(req JoinRequest, now time.Duration) (ticket, error) {
 			if s.name == "" {
 				s.name = "Player " + strconv.Itoa(i+1)
 			}
-			s.token = r.code + "." + newToken()
+			s.token = newToken()
+			if r.srv.directory != nil {
+				s.token = r.code + "." + s.token // says which node to ask
+			}
 			s.expires = now + r.srv.cfg.ConnectGrace
 			r.dirty = true
 			return ticket{seat: i, token: s.token}, nil
@@ -1068,7 +1071,7 @@ func (r *Room) closeLocked(code int, reason string) {
 		r.ownerLease = OwnershipLease{}
 		// A process-local store releases at once; a shared one below, off the
 		// caller's goroutine.
-		if _, local := srvOwnership.(*InMemoryOwnershipStore); local {
+		if !r.srv.renewsInBackground() {
 			r.after = append(r.after, func() { srvOwnership.Release(lease) })
 			lease = OwnershipLease{}
 		}

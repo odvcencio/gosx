@@ -24,8 +24,9 @@ type Listing struct {
 // m31labs.dev/gosx/room/redis for several servers.
 type RoomDirectory interface {
 	OwnershipStore
-	// Owner returns the live lease on a room code.
-	Owner(roomCode string, now time.Time) (OwnershipLease, bool)
+	// Owner returns the live lease on a room code. An error means the answer is
+	// unknown, which is not the same as no lease.
+	Owner(roomCode string, now time.Time) (OwnershipLease, bool, error)
 	// Advertise publishes or refreshes a listing that expires after ttl.
 	Advertise(listing Listing, ttl time.Duration) error
 	// Withdraw removes ownerID's listing of a room.
@@ -44,17 +45,17 @@ type listed struct {
 }
 
 // Owner returns the live lease on roomCode.
-func (s *InMemoryOwnershipStore) Owner(roomCode string, now time.Time) (OwnershipLease, bool) {
+func (s *InMemoryOwnershipStore) Owner(roomCode string, now time.Time) (OwnershipLease, bool, error) {
 	if s == nil {
-		return OwnershipLease{}, false
+		return OwnershipLease{}, false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.records[roomCode]
 	if !ok || r.ownerID == "" || !now.Before(r.expires) {
-		return OwnershipLease{}, false
+		return OwnershipLease{}, false, nil
 	}
-	return OwnershipLease{RoomCode: roomCode, OwnerID: r.ownerID, Epoch: r.epoch, ExpiresAt: r.expires}, true
+	return OwnershipLease{RoomCode: roomCode, OwnerID: r.ownerID, Epoch: r.epoch, ExpiresAt: r.expires}, true, nil
 }
 
 // Advertise stores listing until ttl passes.

@@ -45,8 +45,22 @@ client is connected to.
 | `OfferBinarySnapshot`, `OfferBinarySnapshotSupplemental` | a client of this node; `false` for any other | Call it on the node that holds the client. |
 | `SendBinary` | a client of this node; `false` for any other | Call it on the node that holds the client, or `Send` with the bytes as data (they arrive as base64 text). |
 | `BroadcastWhere` | this node's clients (a Go function cannot travel) | `RegisterFilter` on every node, then `BroadcastFilter`. |
-| `Disconnect`, `DisconnectWithCode` | a client of this node; `false` for any other | Publish your own event and have each node call it. |
+| `Disconnect`, `DisconnectWithCode` | a client of this node; `false` for any other | A Redis channel of your own: see below. |
 | `ClientCount()`, `MaxClients`, `DropStats()` | this node | `Presence().Count()` counts all nodes. There is no cluster-wide limit or drop total. |
+
+Server code cannot receive a hub's broadcasts, so to act on every server, such
+as removing a client wherever it is, use a channel of your own:
+
+```go
+kicks := redisClient.Subscribe(ctx, "app:kick") // on every server
+go func() {
+    for m := range kicks.Channel() {
+        h.Disconnect(m.Payload, "removed")
+    }
+}()
+
+redisClient.Publish(ctx, "app:kick", clientID) // from any server
+```
 
 `Presence().List()` entries from other nodes have `Node` set, which tells you
 whether a client is local.
@@ -54,8 +68,14 @@ whether a client is local.
 ## Latched messages and state
 
 A client that joins any node, including a node started later, gets the latched
-messages. Concurrent writes resolve to the newest one, ordered by each node's
+message. Concurrent writes resolve to the newest one, ordered by each node's
 clock, so keep the servers' clocks synchronized.
+
+**A latched topic can lose messages once a second server publishes to it.**
+When two servers broadcast on it at about the same moment, each client of the
+server with the newer message never gets the older one. Latch a topic only if
+the newest message is all that matters, such as a status. Do not latch chat or
+a log.
 
 A state value must encode as JSON to reach other nodes. Where it was set you
 read back your Go value; elsewhere you read decoded JSON (numbers are
@@ -67,7 +87,13 @@ h.GetStateInto("round", &round)
 ```
 
 Values set before `UseBackplane` are defaults: a value already in the cluster
-replaces them.
+replaces them, and they are written only if the cluster has none.
+
+With Redis, latched messages and state stay for `hubredis.Options.Retention`
+(default 24 h) after the last server of that hub name stops. Until then, a new
+hub with the same name starts with them. A negative `Retention` keeps them for
+ever; if you name hubs after matches or documents, Redis then grows with every
+one, and you have to delete the keys yourself.
 
 ## Presence
 
@@ -92,6 +118,9 @@ Nodes relay changes as they happen and compare documents every third of
 - Start every node from the same document structure. Two nodes that each create
   their own map or list under one key make two objects, and one wins. Load the
   same saved bytes, or create the structure on one node only.
+- `UseBackplane` and `SyncDoc` give the document a new actor ID on each server,
+  because two writers with one actor drop each other's edits. Edit the document
+  only after both calls; pending edits are committed by them.
 - The node a client is connected to authorizes its changes. Other nodes accept
   them without running the authorizers again.
 - A node cannot receive history that the others removed with `CompactHistory`.
@@ -124,10 +153,13 @@ message from another node is recovered and logged. That message is dropped.
   2 s). With a cluster or ring client, create it with
   `ContextTimeoutEnabled: true` yourself.
 - Redis disconnects a subscriber whose pending output passes
-  `client-output-buffer-limit pubsub` (default: 32 MB, or 8 MB for 60 s).
-  Raise it if your hubs broadcast many large messages. Keep any one broadcast,
-  latched message or state value under a few megabytes.
+  `client-output-buffer-limit pubsub` (default: 32 MB, or 8 MB for 60 s),
+  and the messages waiting for it are lost. A payload travels as base64 inside
+  JSON, a third larger than it is. Raise the limit if your hubs send many
+  messages of tens of kilobytes at high rates.
 - A subscription that stops answering is replaced after about 6 s.
+- Payloads over 256 KiB are stored under a key for 2 minutes, and only the key
+  name is published. Allow for that memory when large documents sync.
 
 ## What a Redis outage looks like
 
@@ -160,19 +192,21 @@ While Redis is frozen:
 | --- | --- |
 | already in a room | the room stays open |
 | joins or watches, by code, on the room's own server | joins at once |
-| joins by code through another server | after about 1 s, close 4004 "no room with that code"; `netsync` goes offline |
-| quick-matches into another server's room, or creates a room | after about 2 s, close 1011; `netsync` retries, then goes offline |
+| joins or resumes through another server | after about 1 s, close 1013 "try again later"; `netsync` retries, and the seat is kept |
+| quick-matches into another server's room, or creates a room | after about 2 s, close 1013; `netsync` retries, then goes offline |
 | opens the lobby | an answer in 0.2 s without other servers' rooms |
 
 Other servers found the room again as soon as Redis returned. After a restart
-that loses data, the owner takes its lease back at its next renewal, so it can
-be up to a third of `OwnershipLeaseTTL` (10 s by default; 9.4 s measured)
+that loses data, including one from an older snapshot, the owner takes its
+lease back at its next renewal, unless another server has taken the code. It
+can be up to a third of `OwnershipLeaseTTL` (10 s by default; 9.4 s measured)
 before other servers find the room. Until then they answer 4004 for its code
 and quick match opens a new room. A freeze longer than the lease ends the room.
 
 ## Limits
 
 - Redis pub/sub delivers at most once. Plain broadcasts are not replayed.
+- A latched topic drops the older of two simultaneous messages (see above).
 - Every node receives every envelope of its hubs, including `Send` envelopes
   for clients on other nodes.
 - Give the Redis client access only to trusted servers: a node applies whatever

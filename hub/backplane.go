@@ -63,7 +63,9 @@ type Envelope struct {
 type EntryKind uint8
 
 const (
+	// EntryLatch is the latched message of a channel.
 	EntryLatch EntryKind = iota + 1
+	// EntryState is one shared state value.
 	EntryState
 )
 
@@ -84,7 +86,12 @@ type NodePresence struct {
 
 // Sink receives from a subscription. Calls are never concurrent for one
 // subscription.
+//
+// A backplane that keeps large payloads apart from its messages may ask a sink
+// with a Wants(Envelope) bool method whether to fetch one, and deliver the
+// envelope without Data and Members when it says no. The hub's sink has one.
 type Sink interface {
+	// Deliver handles one envelope, in the order it was published.
 	Deliver(Envelope)
 	// Status reports that the subscription dropped (up false) or returned.
 	// Envelopes published while it was down are lost.
@@ -105,13 +112,19 @@ type Backplane interface {
 	// Publish delivers env to every subscriber of channel, in the order one
 	// publisher called it. Delivery is at most once.
 	Publish(ctx context.Context, channel string, env Envelope) error
+	// Subscribe returns once delivery to sink has started. ctx bounds this
+	// call only and ends as soon as it returns: the subscription lives until
+	// Close, and reports lost and restored delivery through sink.Status.
 	Subscribe(ctx context.Context, channel string, sink Sink) (Subscription, error)
 	// Put stores entry unless the stored value for its kind and key has a
-	// newer Version.
+	// newer Version. Stored entries may expire once no node of the channel has
+	// renewed presence for a long time.
 	Put(ctx context.Context, channel string, entry Entry) error
+	// Entries returns every stored entry of channel.
 	Entries(ctx context.Context, channel string) ([]Entry, error)
 	// PutPresence replaces node's clients and renews its lease for ttl.
 	PutPresence(ctx context.Context, channel, node string, members []ClientInfo, ttl time.Duration) error
+	// DeletePresence drops node's lease at once.
 	DeletePresence(ctx context.Context, channel, node string) error
 	// Presence returns the nodes whose lease has not expired.
 	Presence(ctx context.Context, channel string) ([]NodePresence, error)
