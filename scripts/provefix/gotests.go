@@ -379,8 +379,11 @@ func runGo(ctx context.Context, limit time.Duration, p *goPackage, root string, 
 	for name, res := range r.results {
 		if res == failed {
 			out := events.output[name]
-			if strings.TrimSpace(out) == "" || r.cut {
-				out += events.output[""]
+			if strings.TrimSpace(out) == "" {
+				out = events.output[""]
+			}
+			if r.cut { // the goroutine dump after a timeout says nothing
+				out = "the test did not finish within " + limit.String()
 			}
 			r.output[name] = tail(out)
 		}

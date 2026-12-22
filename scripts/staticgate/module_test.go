@@ -197,15 +197,51 @@ func TestTypeErrorKeepsOnePosition(t *testing.T) {
 	}
 }
 
-// A host-only package need not type-check with the tinygo tag: TinyGo never
-// builds it.
+// A package that the browser runtime does not import need not type-check with
+// the tinygo tag, and neither does one that only its tests import.
 func TestHostOnlyPackageIsNotBuiltWithTinyGo(t *testing.T) {
 	m := newModule(t, map[string]string{
-		"p/p.go":    doc + "\n// F calls the host code.\nfunc F() { host() }\n",
-		"p/host.go": "//go:build !tinygo\n\npackage p\n\nfunc host() {}\n",
-		"p/js.go":   "//go:build js\n\npackage p\n",
+		"h/h.go":              "// Package h is for the host.\npackage h\n\n// F calls the host code.\nfunc F() { host() }\n",
+		"h/host.go":           "//go:build !tinygo\n\npackage h\n\nfunc host() {}\n",
+		"h/stub.go":           "//go:build tinygo\n\npackage h\n",
+		"p/p.go":              doc,
+		"p/stub.go":           "//go:build tinygo\n\npackage p\n",
+		"p/p_test.go":         "package p\n\nimport (\n\t\"testing\"\n\n\t\"example.test/m/h\"\n)\n\nfunc TestF(*testing.T) { h.F() }\n",
+		"client/wasm/main.go": "// Command wasm is a test.\npackage main\n\nimport _ \"example.test/m/p\"\n\nfunc main() {}\n",
 	})
 	if out, ok := m.gate("", false, false); !ok {
 		t.Errorf("refused:\n%s", out)
+	}
+}
+
+func TestTinyGoOnlyTestsAreAnalyzed(t *testing.T) {
+	m := newModule(t, map[string]string{
+		"p/p.go":         doc,
+		"p/tiny.go":      "//go:build tinygo\n\npackage p\n\nfunc onlyTested() {}\n",
+		"p/tiny_test.go": "//go:build tinygo\n\npackage p\n\nimport \"testing\"\n\nfunc TestTiny(*testing.T) { onlyTested() }\n\nfunc deadInTest() {}\n",
+	})
+	out, ok := m.gate("", false, false)
+	if ok {
+		t.Fatalf("passed:\n%s", out)
+	}
+	m.want(out, "deadInTest")
+	if strings.Contains(out, "func onlyTested") {
+		t.Errorf("a helper that a TinyGo test calls was reported:\n%s", out)
+	}
+}
+
+// TinyGo exports these to the host, so nothing in Go has to call them.
+func TestExportedToTheHostIsUsed(t *testing.T) {
+	m := newModule(t, map[string]string{
+		"p/p.go":    doc,
+		"p/tiny.go": "//go:build tinygo\n\npackage p\n\n// room is called by the host.\n//export room\nfunc room() {}\n\n//go:export apply\nfunc apply() {}\n\nfunc dead() {}\n",
+	})
+	out, ok := m.gate("", false, false)
+	if ok {
+		t.Fatalf("passed:\n%s", out)
+	}
+	m.want(out, "func dead")
+	if strings.Contains(out, "func room") || strings.Contains(out, "func apply") {
+		t.Errorf("an exported function was reported:\n%s", out)
 	}
 }

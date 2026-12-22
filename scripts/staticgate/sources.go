@@ -109,3 +109,19 @@ func fileIgnores(name string, data []byte) []int {
 	}
 	return lines
 }
+
+// exported reports whether the declaration on the line is exported to the host,
+// which staticcheck does not count as a use outside cgo.
+func exported(path string, line int) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(string(data), "\n")
+	for i := min(line-2, len(lines)-1); i >= 0 && strings.HasPrefix(lines[i], "//"); i-- {
+		if strings.HasPrefix(lines[i], "//export ") || strings.HasPrefix(lines[i], "//go:export ") {
+			return true
+		}
+	}
+	return false
+}

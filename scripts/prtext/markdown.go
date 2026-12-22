@@ -21,7 +21,8 @@ var (
 )
 
 // read follows the CommonMark rules for code blocks, code spans and comments,
-// so the check sees the headings that GitHub shows.
+// so the check sees the headings that GitHub shows. Other HTML blocks, such as
+// <div> and <details>, are read as Markdown.
 func read(text string) []line {
 	src := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	out := make([]line, len(src))

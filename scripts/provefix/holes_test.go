@@ -384,3 +384,43 @@ func TestWaiverReasonCannotCommandTheRunner(t *testing.T) {
 		t.Fatalf("%d %v %q", code, err, got)
 	}
 }
+
+// A shallow clone must share its objects too: git clone would copy them all.
+// Tags are there as well.
+func TestCheckoutsOfAShallowClone(t *testing.T) {
+	origin, write := fixture(t)
+	write(map[string]string{"sum/note.txt": "second commit\n"})
+	commit(t, origin)
+	repo := filepath.Join(t.TempDir(), "shallow")
+	for _, args := range [][]string{{"clone", "--quiet", "--depth=1", "file://" + origin, repo}, {"-C", repo, "tag", "v0.1.0"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := writeFile(filepath.Join(repo, "sum/sum.go"), []byte(fixedSum), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(filepath.Join(repo, "sum/add_test.go"), []byte(`package sum
+
+import (
+	"os"
+	"os/exec"
+	"testing"
+)
+
+func TestAdd(t *testing.T) {
+	if _, err := os.Stat("../.git/objects/info/alternates"); err != nil {
+		t.Skip("the objects were copied")
+	}
+	if out, err := exec.Command("git", "rev-parse", "v0.1.0").CombinedOutput(); err != nil {
+		t.Skip(string(out))
+	}
+	if Add(2, 3) != 5 {
+		t.Fatal(Add(2, 3))
+	}
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, repo, 0, "| `sum.TestAdd` | fail | pass |")
+}

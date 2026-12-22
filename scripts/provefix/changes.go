@@ -139,19 +139,7 @@ func (c change) checkout(scratch string) (checkouts, error) {
 		return co, err
 	}
 	for dir, commit := range map[string]string{co.base: c.base, co.change: strings.TrimSpace(string(sha))} {
-		if _, err := git(c.repo, "clone", "--quiet", "--shared", "--no-checkout", c.repo, dir); err != nil {
-			return co, err
-		}
-		for _, args := range [][]string{
-			{"checkout", "--quiet", "--detach", commit},
-			{"update-ref", "refs/remotes/origin/main", c.base},
-		} {
-			if _, err := git(dir, args...); err != nil {
-				return co, err
-			}
-		}
-		// The link to the Node tools is not part of either side.
-		if err := writeFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("node_modules\n"), 0o644); err != nil {
+		if err := c.share(dir, commit); err != nil {
 			return co, err
 		}
 	}
@@ -164,6 +152,46 @@ func (c change) checkout(scratch string) (checkouts, error) {
 		}
 	}
 	return co, commitAll(co.change, "the working tree")
+}
+
+// share makes dir a repository that reads the objects of c.repo, with commit
+// checked out. git clone would copy every object of a shallow repository, so
+// it sets the link up itself.
+func (c change) share(dir, commit string) error {
+	out, err := git(c.repo, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	common := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(c.repo, common)
+	}
+	refs, err := git(c.repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	if err != nil {
+		return err
+	}
+	if out, err := exec.Command("git", "init", "--quiet", dir).CombinedOutput(); err != nil {
+		return fmt.Errorf("git init: %w: %s", err, out)
+	}
+	files := map[string]string{
+		"objects/info/alternates": filepath.Join(common, "objects") + "\n",
+		"packed-refs":             string(refs),
+		// The link to the Node tools is not part of either side.
+		"info/exclude": "node_modules\n",
+	}
+	if shallow, err := os.ReadFile(filepath.Join(common, "shallow")); err == nil {
+		files["shallow"] = string(shallow)
+	}
+	for name, text := range files {
+		if err := writeFile(filepath.Join(dir, ".git", filepath.FromSlash(name)), []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	if _, err := git(dir, "checkout", "--quiet", "--detach", commit); err != nil {
+		return err
+	}
+	_, err = git(dir, "update-ref", "refs/remotes/origin/main", c.base)
+	return err
 }
 
 // addTests gives the base checkout the change's version of the test files, as a

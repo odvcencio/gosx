@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,9 +38,11 @@ const (
 )
 
 // target is one build configuration. Every target but the first analyzes only
-// the packages that have files the first one does not compile. A TinyGo target
-// analyzes only those with files that no earlier target compiled: TinyGo builds
-// only the browser runtime, so other packages need not type-check with its tag.
+// the packages that have files the first one does not compile.
+//
+// TinyGo builds only the browser runtime, so other packages need not type-check
+// with its tag. A TinyGo target analyzes the packages of ./client/wasm that have
+// files no earlier target compiled, and loads tests only where a test file is new.
 type target struct {
 	name, goos, goarch, tags string
 }
@@ -315,6 +318,13 @@ func analyze(root string) ([]finding, error) {
 				known = seen
 			}
 			pkgs := uncovered(files, known)
+			groups := map[bool][]string{true: pkgs}
+			if strings.HasPrefix(t.tags, "tinygo") {
+				if pkgs, err = browserRuntime(dir, t, pkgs); err != nil {
+					return nil, err
+				}
+				groups = byNewTests(pkgs, files, known)
+			}
 			for _, names := range files {
 				for _, name := range names {
 					seen[name] = true
@@ -327,16 +337,18 @@ func analyze(root string) ([]finding, error) {
 				continue
 			}
 			start := time.Now()
-			args := append([]string{"-f", "binary", "-checks", checks, "-tags", t.tags}, pkgs...)
-			data, err := command(dir, t, tool, args...)
-			if err != nil {
-				return nil, err
+			for tests, group := range groups {
+				args := []string{"-f", "binary", "-checks", checks, "-tags", t.tags, "-tests=" + strconv.FormatBool(tests)}
+				data, err := command(dir, t, tool, append(args, group...)...)
+				if err != nil {
+					return nil, err
+				}
+				result := filepath.Join(tmp, fmt.Sprintf("%d-%s-%t.bin", i, t.name, tests))
+				if err := os.WriteFile(result, data, 0o600); err != nil {
+					return nil, err
+				}
+				results = append(results, result)
 			}
-			result := filepath.Join(tmp, fmt.Sprintf("%d-%s.bin", i, t.name))
-			if err := os.WriteFile(result, data, 0o600); err != nil {
-				return nil, err
-			}
-			results = append(results, result)
 			fmt.Fprintf(os.Stderr, "staticgate: %s: %s, %d packages in %s\n",
 				relative(root, dir), t.name, len(pkgs), time.Since(start).Round(time.Second))
 		}
@@ -353,7 +365,9 @@ func analyze(root string) ([]finding, error) {
 		}
 		all = append(all, found...)
 	}
-	return all, nil
+	return slices.DeleteFunc(all, func(f finding) bool {
+		return f.check == "U1000" && exported(filepath.Join(root, f.file), f.line)
+	}), nil
 }
 
 func findModules(root string) ([]string, error) {
@@ -409,6 +423,33 @@ func uncovered(files map[string][]string, covered map[string]bool) []string {
 	}
 	slices.Sort(pkgs)
 	return pkgs
+}
+
+// browserRuntime keeps the packages that ./client/wasm is built from. A module
+// without that command keeps them all.
+func browserRuntime(dir string, t target, pkgs []string) ([]string, error) {
+	if _, err := os.Stat(filepath.Join(dir, "client", "wasm")); errors.Is(err, fs.ErrNotExist) {
+		return pkgs, nil
+	}
+	data, err := command(dir, t, "go", "list", "-e", "-deps", "-tags", t.tags, "./client/wasm")
+	if err != nil {
+		return nil, err
+	}
+	built := strings.Fields(string(data))
+	return slices.DeleteFunc(pkgs, func(pkg string) bool { return !slices.Contains(built, pkg) }), nil
+}
+
+// byNewTests splits the packages by whether a test file of theirs is outside
+// covered.
+func byNewTests(pkgs []string, files map[string][]string, covered map[string]bool) map[bool][]string {
+	groups := map[bool][]string{}
+	for _, pkg := range pkgs {
+		tests := slices.ContainsFunc(files[pkg], func(name string) bool {
+			return !covered[name] && strings.HasSuffix(name, "_test.go")
+		})
+		groups[tests] = append(groups[tests], pkg)
+	}
+	return groups
 }
 
 func command(dir string, t target, name string, args ...string) ([]byte, error) {

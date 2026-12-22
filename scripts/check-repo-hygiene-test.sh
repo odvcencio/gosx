@@ -13,6 +13,8 @@ cleanup() {
 	rm -rf "$tmp_dir"
 }
 trap cleanup EXIT INT TERM
+# A base set for the caller must not reach the fixtures.
+unset HYGIENE_BASE
 
 # write_allowlist repo [line...]: the fixture's top-level names, then the lines.
 write_allowlist() {

@@ -15,10 +15,10 @@ An error at start is louder than a log line.
 ## Correctness checks
 
 
-- [x] A test covers the change and fails without it (for a bug fix, on the base commit), or behaviour did not change
-- [ ] The checks in AGENTS.md "Before you push" that apply to these files pass
+- [x] A test fails without this change (bug fix: on the base commit), or behaviour did not change
+- [ ] The "Before you push" checks in AGENTS.md that apply here pass
 - [x] No test was skipped, loosened or deleted to get a pass
-- [x] Generated files were rebuilt with their command, not edited by hand, or none changed
+- [x] Generated files were rebuilt by their command, not by hand, or none changed
 
 The browser checks were not run: they need a GPU that I do not have.
 
@@ -52,7 +52,7 @@ None
 
 ## Self-review
 
-<!-- Tick each box, or give the reason below it. -->
+<!-- Tick, or give the reason below. -->
 
 - [x] I read the whole diff
 - [x] The change has no unrelated edits, evidence files, reports or plans

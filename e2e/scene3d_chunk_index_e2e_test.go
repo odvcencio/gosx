@@ -36,6 +36,11 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 				scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 2.5, Direction: scene.Vector3{X: -0.3, Y: -1, Z: -0.4}},
 			),
 		}
+		// Without antialiasing a bare frame has too few colours to count as
+		// rendered. These match in both frames.
+		for i, hue := range []string{"#00ff00", "#ffff00", "#ff00ff"} {
+			p.Graph.Nodes = append(p.Graph.Nodes, scene.Mesh{ID: "swatch" + hue[1:], Geometry: scene.BoxGeometry{Width: 0.3, Height: 0.3, Depth: 0.3}, Position: scene.Vector3{X: -2.4 + 0.6*float64(i), Y: 2.8}, Material: scene.FlatMaterial{Color: hue, Wireframe: &no}})
+		}
 		if field != nil {
 			p.Environment.Foliage = &scene.FoliageConfig{Enabled: true, Field: field}
 		}
@@ -47,6 +52,37 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	control := func(t *testing.T, worker bool, field *scene.FoliageField) int {
+		browser := renderUpgradeBrowser(t, "webgpu", 320, 240, "")
+		app := server.New()
+		app.SetRuntimeRoot(runtimetest.Root(t))
+		t.Cleanup(island.ResetManifestRoot)
+		app.Page("/", func(ctx *server.Context) gosx.Node {
+			config := props(worker, field).EngineConfig()
+			config.MountID = "scene"
+			return ctx.Engine(config, gosx.Text(""))
+		})
+		web := httptest.NewServer(app.Build())
+		t.Cleanup(web.Close)
+		url := web.URL
+		if e2eWindowsRelay() {
+			url = e2eExposeToWindows(t, url)
+		}
+		browser.navigate(t, url)
+		assertCanvasPixelsRendered(t, browser, "webgpu", "control")
+		time.Sleep(3 * time.Second)
+		pixels := canvasImage(t, browser)
+		return countColour(pixels, func(r, g, b uint32) bool { return g > r && g > b })
+	}
+	t.Run("control", func(t *testing.T) {
+		for _, worker := range []bool{false, true} {
+			bare, grass := control(t, worker, nil), control(t, worker, &field)
+			if grass < bare+2000 {
+				t.Errorf("worker=%v: foliage from the start drew %d green pixels, %d without it", worker, grass, bare)
+			}
+		}
+	})
 
 	app := server.New()
 	app.SetRuntimeRoot(runtimetest.Root(t))
@@ -67,15 +103,19 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 	var mu sync.Mutex
 	var requests []string
 	// "/next" stands for a page of another build: its scene names an index in
-	// another folder, which holds the chunks it names.
+	// another folder, which holds the chunks it names. "/worker" does too, so
+	// that its requests are not answered from the cache of an earlier case.
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "scene3d-chunks.") || strings.Contains(r.URL.Path, "scene3d-foliage") {
+		if strings.Contains(r.URL.Path, "scene3d") {
 			mu.Lock()
 			requests = append(requests, r.URL.Path)
 			mu.Unlock()
 		}
-		r.URL.Path = strings.Replace(r.URL.Path, "/other-build/", "/", 1)
-		if r.URL.Path != "/next" {
+		for _, folder := range []string{"/other-build/", "/worker-build/"} {
+			r.URL.Path = strings.Replace(r.URL.Path, folder, "/", 1)
+		}
+		folder := map[string]string{"/next": "other-build/", "/worker": "worker-build/"}[r.URL.Path]
+		if folder == "" {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -88,7 +128,7 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 		w.Header().Del("Content-Length")
 		w.Header().Del("Etag")
 		attr := []byte(`data-gosx-scene3d-chunks-url="/gosx/assets/runtime/`)
-		_, _ = w.Write(bytes.Replace(recorded.Body.Bytes(), attr, append(attr, "other-build/"...), 1))
+		_, _ = w.Write(bytes.Replace(recorded.Body.Bytes(), attr, append(attr, folder...), 1))
 	}))
 	t.Cleanup(web.Close)
 	url := web.URL
@@ -101,7 +141,7 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 		navigate           bool
 	}{
 		{name: "page", path: "/", folder: "/gosx/assets/runtime/"},
-		{name: "worker", path: "/worker", folder: "/gosx/assets/runtime/"},
+		{name: "worker", path: "/worker", folder: "/gosx/assets/runtime/worker-build/"},
 		{name: "after-navigation", path: "/", folder: "/gosx/assets/runtime/other-build/", navigate: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -130,11 +170,24 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 			mu.Lock()
 			before := append([]string(nil), requests...)
 			mu.Unlock()
-			if len(before) != 0 {
-				t.Fatalf("a scene without foliage fetched %v", before)
+			t.Logf("startup requests=%v", before)
+			mu.Lock()
+			requests = nil
+			mu.Unlock()
+			for _, request := range before {
+				if strings.Contains(request, "scene3d-chunks.") || strings.Contains(request, "scene3d-foliage") {
+					t.Errorf("a scene without foliage fetched %s at startup", request)
+				}
 			}
 			browser.eval(t, fmt.Sprintf(`(async()=>{await window.__gosx.scene3d.dispatchCommands(document.getElementById(%q), %s);return true})()`, id, commands), nil)
 			changed := 0
+			if c.name == "worker" {
+				var drawnIn string
+				browser.eval(t, fmt.Sprintf(`document.getElementById(%q).getAttribute("data-gosx-scene3d-offscreen")||""`, id), &drawnIn)
+				if drawnIn != "worker" {
+					t.Fatalf("the scene is drawn in %q, not in a worker", drawnIn)
+				}
+			}
 			for deadline := time.Now().Add(20 * time.Second); changed < 2000 && time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
 				changed = differingPixels(bare, canvasImage(t, browser), 4)
 			}
@@ -152,7 +205,7 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 				}
 				if strings.Contains(request, "scene3d-chunks.") {
 					indexes++
-				} else {
+				} else if strings.Contains(request, "scene3d-foliage") {
 					chunks++
 				}
 			}

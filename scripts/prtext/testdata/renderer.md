@@ -15,10 +15,10 @@ Fog is now mixed after the vertex color. A second shader variant was rejected be
 
 ## Correctness checks
 
-- [x] A test covers the change and fails without it (for a bug fix, on the base commit), or behaviour did not change
-- [x] The checks in AGENTS.md "Before you push" that apply to these files pass
+- [x] A test fails without this change (bug fix: on the base commit), or behaviour did not change
+- [x] The "Before you push" checks in AGENTS.md that apply here pass
 - [x] No test was skipped, loosened or deleted to get a pass
-- [x] Generated files were rebuilt with their command, not edited by hand, or none changed
+- [x] Generated files were rebuilt by their command, not by hand, or none changed
 
 ## Counters and page size
 

@@ -15,7 +15,7 @@ const publishedStubs: Record<string, () => void> = {};
 // Runs the loaders in a context. They also publish many engine functions this
 // test does not load; a failed run leaves its constants behind, so each attempt
 // on a new context starts afresh.
-function run(existing?: vm.Context, globals?: () => any) {
+function run(existing?: any, globals?: () => any) {
   const stubs: Record<string, () => void> = { ...publishedStubs };
   for (;;) {
     const context = existing ? Object.assign(existing, stubs) : vm.createContext({ ...globals!(), ...stubs });
@@ -108,6 +108,12 @@ test("after navigation the chunk comes from the new page's index", async () => {
 test("a caller that only asks what is listed does not fetch the index", async () => {
   const p = page();
   await assert.rejects(p.run(`ensureSceneGatedFeatureLoaded("controls", "gosxScene3dControlsUrl", "", false, true)`), /not advertised/);
+  assert.deepEqual(p.fetched, []);
+});
+
+test("the lighting chunk each renderer asks for is loaded only when listed", async () => {
+  const p = page();
+  await assert.rejects(p.run(`ensureSceneGatedFeatureLoaded("selena-lighting", "gosxScene3dSelenaLightingUrl", "")`), /not advertised/);
   assert.deepEqual(p.fetched, []);
 });
 

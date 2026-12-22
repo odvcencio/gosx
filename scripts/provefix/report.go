@@ -106,15 +106,20 @@ func (r report) verdict() (string, bool) {
 		}
 	}
 	list := func(names []string) string { return strings.Join(names, ", ") }
+	var stopped []string
+	if len(broken) > 0 {
+		stopped = append(stopped, "These tests do not pass with the change: "+list(broken)+". Their output is above. Fix them first.")
+	}
+	if len(late) > 0 {
+		stopped = append(stopped, fmt.Sprintf("These tests had no turn: %s. The run stopped early, at the limit of %s for each run or at a crash in an earlier test.",
+			list(late), r.limit))
+	}
 	switch {
 	case len(red) > 0:
 		return "NO PROOF. This change removes or skips a test that fails on the base: " + list(red) +
 			". Keep the test and change the code until it passes.", false
-	case len(broken) > 0:
-		return "NO PROOF. These tests do not pass with the change: " + list(broken) + ". Their output is above. Fix them first.", false
-	case len(late) > 0:
-		return fmt.Sprintf("NO PROOF. These tests had no turn: %s. The run stopped early, at the limit of %s for each run or at a crash in an earlier test.",
-			list(late), r.limit), false
+	case len(stopped) > 0:
+		return "NO PROOF. " + strings.Join(stopped, " "), false
 	case proofs > 0:
 		return fmt.Sprintf("PROVEN. %d test(s) fail on the base and pass with the change.", proofs), true
 	case len(r.browserLate) > 0:

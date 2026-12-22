@@ -175,25 +175,27 @@ func TestToolchainProblems(t *testing.T) {
 	}
 }
 
-func TestCommandRetriesNetworkFailures(t *testing.T) {
+func TestCommandTellsWhoIsAtFault(t *testing.T) {
 	defer func(d time.Duration) { retryPause = d }(retryPause)
 	retryPause = 0
 	for _, tc := range []struct {
 		name, script string
 		tries        int
-		network, ok  bool
+		host, ok     bool
 	}{
-		{name: "outage", script: `echo 'Get "https://proxy.invalid": dial tcp: connection refused' >&2; exit 1`, tries: 4, network: true},
+		{name: "outage", script: `echo 'Get "https://proxy.invalid": dial tcp: connection refused' >&2; exit 1`, tries: 4, host: true},
+		{name: "full disk", script: `echo 'mkdir /x: no space left on device' >&2; exit 1`, tries: 1, host: true},
+		{name: "out of memory", script: `kill -9 $$`, tries: 1, host: true},
 		{name: "outage that ends", script: `[ $(wc -l <tries) -ge 2 ] || { echo '502 Bad Gateway' >&2; exit 1; }`, tries: 2, ok: true},
 		{name: "a fault in the change", script: `echo 'syntax error: unexpected EOF' >&2; exit 1`, tries: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			_, err := command(dir, nil, "sh", "-c", "echo >>tries; "+tc.script)
-			if (err == nil) != tc.ok || errors.As(err, new(networkError)) != tc.network {
+			if (err == nil) != tc.ok || errors.As(err, new(hostError)) != tc.host {
 				t.Errorf("err = %v", err)
 			}
-			if tc.network && !strings.Contains(err.Error(), "not at fault") {
+			if tc.host && !strings.Contains(err.Error(), "not at fault") {
 				t.Errorf("err %q does not say who is at fault", err)
 			}
 			tries, _ := os.ReadFile(filepath.Join(dir, "tries"))

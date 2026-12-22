@@ -70,7 +70,8 @@ function ensureSceneGatedFeatureLoaded(kind: string, datasetKey: string, fallbac
   if (api) return Promise.resolve(api);
   if (sceneGatedFeaturePromises[kind]) return sceneGatedFeaturePromises[kind];
   const name = "scene3d-" + kind, listed = resolveSceneSubFeatureURL(datasetKey, "");
-  if (!listed && !listedOnly && resolveSceneSubFeatureURL("gosxScene3dChunksUrl", "")) {
+  // Each renderer asks for the lighting chunk as it loads, needed or not.
+  if (!listed && !listedOnly && kind !== "selena-lighting" && resolveSceneSubFeatureURL("gosxScene3dChunksUrl", "")) {
     return sceneGatedFeaturePromises[kind] = sceneChunkAddress(kind).then(function(found) {
       delete sceneGatedFeaturePromises[kind];
       return loadSceneGatedFeature(kind, found ? found.url : fallback, found ? found.integrity : "", required);

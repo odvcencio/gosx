@@ -111,7 +111,7 @@ func run(root, base string, scheduled bool, out io.Writer) (problems []string, e
 			{[]string{"mod", "verify"}, dir + ": go mod verify failed; a downloaded module differs from go.sum"},
 		} {
 			text, err := goCommand(at, nil, check.args...)
-			if errors.As(err, new(networkError)) {
+			if errors.As(err, new(hostError)) {
 				return problems, err
 			}
 			if err != nil {
@@ -155,7 +155,7 @@ func run(root, base string, scheduled bool, out io.Writer) (problems []string, e
 			switch {
 			case errors.Is(err, errNoPackages):
 				empty = append(empty, target)
-			case errors.As(err, new(networkError)):
+			case errors.As(err, new(hostError)):
 				return problems, err
 			case err != nil:
 				broken = append(broken, unloaded{dir, target, err})
@@ -234,12 +234,14 @@ func moduleDirs(root string) ([]string, error) {
 	return dirs, nil
 }
 
-// networkError means a download failed every time, whatever the change holds.
-type networkError struct{ text string }
+// hostError means the machine or the network failed, whatever the change holds.
+type hostError struct{ what, text string }
 
-func (e networkError) Error() string {
-	return "the network failed; this change is not at fault, so run the job again\n" + e.text
+func (e hostError) Error() string {
+	return e.what + "; this change is not at fault, so run the job again\n" + e.text
 }
+
+var machineFailure = regexp.MustCompile(`no space left on device|cannot allocate memory|signal: killed`)
 
 var networkFailure = regexp.MustCompile(`dial (tcp|udp)|proxyconnect|i/o timeout|TLS handshake timeout|connection (refused|reset by peer)|network is unreachable|no such host|context deadline exceeded|429 Too Many Requests|50[0234] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)`)
 
@@ -258,10 +260,12 @@ func command(dir string, env []string, name string, args ...string) (string, err
 		switch {
 		case err == nil:
 			return stdout.String(), nil
+		case machineFailure.MatchString(err.Error() + stderr.String()):
+			return stderr.String(), hostError{"the machine ran out of disk or memory", err.Error() + "\n" + stderr.String()}
 		case !networkFailure.MatchString(stderr.String()):
 			return stdout.String() + stderr.String(), err
 		case try == 3:
-			return stderr.String(), networkError{stderr.String()}
+			return stderr.String(), hostError{"the network failed", stderr.String()}
 		}
 		fmt.Fprintf(os.Stderr, "depgate: network error, trying again in %s\n", retryPause)
 		time.Sleep(retryPause)
@@ -436,7 +440,7 @@ func installScanner() (scanFunc, func(), error) {
 			args = append([]string{"-db", vulnDB}, args...)
 		}
 		out, err := command(at, env, bin, args...)
-		if errors.As(err, new(networkError)) {
+		if errors.As(err, new(hostError)) {
 			return nil, err
 		}
 		if err != nil {
@@ -573,7 +577,7 @@ func scanBase(root, base string, dirs []string, head []finding, broken []unloade
 		for _, target := range targets {
 			found, err := scanner(tree, dir, target)
 			switch {
-			case errors.As(err, new(networkError)):
+			case errors.As(err, new(hostError)):
 				return scan, err
 			case err != nil && !errors.Is(err, errNoPackages):
 				fmt.Fprintf(out, "depgate: note: %s: the base commit does not load for %s, so nothing there counts as old: %v\n", dir, target, err)

@@ -79,7 +79,7 @@ func TestTestThatPassesOnBothSidesIsNoProof(t *testing.T) {
 
 func TestFailingWithTheChangeIsNoProof(t *testing.T) {
 	repo, write := fixture(t)
-	write(map[string]string{"sum/add_test.go": addTest})
+	write(map[string]string{"sum/add_test.go": addTest, "sum/data.go": "package sum\n\nconst Name = \"sum\" // the bug stays\n"})
 	check(t, repo, 1, "do not pass with the change: `sum.TestAdd`")
 }
 

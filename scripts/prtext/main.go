@@ -135,7 +135,7 @@ func check(template, body string) []string {
 	for _, s := range want {
 		known[key(s.title)] = true
 	}
-	got := map[string][]string{}
+	got := map[string][]line{}
 	for _, s := range sections(body, known) {
 		got[key(s.title)] = append(got[key(s.title)], s.lines...)
 	}
