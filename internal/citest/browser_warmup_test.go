@@ -43,6 +43,9 @@ func init() {
 		for n := range browserLayout.pins {
 			names = append(names, n)
 		}
+		for n := range browserNightlyLayout.pins {
+			names = append(names, n)
+		}
 		sort.Strings(names)
 		for _, n := range names {
 			os.Stdout.WriteString(n + "\n")
