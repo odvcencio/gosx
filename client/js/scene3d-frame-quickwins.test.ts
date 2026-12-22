@@ -313,3 +313,50 @@ test("opaque planner preserves painter order without depth metadata", () => {
   const passes = api.prepareScenePBRPasses({ materials: [{ shaderBackend: "selena" }, {}], meshObjects: objects });
   assert.deepEqual(Array.from(passes.opaque, o => o.id), ["fill", "sprite"]);
 });
+
+test("mipmapped images share one anisotropy query until context disposal", () => {
+  const api = vm.createContext({
+    scenePBRTextureLive: () => true,
+    scenePBRNotifyTextureSettled() {},
+    scenePBRTextureUpload: (_gl: any, _target: number, upload: () => void) => upload(),
+  });
+  const source = readSceneRendererBackendSrc("webgl");
+  sourceSection(source, "  var sceneGLConstantCache = new WeakMap();", "  function scenePBRHDRIBLTextureMinimum(", api);
+  sourceSection(source, "  function scenePBRUploadImageTexture(", "  function scenePBRBasisTargets(", api);
+  const events: (number|string)[] = [];
+  let limit = 16;
+  const gl = {
+    LINEAR_MIPMAP_LINEAR: 9987, bindTexture() {}, texParameteri() {},
+    getExtension: () => ({ MAX_TEXTURE_MAX_ANISOTROPY_EXT: 34047 }),
+    getParameter() { events.push("query"); return limit; },
+    texImage2D() { events.push("image"); },
+    generateMipmap() { events.push("mips"); },
+    texParameterf(_target: number, _filter: number, value: number) { events.push(value); },
+  };
+  const upload = () => api.scenePBRUploadImageTexture(gl, {descriptor: {}}, {width: 64, height: 64});
+  upload();
+  upload();
+  api.sceneInvalidateGLConstantCache(gl);
+  limit = 4;
+  upload();
+  assert.deepEqual(events, ["query","image","mips",8,"image","mips",8,"query","image","mips",4]);
+});
+
+test("the WebGL texture key cache checks every sampler, image and Basis field", () => {
+  const ctx = vm.createContext({});
+  sourceSection("../runtime/scene3d/webgl-textures.ts", "  const scenePBRTextureKeyTables", "  function scenePBRStartTextureLoad", ctx);
+  const d = {uri:"hull",role:"color",colorSpace:"srgb",view:"2d",format:"png",width:4,height:4,
+    faces:1,mipLevels:3,wrapS:33071,wrapT:10497,basisID:12,basisContextID:2,basisTarget:"astc"};
+  const cache=new Map();
+  const original=ctx.scenePBRTextureCacheKey(d,cache);
+  assert.equal(original,Object.values(d).join("\u0000"));
+  assert.equal(ctx.scenePBRTextureCacheKey({...d},cache),original);
+  for (const [field,value] of Object.entries(d)) {
+    const changed={...d,[field]:typeof value==="number"?value+1:value+"x"};
+    assert.notEqual(ctx.scenePBRTextureCacheKey(changed,cache),original,field);
+    assert.equal(ctx.scenePBRTextureCacheKey(d,cache),original,field);
+  }
+  for(let i=0;i<300;i++)ctx.scenePBRTextureCacheKey({...d,uri:"pose"+i},cache);
+  ctx.textureCache=cache;
+  assert.ok(vm.runInContext("scenePBRTextureKeyTables.get(textureCache).size",ctx)<=256);
+});

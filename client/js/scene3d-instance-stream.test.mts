@@ -459,3 +459,28 @@ test("apply accepts revisions above the exact-integer range in order (2^53, then
   assert.notEqual(entry._instanceStreamRevision, stampAfterFirst, "the local change stamp advances");
   assert.deepEqual(apply(sceneState, first, scheduleRender, mount), { applied: false, reason: "stale-revision" });
 });
+
+test("one loop snapshot covers consecutive stream writes to a pending frame", () => {
+  const mount = transpileScene3DSource("../runtime/scene3d/mount.ts");
+  const begin = mount.indexOf("function scheduleRender(");
+  const end = mount.indexOf("function scheduleRenderWithViewport(", begin);
+  assert.ok(begin >= 0 && end > begin);
+  const run = new Function(`
+    let renderHandle = null, lastRenderReason = "", writes = 0, frames = 0;
+    const disposed = false, sceneWebGLFallbackOwner = null, renderer = {}, initPending = false;
+    const frameOwner = {}, sceneState = {}, snapshots = [];
+    const sceneFrameRegistration = { invalidate() { frames++; } };
+    function sceneFrameOwnerScheduled() { writes++; }
+    function recordScenePerfCounter() {}
+    function requestSceneComputeFeatureIfNeeded() {}
+    function applySceneRenderLoopState(reason) { snapshots.push(reason); }
+    ${mount.slice(begin, end)}
+    for (let i = 0; i < 30; i++) scheduleRender("instance-stream");
+    scheduleRender("pose-frame");
+    scheduleRender("instance-stream");
+    renderHandle = null;
+    scheduleRender("instance-stream");
+    return { snapshots, writes, frames };
+  `);
+  assert.deepEqual(run(), { snapshots: ["instance-stream", "pose-frame", "instance-stream", "instance-stream"], writes: 33, frames: 2 });
+});

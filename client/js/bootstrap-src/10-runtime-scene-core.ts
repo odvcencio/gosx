@@ -6464,12 +6464,27 @@
     const revision = descriptor.revision;
     if (!sceneMeshCanRetainLocalGeometry(bundle, object, sourceMaterial, vertices, false, timeSeconds)) return null;
     const matrix = sceneObjectModelMatrix(object, timeSeconds);
-    if (!(sceneAffineDeterminant(matrix, 0) > 0.000001)) return null;
-    const localBounds = sceneMeshLocalBounds(vertices, revision);
-    const bounds = sceneTransformMeshBounds(localBounds, matrix);
-    if (!bounds) return null;
-    return { vertices, sourceMaterial, revision, matrix, bounds, key: descriptor.key,
-      culled: object.viewCulled === true || sceneBoundsViewCulled(bounds, camera, object) };
+    // The matrix can be updated in place. Compare its values against an
+    // owned snapshot before reusing the bounds. Cull with the current camera
+    // on every visit, including when an object has stayed still.
+    const last = descriptor.lastMatrix;
+    let unchanged = !!last;
+    if (last) {
+      for (let i = 0; i < 16; i++) {
+        if (matrix[i] !== last[i]) { unchanged = false; break; }
+      }
+    }
+    if (!unchanged) {
+      if (!(sceneAffineDeterminant(matrix, 0) > 0.000001)) return null;
+      const bounds = sceneTransformMeshBounds(sceneMeshLocalBounds(vertices, revision), matrix);
+      if (!bounds) return null;
+      const snapshot = last || (descriptor.lastMatrix = new Float64Array(16));
+      snapshot.set(matrix);
+      descriptor.bounds = bounds;
+    }
+    descriptor.matrix = matrix;
+    descriptor.culled = object.viewCulled === true || sceneBoundsViewCulled(descriptor.bounds, camera, object);
+    return descriptor;
   }
 
   function sceneRigidImportedBatchExpandBounds(target, source) {
@@ -6569,7 +6584,11 @@
       const a = first[sceneCrowdBatchAppearanceKeys[i]], b = object[sceneCrowdBatchAppearanceKeys[i]];
       if (a === b) continue;
       // Each agent is normalized on its own, so a color array is a fresh copy.
-      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || a.some((value, j) => value !== b[j])) return false;
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      const length = a.length;
+      for (let j = 0; j < length; j += 1) {
+        if (j in a && a[j] !== b[j]) return false;
+      }
     }
     return true;
   }

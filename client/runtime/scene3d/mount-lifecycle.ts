@@ -23,13 +23,20 @@ function sceneResolveMountGeometry(props: any, commands: any[] | null): Promise<
 // can present only on rAF ticks, so a non-divisor rate alternates tick counts.
 // Missed intervals are discarded in one step; there is no catch-up draw loop.
 // The tolerance matches the existing gate and absorbs sub-ms rAF jitter.
-function sceneAnimationFrameGate(now = 0, previous = 0, interval = 0, previousInterval = 0) {
+function sceneAnimationFrameGate(now = 0, previous = 0, interval = 0, previousInterval = 0, pacedHook = false) {
   var elapsed = now - previous;
   if (!Number.isFinite(now) || !(interval > 0) || !(previous > 0) ||
       interval !== previousInterval || elapsed < 0 || elapsed > interval * 4) {
     return { shouldRender: true, atMS: Number.isFinite(now) ? now : 0 };
   }
   if (elapsed < interval - 0.75) return { shouldRender: false, atMS: previous };
+  // A live engine hook can lose a display tick while a pose is applied.
+  // A 40 ms display gap plus the previous fractional tick can span three
+  // 60 Hz intervals. Preserve phase through those short gaps. Submit at
+  // most once per display callback and reset after sustained stalls.
+  if (pacedHook && elapsed < interval * 4 - 0.75) {
+    return { shouldRender: true, atMS: previous + interval };
+  }
   return { shouldRender: true, atMS: previous + Math.floor((elapsed + 0.75) / interval) * interval };
 }
 
@@ -63,5 +70,26 @@ function sceneRetainFallback(mount: any, owner: any = {}) {
       }
       delete mount.__gosxScene3DFallback;
     },
+  };
+}
+
+// A software rasterizer can block the browser for seconds after GL submission,
+// outside the JS render timer. Give input, network and layout a short turn
+// before another such submission. Do not accumulate missed animation ticks.
+function sceneSoftwareFrameBackpressure() {
+  let submitted = -1, resume = -1;
+  return {
+    submit(now = 0) { submitted = now; resume = -1; },
+    reset() { submitted = resume = -1; },
+    defer(now = 0) {
+      if (submitted >= 0) {
+        const gap = now - submitted;
+        submitted = -1;
+        // A multi-second present can leave keyboard, WebSocket and layout
+        // callbacks waiting in separate turns. Allow all three to drain.
+        if (gap > 200) resume = now + Math.min(800, gap * 0.2);
+      }
+      return now < resume;
+    }
   };
 }
