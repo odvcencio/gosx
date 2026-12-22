@@ -1802,7 +1802,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
 
     function fullscreenPass(encoder: any, pipeline: any, bindGroup: any, targetView: any, options?: any) {
       var opts = options && typeof options === "object" ? options : {};
-      var pass = encoder.beginRenderPass({
+      const readyPipeline = wgpuRequirePipeline(pipeline); var pass = encoder.beginRenderPass({
         colorAttachments: [{
           view: targetView,
           loadOp: opts.loadOp === "load" ? "load" : "clear",
@@ -1813,7 +1813,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       if (opts.scissor && opts.scissor.width > 0 && opts.scissor.height > 0 && typeof pass.setScissorRect === "function") {
         pass.setScissorRect(opts.scissor.x, opts.scissor.y, opts.scissor.width, opts.scissor.height);
       }
-      pass.setPipeline(wgpuRequirePipeline(pipeline));
+      pass.setPipeline(readyPipeline);
       pass.setBindGroup(0, bindGroup);
       pass.draw(opts.vertexCount || 4);
       pass.end();
@@ -1850,8 +1850,8 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       if (!depthTexView && currentWidth > 0 && currentHeight > 0) ensureFBOs(currentWidth, currentHeight, true);
       if (!depthTexView) return null;
       var group = postCachedBindGroup(postBindGroupOwners.depthResolve, depthResolveLayout, [{ binding: 0, resource: sourceView }]);
-      var pass = encoder.beginRenderPass({ label: "gosx-post-depth-resolve", colorAttachments: [], depthStencilAttachment: { view: depthTexView, depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "store" } });
-      pass.setPipeline(wgpuRequirePipeline(depthResolvePipeline)); pass.setBindGroup(0, group); pass.draw(4); pass.end();
+      const readyPipeline = wgpuRequirePipeline(depthResolvePipeline); var pass = encoder.beginRenderPass({ label: "gosx-post-depth-resolve", colorAttachments: [], depthStencilAttachment: { view: depthTexView, depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "store" } });
+      pass.setPipeline(readyPipeline); pass.setBindGroup(0, group); pass.draw(4); pass.end();
       return depthTexView;
     }
     function preparePipelines(effects: any[], samples: number) {
@@ -4326,7 +4326,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       mainPass = s.drawComputeParticlePasses(encoder, mainPass, mainPassDescriptor, frameBindGroup, computeParticleRecords, bundle.environment, frameTimeSeconds, mainDepthTargetView);
     }
 
-    if (bundle.ribbons?.length) window.__gosx_scene3d_ribbon_api?.webgpu(mainPass, { owner: s, device: s.device, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline, format: pipeState.targetFormat, samples: pipeState.activeSampleCount, specular: pipeState.selectiveBloom, ribbons: bundle.ribbons, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, height: s.canvas.clientHeight || scaledH }); (window as any).__gosx_scene3d_splat_api?.drawWebGPU?.(mainPass, { owner: s, canvas: s.canvas, bundle, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, depthFormat: "depth24plus" }); mainPass.end(); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's draw just before the main pass ends
+    try { if (bundle.ribbons?.length) window.__gosx_scene3d_ribbon_api?.webgpu(mainPass, { owner: s, device: s.device, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline, format: pipeState.targetFormat, samples: pipeState.activeSampleCount, specular: pipeState.selectiveBloom, ribbons: bundle.ribbons, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, height: s.canvas.clientHeight || scaledH }); (window as any).__gosx_scene3d_splat_api?.drawWebGPU?.(mainPass, { owner: s, canvas: s.canvas, bundle, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, depthFormat: "depth24plus" }); } finally { mainPass.end(); } // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's draw just before the main pass ends
 
     // GPU pick pass. Records only when a pick waits, and only ever touches
     // its own ID and depth textures. Runs after the main pass so every vertex

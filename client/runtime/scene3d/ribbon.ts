@@ -414,9 +414,10 @@ function sceneRibbonGPUDraw(pass: any, o: any): void {
     live.add(ribbon.id);
     const item = sceneRibbonGPUItem(res, device, ribbon);
     const st = sceneRibbonPrepare(item.cpu, ribbon, o.view, o.proj, +o.height || 0);
-    if (st.vertexCount === 0) continue;
     const blend = ribbon.blend === "additive" ? "additive" : "alpha";
     const pipeline = sceneRibbonGPUPipeline(res, o, blend, ribbon.overlay === "always" || ribbon.overlay === "bias" ? ribbon.overlay : "");
+    // Empty flight trails should start asynchronous validation before their first visible frame.
+    if (st.vertexCount === 0) continue;
     if (!item.bindGroup) item.bindGroup = device.createBindGroup({ label: "gosx-ribbon", layout: res.layout, entries: [{ binding: 0, resource: { buffer: item.ubuf } }] });
     if (st.dirty) {
       device.queue.writeBuffer(item.vbuf, 0, st.vertices, 0, st.vertexCount * SCENE_RIBBON_VERTEX_FLOATS);

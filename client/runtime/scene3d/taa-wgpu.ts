@@ -772,8 +772,8 @@ function taaCommitCamera(st: any) {
 function taaFullscreen(r: any, encoder: any, label: string, pipeline: any, resources: any[], colorAttachments: any[]) {
   const c = pipeline._bgC; let bg = c && c.r.length === resources.length && c.r.every((x: any, i: number) => x === resources[i] || (x?.buffer && x.buffer === resources[i]?.buffer)) ? c.g : null;
   if (!bg) { bg = r.device.createBindGroup({ layout: pipeline.layout, entries: resources.map((resource, binding) => ({ binding, resource })) }); pipeline._bgC = { r: resources.slice(), g: bg }; }
-  const pass = encoder.beginRenderPass({ label, colorAttachments });
-  pass.setPipeline(wgpuRequirePipeline(pipeline.pipeline)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+  const readyPipeline = wgpuRequirePipeline(pipeline.pipeline); const pass = encoder.beginRenderPass({ label, colorAttachments });
+  pass.setPipeline(readyPipeline); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
 }
 
 function taaUpdateUpscaleMat(st: any) { if (st.valid && st.upscale && !st.stationary) { if (sceneWebGPUInvertMat4(st.previousViewProjection, st.previousInverse)) { sceneMat4MultiplyInto(st.previousToCurrent, st.viewProjection, st.previousInverse); st.params.set(st.previousToCurrent, 80); } else st.valid = false; } }

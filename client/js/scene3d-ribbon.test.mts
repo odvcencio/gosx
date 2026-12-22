@@ -248,6 +248,34 @@ test('WebGPU draw rewrites one vertex buffer in place and builds one pipeline pe
   assert.equal(calls.destroy, 3);
 });
 
+test('WebGPU warms an empty ribbon pipeline before its first visible frame', () => {
+  const api = load();
+  const { device, pass, calls } = gpuMock();
+  const owner = { device }, view = lookDownZ(), proj = perspective();
+  const ribbon = ribbonEntry({ count: 0, points: [] });
+  let requires = 0;
+  const frame = () => api.webgpu(pass, { owner, device, format: 'rgba16float', samples: 4, specular: false, ribbons: [ribbon], view, proj, height: 720, require: (pipeline: any) => { requires++; return pipeline; } });
+
+  frame();
+  assert.equal(calls.pipelines, 1, 'the empty ribbon starts pipeline creation');
+  assert.equal(requires, 0, 'an invisible ribbon does not require its pipeline');
+  assert.equal(calls.writeBuffer.length, 1, 'only the initialized index buffer is uploaded');
+  assert.equal(calls.writeBuffer[0][3], 42, 'the index buffer contains the capacity-sized index list');
+  assert.deepEqual(calls.draws, [], 'an empty ribbon does not bind, upload or draw');
+
+  ribbon.rev++;
+  ribbon.count = 3;
+  ribbon.points = Array.from(straight(3));
+  frame();
+  assert.equal(calls.pipelines, 1, 'the visible frame reuses the warmup pipeline');
+  assert.equal(requires, 1, 'the visible frame requires its pipeline');
+  assert.equal(calls.writeBuffer.length, 3, 'the existing index upload plus vertex and uniform uploads');
+  assert.equal(calls.writeBuffer.filter((w: any[]) => w[2] !== undefined).length, 1, 'the visible frame uploads vertices once');
+  assert.equal(calls.writeBuffer.filter((w: any[]) => w[3] === 20).length, 1, 'the visible frame uploads uniforms once');
+  assert.deepEqual(calls.draws, [{ vb: [0, 3 * 2 * 16] }, { n: 12 }]);
+});
+
+
 test('update cost for an 8-point ribbon: decode, build and sub-upload', () => {
   const api = load();
   const { gl } = glMock();

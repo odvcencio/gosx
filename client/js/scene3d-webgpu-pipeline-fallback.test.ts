@@ -2,6 +2,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const ts = require("../runtime/node_modules/typescript");
+const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const {
   createBoardWebGPUHarness, flushAsyncWork, createContext, FakeElement, bundleMeshScene,
   waterPerfShapeEntry, waterSeedSelenaFixture, waterSurfaceSelenaFixture, waterCausticsSelenaFixture,
@@ -436,4 +439,64 @@ for (const effect of ["toneMapping", "colorGrade"]) test(`WebGPU canvas post pip
   assert.equal(h.mount.__gosxScene3DWebGPUStats.postEffects, 2);
   assert.equal(h.fake.state.renderPasses.at(-1).draws[0].pipeline.desc.label, "gosx-post-present");
   assert.ok(h.fake.state.renderPasses.some(pass => pass.draws.some(draw => draw.pipeline?.desc.label === "gosx-post-" + effect)));
+});
+
+test("the main WebGPU pass closes before ribbon cleanup and submission, including pipeline throws", () => {
+  const source = readSceneRendererBackendSrc("webgpu");
+  const start = source.indexOf("try { if (bundle.ribbons?.length)");
+  const close = "finally { mainPass.end(); }";
+  const end = source.indexOf(close, start);
+  assert.ok(start >= 0 && end > start, "locate the real mainPass ribbon/splat draw region");
+  const region = source.slice(start, end + close.length).replace("(window as any)", "window");
+  const submissionStart = source.indexOf("  function wgpuSubmitPendingFrame");
+  const submissionEnd = source.indexOf("  function wgpuFinishGPUDrivenEncoding", submissionStart);
+  assert.ok(submissionStart >= 0 && submissionEnd > submissionStart, "locate the real frame submission cleanup");
+  const submissionCode = ts.transpileModule(source.slice(submissionStart, submissionEnd), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const submissionContext = vm.createContext({});
+  vm.runInContext(submissionCode, submissionContext);
+  const wgpuSubmitPendingFrame = submissionContext.wgpuSubmitPendingFrame;
+  const sentinel = Object.assign(new Error("pending ribbon pipeline validation failed"), { pipelineValidation: true });
+
+  function run(throws) {
+    const events = [];
+    let endCount = 0;
+    const mainPass = { end() { endCount++; events.push("pass-end"); } };
+    const window = {
+      __gosx_scene3d_ribbon_api: { webgpu(_pass, options) {
+        if (throws) options.require();
+      } },
+      __gosx_scene3d_splat_api: { drawWebGPU() { events.push("splat-draw"); } },
+    };
+    const context = {
+      bundle: { ribbons: [{}] }, mainPass, window, s: { device: {}, canvas: { clientHeight: 10 } },
+      wgpuCreateValidatedPipeline() {}, wgpuRequirePipeline() { throw sentinel; },
+      pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false },
+      sampleCount: 1, uniformState: { scratchViewMatrix: {}, scratchProjMatrix: {} }, scaledH: 10,
+    };
+    const guard = {
+      frameEncoder: { finish() { events.push("finish"); return {}; } },
+      frameCleanup() { events.push("cleanup-resolved"); },
+      submit() { events.push("submitted"); },
+      fail() { events.push("failed"); },
+      framePass: null,
+    };
+    let thrown;
+    try { vm.runInNewContext(region, context); } catch (error) {
+      thrown = error;
+      wgpuSubmitPendingFrame(guard, error);
+    }
+    assert.equal(endCount, 1, "mainPass.end() runs exactly once");
+    if (throws) {
+      assert.deepEqual(events, ["pass-end", "cleanup-resolved", "finish", "submitted"]);
+      assert.equal(thrown, sentinel, "the same validation sentinel propagates");
+      throw thrown;
+    }
+    assert.deepEqual(events, ["splat-draw", "pass-end"]);
+    return events;
+  }
+
+  assert.throws(() => run(true), error => error === sentinel, "the validation sentinel must propagate");
+  assert.deepEqual(run(false), ["splat-draw", "pass-end"]);
 });

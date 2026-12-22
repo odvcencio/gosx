@@ -140,6 +140,28 @@ test("fake async pipeline compilation settles and rejects in a microtask", async
   await assert.rejects(points.device.createRenderPipelineAsync({ label: "gosx-pbr-opaque" }), /invalid render/);
 });
 
+test("fullscreen post passes propagate pending pipelines before opening a render pass", () => {
+  const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts") as { readSceneRendererBackendSrc: (backend: string) => string };
+  const source = readSceneRendererBackendSrc("webgpu");
+  const start = source.indexOf("function fullscreenPass(");
+  const end = source.indexOf("function copyPostTexture(", start);
+  assert.ok(start >= 0 && end > start, "expected fullscreen post-pass helper in WebGPU backend");
+  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const pendingState = new Error("pipeline pending");
+  const calls: string[] = [];
+  const context = vm.createContext({
+    wgpuRequirePipeline: () => { calls.push("require"); throw pendingState; },
+    activePostChain: null,
+    activePostIndex: -1,
+  });
+  vm.runInContext(code, context);
+  const api = context as unknown as { fullscreenPass: (encoder: { beginRenderPass: () => unknown }, pipeline: unknown, bindGroup: unknown, targetView: unknown) => void };
+  const encoder = { beginRenderPass: () => { calls.push("begin"); return {}; } };
+  assert.throws(() => api.fullscreenPass(encoder, {}, {}, {}), (error: unknown) => error === pendingState);
+  assert.deepEqual(calls, ["require"]);
+});
+
+
 test("the skin input buffer is exactly the packed size, so a player whose gear shrinks does not read his normals from the wrong region", () => {
   // The skin kernel takes its vertex count from arrayLength(&verts) and puts the
   // normal and tangent regions at count and 2 * count; the draw reads them at the
