@@ -877,13 +877,10 @@
     return { x: sceneNumber(v.x, 0) / length, y: sceneNumber(v.y, 0) / length, z: sceneNumber(v.z, 0) / length };
   }
 
-  var SCENE_GIZMO_AXES = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
-
   function setupSceneGizmoDragInteractions(canvas, props, readViewport, readSceneBundle, readGizmoContext, emitGizmo) {
     if (!canvas || typeof readGizmoContext !== "function") {
       return { dispose: function() {} };
     }
-    var size = 1.25;
     var drag = null;
 
     function pointerRay(event) {
@@ -912,12 +909,13 @@
       if (!ray) return;
       var anchor = context.anchor;
       var mode = context.mode;
+      var size = context.size || 1.25, axes = sceneGizmoAxes(anchor);
       var reserve = null;
       if (mode === "translate" || mode === "scale") {
         var bestAxis = "";
         var bestDistance = size * 0.18;
-        for (var key in SCENE_GIZMO_AXES) {
-          var axis = SCENE_GIZMO_AXES[key];
+        for (var key in axes) {
+          var axis = axes[key];
           var t = sceneGizmoAxisParameter(ray, anchor, axis);
           if (t == null || t < -size * 0.1 || t > size * 1.2) continue;
           var onAxis = { x: anchor.x + axis.x * t, y: anchor.y + axis.y * t, z: anchor.z + axis.z * t };
@@ -930,7 +928,7 @@
         }
         if (!reserve) return;
       } else if (mode === "rotate") {
-        var ring = sceneGizmoRingAngle(ray, anchor, SCENE_GIZMO_AXES.z);
+        var ring = sceneGizmoRingAngle(ray, anchor, axes.z);
         if (!ring || Math.abs(ring.radius - size) > size * 0.3) return;
         reserve = { axis: "z", angle0: ring.angle };
       } else {
@@ -941,6 +939,7 @@
         target: context.targetID,
         mode: mode,
         axis: reserve.axis,
+        axes: axes,
         anchor: { x: anchor.x, y: anchor.y, z: anchor.z },
         t0: reserve.t0,
         angle0: reserve.angle0,
@@ -962,9 +961,9 @@
     function applyPointer(event) {
       var ray = pointerRay(event);
       if (!ray || !drag) return false;
-      var axis = SCENE_GIZMO_AXES[drag.axis];
+      var axis = drag.axes[drag.axis];
       if (drag.mode === "rotate") {
-        var ring = sceneGizmoRingAngle(ray, drag.anchor, SCENE_GIZMO_AXES.z);
+        var ring = sceneGizmoRingAngle(ray, drag.anchor, drag.axes.z);
         if (!ring) return false;
         drag.angleDelta = ring.angle - drag.angle0;
         return true;

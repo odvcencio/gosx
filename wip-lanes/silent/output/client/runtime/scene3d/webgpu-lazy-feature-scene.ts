@@ -181,8 +181,7 @@ function wgpuLazyOpticsStep(s: any, env: any): any {
     owner: s, device: s.device, encoder, sourceView, outputView, format,
     config: Object.assign({ gamut: s.activePresentation?.colorSpace === "display-p3" ? "display-p3" : "srgb", exposure: effect?.exposure }, options, {
       mapper: wgpuLazyCurveName(options.mapper || options.toneMapping || (effect?.agx ? "agx" : wgpuLazyFlag(setting) ? toneMapping : effect?.mode) || "agx"),
-      encode: true, background: s._gosxOpticsBackground,
-      edrHeadroom: s.activePresentation?.toneMappingMode === "extended" ? options.edrHeadroom || 4 : 1,
+      encode: true, background: s._gosxOpticsBackground, edrHeadroom: s.activePresentation?.toneMappingMode === "extended" ? options.edrHeadroom || 4 : 1,
     }),
   }));
 }

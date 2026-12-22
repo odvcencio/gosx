@@ -122,3 +122,91 @@ test("WebGPU cache warmup reports non-blocking hit and miss telemetry", async ()
   assert.equal(events[0].type, "gosx:scene3d:pipeline-cache");
   assert.equal(events[0].detail.backend, "memory");
 });
+
+function warmupContext(extra: any = {}) {
+  const sandbox: any = {
+    Date, Float32Array, Uint32Array, JSON, console, CustomEvent: undefined,
+    __gosx_scene3d_api: { sceneWorldObjectRenderPass: () => "opaque", scenePBRObjectRenderPass: () => "opaque" },
+    ...extra,
+  };
+  runScript("client/runtime/scene3d/pipeline-warmup.ts", sandbox);
+  return sandbox.__gosx_scene3d_warmup_api;
+}
+
+test("warm-up bundles carry instanced culling choices and PipelineWarmup entries", () => {
+  const api = warmupContext();
+  const mount = { setAttribute() {}, dispatchEvent() {}, isConnected: true };
+  const renderer = { kind: "webgpu" };
+  const entry = { label: "own", wgsl: "" };
+  for (const [name, props, want] of [
+    ["instanced double sided", { shaderWarmup: { materials: [{ material: {}, instances: 4, doubleSided: true }] } }, (b: any) => b.instancedMeshes[0].doubleSided === true],
+    ["pipelines beside materials", { shaderWarmup: { materials: [{ material: {} }] }, pipelineWarmup: [entry] }, (b: any) => b.pipelines.length === 1],
+    ["pipelines alone", { pipelineWarmup: [entry] }, (b: any) => b.pipelines.length === 1],
+    ["pipelines only on the last batch", { shaderWarmup: { perFrameBudget: 1, materials: [{ material: {} }, { material: {} }] }, pipelineWarmup: [entry] }, (b: any) => b.pipelines.length === 0],
+  ] as any[]) {
+    const bundle = api.frame(Object.create(mount), props, renderer, (source: any) => ({ ...source }));
+    assert.ok(bundle && want(bundle), name);
+  }
+});
+
+test("WebGPU compiles the PipelineWarmup entries written in WGSL, once", () => {
+  const made: string[] = [];
+  const warned: string[] = [];
+  const api = warmupContext({ console: { warn: (text: string) => warned.push(text) } });
+  const device = {
+    createShaderModule: (desc: any) => ({ code: desc.code }),
+    createRenderPipelineAsync: (desc: any) => { made.push("render " + desc.label + " " + desc.layout); return Promise.resolve({}); },
+    createComputePipelineAsync: (desc: any) => { made.push("compute " + desc.label + " " + desc.compute.entryPoint); return Promise.resolve({}); },
+  };
+  const list = [
+    { label: "gl", vertexGLSL: "v", fragmentGLSL: "f" },
+    { label: "draw", wgsl: "shader", descriptor: { vertex: { entryPoint: "v" } } },
+    { label: "simulate", kind: "compute-pipeline", wgslSources: { compute: "shader" }, descriptor: { compute: { entryPoint: "c" } } },
+    { label: "empty" },
+  ];
+  api.pipelines(device, list);
+  api.pipelines(device, list);
+  assert.deepEqual(made, ["render draw auto", "compute simulate c"]);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /"empty".*no WGSL/);
+});
+
+test("the watched pipeline cache shares equal pipelines and stores what the renderer asked for", async () => {
+  let creations = 0;
+  class GPUDevice {
+    createShaderModule(desc: any) { return { ...desc }; }
+    createRenderPipeline(desc: any) { creations++; return { desc }; }
+  }
+  const sandbox: any = {
+    console, Math, JSON, Number, Object, Array, String, Boolean, Date, Promise, Error, Map, Set, WeakMap, WeakSet, WeakRef,
+    Uint8Array, Uint32Array, DataView, ArrayBuffer, TextEncoder, TextDecoder, indexedDB: undefined, GPUDevice,
+    setTimeout: (run: () => void) => { setImmediate(run); return 1; }, clearTimeout() {},
+  };
+  runScript("client/runtime/scene3d/pipeline-idb-cache.ts", sandbox);
+  const api = sandbox.__gosx_scene3d_pipeline_idb_cache_api;
+  const device: any = new GPUDevice();
+  const cache = api.watch(device, { enabled: true, maxEntries: 1 }, "page");
+  const describe = (label: string, code: string) => ({ label, layout: "auto", vertex: { module: device.createShaderModule({ code }), entryPoint: "v" } });
+  const first = device.createRenderPipeline(describe("a", "one"));
+  assert.equal(device.createRenderPipeline(describe("b", "one")), first, "equal pipelines are one object");
+  assert.notEqual(device.createRenderPipeline(describe("c", "two")), first);
+  assert.equal(creations, 2);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const stored = await cache.get("manifest:page");
+  assert.equal(JSON.parse(stored.descriptorJson).entries.length, 1, "MaxEntries caps the stored set");
+});
+
+test("the pipeline cache settings reach the watched cache", () => {
+  const calls: any[] = [];
+  const sandbox: any = {
+    console, window: null, CustomEvent: class {}, dispatchEvent() {}, location: { pathname: "/arena" },
+    __gosx_scene3d_pipeline_idb_cache_api: {
+      watch: (device: any, setting: any, key: string) => { calls.push([device, setting.dbName, setting.maxEntries, key]); return "cache"; },
+      warmFromCache: (_device: any, key: string, opts: any) => { calls.push([key, opts.cache]); return Promise.resolve(null); },
+    },
+    wgpuLazyFlag: (value: any) => Boolean(value && value.enabled),
+  };
+  runScript("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts", sandbox);
+  sandbox.wgpuLazyWarmIDB({ rawDevice: "raw", device: "guarded" }, { pipelineIDBCache: { enabled: true, dbName: "mine", maxEntries: 9 } });
+  assert.deepEqual(calls, [["raw", "mine", 9, "gosx-scene3d-default/arena"], ["gosx-scene3d-default/arena", "cache"]]);
+});

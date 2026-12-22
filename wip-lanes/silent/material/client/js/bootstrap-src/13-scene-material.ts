@@ -860,7 +860,7 @@
       texture: object && typeof object.texture === "string" ? object.texture.trim() : "",
       opacity,
       // A flat material takes no light, whichever renderer draws it.
-      unlit: kind === "flat" || sceneBool(object && object.unlit, false),
+      unlit: (object && object.materialKind === "flat") || sceneBool(object && object.unlit, false),
       wireframe: sceneBool(object && object.wireframe, true),
       blendMode: normalizeSceneMaterialBlendMode(
         blendDerived ? "" : (object && object.blendMode),

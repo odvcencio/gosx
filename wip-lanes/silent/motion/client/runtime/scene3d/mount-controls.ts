@@ -121,6 +121,11 @@
         const layers = sceneState._gosxMotionRuntimeBindings || (sceneState._gosxMotionRuntimeBindings = new Map());
         let entries = layers.get(programToken);
         if (!entries) { entries = new Map(); layers.set(programToken, entries); }
+        // Meshes and group transforms take bindings without the motion chunk.
+        if (binding.target === "sceneNode" && !(window as any).__gosx_scene3d_motion_api && !sceneState.objects?.has?.(binding.node) &&
+            (binding.property === "opacity" || !sceneState.groups?.some((group: any) => group.id === binding.node))) {
+          (window as any).__gosx_scene3d_api?.loadMotion?.().then(() => scheduleRender("motion"));
+        }
         if ((binding.target === "sceneNode" || binding.target === "camera") && ["position", "scale", "rotation"].includes(binding.property)) {
           if (!Array.isArray(value) || value.length !== (binding.property === "rotation" ? 4 : 3) || value.some(component => !Number.isFinite(component))) return;
           let components = value;

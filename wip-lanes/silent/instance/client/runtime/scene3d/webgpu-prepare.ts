@@ -70,8 +70,7 @@
     if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
     if (wgpuInstancedAuthoredPipeline(s.pipeState, s.selenaState, device, material, meshBlend, meshDepth, meshDS)) return;
     const solid = wgpuSolidInstance(s.pipeState, mesh, material, meshDetail, meshBlend, meshDepth, meshDS);
-    if (solid)
-      wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
+    if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
     else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
     if (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) {
       if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail), true);

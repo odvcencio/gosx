@@ -1,0 +1,8 @@
+scene.CustomMaterial{
+	    StandardMaterial: scene.StandardMaterial{Color: "#8ecfff"},
+	    VertexWGSL:       vertexWGSL,
+	    FragmentWGSL:     fragmentWGSL,
+	    VertexGLSL:       vertexGLSL,
+	    FragmentGLSL:     fragmentGLSL,
+	    Uniforms:         map[string]any{"pulse": 0.4},
+	}

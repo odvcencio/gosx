@@ -1392,6 +1392,7 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.ShadowAtlasMaxPixels = p.Shadows.AtlasMaxPixels
 	ir.ComputeGraphs = computeGraphsSceneIR(p.ComputeGraphs)
 	ir.Deformables = deformablesSceneIR(p.Deformables)
+	addDeformableColliders(ir.Deformables, p)
 	if len(p.Splats) > 0 {
 		ir.Splats = append([]SplatIR(nil), p.Splats...)
 	}
@@ -4169,6 +4170,7 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureComputeParts,
 	capability.FeatureGPUCull,
 	capability.FeatureGPUDrivenBatches,
+	capability.FeatureDeformables,
 	capability.FeatureMipStreaming,
 	capability.FeatureManyLights,
 	capability.FeatureTemporalUpscale,
@@ -4389,6 +4391,11 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 
 	if config := ir.Environment.GPUDriven; config.IsEnabled() && len(config.Batches) > 0 {
 		seen[capability.FeatureGPUDrivenBatches] = true
+	}
+	for _, d := range ir.Deformables {
+		if d.IsEnabled() {
+			seen[capability.FeatureDeformables] = true
+		}
 	}
 
 	// These capabilities report per-backend lighting differences without

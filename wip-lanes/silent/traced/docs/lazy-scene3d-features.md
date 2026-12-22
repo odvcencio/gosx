@@ -163,6 +163,37 @@ model type and layer sizes and rejects models larger than 1 MiB. The
 relighting pass writes a separate color buffer so deformation can keep
 reading the original cloud.
 
+### Global illumination and path tracing
+
+Both trace the scene that the rasterizer draws: every mesh, instance and area
+light where it is this frame, skinned meshes in their pose, the lights, sun,
+ambient and hemisphere colours, sky, environment map and material colours. Both
+need WebGPU. WebGL2 draws the rasterized scene, and the scene's `backendCaps`
+list `global-illumination`, `path-tracing` or `gpu-bvh` as degraded.
+
+```go
+props := scene.Props{
+    GI:     &scene.GIConfig{Enabled: true, Mode: scene.GIModeDDGI},
+    GPUBVH: &scene.GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
+}
+reference := &scene.PathTracerConfig{Enabled: true, MaxFrames: 512}
+```
+
+`GIConfig` adds bounced light to the rasterized picture. Its modes are
+`GIModeHybrid` (the default), `GIModeDDGI` and `GIModeRadianceCascades`. The
+probe grid is centred on the world origin, so put the lit part of a scene there
+or raise `ProbeSpacing`. A ray that leaves the scene adds nothing: the
+rasterizer already lights surfaces from the sky.
+
+`PathTracerConfig` draws the whole picture. It starts again when the camera,
+meshes or lights change, and stops after `MaxFrames` samples per pixel (0 means
+64, a negative value never stops). `ReSTIRDI`, `ReSTIRGI` and `SVGF` are off
+unless set: they make an interactive picture less noisy. Leave them off for a
+reference picture.
+
+`GPUBVHConfig` shares one triangle tree between them. The tracers do not use
+texture maps, opacity or fog.
+
 ### Stream a meshlet hierarchy
 
 Build a hierarchy from a triangle mesh with world-space vertices. The

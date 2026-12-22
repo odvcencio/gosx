@@ -253,10 +253,11 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
     { kind: "point", castShadow: true, shadowSize: 256, x: 3, y: 3, z: 3, range: 12, intensity: 3, shadowPointMode: "paraboloid" },
   ];
   // A point caster needs the atlas; one directional light does not.
-  assert.ok(ctx.sceneShadowAtlasLights({ lights, shadowAtlas: true }));
-  assert.equal(ctx.sceneShadowAtlasLights({ lights: [{ kind: "directional", castShadow: true }], shadowAtlas: true }), null);
+  const atlasLights = ctx.sceneShadowAtlasLights;
+  assert.ok(atlasLights({ lights, shadowAtlas: true }));
+  assert.equal(atlasLights({ lights: [{ kind: "directional", castShadow: true }], shadowAtlas: true }), null);
   // Without Atlas the first directional or spot caster keeps its own map.
-  const auto = ctx.sceneShadowAtlasLights({ lights });
+  const auto = atlasLights({ lights });
   assert.equal(auto[0], null);
   assert.equal(auto.length, lights.length);
 

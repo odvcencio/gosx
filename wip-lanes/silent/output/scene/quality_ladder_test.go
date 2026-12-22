@@ -606,7 +606,7 @@ func TestOutputAndQualitySettingsArrive(t *testing.T) {
 			props: Props{CanvasAlpha: &no, Environment: Environment{ToneMapping: "agx",
 				TAAU:   &TAAUConfig{Enabled: yes, ReactiveMask: yes, HistoryWeight: Zero, Sharpness: Zero},
 				Optics: &OpticsConfig{Enabled: yes, ToneMapping: OpticsPBRNeutral, EDRHeadroom: 2.5}}},
-			want: []string{`"canvasAlpha":false`, `"reactiveMask":true`, `"historyWeight":1e-30`, `"sharpness":1e-30`, `"edrHeadroom":2.5`, `"toneMapping":"pbr-neutral"`, `"environment":true`}},
+			want: []string{`"canvasAlpha":false`, `"reactiveMask":true`, `"historyWeight":1e-30`, `"sharpness":1e-30`, `"edrHeadroom":2.5`, `"toneMapping":"pbr-neutral"`, `"environment":true`, `"temporal-upscale"`}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

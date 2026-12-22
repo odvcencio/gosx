@@ -6174,17 +6174,6 @@
   function scenePBRLightColor(cache: any, color: any, fallback: any, physical: any) { var c = scenePBRCachedLightColor(cache, color, fallback); return physical ? [scenePBRSRGBChannelToLinear(c[0]), scenePBRSRGBChannelToLinear(c[1]), scenePBRSRGBChannelToLinear(c[2]), c[3]] : c; }
   function scenePBRUploadLightModel(gl: any, uniforms: any, environment: any) { const physical = String((environment && environment.lightModel) || "").trim().toLowerCase() === "physical"; if (uniforms.lightModel && !uniforms._hasFrameUBO && !uniforms._hasLightsUBO) gl.uniform1i(uniforms.lightModel, physical ? 1 : 0); return physical; }
 
-  // Environment.IBL.SphericalHarmonics lights the scene while neither image
-  // lighting nor an environment map does. It shares the light probes' uniform.
-  function scenePBRUploadEnvironmentSH(gl: any, uniforms: any, lights: any, environment: any) {
-    const want = !uniforms._uboEnv?.hasIBL && !uniforms._uboEnv?.hasEnvMap && environment?.ibl?.sphericalHarmonics?.length >= 9;
-    if (uniforms.probeSH == null || (!want && !uniforms._envSH)) return;
-    uniforms._envSH = want;
-    const physical = String(environment?.lightModel || "").trim().toLowerCase() === "physical";
-    const count = Array.isArray(lights) ? Math.min(lights.length, 8) : 0;
-    gl.uniform4fv(uniforms.probeSH, scenePackProbeSH(null, lights, count, physical, want ? environment : null) || new Float32Array(28));
-  }
-
   function scenePBRUploadLights(gl: any, uniforms: any, lights: any, environment: any, precomputedHash: any) {
 
     const contentHash = (typeof precomputedHash === "number")
@@ -7914,8 +7903,7 @@
       if (!skipCam && !u._hasFrameUBO) { gl.uniformMatrix4fv(u.viewMatrix, false, view); gl.uniformMatrix4fv(u.projectionMatrix, false, proj); gl.uniform3f(u.cameraPosition, _frameCam.x, _frameCam.y, _frameCam.z); }
       scenePBRUploadExposure(gl, u, bundle.environment, frameLinear);
       scenePBRUploadLights(gl, u, bundle.lights, bundle.environment, _frameLightsHash);
-      scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices);
-      scenePBRUploadEnvironmentSH(gl, u, bundle.lights, bundle.environment);
+      scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices); scenePBRUploadEnvironmentSH(gl, u, bundle.lights, bundle.environment);
       scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache);
     }
 
@@ -10267,4 +10255,14 @@
       }
     }
     return { temporalRequested, spatialRequested, motionRequested };
+  }
+  // Environment.IBL.SphericalHarmonics lights the scene while neither image
+  // lighting nor an environment map does. It shares the light probes' uniform.
+  function scenePBRUploadEnvironmentSH(gl: any, uniforms: any, lights: any, environment: any) {
+    const want = !uniforms._uboEnv?.hasIBL && !uniforms._uboEnv?.hasEnvMap && environment?.ibl?.sphericalHarmonics?.length >= 9;
+    if (uniforms.probeSH == null || (!want && !uniforms._envSH)) return;
+    uniforms._envSH = want;
+    const physical = String(environment?.lightModel || "").trim().toLowerCase() === "physical";
+    const count = Array.isArray(lights) ? Math.min(lights.length, 8) : 0;
+    gl.uniform4fv(uniforms.probeSH, scenePackProbeSH(null, lights, count, physical, want ? environment : null) || new Float32Array(28));
   }

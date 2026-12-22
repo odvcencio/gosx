@@ -54,6 +54,13 @@
     return [record];
   }
 
+  // A rigid instance shares its geometry and takes the pose as a matrix.
+  function sceneApplyRigidModelPose(object: any, model: any, matrix: any): boolean {
+    object.parentMatrix = new Float32Array(matrix);
+    sceneApplyModelObjectHiddenState(object, model);
+    return true;
+  }
+
   // scenePatchDeclaredModel writes a patch into state.models and returns the
   // new declared model, or null when no model has the patch's ID.
   function scenePatchDeclaredModel(state: any, patch: any) {

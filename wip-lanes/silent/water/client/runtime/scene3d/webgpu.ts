@@ -716,7 +716,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
   }
   let sceneWaterImplementation: any;
   function sceneWebGPUWaterAPI() {
-    const api = (window as any).__gosx_scene3d_webgpu_water_api;
+    const api = window.__gosx_scene3d_water_common && (window as any).__gosx_scene3d_webgpu_water_api;
     if (api && !sceneWaterImplementation) sceneWaterImplementation = api.create(
       sceneMat4MultiplyInto, scenePBRProjectionMatrix, scenePBRProjectionMatrixForCamera,
       wgpuCreatePBRPipeline, wgpuPipelineKey,

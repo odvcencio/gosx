@@ -5155,6 +5155,7 @@
     if (values && typeof values === "object" && name && typeof values[name] === "string" && values[name].trim()) {
       return values[name].trim().startsWith("gosx:") ? "" : values[name].trim();
     }
+    // A texture map entry under the name binds the param too.
     const own = (material && name && typeof material[name] === "string" && material[name].trim()) || material?.textureDescriptors?.data?.[name]?.uri;
     if (own) return own.trim();
     if (index === 0 && material && typeof material.texture === "string" && material.texture.trim()) {
@@ -5327,16 +5328,14 @@
 
   function createScenePBRCustomProgram(gl: any, material: any) {
     const vertexSource = scenePBRBuildCustomVertexSource(material);
-    const detail = Boolean(material && material.detail);
-    const fragmentSource = scenePBRFragmentSourceForContext(gl, sceneWebGLSelenaSurfaceExtras(scenePBRBuildCustomFragmentSource(material), detail, material));
+    const detail = Boolean(material?.detail), fragmentSource = scenePBRFragmentSourceForContext(gl, sceneWebGLSelenaSurfaceExtras(scenePBRBuildCustomFragmentSource(material), detail, material));
     return scenePBRCreateProgramInfo(gl, vertexSource, fragmentSource, "Custom PBR shader", function(program: any) {
       const attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent");
       const uniforms = scenePBRCacheBaseUniforms(gl, program);
       uniforms.customUniforms = scenePBRCustomUniformLocations(gl, program, material && material.customUniforms);
-      if (detail) Object.assign(uniforms, { detail: gl.getUniformLocation(program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(program, "u_detailAtlas") });
       return {
         attributes: attributes,
-        uniforms: uniforms,
+        uniforms: detail ? Object.assign(uniforms, { detail: gl.getUniformLocation(program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(program, "u_detailAtlas") }) : uniforms,
       };
     });
   }
@@ -5786,7 +5785,7 @@
     // Programs depend on authored code and uniform declarations, not values.
     // Dynamic uniforms are uploaded for each draw without recompilation.
     const key = scenePBRAuthoredProgramKey(customProgramCache, material.customVertex || "", material.customFragment || "",
-      JSON.stringify(scenePBRCustomUniformDeclarations(material.customUniforms)) + Boolean(material.detail) + sceneWebGLMaterialHasPBRLobeMaps(material));
+      JSON.stringify(scenePBRCustomUniformDeclarations(material.customUniforms)) + Boolean(material.detail) + (typeof sceneWebGLMaterialHasPBRLobeMaps === "function" && sceneWebGLMaterialHasPBRLobeMaps(material)));
     const cached = customProgramCache.get(key);
     if (cached) {
       return cached.failed || scenePBRProgramFailed(cached.program.program) ? null : cached.program;

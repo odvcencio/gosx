@@ -372,10 +372,12 @@ test("Scene3D adaptive quality counts every costly post effect", () => {
   for (const kind of ["gtao", "ssr", "wboit", "sharpen", "volumetricFog"]) {
     const effects = [{ kind }, { kind: "vignette" }, tone];
     assert.deepEqual(kinds(overBudget(effects).sceneState.postEffects), ["toneMapping"], `${kind} sheds under suppression`);
-    const balanced = createAdaptiveQualityHarness({ qualityTier: "balanced" });
-    const state = { _adaptiveSourcePostEffects: effects, postEffects: effects };
-    balanced.api.sceneApplyAdaptivePostFX(state, { activeTier: "balanced" });
-    assert.deepEqual(kinds(state.postEffects), ["vignette", "toneMapping"], `${kind} is left out on a balanced tier`);
+    const { api, context } = loadSceneAdaptiveQualityAPI();
+    installRealPostFXPublisher(context);
+    const state = api.createSceneAdaptiveQualityState({ adaptiveQuality: true, qualityTier: "balanced" }, {}, { tier: "full" });
+    const sceneState = { postEffects: effects, _adaptiveSourcePostEffects: effects };
+    api.scenePrimeAdaptiveQuality(state, {}, new FakeElement("div", null), sceneState);
+    assert.deepEqual(kinds(sceneState.postEffects), ["vignette", "toneMapping"], `${kind} is left out on a balanced tier`);
   }
 });
 
@@ -477,12 +479,12 @@ test("Scene3D post-FX shed gate sheds exactly when the frame it draws weighs les
     chains = chains.concat(chains.filter((chain) => chain.length === length - 1).flatMap((prefix) => names.map((name) => [...prefix, name])));
   }
   assert.equal(chains.length, 1 + 11 + 121 + 1331 + 14641);
-  const weight = { toneMapping: 1, vignette: 1, colorGrade: 1, grain: 1, fxaa: 2, smallBloom: 2, sharpen: 0 };
+  const weight = { toneMapping: 1, vignette: 1, colorGrade: 1, grain: 1, fxaa: 2, smallBloom: 2, sharpen: 1 };
   const cost = (chain) => chain.reduce((sum, kind) => sum + (kind in weight ? weight[kind] : 3), 0);
   const effects = (chain) => chain.map((name) => (name === "smallBloom" ? { kind: "bloom", scale: 0.35 } : { kind: name }));
-  // What the survival tier leaves running: no SSAO or TAA, and an FXAA for a denied TAA.
+  // What the survival tier leaves running: no SSAO, sharpening or TAA, and an FXAA for a denied TAA.
   const survival = (chain) => {
-    const next = chain.filter((kind) => kind !== "ssao" && kind !== "taa");
+    const next = chain.filter((kind) => kind !== "ssao" && kind !== "sharpen" && kind !== "taa");
     return chain.includes("taa") && !next.includes("fxaa") ? [...next, "fxaa"] : next;
   };
   const renderers = {

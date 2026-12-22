@@ -7,11 +7,22 @@ import {
   type SplatShadowOptions,
   type SplatSurfaceMode,
 } from './splat-wgsl.ts';
-import { splatEye } from './splat-settings.ts';
 import { checkedSplatRange, packSplatRecords, type SplatPageRange } from './splat-records.ts';
 import { SPLAT_SORT_KEYS_WGSL, SPLAT_STREAM_KEYS_WGSL, SPLAT_SORT_KEYS_F16_WGSL, SPLAT_STREAM_KEYS_F16_WGSL, SPLAT_BITONIC_SORT_WGSL, SPLAT_RADIX_HISTOGRAM_WGSL, SPLAT_RADIX_PREFIX_WGSL, SPLAT_RADIX_SCATTER_WGSL, SPLAT_RADIX_SCATTER_SUBGROUP_WGSL } from './splat-sort-wgsl.ts';
 
 export type { SplatShadowMode, SplatShadowOptions };
+
+/** The camera position in the space the view matrix starts from, also when that space is scaled. */
+function splatEye(view: ArrayLike<number>): [number, number, number] {
+  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = Array.from(view) as number[];
+  const A = e! * i! - f! * h!, B = f! * g! - d! * i!, C = d! * h! - e! * g!;
+  const det = a! * A + b! * B + c! * C || 1;
+  return [
+    -(A * x! + B * y! + C * z!) / det,
+    -((c! * h! - b! * i!) * x! + (a! * i! - c! * g!) * y! + (b! * g! - a! * h!) * z!) / det,
+    -((b! * f! - c! * e!) * x! + (c! * d! - a! * f!) * y! + (a! * e! - b! * d!) * z!) / det,
+  ];
+}
 
 export interface SplatShadowResources {
   /** Depth texture view bound at @group(1) @binding(1) for shadow receiving. */

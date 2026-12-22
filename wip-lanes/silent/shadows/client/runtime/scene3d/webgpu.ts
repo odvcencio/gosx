@@ -775,6 +775,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
   // PBR Fragment Shader (WGSL)
 
   var WGSL_PBR_FRAGMENT = [
+    WGSL_VSM_FORWARD,
     "var<private> gosxSpecularRadiance: vec3f;",
     "var<private> gosxFrontFacing: bool = true;",
     "var<private> gosxLastNR: vec4f = vec4f(0.5, 0.5, 1.0, 0.5);",
@@ -883,6 +884,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.x) { shadowAtten = shadowSlotFactor(shadowMap0, shadowSampler0, shadow.slot0, in.worldPos); }",
     "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.y) { shadowAtten = shadowSlotFactor(shadowMap1, shadowSampler1, shadow.slot1, in.worldPos); }",
     "var atlasAtten: f32 = 1.0;",
+    "if (material.receiveShadow != 0u) { let covered = gosxVSMShadow(u32(i), in.worldPos); if (covered >= 0.0) { shadowAtten = covered; atlasAtten = 1.0; } }",
     "if (material.receiveShadow != 0u && shadowAtlas.lightCount > 0u) { atlasAtten = gosxSampleShadowAtlas(i32(i), in.worldPos); }",
     "shadowAtten = min(shadowAtten, atlasAtten); if (shadowAtten == 0.0) { continue; }",
     "if (NdotL <= 0.0) { Lo += back * lightColor * intensity * attenuation * shadowAtten * (-NdotL / PI); continue; }",
@@ -2880,7 +2882,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   // and renders every cascade layer. Casters cull once per light against its
   // full-scene fit, a superset of every cascade; each cascade writes its own
   // shadow-matrix arena slot, so no pass overwrites another's matrix.
-  function renderLightShadowCascades(s: any, encoder: any, light: any, lightIndex: number, slot: number, rawLightMatrix: any, bounds: any, frame: any) { var uniformState = s.uniformState, drawState = s.drawState;
+  function renderLightShadowCascades(s: any, encoder: any, light: any, lightIndex: number, slot: number, rawLightMatrix: any, bounds: any, frame: any) { var uniformState = s.uniformState, drawState = s.drawState; drawState.terrainResources = s.terrainResources;
     var cascades = sceneWebGPUShadowCascadeCount(light, frame.camera);
     var size = Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 1024)));
     // A directional light with static casters gets one more layer for them.
@@ -3085,7 +3087,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         if (expT.outputColorView) rec = expT.outputColorView;
       }
       var inlineTiming = Boolean(s.timingState?.gpuTiming && !s.timingState.gpuFrameTimerUnusable), sr = s.skyResources?.renderer;
-      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
+      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, shadowAtlas: s.shadowAtlasBinding, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
         delete postStats.postExecutedPasses;
@@ -3140,6 +3142,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     };
   }
   function wgpuRenderShadowAtlasTiles(s: any, drawState: any, encoder: any, bundle: any, cam: any, sceneBounds: any, opts: any) {
+    drawState.terrainResources = s.terrainResources;
     const us = s.uniformState; s.shadowAtlasActive = false; s.shadowSlotLimit = 2; s.shadowAtlasBinding = null; s.shadowAtlasOwnedLights = new Set();
     if (us) us.shadowAtlasView = us.shadowAtlasUniformBuffer = null;
     var lightArray = sceneShadowAtlasLights(bundle);
@@ -3151,6 +3154,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     const casters = wgpuShadowAtlasCastersHash(bundle);
     const masks = sceneShadowMaskKey(bundle, us?.materialFrame?.textureRevision);
     if (masks) { casters.staticHash += ":" + masks; casters.dynamicHash += ":" + masks; }
+    casters.staticHash += ":" + (wgpuShadowGround(drawState, bundle)?.id || 0);
     casters.hasDynamicCasters ||= typeof drawState.proceduralGeometry?.drawShadow === "function";
     s.shadowAtlas.renderTiles(encoder, atlasPlan, (tile: any, atlasView: any, idx: number) => renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 10 + idx, arenaSlots: 10 + atlasPlan.tiles.length }, opts.pbrSceneBuffers), casters);
     if (atlasPlan?.tiles?.length) {

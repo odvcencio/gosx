@@ -233,9 +233,11 @@ type Props struct {
 	// "rotate"; everything else is untouched.
 	GizmoInputSignal string `json:"gizmoInputSignal,omitempty"`
 	// GizmoOutputSignal: when set, the client gizmo drag controller publishes
-	// each drag phase ({target, mode, axis, phase, position, rotation, scale})
+	// each drag phase ({target, mode, axis, phase} with position in translate
+	// mode, angleDelta in radians in rotate mode, or scaleFactor in scale mode)
 	// into this shared signal, in addition to dispatching the
-	// "gosx:scene3d:input" mount event with kind "gizmo-commit".
+	// "gosx:scene3d:input" mount event with kind "gizmo-commit". The engine
+	// moves the object in translate mode; the page applies the other two.
 	GizmoOutputSignal string       `json:"gizmoOutputSignal,omitempty"`
 	CapabilityTier    string       `json:"capabilityTier,omitempty"`
 	Compression       *Compression `json:"compression,omitempty"`
@@ -3400,11 +3402,9 @@ func (l *graphLowerer) lowerGizmoAxesHelper(id string, position Vector3, rotatio
 // lowerGizmoScaleHandles lowers three small wire-cube handles, one at the tip
 // of each axis, as the TransformControls scale-mode form — visually distinct
 // from the translate axes (thin lines) and the rotate ring. Tags each cube
-// GizmoHelper + GizmoFormMode "scale". The per-axis offset is applied in the
-// control's local (unrotated) frame, matching how the axes triad's own line
-// endpoints are defined — a deliberate simplification for non-identity
-// control.Rotation, consistent with this being an overlay helper rather than
-// a physically-accurate handle.
+// GizmoHelper + GizmoFormMode "scale". The per-axis offset is part of the
+// cube's geometry, as the axes' endpoints are, so the client can place and
+// turn every helper by the selected object's own transform.
 func (l *graphLowerer) lowerGizmoScaleHandles(id string, position Vector3, rotation Euler, size, width float64, visible bool, parent worldTransform) {
 	handle := float64(size * 0.16)
 	if handle <= 0 {
@@ -3412,11 +3412,15 @@ func (l *graphLowerer) lowerGizmoScaleHandles(id string, position Vector3, rotat
 	}
 	v := Bool(visible)
 	lowerHandle := func(suffix, color string, offset Vector3) {
+		cube := boxHelperGeometry(handle, handle, handle, width)
+		for i := range cube.Points {
+			cube.Points[i] = Vector3{X: cube.Points[i].X + offset.X, Y: cube.Points[i].Y + offset.Y, Z: cube.Points[i].Z + offset.Z}
+		}
 		l.lowerMesh(Mesh{
 			ID:            id + "-scale-" + suffix,
-			Geometry:      boxHelperGeometry(handle, handle, handle, width),
+			Geometry:      cube,
 			Material:      LineBasicMaterial{MaterialStyle: MaterialStyle{Color: color}, Width: width},
-			Position:      Vector3{X: position.X + offset.X, Y: position.Y + offset.Y, Z: position.Z + offset.Z},
+			Position:      position,
 			Rotation:      rotation,
 			Visible:       v,
 			GizmoHelper:   true,

@@ -29,8 +29,8 @@ func instanceScene(nodes ...scene.Node) scene.Props {
 	}
 }
 
-// lit counts the bright pixels of a world rectangle in the z=0 plane.
-func lit(img image.Image, x0, y0, x1, y1 float64) (n, area int) {
+// brightPixels counts the bright pixels of a world rectangle in the z=0 plane.
+func brightPixels(img image.Image, x0, y0, x1, y1 float64) (n, area int) {
 	perUnit := float64(settingHeight) / 2 / (6 * math.Tan(25*math.Pi/180))
 	px := func(x float64) int { return int(float64(settingWidth)/2 + x*perUnit) }
 	py := func(y float64) int { return int(float64(settingHeight)/2 - y*perUnit) }
@@ -46,20 +46,20 @@ func lit(img image.Image, x0, y0, x1, y1 float64) (n, area int) {
 	return n, area
 }
 
-// region wants the share of bright pixels of a world rectangle, without and with
+// brightShare wants the share of bright pixels of a world rectangle, without and with
 // the setting, inside [min, max].
-type region struct {
+type brightShare struct {
 	name                   string
 	x0, y0, x1, y1         float64
 	withoutMin, withoutMax float64
 	withMin, withMax       float64
 }
 
-func regions(list ...region) func(without, with image.Image) error {
+func brightShares(list ...brightShare) func(without, with image.Image) error {
 	return func(without, with image.Image) error {
 		for _, r := range list {
 			for i, img := range []image.Image{without, with} {
-				n, area := lit(img, r.x0, r.y0, r.x1, r.y1)
+				n, area := brightPixels(img, r.x0, r.y0, r.x1, r.y1)
 				share, min, max := float64(n)/float64(area), r.withoutMin, r.withoutMax
 				if i == 1 {
 					min, max = r.withMin, r.withMax
@@ -74,8 +74,8 @@ func regions(list ...region) func(without, with image.Image) error {
 	}
 }
 
-// colourAt wants the pixel at world (x, y) to have channel as its strongest.
-func colourAt(img image.Image, x, y float64, channel int) error {
+// strongestChannel wants the pixel at world (x, y) to have channel as its strongest.
+func strongestChannel(img image.Image, x, y float64, channel int) error {
 	perUnit := float64(settingHeight) / 2 / (6 * math.Tan(25*math.Pi/180))
 	p := pixel8(img, int(float64(settingWidth)/2+x*perUnit), int(float64(settingHeight)/2-y*perUnit))
 	for c := 0; c < 3; c++ {
@@ -163,7 +163,7 @@ func TestScene3DInstanceSettings(t *testing.T) {
 	manyLines := func(width float64) scene.Props {
 		g := many
 		g.Width = width
-		return instanceScene(scene.Mesh{ID: "many", Geometry: g, Material: scene.LineBasicMaterial{Color: "#ffffff"}})
+		return instanceScene(scene.Mesh{ID: "many", Geometry: g, Material: scene.LineBasicMaterial{MaterialStyle: scene.MaterialStyle{Color: "#ffffff"}}})
 	}
 	// S163/S235: wireframe on a batch and on a custom-geometry mesh.
 	triangle := scene.BufferGeometry{Positions: []float64{-1.2, -1.2, 0, 1.2, -1.2, 0, 0, 1.2, 0}, Normals: []float64{0, 0, 1, 0, 0, 1, 0, 0, 1}}
@@ -202,11 +202,11 @@ func TestScene3DInstanceSettings(t *testing.T) {
 	}
 	tinted := func(_, with image.Image) error {
 		for i, x := range []float64{-2, 0, 2} {
-			if err := colourAt(with, x, 1.2, i); err != nil {
+			if err := strongestChannel(with, x, 1.2, i); err != nil {
 				return err
 			}
 		}
-		if n, _ := lit(with, -2.5, -0.3, 2.5, 0.3); n > 20 {
+		if n, _ := brightPixels(with, -2.5, -0.3, 2.5, 0.3); n > 20 {
 			return fmt.Errorf("%d bright pixels remain where the instances started", n)
 		}
 		return nil
@@ -257,52 +257,52 @@ func TestScene3DInstanceSettings(t *testing.T) {
 
 	webgl, webgpu := []string{"webgl"}, []string{"webgpu"}
 	runSettingCases(t, []settingCase{
-		{name: "cone", without: cylinders(1), with: cylinders(0), check: regions(
-			region{"mesh shoulder", -2.6, 0.9, -2.2, 1.3, 0.8, 1, 0, 0.1},
-			region{"batch shoulder", 2.2, 0.9, 2.6, 1.3, 0.8, 1, 0, 0.1},
-			region{"batch base", 1.2, -1.3, 2.2, -0.9, 0.8, 1, 0.8, 1})},
+		{name: "cone", without: cylinders(1), with: cylinders(0), check: brightShares(
+			brightShare{"mesh shoulder", -2.6, 0.9, -2.2, 1.3, 0.8, 1, 0, 0.1},
+			brightShare{"batch shoulder", 2.2, 0.9, 2.6, 1.3, 0.8, 1, 0, 0.1},
+			brightShare{"batch base", 1.2, -1.3, 2.2, -0.9, 0.8, 1, 0.8, 1})},
 		{name: "knot-segments", without: knot(scene.TorusKnotGeometry{Radius: 1.2, Tube: 0.2, TubularSegments: 16, RadialSegments: 8}),
 			with: knot(scene.TorusKnotGeometry{Radius: 1.2, Tube: 0.2}), check: changesPixels(600, 60)},
 		{name: "instanced-knot", without: batch(scene.BoxGeometry{Width: 2.4, Height: 2.4, Depth: 1}),
-			with: batch(scene.TorusKnotGeometry{Radius: 1.2, Tube: 0.2}), check: regions(
-				region{"centre", -0.2, -0.2, 0.2, 0.2, 0.9, 1, 0, 0.2})},
-		{name: "instanced-plane-height", without: plane(0.5), with: plane(3), check: regions(
-			region{"above the middle", -0.5, 0.8, 0.5, 1.2, 0, 0.05, 0.9, 1})},
-		{name: "instanced-lines", without: batch(scene.BoxGeometry{Width: 3, Height: 3, Depth: 0.1}), with: batch(square), check: regions(
-			region{"inside the square", -1.1, 0.4, -0.5, 1.0, 0.9, 1, 0, 0.05},
-			region{"left edge", -1.58, -0.5, -1.42, 0.5, 0, 1, 0.5, 1},
-			region{"diagonal", -0.15, -0.15, 0.15, 0.15, 0.9, 1, 0.2, 0.9})},
-		{name: "dashed", without: stroke(scene.LineBasicMaterial{Color: "#ffffff", Width: 6}),
-			with: stroke(scene.LineDashedMaterial{Color: "#ffffff", Width: 6, DashSize: 18, GapSize: 14}), check: regions(
-				region{"the line", -2.8, -0.04, 2.8, 0.04, 0.95, 1, 0.35, 0.75})},
-		{name: "many-wide-lines", without: manyLines(1), with: manyLines(10), check: regions(
-			region{"off the centre line", -2.5, 0.05, 2.5, 0.08, 0, 0.1, 0.9, 1})},
-		{name: "wireframe", without: wire(nil), with: wire(scene.Bool(true)), check: regions(
-			region{"triangle face", -2.0, -0.8, -1.4, -0.3, 0.9, 1, 0, 0.1},
-			region{"box face", 1.0, 0.2, 1.4, 0.7, 0.9, 1, 0, 0.1},
-			region{"box edge", 0.65, -0.5, 0.75, 0.5, 0, 1, 0.02, 1})},
-		{name: "one-sided", without: away(scene.Bool(true)), with: away(nil), check: regions(
-			region{"mesh", -2.5, -0.3, -1.9, 0.3, 0.9, 1, 0, 0.02},
-			region{"batch", -0.3, -0.3, 0.3, 0.3, 0.9, 1, 0, 0.02},
-			region{"see-through mesh", 1.9, -0.3, 2.5, 0.3, 0.9, 1, 0, 0.02})},
+			with: batch(scene.TorusKnotGeometry{Radius: 1.2, Tube: 0.2}), check: brightShares(
+				brightShare{"centre", -0.2, -0.2, 0.2, 0.2, 0.9, 1, 0, 0.2})},
+		{name: "instanced-plane-height", without: plane(0.5), with: plane(3), check: brightShares(
+			brightShare{"above the middle", -0.5, 0.8, 0.5, 1.2, 0, 0.05, 0.9, 1})},
+		{name: "instanced-lines", without: batch(scene.BoxGeometry{Width: 3, Height: 3, Depth: 0.1}), with: batch(square), check: brightShares(
+			brightShare{"inside the square", -1.1, 0.4, -0.5, 1.0, 0.9, 1, 0, 0.05},
+			brightShare{"left edge", -1.58, -0.5, -1.42, 0.5, 0, 1, 0.5, 1},
+			brightShare{"diagonal", -0.15, -0.15, 0.15, 0.15, 0.9, 1, 0.2, 0.9})},
+		{name: "dashed", without: stroke(scene.LineBasicMaterial{MaterialStyle: scene.MaterialStyle{Color: "#ffffff"}, Width: 6}),
+			with: stroke(scene.LineDashedMaterial{MaterialStyle: scene.MaterialStyle{Color: "#ffffff"}, Width: 6, DashSize: 18, GapSize: 14}), check: brightShares(
+				brightShare{"the line", -2.8, -0.04, 2.8, 0.04, 0.95, 1, 0.35, 0.75})},
+		{name: "many-wide-lines", without: manyLines(1), with: manyLines(10), check: brightShares(
+			brightShare{"off the centre line", -2.5, 0.05, 2.5, 0.08, 0, 0.1, 0.9, 1})},
+		{name: "wireframe", without: wire(nil), with: wire(scene.Bool(true)), check: brightShares(
+			brightShare{"triangle face", -2.0, -0.8, -1.4, -0.3, 0.9, 1, 0, 0.1},
+			brightShare{"box face", 1.0, 0.2, 1.4, 0.7, 0.9, 1, 0, 0.1},
+			brightShare{"box edge", 0.65, -0.5, 0.75, 0.5, 0, 1, 0.02, 1})},
+		{name: "one-sided", without: away(scene.Bool(true)), with: away(nil), check: brightShares(
+			brightShare{"mesh", -2.5, -0.3, -1.9, 0.3, 0.9, 1, 0, 0.02},
+			brightShare{"batch", -0.3, -0.3, 0.3, 0.3, 0.9, 1, 0, 0.02},
+			brightShare{"see-through mesh", 1.9, -0.3, 2.5, 0.3, 0.9, 1, 0, 0.02})},
 		{name: "instanced-selena", without: boxes(white), with: boxes(selena.Material), check: tinted},
-		{name: "instanced-hooks", backends: webgl, without: hooked(scene.FlatMaterial{Color: "#808080"}), with: hooked(hooks), check: regions(
-			region{"moved", 1.9, 0.15, 2.1, 0.35, 0, 0.05, 0.9, 1},
-			region{"left behind", -0.1, -1.1, 0.1, -0.9, 0.9, 1, 0, 0.05})},
-		{name: "wind", backends: webgl, without: windy(nil), with: windy(&scene.Wind{Direction: 90, Speed: 8}), check: regions(
-			region{"downwind", 1.0, -0.3, 1.9, 0.3, 0, 0.05, 0.9, 1})},
+		{name: "instanced-hooks", backends: webgl, without: hooked(scene.FlatMaterial{Color: "#808080"}), with: hooked(hooks), check: brightShares(
+			brightShare{"moved", 1.9, 0.15, 2.1, 0.35, 0, 0.05, 0.9, 1},
+			brightShare{"left behind", -0.1, -1.1, 0.1, -0.9, 0.9, 1, 0, 0.05})},
+		{name: "wind", backends: webgl, without: windy(nil), with: windy(&scene.Wind{Direction: 90, Speed: 8}), check: brightShares(
+			brightShare{"downwind", 1.0, -0.3, 1.9, 0.3, 0, 0.05, 0.9, 1})},
 		{name: "culled-colours", backends: webgpu, without: culledColours(nil), with: culledColours([]string{"#ff0000", "#00ff00", "#0000ff"}),
 			check: func(_, with image.Image) error {
 				for i, x := range []float64{-2, 0, 2} {
-					if err := colourAt(with, x, 0, i); err != nil {
+					if err := strongestChannel(with, x, 0, i); err != nil {
 						return err
 					}
 				}
 				return nil
 			}},
-		{name: "cull-radius", backends: webgl, without: edge(""), with: edge("cull"), check: regions(
-			region{"the visible edge", 3.3, -0.3, 3.6, 0.3, 0.9, 1, 0.9, 1})},
-		{name: "driven-back-face", backends: webgpu, without: drivenBack(nil), with: drivenBack(scene.Bool(true)), check: regions(
-			region{"the back face", -0.5, -0.5, 0.5, 0.5, 0, 0.02, 0.9, 1})},
+		{name: "cull-radius", backends: webgl, without: edge(""), with: edge("cull"), check: brightShares(
+			brightShare{"the visible edge", 3.3, -0.3, 3.6, 0.3, 0.9, 1, 0.9, 1})},
+		{name: "driven-back-face", backends: webgpu, without: drivenBack(nil), with: drivenBack(scene.Bool(true)), check: brightShares(
+			brightShare{"the back face", -0.5, -0.5, 0.5, 0.5, 0, 0.02, 0.9, 1})},
 	})
 }

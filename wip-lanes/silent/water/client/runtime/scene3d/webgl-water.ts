@@ -1,5 +1,5 @@
 // WebGL2 water beyond one authored system: the built-in shaders, one renderer per WaterSystem, and the live entry each
-// one reads. The passes themselves are createSceneWaterRendererWebGL (webgl.ts).
+// one reads. The passes themselves are createSceneWaterRendererWebGL, in the WebGL2 renderer.
 (function() {
   const HEAD = "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n";
   // Every pass that fills a target or runs the simulation draws one triangle over it.

@@ -852,47 +852,6 @@
     return "webgpu";
   }
 
-  // sceneCpuCullSurvivors packs the transforms and colours of the instances
-  // inside the frustum; skip is set when a batch has none left to draw.
-  function sceneCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, planes, radius) {
-    const nT = instanceCount * 16, nC = instanceCount * 4;
-    if (!mesh._cpuCullScratchTransforms || mesh._cpuCullScratchTransforms.length < nT) mesh._cpuCullScratchTransforms = new Float32Array(nT);
-    const sT = mesh._cpuCullScratchTransforms;
-    let sC = null;
-    if (instanceColorData) {
-      if (!mesh._cpuCullScratchColors || mesh._cpuCullScratchColors.length < nC) mesh._cpuCullScratchColors = new Float32Array(nC);
-      sC = mesh._cpuCullScratchColors;
-    }
-    let k = 0;
-    for (let ci = 0; ci < instanceCount; ci++) {
-      if (!instancePassesCullTest(transformData, ci, planes, radius)) continue;
-      sT.set(transformData.subarray(ci * 16, ci * 16 + 16), k * 16);
-      if (sC) sC.set(instanceColorData.subarray(ci * 4, ci * 4 + 4), k * 4);
-      k++;
-    }
-    if (k === 0 && !mesh.castShadow && !mesh._taaTrackInstances) return { skip: true, instanceCount, transformData, instanceColorData };
-    if (k > 0 && k < instanceCount) return { skip: false, instanceCount: k, transformData: sT.subarray(0, k * 16), instanceColorData: sC ? sC.subarray(0, k * 4) : null };
-    return { skip: false, instanceCount, transformData, instanceColorData };
-  }
-
-  // sceneCpuCulledMesh is the batch WebGPU draws for cullBackend "cpu": the
-  // survivors under an id of their own, so the shadow pass keeps every
-  // instance. Per-instance attributes would not follow the packing, so a batch
-  // that has them is drawn whole. null means nothing is in view.
-  function sceneCpuCulledMesh(mesh, transforms, colors, viewProjection, radius) {
-    if (mesh.attributes) return mesh;
-    const count = Math.floor(sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0)));
-    const culled = sceneCpuCullSurvivors(mesh, transforms, colors, count, extractFrustumPlanesJS(viewProjection), radius);
-    if (culled.skip) return null;
-    if (culled.instanceCount === count) return mesh;
-    return Object.assign({}, mesh, {
-      id: mesh.id + ":cpu", count: culled.instanceCount, instanceCount: culled.instanceCount,
-      transforms: culled.transformData, _cachedTransforms: culled.transformData,
-      colors: culled.instanceColorData, _cachedInstanceColors: culled.instanceColorData,
-      transformRevision: 0, colorRevision: 0, _instanceStreamRevision: 0, _gosxTransformChange: null, _gosxColorChange: null,
-    });
-  }
-
   // Shared by WebGPU and WebGL. Pooled scratch for thick-line vertex expansion lives on the renderer
   // resources (resources.thickLineScratch) so it's reused across frames —
   // the previous implementation allocated 8 fresh typed arrays per frame

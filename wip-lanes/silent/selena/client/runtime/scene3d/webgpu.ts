@@ -4598,8 +4598,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var stats = { customMaterialFallbacks: 0, customWGSLFallbacks: 0, customUniformFallbacks: 0 }, source = Array.isArray(materials) ? materials : [];
     for (var i = 0; i < source.length; i++) {
       var material = source[i] || {};
-      if (sceneWebGPUIsSelenaMaterial(material) || sceneWebGPUSelenaSurfaceHook(material) || sceneWebGPUHasMaterialHooks(material)) continue;
-      var hasWGSL = wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL);
+      if (sceneWebGPUIsSelenaMaterial(material) || sceneWebGPUSelenaSurfaceHook(material)) continue;
+      if (sceneWebGPUHasMaterialHooks(material)) continue; var hasWGSL = wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL);
       var hasCustomUniforms = material.customUniforms && typeof material.customUniforms === "object" && Object.keys(material.customUniforms).length > 0;
       if (!hasWGSL && !hasCustomUniforms) continue;
       stats.customMaterialFallbacks += 1; if (hasWGSL) stats.customWGSLFallbacks += 1; if (hasCustomUniforms) stats.customUniformFallbacks += 1;

@@ -17,7 +17,7 @@
   }
   const hosts = new WeakMap<Item, Host>();
   const warned = new Set<string>();
-  const modelAsset = /\.(glb|gltf|json)([?#]|$)/i;
+  const modelAsset = /\.(glb|gltf|json)([?#]|$)|^data:(model\/|application\/json)/i;
 
   function warnOnce(message: string): void {
     if (warned.has(message)) return;

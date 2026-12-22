@@ -66,11 +66,11 @@ test("Scene3D instanced meshes are WebGPU-native", () => {
   assert.doesNotMatch(mount, /instanced-meshes/);
 });
 
-test("Scene3D WebGPU PBR meshes cull opaque backfaces while keeping doubleSided GLB surfaces unculled", () => {
+test("Scene3D WebGPU PBR meshes cull backfaces of every blend mode while keeping doubleSided GLB surfaces unculled", () => {
   const webgpu = readSceneRendererBackendSrc("webgpu");
 
   assert.match(webgpu, /function wgpuPBRCullMode/);
-  assert.match(webgpu, /blendMode === "opaque" && !ds \? "back" : "none"/);
+  assert.match(webgpu, /return ds \? "none" : "back";/);
   assert.match(webgpu, /function wgpuCreatePBRPipeline/);
   assert.match(webgpu, /label: "gosx-pbr-" \+ \(instance \? instance \+ "-" : ""\) \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: cullMode, frontFace: signedSampleCount < 0 \? "cw" : "ccw" \}/);
   assert.match(webgpu, /multisample: \{ count: Math\.max\(1, Math\.floor\(Math\.abs\(signedSampleCount\) \|\| 1\)\) \}/);

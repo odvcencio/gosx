@@ -3426,6 +3426,23 @@
     return String(raw || "").trim().toLowerCase();
   }
   function startInit() { /* no-op: device already initialized */ }
+  // The draws one warm-up batch can change: its own, and the scene's present
+  // ones when a listed material moves every draw to the full layouts or a listed
+  // effect moves them to the post chain's target.
+  function wgpuWarmupSets(s: any, live: any, warmup: any, post: boolean, effects: boolean): any[] {
+    wgpuWarmTextureMips(s, warmup.listedMaterials || []);
+    var listed = warmup.listedMaterials || [], withListed = function(bundle: any) { return Object.assign({}, bundle, { materials: (bundle.materials || []).concat(listed) }); };
+    var full = wgpuBundleNeedsFullLayouts({ materials: listed }, s.pipeState);
+    var moved = (full && s.pipeState._lp) || (effects && !post);
+    if (!full) return moved ? [Object.assign({}, live, { prepared: null }), warmup] : [warmup];
+    var batch = Object.assign(withListed(warmup), { prepared: warmup.prepared });
+    return moved ? [Object.assign(withListed(live), { prepared: null }), batch] : [batch];
+  }
+  // A listed material's textures build their mips with these pipelines.
+  function wgpuWarmTextureMips(s: any, materials: any[]) {
+    if (!materials.some(function(m: any) { return Object.keys(m).some(function(key) { return /texture|Map$/.test(key) && m[key]; }); })) return;
+    for (var format of ["rgba8unorm", "rgba8unorm-srgb"]) wgpuTextureMipResources(s.device, format, s);
+  }
   function wgpuPrewarmParticles(s: any, device: any, particles: any[], effects: any[]) {
     if (!Array.isArray(particles) || particles.length === 0) return;
     var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_api : null;

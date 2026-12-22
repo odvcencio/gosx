@@ -4370,7 +4370,7 @@
       // Returns { width, height, factor } — the scaled render target dims plus
       // the scale factor applied. Callers must use these dims for gl.viewport,
       // uniforms like u_viewportHeight, and the apply() call.
-	      begin: function(canvasW: any, canvasH: any, maxPixels: any, selective = false, linearInput = true, samples = 1, quality?: any) {
+	      begin: function(canvasW: any, canvasH: any, maxPixels: any, selective = false, linearInput = true, samples = 1, meta?: any) {
         currentLinearInput = linearInput;
         var factor = resolvePostFXFactor(maxPixels, canvasW * canvasH);
         var sw = Math.max(1, Math.floor(canvasW * factor));
@@ -4398,7 +4398,7 @@
 	        clearPostTextureBindings();
 	        gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
             gl.drawBuffers(sceneFBO.specularTex ? [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0]);
-        const multi = msaa.ensure(sw, sh, samples, sceneFBO.hdrSupported, selective, quality);
+        const multi = msaa.ensure(sw, sh, samples, sceneFBO.hdrSupported, selective, meta?.qualityOptions);
         if (multi) gl.bindFramebuffer(gl.FRAMEBUFFER, multi.framebuffer);
 	        return {
             framebuffer: multi ? multi.framebuffer : sceneFBO.fbo, resolve: multi ? resolveScene : null, colorTexture: sceneFBO.colorTex, width: sw,
@@ -4417,7 +4417,7 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
         return temporalEnabled;
       },
-      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { return temporal?.motion(bundle, helpers, sceneFBO); },
+      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { msaa.resolve(sceneFBO); return temporal?.motion(bundle, helpers, sceneFBO); },
       diagnostics: function() {
         var hdrSupported = Boolean(sceneFBO && sceneFBO.hdrSupported);
         return {
@@ -6859,7 +6859,7 @@
 
     // Shadow resources — up to 2 directional light shadow maps.
     // Created lazily on first use, reused across frames.
-    var shadowSlots: any[] = [null, null], shadowFrame = 0;
+    var shadowSlots: any[] = [null, null];
     // Static shadow layer passes drawn since mount: the layer is drawn only when its key changes.
     var shadowStaticPassCount = 0;
 
@@ -8076,7 +8076,6 @@
           });
         }
 
-        shadowFrame++;
         shadowState.maskKey = sceneShadowMaskKey(bundle, textureCache._gosxGeneration.shadowRevision, shadowCandidates.length > 0);
         var negotiatedCounts = shadowCandidates.length > 0
           ? scenePBRNegotiateShadowCascades(
@@ -8103,14 +8102,10 @@
             shadowLightIndices[candIdx] = -1;
             continue;
           }
-          if (!shadowSlots[candIdx]) {
-            shadowSlots[candIdx] = createSceneShadowSlot(gl, candidateSize, effectiveCascades, staticLayers === 1);
-          }
+          shadowSlots[candIdx] = sceneWebGLShadowSlot(gl, shadowSlots[candIdx], candidateSize, effectiveCascades, staticLayers);
 
           shadowLightIndices[candIdx] = candidate.lightIndex;
-          // A quality rung may redraw the maps every Nth frame only. A kept map keeps the matrices it was drawn with.
-          if (shadowSlots[candIdx].drawn && shadowFrame % Math.max(1, Math.min(8, Math.floor(bundle.expensivePassCadence || 1)))) continue;
-          shadowSlots[candIdx].drawn = true;
+          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence)) continue;
 
           // Fit per-cascade matrices for the EFFECTIVE count: the full
           // camera range (near..far) is re-split into N ranges, and a single
@@ -8148,7 +8143,7 @@
       // --- Main Render Pass ---
 
       var postEffects = Array.isArray(bundle.postEffects) ? bundle.postEffects : [];
-      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || hasPointsData || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float") || frameMeta?.qualityOptions?.selectiveSpecular === false, canvas.parentNode);
+      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || hasPointsData || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || sceneWebGLSpecularUnsupported(gl, frameMeta), canvas.parentNode);
       var hasTransmission = sceneTransmissionPresent(bundle);
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
       if (views) postEffects = sceneViewsKeepPost(canvas, bundle, postEffects, hasTransmission && transmissionSettings.screen);
@@ -8175,9 +8170,7 @@
 
       if (usePostProcessing) {
         textureCache._sceneTextureEpoch++;
-        // A frame the quality governor has suppressed keeps its cheaper FXAA pass.
-        const samples = views || canvasFXAAFallback || frameMeta?.postFXSuppressed || frameMeta?.compositeOverWater ? 1 : scenePBRPostSamples.get(gl) || 1;
-        var scaled = postProcessor.begin(canvas.width, canvas.height, postFXMaxPixels, selectiveBloom, frameLinear, samples, frameMeta?.qualityOptions);
+        var scaled = postProcessor.begin(canvas.width, canvas.height, postFXMaxPixels, selectiveBloom, frameLinear, sceneWebGLPostSamples(gl, views, canvasFXAAFallback, frameMeta), frameMeta);
         renderW = scaled.width;
         renderH = scaled.height;
         renderTarget = Object.assign({}, scaled, { linear: frameLinear });
@@ -8278,7 +8271,7 @@
       } // end if (hasPBRData)
       const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
-      const oceanReflection = views ? null : sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, resolve: renderTarget.resolve, auxiliaryScale: frameMeta?.qualityOptions?.auxiliaryScale, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
+      const oceanReflection = views ? null : sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, resolve: renderTarget.resolve, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLDraw(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
         meta: frameMeta, aspect, linear: frameLinear, reuseSimulation: viewIndex > 0, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
@@ -8330,7 +8323,6 @@
 
       // Apply post-processing chain if active.
       if (usePostProcessing && postProcessor) {
-        if (renderTarget.resolve) renderTarget.resolve();
         var velocityView = postProcessor.temporalMotion(bundle, motionHelpers);
         exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam);
         var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView });
@@ -9892,6 +9884,21 @@
   // The samples per pixel of the post chain's scene target, where the scene is antialiased.
   var scenePBRPostSamples = new WeakMap<object, number>();
   const scenePBRCanvasFXAAEffects = [{ kind: "fxaa" }];
+  // One sample where FXAA stands in for the canvas, or the governor has kept only its cheaper FXAA pass.
+  function sceneWebGLPostSamples(gl: any, views: any, fxaaFallback: any, meta: any) {
+    return views || fxaaFallback || meta?.postFXSuppressed || meta?.compositeOverWater ? 1 : scenePBRPostSamples.get(gl) || 1;
+  }
+  function sceneWebGLSpecularUnsupported(gl: any, meta: any) {
+    return !gl.getExtension("EXT_color_buffer_float") || meta?.qualityOptions?.selectiveSpecular === false;
+  }
+  function sceneWebGLShadowSlot(gl: any, slot: any, size: number, cascades: number, staticLayers: number) {
+    return slot || createSceneShadowSlot(gl, size, cascades, staticLayers === 1);
+  }
+  // A quality rung may redraw shadow maps every Nth frame only. A kept map keeps the matrices it was drawn with.
+  function sceneWebGLShadowHeld(slot: any, cadence: number) {
+    slot.frame = (slot.frame | 0) + 1;
+    return slot.frame > 1 && (slot.frame - 1) % Math.max(1, Math.min(8, Math.floor(cadence || 1))) !== 0;
+  }
   function scenePBRCanvasAntialias(props: any, capability: any, ignorePost = false) {
     const caps = capability || {};
     const requestedSamples = Math.max(0, Math.floor(sceneNumber(props && props.msaaSamples, 0)));

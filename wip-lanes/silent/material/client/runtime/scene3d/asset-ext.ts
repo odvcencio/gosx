@@ -444,34 +444,96 @@
   };
 
   // --- What the renderers call ----------------------------------------------
-  // One entry for both streams, because one program and one vertex layout must
-  // serve a mesh that has both. A code names what a draw reads: "o" and "e" the
-  // maps on UV1, "c" the vertex colours.
+  // One entry for both streams and for per-map texture transforms, because one
+  // program must serve a material that has several. A code names what a draw
+  // reads: "o" and "e" the maps on UV1, "c" the vertex colours, and after "|"
+  // the maps that are moved against the base colour map, each with its matrix.
   var LAYER_MAPS = "clearcoatMap clearcoatRoughnessMap clearcoatNormalMap sheenColorMap sheenRoughnessMap iridescenceMap iridescenceThicknessMap anisotropyMap transmissionMap diffuseTransmissionMap diffuseTransmissionColorMap".split(" ");
+  // The atlas layer of each PBR layer map, on WebGL2 and on WebGPU.
+  var LAYERS: Record<string, number[]> = {
+    clearcoat: [0, 0], clearcoatRoughness: [0, 0], clearcoatNormal: [1, 1], sheenColor: [2, 2], sheenRoughness: [3, 3],
+    iridescence: [4, 4], iridescenceThickness: [4, 4], anisotropy: [5, 5], transmission: [6, 6],
+    diffuseTransmission: [8, 10], diffuseTransmissionColor: [9, 11],
+  };
   var warned = false;
 
-  // Detail programs, and on WebGL2 layer-map programs, have no colour variant.
-  function colorDrawn(obj: any, mat: any, layers: boolean): boolean {
-    if (!mat || !colorStreamOf(obj) || mat.customVertex || mat.customFragment || mat.customVertexWGSL || mat.customFragmentWGSL || mat.shaderBackend) return false;
-    if (!mat.detail && !(layers && LAYER_MAPS.some(function (key: string) { return Boolean(mat[key]); }))) return true;
-    if (!warned) { warned = true; console.warn("[gosx] vertex colours are not drawn on a material with detail textures, or on WebGL2 with PBR layer maps"); }
-    return false;
+  // Detail programs read neither vertex colours nor moved maps.
+  function drawable(mat: any): boolean {
+    return !!mat && !mat.customVertex && !mat.customFragment && !mat.customVertexWGSL && !mat.customFragmentWGSL && !mat.shaderBackend;
+  }
+
+  function detailed(mat: any, extra: boolean): boolean {
+    if (!mat.detail) return false;
+    if (extra && !warned) { warned = true; console.warn("[gosx] a material with detail textures draws neither vertex colours nor per-map texture transforms"); }
+    return true;
+  }
+
+  function colorDrawn(obj: any, mat: any): boolean {
+    var colored = drawable(mat) && !!colorStreamOf(obj);
+    return colored && !detailed(mat, colored);
+  }
+
+  function transforms(mat: any): string {
+    var descriptors = drawable(mat) && mat.textureDescriptors;
+    var out = "";
+    for (var slot in descriptors || null) {
+      var m = descriptors[slot] && descriptors[slot].uvRelative;
+      if (m && m.length === 6) out += slot + ":" + Array.prototype.map.call(m, function (n: any) { return Number(n).toFixed(6); }).join(",") + ";";
+    }
+    return out && !detailed(mat, true) ? out : "";
+  }
+
+  // Moves each map's read by its matrix. The vertex UVs stay where the base
+  // colour map wants them.
+  function moveMaps(src: string, code: string, wgsl: boolean): string {
+    var moved: Record<number, boolean> = {};
+    code.split(";").forEach(function (entry: string) {
+      var parts = entry.split(":");
+      var slot = parts[0], m = (parts[1] || "").split(",");
+      if (m.length !== 6) return;
+      var move = function (uv: string): string {
+        var v = wgsl ? "vec3f(" : "vec3(";
+        var at = v + uv + ", 1.0)";
+        return (wgsl ? "vec2f(" : "vec2(") + "dot(" + v + m.slice(0, 3).join(", ") + "), " + at + "), dot(" + v + m.slice(3).join(", ") + "), " + at + "))";
+      };
+      var layer = LAYERS[slot] ? LAYERS[slot][wgsl ? 1 : 0] : -1;
+      if (layer >= 0) {
+        if (!moved[layer]) src = src.replace(new RegExp("gosxLobeMap\\(" + layer + ", ?uv\\)", "g"), "gosxLobeMap(" + layer + ", " + move("uv") + ")");
+        moved[layer] = true;
+        return;
+      }
+      var call = wgsl ? "(textureSample\\(" + slot + "Tex, ?" + slot + "Samp, ?)" : "(texture\\(u_" + slot + "Map, ?)";
+      src = src.replace(new RegExp(call + "(materialUV|in\\.uv\\b|uv\\b)", "g"), function (_all: string, head: string, uv: string) { return head + move(uv); });
+    });
+    return src;
   }
 
   var streams: any = {
     wanted: function (obj: any, mat: any): boolean {
-      return uv1.wanted(obj, mat) || colorDrawn(obj, mat, true);
+      return uv1.wanted(obj, mat) || colorDrawn(obj, mat) || !!transforms(mat);
     },
 
     use: function (gl: any, obj: any, mat: any, skinned: boolean, creators: any): any {
-      if (!colorDrawn(obj, mat, true)) return uv1.use(gl, obj, mat, skinned, creators);
-      var programs = colorGLState(gl).programs;
+      var color = colorDrawn(obj, mat), moved = transforms(mat);
+      if (!color && !moved) return uv1.use(gl, obj, mat, skinned, creators);
       var second = uv1.wanted(obj, mat);
-      var key = (skinned ? "skin" : "base") + (second ? "+uv1" : "");
+      var layers = LAYER_MAPS.some(function (key: string) { return Boolean(mat[key]); });
+      // Kept with the UV1 programs, so that uv1.bind sets their flags.
+      var programs = state(gl).programs;
+      var key = [skinned, color, second, layers, moved].join(" ");
       if (!(key in programs)) {
         programs[key] = (skinned ? creators.skinned : creators.base)(gl, false, {
-          vertex: function (src: string) { return color0.vertex(second ? uv1.vertex(src) : src); },
-          fragment: function (src: string) { return color0.fragment(second ? uv1.fragment(src) : src); },
+          vertex: function (src: string) {
+            var out = second ? uv1.vertex(src) : src;
+            return color ? color0.vertex(out) : out;
+          },
+          fragment: function (src: string) {
+            // The line sceneWebGLPBRLobeFragment switches, which lives in the renderer's chunk.
+            var out = layers ? src.replace("#define GOSX_PBR_LOBE_MAPS 0", "#define GOSX_PBR_LOBE_MAPS 1\nuniform highp sampler2DArray u_pbrLobeMaps;") : src;
+            if (second) out = uv1.fragment(out);
+            if (color) out = color0.fragment(out);
+            return moveMaps(out, moved, false);
+          },
         });
       }
       return creators.usable(programs[key]);
@@ -482,27 +544,32 @@
     bindColor: color0.bind,
 
     gpuWanted: function (obj: any, mat: any): string {
-      return (obj && (obj.skin || obj.computedMorph) ? "" : uv1.gpuWanted(obj, mat)) + (colorDrawn(obj, mat, false) ? "c" : "");
+      var code = (obj && (obj.skin || obj.computedMorph) ? "" : uv1.gpuWanted(obj, mat)) + (colorDrawn(obj, mat) ? "c" : "");
+      var moved = transforms(mat);
+      return moved ? code + "|" + moved : code;
     },
 
     gpuModules: function (device: any, vertexSource: string, fragmentSource: string, code: string, owner?: any): any {
-      if (code.indexOf("c") < 0) return uv1.gpuModules(device, vertexSource, fragmentSource, code, owner);
-      var second = code !== "c";
+      var flags = code.split("|")[0], moved = code.slice(flags.length + 1);
+      var color = flags.indexOf("c") >= 0, second = flags.replace("c", "") !== "";
+      if (!color && !moved) return uv1.gpuModules(device, vertexSource, fragmentSource, code, owner);
       var g = colorGPUState(device, owner);
       var entry = g.modules[code];
       if (!entry || entry.vertexSource !== vertexSource || entry.fragmentSource !== fragmentSource) {
-        var vertex = device.createShaderModule({ label: "pbr-vert-" + code, code: color0.wgslVertex(second ? wgslVertex(vertexSource) : vertexSource) });
-        vertex.gosxVertexLayout = ext.vertexLayout(second, true);
-        g.modules[code] = entry = { vertexSource, fragmentSource, vertex, fragment: device.createShaderModule({ label: "pbr-frag-" + code, code: color0.wgslFragment(second ? wgslFragment(fragmentSource, code) : fragmentSource) }) };
+        var vs = second ? wgslVertex(vertexSource) : vertexSource;
+        var fs = second ? wgslFragment(fragmentSource, flags) : fragmentSource;
+        var vertex = device.createShaderModule({ label: "pbr-vert-" + flags, code: color ? color0.wgslVertex(vs) : vs });
+        vertex.gosxVertexLayout = ext.vertexLayout(second, color);
+        g.modules[code] = entry = { vertexSource, fragmentSource, vertex, fragment: device.createShaderModule({ label: "pbr-frag-" + flags, code: moveMaps(color ? color0.wgslFragment(fs) : fs, moved, true) }) };
       }
       return entry;
     },
 
     // Binds the extra slots from slot on, each from its own first vertex.
     gpuBind: function (device: any, pass: any, obj: any, slot: number, owner: any, code: string): boolean {
-      var second = code !== "c";
+      var flags = code.split("|")[0], second = flags.replace("c", "") !== "";
       if (second && !uv1.gpuBind(device, pass, obj, slot, owner)) return false;
-      return code.indexOf("c") < 0 || color0.gpuBind(device, pass, obj, second ? slot + 1 : slot, owner);
+      return flags.indexOf("c") < 0 || color0.gpuBind(device, pass, obj, second ? slot + 1 : slot, owner);
     },
 
     gpuDraw: function (device: any, pass: any, obj: any, offset: number, count: number, bindRange: any, buffers: any, owner: any, code: string): boolean {

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
+
+const { makeSceneApiEnv } = createRequire(import.meta.url)("./runtime-test-harness.ts");
 
 // load runs water modules as the browser does and returns their window.
 function load(...names: string[]) {
@@ -81,4 +83,18 @@ test("Ocean.Masks maps the lowest and highest point of the named meshes", () => 
   const middle = (map.width * (map.height / 2 | 0) + map.width / 2) * 2;
   assert.deepEqual([map.data[middle], map.data[middle + 1]], [-1, 2]);
   assert.deepEqual(Array.from(map.data.slice(0, 2)), [-1, -1]);
+});
+
+test("an update of a water system takes its false and zero values", async () => {
+  const api = await makeSceneApiEnv();
+  const state = api.createSceneState({ scene: { waterSystems: [{
+    id: "pool", paused: true, dropX: 0.5, objectX: 1, seedDrops: 3, cornerRadius: 0.2, followCamera: true,
+  }] } }, { tier: "full" });
+  // What Go lowering leaves out of an update is off or zero.
+  api.applySceneCommands(state, [{ kind: 6, data: { waterSystems: [{ id: "pool", noCaustics: true }] } }]);
+  const pool = state.waterSystems[0];
+  assert.deepEqual(
+    [pool.paused, pool.followCamera, pool.dropX, pool.objectX, pool.seedDrops || 0, pool.cornerRadius, pool.caustics, pool.reflection],
+    [false, false, 0, 0, 0, 0, false, true],
+  );
 });

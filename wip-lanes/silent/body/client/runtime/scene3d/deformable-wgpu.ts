@@ -198,6 +198,8 @@ interface DeformableCreateOptions {
   useAdaptiveGravity?: boolean;
   useAnchorLimit?: boolean;
   frictionEps?: number;
+  /** Edge length over rest length at which an element tears; above 1. */
+  tearStretch?: number;
   historyAtStepStart?: "clear" | "preserve" | "carry" | "keep_scale" | "reset_scale";
   initialization?: "default" | "inertia" | "adaptive-gravity" | "inertia-velocity-only" | "inertia-adaptive" | "inertia-full";
   scaleResponse?: "original" | "log_reciprocal" | "legacy";
@@ -231,6 +233,8 @@ interface DeformableFrameInput {
   wind?: [number, number, number];
   dragCoeff?: number;
   liftCoeff?: number;
+  /** The sea at the body: its surface height and water velocity. */
+  water?: { height: number; coupling: number; flow: [number, number, number] } | null;
   damping?: number;
   targetStiffness?: number;
   hasTargets?: boolean;
@@ -513,7 +517,9 @@ interface DeformableSystem {
     "  if (lid.x == 0u) {",
     "    let raw_l = weights[u.off_scale_b2] + reduce_buf[0];",
     "    let finite_l = select(0.0, raw_l, abs(raw_l) < 1e30);",
-    "    let l = clamp(finite_l, -u.max_log_scale_delta, u.max_log_scale_delta);",
+    "    // log_reciprocal (out_flags bit 8) maps the head through -log(1+exp(c)), so the step scale only shrinks.",
+    "    let mapped_l = select(finite_l, -log(1.0 + exp(clamp(finite_l, -20.0, 20.0))), (u.out_flags & 256u) != 0u);",
+    "    let l = clamp(mapped_l, -u.max_log_scale_delta, u.max_log_scale_delta);",
     "    let s_prev = scale_state[0];",
     "    let s_new = clamp(s_prev * exp(l), u.scale_min, u.scale_max);",
     "    scale_state[0] = s_new;",
@@ -611,7 +617,9 @@ interface DeformableSystem {
     "  if (lid.x == 0u) {",
     "    let raw_l = weights[u.off_scale_b2] + reduce_buf[0];",
     "    let finite_l = select(0.0, raw_l, abs(raw_l) < 1e30);",
-    "    let l = clamp(finite_l, -u.max_log_scale_delta, u.max_log_scale_delta);",
+    "    // log_reciprocal (out_flags bit 8) maps the head through -log(1+exp(c)), so the step scale only shrinks.",
+    "    let mapped_l = select(finite_l, -log(1.0 + exp(clamp(finite_l, -20.0, 20.0))), (u.out_flags & 256u) != 0u);",
+    "    let l = clamp(mapped_l, -u.max_log_scale_delta, u.max_log_scale_delta);",
     "    let s_prev = scale_state[0];",
     "    let s_new = clamp(s_prev * exp(l), u.scale_min, u.scale_max);",
     "    scale_state[0] = s_new;",
@@ -1183,6 +1191,23 @@ fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
     "  dist: f32,",
     "  nrm: vec3<f32>,",
     "}",
+    "fn turn_by(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {",
+    "  return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);",
+    "}",
+    "// The quaternion of a packed rotation; 0 is none.",
+    "fn box_turn(code_in: f32) -> vec4<f32> {",
+    "  if (code_in < 0.5) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }",
+    "  let value = u32(code_in + 0.5) - 1u;",
+    "  let code = value / 4u;",
+    "  let r = (vec3<f32>(f32(code % 128u), f32((code / 128u) % 128u), f32(code / 16384u)) - 63.0) / 63.0 * 0.70710678;",
+    "  let big = sqrt(max(0.0, 1.0 - dot(r, r)));",
+    "  switch value % 4u {",
+    "    case 0u: { return vec4<f32>(big, r.x, r.y, r.z); }",
+    "    case 1u: { return vec4<f32>(r.x, big, r.y, r.z); }",
+    "    case 2u: { return vec4<f32>(r.x, r.y, big, r.z); }",
+    "    default: { return vec4<f32>(r, big); }",
+    "  }",
+    "}",
     "fn eval_collider(col: ColliderRecord, x: vec3<f32>) -> ColliderEval {",
     "  let kind = u32(col.a.w + 0.5);",
     "  var dist: f32 = 1000000.0;",
@@ -1214,8 +1239,9 @@ fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
     "    if (dLen > 1e-8) { nrm = diff / dLen; dist = dLen - col.b.w; }",
     "    else { nrm = vec3<f32>(0.0, 1.0, 0.0); dist = -col.b.w; }",
     "  } else if (kind == 3u) {",
-    "    // Box: center = a.xyz, halfExtents = b.xyz, bevel radius = b.w.",
-    "    let rel = x - col.a.xyz;",
+    "    // Box: center = a.xyz, halfExtents = b.xyz, bevel radius = b.w, rotation = c.w.",
+    "    let turn = box_turn(col.c.w);",
+    "    let rel = turn_by(vec4<f32>(-turn.xyz, turn.w), x - col.a.xyz);",
     "    let he = col.b.xyz;",
     "    let qx = abs(rel.x) - he.x;",
     "    let qy = abs(rel.y) - he.y;",
@@ -1237,6 +1263,7 @@ fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
     "      dist = bestQ - col.b.w;",
     "      nrm = vec3<f32>(bx, by, bz);",
     "    }",
+    "    nrm = turn_by(turn, nrm);",
     "  }",
     "  return ColliderEval(dist, nrm);",
     "}",
@@ -1256,6 +1283,11 @@ fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
     "  scaleCarryMin: f32,",
     "  scaleCarryMax: f32,",
     "  scaleFallback: f32,",
+    "  water: f32,",
+    "  waterCoupling: f32,",
+    "  flowX: f32,",
+    "  flowY: f32,",
+    "  flowZ: f32,",
     "}",
     "@group(0) @binding(0) var<uniform> params: InertialPredictParams;",
     "@group(0) @binding(1) var<storage, read_write> pos: array<f32>;",
@@ -1301,8 +1333,12 @@ fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
     "  let dt = params.dt;",
     "  let dampScale = max(1.0 - params.damping * dt, 0.0);",
     "  let vx = vel[b]; let vy = vel[b + 1u]; let vz = vel[b + 2u];",
-    "  let vdx = vx * dampScale; let vdy = vy * dampScale; let vdz = vz * dampScale;",
-    "  let g = vec3<f32>(params.gravityX, params.gravityY, params.gravityZ);",
+    "  // Under the sea a vertex is lifted against gravity and dragged along with the wave.",
+    "  let wet = params.waterCoupling * smoothstep(0.0, 0.1, params.water - py);",
+    "  let drag = clamp(wet * 4.0 * dt, 0.0, 1.0);",
+    "  let v = mix(vec3<f32>(vx, vy, vz) * dampScale, vec3<f32>(params.flowX, params.flowY, params.flowZ), drag);",
+    "  let vdx = v.x; let vdy = v.y; let vdz = v.z;",
+    "  let g = vec3<f32>(params.gravityX, params.gravityY, params.gravityZ) * (1.0 - 2.0 * min(wet, 1.0));",
     "  let gLen = length(g);",
     "  var sGrav: f32 = 1.0;",
     "  if (params.useAdaptive == 1u && gLen > 1e-6 && dt > 1e-6) {",
@@ -1325,6 +1361,48 @@ fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
     "      pos[b] = yx; pos[b + 1u] = yy; pos[b + 2u] = yz;",
     "    }",
     "  }",
+    "}",
+  ].join("\n");
+
+  // Breaks every element with an edge longer than limit times its rest length:
+  // its rest weight becomes zero, so it pulls no more, and with cut set its
+  // indices collapse, so a drawn triangle disappears.
+  const WGSL_TEAR = [
+    "struct TearParams { count: u32, corners: u32, weightAt: u32, cut: u32, limit: f32 }",
+    "@group(0) @binding(0) var<uniform> params: TearParams;",
+    "@group(0) @binding(1) var<storage, read> pos: array<f32>;",
+    "@group(0) @binding(2) var<storage, read> rest: array<f32>;",
+    "@group(0) @binding(3) var<storage, read_write> elements: array<u32>;",
+    "@group(0) @binding(4) var<storage, read_write> weights: array<f32>;",
+    "fn at(v: u32) -> vec3<f32> { return vec3<f32>(pos[v * 3u], pos[v * 3u + 1u], pos[v * 3u + 2u]); }",
+    "fn rest_at(v: u32) -> vec3<f32> { return vec3<f32>(rest[v * 3u], rest[v * 3u + 1u], rest[v * 3u + 2u]); }",
+    "@compute @workgroup_size(64, 1, 1)",
+    "fn tear(@builtin(global_invocation_id) gid: vec3<u32>) {",
+    "  let e = gid.x;",
+    "  if (e >= params.count) { return; }",
+    "  let first = e * params.corners;",
+    "  var broken = elements[first] == elements[first + 1u];",
+    "  for (var a = 0u; a < params.corners; a++) {",
+    "    for (var b = a + 1u; b < params.corners; b++) {",
+    "      let i = elements[first + a];",
+    "      let j = elements[first + b];",
+    "      broken = broken || distance(at(i), at(j)) > params.limit * max(distance(rest_at(i), rest_at(j)), 1e-6);",
+    "    }",
+    "  }",
+    "  if (!broken) { return; }",
+    "  if (params.weightAt != 0xffffffffu) { weights[params.weightAt + e] = 0.0; }",
+    "  if (params.cut != 0u) {",
+    "    for (var a = 1u; a < params.corners; a++) { elements[first + a] = elements[first]; }",
+    "  }",
+    "}",
+  ].join("\n");
+
+  // Zeroes the gradient and step history, for HistoryAtStepStart "clear".
+  const WGSL_CLEAR_HISTORY = [
+    "@group(0) @binding(0) var<storage, read_write> hist: array<f32>;",
+    "@compute @workgroup_size(64, 1, 1)",
+    "fn clear_history(@builtin(global_invocation_id) gid: vec3<u32>) {",
+    "  if (gid.x < arrayLength(&hist)) { hist[gid.x] = 0.0; }",
     "}",
   ].join("\n");
 
@@ -4757,7 +4835,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Dedicated uniform buffers (zero write-after-encode aliasing across passes/chunks).
     const nedoUniformBuf = makeBuffer("u-nedo", NEDO_UNIFORM_BYTES, UNIFORM_USAGE);
     const nedoLayerUniformBufs = [nedoUniformBuf, makeBuffer("u-nedo-l1", NEDO_UNIFORM_BYTES, UNIFORM_USAGE), makeBuffer("u-nedo-l2", NEDO_UNIFORM_BYTES, UNIFORM_USAGE), makeBuffer("u-nedo-l3", NEDO_UNIFORM_BYTES, UNIFORM_USAGE)];
-    const inertialUniformBuf = makeBuffer("u-inertial", 48, UNIFORM_USAGE);
+    const inertialUniformBuf = makeBuffer("u-inertial", 80, UNIFORM_USAGE);
     const gradInertialUniforms = [makeBuffer("u-grad-inertial", 48, UNIFORM_USAGE)];
     const triUniformBuf = isCloth ? makeBuffer("u-tri", 32, UNIFORM_USAGE) : null;
     const hingeGradUniformBuf = hasHinges ? makeBuffer("u-hinge-grad", 32, UNIFORM_USAGE) : null;
@@ -4843,6 +4921,54 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       return useAdaptiveGravity ? "adaptive-gravity" : "inertia";
     }
 
+    let pClearHistory: any = null;
+    const tearStretch = Number(options.tearStretch) > 1 ? Number(options.tearStretch) : 0;
+    let pTear: any = null;
+    let restPositionsBuf: any = null;
+    let tearDummyBuf: any = null;
+    const tearUniforms: any[] = [];
+    // One dispatch for each place that holds an element's rest weight. The first
+    // collapses the indices; a later one finds them collapsed.
+    function enqueueTears(pipe: any, enqueue: (label: string, pipe: any, bg: any, gx: number) => void): void {
+      const jobs: [string, any, number, number, any, number, number][] = [];
+      if (isCloth) {
+        const cm = meshData as ClothMeshData;
+        const triangles = cm.triV.length / 3;
+        jobs.push(["tri", triVBuf, triangles, 3, triAreaBuf, 0, 1]);
+        if (clothRestF32Buf) jobs.push(["tri-packed", triVBuf, triangles, 3, clothRestF32Buf, clothTriAreaOff, 0]);
+        if (hasHinges) {
+          jobs.push(["hinge", hingeVBuf, cm.numHinges, 4, hingeWeightBuf, 0, 0]);
+          if (clothRestF32Buf) jobs.push(["hinge-packed", hingeVBuf, cm.numHinges, 4, clothRestF32Buf, clothHingeWeightOff, 0]);
+        }
+      } else {
+        const tets = (meshData as TetMeshData).tetV.length / 4;
+        jobs.push(["tet", tetVBuf, tets, 4, tetVolBuf, 0, 0]);
+        if (tetRestF32Buf) jobs.push(["tet-packed", tetVBuf, tets, 4, tetRestF32Buf, tetVolOff, 0]);
+        jobs.push(["skin", triVBuf, (meshData.triV.length / 3), 3, tearDummyBuf, 0xffffffff, 1]);
+      }
+      jobs.forEach(([name, elements, count, corners, weights, weightAt, cut], i) => {
+        if (!(count > 0)) return;
+        if (!tearUniforms[i]) {
+          const data = new ArrayBuffer(32);
+          new Uint32Array(data).set([count, corners, weightAt, cut]);
+          new Float32Array(data)[4] = tearStretch;
+          tearUniforms[i] = makeBuffer("u-tear-" + name, 32, UNIFORM_USAGE);
+          device.queue.writeBuffer(tearUniforms[i], 0, data);
+        }
+        enqueue("tear-" + name, pipe, cachedBindGroup("tear-" + name, pipe, [
+          { binding: 0, resource: { buffer: tearUniforms[i] } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: restPositionsBuf } },
+          { binding: 3, resource: { buffer: elements } },
+          { binding: 4, resource: { buffer: weights } },
+        ]), Math.ceil(count / 64));
+      });
+    }
+    function clearsHistory(): boolean {
+      const raw = String(options.historyAtStepStart || activeWeights.config.history_at_step_start || "").toLowerCase();
+      return raw === "clear" || raw === "reset_scale";
+    }
+
     function writeNeDOUniforms(): void {
       const c = activeWeights.config;
       const o = activeWeights.offsets;
@@ -4881,7 +5007,8 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       nedoU32[32] = o.scaleW2 >>> 0;
       nedoU32[33] = o.scaleB2 >>> 0;
       nedoU32[34] = 7;
-      nedoU32[35] = 7;
+      const scaleResponse = String(options.scaleResponse || c.scale_response || "").toLowerCase();
+      nedoU32[35] = 7 | (scaleResponse === "log_reciprocal" ? 256 : 0);
       device.queue.writeBuffer(nedoUniformBuf, 0, nedoUBytes);
       const aggLayers = NEDO_V4_AGG_LAYERS;
       for (let l = 1; l < aggLayers; l++) {
@@ -4901,7 +5028,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     writeNeDOUniforms();
 
-    const uInertialArr = new ArrayBuffer(48);
+    const uInertialArr = new ArrayBuffer(80);
     const uInertialU32 = new Uint32Array(uInertialArr);
     const uInertialF32 = new Float32Array(uInertialArr);
 
@@ -5259,6 +5386,17 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       const pipeVelNormal = resolvePipeline(host, pVelNormal);
       const pipeStrainWrinkle = resolvePipeline(host, pStrainWrinkle);
 
+      const clearHistory = clearsHistory();
+      if (clearHistory && !pClearHistory) pClearHistory = createComputePipeline(device, host, prefix + "clear-history", WGSL_CLEAR_HISTORY, "clear_history");
+      const pipeClearHistory = clearHistory ? resolvePipeline(host, pClearHistory) : null;
+      if (clearHistory && !pipeClearHistory) return false;
+      if (tearStretch && !pTear) {
+        pTear = createComputePipeline(device, host, prefix + "tear", WGSL_TEAR, "tear");
+        restPositionsBuf = makeBuffer("rest-positions", vertVecBytes, STORAGE_RW, meshData.positions);
+        tearDummyBuf = makeBuffer("tear-dummy", 16, STORAGE_RW);
+      }
+      const pipeTear = tearStretch ? resolvePipeline(host, pTear) : null;
+      if (tearStretch && !pipeTear) return false;
       if (!pipeInertial || !pipeGradInertial || !pipeGradContact || !pipeDAT || !pipeVelNormal || !pipeStrainWrinkle) return false;
       if (isCloth && !pipeGradTri) return false;
       if (hasHinges && !pipeGradHinge) return false;
@@ -5314,9 +5452,11 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       const targetStiffness = clampNum(frameInput.targetStiffness, 0.0, 0.0, 1e7);
 
       // Write all uniform buffers up front (dirty-tracked to skip redundant steady-state uploads).
-      const carryMax = activeWeights.config.scale_max;
-      const carryMin = Math.min(carryMax, activeWeights.config.scale_min);
+      let carryMax = activeWeights.config.scale_max;
+      let carryMin = Math.min(carryMax, activeWeights.config.scale_min);
       const carryFallback = clampNum(activeWeights.config.scale_init, DEFAULT_SCALE_INIT, carryMin, carryMax);
+      // A cleared history starts each substep from the initial step scale too.
+      if (clearHistory) carryMin = carryMax = carryFallback;
       const initMode = effectiveInitialization();
       uInertialU32[0] = numVerts >>> 0;
       uInertialU32[1] = initMode === "adaptive-gravity" ? 1 : initMode === "inertia-velocity-only" ? 2 : 0;
@@ -5330,6 +5470,10 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       uInertialF32[9] = carryMin;
       uInertialF32[10] = carryMax;
       uInertialF32[11] = carryFallback;
+      const water = frameInput.water;
+      uInertialF32[12] = water ? water.height : 0;
+      uInertialF32[13] = water ? water.coupling : 0;
+      for (let i = 0; i < 3; i++) uInertialF32[14 + i] = water ? water.flow[i]! : 0;
       writeUniformIfChanged(inertialUniformBuf, uInertialArr, uInertialU32);
 
       uGradInertialU32[0] = numVerts >>> 0;
@@ -5670,6 +5814,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
         colliderCount > 0 ? 1 : 0,
         pipeSweptContact ? 1 : 0,
         finalTick ? 1 : 0,
+        clearHistory ? 1 : 0,
       ].join("|");
 
       let dispatches = cacheSlot >= 0 && cachedDispatchKeys[cacheSlot] === dispatchKey ? cachedDispatchPlans[cacheSlot] : null;
@@ -5842,7 +5987,11 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
           dispatches!.push({ label, pipe, bg, gx, gy, gz });
         };
 
+        const bgClearHistory = pipeClearHistory
+          ? cachedBindGroup("clear-history", pipeClearHistory, [{ binding: 0, resource: { buffer: histBuf } }])
+          : null;
         for (let s = 0; s < substeps; s++) {
+          if (bgClearHistory) enqueue("clear-history-" + s, pipeClearHistory, bgClearHistory, Math.min(65535, Math.ceil(histBuf.size / 256)));
           enqueue("inertial-" + s, pipeInertial, bgInertial, wgVerts);
           if (s === 0 && bgSweptContact) {
             enqueue("contact-swept-warm-start", pipeSweptContact, bgSweptContact, wgVerts);
@@ -5929,6 +6078,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         // Compute per-vertex strain micro-wrinkles, crease micro-AO, and speed once per frame.
         // Skipped on intermediate ticks (finalTick === false): render-only output.
+        if (pipeTear) enqueueTears(pipeTear, enqueue);
         if (finalTick) {
           enqueue("strain-wrinkle", pipeStrainWrinkle, bgStrainWrinkle, wgVerts);
         }

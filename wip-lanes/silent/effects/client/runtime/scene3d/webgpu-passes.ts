@@ -2300,8 +2300,7 @@
   }
   function buildAuthoredParticleOrPointsPipelineAsync(drawState: any, device: any, entry: any, blendMode: any, depthWrite: any, systemID: any, isParticle: boolean) {
     var rawVert = wgpuAuthoredSource(entry, isParticle ? "renderVertexWGSL" : "customVertexWGSL");
-    var specularFrag = drawState.pipeState.selectiveBloom ? wgpuAuthoredSource(entry, isParticle ? "renderSpecularFragmentWGSL" : "specularFragmentWGSL") : "";
-    var rawFrag = specularFrag || wgpuAuthoredSource(entry, isParticle ? "renderFragmentWGSL" : "customFragmentWGSL");
+    var frag = wgpuAuthoredFragment(entry, isParticle, drawState.pipeState.selectiveBloom), rawFrag = frag.wgsl;
     var memoKey = isParticle ? "_gosxWGPUCPRenderPipelineKeyMemo" : "_gosxWGPUPointsPipelineKeyMemo";
     var memo = entry[memoKey];
     if (!memo || memo.rawVert !== rawVert || memo.rawFrag !== rawFrag || memo.blendMode !== blendMode || memo.depthWrite !== depthWrite ||
@@ -2327,8 +2326,7 @@
     var mods = wgpuAuthoredShaderModules(device, tag, vertWGSL, fragWGSL);
     var vertMod = mods.v, fragMod = mods.f, checkMods = mods.c;
     function markFailed(reason: any) {
-      if (specularFrag && isParticle) entry.renderSpecularFragmentWGSL = ""; // specular bloom steps aside
-      sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason);
+      wgpuDropSpecular(entry, frag, isParticle); sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason);
       if (!drawState.pointsAuthoredLayerFailed.get(systemID)) {
         drawState.pointsAuthoredLayerFailed.set(systemID, true);
         console.warn("[gosx] " + (isParticle ? "ComputeParticle authored render" : "Points authored") + " pipeline failed for " + (isParticle ? "system" : "layer") + " '" + systemID + "'; falling back to builtin.", reason);
@@ -2339,7 +2337,7 @@
       label: "gosx-" + tag + blendMode,
       layout: isParticle ? drawState.pointsAuthoredStoragePipelineLayout : drawState.pointsAuthoredVertexPipelineLayout,
       vertex: { module: vertMod, entryPoint: vertEntry, buffers: isParticle ? [] : WGPU_POINTS_INSTANCE_VERTEX_LAYOUT },
-      fragment: sceneWebGPUColorFragment(fragMod, sceneWebGPUColorTarget(drawState.pipeState.targetFormat, Boolean(specularFrag)), wgpuBlendState(blendMode)),
+      fragment: sceneWebGPUColorFragment(fragMod, sceneWebGPUColorTarget(drawState.pipeState.targetFormat, frag.specular), wgpuBlendState(blendMode)),
       primitive: { topology: "triangle-list" },
       multisample: { count: Math.max(1, Math.floor(drawState.pipeState.activeSampleCount || 1)) },
       depthStencil: { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" },
@@ -2797,8 +2795,6 @@
       }
       var useCPAuthored = cpAuthoredResource && !cpAuthoredResource.failed && !cpAuthoredResource.pending && cpAuthoredResource.pipeline;
       if (!useCPAuthored && drawState.pipeState.selectiveBloom) continue; // the builtin sprite has one target
-
-
       var pointsBG = wgpuCachedBindGroup(device, system, "_gosxWGPUCPPointsBG", drawState.pointsBindGroupLayout, [
         { binding: 0, resource: { buffer: pointsUniformBuffer } }, { binding: 1, resource: { buffer: system.renderBuffer } },
       ]);
@@ -3638,3 +3634,12 @@
 function wgpuFrameBGMatchesBase(d: any, gpuRes: any, u: any) { return !!(d && d[0] === gpuRes.frameBindGroupLayout && d[1] === gpuRes.lightGridState?.buffer && d[2] === gpuRes.linearSampler && d[3] === gpuRes.envMapSampler && d[4] === u.transmissionView); }
 function wgpuFrameBGMatchesIBL(d: any, i0: any, i1: any, i2: any, e: any, a0: any, a1: any) { return d[5] === i0 && d[6] === i1 && d[7] === i2 && d[8] === e && d[9] === a0 && d[10] === a1; }
 function wgpuCullTransformMeta(mesh: any, transforms: any, prev: any, wgsl: any, count: number, fpFn: any) { var ownedTransformRev = wgpuInstancedOwnedRevision(mesh, "transforms", transforms), gen = (prev && prev.generation) || 0; if (ownedTransformRev !== null && prev && prev.uploadedTransforms !== transforms) gen += 1; var fingerprint = ownedTransformRev !== null ? ("rev:" + gen + ":" + ownedTransformRev) : (fpFn && transforms && count > 0 ? fpFn(transforms, count) : null); var changed = fingerprint !== null ? (!prev || prev.uploadedFingerprint !== fingerprint) : (!prev || prev.uploadedTransforms !== transforms); return { prev, ownedTransformRev, gen, fingerprint, forceUpload: !wgsl && ownedTransformRev === null && !!prev && prev.uploadedTransforms === transforms && changed }; }
+// With selective bloom on, a layer draws with the fragment that also writes the bloom target.
+function wgpuAuthoredFragment(entry: any, isParticle: boolean, selectiveBloom: any): { wgsl: any; specular: boolean } {
+  var specular = selectiveBloom ? wgpuAuthoredSource(entry, isParticle ? "renderSpecularFragmentWGSL" : "specularFragmentWGSL") : "";
+  return { wgsl: specular || wgpuAuthoredSource(entry, isParticle ? "renderFragmentWGSL" : "customFragmentWGSL"), specular: Boolean(specular) };
+}
+// A specular particle fragment that fails to compile steps aside, so the particles still draw.
+function wgpuDropSpecular(entry: any, frag: { specular: boolean }, isParticle: boolean): void {
+  if (frag.specular && isParticle) entry.renderSpecularFragmentWGSL = "";
+}

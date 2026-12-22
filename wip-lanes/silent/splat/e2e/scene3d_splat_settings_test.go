@@ -72,8 +72,8 @@ func splatScene(splat scene.SplatIR, nodes ...scene.Node) scene.Props {
 		Background: "#101820",
 		Camera:     scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 50, Near: 0.1, Far: 50},
 		// A cube in a corner, so that a cloud that is not drawn still leaves a picture.
-		Graph: scene.NewGraph(append(nodes, scene.Mesh{ID: "corner", Geometry: scene.CubeGeometry{Size: 0.15}, Position: scene.Vector3{X: -2.1, Y: 1.5}, Material: scene.FlatMaterial{Color: "#ffffff"}})...),
-		Splats:     []scene.SplatIR{splat},
+		Graph:  scene.NewGraph(append(nodes, scene.Mesh{ID: "corner", Geometry: scene.CubeGeometry{Size: 0.15}, Position: scene.Vector3{X: -2.1, Y: 1.5}, Material: scene.FlatMaterial{Color: "#ffffff"}})...),
+		Splats: []scene.SplatIR{splat},
 	}
 }
 

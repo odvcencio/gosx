@@ -410,7 +410,9 @@ func TestScene3DMaterialSettings(t *testing.T) {
 	body := quadGLB(1.7, -1.1, 0.3, 0.3)
 	body.skinned = true
 	bodyURI := body.serve(t, server)
+	// Both windings, so the shadow map records it whichever face it keeps.
 	gear := quadGLB(0.5, 0.4, 0.8, 0.8)
+	gear.indices = []uint16{0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2}
 	gearURI := gear.serve(t, server)
 	geared := func(casts bool) scene.Props {
 		p := litScene(0.4, side,
@@ -462,10 +464,10 @@ func TestScene3DMaterialSettings(t *testing.T) {
 			}
 			return nil
 		}},
-		{name: "occlusion-with-detail", without: wall(ground), with: wall(occluded), check: halfChanges(true, 40)},
-		{name: "occlusion-with-detail-and-layers", without: wall(layered), with: wall(layeredOccluded), check: halfChanges(true, 40)},
-		{name: "clearcoat-map", without: gloss(coat), with: gloss(coatMasked), check: halfChanges(true, 12)},
-		{name: "iridescence-map", without: gloss(film), with: gloss(filmMasked), check: halfChanges(true, 12)},
+		{name: "occlusion-with-detail", without: wall(ground), with: wall(occluded), check: halfChanges(false, 40)},
+		{name: "occlusion-with-detail-and-layers", without: wall(layered), with: wall(layeredOccluded), check: halfChanges(false, 40)},
+		{name: "clearcoat-map", without: gloss(coat), with: gloss(coatMasked), check: halfChanges(false, 12)},
+		{name: "iridescence-map", without: gloss(film), with: gloss(filmMasked), check: halfChanges(false, 12)},
 		{name: "gltf-clearcoat-texture", without: gltfCoat(false), with: gltfCoat(true), check: halfChanges(true, 12)},
 		{name: "gltf-vertex-colors", without: painted(false), with: painted(true), check: func(_, with image.Image) error {
 			for i, x := range []float64{-0.8, 0.8} {

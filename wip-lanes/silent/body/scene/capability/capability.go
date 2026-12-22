@@ -57,6 +57,7 @@ const (
 	FeatureComputeParts              Feature = "compute-particles"
 	FeatureGPUCull                   Feature = "gpu-cull"
 	FeatureGPUDrivenBatches          Feature = "gpu-driven-batches"
+	FeatureDeformables               Feature = "deformables"
 	FeatureWaterSim                  Feature = "water-simulation"
 	FeatureWaterObjectTexturePass    Feature = "water-object-texture-pass"
 	FeatureWaterObjectMeshShadowPass Feature = "water-object-mesh-shadow-pass"
@@ -243,6 +244,9 @@ var Matrix = map[Feature]map[Backend]bool{
 	// The levels, occlusion and subgroup culling of GPUDriven.Batches are compute
 	// passes. WebGL2 draws each batch's own mesh in full.
 	FeatureGPUDrivenBatches: {BackendWebGPU: true, BackendWebGL: false},
+	// The Deformables solver is compute passes. WebGL2 draws the target meshes
+	// at rest.
+	FeatureDeformables: {BackendWebGPU: true, BackendWebGL: false},
 	// Water features are implemented on WebGL2 by the runtime water renderer
 	// (createSceneWaterRendererWebGL/createSceneWaterSimWebGL); WebGPU stays the
 	// preferred/primary backend, WebGL2 is the honest fallback.

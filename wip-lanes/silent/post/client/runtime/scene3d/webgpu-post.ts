@@ -399,6 +399,8 @@
     }
     function prepareEffect(effect: any, pb: any, pp: any, sl: any) {
         if (wgpuIsVolumetricEffect(effect)) volumetricsPost.prepare(targetFormat);
+        // Built here so that a pass still compiling sits the frame out.
+        if (effect.kind === "gtao" || effect.kind === SCENE_POST_SSAO) gtaoPost?.prepare?.(); else if (effect.kind === "ssr") ssrPost?.prepare?.();
         if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat);
         if (effect.kind === SCENE_POST_BLOOM) {
           if (effect.mode === "mip") mipBloom.preparePipelines();

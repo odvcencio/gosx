@@ -114,7 +114,7 @@
       depth: arcadeClamp(raw.depth, -0.75, 0.75, 0),
       rate: arcadeClamp(raw.rate, 0.05, 4, 1),
       bus: typeof raw.bus === "string" ? raw.bus.trim() : "",
-      envelope: raw.envelope && typeof raw.envelope === "object" ? raw.envelope : null,
+      envelope: raw.envelope,
     };
   }
 
@@ -226,19 +226,13 @@
       nodes.push(panner);
     }
     // Depth: nearer is louder, farther is quieter and duller.
-    if (Math.abs(opts.depth) > 0.001) {
-      const distance = audio.createGain();
-      distance.gain.value = 1 + opts.depth * 0.4;
-      tail.connect(distance);
-      tail = distance;
-      nodes.push(distance);
-      if (opts.depth < 0 && typeof audio.createBiquadFilter === "function") {
-        const air = audio.createBiquadFilter();
+    if (opts.depth) {
+      const add = (node) => { tail.connect(node); nodes.push(node); tail = node; return node; };
+      add(audio.createGain()).gain.value = 1 + opts.depth * 0.4;
+      if (opts.depth < 0 && audio.createBiquadFilter) {
+        const air = add(audio.createBiquadFilter());
         air.type = "lowpass";
-        if (air.frequency) air.frequency.value = 18000 * Math.pow(2, opts.depth * 4);
-        tail.connect(air);
-        tail = air;
-        nodes.push(air);
+        air.frequency.value = 18000 * 2 ** (opts.depth * 4);
       }
     }
     tail.connect(arcadeOutput(audio, opts.bus));
@@ -268,7 +262,7 @@
 
   // arcadeRelease is how long a voice sounds after its duration.
   function arcadeRelease(envelope) {
-    return envelope ? Math.max(0, hubInputNumber(envelope.release, 0.04)) : 0.04;
+    return Math.max(0, hubInputNumber(envelope?.release, 0.04));
   }
 
   // arcadeEnvelope writes a layer's loudness: without an ADSR (scene/audio.go)
@@ -283,14 +277,15 @@
       arcadeRampParam(gain.gain, 0.0001, now + duration + 0.04, true);
       return;
     }
-    const attack = Math.max(0, hubInputNumber(envelope.attack, 0.006));
-    const decay = Math.max(0, hubInputNumber(envelope.decay, 0.05));
-    const sustain = arcadeClamp(envelope.sustain, 0, 1, 1);
+    const stage = (value, fallback) => Math.max(0, hubInputNumber(value, fallback));
+    const attack = stage(envelope.attack, 0.006);
+    const decay = stage(envelope.decay, 0.05);
+    const sustain = Math.min(1, stage(envelope.sustain, 1));
     const rise = Math.min(attack, duration);
-    const top = attack > 0 ? peak * rise / attack : peak;
+    const top = attack ? peak * rise / attack : peak;
     const fall = Math.min(decay, duration - rise);
-    const level = Math.max(0.0001, decay > 0 ? top * (1 - (1 - sustain) * fall / decay) : top * sustain);
-    arcadeRampParam(gain.gain, Math.max(0.0001, top), now + rise, false);
+    const level = top * (decay ? 1 - (1 - sustain) * fall / decay : sustain);
+    arcadeRampParam(gain.gain, top, now + rise, false);
     arcadeRampParam(gain.gain, level, now + rise + fall, false);
     arcadeSetParam(gain.gain, level, now + duration);
     arcadeRampParam(gain.gain, 0.0001, now + duration + arcadeRelease(envelope), false);
@@ -356,7 +351,7 @@
     const sampleRate = Math.max(8000, audio.sampleRate || 44100);
     // An ADSR shapes the whole burst, so the noise itself lasts through the
     // release and does not fade on its own.
-    const seconds = opts.envelope ? duration + arcadeRelease(opts.envelope) : duration;
+    const seconds = duration + (opts.envelope ? arcadeRelease(opts.envelope) : 0);
     const length = Math.max(1, Math.floor(sampleRate * seconds));
     const buffer = audio.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);

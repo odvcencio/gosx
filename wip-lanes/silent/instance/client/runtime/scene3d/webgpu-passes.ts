@@ -1574,9 +1574,11 @@
           }
           records = recF;
         }
-        if (rgba && existing.uploadedColors !== mesh.colors) { existing.uploadedColors = mesh.colors; fingerprint = null; }
         existing.uploadedTransforms = transforms;
         existing.uploadedFingerprint = fingerprint;
+        // New colours under the same transforms: the system must not skip the upload.
+        if (rgba && existing.uploadedColors && existing.uploadedColors !== mesh.colors) fingerprint = null;
+        existing.uploadedColors = mesh.colors;
         existing.maxInstanceScale = !sys.usesBuiltinKernel && maxScaleFn && transforms ? maxScaleFn(transforms, instanceCount) : 1;
       }
 
@@ -2127,7 +2129,7 @@
       if (!mesh || mesh.viewCulled) continue;
       if (instancedMeshCount(mesh) <= 0) continue;
       if (!instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
-      if (mesh.cullBackend === "cpu" && !(mesh = sceneCpuCulledMesh(mesh, instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh)), instancedMeshColorData(drawState, device, mesh, instancedMeshCount(mesh)), drawState.uniformState.scratchSelenaViewProjection, webGPUInstancedCullRadius(mesh)))) continue;
+      if (mesh.cullBackend === "cpu" && !(mesh = wgpuCpuCulledMesh(mesh, instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh)), instancedMeshColorData(drawState, device, mesh, instancedMeshCount(mesh)), drawState.uniformState.scratchSelenaViewProjection, webGPUInstancedCullRadius(mesh)))) continue;
       var mat = instancedMeshMaterial(mesh, materials);
       var pass = scenePBRObjectRenderPass(mesh, mat);
       if (pass === "alpha") alpha.push(mesh);

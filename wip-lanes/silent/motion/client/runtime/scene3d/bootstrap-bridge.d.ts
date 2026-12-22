@@ -221,6 +221,7 @@ declare var sceneQualityLadder: any;
 declare var sceneQuatToEulerXYZ: any;
 declare var sceneRehydrateModelsAfterCommand: any;
 // What scene-motion.ts and mount-parts.ts use from the scene core.
+declare var sceneApplyTransitionPatch: any;
 declare var sceneCancelEntryTransition: any;
 declare var sceneCloneData: any;
 declare var sceneCloneTransitionData: any;

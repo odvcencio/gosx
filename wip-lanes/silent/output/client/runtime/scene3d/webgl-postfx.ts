@@ -249,20 +249,12 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     curW = curH = curSamples = 0;
   }
 
-  // Returns null when the target should stay single-sample: one sample asked for,
-  // or a device that cannot complete the multisampled framebuffer.
+  // Null leaves the target single-sample: one sample, or an incomplete framebuffer.
   function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean, qualityOptions: any = {}) {
-    if (!(requestedSamples > 1)) {
-      dispose();
-      return null;
-    }
     const maxSamples = Number(gl.getParameter(gl.MAX_SAMPLES)) || 1;
     const samples = Math.floor(Math.min(maxSamples, sceneNumber(qualityOptions.msaaSampleCap, maxSamples), sceneNumber(requestedSamples, 4)));
     selective = selective && qualityOptions.selectiveSpecular !== false;
-    if (samples <= 1) {
-      dispose();
-      return null;
-    }
+    if (samples <= 1) return (dispose(), null);
     var w = Math.max(1, Math.floor(width));
     var h = Math.max(1, Math.floor(height));
     if (fbo && curW === w && curH === h && curSamples === samples && curHDR === hdrSupported && curSelective === selective) {
@@ -283,13 +275,10 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     if (selective && hdrSupported) specularRB = attach(gl.COLOR_ATTACHMENT1, colorFormat);
     depthRB = attach(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24);
     gl.drawBuffers(specularRB ? [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0]);
-    const complete = !gl.checkFramebufferStatus || gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    const status = gl.checkFramebufferStatus?.(gl.FRAMEBUFFER);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (!complete) {
-      dispose();
-      return null;
-    }
+    if (status && status !== gl.FRAMEBUFFER_COMPLETE) return (dispose(), null);
 
     curW = w; curH = h; curSamples = samples; curHDR = hdrSupported; curSelective = selective;
     return { framebuffer: fbo, width: curW, height: curH, samples: curSamples };

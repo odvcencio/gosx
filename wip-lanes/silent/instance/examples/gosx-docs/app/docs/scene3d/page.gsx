@@ -1007,7 +1007,12 @@ func Page() Node {
 			<p>
 				Rotations, Scales, and Colors are optional. Omit them and every instance takes the identity rotation, unit scale, and the material colour.
 				<span class="inline-code">Attributes</span>
-				carries extra named per-instance float streams for a custom shader.
+				carries extra named per-instance float streams, 1 to 4 numbers each, for a custom shader. A full Selena shader reads them as
+				<span class="inline-code">instance</span>
+				attributes on both renderers; WebGL2
+				<span class="inline-code">CustomMaterial</span>
+				hooks declare them with
+				<span class="inline-code">in</span>.
 			</p>
 			<h3>GPU instance culling</h3>
 			<p>
@@ -1017,7 +1022,14 @@ func Page() Node {
 				<span class="inline-code">CullKernelEntry</span>
 				, and
 				<span class="inline-code">CullRadius</span>
-				and the WebGPU runtime runs a compute pass to cull instances before drawing. The fields are additive: leave them empty and the payload is byte-identical to a plain instanced mesh. Culling is WebGPU only, and the verdict says so.
+				and the WebGPU runtime runs a compute pass to cull instances before drawing. The fields are additive: leave them empty and the payload is byte-identical to a plain instanced mesh. A kernel of your own runs on WebGPU only, and the verdict says so; WebGL2 culls the same batch on the CPU.
+				<span class="inline-code">CullBackend</span>
+				chooses where that happens:
+				<span class="inline-code">webgpu</span>
+				(the default),
+				<span class="inline-code">cpu</span>
+				or
+				<span class="inline-code">none</span>.
 			</p>
 			<h3>GPU-driven instancing</h3>
 			<p>

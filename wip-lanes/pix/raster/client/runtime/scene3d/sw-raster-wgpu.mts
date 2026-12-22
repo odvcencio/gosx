@@ -73,6 +73,8 @@ export interface SWRasterWGPUOptions {
   triangleCount: number;
   enableSubgroups?: boolean;
   enableF16?: boolean;
+  // Called when the drawing would differ if done again, so that a still scene is.
+  onChange?: () => void;
 }
 
 export interface SWRasterWGPUController {
@@ -233,15 +235,15 @@ export const WGSL_SW_RASTER_SUBGROUPS = generateSWRasterWGSL({ subgroups: true }
 export const WGSL_SW_RASTER_F16 = generateSWRasterWGSL({ f16: true });
 export const WGSL_SW_RASTER_SUBGROUPS_F16 = generateSWRasterWGSL({ subgroups: true, f16: true });
 
-const coarseness = new WeakMap<object, Promise<number>>();
+const coarseness = new WeakMap<object, { bits?: number; probe: Promise<number> }>();
 
 // Most GPUs snap vertices to 1/256 of a pixel; SwiftShader and some mobile ones
 // to 1/16. WebGPU does not say which, so draw one pixel with an edge 1/64 past
 // its centre: it is covered only if that edge snapped back onto the centre.
-function probeCoarseness(device: any): Promise<number> {
+function probeCoarseness(device: any): { bits?: number; probe: Promise<number> } {
   let result = coarseness.get(device);
   if (result) return result;
-  result = (async () => {
+  const probe = (async () => {
     const module = device.createShaderModule({ label: "gosx-sw-raster-probe", code: `
 @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(array<vec2f, 3>(vec2f(0.03125, -3.0), vec2f(5.0, 0.0), vec2f(0.03125, 3.0))[i], 0.0, 1.0);
@@ -264,8 +266,10 @@ function probeCoarseness(device: any): Promise<number> {
     texture.destroy();
     return covered ? 4 : 0;
   })().catch(() => 0); // a lost device draws nothing anyway
-  coarseness.set(device, result);
-  return result;
+  const entry: { bits?: number; probe: Promise<number> } = { probe };
+  void probe.then((bits) => { entry.bits = bits; });
+  coarseness.set(device, entry);
+  return entry;
 }
 
 const BUFFER_COPY_DST = 0x08;
@@ -308,20 +312,20 @@ export function createSWRasterWGPUController(
   let mergePipeline: { getBindGroupLayout(index: number): unknown } | null = null;
   let mergeGroup: unknown = null;
   let destroyed = false;
-  let coarse = 0;
+  const grid = "createCommandEncoder" in device ? probeCoarseness(device) : null;
+  let coarse = grid?.bits ?? 0;
   let listed = 0;
   const writeParams = (count: number): void => {
     listed = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
     device.queue.writeBuffer(paramsBuffer, 0, new Uint32Array([options.width, options.height, listed, coarse]));
   };
   writeParams(options.triangleCount);
-  if ("createCommandEncoder" in device) {
-    void probeCoarseness(device).then((bits) => {
-      if (destroyed || bits === coarse) return;
-      coarse = bits;
-      writeParams(listed);
-    });
-  }
+  void grid?.probe.then((bits) => {
+    if (destroyed || bits === coarse) return;
+    coarse = bits;
+    writeParams(listed);
+    options.onChange?.();
+  });
   return {
     shader,
     pipeline: depthPipeline,

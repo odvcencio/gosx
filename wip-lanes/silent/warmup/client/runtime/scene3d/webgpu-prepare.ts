@@ -2,16 +2,15 @@
   function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) {
     // The frame's own pipelines go first, so warm-up never claims one of them.
     prepareBundleSet(s, device, bundle, prepared, effects, post);
-    if (warmup) wgpuDeferPipelines(s.pipelineGuard, "warmup", () => prepareWarmupPipelines(s, device, warmup, bundle.environment));
+    if (warmup) wgpuDeferPipelines(s.pipelineGuard, "warmup", () => prepareWarmupPipelines(s, device, warmup, bundle, effects, post));
   }
   // Warm-up variants compile beside the frame and leave its prepared state alone.
-  function prepareWarmupPipelines(s: any, device: any, warmup: any, env: any) {
+  function prepareWarmupPipelines(s: any, device: any, warmup: any, live: any, effects: any[], post: boolean) { warmup.taken = true;
     var frame = { lean: s.pipeState._lp, shadows: s.pipeState.pbrShadowsActive, key: s.preparedPipelineKey, warm: s.warmPipelineKey };
-    var wfx = sceneAtmosphereEffects(warmup.postEffects || [], env, warmup.meta); // the passes the post chain draws them with
+    var wfx = sceneAtmosphereEffects(warmup.postEffects || [], live.environment); // the passes the post chain draws them with
     window.__gosx_scene3d_warmup_api?.pipelines?.(device, warmup.pipelines);
-    console.warn("DBG warm", JSON.stringify(warmup.postEffects), JSON.stringify(wfx), s.warmupPipelineKey || "");
     s.preparedPipelineKey = s.warmupPipelineKey || "";
-    prepareBundleSet(s, device, warmup, warmup.prepared, wfx, wfx.length > 0);
+    for (var set of wgpuWarmupSets(s, live, warmup, post, wfx.length > 0)) prepareBundleSet(s, device, set, set.prepared, wfx.length ? wfx : effects, post || wfx.length > 0);
     wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx);
     if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask));
     s.warmupPipelineKey = s.preparedPipelineKey;

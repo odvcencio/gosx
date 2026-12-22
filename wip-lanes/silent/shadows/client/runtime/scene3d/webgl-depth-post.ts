@@ -64,5 +64,5 @@ void main() {
 
 // A sampled depth attachment must never belong to the active draw framebuffer.
 function sceneWebGLPostReadsDepth(kind: string) {
-    return kind === "contactShadows" || kind === SCENE_POST_SSAO || kind === "gtao" || kind === "ssr" || kind === SCENE_POST_DOF || kind === SCENE_POST_CUSTOM_POST || kind === "atmosphere" || kind === "decals" || kind === "motionBlur";
+    return kind === "contactShadows" || kind === SCENE_POST_SSAO || kind === "gtao" || kind === "ssr" || kind === SCENE_POST_DOF || kind === SCENE_POST_CUSTOM_POST || kind === "atmosphere" || kind === "volumetricFog" || kind === "volumetrics" || kind === "volumetric" || kind === "volumetricClouds" || kind === "decals" || kind === "motionBlur";
 }

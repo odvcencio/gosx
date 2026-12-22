@@ -86,9 +86,8 @@ func TestSelenaMaterialOptionsThatMustNotBeIgnored(t *testing.T) {
 			_, _, err := CompileSelenaMaterial([]byte(selenaSettingsSource), SelenaMaterialOptions{Material: "Stripes", Uniforms: map[string]any{"tnit": "#fff"}})
 			return err
 		}(), []string{`"tnit"`, "decal", "tint"}},
-		{"unsampled colour", surface(func(o *SelenaSurfaceV3Options) { o.Standard.Color = "#ff0000" }), []string{"Standard.Color"}},
-		{"unsampled roughness", surface(func(o *SelenaSurfaceV3Options) { o.Standard.Roughness = 0.5 }), []string{"Standard.Roughness"}},
-		{"unsampled transmission", surface(func(o *SelenaSurfaceV3Options) { o.Standard.Transmission = 0.5 }), []string{"Standard.Transmission"}},
+		{"a scale for a normal map", surface(func(o *SelenaSurfaceV3Options) { o.Standard.NormalScale = Float(2) }), []string{"Standard.NormalScale"}},
+		{"a strength for an occlusion map", surface(func(o *SelenaSurfaceV3Options) { o.Standard.OcclusionStrength = Float(0.5) }), []string{"Standard.OcclusionStrength"}},
 		{"unknown hook", surface(func(o *SelenaSurfaceV3Options) { o.Hooks = map[string]string{"fragNope": "x"} }), []string{"fragNope", "fragSurfaceOverride"}},
 		{"displacement given twice", surface(func(o *SelenaSurfaceV3Options) {
 			o.Hooks = map[string]string{"vertDisplace": "gosxPos.y += 1.0;"}
@@ -145,6 +144,11 @@ func TestSelenaSurfaceHooksAddCode(t *testing.T) {
 			t.Errorf("%s: vertDisplace code is not a displacement: %q", language, source[1])
 		}
 	}
+	// A record without lobes must say so, or a renderer reads fields it lacks.
+	surface := material.ShaderLayout["surface"].(map[string]any)
+	if outputs, ok := surface["outputs"].([]string); !ok || len(outputs) != 0 {
+		t.Errorf("outputs of a record without lobes = %#v, want an empty list", surface["outputs"])
+	}
 }
 
 func TestSelenaSurfaceTransmitsAndTargets(t *testing.T) {
@@ -179,5 +183,28 @@ func TestSelenaTextureStructOnMeshMaterial(t *testing.T) {
 		Uniforms: map[string]any{"decal": SelenaMipStream{Fallback: SelenaTexture{URL: "/d.ktx2"}}}})
 	if err == nil {
 		t.Error("a mip stream on a mesh material, which nothing streams, is accepted")
+	}
+}
+
+func TestSelenaSurfaceTakesStandardLobesItLeavesUnset(t *testing.T) {
+	std := StandardMaterial{Color: "#ff0000", Roughness: 0.3, Clearcoat: 0.5, ClearcoatRoughness: 0.25, Sheen: 0.75, Transmission: 0.125, Emissive: 2, EmissiveColor: &[3]float64{0, 1, 0}}
+	for material, want := range map[string][]string{
+		"Clay":  {"selenaOut_clearcoat = 0.5;", "selenaOut_clearcoatRoughness = 0.25;", "selenaOut_sheen = 0.75;", "selenaOut_transmission = 0.125;", "(0.0, 1.0, 0.0) * 2.0;", "selenaOut_roughness = 0.6;"},
+		"Glass": {"selenaOut_transmission = 0.8;", "selenaOut_sheen = 0.75;"}, // the record's own value wins
+	} {
+		custom, _, err := CompileSelenaMaterial([]byte(selenaSettingsSource), SelenaMaterialOptions{Material: material, Standard: std})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range []string{custom.FragmentGLSL, custom.FragmentWGSL} {
+			for _, part := range want {
+				if !strings.Contains(source, part) {
+					t.Errorf("%s: the hook lacks %q", material, part)
+				}
+			}
+		}
+		if custom.ShaderLayout["surface"].(map[string]any)["transmits"] != true {
+			t.Errorf("%s: a surface that transmits must capture the scene behind it", material)
+		}
 	}
 }

@@ -158,8 +158,9 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       const tbg = wgpuPostCachedBG(bgs, "t", device, tl, [av, hv[hi], ls, { buffer: tb }]);
       const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [hv[historyOut], inputView, ls, { buffer: db }, nr]);
       const runPass = (label: string, pipe: any, bg: any, view: any) => {
+        const ready = reqPipe(pipe); // may throw, which an open pass would not survive
         const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "clear", storeOp: "store" }] });
-        pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+        pass.setPipeline(ready); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       };
       runPass("gosx-gtao-integrate", ip, ibg, av);
       runPass("gosx-gtao-temporal", tp, tbg, hv[historyOut]);

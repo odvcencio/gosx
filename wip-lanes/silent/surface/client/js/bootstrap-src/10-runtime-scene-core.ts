@@ -5456,6 +5456,27 @@
     };
   }
 
+  // The TransformControls helpers hold the authored mode (the form drawn at
+  // mount) and, in the length of the translate axes, the authored size.
+  function sceneGizmoForm(objects) {
+    let mode = "", size = 0;
+    for (const object of objects) {
+      if (!object.gizmoHelper) continue;
+      if (!mode && object.visible !== false) mode = object.gizmoFormMode;
+      if (object.gizmoFormMode !== "translate") continue;
+      for (const point of object.points || []) size = Math.max(size, Math.hypot(point.x || 0, point.y || 0, point.z || 0));
+    }
+    return { mode, size: size || 1.25 };
+  }
+
+  // The axes the helpers are drawn along, turned as their anchor is.
+  function sceneGizmoAxes(anchor) {
+    const turn = function(x, y, z) {
+      return sceneRotatePoint({ x, y, z }, anchor.rotationX || 0, anchor.rotationY || 0, anchor.rotationZ || 0);
+    };
+    return { x: turn(1, 0, 0), y: turn(0, 1, 0), z: turn(0, 0, 1) };
+  }
+
   // Color-only patches skip full normalization only when patch-time guards pass.
   function sceneColorOnlyPatchColor(patch) {
     if (!patch || typeof patch.color !== "string") return null;
@@ -7497,6 +7518,7 @@
   function appendSceneObjectToBundle(bundle, materialLookup, camera, width, height, object, lights, environment, timeSeconds) {
     if (sceneObjectHasTriangleMesh(object)) {
       appendSceneMeshObjectToBundle(bundle, materialLookup, camera, width, height, object, lights, environment, timeSeconds);
+      if (object.selected) appendSceneSelectionOutline(bundle, camera, width, height, object, timeSeconds);
       return;
     }
     // Explicit visible:false always wins for the line/surface path too —
@@ -7817,6 +7839,54 @@
     return 2;
   }
 
+  // The edges where a triangle mesh turns away from the camera, and its open
+  // edges, as pairs of world points.
+  function sceneSilhouetteEdges(vertices, matrix, camera) {
+    const positions = vertices.positions, indices = vertices.indices;
+    const count = indices ? indices.length : vertices.count;
+    const edges = new Map();
+    for (let first = 0; first + 2 < count; first += 3) {
+      const corners = [0, 1, 2].map(function(corner) {
+        const at = (indices ? indices[first + corner] : first + corner) * 3;
+        const point = sceneMatrixTransformInto({}, matrix, positions[at], positions[at + 1], positions[at + 2], 4, true);
+        point.key = Math.round(point.x * 1e4) + "," + Math.round(point.y * 1e4) + "," + Math.round(point.z * 1e4);
+        point.screen = sceneProjectPoint(point, camera, 100, 100);
+        return point;
+      });
+      const [a, b, c] = corners.map(function(point) { return point.screen; });
+      if (!a || !b || !c) continue;
+      const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      if (!area) continue;
+      for (let corner = 0; corner < 3; corner += 1) {
+        const from = corners[corner], to = corners[(corner + 1) % 3];
+        const key = from.key < to.key ? from.key + " " + to.key : to.key + " " + from.key;
+        let edge = edges.get(key);
+        if (!edge) edges.set(key, edge = { from, to, front: 0, back: 0 });
+        edge[area < 0 ? "front" : "back"] += 1;
+      }
+    }
+    return Array.from(edges.values()).filter(function(edge) {
+      return edge.front + edge.back === 1 || edge.front > 0 && edge.back > 0;
+    });
+  }
+
+  // A selected mesh is outlined around its silhouette, whatever its material.
+  function appendSceneSelectionOutline(bundle, camera, width, height, object, timeSeconds) {
+    const record = bundle.meshObjects[bundle.meshObjects.length - 1];
+    if (!record || record.id !== object.id || object.skin || object._crowdSkin) return;
+    const edges = sceneSilhouetteEdges(object.vertices, sceneObjectModelMatrix(object, timeSeconds), camera);
+    if (!edges.length) return;
+    const color = sceneColorRGBA(object.outlineColor || "#facc15", [1, 0.8, 0.15, 1]);
+    const lineWidth = Math.max(2, sceneNumber(object.outlineWidth, 0) || 3);
+    const pass = record.renderPass === "alpha" ? 1 : (record.renderPass === "additive" ? 2 : 0);
+    const vertexOffset = bundle.worldPositions.length / 3;
+    let vertexCount = 0;
+    for (const edge of edges) {
+      vertexCount += appendSceneMeshWireSegment(bundle, camera, width, height, edge.from, edge.to, color, color, lineWidth, pass);
+    }
+    bundle.objects.push(Object.assign({}, record, { vertexOffset, vertexCount, retainedGeometry: false, directVertices: false }));
+  }
+
   function sceneMeshObjectEffectivelyInvisible(object, material) {
     if (!object) {
       return false;
@@ -7885,14 +7955,10 @@
     return material && material.shaderBackend === "selena";
   }
 
-  // A default selected mesh should keep looking like the material the author
-  // chose. The historical fallback outlined selection by drawing every
-  // triangle edge, which exposed cap fans and sphere tessellation as a dense
-  // wire cage. Give ordinary PBR materials a restrained self-lit lift instead;
-  // authors who explicitly set outlineColor or outlineWidth retain the legacy
-  // edge overlay, and explicit wireframe materials remain wireframes.
-  function sceneSelectedMaterialProfile(material, object, hasAuthoredOutline) {
-    if (!material || !object || !object.selected || hasAuthoredOutline ||
+  // A selected mesh keeps looking like its material: an ordinary PBR one gets a
+  // restrained self-lit lift besides its outline, unless the author styled that.
+  function sceneSelectedMaterialProfile(material, object) {
+    if (!material || !object || !object.selected || object.outlineColor || object.outlineWidth > 0 ||
         material.wireframe || sceneMaterialUsesAuthoredMeshShader(material)) {
       return material;
     }
@@ -7995,33 +8061,16 @@
     if (!vertices || !vertices.positions || !vertices.count) {
       return;
     }
-    const authoredOutlineColor = object && typeof object.outlineColor === "string"
-      ? object.outlineColor.trim()
-      : "";
-    const authoredOutlineWidth = sceneNumber(object && object.outlineWidth, 0);
-    const hasAuthoredOutline = Boolean(object && object.selected && (authoredOutlineColor || authoredOutlineWidth > 0));
     const sourceMaterial = sceneObjectMaterialProfile(object);
-    // Custom shaders cannot safely accept the standard-material emissive lift.
-    // Preserve their historical generated-edge selection fallback unless the
-    // backend already owns its selection treatment (Selena does).
-    const needsCustomShaderSelectionEdges = Boolean(
-      object && object.selected && !hasAuthoredOutline &&
-      sceneMaterialUsesAuthoredMeshShader(sourceMaterial) &&
-      !sceneMaterialSuppressesGeneratedWireSegments(sourceMaterial)
-    );
-    const emitsSelectionEdges = hasAuthoredOutline || needsCustomShaderSelectionEdges;
-    const material = sceneSelectedMaterialProfile(sourceMaterial, object, emitsSelectionEdges);
+    const material = sceneSelectedMaterialProfile(sourceMaterial, object);
     if (sceneMeshObjectEffectivelyInvisible(object, material)) {
       return;
     }
     const resourceOwner = object.resourceOwner || object;
     const materialIndex = sceneBundleMaterialIndex(bundle, materialLookup, material);
-    const outlineColor = emitsSelectionEdges ? (authoredOutlineColor || "#facc15") : "";
-    const outlineWidth = emitsSelectionEdges ? Math.max(2, authoredOutlineWidth || 3) : 0;
-    const outlineLighting = outlineColor ? sceneColorRGBA(outlineColor, [1, 0.8, 0.15, 1]) : null;
     const objectPassString = sceneWorldObjectRenderPass(object, material);
     const objectPassIndex = objectPassString === "alpha" ? 1 : (objectPassString === "additive" ? 2 : 0);
-    const emitWireSegments = !sceneMaterialSuppressesGeneratedWireSegments(material) && Boolean(material && material.wireframe || outlineWidth > 0 || bundle.meshWireframeFallback);
+    const emitWireSegments = !sceneMaterialSuppressesGeneratedWireSegments(material) && Boolean(material && material.wireframe || bundle.meshWireframeFallback);
     const geometryRevision = sceneMeshGeometryRevision(object, vertices);
     if (bundle && bundle.retainedGeometryTelemetry) {
       bundle.retainedGeometryTelemetry.eligible += 1;
@@ -8354,12 +8403,10 @@
         }
 
         if (emitWireSegments) {
-          const line0 = outlineLighting || lighting[0];
-          const line1 = outlineLighting || lighting[1];
-          const line2 = outlineLighting || lighting[2];
-          wireVertexCount += appendSceneMeshWireSegment(bundle, camera, width, height, points[0], points[1], line0, line1, outlineWidth, objectPassIndex);
-          wireVertexCount += appendSceneMeshWireSegment(bundle, camera, width, height, points[1], points[2], line1, line2, outlineWidth, objectPassIndex);
-          wireVertexCount += appendSceneMeshWireSegment(bundle, camera, width, height, points[2], points[0], line2, line0, outlineWidth, objectPassIndex);
+          const line0 = lighting[0], line1 = lighting[1], line2 = lighting[2];
+          wireVertexCount += appendSceneMeshWireSegment(bundle, camera, width, height, points[0], points[1], line0, line1, 0, objectPassIndex);
+          wireVertexCount += appendSceneMeshWireSegment(bundle, camera, width, height, points[1], points[2], line1, line2, 0, objectPassIndex);
+          wireVertexCount += appendSceneMeshWireSegment(bundle, camera, width, height, points[2], points[0], line2, line0, 0, objectPassIndex);
         }
       }
       if (capture && bounds && meshVertexCount === bakedVertexCount) {

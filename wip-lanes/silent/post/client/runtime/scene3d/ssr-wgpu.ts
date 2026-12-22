@@ -277,15 +277,17 @@ function ssrEnsurePipelines(st: any, device: any, outputFormat: string, helpers:
 }
 
 function ssrRunHiZ(st: any, device: any, encoder: any, depthView: any, w: number, h: number, requirePipeline: (p: any) => any) {
+  const initPassPipeline = requirePipeline(st.hizInitPipeline);
   const initPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-init" });
-  initPass.setPipeline(requirePipeline(st.hizInitPipeline));
+  initPass.setPipeline(initPassPipeline);
   initPass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "hi", device, st.hizInitLayout, [depthView, st.hizViews[0]]));
   initPass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
   initPass.end();
   for (let m = 1; m < st.hizMipCount; m++) {
     const mw = Math.max(1, w >> m), mh = Math.max(1, h >> m);
+    const mipPassPipeline = requirePipeline(st.hizMipPipeline);
     const mipPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-mip-" + m });
-    mipPass.setPipeline(requirePipeline(st.hizMipPipeline));
+    mipPass.setPipeline(mipPassPipeline);
     mipPass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "hm" + m, device, st.hizMipLayout, [st.hizViews[m - 1], st.hizViews[m]]));
     mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8));
     mipPass.end();
@@ -362,8 +364,9 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       wgpuSSRPackQualityParams(traceParams, resolveParams, ef);
       device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
+      const tracePassPipeline = requirePipeline(st.tracePipeline);
       const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "clear", storeOp: "store" }] });
-      tracePass.setPipeline(requirePipeline(st.tracePipeline));
+      tracePass.setPipeline(tracePassPipeline);
       tracePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "t", device, st.traceLayout, [inputView, st.linearSampler, depthView, st.hizAllView, { buffer: st.paramBuffer }, nr]));
       tracePass.draw(3); tracePass.end();
 
@@ -372,8 +375,9 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       resolveParams[3] = sceneNumber(ef.roughnessLimit, 0.65);
       device.queue.writeBuffer(st.resolveParamBuffer, 0, resolveParams);
 
+      const resolvePassPipeline = requirePipeline(st.resolvePipeline);
       const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store" }] });
-      resolvePass.setPipeline(requirePipeline(st.resolvePipeline));
+      resolvePass.setPipeline(resolvePassPipeline);
       resolvePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "r", device, st.resolveLayout, [st.hitView, inputView, st.linearSampler, { buffer: st.resolveParamBuffer }]));
       resolvePass.draw(3); resolvePass.end();
       return true;

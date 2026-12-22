@@ -112,8 +112,19 @@ fn oceanMasked(p: vec3f) -> bool {
     }
     return holder.view;
   }
+  // The mask's bind group entries; the same array for as long as the mask texture is the same.
+  const bound = new WeakMap<object, any[]>();
+  function bindings(device: any, owner: object, ocean: any, bundle: any) {
+    const view = viewWebGPU(device, owner, ocean, bundle);
+    if (bound.get(owner)?.[0].resource !== view) bound.set(owner, [{ binding: 4, resource: view }]);
+    return bound.get(owner)!;
+  }
 
   const layoutWebGPU = () => ({ binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } });
 
-  window.__gosx_scene3d_ocean_mask = { glsl: GLSL, wgsl: WGSL, triangles, map, bindWebGL, viewWebGPU, layoutWebGPU };
+  window.__gosx_scene3d_ocean_mask = { glsl: GLSL, wgsl: WGSL, triangles, map, bindWebGL, viewWebGPU, bindings, layouts: () => [layoutWebGPU()],
+    // A spectral ocean has its own waves and clock.
+    drift: (fft: any, holder: any, sea: any, seconds: number, data: Float32Array) => fft || window.__gosx_scene3d_ocean_drift.apply(holder, sea, seconds, data) };
+  // The last file of the water-surface chunk, so its loader finds the whole chunk here.
+  window.__gosx_scene3d_water_surface_api = window.__gosx_scene3d_ocean_mask;
 })();

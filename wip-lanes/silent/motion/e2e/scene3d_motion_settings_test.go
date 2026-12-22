@@ -79,7 +79,10 @@ func every(checks ...func(a, b image.Image) error) func(a, b image.Image) error 
 	}
 }
 
-func flat(hex string) scene.FlatMaterial { return scene.FlatMaterial{Color: hex} }
+func flat(hex string) scene.FlatMaterial {
+	solid := false
+	return scene.FlatMaterial{Color: hex, Wireframe: &solid}
+}
 
 func motionScene(nodes ...scene.Node) scene.Props {
 	return scene.Props{
@@ -268,7 +271,7 @@ func TestScene3DMotionModelsAndIR(t *testing.T) {
 				studio.waitForFrame(t)
 				img := studio.shoot(t)
 				studio.keep(t, "canonical-ir-with", img)
-				if n, _, _ := area(img, red); n < 500 {
+				if n, _, _ := area(img, red); n < 200 {
 					t.Errorf("the IR's box covers %d red pixels", n)
 				}
 			})

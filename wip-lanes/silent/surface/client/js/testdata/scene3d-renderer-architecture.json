@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 3631,
-    "actualGovernanceLinesAtReview": 3569,
+    "actualGovernanceLinesAtReview": 3570,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 63 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [

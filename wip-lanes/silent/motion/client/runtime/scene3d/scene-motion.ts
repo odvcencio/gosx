@@ -48,7 +48,8 @@ function sceneMotionExit(state: any, kind: string, record: any, drop: () => void
   record._motionExit = true;
   if ("opacity" in patch && !Number.isFinite(record.opacity)) record.opacity = 1;
   const full = sceneCloneData(record);
-  sceneMotionTween(state, kind, record, sceneCloneTransitionData(kind, full),
+  record._motionSettled = sceneCloneTransitionData(kind, full);
+  sceneMotionTween(state, kind, record, record._motionSettled,
     sceneCloneTransitionData(kind, sceneNormalizeEntryByKind(kind, patch, full)), timing,
     (done: boolean) => { if (done) drop(); });
   return true;
@@ -109,7 +110,16 @@ function sceneMotionPrime(state: any) {
 
 // sceneMotionWatch notes what the scene holds before a command batch. The
 // returned function starts the transitions of what the batch added and removed.
-function sceneMotionWatch(state: any): () => void {
+function sceneMotionWatch(state: any, commands: any[]): () => void {
+  // A command that creates a leaving record again starts from the settled
+  // record, not from where the exit had brought it.
+  const named = new Set(commands.flatMap(command => [command.objectId,
+    ...Object.values(command.data || {}).flatMap((value: any) => Array.isArray(value) ? value.map(item => item?.id) : [])]));
+  for (const [, field] of SCENE_MOTION_KINDS) {
+    for (const [id, record] of sceneMotionRecords(state, field!)) {
+      if (record._motionSettled && named.has(id)) sceneApplyTransitionPatch(record, record._motionSettled);
+    }
+  }
   const before = SCENE_MOTION_KINDS.map(([, field]) => sceneMotionRecords(state, field!));
   const models = sceneMotionRecords(state, "models"), environment = state.environment;
   return function() {
@@ -375,6 +385,12 @@ function sceneWriteMaterialValues(record: any, values: any) {
       if (name === "opacity" && value < 1 && (!record.blendMode || record.blendMode === "opaque")) record.blendMode = "alpha";
     }
   }
+  sceneMotionRevise(record);
+}
+
+// Imported records keep a cached material profile until they are marked.
+function sceneMotionRevise(record: any) {
+  record._rigidMaterialProfileStable = false;
   record._matRev = ~~record._matRev + 1;
 }
 
@@ -396,7 +412,7 @@ function sceneMotionMaterial(state: any, ref: string, name: string, value: any):
     const named = record.material && sceneMaterialLookup(state).get(record.material);
     sceneWriteMaterialValues(named || record, { [name]: value });
     // The drawn record must rebuild its profile when its named material changed.
-    if (named) record._matRev = ~~record._matRev + 1;
+    if (named) sceneMotionRevise(record);
     written = true;
   }
   return written;

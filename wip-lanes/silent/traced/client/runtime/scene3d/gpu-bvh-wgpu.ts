@@ -1638,9 +1638,9 @@ function gpuBvhMeshToTriangles(mesh: GPUBVHMeshInput, defaultMatIdx = 0): GPUBVH
     };
     const maxI = Math.max(i0, i1, i2);
     if (nrm && nrm.length >= (maxI + 1) * 3) {
-      tri.n0 = [Number(nrm[i0 * 3] || 0), Number(nrm[i0 * 3 + 1] || 1), Number(nrm[i0 * 3 + 2] || 0)];
-      tri.n1 = [Number(nrm[i1 * 3] || 0), Number(nrm[i1 * 3 + 1] || 1), Number(nrm[i1 * 3 + 2] || 0)];
-      tri.n2 = [Number(nrm[i2 * 3] || 0), Number(nrm[i2 * 3 + 1] || 1), Number(nrm[i2 * 3 + 2] || 0)];
+      tri.n0 = [Number(nrm[i0 * 3] || 0), Number(nrm[i0 * 3 + 1] || 0), Number(nrm[i0 * 3 + 2] || 0)];
+      tri.n1 = [Number(nrm[i1 * 3] || 0), Number(nrm[i1 * 3 + 1] || 0), Number(nrm[i1 * 3 + 2] || 0)];
+      tri.n2 = [Number(nrm[i2 * 3] || 0), Number(nrm[i2 * 3 + 1] || 0), Number(nrm[i2 * 3 + 2] || 0)];
     }
     if (uvs && uvs.length >= (maxI + 1) * 2) {
       tri.uv0 = [Number(uvs[i0 * 2] || 0), Number(uvs[i0 * 2 + 1] || 0)];

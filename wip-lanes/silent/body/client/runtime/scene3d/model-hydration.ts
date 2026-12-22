@@ -1264,7 +1264,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         }
       }
     }
-    return Object.assign({}, object, { kind: "gltf-mesh", count, transforms, colors: source.instanceColors || [], parentMatrix: null, _modelOwned: true });
+    return Object.assign({}, object, { kind: "gltf-mesh", count, transforms, colors: source.instanceColors || [], parentMatrix: null as Float32Array | null, _modelOwned: true });
   }
 
   async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any) {
@@ -1361,7 +1361,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         return { ok: true, staged };
       }
       // The model's transform of an instanced mesh goes into its matrices.
-      const identity = { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, parentMatrix: null };
+      const identity = { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, parentMatrix: null as Float32Array | null };
       const rigidInstance = !instanced && (model.static !== true || model._instancedGLB === true) &&
         !sceneModelHasSkins(asset.skins) && !sceneModelHasWeightAnimations(asset) && !sceneModelHasNodeAnimations(asset) &&
         !asset.points.length && !asset.labels.length && !asset.sprites.length && !asset.html.length && !asset.lights.length &&

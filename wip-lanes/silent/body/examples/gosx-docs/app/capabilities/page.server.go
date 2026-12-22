@@ -35,6 +35,7 @@ var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureComputeParts:              "Compute particles",
 	capability.FeatureGPUCull:                   "GPU culling",
 	capability.FeatureGPUDrivenBatches:          "GPU-driven batches",
+	capability.FeatureDeformables:               "Deformable bodies",
 	capability.FeatureWaterSim:                  "Water simulation",
 	capability.FeatureWaterObjectTexturePass:    "Water object texture pass",
 	capability.FeatureWaterObjectMeshShadowPass: "Water object mesh shadow pass",
@@ -103,6 +104,11 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGPU:   "Compute passes pick each instance's level and cull it.",
 		capability.BackendWebGL:    "Each batch draws its own mesh in full, without levels of detail.",
 		capability.BackendCanvas2D: "Canvas2D does not draw instanced triangle meshes.",
+	},
+	capability.FeatureDeformables: {
+		capability.BackendWebGPU:   "Compute passes solve cloth, shells and soft bodies.",
+		capability.BackendWebGL:    "Target meshes are drawn at rest.",
+		capability.BackendCanvas2D: "Canvas2D does not simulate deformable bodies.",
 	},
 	capability.FeatureWaterSim: {
 		capability.BackendWebGPU:   "Compute passes advance the authored water height field.",

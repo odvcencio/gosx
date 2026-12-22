@@ -170,6 +170,10 @@ interface SceneTimelineContext {
         }
       }
       layers.set('timeline', entries);
+      // Bindings on records other than meshes need the motion chunk.
+      if (!(window as any).__gosx_scene3d_motion_api && (commands as { kind: number; objectId?: string }[]).some(command => command.kind !== 5 && !state.objects?.has?.(command.objectId))) {
+        window.__gosx_scene3d_api.loadMotion?.().then(() => invalidate('timeline'));
+      }
       installed = entries;
       const result = apply(state, commands);
       if ((commands as { kind: number }[]).some(command => command.kind === 5)) applyCamera(controls, state.camera);
@@ -184,8 +188,6 @@ interface SceneTimelineContext {
     };
     playback.finished.then(releaseCamera, releaseCamera);
     mounted.set(handle, playback);
-    // Bindings on records other than meshes and groups need the motion chunk.
-    window.__gosx_scene3d_api.loadMotion?.().then(() => invalidate('timeline'));
     return playback;
   }
 

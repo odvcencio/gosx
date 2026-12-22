@@ -1823,8 +1823,18 @@ type LineDashedMaterial struct {
 	GapSize  float64
 }
 
-// CustomMaterial carries authored shader hooks and uniforms through Scene3D.
-// WebGL custom shaders use GLSL ES snippets; WebGPU custom shaders use WGSL.
+// CustomMaterial is a StandardMaterial with authored shaders on top: compiled
+// Selena programs (ShaderBackend "selena" with a ShaderLayout), or hand-written
+// hooks, GLSL for WebGL2 and WGSL for WebGPU. A hook is a function body or the
+// whole function:
+//
+//	void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv)
+//	void gosxApplyCustomFragment(inout vec3 color, inout float opacity, vec3 normal, vec3 worldPosition, vec2 uv)
+//	fn gosxApplyCustomVertex(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, uv: ptr<function, vec2f>)
+//	fn gosxApplyCustomFragment(color: ptr<function, vec3f>, opacity: ptr<function, f32>, normal: vec3f, worldPosition: vec3f, uv: vec2f)
+//
+// Hooks read each entry of Uniforms by its name and draw on meshes. A nil
+// Wireframe means solid. Without shaders it draws as its StandardMaterial.
 type CustomMaterial struct {
 	StandardMaterial
 	ShaderBackend     string

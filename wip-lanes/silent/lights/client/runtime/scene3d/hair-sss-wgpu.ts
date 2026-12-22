@@ -645,7 +645,6 @@ interface HairSSSIntegrationDescriptor {
     "        }",
     "    }",
     "    var res = select(max(-vsum.z, 0.0), abs(vsum.z), twoSided);",
-    "    if (behind && twoSided) { res = res * 0.5; }",
     "    return res;",
     "}",
     "",
@@ -1132,8 +1131,8 @@ interface HairSSSIntegrationDescriptor {
     "    for (var x = -2; x <= 2; x++) {",
     "        for (var y = -2; y <= 2; y++) {",
     "            let at = uv + vec2f(f32(x), f32(y)) * 0.004;",
-    "            if (slot == 0u) { lit += textureSampleCompareLevel(shadowMap0, shadowSamp, at, 0, ndc.z - 0.001); }",
-    "            else { lit += textureSampleCompareLevel(shadowMap1, shadowSamp, at, 0, ndc.z - 0.001); }",
+    "            if (slot == 0u) { lit += textureSampleCompareLevel(shadowMap0, shadowSamp, at, 0, ndc.z - 0.00008); }",
+    "            else { lit += textureSampleCompareLevel(shadowMap1, shadowSamp, at, 0, ndc.z - 0.00008); }",
     "        }",
     "    }",
     "    return lit / 25.0;",
@@ -1229,7 +1228,7 @@ interface HairSSSIntegrationDescriptor {
     "            let p3 = center - lt * hw + lb * hh;",
     "            total += ltcEvaluateRectLight(N, V, P, roughness, F0, albedo, p0, p1, p2, p3, l.colorFlags.rgb, twoSided, ltcTex, ltcSamp);",
     "        }",
-    "        if (flags > 1u && receives) { total = before + (total - before) * ltcShadow((flags >> 1u) - 1u, P); }",
+    "        if (flags > 1u && receives) { total = before + (total - before) * ltcShadow((flags >> 1u) - 1u, P + (N + normalize(center - P)) * 0.02); }",
     "    }",
     "    textureStore(outputColorTex, px, vec4f(max(baseCol.rgb + total, vec3f(0.0)), baseCol.a));",
     "}",
@@ -1317,7 +1316,7 @@ interface HairSSSIntegrationDescriptor {
       const b = packed.buffer.subarray(i * 16, i * 16 + 16);
       out.push({ kind: "spot", id: "area-shadow:" + i, areaLight: i, x: b[0], y: b[1], z: b[2],
         directionX: b[4], directionY: b[5], directionZ: b[6], angle: 1.35, intensity: 0, color: "#000000",
-        range: 0, decay: 2, castShadow: true, shadowSize: 1024, shadowSoftness: 0.5, shadowBias: 0.005 });
+        range: 0, decay: 2, castShadow: true, shadowSize: 1024, shadowSoftness: 0.5, shadowBias: 0.0001 });
     }
     return out;
   }

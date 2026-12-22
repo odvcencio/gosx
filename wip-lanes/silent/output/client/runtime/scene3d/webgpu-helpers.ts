@@ -22,17 +22,6 @@
     return "";
   }
 
-  // A screen without high dynamic range clips above 1, so it keeps the standard canvas and its picture.
-  function sceneWebGPUDisplayToneMappingMode(value: unknown): string {
-    const mode = sceneWebGPUCanvasToneMappingMode(value);
-    return mode === "extended" && !window.matchMedia?.("(dynamic-range: high)").matches ? "standard" : mode;
-  }
-
-  // True when the canvas takes something other than standard-range sRGB.
-  function sceneWebGPUConverts(presentation: any): boolean {
-    return presentation?.colorSpace === "display-p3" || presentation?.toneMappingMode === "extended";
-  }
-
   function sceneWebGPUNormalizeGamutMode(value: unknown): number {
     if (value === 1 || value === true) return 1;
     var normalized = String(value || "").trim().toLowerCase();

@@ -2500,7 +2500,8 @@
       normalized._cachedInstanceColors = current._cachedInstanceColors;
     }
     for (const k of ["transformRevision", "colorRevision"]) if (item[k] > 0 || current[k] > 0) normalized[k] = item[k] > 0 ? item[k] : current[k];
-    for (const k of ["_fullTransforms", "_previewTransforms", "_lodThreshold"]) if (item[k] || current[k]) normalized[k] = item[k] || current[k];
+    // New transforms replace the levels that were decoded from the old ones.
+    for (const k of ["_fullTransforms", "_previewTransforms", "_lodThreshold"]) if (item[k] || (current[k] && item.transforms === undefined)) normalized[k] = item[k] || current[k];
     return normalized;
   }
 

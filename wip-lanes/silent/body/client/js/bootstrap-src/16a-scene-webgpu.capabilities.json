@@ -9,6 +9,7 @@
   "compute-particles": true,
   "gpu-cull": true,
   "gpu-driven-batches": true,
+  "deformables": true,
   "water-simulation": true,
   "water-object-texture-pass": true,
   "water-object-mesh-shadow-pass": true,

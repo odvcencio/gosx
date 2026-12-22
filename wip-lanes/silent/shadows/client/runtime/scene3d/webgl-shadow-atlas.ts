@@ -121,9 +121,9 @@ function sceneWebGLPlanShadowAtlas(lights: any[], atlasSize: number = SCENE_SHAD
   return sceneShadowAtlasPlan(requests, size, bounds, (req: any, tileSize: number) => {
     const light = req.light;
     if (req.kind === "point") {
-      return { matrices: sceneShadowAtlasPointMatrices(sceneNumber(light.x, 0), sceneNumber(light.y, 0), sceneNumber(light.z, 0), sceneShadowAtlasPointRange(light, bounds), true), splitFars: [], biasScales: [] };
+      return { matrices: sceneShadowAtlasPointMatrices(sceneNumber(light.x, 0), sceneNumber(light.y, 0), sceneNumber(light.z, 0), sceneShadowAtlasPointRange(light, bounds), true), splitFars: [] as number[], biasScales: [] as number[] };
     }
-    if (!bounds) return { matrices: [], splitFars: [], biasScales: [] };
+    if (!bounds) return { matrices: [], splitFars: [] as number[], biasScales: [] as number[] };
     if (req.tileCount === 1) return { matrices: [sceneShadowLightSpaceMatrix(light, bounds)], splitFars: [sceneNumber(cam.far, 100)], biasScales: [1] };
     const slot = { size: tileSize, numCascades: req.tileCount, cascades: Array.from({ length: req.tileCount }, (): any => ({})) };
     computeShadowSlotCascadeMatrices(light, slot, bounds, frame.view, cam.fov, frame.aspect, cam.near, cam.far);

@@ -1907,8 +1907,9 @@
         if (matIndex !== lastMaterialIndex || receiveShadow !== lastReceiveShadow || dynOwner !== lastMaterialOwner || lastModelOffset !== 0) {
           pass.setBindGroup(1, dynBG, [0]); lastModelOffset = 0; lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = dynOwner;
         }
+        if (uv1Key) uv1.gpuBind(device, pass, obj, 4, drawState.pipeState._owner, uv1Key);
         if (defRec) { defRec.draw(pass); recDraw(); }
-        else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count) && (!uv1Key || uv1.gpuBind(device, pass, obj, 4, drawState.pipeState._owner, uv1Key))) {
+        else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count)) {
           var sIdx = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
           if (sIdx > 0) pass.drawIndexed(sIdx); else pass.draw(count);
           recDraw();

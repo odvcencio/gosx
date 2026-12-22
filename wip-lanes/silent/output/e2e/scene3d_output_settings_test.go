@@ -35,7 +35,9 @@ func outputScene(change func(*scene.Props)) scene.Props {
 // outputColors is a saturated ball, where a change of color space shows.
 func outputColors(change func(*scene.Props)) scene.Props {
 	p := outputScene(nil)
-	p.Graph = scene.NewGraph(scene.Mesh{ID: "ball", Geometry: scene.SphereGeometry{Radius: 1.2, Segments: 32}, Material: flat("#d02020")})
+	p.Environment = scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 1}
+	p.Graph = scene.NewGraph(scene.Mesh{ID: "ball", Geometry: scene.SphereGeometry{Radius: 1.2, Segments: 32},
+		Material: scene.StandardMaterial{Color: "#d02020", Roughness: 0.6}})
 	p.Background = "#10a040"
 	if change != nil {
 		change(&p)

@@ -226,13 +226,28 @@ func (c *FrameGraphConfig) IsEnabled() bool { return c != nil && c.Enabled }
 
 // VSMConfig opts a Scene3D into Virtual Shadow Maps with physical page-table
 // allocation, virtual address translation, and static-page cache invalidation.
+// Virtual shadow maps cover the casting directional and spot lights (at most
+// four) on WebGPU. WebGL2 and point lights keep their ordinary shadow maps.
 type VSMConfig struct {
-	Enabled           bool `json:"enabled,omitempty"`
-	VirtualResolution int  `json:"virtualResolution,omitempty"`
-	PageSize          int  `json:"pageSize,omitempty"`
-	PhysicalPages     int  `json:"physicalPages,omitempty"`
-	StaticPageCache   bool `json:"staticPageCache,omitempty"`
-	ClipmapLevels     int  `json:"clipmapLevels,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// VirtualResolution is the side of each light's virtual map in texels. Zero
+	// sizes it to the pages in the pool. A device that cannot hold it gets a
+	// smaller one, and the browser console says so.
+	VirtualResolution int `json:"virtualResolution,omitempty"`
+	// PageSize is the side of a page in texels: a power of two from 32 to 1024,
+	// other values round down. Zero means 128.
+	PageSize int `json:"pageSize,omitempty"`
+	// PhysicalPages is how many pages the pool holds, rounded up to a square.
+	// Zero means a 4096 by 4096 pool.
+	PhysicalPages int `json:"physicalPages,omitempty"`
+	// StaticPageCache keeps drawn pages between frames while no caster changes.
+	// False (default) draws the visible pages again every frame.
+	StaticPageCache bool `json:"staticPageCache,omitempty"`
+	// ClipmapLevels gives a directional light this many maps of growing size
+	// around the camera, so near shadows are finer. Each level takes the area
+	// of two by two of the next finer one. Zero or one means one map over the
+	// whole scene. At most 8.
+	ClipmapLevels int `json:"clipmapLevels,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into Virtual Shadow Maps.

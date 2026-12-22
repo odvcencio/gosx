@@ -118,3 +118,27 @@ function wgpuDrawInstancedAuthored(drawState: any, device: any, pass: any, mesh:
   wgpuDrawInstancedGeometry(drawState, device, pass, geom, count);
   return true;
 }
+
+// wgpuCpuCulledMesh is the batch drawn for cullBackend "cpu": the instances in
+// view, under an id of their own so the shadow pass keeps every instance. A
+// batch with per-instance Attributes is drawn whole, because they would not
+// follow the packing. null means nothing is in view.
+function wgpuCpuCulledMesh(mesh: any, transforms: any, colors: any, viewProjection: any, radius: number): any {
+  if (mesh.attributes) return mesh;
+  const count = Math.floor(sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0)));
+  const planes = extractFrustumPlanesJS(viewProjection), kept: number[] = [];
+  for (let i = 0; i < count; i++) if (instancePassesCullTest(transforms, i, planes, radius)) kept.push(i);
+  if (kept.length === count) return mesh;
+  if (!kept.length) return null;
+  const pack = function(source: any, stride: number): Float32Array {
+    const out = new Float32Array(kept.length * stride);
+    kept.forEach(function(from, to) { out.set(source.subarray(from * stride, (from + 1) * stride), to * stride); });
+    return out;
+  };
+  const packed = pack(transforms, 16), tints = colors ? pack(colors, 4) : null;
+  return Object.assign({}, mesh, {
+    id: mesh.id + ":cpu", count: kept.length, instanceCount: kept.length,
+    transforms: packed, _cachedTransforms: packed, colors: tints, _cachedInstanceColors: tints,
+    transformRevision: 0, colorRevision: 0, _instanceStreamRevision: 0, _gosxTransformChange: null, _gosxColorChange: null,
+  });
+}

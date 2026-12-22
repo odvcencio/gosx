@@ -238,11 +238,8 @@
           entry.sizes = sceneDecompressArray(entry.previewSizes);
           entry._pendingSizes = entry.compressedSizes;
           delete entry.previewSizes;
-        } else if (!entry.sizes && entry.compressedSizes) {
-          entry.sizes = sceneDecompressArray(entry.compressedSizes);
-          if (entry.sizes) {
-            delete entry.compressedSizes;
-          }
+        } else {
+          sceneDecompressPointsEntry(entry);
         }
         if (lod) {
           // Also decompress full-res for LOD switching
@@ -423,39 +420,24 @@
   // the layer or batch as it stands in the world. parent is the world matrix of
   // its group.
   function sceneApplyLOD(entry, cameraX, cameraY, cameraZ, parent) {
-    var full = entry._fullTransforms, preview = entry._previewTransforms;
-    var points = entry._fullPositions && entry._previewPositions;
-    if (!points && !(full && preview)) return;
-    var x = entry.x || 0, y = entry.y || 0, z = entry.z || 0;
-    if (!points) {
+    var points = entry._fullPositions;
+    var full = points || entry._fullTransforms;
+    var preview = points ? entry._previewPositions : entry._previewTransforms;
+    if (!full || !preview) return;
+    var at = points ? [entry.x || 0, entry.y || 0, entry.z || 0] : entry._lodCenter;
+    if (!at) {
       // A batch has no position of its own: the middle of its instances.
-      if (!entry._lodCenter || entry._lodCenter.source !== full) {
-        var sum = [0, 0, 0], count = Math.floor(full.length / 16);
-        for (var i = 0; i < count * 16; i++) if (i % 16 >= 12 && i % 16 < 15) sum[i % 16 - 12] += full[i];
-        entry._lodCenter = { source: full, at: sum.map(function(v) { return count ? v / count : 0; }) };
-      }
-      x = entry._lodCenter.at[0];
-      y = entry._lodCenter.at[1];
-      z = entry._lodCenter.at[2];
+      at = entry._lodCenter = [0, 0, 0];
+      for (var i = 0; i < full.length; i++) if (i % 16 > 11 && i % 16 < 15) at[i % 16 - 12] += full[i] * 16 / full.length;
     }
-    var matrices = [entry.parentMatrix, parent];
-    for (var m, k = 0; k < matrices.length; k++) {
-      if (!(m = matrices[k])) continue;
-      var px = x, py = y, pz = z;
-      x = m[0] * px + m[4] * py + m[8] * pz + m[12];
-      y = m[1] * px + m[5] * py + m[9] * pz + m[13];
-      z = m[2] * px + m[6] * py + m[10] * pz + m[14];
-    }
-    var wantFull = Math.hypot(x - cameraX, y - cameraY, z - cameraZ) < (entry._lodThreshold || 20);
-    if (points) {
-      var hasFull = entry.positions === entry._fullPositions;
-      if (wantFull !== hasFull) {
-        entry.positions = wantFull ? entry._fullPositions : entry._previewPositions;
-        delete entry._cachedPos; // force buffer rebuild
-      }
-    } else if (entry._lodFull !== wantFull) {
-      entry._lodFull = wantFull;
-      entry.transforms = wantFull ? full : preview;
-      delete entry._cachedTransforms;
+    [entry.parentMatrix, parent].forEach(m => {
+      if (m) at = [0, 1, 2].map(i => m[i] * at[0] + m[i + 4] * at[1] + m[i + 8] * at[2] + m[i + 12]);
+    });
+    var near = Math.hypot(at[0] - cameraX, at[1] - cameraY, at[2] - cameraZ) < (entry._lodThreshold || 20);
+    var key = points ? "positions" : "transforms";
+    var wanted = near ? full : preview;
+    if (entry[key] !== wanted) {
+      entry[key] = wanted;
+      delete entry[points ? "_cachedPos" : "_cachedTransforms"]; // force buffer rebuild
     }
   }

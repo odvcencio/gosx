@@ -521,16 +521,16 @@ type Shadows struct {
 	// light with MaxPixels=1_048_576 gets a 1024 shadow map; memory
 	// drops from 64 MB to 4 MB per light (depth24).
 	MaxPixels int
-	// Atlas opts shadow-casting lights into a single shared shadow atlas
-	// texture instead of one texture per light. PointLight shadows pack
-	// their six cube faces as tiles when Atlas is set.
+	// Atlas puts every shadow-casting light into one shared depth texture,
+	// which lifts the limit of two directional or spot shadows. It takes
+	// effect when more than two such lights cast. Default false. A casting
+	// PointLight uses the atlas for its six faces either way.
 	Atlas bool
-	// AtlasSize is the side length, in pixels, of the shared atlas
-	// texture. Zero leaves the size to the renderer default.
+	// AtlasSize is the side of the atlas in pixels, rounded down to a power
+	// of two from 128 to 8192 and to what the device holds. Zero means 4096.
 	AtlasSize int
-	// AtlasMaxPixels caps the aggregate pixels (summed over all atlas
-	// tiles) the atlas may allocate. Zero leaves the cap to the renderer
-	// default.
+	// AtlasMaxPixels caps the pixels of all atlas tiles together. Over the
+	// cap, every tile shrinks. Zero means the area of the atlas.
 	AtlasMaxPixels int
 }
 
@@ -1542,15 +1542,23 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Range          float64
-	Decay          float64
-	CastShadow     bool
-	ShadowBias     float64
-	ShadowSize     int
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	Range     float64
+	Decay     float64
+	// CastShadow draws the casters around the light into six shadow atlas
+	// tiles. Default false.
+	CastShadow bool
+	// ShadowBias is the fraction of the distance to the light by which a
+	// point is moved toward it before the depth test. Zero means the
+	// renderer default, 0.005.
+	ShadowBias float64
+	// ShadowSize is the side of each of the six tiles in pixels. Zero means
+	// 256.
+	ShadowSize int
+	// ShadowSoftness widens the shadow edge, from 0 (hard, the default) to 1.
 	ShadowSoftness float64
 	Transition     Transition
 	InState        *LightProps

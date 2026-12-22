@@ -271,7 +271,9 @@ type DeformableBoneCapsule struct {
 }
 
 // Deformable declares a GPU-simulated cloth, soft-body, or thin-shell mesh
-// coupled to a scene object via the compute bus (RoleVertex).
+// coupled to a scene object via the compute bus (RoleVertex). The solver is
+// compute work: WebGL2 draws the target at rest, and the scene's diagnostics
+// report deformables.
 type Deformable struct {
 	ID             string                 `json:"id"`
 	TargetObjectID string                 `json:"targetObjectId"`
@@ -279,13 +281,26 @@ type Deformable struct {
 	Material       DeformableMaterial     `json:"material,omitzero"`
 	Solver         DeformableSolverConfig `json:"solver,omitzero"`
 	SkinnedBodyID  string                 `json:"skinnedBodyId,omitempty"`
-	// UsePhysicsColliders opts this deformable into packing active analytical
-	// scene colliders onto the GPU (up to 64, planes first then nearest).
-	// Defaults to false so deformables stay collision-free unless opted in.
-	UsePhysicsColliders bool    `json:"usePhysicsColliders,omitempty"`
-	WindCoupling        float64 `json:"windCoupling,omitempty"`
-	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
-	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
+	// UsePhysicsColliders makes the body collide, with up to 64 shapes, planes
+	// first and then the nearest. The shapes are the Collider3D values of
+	// PhysicsWorld.Colliders and of the meshes' RigidBody3D; a body's shapes
+	// follow its mesh. A scene that declares none gets shapes guessed from the
+	// bounds of its visible meshes. The default is false.
+	UsePhysicsColliders bool `json:"usePhysicsColliders,omitempty"`
+	// WindCoupling scales the scene wind on the body. The default 0 is no wind.
+	WindCoupling float64 `json:"windCoupling,omitempty"`
+	// OceanCoupling lets Environment.Ocean act on the body: below the surface a
+	// vertex is lifted against gravity and dragged with the wave. 1 floats the
+	// body at the surface, less than 0.5 lets it sink slowly, and 0, the
+	// default, ignores the sea. The sea is read at the body's centre.
+	OceanCoupling float64 `json:"oceanCoupling,omitempty"`
+	// PinnedVertices holds these vertices at their rest position. On a plain
+	// PlaneGeometry or BoxGeometry, cloth and shells use a grid of 21 by 21
+	// vertices, index row*21+column: for a flat grid 0 is the corner at minimum
+	// X and Z and 20 at maximum X; for an upright one 0 is the top left. A soft
+	// body uses a lattice of 5 by 5 by 5 cells. Other meshes count their own
+	// vertices.
+	PinnedVertices []int `json:"pinnedVertices,omitempty"`
 	// BonePins optionally pins vertices to joints of the mesh named by SkinnedBodyID.
 	BonePins []DeformableBonePin `json:"bonePins,omitempty"`
 	// BoneCapsules optionally declares rigid capsules on joints of the mesh
@@ -298,19 +313,16 @@ type Deformable struct {
 
 // DeformableIR is the lowered wire representation of one Deformable declaration.
 type DeformableIR struct {
-	ID             string                 `json:"id"`
-	TargetObjectID string                 `json:"targetObjectId"`
-	Kind           DeformableKind         `json:"kind,omitempty"`
-	Material       DeformableMaterial     `json:"material,omitzero"`
-	Solver         DeformableSolverConfig `json:"solver,omitzero"`
-	SkinnedBodyID  string                 `json:"skinnedBodyId,omitempty"`
-	// UsePhysicsColliders opts this deformable into packing active analytical
-	// scene colliders onto the GPU (up to 64, planes first then nearest).
-	// Defaults to false so deformables stay collision-free unless opted in.
-	UsePhysicsColliders bool    `json:"usePhysicsColliders,omitempty"`
-	WindCoupling        float64 `json:"windCoupling,omitempty"`
-	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
-	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
+	ID                  string                 `json:"id"`
+	TargetObjectID      string                 `json:"targetObjectId"`
+	Kind                DeformableKind         `json:"kind,omitempty"`
+	Material            DeformableMaterial     `json:"material,omitzero"`
+	Solver              DeformableSolverConfig `json:"solver,omitzero"`
+	SkinnedBodyID       string                 `json:"skinnedBodyId,omitempty"`
+	UsePhysicsColliders bool                   `json:"usePhysicsColliders,omitempty"`
+	WindCoupling        float64                `json:"windCoupling,omitempty"`
+	OceanCoupling       float64                `json:"oceanCoupling,omitempty"`
+	PinnedVertices      []int                  `json:"pinnedVertices,omitempty"`
 	// BonePins optionally pins vertices to joints of the mesh named by SkinnedBodyID.
 	BonePins []DeformableBonePin `json:"bonePins,omitempty"`
 	// BoneCapsules optionally declares rigid capsules on joints of the mesh
@@ -318,7 +330,19 @@ type DeformableIR struct {
 	// UsePhysicsColliders; shares the 64 analytical collider slots with
 	// priority before ambient scene colliders).
 	BoneCapsules []DeformableBoneCapsule `json:"boneCapsules,omitempty"`
-	Enabled      *bool                   `json:"enabled,omitempty"`
+	// Colliders are the shapes the scene declares, for UsePhysicsColliders.
+	Colliders []DeformableColliderIR `json:"colliders,omitempty"`
+	Enabled   *bool                  `json:"enabled,omitempty"`
+}
+
+// DeformableColliderIR is one declared collision shape a deformable meets. A
+// shape of a rigid body names the mesh it follows and its pose at the start,
+// and its offset and rotation are relative to the body.
+type DeformableColliderIR struct {
+	IRCollider
+	Object       string    `json:"object,omitempty"`
+	BodyPosition IRVector3 `json:"bodyPosition,omitzero"`
+	BodyRotation IRVector3 `json:"bodyRotation,omitzero"`
 }
 
 // IsEnabled reports whether d is active (Enabled defaults to true when nil).
@@ -369,6 +393,25 @@ func deformablesSceneIR(items []Deformable) []DeformableIR {
 	return out
 }
 
+// addDeformableColliders gives every deformable with UsePhysicsColliders the
+// shapes that the scene declares.
+func addDeformableColliders(items []DeformableIR, p Props) {
+	var shapes []DeformableColliderIR
+	for _, c := range p.Physics.Colliders {
+		shapes = append(shapes, DeformableColliderIR{IRCollider: collider3DToIR(c)})
+	}
+	for _, body := range collectRigidBodyIRs(p.Graph.Nodes, identityTransform()) {
+		for _, c := range body.Colliders {
+			shapes = append(shapes, DeformableColliderIR{IRCollider: c, Object: body.ID, BodyPosition: body.Position, BodyRotation: body.Rotation})
+		}
+	}
+	for i := range items {
+		if items[i].UsePhysicsColliders {
+			items[i].Colliders = shapes
+		}
+	}
+}
+
 func legacyDeformables(items []DeformableIR) []map[string]any {
 	if len(items) == 0 {
 		return nil
@@ -393,6 +436,9 @@ func legacyDeformables(items []DeformableIR) []map[string]any {
 		}
 		if d.UsePhysicsColliders {
 			entry["usePhysicsColliders"] = true
+		}
+		if len(d.Colliders) > 0 {
+			entry["colliders"] = d.Colliders
 		}
 		if d.WindCoupling != 0 {
 			entry["windCoupling"] = d.WindCoupling

@@ -1583,6 +1583,8 @@
     const passHash = staticLayer ? shadowResources.staticKey :
       sceneShadowLayerKey(shadowState, shadowResources, lightMatrix, objects, bundle.instancedMeshes);
     shadowState.pendingMask = false;
+    const ground = staticLayer ? null : shadowState.authored?.ground(bundle.environment);
+    if (shadowResources._ground !== ground) { shadowResources._ground = ground; shadowResources._lastPassHash = null; }
     if (shadowResources._lastPassHash === passHash) {
       return;
     }
@@ -1671,6 +1673,7 @@
     }
 
     if (!staticLayer) sceneDrawInstancedShadowCasters(shadowResources, shadowState, bundle, lightMatrix);
+    shadowState.authored?.drawGround(ground, shadowProgram);
 
     // Restore cull state.
     gl.cullFace(gl.BACK);
@@ -4481,6 +4484,7 @@
           switch (effect.kind) {
             //
             case "atmosphere": currentTexture = atmospherePost.apply({input: currentTexture, effect, target: targetFBO, width: scaledW, height: scaledH, passWidth: passW, passHeight: passH, depth: sceneFBO.depthTex, context: atmosphereContext}); break;
+            case "volumetricFog": case "volumetrics": case "volumetric": case "volumetricClouds": currentTexture = atmospherePost.fog({input: currentTexture, effect, target: targetFBO, passWidth: passW, passHeight: passH, depth: sceneFBO.depthTex, context: atmosphereContext}); break;
             case SCENE_POST_TONE_MAPPING:
               currentTexture = applyToneMapping(currentTexture, effect, targetFBO, passW, passH);
               break;
@@ -7727,7 +7731,7 @@
       },
     };
     shadowState.authored = createSceneWebGLAuthoredShadows(gl, {
-      textures: textureCache, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer,
+      textures: textureCache, terrain: terrainResources, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer,
       surfaceValue: selenaUniformValue, isSelena: sceneSelenaIsMaterial, hasHooks: scenePBRHasCustomHooks, customVertex: scenePBRBuildCustomVertexSource,
       customUniforms(info: any, material: any) {
         info.custom ||= scenePBRCustomUniformLocations(gl, info.program, material.customUniforms);
@@ -8349,7 +8353,7 @@
       if (usePostProcessing && postProcessor) {
         var velocityView = postProcessor.temporalMotion(bundle, motionHelpers);
         exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam);
-        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView });
+        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView, sunShadow: sceneWebGLFogSun(shadowSlots[0], bundle.lights?.[shadowLightIndices[0]!]), atlas: shadowSlots[1]?.external ? shadowSlots[1].depthTexture : null });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {

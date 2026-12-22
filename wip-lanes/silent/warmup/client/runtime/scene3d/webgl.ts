@@ -7735,7 +7735,7 @@
     function pbrDetailLobeProgram(mat: any, kind: string, builder: () => any) {
       const hasLobes = sceneWebGLMaterialHasPBRLobeMaps(mat);
       if (!hasLobes && !(mat && mat.detail)) return null;
-      if (!hasLobes) return sceneWebGLDetailProgram(gl, detailResources, kind);
+      if (!hasLobes) return sceneWebGLDetailProgram(gl, detailResources, kind); sceneWebGLPBRLobeBakeResources(gl, lobeResources);
       const prog = sceneWebGLPBRLobeProgram(gl, lobeResources, (mat && mat.detail ? "detail:" : "") + kind, builder);
       if (prog && mat && mat.detail && !prog._detailUniformsBound) {
         prog._detailUniformsBound = true;
@@ -7971,7 +7971,7 @@
       sceneWebGLPrepareDetailFrame(gl, detailResources, bundle.materials, textureCache);
 
       programPreparation.textureCache = textureCache; programPreparation.placeholder = selenaPlaceholderTexture; window.__gosx_scene3d_pipeline_idb_cache_api?.watchGL?.(gl, bundle.environment?.pipelineIDBCache);
-      scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(bundle, frameMeta, canvas.parentNode), programPreparation); if (frameMeta?.warmup) scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(Object.assign({}, frameMeta.warmup, { postEffects: sceneAtmosphereEffects(frameMeta.warmup.postEffects || [], bundle.environment, frameMeta) }), frameMeta, canvas.parentNode), programPreparation);
+      scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(bundle, frameMeta, canvas.parentNode), programPreparation); if (frameMeta?.warmup && (frameMeta.warmup.taken = true)) scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(Object.assign({}, frameMeta.warmup, { postEffects: sceneAtmosphereEffects(frameMeta.warmup.postEffects || [], bundle.environment, frameMeta) }), frameMeta, canvas.parentNode), programPreparation);
       postProcessor = programPreparation.postProcessor;
       if (!scenePBRFrameProgramsReady(gl, program)) return "pending";
       frameInput.preparedScene = preparedScene; frameInput.views = views;

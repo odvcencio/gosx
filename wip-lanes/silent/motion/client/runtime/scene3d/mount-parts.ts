@@ -46,7 +46,7 @@ async function sceneLoadRendererFeatures(props: any): Promise<void> {
 function sceneUsesMotion(props: any, state: any): boolean {
   const scene = props.scene || props;
   const moves = (record: any) => Object.values(record?._transition || {}).some((phase: any) => phase?.duration > 0);
-  return Boolean(state.animations?.length || scene.materialMotionProgram || scene.motionProgram) || moves(state.environment) ||
+  return Boolean(state.animations?.length || scene.materialMotionProgram) || moves(state.environment) ||
     ["objects", "models", "labels", "sprites", "html", "lights", "points", "instancedMeshes", "computeParticles"]
       .some((field) => Array.from(state[field]?.values?.() || []).some(moves));
 }

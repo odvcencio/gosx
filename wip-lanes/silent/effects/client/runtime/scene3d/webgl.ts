@@ -8129,7 +8129,7 @@
       // --- Main Render Pass ---
 
       var postEffects = Array.isArray(bundle.postEffects) ? bundle.postEffects : [];
-      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || bundle.ribbons?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
+      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
       var hasTransmission = sceneTransmissionPresent(bundle);
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
       if (views) postEffects = sceneViewsKeepPost(canvas, bundle, postEffects, hasTransmission && transmissionSettings.screen);
@@ -8329,7 +8329,7 @@
         // "post-authored=1, post-dispatched=0" must never look alike.
         webglRenderTruthStats.postChain = [];
       }
-      sweepWebGLDirectMeshBuffers(); if (bundle.environment?.elioSynth?.enabled) window.__gosx_scene3d_elio_synth_api?.fillTextures(gl, textureCache, bundle.environment.elioSynth);
+      sweepWebGLDirectMeshBuffers(); window.__gosx_scene3d_elio_synth_api?.fillTextures(gl, textureCache, bundle.environment?.elioSynth);
       publishWebGLRenderTruth(bundle);
 
       if (perfEnabled) {

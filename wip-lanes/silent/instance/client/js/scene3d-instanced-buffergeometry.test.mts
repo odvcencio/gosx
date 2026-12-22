@@ -519,3 +519,21 @@ test("WebGL2 culls instances where CullBackend says, with the radius of the geom
   for (const [name, entry, want] of cases) assert.equal(drawn(entry), want, name);
   h.renderer.dispose();
 });
+
+test("the fallback WebGL renderer draws hairlines beside a drawn surface", () => {
+  const h = createWebGLRendererForPost({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const state = api.createSceneState({ scene: { objects: [
+    { id: "box", kind: "box", size: 1, wireframe: false },
+    { id: "line", kind: "lines", points: [{ x: -2, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }], lineSegments: [[0, 1]] },
+  ] } });
+  const bundle = api.createSceneRenderBundle(320, 180, "#000000", { x: 0, y: 0, z: 8, fov: 60, near: 0.1, far: 100 },
+    Array.from(state.objects.values()), [], [], [], [], {}, 0, [], [], [], [], [], 0, false);
+  const gl = h.canvas.getContext("webgl2");
+  const resources = api.createSceneWebGLResources(gl, api.createSceneWebGLProgram(gl));
+  gl.ops.length = 0;
+  api.renderSceneWebGLWorldBundle(gl, bundle, h.canvas, resources);
+  const lines = gl.ops.filter((op: any[]) => op[0] === "drawArrays" && op[1] === gl.LINES);
+  assert.ok(lines.length > 0, `no line draw in ${JSON.stringify(gl.ops.filter((op: any[]) => String(op[0]).startsWith("draw")))}`);
+  h.renderer.dispose();
+});

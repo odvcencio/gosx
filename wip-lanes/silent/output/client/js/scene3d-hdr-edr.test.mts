@@ -15,11 +15,13 @@ const ts = require("../runtime/node_modules/typescript");
 const helpersPath = path.join(__dirname, "../runtime/scene3d/webgpu-helpers.ts");
 const postShadersPath = path.join(__dirname, "../runtime/scene3d/webgpu-post-shaders.ts");
 const postfxPath = path.join(__dirname, "../runtime/scene3d/webgpu-postfx.ts");
+const presentPath = path.join(__dirname, "../runtime/scene3d/webgpu-present.ts");
 const selPath = path.join(__dirname, "../runtime/scene3d/post/compose-present.sel");
 
 const helpersSource = fs.readFileSync(helpersPath, "utf8");
 const postShadersSource = fs.readFileSync(postShadersPath, "utf8");
 const postfxSource = fs.readFileSync(postfxPath, "utf8");
+const presentSource = fs.readFileSync(presentPath, "utf8");
 const selSource = fs.readFileSync(selPath, "utf8");
 
 function transpileAndCheck(source: string, fileName: string, strictNoImplicitAny: boolean): string {
@@ -100,6 +102,7 @@ const runtime: Record<string, any> = {
 vm.runInNewContext(transpileAndCheck(helpersSource, helpersPath, false), runtime, { filename: helpersPath });
 vm.runInNewContext(transpileAndCheck(postShadersSource, postShadersPath, false), runtime, { filename: postShadersPath });
 vm.runInNewContext(transpileAndCheck(postfxSource, postfxPath, false), runtime, { filename: postfxPath });
+vm.runInNewContext(transpileAndCheck(presentSource, presentPath, false), runtime, { filename: presentPath });
 
 function assertVectorClose(actual: ArrayLike<number>, expected: readonly number[], epsilon = 1e-6): void {
   assert.equal(actual.length, expected.length);

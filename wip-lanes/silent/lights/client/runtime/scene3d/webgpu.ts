@@ -2999,9 +2999,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var wantAlb = view === "albedo" || wgpuLazyFlag(env?.gi) || Boolean(env?.areaLights?.length);
     var needNR = inspect || f.postEffects.some((e: any) => e && (e.kind === "gtao" || e.kind === "ssr")) ||
       wgpuHasEnvAny(env, ["gi", "hairSSS"]) || Boolean(env?.areaLights?.length);
-    // Terrain and crowds draw outside the lists; only the albedo consumers need them here.
-    var crowd = wantAlb ? webGPUCrowdHost(s.drawState, s.device) : null, terrain = wantAlb && env?.terrain;
-    if (!needNR || (!f.drawList?.opaque.length && !f.instancedDrawList?.opaque?.length && !terrain && !crowd?.present(f.bundle))) { f.normalRoughnessView = null; f.diffuseAlbedoView = null; return; }
+    if (!needNR || (!f.drawList?.opaque.length && !f.instancedDrawList?.opaque?.length && !wgpuPrepassDraws(s, f.bundle, wantAlb))) { f.normalRoughnessView = null; f.diffuseAlbedoView = null; return; }
     wgpuEnsureNormalTargets(s, f, ps, wantSSS, wantAlb);
     // Retained prepass targets can skip frames once each has been drawn.
     var nrNeverDrawn = inspect || !ps._nrDrawn || (wantSSS && !ps._sssDrawn) || (wantAlb && !ps._albDrawn);
@@ -3017,10 +3015,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         wantSSS || wantAlb ? "" : "rgba16float", (target: any) => {
           if (f.drawList.opaque.length) drawPBRObjects(s.drawState, s.device, target, f.drawList.opaque, f.bundle, f.materials, f.frameGroup, "opaque", true, f.pbrBuffers, null);
           if (f.instancedDrawList?.opaque?.length) { target.setBindGroup(0, f.frameGroup); drawInstancedMeshes(s.drawState, s.device, target, f.instancedDrawList.opaque, f.materials, "opaque", true); }
-        });
-      var stage = wantAlb && wgpuPBRFragmentStage(null, { diffuseAlbedo: true, sssMask: wantSSS }, "opaque", "back");
-      if (stage) wgpuDrawActiveEnv(s, pass, f.bundle, f.cam, f.scaledH, 1, f.frameGroup, stage);
-      if (crowd && stage) crowd.drawColor(pass, f.frameGroup, f.materials, stage);
+        }); if (wantAlb) wgpuPrepassEnvironment(s, pass, f, wantSSS);
     } finally {
       ps._nrP = ps._sssP = ps._albP = false; pass.end();
     }
@@ -3119,16 +3114,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   // The cascaded shadow map of the first directional light, after its passes are
   // encoded, for lazy passes that shade outside the forward PBR program.
-  // The lights that fill shadow maps: the scene's own, then one for each
-  // shadow-casting area light.
-  function wgpuShadowLights(bundle: any): any[] {
-    var lights = Array.isArray(bundle.lights) ? bundle.lights : [];
-    return window.__gosx_scene3d_hair_sss_wgpu_api?.areaShadowLights?.(lights, bundle.environment?.areaLights) || lights;
-  }
-  function wgpuAreaShadows(slots: any[], lightIndices: number[], lights: any[]): any[] {
-    return slots.slice(0, 2).map((slot, i) => ({ areaLight: lights[lightIndices[i]!]?.areaLight, view: slot?.view, matrix: slot?.cascades?.[0]?.lightMatrix }))
-      .filter((shadow) => shadow.areaLight >= 0 && shadow.view);
-  }
   function wgpuDirectionalShadow(slots: any[], lightIndices: number[], lights: any[]): any {
     for (var i = 0; i < slots.length; i++) {
       var slot = slots[i], lightIndex = lightIndices[i], light = lightIndex >= 0 ? lights[lightIndex] : null;
@@ -3612,8 +3597,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       bundle, cam, width: scaledW, height: scaledH, time: selenaState.frame.time, dt: deltaSeconds, deltaSeconds, usePostProcessing,
       pbrBuffers: pbrSceneBuffers, pipelineManifest: bundle.pipelineWarmupManifest,
       swRaster: bundle.swRaster, visBufferTile: bundle.visBufferTile, frameGraph: bundle.frameGraph || s.frameGraphTelemetry,
-      directionalShadow: wgpuDirectionalShadow(drawState.shadowSlots, shadowLightIndices, lightArray),
-      areaShadows: wgpuAreaShadows(drawState.shadowSlots, shadowLightIndices, lightArray),
+      directionalShadow: wgpuDirectionalShadow(drawState.shadowSlots, shadowLightIndices, lightArray), areaShadows: wgpuAreaShadows(drawState.shadowSlots, shadowLightIndices, lightArray),
     };
     // A pre-frame feature (the planar mirror) may draw with the frame bind group,
     // which holds the transmission texture, so size that texture first.
@@ -4698,4 +4682,24 @@ function wgpuPostChainHelpers() {
     wgpuPostfxWBOIT, wgpuRequirePipeline, wgpuResolveSelenaPostBGL, wgpuTrackPostPassEffect,
     wgpuTrackVolumetricDims, wgpuTrim, wgpuWarmPostOutputs,
   };
+}
+// The lights that fill shadow maps: the scene's own, then one for each
+// shadow-casting area light.
+function wgpuShadowLights(bundle: any): any[] {
+  var lights = Array.isArray(bundle.lights) ? bundle.lights : [];
+  return window.__gosx_scene3d_hair_sss_wgpu_api?.areaShadowLights?.(lights, bundle.environment?.areaLights) || lights;
+}
+function wgpuAreaShadows(slots: any[], lightIndices: number[], lights: any[]): any[] {
+  return slots.slice(0, 2).map((slot, i) => ({ areaLight: lights[lightIndices[i]!]?.areaLight, view: slot?.view, matrix: slot?.cascades?.[0]?.lightMatrix }))
+    .filter((shadow) => shadow.areaLight >= 0 && shadow.view);
+}
+// Terrain and crowds draw outside the draw lists. The albedo consumers (area
+// lights and bounce light) need them in the prepass too.
+function wgpuPrepassDraws(s: any, bundle: any, wantAlb: boolean): boolean {
+  return wantAlb && Boolean(bundle.environment?.terrain || webGPUCrowdHost(s.drawState, s.device).present(bundle));
+}
+function wgpuPrepassEnvironment(s: any, pass: any, f: any, wantSSS: boolean): void {
+  var stage = wgpuPBRFragmentStage(null, { diffuseAlbedo: true, sssMask: wantSSS }, "opaque", "back");
+  wgpuDrawActiveEnv(s, pass, f.bundle, f.cam, f.scaledH, 1, f.frameGroup, stage);
+  webGPUCrowdHost(s.drawState, s.device).drawColor(pass, f.frameGroup, f.materials, stage);
 }

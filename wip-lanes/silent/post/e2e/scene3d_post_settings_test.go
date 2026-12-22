@@ -73,7 +73,8 @@ func TestScene3DPostSettings(t *testing.T) {
 			Background:  "#203048",
 			Camera:      camera,
 			Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.8},
-			PostFX:      scene.PostFX{Effects: effects},
+			// A post chain draws in linear light, so both pictures need the tone curve.
+			PostFX: scene.PostFX{Effects: append(effects[:len(effects):len(effects)], scene.Tonemap{})},
 			Graph: scene.NewGraph(
 				scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 0.3, Direction: scene.Vector3{X: -0.3, Y: -0.7, Z: -0.6}},
 				box("floor", [3]float64{8, 0.2, 6}, scene.Vector3{Y: -0.1}, flat("#c8c8c8", 0.9, 0)),
@@ -89,8 +90,8 @@ func TestScene3DPostSettings(t *testing.T) {
 		p.Graph = scene.NewGraph(
 			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1, Direction: scene.Vector3{X: -0.3, Y: -0.7, Z: -0.6}},
 			box("floor", [3]float64{8, 0.2, 8}, scene.Vector3{Y: -0.1}, flat("#404040", 0.08, 0.9)),
-			box("red", [3]float64{0.9, 1.4, 0.3}, scene.Vector3{X: -0.6, Y: 0.7, Z: -0.5}, scene.FlatMaterial{Color: "#ff3020"}),
-			scene.Mesh{ID: "green", Geometry: scene.SphereGeometry{Radius: 0.45, Segments: 32}, Position: scene.Vector3{X: 0.7, Y: 0.45, Z: -0.2}, Material: scene.FlatMaterial{Color: "#20ff40"}},
+			box("red", [3]float64{0.9, 1.4, 0.3}, scene.Vector3{X: -0.6, Y: 0.7, Z: -0.5}, scene.StandardMaterial{Color: "#ff3020", Emissive: 1, Roughness: 1}),
+			scene.Mesh{ID: "green", Geometry: scene.SphereGeometry{Radius: 0.45, Segments: 32}, Position: scene.Vector3{X: 0.7, Y: 0.45, Z: -0.2}, Material: scene.StandardMaterial{Color: "#20ff40", Emissive: 1, Roughness: 1}},
 		)
 		return p
 	}
@@ -139,12 +140,14 @@ func TestScene3DPostSettings(t *testing.T) {
 	steps := func(background string, env scene.Environment, effects ...scene.PostEffect) scene.Props {
 		nodes := []scene.Node{}
 		for i, grey := range []string{"#181818", "#404040", "#707070", "#a0a0a0", "#d0d0d0", "#ffffff"} {
-			nodes = append(nodes, box("step"+grey, [3]float64{0.5, 1.6, 0.1}, scene.Vector3{X: float64(i)*0.55 - 1.38}, scene.FlatMaterial{Color: grey}))
+			nodes = append(nodes, box("step"+grey, [3]float64{0.5, 1.6, 0.1}, scene.Vector3{X: float64(i)*0.55 - 1.38}, scene.StandardMaterial{Color: grey, Emissive: 1, Roughness: 1}))
 		}
 		return scene.Props{Background: background, Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 50, Near: 0.1, Far: 30},
 			Environment: env, PostFX: scene.PostFX{Effects: effects}, Graph: scene.NewGraph(nodes...)}
 	}
-	tonemap := func(effects ...scene.PostEffect) scene.Props { return steps("#101820", scene.Environment{}, effects...) }
+	tonemap := func(effects ...scene.PostEffect) scene.Props {
+		return steps("#101820", scene.Environment{}, effects...)
+	}
 	// Lines and a block, the content that used to switch temporal smoothing off.
 	grid := func(effects ...scene.PostEffect) scene.Props {
 		p := room(effects...)
@@ -157,7 +160,7 @@ func TestScene3DPostSettings(t *testing.T) {
 		}
 		p.Graph = scene.NewGraph(
 			scene.Mesh{ID: "lines", Geometry: scene.LinesGeometry{Points: points, Segments: segments}, Material: scene.FlatMaterial{Color: "#ffffff"}},
-			box("block", [3]float64{0.8, 0.8, 0.8}, scene.Vector3{Y: 0.4, Z: -0.6}, scene.FlatMaterial{Color: "#d08040"}),
+			box("block", [3]float64{0.8, 0.8, 0.8}, scene.Vector3{Y: 0.4, Z: -0.6}, scene.StandardMaterial{Color: "#d08040", Emissive: 0.5}),
 		)
 		return p
 	}

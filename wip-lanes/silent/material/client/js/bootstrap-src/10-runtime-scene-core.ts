@@ -3263,7 +3263,7 @@
     const low = (k, d) => typeof source[k] === "string" ? source[k].trim().toLowerCase() : (d || "");
     const u32 = k => Math.max(0, Math.floor(sceneNumber(source[k], 0)));
     const wrap = k => [33071, 33648, 10497].indexOf(source[k]) >= 0 ? source[k] : 0;
-    return {
+    const out = {
       uri: source.uri.trim(),
       role: low("role"), colorSpace: low("colorSpace"), channels: low("channels"),
       view: low("view", "2d"), format: low("format"),
@@ -3271,6 +3271,9 @@
       wrapS: wrap("wrapS"),
       wrapT: wrap("wrapT"),
     };
+    // The map's own texture transform against the base colour map (glTF).
+    if (source.uvRelative && source.uvRelative.length === 6) out.uvRelative = Array.from(source.uvRelative, (n) => sceneNumber(n, 0));
+    return out;
   }
 
   function normalizeSceneMaterialTextureDescriptors(raw, fallback, item) {
@@ -3282,7 +3285,7 @@
     const base = sceneIsPlainObject(fallback) ? fallback : {};
     const out = {};
     for (const name of ["baseColor", "normal", "roughness", "metalness", "occlusion", "emissive", "specularIntensity", "specularColor", "thickness",
-      "orm", "height", "clearcoatRoughness", "clearcoatNormal", "sheenColor", "sheenRoughness", "iridescenceThickness", "anisotropy", "transmission", "diffuseTransmission", "diffuseTransmissionColor"]) {
+      "orm", "height", "clearcoat", "clearcoatRoughness", "clearcoatNormal", "sheenColor", "sheenRoughness", "iridescence", "iridescenceThickness", "anisotropy", "transmission", "diffuseTransmission", "diffuseTransmissionColor"]) {
       const url = name === "specularIntensity" ? intensity : name === "specularColor" ? color : undefined;
       const descriptor = normalizeSceneTextureDescriptor(source[name], typeof url === "string" ? { uri: url } : base[name]);
       if (descriptor) out[name] = descriptor;

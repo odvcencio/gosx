@@ -174,5 +174,30 @@ function createSceneWebGLAuthoredShadows(gl: any, host: any) {
     return info.attributes.instanceMatrix < 0 ? null : info;
   }
 
-  return { object, instanced, use };
+  // Environment.Terrain casts too. Its mesh is in world space.
+  function ground(environment: any): any {
+    const ir = environment && environment.terrain;
+    return ir ? window.__gosx_scene3d_terrain_api?.shadowMesh(host.terrain, ir) || null : null;
+  }
+
+  let groundBuffers: any = null;
+  function drawGround(mesh: any, program: any) {
+    if (!mesh) return;
+    if (groundBuffers?.mesh !== mesh) {
+      if (groundBuffers) { gl.deleteBuffer(groundBuffers.position); gl.deleteBuffer(groundBuffers.index); }
+      groundBuffers = { mesh, position: gl.createBuffer(), index: gl.createBuffer() };
+      gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffers.position);
+      gl.bufferData(gl.ARRAY_BUFFER, mesh.positions, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, groundBuffers.index);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+    }
+    gl.uniformMatrix4fv(program.uniforms.modelMatrix, false, SCENE_WEBGL_SHADOW_IDENTITY);
+    gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffers.position);
+    gl.enableVertexAttribArray(program.attributes.position);
+    gl.vertexAttribPointer(program.attributes.position, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, groundBuffers.index);
+    gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
+  }
+
+  return { object, instanced, use, ground, drawGround };
 }

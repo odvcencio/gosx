@@ -87,15 +87,3 @@ function multiply4(a: ArrayLike<number>, b: ArrayLike<number>): number[] {
 export function parentedCamera(camera: SplatCameraUniforms, parent?: ArrayLike<number>): SplatCameraUniforms {
   return parent ? { ...camera, view: multiply4(camera.view, parent), viewProj: multiply4(camera.viewProj, parent) } : camera;
 }
-
-/** The camera position in the space the view matrix starts from, also when that space is scaled. */
-export function splatEye(view: ArrayLike<number>): [number, number, number] {
-  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = Array.from(view) as number[];
-  const A = e! * i! - f! * h!, B = f! * g! - d! * i!, C = d! * h! - e! * g!;
-  const det = a! * A + b! * B + c! * C || 1;
-  return [
-    -(A * x! + B * y! + C * z!) / det,
-    -((c! * h! - b! * i!) * x! + (a! * i! - c! * g!) * y! + (b! * g! - a! * h!) * z!) / det,
-    -((b! * f! - c! * e!) * x! + (c! * d! - a! * f!) * y! + (a! * e! - b! * d!) * z!) / det,
-  ];
-}

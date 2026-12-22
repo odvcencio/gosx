@@ -598,6 +598,7 @@ function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string,
   // The builtin particle sprite has no specular output; an authored one does
   // when its material brought the two-target variant.
   if (Array.isArray(bundle.computeParticles) && bundle.computeParticles.some((p: any) => p && !(gl ? p.renderVertex && p.renderSpecularFragment : p.renderVertexWGSL && p.renderSpecularFragmentWGSL))) reason = "unsupported-draw-path";
+  if (gl && bundle.ribbons?.length) reason = "unsupported-draw-path"; // WebGL2 ribbons have no specular output
   for (const material of bundle.materials || []) {
     if (typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(material)) continue;
     const custom = material.customFragment || material.customFragmentWGSL || material.customVertex || material.customVertexWGSL;

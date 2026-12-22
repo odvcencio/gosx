@@ -272,6 +272,7 @@
     if (typeof value === "string" && value.trim() && !value.trim().startsWith("gosx:") && !sceneSelenaParseResourceRef(value)) {
       return value.trim();
     }
+    // A texture map entry under the name binds the param too.
     const own = (material && name && typeof material[name] === "string" && material[name].trim()) || material?.textureDescriptors?.data?.[name]?.uri;
     if (own) return own.trim();
     if (index === 0 && material && typeof material.texture === "string" && material.texture.trim()) {

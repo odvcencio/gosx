@@ -193,6 +193,28 @@ test("F8: Go VSM wire settings (physicalPages/virtualResolution) reach the contr
   assert.equal(inputs.options.virtualPagesPerAxis, 64, "8192px virtual / 128px pages = 64 per axis");
 });
 
+test("VSM page size, clipmap levels, softness and static cache reach the frame inputs", () => {
+  type Record = { lightIndex: number; softness: number; sun: boolean };
+  type Frame = { options: { pageSize: number; maxLights: number }; vsmLights: Record[]; invalidateCasters: boolean };
+  const sun = [{ kind: "directional", shadowSoftness: 0.5 }, { kind: "spot" }];
+  const cases = [
+    { config: {}, pageSize: 128, records: 2, invalidate: true },
+    { config: { pageSize: 256, staticPageCache: true }, pageSize: 256, records: 2, invalidate: false },
+    { config: { pageSize: 300, clipmapLevels: 3 }, pageSize: 256, records: 4, invalidate: true },
+    { config: { pageSize: 8, clipmapLevels: 99 }, pageSize: 32, records: 9, invalidate: true },
+  ];
+  for (const want of cases) {
+    const { api, device } = loadVSM();
+    const frame = vsmFrameInputs(api, device, { lights: sun, config: want.config }) as unknown as Frame;
+    const name = JSON.stringify(want.config);
+    assert.equal(frame.options.pageSize, want.pageSize, name);
+    assert.equal(frame.vsmLights.length, want.records, name);
+    assert.equal(frame.options.maxLights, want.records, name);
+    assert.equal(frame.invalidateCasters, want.invalidate, name);
+    assert.deepEqual([frame.vsmLights[0]!.softness, frame.vsmLights[0]!.sun, frame.vsmLights.at(-1)!.lightIndex], [0.5, true, 1], name);
+  }
+});
+
 test("F4: VSM with no lights first does not cache an incompatible depth format", () => {
   const { api, device, calls } = loadVSM();
   const owner = {};

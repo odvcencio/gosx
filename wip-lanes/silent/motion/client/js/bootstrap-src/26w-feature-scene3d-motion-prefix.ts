@@ -6,7 +6,7 @@
   "use strict";
 
   const {
-    sceneApplyModelLivePatch, sceneCancelEntryTransition, sceneCloneData, sceneCloneTransitionData, sceneDefaultTransitionPatch,
+    sceneApplyModelLivePatch, sceneApplyTransitionPatch, sceneCancelEntryTransition, sceneCloneData, sceneCloneTransitionData, sceneDefaultTransitionPatch,
     sceneFindById, sceneMaterialLookup, sceneModelRecords, sceneNormalizeEntryByKind, sceneNumber, sceneQuatToEulerXYZ,
     sceneRehydrateModelsAfterCommand, sceneStartEntryTransition, sceneTransitionBuildDelta, sceneTransitionKey,
     sceneTransitionStatePatch, sceneTransitionTimingForPhase,

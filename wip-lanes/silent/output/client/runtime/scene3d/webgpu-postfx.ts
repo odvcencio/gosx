@@ -59,8 +59,7 @@ function wgpuPostfxTemporalAA(resources: () => any) {
       taauActive = !!res;
       if (!res) return legacy.beginFrame(effects, frame);
       // Match color jitter when rasterizing movers. Velocities stay in unjittered UV space.
-      motion = velocityOnly(effects);
-      if (cfg.reactiveMask === true) motion = motion.map((e: any) => ({ ...e, reactiveMask: true }));
+      motion = velocityOnly(effects).map((e: any) => cfg.reactiveMask === true ? { ...e, reactiveMask: true } : e);
       legacy.beginFrame(motion, { ...frame, width: res.renderWidth, height: res.renderHeight,
         velocityJitter: res.jitter && [res.jitter[0] / 2, -res.jitter[1] / 2] });
       return true;
@@ -332,14 +331,6 @@ interface WGPUPostfxToneMappingEffect {
   clampNegative?: unknown;
   forceAlphaOne?: unknown;
 }
-// wgpuPostfxPresent adds what the canvas needs to a tone-mapping pass: highlight headroom, sRGB encoding and gamut.
-function wgpuPostfxPresent(values: number[], effect: any, presentation: any): number[] {
-  if (presentation) {
-    const full = wgpuPostfxComposePresentUniforms(effect, presentation);
-    for (const i of [7, 8, 11]) values[i] = full[i]!;
-  }
-  return values;
-}
 function wgpuPostfxComposePresentUniforms(
   effect: WGPUPostfxToneMappingEffect | null | undefined,
   presentation?: WGPUPostfxComposePresentation | null,
@@ -352,8 +343,7 @@ function wgpuPostfxComposePresentUniforms(
   const rawHeadroom = effect?.edrHeadroom !== undefined ? effect.edrHeadroom : presentation?.edrHeadroom;
   const edrHeadroom = sceneWebGPUCanvasEDRHeadroom(toneMappingMode, rawHeadroom);
   const gamutMode = sceneWebGPUNormalizeGamutMode(colorSpace);
-  // -1 says the input is already sRGB-encoded.
-  const encodeSRGB = effect?.encodeSRGB === -1 ? -1 : effect?.encodeSRGB === false || effect?.encodeSRGB === 0 ? 0 : 1;
+  const encodeSRGB = effect?.encodeSRGB === -1 ? -1 /* already encoded */ : effect?.encodeSRGB === false || effect?.encodeSRGB === 0 ? 0 : 1;
   const clampNegative = effect?.clampNegative === true || effect?.clampNegative === 1 ? 1 : 0;
   const forceAlphaOne = effect?.forceAlphaOne === true || effect?.forceAlphaOne === 1 ? 1 : 0;
   return [

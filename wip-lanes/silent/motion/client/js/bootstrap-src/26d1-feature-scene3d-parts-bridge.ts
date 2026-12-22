@@ -218,7 +218,7 @@
 
   // What the motion chunk uses (26w-feature-scene3d-motion-prefix.ts).
   Object.assign(window.__gosx_scene3d_api || (window.__gosx_scene3d_api = {}), {
-    loadMotion: sceneLoadMotion, sceneApplyModelLivePatch, sceneCancelEntryTransition, sceneCloneData, sceneCloneTransitionData,
+    loadMotion: sceneLoadMotion, sceneApplyModelLivePatch, sceneApplyRigidModelPose, sceneApplyTransitionPatch, sceneCancelEntryTransition, sceneCloneData, sceneCloneTransitionData,
     sceneDefaultTransitionPatch, sceneFindById, sceneMaterialLookup, sceneModelRecords, sceneNormalizeEntryByKind, sceneQuatToEulerXYZ,
     sceneRehydrateModelsAfterCommand, sceneStartEntryTransition, sceneTransitionBuildDelta, sceneTransitionKey,
     sceneTransitionStatePatch, sceneTransitionTimingForPhase,

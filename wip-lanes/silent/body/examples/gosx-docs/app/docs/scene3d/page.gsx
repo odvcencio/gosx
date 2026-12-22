@@ -216,6 +216,13 @@ func Page() Node {
 							<td>no</td>
 						</tr>
 						<tr>
+							<th scope="row">deformables</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
 							<th scope="row">environment-map</th>
 							<td>yes</td>
 							<td>yes</td>

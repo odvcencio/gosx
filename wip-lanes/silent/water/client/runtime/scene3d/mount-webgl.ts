@@ -939,7 +939,7 @@
       const post = typeof wgpuCreatePostProcessor !== "function" && sceneNeedsWebGPUPost(props) ? sceneEnsureLazyChunkLoaded("webgpu-post").catch((): any => null) : null;
       await ensureWebGPUFeatureLoaded();
       await post;
-      if (capability && (props.scene || props).waterSystems?.length) await sceneEnsureLazyChunkLoaded("webgpu-water");
+      if (capability && (props.scene || props).waterSystems?.length) { await sceneOceanSurfaceFeature(props.scene || props); await sceneEnsureLazyChunkLoaded("webgpu-water"); }
       return sceneWebGPUAvailable();
     } catch (error) {
       console.warn("[gosx] failed to prepare Scene3D WebGPU backend:", error && error.message ? error.message : error);
@@ -961,7 +961,7 @@
     // loaded; then only the post-effect chunk can be left to fetch.
     const ready = typeof createScenePBRRendererOrFallback === "function" ? sceneWebGLChunkAPI() || { inline: true } : window.__gosx_scene3d_webgl_api;
     // A page with water lists the water chunk; any other page skips it.
-    const withWater = (api: any) => ensureSceneGatedFeatureLoaded("webgl-water", "gosxScene3dWebglWaterUrl", "", false, true).then(() => api);
+    const withWater = (api: any) => ensureSceneGatedFeatureLoaded("webgl-water", "gosxScene3dWebglWaterUrl", "", false, true).then(() => api, () => api);
     if (!ready && window.__gosx_scene3d_webgl_feature_promise) {
       return window.__gosx_scene3d_webgl_feature_promise;
     }
@@ -1197,9 +1197,11 @@
 
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
+  // What both backends share for water and oceans: the reading of a WaterSystem, and an ocean's masks and drift.
+  var sceneOceanSurfaceLoad: any = null; function sceneOceanSurfaceFeature(state: any) { return (state?.environment?.ocean || state?.waterSystems?.length) && !window.__gosx_scene3d_water_surface_api ? (sceneOceanSurfaceLoad = sceneOceanSurfaceLoad || ensureSceneGatedFeatureLoaded("water-surface", "gosxScene3dWaterSurfaceUrl", "").catch((): any => null)) : null; }
   var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || state?.instancedMeshes?.some((mesh: any): any => mesh?.lodGroup)) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
   function requestSceneOceanFFTIfNeeded(state: any) {
-    sceneTerrainFeature(state); if (sceneOceanFFTRequested || window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return;
+    sceneTerrainFeature(state); sceneOceanSurfaceFeature(state); if (sceneOceanFFTRequested || window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return;
     sceneOceanFFTRequested = true;
     ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch(function() {});
   }
@@ -1242,7 +1244,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await host;
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); const surface = sceneOceanSurfaceFeature(state); if (surface) await surface; await host;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }

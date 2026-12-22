@@ -171,7 +171,7 @@ interface ElioVFXLiveStepResult {
     "    sdfMin: vec4f,",                // xyz=corner of the distance volume, w=its band; 0 = none
     "    sdfScale: vec4f,",              // xyz=1/size of the distance volume
     "    clothColor: vec4f,",
-    "    extra: vec4f,",                 // x=cloth columns, y=cloth rows, z=keep a ribbon sample
+    "    extra: vec4f,",                 // x=cloth columns, y=cloth rows, z=keep a ribbon sample, w=cloth row spacing
     "};",
     "struct Particle {",
     "    posAge: vec4f,",
@@ -433,7 +433,17 @@ interface ElioVFXLiveStepResult {
     "        }",
     "    }",
     // Each constraint is solved alone, so a share of each keeps the sum stable.
-    "    pos[vertex] = vec4f(pos[vertex].xyz + totalCorrection * (1.5 / max(linked, 1.5)), 1.0);",
+    "    var next = pos[vertex].xyz + totalCorrection * (1.5 / max(linked, 1.5));",
+    // A few link passes stretch a tall sheet like rubber, so no point of a
+    // sheet may hang farther from the top of its column than the cloth reaches.
+    "    let cols = u32(u.extra.x);",
+    "    if (cols > 0u) {",
+    "        let top = pos[vertex % cols].xyz;",
+    "        let reach = f32(vertex / cols) * u.extra.w;",
+    "        let far = length(next - top);",
+    "        if (far > reach) { next = top + (next - top) * (reach / far); }",
+    "    }",
+    "    pos[vertex] = vec4f(next, 1.0);",
     "}",
   ].join("\n");
 
@@ -598,7 +608,7 @@ interface ElioVFXLiveStepResult {
 
   // clothSheet lays out a sheet that hangs from its top edge: columns by rows
   // points, with structural and shear links.
-  function clothSheet(config: any): { columns: number; rows: number; positions: Float32Array; invMass: Float32Array; links: ArrayBuffer; linkCount: number } {
+  function clothSheet(config: any): { columns: number; rows: number; positions: Float32Array; invMass: Float32Array; links: ArrayBuffer; linkCount: number; spacing: number } {
     const columns = clampInt(config.columns || 16, 16, 2, 32), rows = clampInt(config.rows || 16, 16, 2, 32);
     const width = Number(config.width) || 2, height = Number(config.height) || 2;
     const at = config.position || {}, top = [Number(at.x) || 0, Number(at.y) || 0, Number(at.z) || 0];
@@ -628,20 +638,35 @@ interface ElioVFXLiveStepResult {
       floats[i * 4 + 2] = pairs[i * 3 + 2]!;
       floats[i * 4 + 3] = 1e-7;
     }
-    return { columns, rows, positions, invMass, links, linkCount };
+    return { columns, rows, positions, invMass, links, linkCount, spacing: dy };
+  }
+
+  // meshCorners lists the world-space corners of the scene's triangles. A mesh
+  // that keeps its geometry on the GPU carries it with a model matrix; the rest
+  // share the world-space buffer. Instanced copies are left out.
+  function meshCorners(bundle: any): number[] {
+    const corners: number[] = [], shared = bundle?.worldMeshPositions || [];
+    for (const object of bundle?.meshObjects || []) {
+      if (!object || object.instanceMatrices) continue;
+      const own = object.directVertices ? object.vertices : null;
+      const source = own ? own.positions : shared, indices = own?.indices, m = own ? object.modelMatrix : null;
+      const first = own ? 0 : object.vertexOffset || 0, count = indices ? indices.length : object.vertexCount || 0;
+      for (let v = 0; v < count - count % 3; v++) {
+        const i = (indices ? indices[v] : first + v) * 3, x = source[i], y = source[i + 1], z = source[i + 2];
+        if (m) corners.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]);
+        else corners.push(x, y, z);
+      }
+    }
+    return corners;
   }
 
   // meshDistanceField voxelizes the scene's triangles into a narrow band of
   // signed distances: each texel holds the nearest face's normal and, in alpha,
   // the distance over the band, negative behind the face.
   function meshDistanceField(bundle: any, size: number): { min: number[]; scale: number[]; band: number; data: Int8Array } | null {
-    const positions = bundle?.worldMeshPositions, objects = bundle?.meshObjects;
-    if (!positions || !Array.isArray(objects)) return null;
-    const triangles: number[] = [];
-    for (const object of objects) {
-      const first = object?.vertexOffset || 0, count = object?.vertexCount || 0;
-      for (let v = first; v + 2 < first + count; v += 3) triangles.push(v);
-    }
+    const positions = meshCorners(bundle);
+    // Each triangle is three corners in a row; this lists their first corner.
+    const triangles = Array.from({ length: positions.length / 9 }, (_, i) => i * 3);
     if (triangles.length === 0) return null;
     if (triangles.length > 100000) {
       console.warn("[gosx] elioVFX: SDF collision uses the first 100000 of " + triangles.length + " triangles");
@@ -881,10 +906,14 @@ interface ElioVFXLiveStepResult {
     let distanceTime = -Infinity;
 
     function updateDistanceField(bundle: any, time: number): void {
-      const positions = bundle?.worldMeshPositions, objects = bundle?.meshObjects;
-      if (!positions || !objects || time - distanceTime < 0.25) return;
+      const positions = bundle?.worldMeshPositions || [], objects = bundle?.meshObjects;
+      if (!objects || time - distanceTime < 0.25) return;
       let sum = 0;
       for (let i = 0; i < positions.length; i += 97) sum += positions[i];
+      for (const object of objects) {
+        const m = object?.modelMatrix;
+        sum += (object?.vertexCount || 0) + (m ? m[0] + m[5] * 3 + m[10] * 5 + m[12] * 7 + m[13] * 11 + m[14] * 13 : 0);
+      }
       const key = positions.length + ":" + objects.length + ":" + sum;
       if (key === distanceKey) return;
       distanceKey = key;
@@ -1009,7 +1038,7 @@ interface ElioVFXLiveStepResult {
       const box = frame.sdfCollision === true ? distanceBox : null;
       uniformF32.set(box ? [...box.min, box.band, ...box.scale, 0] : [0, 0, 0, 0, 0, 0, 0, 0], 64);
       uniformF32.set(cloth?.color || [0.8, 0.3, 0.25, 1], 72);
-      uniformF32.set([cloth?.columns || 0, cloth?.rows || 0, sample ? 1 : 0, 0], 76);
+      uniformF32.set([cloth?.columns || 0, cloth?.rows || 0, sample ? 1 : 0, cloth?.spacing || 0], 76);
       device.queue.writeBuffer(uniforms, 0, uniformBytes);
 
       const aliveIn = parity % 2 === 0 ? aliveA : aliveB;

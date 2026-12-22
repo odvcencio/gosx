@@ -204,9 +204,60 @@ Textures:
   the six standard material map slots, so they cost no extra texture units.
 
 `opts.Standard` still supplies the state the record does not: blend mode,
-alpha cutoff, opacity, IOR and specular factors, rim light, wireframe. Its map
-fields (`Texture`, `NormalMap`, ...) are rejected; declare `texture2d` params
-instead.
+alpha cutoff, opacity, IOR and specular factors, rim light, wireframe, detail
+layers and the lobe maps (`SheenColorMap`, `ClearcoatNormalMap`, ...). Its
+`Clearcoat`, `ClearcoatRoughness`, `Sheen`, `Transmission`, `Emissive` and
+`EmissiveColor` apply where the record leaves that field at zero (roughness of
+the coat: at 0.03); a value the material gives wins. `Color`, `Roughness` and
+`Metalness` are always written by the record, so here they only describe what
+draws when the surface shader cannot, and the color of wireframe lines.
+
+Some settings are errors: the standard maps (`Texture`, `NormalMap`, ...; use
+`texture2d` params), `NormalScale`, `OcclusionStrength` and `ParallaxScale`,
+which scale those maps, and a name in `Uniforms` that the material does not
+declare.
+
+A surface whose record transmits (`withTransmission`) shows the opaque scene
+behind it.
+
+### Adding code to a compiled surface
+
+`scene.SelenaSurfaceV3Options.Hooks` adds shader code without editing the
+`.sel` source. A key may end in `.glsl` or `.wgsl`; a bare key goes to both, so
+its code must be valid in both languages.
+
+| Key | Code | It can use |
+|---|---|---|
+| `fragOverrides`, `fragDecls` | module declarations | |
+| `fragDerivatives`, `fragMaterialBegin` | statements before the surface runs | `geo` |
+| `fragMaterialEnd`, `fragNormalBegin`, `fragNormalEnd`, `fragSurfaceOverride` | statements after it, in this order | `s`, the record; `geo` |
+| `vertOverrides`, `vertDecls` | vertex declarations | |
+| `vertDisplace` | statements that move the vertex (not with `Displace`) | `gosxPos`, `gosxNorm`, `gosxUV`, `time` |
+
+```go
+Hooks: map[string]string{
+	"fragSurfaceOverride.glsl": "s.baseColor = mix(s.baseColor, vec3(0.0, 1.0, 0.0), 0.5);",
+	"fragSurfaceOverride.wgsl": "s.baseColor = mix(s.baseColor, vec3<f32>(0.0, 1.0, 0.0), 0.5);",
+},
+```
+
+## Hand-written hooks on CustomMaterial
+
+Without Selena, `scene.CustomMaterial` takes a vertex and a fragment hook for
+each backend. Give a function body, or the whole function under its name.
+
+| Field | Function |
+|---|---|
+| `VertexGLSL` | `void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv)` |
+| `FragmentGLSL` | `void gosxApplyCustomFragment(inout vec3 color, inout float opacity, vec3 normal, vec3 worldPosition, vec2 uv)` |
+| `VertexWGSL` | `fn gosxApplyCustomVertex(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, uv: ptr<function, vec2f>)` |
+| `FragmentWGSL` | `fn gosxApplyCustomFragment(color: ptr<function, vec3f>, opacity: ptr<function, f32>, normal: vec3f, worldPosition: vec3f, uv: vec2f)` |
+
+In a body, `position`, `normal`, `uv`, `color` and `opacity` are variables in
+both languages. Each entry of `Uniforms` is a variable of its own name: a number
+is a float, a list of 2, 3 or 4 numbers is a vector. Detail layers and lobe maps
+still apply. A WGSL hook that does not compile draws the standard material and
+logs one warning. Hooks draw on `scene.Mesh`, not on instanced meshes.
 
 Limits today:
 

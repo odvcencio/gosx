@@ -1,6 +1,5 @@
 import type { ParsedSplatCloud } from './splat-ply.ts';
 import { checkedSplatRange, packSplatRecords, type SplatPageRange } from './splat-records.ts';
-import { splatEye } from './splat-settings.ts';
 import { packSplatSHDense } from './splat-wgpu.ts';
 
 export const SPLAT_GL_VERT = `#version 300 es
@@ -18,14 +17,15 @@ uniform int indexWidth;
 uniform highp sampler2D shData;
 uniform int shBands;
 uniform int shWidth;
-uniform vec3 camPos;
 out vec4 vColor;
 out vec2 vOffset;
 out vec3 vConic;
 vec3 rotateQuat(vec4 q, vec3 v) { return v + 2.0 * cross(q.yzw, cross(q.yzw, v) + q.x * v); }
 // The spherical harmonics of SPLAT_RENDER_WGSL, one coefficient per texel.
-vec3 shColor(int splatIndex, vec3 d, vec3 base) {
+vec3 shColor(int splatIndex, vec3 at, vec3 base) {
   if (shBands == 0) return base;
+  // The view may be scaled by a parent node, so the eye needs the inverse.
+  vec3 d = normalize(at + inverse(mat3(view)) * view[3].xyz);
   float x = d.x, y = d.y, z = d.z;
   float basis[15] = float[15](-0.4886025*y, 0.4886025*z, -0.4886025*x,
     1.0925484*x*y, -1.0925484*y*z, 0.3153916*(3.0*z*z-1.0), -1.0925484*x*z, 0.5462742*(x*x-y*y),
@@ -78,7 +78,7 @@ void main() {
   vec2 offset = 3.0 * (axis1*sqrt(l1)*corner.x + axis2*sqrt(l2)*corner.y);
   gl_Position = clip;
   gl_Position.xy += 2.0 * offset / viewport * clip.w;
-  vec3 rgb = shColor(int(splatIndex), normalize(positionOpacity.xyz - camPos), color.rgb);
+  vec3 rgb = shColor(int(splatIndex), positionOpacity.xyz, color.rgb);
   vColor = vec4(rgb, positionOpacity.w * color.a * opacityCompensation);
   vOffset = offset;
   vConic = vec3(c/det,-b/det,a/det);
@@ -204,7 +204,7 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
   const uniform = (name: string) => gl.getUniformLocation(program, name);
-  const uniforms = { view: uniform('view'), viewProj: uniform('viewProj'), focal: uniform('focal'), viewport: uniform('viewport'), data: uniform('splatData'), indices: uniform('sortedIndices'), dataWidth: uniform('dataWidth'), indexWidth: uniform('indexWidth'), sh: uniform('shData'), shBands: uniform('shBands'), shWidth: uniform('shWidth'), camPos: uniform('camPos') };
+  const uniforms = { view: uniform('view'), viewProj: uniform('viewProj'), focal: uniform('focal'), viewport: uniform('viewport'), data: uniform('splatData'), indices: uniform('sortedIndices'), dataWidth: uniform('dataWidth'), indexWidth: uniform('indexWidth'), sh: uniform('shData'), shBands: uniform('shBands'), shWidth: uniform('shWidth') };
   return {
     uploadPage(start: number, page: ParsedSplatCloud) {
       if (!visible) throw new Error('Splat pass is not streamed');
@@ -237,7 +237,6 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
       // Also without coefficients: a texture left on this unit must not reach the sampler.
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shTexture);
       gl.uniform1i(uniforms.sh, 2); gl.uniform1i(uniforms.shBands, bands); gl.uniform1i(uniforms.shWidth, shWidth);
-      gl.uniform3fv(uniforms.camPos, splatEye(camera.view));
       gl.enable(gl.DEPTH_TEST); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       let drawCount: number;

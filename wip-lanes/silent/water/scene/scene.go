@@ -1103,20 +1103,20 @@ type WaterSystem struct {
 	// at most 32 at a time, each played once when its ID rises.
 	ObjectDisplacementSpheres []WaterDisplacementSphere
 	ObjectDisplacementEvents  []WaterObjectDisplacementEvent
-	ComputeBackend              string
-	MaterialBackend             string
-	ComputeSource               string
-	MaterialSource              string
-	ComputeSourceFiles          map[string]string
-	MaterialSourceFiles         map[string]string
-	SeedWGSL                    string
-	DropWGSL                    string
-	DisplacementWGSL            string
-	SimulationWGSL              string
-	NormalWGSL                  string
-	CausticsWGSL                string
-	PoolVertexWGSL              string
-	PoolFragmentWGSL            string
+	ComputeBackend            string
+	MaterialBackend           string
+	ComputeSource             string
+	MaterialSource            string
+	ComputeSourceFiles        map[string]string
+	MaterialSourceFiles       map[string]string
+	SeedWGSL                  string
+	DropWGSL                  string
+	DisplacementWGSL          string
+	SimulationWGSL            string
+	NormalWGSL                string
+	CausticsWGSL              string
+	PoolVertexWGSL            string
+	PoolFragmentWGSL          string
 	// PoolSelenaWGSL is the Selena-emitted combined vertex+fragment WGSL module
 	// for the pool render pass, compiled from the .selena source and consumed
 	// by the generic descriptor-driven Selena WebGPU render path. It is the

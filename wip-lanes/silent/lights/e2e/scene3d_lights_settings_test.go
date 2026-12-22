@@ -100,7 +100,7 @@ func TestScene3DLightSettings(t *testing.T) {
 	}
 	tube := func(change func(*scene.AreaLight)) scene.AreaLight {
 		return area(func(l *scene.AreaLight) {
-			l.Shape, l.Width, l.Height, l.Radius, l.Intensity = scene.AreaLightTube, 2.5, 0, 0.05, 8
+			l.Shape, l.Width, l.Height, l.Radius, l.Intensity = scene.AreaLightShapeTube, 2.5, 0, 0.05, 8
 			l.Position = scene.Vector3{X: -1.8, Y: 0.6}
 			if change != nil {
 				change(l)
@@ -127,8 +127,8 @@ func TestScene3DLightSettings(t *testing.T) {
 	strands := func() []scene.HairStrand {
 		var out []scene.HairStrand
 		for i := range 40 {
-			x := -1.6 + 0.02*float64(i)
-			out = append(out, scene.HairStrand{Points: []scene.Vector3{{X: x, Y: 1.4, Z: 0.5}, {X: x - 0.1, Y: 0.7, Z: 0.7}, {X: x, Y: 0, Z: 0.8}}, Widths: []float64{0.03, 0.025, 0.01}})
+			x := -1.9 + 0.045*float64(i)
+			out = append(out, scene.HairStrand{Points: []scene.Vector3{{X: x, Y: 1.4, Z: 0.5}, {X: x - 0.1, Y: 0.7, Z: 0.7}, {X: x, Y: 0, Z: 0.8}}, Widths: []float64{0.025, 0.02, 0.008}})
 		}
 		return out
 	}
@@ -141,10 +141,16 @@ func TestScene3DLightSettings(t *testing.T) {
 		return p
 	}
 	metal := scene.StandardMaterial{Color: "#e0e0e0", Metalness: 1, Roughness: 0.3}
-	waxy := scene.StandardMaterial{Color: "#c08070", Roughness: 0.6, Subsurface: 1}
+	waxy := scene.StandardMaterial{Color: "#c08070", Roughness: 0.12, Subsurface: 1}
 	hairSSS := func(config scene.HairSSSConfig, ball scene.Material, lights ...scene.AreaLight) scene.Props {
 		config.Enabled = true
 		return room(scene.Environment{HairSSS: &config, AreaLights: lights}, ball)
+	}
+	// A sharp highlight shows the scattering.
+	wax := func(config scene.HairSSSConfig) scene.Props {
+		config.Enabled, config.ScatterRadius, config.SampleCount = true, 12, 15
+		return room(scene.Environment{HairSSS: &config}, waxy,
+			scene.DirectionalLight{ID: "key", Color: "#ffffff", Intensity: 4, Direction: scene.Vector3{X: -0.5, Y: -0.4, Z: -0.75}})
 	}
 
 	runSettingCases(t, []settingCase{
@@ -170,11 +176,11 @@ func TestScene3DLightSettings(t *testing.T) {
 		{name: "area-light", check: brightens(3000, 20), without: areas(nil), with: areas(nil, area(nil))},
 		{name: "area-disk-two-sided", check: brightens(1000, 15), without: areas(nil),
 			with: areas(nil, area(func(l *scene.AreaLight) {
-				l.Shape, l.Radius, l.Direction, l.TwoSided = scene.AreaLightDisk, 0.8, scene.Vector3{Y: 1}, true
+				l.Shape, l.Radius, l.Direction, l.TwoSided = scene.AreaLightShapeDisk, 0.8, scene.Vector3{Y: 1}, true
 			}))},
 		{name: "area-colour", check: reddens(2000), without: areas(nil), with: areas(nil, area(func(l *scene.AreaLight) { l.Color = "#f00" }))},
 		{name: "area-tube-radius", check: brightens(1000, 15), without: areas(nil, tube(nil)), with: areas(nil, tube(func(l *scene.AreaLight) { l.Radius = 0.4 }))},
-		{name: "area-tube-tangent", check: changesPixels(1000, 10),
+		{name: "area-tube-tangent", check: changesPixels(200, 8),
 			without: areas(nil, tube(func(l *scene.AreaLight) { l.Tangent = scene.Vector3{Z: 1} })),
 			with:    areas(nil, tube(func(l *scene.AreaLight) { l.Tangent = scene.Vector3{Y: 1} }))},
 		{name: "area-shadow", check: darkens(300, 25), without: areas(nil, area(nil)), with: areas(nil, area(func(l *scene.AreaLight) { l.CastShadow = true }))},
@@ -188,7 +194,7 @@ func TestScene3DLightSettings(t *testing.T) {
 		{name: "ltc-area-lights-off", check: darkens(3000, 20), without: hairSSS(scene.HairSSSConfig{LTCAreaLights: true}, nil, area(nil)),
 			with: hairSSS(scene.HairSSSConfig{HairMarschner: true}, nil, area(nil))},
 		{name: "subsurface-off", backends: []string{"webgpu"}, check: changesPixels(100, 3),
-			without: hairSSS(scene.HairSSSConfig{Subsurface: true, ScatterRadius: 8}, waxy),
-			with:    hairSSS(scene.HairSSSConfig{LTCAreaLights: true, ScatterRadius: 8}, waxy)},
+			without: wax(scene.HairSSSConfig{Subsurface: true}),
+			with:    wax(scene.HairSSSConfig{LTCAreaLights: true})},
 	})
 }

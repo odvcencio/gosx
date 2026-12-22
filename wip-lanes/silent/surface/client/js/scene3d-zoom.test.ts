@@ -126,7 +126,7 @@ test('portrait framing provides the default FOV and preserves optical zoom throu
   h.canvas.emit('wheel',{deltaY:-6000}); const zoomed=h.controller.currentCamera(); assert.equal(zoomed.fov,30);
   const core=fs.readFileSync(require.resolve('./bootstrap-src/10-runtime-scene-core.ts'),'utf8');
   const start=core.indexOf('  function sceneViewportCamera('),end=core.indexOf('  function normalizeSceneTextureDescriptor(',start);
-  const env={sceneNumber:(v,f)=>v??f,sceneBool:(v,f)=>v??f}; vm.runInNewContext(stripTypeScriptTypes(core.slice(start,end), { mode: 'strip' }),env);
+  const env={sceneNumber:(v,f)=>v??f,sceneBool:(v:any,f:any)=>v??f}; vm.runInNewContext(stripTypeScriptTypes(core.slice(start,end), { mode: 'strip' }),env);
   assert.equal(env.sceneViewportCamera(zoomed,{portraitFOV:70},{cssWidth:390,cssHeight:844}).fov,30);
   let adapter;
   env.window={__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,_base,helpers)=>{adapter=helpers;}}}};
@@ -236,7 +236,7 @@ test('opt-in navigation creates a fixed controller without enabling orbit drag',
  const source=controlsSource();
  let adapter, sourceCamera={kind:'perspective',x:0,y:5,z:4,fov:40,rotationX:-.8};
  const env={window:{__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,base,helpers)=>{adapter={base,helpers};return base;}}}},
-  sceneNumber:(v,f)=>v??f,sceneBool:(v,f)=>v??f,sceneRenderCamera:c=>({...c}),sceneControlsTarget:()=>({x:0,y:0,z:0}),sceneMotionRequestFrame(){},sceneMotionCancelFrame(){},sceneNowMilliseconds:()=>0,
+  sceneNumber:(v,f)=>v??f,sceneBool:(v:any,f:any)=>v??f,sceneRenderCamera:c=>({...c}),sceneControlsTarget:()=>({x:0,y:0,z:0}),sceneMotionRequestFrame(){},sceneMotionCancelFrame(){},sceneNowMilliseconds:()=>0,
   sceneViewportCamera:c=>c};
  vm.runInNewContext(source,env);env.setupSceneBaseControls=()=>({controller:null,dispose(){}});env.sceneVesselEnabled=()=>false;
  const base=env.setupSceneBuiltInControls({}, {controlZoom:true,controlPan:true},()=>({cssWidth:640,cssHeight:360}),()=>sourceCamera,()=>{}, {camera:sourceCamera});
@@ -255,7 +255,7 @@ function turningEnv() {
     sceneLocalPointerPoint: (e: any) => ({ x: e.clientX, y: e.clientY }), sceneIsPlainObject: (v: any) => Boolean(v) && typeof v === 'object',
     sceneRenderCamera: (c: any) => ({ kind: 'perspective', x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, fov: 75, zoom: 1, ...c }),
     sceneMotionRequestFrame() {}, sceneMotionCancelFrame() {}, sceneNowMilliseconds: () => 0 };
-  const pointer = stripTypeScriptTypes(fs.readFileSync(require.resolve('./bootstrap-src/17a-scene-pointer.ts'), 'utf8'), { mode: 'strip' });
+  const pointer = stripTypeScriptTypes(fs.readFileSync(__dirname + '/bootstrap-src/17a-scene-pointer.ts', 'utf8'), { mode: 'strip' });
   vm.runInNewContext(pointer + controlsSource(), env);
   env.sceneWalkEnabled = () => false; env.sceneVesselEnabled = () => false;
   return env;

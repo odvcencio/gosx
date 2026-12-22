@@ -1205,11 +1205,11 @@ var litSharedGuardMutations = []litGuardMutation{
 		wantRow: "point-light-windowed-falloff",
 	},
 	{
-		name:    "browser drops the inverse square from a ranged point light",
+		name:    "browser drops the decay from a ranged point light",
 		side:    "js",
-		from:    "return ratio * ratio / max(distance * distance, 0.0001);",
-		to:      "return ratio * ratio / max(distance * distance, 0.001);",
-		wantRow: "point-light-inverse-square",
+		from:    "return ratio * ratio / max(pow(distance, decay), 0.0001);",
+		to:      "return ratio * ratio / max(pow(distance, decay), 0.001);",
+		wantRow: "point-light-ranged-decay",
 	},
 	{
 		name:    "native renderer raises the unranged point light floor",

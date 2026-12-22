@@ -53,8 +53,7 @@ const SCENE_POINTS_SOFT_FRAGMENT_SOURCE = [
 function createSceneWebGLSoftParticles(gl: any) {
   var program: any = null, failed = false;
   var copy: any = null, width = 0, height = 0;
-  var framebuffer: any = null, frameW = 0, frameH = 0, captured = false, used = false;
-  var resolve: (() => any) | null = null;
+  var framebuffer: any = null, frameW = 0, frameH = 0, captured = false, used = false, resolve: (() => any) | null = null;
   var unit = 0;
   function releaseCopy() {
     if (copy) { gl.deleteFramebuffer(copy.fbo); gl.deleteTexture(copy.depthTex); }

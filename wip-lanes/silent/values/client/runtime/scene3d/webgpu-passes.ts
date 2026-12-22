@@ -757,8 +757,7 @@
   function uploadLights(uniformState: any, gpuRes: any, device: any, lights: any, physical = false) {
     var lightArray = Array.isArray(lights) ? lights : [];
     ensureLightCapacity(uniformState, gpuRes, device, sceneWebGPULightCapacityFor(lightArray.length));
-    var count = Math.min(lightArray.length, uniformState._lightCapacity);
-    uniformState._lights = lightArray;
+    var count = Math.min(lightArray.length, uniformState._lightCapacity); uniformState._lights = lightArray;
     // Write lightCount into frame uniform buffer at byte offset 140.
     uniformState._lightCountBuf[0] = count;
     device.queue.writeBuffer(gpuRes.frameUniformBuffer, 140, uniformState._lightCountBuf);
@@ -897,17 +896,7 @@
     words[15] = ibl.active ? Math.max(1, ibl.diagnostics.radianceMipLevels | 0) : 0;
     words[16] = envMap.active ? 1 : 0;
     data[17] = wgpuEnvMapMaxLod(envMap);
-    // Environment.IBL.SphericalHarmonics lights the scene while neither image
-    // lighting nor an environment map does. It shares the light probes' words.
-    var ownSH = !ibl.active && !envMap.active && env.ibl?.sphericalHarmonics?.length >= 9;
-    if (ownSH || uniformState._envSH) {
-      uniformState._envSH = ownSH;
-      var sh = uniformState._probeSH ||= wgpuRetainFloatUpload(new Float32Array(28));
-      var lit = uniformState._lights || [];
-      scenePackProbeSH(sh.data, lit, Math.min(lit.length, uniformState._lightCapacity), physical, ownSH ? env : null);
-      wgpuWriteChangedFloats(device, gpuRes.envUniformBuffer, sh, 28, SCENE_WEBGPU_PROBE_SH_OFFSET);
-    }
-    words[18] = physical ? 1 : 0; words[19] = wgpuSyncEnvironmentProbes(uniformState, gpuRes, device, env.probes, ibl, encoder);
+    words[18] = physical ? 1 : 0; words[19] = wgpuSyncEnvironmentProbes(uniformState, gpuRes, device, env.probes, ibl, encoder); wgpuUploadEnvironmentSH(uniformState, gpuRes, device, env, !ibl.active && !envMap.active, physical);
     device.queue.writeBuffer(gpuRes.envUniformBuffer, 0, data);
   }
   // uploadShadowUniforms packs every slot's cascades (webgpu-shadows module).
@@ -3645,3 +3634,14 @@
 function wgpuFrameBGMatchesBase(d: any, gpuRes: any, u: any) { return !!(d && d[0] === gpuRes.frameBindGroupLayout && d[1] === gpuRes.lightGridState?.buffer && d[2] === gpuRes.linearSampler && d[3] === gpuRes.envMapSampler && d[4] === u.transmissionView); }
 function wgpuFrameBGMatchesIBL(d: any, i0: any, i1: any, i2: any, e: any, a0: any, a1: any) { return d[5] === i0 && d[6] === i1 && d[7] === i2 && d[8] === e && d[9] === a0 && d[10] === a1; }
 function wgpuCullTransformMeta(mesh: any, transforms: any, prev: any, wgsl: any, count: number, fpFn: any) { var ownedTransformRev = wgpuInstancedOwnedRevision(mesh, "transforms", transforms), gen = (prev && prev.generation) || 0; if (ownedTransformRev !== null && prev && prev.uploadedTransforms !== transforms) gen += 1; var fingerprint = ownedTransformRev !== null ? ("rev:" + gen + ":" + ownedTransformRev) : (fpFn && transforms && count > 0 ? fpFn(transforms, count) : null); var changed = fingerprint !== null ? (!prev || prev.uploadedFingerprint !== fingerprint) : (!prev || prev.uploadedTransforms !== transforms); return { prev, ownedTransformRev, gen, fingerprint, forceUpload: !wgsl && ownedTransformRev === null && !!prev && prev.uploadedTransforms === transforms && changed }; }
+// Environment.IBL.SphericalHarmonics lights the scene while neither image
+// lighting nor an environment map does. It shares the light probes' words.
+function wgpuUploadEnvironmentSH(uniformState: any, gpuRes: any, device: any, env: any, bare: boolean, physical: boolean) {
+  const want = bare && env.ibl?.sphericalHarmonics?.length >= 9;
+  if (!want && !uniformState._envSH) return;
+  uniformState._envSH = want;
+  const sh = uniformState._probeSH ||= wgpuRetainFloatUpload(new Float32Array(28));
+  const lights = uniformState._lights || [];
+  scenePackProbeSH(sh.data, lights, Math.min(lights.length, uniformState._lightCapacity), physical, want ? env : null);
+  wgpuWriteChangedFloats(device, gpuRes.envUniformBuffer, sh, 28, SCENE_WEBGPU_PROBE_SH_OFFSET);
+}

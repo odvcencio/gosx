@@ -158,6 +158,7 @@ declare var sceneEulerMatrixInto: any;
 declare var sceneEventSignalNamespace: any;
 declare var sceneFiniteNumber: any;
 declare var sceneGizmoTargetAnchor: any;
+declare var sceneGizmoForm: any;
 declare var sceneHTMLAnimated: any;
 declare var sceneHasActiveTransitions: any;
 declare var sceneInstancedGLBHydrationTemplates: any;

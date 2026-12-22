@@ -45,8 +45,8 @@ type Ocean struct {
 	Shoreline *OceanShoreline `json:"shoreline,omitempty"`
 	// ShorelineError is computed during normalization and is read-only: why
 	// Shoreline could not be baked, so the sea has no shore. The browser logs it.
-	ShorelineError string `json:"shorelineError,omitempty"`
-	Reflections *OceanReflections `json:"reflections,omitempty"`
+	ShorelineError string            `json:"shorelineError,omitempty"`
+	Reflections    *OceanReflections `json:"reflections,omitempty"`
 	// Spectrum switches the surface from the six-wave Gerstner sum to the
 	// spectral ocean. When it is set, WaveHeight, WaveLength and Speed are
 	// ignored (the spectrum defines height and length; time runs at 1x) and

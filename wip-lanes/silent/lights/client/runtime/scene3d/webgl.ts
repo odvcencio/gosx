@@ -740,12 +740,7 @@
     GLSL_RELIEF_SHADOW, "        vec3 radiance = lightColor * intensity * attenuation;",
     "        Lo += brdf * radiance * NdotL * shadow;",
     "        specularRadiance += specular * radiance * NdotL * shadow;",
-    "    }",
-    "    if (u_areaCount > 0) {",
-    "        vec3 areaSpecular;",
-    "        Lo += gosxAreaLights(v_worldPosition, N, V, frontAlbedo * (1.0 - metalness), back, roughness, F0, F90, viewDepth, areaSpecular);",
-    "        specularRadiance += areaSpecular;",
-    "    }",
+    "    }", "    if (u_areaCount > 0) { vec3 areaSpecular; Lo += gosxAreaLights(v_worldPosition, N, V, frontAlbedo * (1.0 - metalness), back, roughness, F0, F90, viewDepth, areaSpecular); specularRadiance += areaSpecular; }",
     "",
     // Environment lighting: assetpipe split-sum IBL, legacy equirectangular
     // reflection, then the hemisphere fallback. All inputs here are linear;
@@ -4948,7 +4943,7 @@
     const hasDetail = raw.includes("u_detailAtlas");
     const hasLobes = raw.includes("#define GOSX_PBR_LOBE_MAPS 1");
     const hdrOK = scenePBRHDRIBLAvailable(gl, hasDetail) && (!hasLobes || scenePBRMaxTextureUnits(gl) >= scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, true));
-    return sceneWebGLAreaLightSource(gl, raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0")));
+    return (typeof sceneWebGLAreaLightSource === "function" ? sceneWebGLAreaLightSource : (_gl: any, s: string) => s)(gl, raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0")));
   }
 
   function sceneWebGLClusteredPBRFragment(source: any) {
@@ -7909,9 +7904,7 @@
       scenePBRUploadExposure(gl, u, bundle.environment, frameLinear);
       scenePBRUploadLights(gl, u, bundle.lights, bundle.environment, _frameLightsHash);
       scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices);
-      const shadowLights = sceneWebGLShadowLights(bundle);
-      scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, shadowLights, bundle.environment, textureCache);
-      sceneWebGLUploadAreaLights(gl, u, bundle.environment, shadowLightIndices, shadowLights);
+      const shadowLights = sceneWebGLShadowLights(bundle); scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, shadowLights, bundle.environment, textureCache); sceneWebGLUploadAreaLights(gl, u, bundle.environment, shadowLightIndices, shadowLights);
     }
 
     function render(bundle: any, viewport: any, frameMeta: any) {
@@ -8272,8 +8265,7 @@
       scenePBRCompositePass(gl, frameMeta, renderTarget);
       // Crowds and translucent meshes select their own programs. Water and
       // the composite pass may have overwritten the material texture units.
-      window.__gosx_scene3d_crowd_api?.webgl(gl, Object.assign({ proj: projMatrix, time: bundle.timeSeconds }, extraCfg));
-      window.__gosx_scene3d_hair_sss_wgpu_api?.drawHairWebGL?.(gl, { config: bundle.environment?.hairSSS, lights: bundle.lights, viewProj: viewProjMatrix, eye: cam, linear: frameLinear, frame: bundle._gosxUBOFrameMeta, program });
+      window.__gosx_scene3d_crowd_api?.webgl(gl, Object.assign({ proj: projMatrix, time: bundle.timeSeconds }, extraCfg)); window.__gosx_scene3d_hair_sss_wgpu_api?.drawHairWebGL?.(gl, { config: bundle.environment?.hairSSS, lights: bundle.lights, viewProj: viewProjMatrix, eye: cam, linear: frameLinear, frame: bundle._gosxUBOFrameMeta, program });
       if (bundle.environment && bundle.environment.ocean || scenePBRHasComposite(frameMeta)) textureCache._sceneTextureEpoch++;
 
       if (transmissionSettings.screen) { transmissionResources.capture(renderTarget); sceneWebGLSyncEngineTextures(textureCache, null, transmissionResources); }

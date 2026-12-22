@@ -132,7 +132,9 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
     sceneShaderWarmups.set(mount, state);
     if (typeof mount.addEventListener === "function") {
       state.readyHandler = function() {
-        if (sceneShaderWarmups.get(mount) !== state || state.phase === "ready" || !state.currentBundle) return;
+        // A chunk that finished loading raises this event too: a batch no
+        // renderer has taken is not done.
+        if (sceneShaderWarmups.get(mount) !== state || state.phase === "ready" || !state.currentBundle?.taken) return;
         state.cursor += state.currentBatchSize;
         state.currentBatchSize = 0;
         state.currentBundle = null;
@@ -159,8 +161,9 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
     // Two batches of one size must not share a variant key.
     state.currentBundle.prepared.pipelineVariantHash += ":" + state.cursor;
     state.currentBundle.warmupState = state;
+    // WebGPU lays every draw out for the richest listed material.
+    state.currentBundle.listedMaterials = state.plan.map((entry: any) => sceneObjectMaterialProfile(entry.material || {}));
   }
-  console.warn("DBG step", state.cursor, state.plan.length, state.backend, JSON.stringify(state.currentBundle.postEffects));
   sceneShaderWarmupPublish(mount, state, sceneShaderWarmupCounts(renderer));
   sceneShaderWarmupPoll(state);
   return state.currentBundle;
@@ -174,7 +177,6 @@ function sceneShaderWarmupFinish(meta: any, outcome: any): any {
   const state = meta && meta.warmup && meta.warmup.warmupState;
   if (!state || state.phase === "ready") return outcome;
   const counts = sceneShaderWarmupCounts(state.renderer);
-  console.warn("DBG finish", String(outcome), counts.pending);
   if (outcome === "submitted" && !counts.pending) {
     state.cursor += state.currentBatchSize;
     state.currentBatchSize = 0;

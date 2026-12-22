@@ -2294,6 +2294,11 @@
   // Points supply position, size and color at stride 32. Compute particles
   // read storage by instance index. Both bind PointsUniforms in group 2.
 
+  // Selective bloom adds a specular attachment, which an authored shader leaves empty.
+  function wgpuParticleTargets(pipeState: any, blendMode: any): any[] {
+    const color = { format: pipeState.targetFormat, blend: wgpuBlendState(blendMode) };
+    return pipeState.selectiveBloom ? [color, { format: "rgba16float", writeMask: 0 }] : [color];
+  }
   function wgpuAuthoredSource(entry: any, key: string) {
     var source = entry[key];
     return typeof source === "string" ? source : "";
@@ -2337,8 +2342,7 @@
       label: "gosx-" + tag + blendMode,
       layout: isParticle ? drawState.pointsAuthoredStoragePipelineLayout : drawState.pointsAuthoredVertexPipelineLayout,
       vertex: { module: vertMod, entryPoint: vertEntry, buffers: isParticle ? [] : WGPU_POINTS_INSTANCE_VERTEX_LAYOUT },
-      // Selective bloom adds a specular attachment, which an authored shader leaves empty.
-      fragment: { module: fragMod, entryPoint: "fragmentMain", targets: [{ format: drawState.pipeState.targetFormat, blend: wgpuBlendState(blendMode) }, ...(drawState.pipeState.selectiveBloom ? [{ format: "rgba16float", writeMask: 0 }] : [])] },
+      fragment: { module: fragMod, entryPoint: "fragmentMain", targets: wgpuParticleTargets(drawState.pipeState, blendMode) },
       primitive: { topology: "triangle-list" },
       multisample: { count: Math.max(1, Math.floor(drawState.pipeState.activeSampleCount || 1)) },
       depthStencil: { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" },

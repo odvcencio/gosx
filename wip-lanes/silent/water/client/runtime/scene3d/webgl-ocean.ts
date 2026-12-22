@@ -174,7 +174,7 @@ function createSceneOceanWebGLRenderer(gl: any, textureCache: any, placeholder: 
   const fragment = scenePBRCompileShader(gl, gl.FRAGMENT_SHADER,
     fragmentSource.replace("//GOSX_SKY_PHYSICAL", sceneSkyPhysicalSource("glsl"))
       .replace("//GOSX_REFLECTION", reflections ? sceneOceanReflectGLSL() : "")
-      .replace("//GOSX_CLOUD_SOURCE", (clouds ? sceneOceanCloudGLSL() : "") + window.__gosx_scene3d_ocean_mask.glsl)
+      .replace("//GOSX_CLOUD_SOURCE", (clouds ? sceneOceanCloudGLSL() : "") + (window.__gosx_scene3d_ocean_mask?.glsl || "bool oceanMasked(vec3 w) { return false; }"))
       .replace("//GOSX_CLOUD_REFLECT", clouds ? "vec4 cloud = gosxClouds(d,u_cloud[13].xyz,u_cloud[11],u_cloud[12],u_cloud[14].xyz,u_cloud[15].xyz,u_cloud[9].xyz); base = base*(1.-cloud.a)+cloud.rgb;" : "")
       .replace("//GOSX_REFLECTION_LOOKUP", reflections ? "refl = oceanGeometryReflection(v_w, normalize(R), N, rough, refl);" : "")
       .replace("//GOSX_SUN_PATH", reflections ? "spec = mix(spec, oceanSunPath(N,H,L,V,rough,sunCol), 0.35);" : ""));
@@ -192,7 +192,7 @@ function createSceneOceanWebGLRenderer(gl: any, textureCache: any, placeholder: 
       if (!uniforms) return "unavailable";
       const env = opts.environment, ocean = env.ocean;
       sceneOceanUniformData(ocean, env, opts.camera, opts.timeSeconds, opts.linear, opts.quality, data);
-      if (!fft) window.__gosx_scene3d_ocean_drift.apply(opts.mount, ocean, opts.timeSeconds, data);
+      if (!fft) window.__gosx_scene3d_ocean_drift?.apply(opts.mount, ocean, opts.timeSeconds, data);
       sceneMat4MultiplyInto(viewProj, opts.proj, opts.view);
       let bathymetry = placeholder, state = "surface";
       if (ocean.bathymetry && ocean.bathymetry.src) {
@@ -208,7 +208,7 @@ function createSceneOceanWebGLRenderer(gl: any, textureCache: any, placeholder: 
       if (clouds) sceneOceanCloudWebGL(gl, program, opts, cloudData);
       scenePBRBindTexture(gl, 0, bathymetry, gl.TEXTURE_2D);
       gl.uniform1i(uniforms.bathymetry, 0);
-      if (fft) fft.bind(gl, program); window.__gosx_scene3d_ocean_mask.bindWebGL(gl, program, ocean, opts.bundle);
+      if (fft) fft.bind(gl, program); window.__gosx_scene3d_ocean_mask?.bindWebGL(gl, program, ocean, opts.bundle);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);

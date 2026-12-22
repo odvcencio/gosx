@@ -83,7 +83,7 @@ function wgpuShadowAuthoredSurface(drawState: any, device: any, pass: any, mater
     const layouts = [pipeState.shadowBindGroupLayout, values];
     if (variant.groupLayout) layouts.push(variant.groupLayout);
     const source = sceneWebGPUSelenaSurfaceVertex(wgpuShadowAuthoredVertexSource(instanced), material);
-    const fragment = instanced || cutout ? { module: device.createShaderModule({ label: "gosx-shadow-surface-frag", code: wgpuShadowAuthoredFragmentSource(material, instanced, cutout) }), entryPoint: "fragmentMain", targets: [], constants: variant.constants?.fragment } : null;
+    const fragment = instanced || cutout ? { module: device.createShaderModule({ label: "gosx-shadow-surface-frag", code: wgpuShadowAuthoredFragmentSource(material, instanced, cutout) }), entryPoint: "fragmentMain", targets: [] as any[], constants: variant.constants?.fragment } : null;
     record = { values, entries, pipeline: wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-shadow-surface",
       layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
@@ -197,6 +197,34 @@ function wgpuDrawAuthoredShadowInstances(drawState: any, device: any, pass: any,
   pass.setVertexBuffer(3, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transforms));
   wgpuDrawInstancedGeometry(drawState, device, pass, geom, count);
   return true;
+}
+
+// Environment.Terrain casts too. Its mesh is in world space, so it draws with
+// the light's own matrix and the static depth program.
+function wgpuShadowGround(drawState: any, bundle: any): any {
+  const ir = bundle.environment?.terrain;
+  return ir && drawState.terrainResources ? window.__gosx_scene3d_terrain_api?.shadowMesh(drawState.terrainResources, ir) || null : null;
+}
+
+function wgpuDrawShadowGround(drawState: any, device: any, pass: any, pipeline: any, bundle: any, shadowBG: any, offset: number): number {
+  const mesh = wgpuShadowGround(drawState, bundle);
+  if (!mesh) return 0;
+  if (mesh.device !== device) {
+    const buffer = (data: any, usage: number) => {
+      const out = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(out, 0, data);
+      return out;
+    };
+    mesh.device = device;
+    mesh.vertexBuffer = buffer(mesh.positions, GPUBufferUsage.VERTEX);
+    mesh.indexBuffer = buffer(mesh.indices, GPUBufferUsage.INDEX);
+  }
+  pass.setPipeline(wgpuRequirePipeline(pipeline));
+  pass.setBindGroup(0, shadowBG, [offset]);
+  pass.setVertexBuffer(0, mesh.vertexBuffer);
+  pass.setIndexBuffer(mesh.indexBuffer, "uint32");
+  pass.drawIndexed(mesh.indices.length);
+  return 1;
 }
 
 // An authored shape may move every frame: a cached map that holds one is stale

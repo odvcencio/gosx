@@ -844,10 +844,11 @@ type InstancedMesh struct {
 	// CullRadius is the radius of one instance, before its scale, that culling
 	// tests against the view. 0 takes it from the geometry.
 	CullRadius float64
-	// CullBackend chooses where instances are culled: "webgpu" (the default,
-	// a compute pass where WebGPU runs, else the CPU), "cpu" (on the CPU on every
-	// backend; the authored kernel does not run) or "none" (every instance is
-	// drawn). Validation reports any other name.
+	// CullBackend chooses where instances are culled: "webgpu" or "elio" (the default: a
+	// compute pass on WebGPU; WebGL2 culls on the CPU only a batch with a
+	// CullKernelWGSL), "cpu" (on the CPU on both; the authored kernel does not
+	// run) or "none" (every instance is drawn). Validation reports any other
+	// name. Props.GPUDriven batches are culled by the GPU-driven path.
 	CullBackend string
 	// MaterialAnims animates this instanced mesh's material uniforms over
 	// time. See Mesh.MaterialAnims.

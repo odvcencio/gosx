@@ -520,8 +520,6 @@
         "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/webgl-frame.ts",
         "../runtime/scene3d/webgl.ts",
-        "../runtime/scene3d/ocean-drift.ts",
-        "../runtime/scene3d/ocean-mask.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
         "../runtime/scene3d/webgl-atmosphere.ts",
@@ -600,8 +598,6 @@
         "../runtime/scene3d/webgpu-textures.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
-        "../runtime/scene3d/ocean-drift.ts",
-        "../runtime/scene3d/ocean-mask.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
         "../runtime/scene3d/webgpu-reflect.ts",
         "../runtime/scene3d/webgpu-atmosphere.ts",
@@ -833,10 +829,18 @@
       ]
     },
     {
-      "name": "bootstrap-feature-scene3d-webgl-water.js",
+      "name": "bootstrap-feature-scene3d-water-surface.js",
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/water-common.ts",
+        "../runtime/scene3d/ocean-drift.ts",
+        "../runtime/scene3d/ocean-mask.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgl-water.js",
+      "sourceMap": "debug-only",
+      "sources": [
         "../runtime/scene3d/webgl-water.ts"
       ]
     },
@@ -844,7 +848,6 @@
       "name": "bootstrap-feature-scene3d-webgpu-water.js",
       "sourceMap": "debug-only",
       "sources": [
-        "../runtime/scene3d/water-common.ts",
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts"
       ]

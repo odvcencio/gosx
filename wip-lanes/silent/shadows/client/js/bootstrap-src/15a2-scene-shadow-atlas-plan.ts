@@ -14,17 +14,57 @@ function sceneShadowAtlasSize(size: number): number {
 // index, or null when no atlas is needed. A casting point light needs one.
 // Unless the scene asked for the atlas, the first directional or spot caster
 // keeps its own map, which has the cascades and the static layer.
+// The lights of the volumetric fog, in one shape for both backends: the fog's
+// own list, else the scene's lights. caster names the shadow atlas entry that
+// shadows a light (0 for none). The fog's own lights get entries behind the
+// scene's lights.
+function sceneFogLights(fog: any, lights: any): any[] {
+  const scene = Array.isArray(lights) ? lights : [];
+  if (Array.isArray(fog?.lights) && fog.lights.length) {
+    let next = scene.length;
+    return fog.lights.slice(0, 64).map((light: any) => Object.assign({}, light, { caster: light?.castShadow ? ++next : 0 }));
+  }
+  const out: any[] = [];
+  for (let i = 0; i < scene.length && out.length < 64; i++) {
+    const l = scene[i];
+    const kind = typeof l?.kind === "string" ? l.kind.toLowerCase() : "point";
+    if (!l || (kind !== "point" && kind !== "spot" && kind !== "directional")) continue;
+    const color = typeof sceneColorRGBA === "function" ? sceneColorRGBA(l.color, [1, 1, 1, 1]) : [1, 1, 1];
+    out.push({ kind, position: [sceneNumber(l.x, 0), sceneNumber(l.y, 0), sceneNumber(l.z, 0)],
+      direction: [sceneNumber(l.directionX, 0), sceneNumber(l.directionY, -1), sceneNumber(l.directionZ, 0)],
+      // Authored colours are sRGB; the fog is lit in linear light.
+      color: [0, 1, 2].map((c) => Math.pow(Math.max(0, Number(color[c]) || 0), 2.2)),
+      intensity: Math.min(1000, Math.max(0, sceneNumber(l.intensity, 1))), range: Math.min(2000, Math.max(0.1, sceneNumber(l.range, 25))),
+      spotAngle: Math.min(Math.PI, Math.max(0.05, sceneNumber(l.angle, Math.PI * 0.25))), caster: l.castShadow ? i + 1 : 0 });
+  }
+  return out;
+}
+
+// The scene's lights followed by the fog's own casting lights, and whether the
+// fog needs atlas tiles for any of its local lights.
+function sceneShadowAtlasFogLights(bundle: any): { lights: any[]; local: boolean } {
+  const lights = Array.isArray(bundle?.lights) ? bundle.lights : [], fog = bundle?.environment?.volumetricFog;
+  if (!fog || fog.enabled === false) return { lights, local: false };
+  const cast = sceneFogLights(fog, lights).filter((light) => light.caster && light.kind !== "directional");
+  const own = (Array.isArray(fog.lights) ? fog.lights : []).filter((light: any) => light?.castShadow).map((light: any) => {
+    const at = light.position || [], to = light.direction || [0, -1, 0];
+    return { kind: light.kind || "point", x: at[0] || 0, y: at[1] || 0, z: at[2] || 0, directionX: to[0] || 0, directionY: to[1] || 0, directionZ: to[2] || 0,
+      range: light.range || 25, angle: light.spotAngle || Math.PI / 4, castShadow: true };
+  });
+  return { lights: own.length ? lights.concat(own) : lights, local: cast.length > 0 };
+}
+
 function sceneShadowAtlasLights(bundle: any): any[] | null {
-  const lights = Array.isArray(bundle?.lights) ? bundle.lights : [];
+  const { lights, local } = sceneShadowAtlasFogLights(bundle);
   let points = 0, others = 0, primary = -1;
   for (let i = 0; i < lights.length; i++) {
     const light = lights[i];
     if (!light?.castShadow) continue;
     const kind = String(light.kind || "").toLowerCase();
     if (kind === "point") points++;
-    else if (kind === "directional" || kind === "spot") { others++; if (primary < 0) primary = i; }
+    else if (kind === "directional" || kind === "spot") { others++; if (primary < 0 && !(local && kind === "spot")) primary = i; }
   }
-  if (!points && !(bundle.shadowAtlas && others > 2)) return null;
+  if (!points && !local && !(bundle.shadowAtlas && others > 2)) return null;
   return bundle.shadowAtlas ? lights : lights.map((light: any, i: number) => i === primary ? null : light);
 }
 

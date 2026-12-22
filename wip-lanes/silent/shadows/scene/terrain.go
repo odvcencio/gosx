@@ -67,7 +67,9 @@ type Terrain struct {
 	// switch from top-down to triplanar projection so cliffs do not stretch.
 	// Zero means 35. A negative value keeps top-down projection everywhere.
 	TriplanarSlope float64
-	// CastShadow and ReceiveShadow default to true.
+	// CastShadow draws the ground into the shadow maps, so hills shade what
+	// lies behind them. ReceiveShadow lets shadows fall on the ground. Both
+	// default to true.
 	CastShadow    *bool
 	ReceiveShadow *bool
 }

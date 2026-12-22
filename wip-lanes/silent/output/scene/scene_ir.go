@@ -4408,6 +4408,9 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 			}
 		}
 	}
+	if ir.Environment.TAAU.IsEnabled() {
+		seen[capability.FeatureTemporalUpscale] = true
+	}
 	if sceneIRUsesMipStreaming(ir) {
 		seen[capability.FeatureMipStreaming] = true
 	}

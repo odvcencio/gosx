@@ -1297,3 +1297,46 @@ test("Scene3D governor settings and rung budgets reach the quality state", () =>
   assert.deepEqual([ladder[0].computeBudgetScale, ladder[0].pointBudgetScale, ladder[0].auxiliaryScale, ladder[0].msaaSampleCap, ladder[0].selectiveSpecular], [1e-30, 1e-30, 0.5, 2, false]);
   assert.deepEqual([ladder[1].computeBudgetScale, ladder[1].pointBudgetScale, ladder[1].auxiliaryScale, ladder[1].msaaSampleCap], [1, 1, 1, undefined]);
 });
+
+// Loads one top-level function of a runtime source into its own realm.
+function runtimeFunctions(text: string, names: string[], scope: Record<string, any>) {
+  const fs = require("node:fs"), ts = require("../runtime/node_modules/typescript");
+  const source = ts.transpileModule(/\.ts$/.test(text) ? fs.readFileSync(path.join(__dirname, "..", text), "utf8") : text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = vm.createContext(scope);
+  for (const name of names) {
+    const match = new RegExp(`\\n([ \\t]*)function ${name}\\([\\s\\S]*?\\n\\1\\}`).exec(source);
+    assert.ok(match, name);
+    vm.runInContext(match![0], context);
+  }
+  return context as any;
+}
+
+test("Scene3D quality, environment and curve settings act where they are read", () => {
+  const webgl = runtimeFunctions(require("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgl"), ["sceneWebGLShadowHeld", "sceneWebGLPostSamples", "sceneWebGLSpecularUnsupported"], { scenePBRPostSamples: new Map([["gl", 4]]) });
+  for (const [cadence, want] of [[0, 8], [1, 8], [3, 3], [100, 1]]) {
+    const slot = {};
+    let drawn = 0;
+    for (let frame = 0; frame < 8; frame++) if (!webgl.sceneWebGLShadowHeld(slot, cadence)) drawn++;
+    assert.equal(drawn, want, `shadow redraws in 8 frames at cadence ${cadence}`);
+  }
+  for (const [args, want] of [[[null, false, {}], 4], [[[1], false, {}], 1], [[null, true, {}], 1], [[null, false, { postFXSuppressed: true }], 1]] as const) {
+    assert.equal(webgl.sceneWebGLPostSamples("gl", ...args), want, JSON.stringify(args));
+  }
+  const gl = { getExtension: () => ({}) };
+  assert.equal(webgl.sceneWebGLSpecularUnsupported(gl, {}), false);
+  assert.equal(webgl.sceneWebGLSpecularUnsupported(gl, { qualityOptions: { selectiveSpecular: false } }), true);
+
+  const core = runtimeFunctions("js/bootstrap-src/10-runtime-scene-core.ts", ["sceneEnvironmentPostEffects"], { sceneNumber: (v: unknown, f: number) => Number.isFinite(Number(v)) && v != null ? Number(v) : f });
+  const passes = (effects: any[], environment: any) => JSON.parse(JSON.stringify(core.sceneEnvironmentPostEffects(effects, environment)));
+  const lowered = { kind: "toneMapping", mode: "aces", exposure: 1, environment: true };
+  assert.deepEqual(passes([lowered], { toneMapping: "reinhard", exposure: 2 }), [{ ...lowered, mode: "reinhard", exposure: 2 }]);
+  assert.deepEqual(passes([{ kind: "toneMapping", mode: "aces" }], { toneMapping: "reinhard" }), [{ kind: "toneMapping", mode: "aces" }], "an authored pass keeps its values");
+  assert.deepEqual(passes([], { toneMapping: "agx" }), [{ kind: "toneMapping", mode: "agx", exposure: 1 }]);
+  assert.deepEqual(passes([], { toneMapping: "aces" }), []);
+
+  const warnings: string[] = [];
+  const optics = runtimeFunctions("runtime/scene3d/optics-tonemap-bridge.ts", ["reportUnknownOpticsCurve"], { unknownOpticsCurves: new Set(), console: { warn: (m: string) => warnings.push(m) } });
+  for (const name of ["agx", "PBR_Neutral", "", "vivid", "vivid"]) optics.reportUnknownOpticsCurve(name);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /vivid/);
+});

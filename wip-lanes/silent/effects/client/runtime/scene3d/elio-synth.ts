@@ -1476,7 +1476,7 @@ interface ElioSynthMaterialsResult {
   }
 
   function fillTextures(target: any, cache: Map<string, any> | undefined, config: any): void {
-    if (!target || !cache || !config) return;
+    if (!target || !cache || !config?.enabled) return;
     let signature = "";
     let recipes: Record<string, any> | null = null;
     let filler = fillers.get(target);
@@ -1504,6 +1504,7 @@ interface ElioSynthMaterialsResult {
 
   function webGPUFiller(device: any): any {
     const synth = createSynthesizer(device, { maxCacheEntries: 16 });
+    const replaced: any[] = [];
     return {
       fill(record: any, recipe: any, config: any): void {
         const options = synthOptions(config, true);
@@ -1523,10 +1524,10 @@ interface ElioSynthMaterialsResult {
         }
         device.queue.submit([encoder.finish()]);
         // Bind groups of this frame can still hold the placeholder.
-        if (record.texture) record.generation?.retiredTextures?.push(record.texture);
+        if (record.texture) replaced.push(record.texture);
         Object.assign(record, { texture, view: texture.createView(), levels: set.mipLevelCount, colorSpace: role === 2 ? "srgb" : "linear" });
       },
-      dispose: () => synth.dispose(),
+      dispose: () => { for (const texture of replaced.splice(0)) texture.destroy(); synth.dispose(); },
     };
   }
 

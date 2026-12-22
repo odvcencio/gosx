@@ -178,8 +178,13 @@ func TestScene3DWarmupCounts(t *testing.T) {
 		post("motion blur", scene.MotionBlur{}),
 		post("taa", scene.TAA{}),
 		post("grain", scene.Grain{}),
-		post("decals", scene.Decals{Materials: []scene.DecalMaterial{{Name: "m"}}, Items: []scene.ProjectedDecal{{Material: "m", Position: scene.Vector3{Y: -0.9}, Size: scene.Vector3{X: 2, Y: 2, Z: 1}}}}),
+		post("decals", floorDecals()),
 	}
+	// A decal added at run time draws only once its chunk is on the page, which
+	// a listed depth effect arranges.
+	decals := &cases[len(cases)-1]
+	decals.cold = &scene.ShaderWarmup{PostEffects: []string{"motionBlur"}}
+	decals.warm.PostEffects = decals.cold.PostEffects
 	for _, backend := range []string{"webgl", "webgpu"} {
 		t.Run(backend, func(t *testing.T) {
 			for _, c := range cases {
@@ -193,21 +198,21 @@ type warmCase struct {
 	name    string
 	effects []scene.PostEffect // the chain from the start
 	warm    *scene.ShaderWarmup
+	cold    *scene.ShaderWarmup // the list of the page compared against
 	later   scene.Props
 }
 
 func (c warmCase) run(t *testing.T, backend string) {
 	initial := warmScene(c.effects)
-	cold := openCompileScene(t, backend, initial)
+	unlisted := initial
+	unlisted.ShaderWarmup = c.cold
+	cold := openCompileScene(t, backend, unlisted)
 	if made := cold.apply(t, initial, c.later); len(made) == 0 {
 		t.Fatal("the additions compile nothing even without a warm-up")
 	}
 	listed := initial
 	listed.ShaderWarmup = c.warm
 	warmed := openCompileScene(t, backend, listed)
-	var state string
-	warmed.browser.eval(t, `(() => { const m = document.getElementById("setting"); return Array.from(m.attributes).filter((a) => a.name.includes("shaders")).map((a) => a.name + "=" + a.value).join(" "); })()`, &state)
-	t.Log(state, "\n"+strings.Join(warmed.settle(t), "\n"))
 	if made := warmed.apply(t, initial, c.later); len(made) != 0 {
 		t.Errorf("the warm-up left %d compiles for later:\n%s", len(made), strings.Join(made, "\n"))
 	}
@@ -292,7 +297,9 @@ func TestScene3DPipelineIDBCache(t *testing.T) {
 func TestScene3DWarmupDecalColours(t *testing.T) {
 	lit := func(colour string) scene.Props {
 		p := warmScene([]scene.PostEffect{floorDecals()})
-		p.Environment.AmbientColor, p.Environment.AmbientIntensity = colour, 1
+		p.Environment.AmbientColor, p.Environment.AmbientIntensity = colour, 0.8
+		// No sun: it would light the white decal past the ambient colour.
+		p.Graph = scene.NewGraph(scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 8, Height: 0.2, Depth: 8}, Position: scene.Vector3{Y: -1}, Material: scene.StandardMaterial{Color: "#808080", Roughness: 0.8}})
 		return p
 	}
 	runSettingCases(t, []settingCase{
@@ -317,7 +324,7 @@ func TestScene3DWarmupDecalPools(t *testing.T) {
 		names[i] = fmt.Sprintf("pool%d", i)
 	}
 	pool := scene.NewDecalPool(scene.DecalPoolConfig{Name: names[8], Capacity: 1})
-	pool.Spawn(scene.DecalSpawn{Position: scene.Vector3{X: 1.4, Y: -0.9, Z: 1}, Normal: scene.Vector3{Y: 1}, Size: scene.Vector3{X: 1.4, Y: 1.4, Z: 1}})
+	pool.Spawn(scene.DecalSpawn{Position: scene.Vector3{X: 1.8, Y: -0.9}, Normal: scene.Vector3{Y: 1}, Size: scene.Vector3{X: 1.4, Y: 1.4, Z: 1}})
 	records, err := json.Marshal(pool.Records())
 	if err != nil {
 		t.Fatal(err)

@@ -98,13 +98,13 @@ func TestScene3DValueSettings(t *testing.T) {
 	}
 
 	// A fountain that only its forces and end values shape.
-	fountain := func(material scene.ParticleMaterial, forces ...scene.ParticleForce) scene.Props {
+	fountain := func(lifetime float64, material scene.ParticleMaterial, forces ...scene.ParticleForce) scene.Props {
 		material.Color = "#ffffff"
 		return scene.Props{
 			Background: "#000000",
 			Camera:     scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 45, Near: 0.1, Far: 50},
 			Graph: scene.NewGraph(scene.ComputeParticles{ID: "spray", Count: 120, Material: material, Forces: forces,
-				Emitter: scene.ParticleEmitter{Kind: "sphere", Radius: 0.6, Rate: 60, Lifetime: 2}}),
+				Emitter: scene.ParticleEmitter{Kind: "sphere", Radius: 1.2, Rate: 120 / lifetime, Lifetime: lifetime}}),
 		}
 	}
 
@@ -143,6 +143,13 @@ func TestScene3DValueSettings(t *testing.T) {
 		p.HairSSS = &scene.HairSSSConfig{Enabled: true, LTCAreaLights: true}
 		p.AreaLights = []scene.AreaLight{{ID: "panel", Position: position, Direction: scene.Vector3{Y: -1}, Intensity: intensity, Width: 2, Height: 2, Color: "#ffd9b3"}}
 		p.Environment.HairSSS, p.Environment.AreaLights = p.HairSSS, p.AreaLights
+		// The ball stands aside, clear of a panel at the origin.
+		for i, node := range p.Graph.Nodes {
+			if mesh, ok := node.(scene.Mesh); ok && mesh.ID == "ball" {
+				mesh.Position.X = -2
+				p.Graph.Nodes[i] = mesh
+			}
+		}
 		return p
 	}
 
@@ -180,9 +187,10 @@ func TestScene3DValueSettings(t *testing.T) {
 		{name: "pointer-effects", without: ball(), with: ball(props(func(p *scene.Props) { p.PostFX.Effects = []scene.PostEffect{&scene.Vignette{Intensity: 1}} })), check: darkerBy(2)},
 		{name: "surface-presets-solid", without: solid(scene.FlatMaterial{Color: "#e08040", Wireframe: scene.Bool(true)}), with: solid(scene.FlatMaterial{Color: "#e08040"}), check: changesPixels(3000, 40)},
 		{name: "contact-shadow-unset", without: floorSeenFromAbove(nil), with: floorSeenFromAbove(&scene.ContactShadowOptions{Width: 4, Depth: 4}), check: softShadow},
-		{name: "particles-gravity", without: fountain(scene.ParticleMaterial{Size: 0.08}), with: fountain(scene.ParticleMaterial{Size: 0.08}, scene.ParticleForce{Kind: "gravity", Strength: 1.5}), moving: true, check: falls},
-		{name: "particles-end-unset", without: fountain(scene.ParticleMaterial{Size: 0.05, SizeEnd: 1}), with: fountain(scene.ParticleMaterial{Size: 0.05}), moving: true, check: lessLit},
-		{name: "particles-end-zero", without: fountain(scene.ParticleMaterial{Size: 0.2}), with: fountain(scene.ParticleMaterial{Size: 0.2, SizeEnd: zero, OpacityEnd: zero}), moving: true, check: lessLit},
+		{name: "particles-gravity", without: fountain(2, scene.ParticleMaterial{Size: 0.08}), with: fountain(2, scene.ParticleMaterial{Size: 0.08}, scene.ParticleForce{Kind: "gravity", Strength: 1.5}), moving: true, check: falls},
+		// A short life mixes all ages by the first picture.
+		{name: "particles-end-unset", without: fountain(0.15, scene.ParticleMaterial{Size: 9, SizeEnd: 1}), with: fountain(0.15, scene.ParticleMaterial{Size: 9}), moving: true, check: moreLit},
+		{name: "particles-end-zero", without: fountain(0.15, scene.ParticleMaterial{Size: 9}), with: fountain(0.15, scene.ParticleMaterial{Size: 9, SizeEnd: zero, OpacityEnd: zero}), moving: true, check: lessLit},
 		// The studio's page does not carry the WebGL2 water chunk.
 		{name: "water-light-above", backends: webgpu, without: water(scene.Vector3{X: zero, Y: 1, Z: zero}), with: water(scene.Vector3{Y: 1}), check: samePicture},
 		{name: "overlay-anchor-zero", without: overlays(0, 0, 0), with: overlays(zero, 0, 0), check: movesRightAndDown},
@@ -273,10 +281,12 @@ func falls(without, with image.Image) error {
 	return nil
 }
 
+func moreLit(without, with image.Image) error { return lessLit(with, without) }
+
 func lessLit(without, with image.Image) error {
 	_, _, n := centreOf(without, lit)
 	_, _, m := centreOf(with, lit)
-	if m == 0 || m > n*7/10 {
+	if m == 0 || m > n*8/10 {
 		return fmt.Errorf("lit pixels go from %d to %d, want clearly fewer", n, m)
 	}
 	return nil

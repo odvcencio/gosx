@@ -113,6 +113,9 @@ changes. A page that does not use Go can fill the same object: `{data: Float32Ar
 `scene.DecalRecordStride` (20) floats per decal. `DecalPool.Records()` returns the same layout for a worker or a
 test.
 
+A scene draws at most 8192 decals, fixed and pooled together, from any number
+of pools; the rest are dropped with a console warning.
+
 A full pool recycles the oldest decal immediately, without a fade. Size the pool so recycling happens far from the
 camera or after the fade.
 

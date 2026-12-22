@@ -2238,6 +2238,30 @@
     return uri;
   }
 
+  // The base colour transform is baked into the UVs, which every map shares. A
+  // map whose own transform differs gets uvRelative, the matrix that undoes the
+  // baked one and applies its own, as rows [m00, m01, m02, m10, m11, m12].
+  function gltfRelativeTransforms(descriptors: any, uvInfo: any, base: any, normalTiling: any) {
+    const b = base || { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 };
+    const det = b.m00 * b.m11 - b.m01 * b.m10;
+    if (!det) return;
+    const i00 = b.m11 / det, i01 = -b.m01 / det, i10 = -b.m10 / det, i11 = b.m00 / det;
+    const i02 = -(i00 * b.m02 + i01 * b.m12), i12 = -(i10 * b.m02 + i11 * b.m12);
+    for (const slot in descriptors) {
+      const own = descriptors[slot].uvTransform?.matrix;
+      if (slot === "baseColor" || (slot === "normal" && normalTiling)) continue;
+      // Maps on the second UV set are not baked, and are not moved.
+      if (uvInfo.secondary >= 0 && uvInfo.sets[slot] === uvInfo.secondary) {
+        if (own) console.warn("[gosx] glTF texture transform on the second UV set is not applied:", slot);
+        continue;
+      }
+      const m = own || { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 };
+      const r = [m.m00 * i00 + m.m01 * i10, m.m00 * i01 + m.m01 * i11, m.m00 * i02 + m.m01 * i12 + m.m02,
+        m.m10 * i00 + m.m11 * i10, m.m10 * i01 + m.m11 * i11, m.m10 * i02 + m.m11 * i12 + m.m12];
+      if ([1, 0, 0, 0, 1, 0].some((v, i) => Math.abs(r[i] - v) > 1e-6)) descriptors[slot].uvRelative = r;
+    }
+  }
+
   type GLTFMaterial = ReturnType<typeof gltfDefaultPBRMaterial> & Record<string, unknown>;
   function gltfExtractMaterial(gltf: any, materialIndex: any, binaryBuffer: any): GLTFMaterial {
     if (materialIndex == null || !gltf.materials || materialIndex >= gltf.materials.length) {
@@ -2380,7 +2404,8 @@
     if (gltfExtension(mat, "KHR_materials_unlit")) record.unlit = true;
     var uvMatrix = gltfTextureTransformMatrix(pbr.baseColorTexture);
     var normalTransform = !uvMatrix && gltfExtension(mat.normalTexture, "KHR_texture_transform");
-    if (normalTransform && Array.isArray(normalTransform.scale)) {
+    // A pure tiling needs no variant program.
+    if (normalTransform && Array.isArray(normalTransform.scale) && !normalTransform.rotation && !normalTransform.offset?.some(Boolean)) {
       record.normalUVScale = [0, 1].map(function(axis) {
         var value = normalTransform.scale[axis];
         return Number.isFinite(value) ? value : 1;
@@ -2388,6 +2413,7 @@
     }
     if (uvMatrix) record.uvTransform = uvMatrix;
     var uvInfo = gltfResolveUVSet(mat);
+    gltfRelativeTransforms(textureDescriptors, uvInfo, uvMatrix, record.normalUVScale);
     record.uvSet = uvInfo.uvSet;
     record.texCoords = uvInfo.sets;
     if (Object.keys(perMapTransforms).length) record.textureTransforms = perMapTransforms;

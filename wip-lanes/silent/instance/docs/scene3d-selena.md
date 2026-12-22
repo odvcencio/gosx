@@ -212,6 +212,11 @@ Limits today:
 
 - Meshes, models, skinned meshes and instanced meshes draw surface materials
   on both renderers.
+- An instanced mesh also draws a full mesh shader on both renderers. Each
+  `instance` attribute reads the `InstancedMesh.Attributes` stream of the same
+  name, and `instance instanceColor : vec4` reads `Colors`. A geometry's custom
+  streams bind by name too. A batch that lacks a declared stream draws with the
+  standard shader on WebGPU and is skipped on WebGL2, with a console warning.
 - WebGL2 binds the occlusion slot (the sixth texture) only where the context
   supports half-float image-based lighting, which every desktop GPU does.
 - Surface materials support native vertex displacement:

@@ -3,8 +3,13 @@
 package e2e
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"image"
+	"image/color"
+	"image/png"
+	"math"
 	"testing"
 
 	"m31labs.dev/gosx/scene"
@@ -26,6 +31,31 @@ func shadowedAt(dark []image.Rectangle, same ...image.Rectangle) func(without, w
 		}
 		return nil
 	}
+}
+
+// brightens wants light to come back inside r with the setting.
+func brightens(r image.Rectangle) func(without, with image.Image) error {
+	return func(without, with image.Image) error {
+		if a, b := meanLight(without, r), meanLight(with, r); b-a < 12 {
+			return fmt.Errorf("%v: light %.0f without and %.0f with the setting, want at least 12 more", r, a, b)
+		}
+		return nil
+	}
+}
+
+// stripedTexture is white with every other column of four fully clear.
+func stripedTexture(t *testing.T) string {
+	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 32 {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: uint8(255 * (x / 4 % 2))})
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(out.Bytes())
 }
 
 func meanLight(img image.Image, r image.Rectangle) float64 {
@@ -85,7 +115,7 @@ func TestScene3DShadowSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	holes, _, err := scene.CompileSelenaSurfaceV2([]byte(holedSurfaceSource), scene.SelenaSurfaceV2Options{
-		SelenaMaterialOptions: scene.SelenaMaterialOptions{Standard: scene.StandardMaterial{AlphaCutoff: 0.5}},
+		SelenaMaterialOptions: scene.SelenaMaterialOptions{Standard: scene.StandardMaterial{AlphaCutoff: scene.Cutoff(0.5)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,8 +130,62 @@ func TestScene3DShadowSettings(t *testing.T) {
 		return settingCase{name: name, backends: backends, without: shaped(material, -1, false), with: shaped(material, -1, true),
 			check: shadowedAt([]image.Rectangle{image.Rect(202, 112, 218, 128)}, image.Rect(30, 30, 80, 80), image.Rect(112, 112, 128, 128))}
 	}
+	// A ridge across a flat terrain, seen from above, with the sun low in the
+	// west. Its shadow falls east of it.
+	ridge, err := scene.HeightmapFromFunc(129, 129, func(u, _ float64) float64 {
+		if u > 0.45 && u < 0.5 {
+			return 1
+		}
+		return 0
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	land := func(cast bool) scene.Props {
+		return scene.Props{
+			Background: "#101820",
+			Camera:     scene.PerspectiveCamera{Position: scene.Vector3{Y: 9}, Rotation: scene.Euler{X: -math.Pi / 2}, FOV: 50, Near: 0.1, Far: 30},
+			Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.15,
+				Terrain: &scene.Terrain{Heightmap: ridge, Width: 8, Depth: 8, HeightScale: 1.5, CastShadow: &cast}},
+			Graph: scene.NewGraph(scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 1, Y: -1}, CastShadow: true, ShadowSize: 1024},
+				shadowBlock(-2.5, 1, 2, 0.5)),
+		}
+	}
 	below := image.Rect(152, 156, 168, 170)
 	right := image.Rect(196, 112, 206, 128)
+	// The south sun is the third caster: only the atlas and virtual shadow maps
+	// reach it.
+	virtual := func(config *scene.VSMConfig) scene.Props {
+		p := suns(scene.Shadows{})
+		p.Environment.VSM = config
+		return p
+	}
+	coarse := &scene.VSMConfig{Enabled: true, VirtualResolution: 512}
+	clipped := &scene.VSMConfig{Enabled: true, VirtualResolution: 512, ClipmapLevels: 4}
+	// Fog with nothing but the lamp to light it. The plate shades the air under
+	// it.
+	fogged := func(fog *scene.VolumetricFogConfig) scene.Props {
+		plate := shadowBlock(0, 0.8, 1.5, 1)
+		plate.Geometry = scene.BoxGeometry{Width: 2.4, Height: 0.1, Depth: 1.6}
+		p := shadowWall(scene.Shadows{}, plate)
+		p.Environment.VolumetricFog = fog
+		return p
+	}
+	air := func(cast bool) *scene.VolumetricFogConfig {
+		return &scene.VolumetricFogConfig{Enabled: true, BaseDensity: 0.15, SunIntensity: 0.001, AmbientIntensity: 0.001,
+			Lights: []scene.VolumetricLight{{Kind: scene.VolumetricLightPoint, Position: [3]float64{0, 2, 1.5},
+				Color: [3]float64{1, 1, 1}, Intensity: 60, Range: 9, CastShadow: cast}}}
+	}
+	// An instanced card with stripes of no alpha, lit from the left. Its shadow
+	// falls right of it.
+	cards := func(cutoff scene.AlphaCutoff) scene.Props {
+		return shadowWall(scene.Shadows{},
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 1, Z: -1}, CastShadow: true, ShadowSize: 1024},
+			shadowBlock(-1.8, -1.4, 0.2, 0.3),
+			scene.InstancedMesh{ID: "card", Count: 1, Geometry: scene.PlaneGeometry{Width: 0.9, Height: 0.9}, CastShadow: true,
+				Positions: []scene.Vector3{{X: -0.7, Z: 1}},
+				Material:  scene.StandardMaterial{Color: "#c06030", Roughness: 1, Texture: stripedTexture(t), AlphaCutoff: cutoff}})
+	}
 	runSettingCases(t, []settingCase{
 		{name: "point-cast-shadow", without: point(scene.Shadows{}, false), with: point(scene.Shadows{}, true),
 			check: shadowedAt([]image.Rectangle{image.Rect(230, 114, 244, 126)}, image.Rect(60, 40, 120, 90), image.Rect(60, 150, 120, 200))},
@@ -113,9 +197,22 @@ func TestScene3DShadowSettings(t *testing.T) {
 			check: changesPixels(200, 3)},
 		{name: "atlas-max-pixels", without: suns(scene.Shadows{Atlas: true}), with: suns(scene.Shadows{Atlas: true, AtlasMaxPixels: 3 * 128 * 128}),
 			check: changesPixels(200, 3)},
+		{name: "terrain-cast-shadow", without: land(false), with: land(true),
+			check: shadowedAt([]image.Rectangle{image.Rect(172, 60, 190, 180)}, image.Rect(50, 100, 90, 180), image.Rect(240, 60, 280, 180))},
 		moved("displaced-surface", surface),
 		moved("displaced-selena-mesh", full),
 		moved("custom-vertex-hook", hook, "webgl"),
+		{name: "vsm", backends: []string{"webgpu"}, without: virtual(nil), with: virtual(&scene.VSMConfig{Enabled: true}),
+			check: shadowedAt([]image.Rectangle{below}, image.Rect(30, 30, 80, 80))},
+		{name: "vsm-virtual-resolution", backends: []string{"webgpu"}, without: virtual(&scene.VSMConfig{Enabled: true}), with: virtual(coarse),
+			check: changesPixels(100, 8)},
+		{name: "vsm-clipmap-levels", backends: []string{"webgpu"}, without: virtual(coarse), with: virtual(clipped),
+			check: changesPixels(100, 8)},
+		{name: "volumetric-fog", without: fogged(nil), with: fogged(air(false)),
+			check: changesPixels(5000, 8)},
+		{name: "volumetric-light-cast-shadow", without: fogged(air(false)), with: fogged(air(true)),
+			check: shadowedAt([]image.Rectangle{image.Rect(148, 122, 172, 142)}, image.Rect(10, 10, 40, 30))},
+		{name: "instanced-cutout-shadow", without: cards(scene.AlphaCutoff{}), with: cards(scene.Cutoff(0.5)), check: brightens(image.Rect(155, 101, 191, 139))},
 		// Stripes of the surface are cut out, so its shadow has gaps.
 		{name: "surface-cutout", without: shaped(surface, -1, true), with: shaped(holes, 0.2, true), check: shadowedAt(nil)},
 	})

@@ -126,6 +126,7 @@ func specs() []Spec {
 				"../runtime/scene3d/webgpu-shadows.ts",
 				"bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
 				"../runtime/scene3d/webgpu-shadow-authored.ts",
+				"../runtime/scene3d/webgpu-vsm-forward.ts",
 				"../runtime/scene3d/webgpu-shadow-atlas.ts",
 				"../runtime/scene3d/webgpu-helpers.ts",
 				"../runtime/scene3d/webgpu-inspector.ts",

@@ -91,6 +91,7 @@ interface VisBufferFrameInput {
   materials?: any[];
   halfResShadow?: boolean;
   samples?: number; // of the main pass; the visibility targets match it
+  onReady?: () => void; // asks for another frame
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
   swRaster?: any; hybridSW?: any;
@@ -1987,7 +1988,7 @@ function visBufferRenderFrameInternal(
   st.gpuScene.buildHiZ(encoder, st.depthViewObj, frame.width, frame.height, Boolean(frame.inlineTiming));
   st.gpuScene.dispatchLateCull(encoder, cullArgs);
   visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true, multiDrawIndirect: neg.multiDrawIndirect });
-  if (sw) visBufferEncodeSWRaster(st, device, encoder, bufs, sw, counts.swListByteOffset);
+  if (sw) visBufferEncodeSWRaster(st, device, encoder, bufs, sw, counts.swListByteOffset, frame.onReady);
   visBufferResolveDepth(st, device, encoder, "nearest");
 
   const activeShadowView = hasVSM ? visBufferEncodeVSMPass(st, device, encoder, vsmBindings) : st.fallbackShadowView;
@@ -2016,7 +2017,7 @@ function visBufferSWConfig(st: any, device: any, frame: any, meshletDraws: numbe
   };
 }
 
-function visBufferEncodeSWRaster(st: any, device: any, encoder: any, bufs: any, sw: { capacity: number }, listByteOffset: number): void {
+function visBufferEncodeSWRaster(st: any, device: any, encoder: any, bufs: any, sw: { capacity: number }, listByteOffset: number, onReady?: () => void): void {
   const buffer = (label: string, size: number) => device.createBuffer({ label: st.labelPrefix + label, size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const bound = [bufs.vertexPool, bufs.indexPool, bufs.meshlets, bufs.instancesMaterials, bufs.drawArgsAndVis, bufs.viewUniforms, listByteOffset];
   let state = st.sw;
@@ -2026,7 +2027,7 @@ function visBufferEncodeSWRaster(st: any, device: any, encoder: any, bufs: any, 
     const triangles = buffer("sw-triangles", sw.capacity * 4096), depth = buffer("sw-depth", words * 4), ids = buffer("sw-ids", words * 4);
     const controller = (window as any).__gosx_scene3d_sw_raster_wgpu_api.createSWRasterWGPUController(device, {
       triangleBuffer: triangles, depthBuffer: depth, visBuffer: ids, indirectArgsBuffer: bufs.drawArgsAndVis, indirectOffset: listByteOffset,
-      width: st.curW, height: st.curH, samples: st.samples, triangleCount: sw.capacity * 64,
+      width: st.curW, height: st.curH, samples: st.samples, triangleCount: sw.capacity * 64, onChange: onReady,
       setup: { structsWGSL: (window as any).__gosx_scene3d_gpu_scene_wgpu_api.WGSL_GPU_SCENE_STRUCTS, view: bufs.viewUniforms,
         vertexPool: bufs.vertexPool, indexPool: bufs.indexPool, meshlets: bufs.meshlets, instancesMaterials: bufs.instancesMaterials },
     });
@@ -2286,6 +2287,7 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
     materialTextureViews: ctx.materialTextureViews ?? ctx.textureTableViews ?? ctx.textureViews,
     materials: ctx.materials,
     samples: ctx.samples,
+    onReady: ctx.onDAGReady,
     lights: ctx.lights || ctx.bundle?.lights,
     lighting: ctx.lighting,
     hybridSW: ctx.hybridSW || ctx.options?.hybridSW || false,

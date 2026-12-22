@@ -5,7 +5,7 @@
 // crest scatter, whitecaps, and bathymetry-aware shallows, foam and run-up.
 // It draws inside the main pass after opaque geometry with premultiplied
 // alpha. Uniform layout: sceneOceanUniformData (16c).
-
+function sceneOceanSurface() { return window.__gosx_scene3d_ocean_mask || { wgsl: "fn oceanMasked(w: vec3f) -> bool { return false; }", layouts: (): any[] => [], bindings: () => sceneOceanNoBindings, drift() {} }; } const sceneOceanNoBindings: any[] = [];
 const WGSL_SCENE_OCEAN = [
   WGSL_ENCODE_SRGB,
   "struct Ocean { viewProj: mat4x4f, p: array<vec4f, 35> };",
@@ -160,7 +160,7 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
   ];
   const cloudData = clouds ? new Float32Array(64) : null;
   const cloudBuffer = clouds ? device.createBuffer({size: 256, usage: GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}) : null;
-  entries.push(window.__gosx_scene3d_ocean_mask.layoutWebGPU()); if (clouds) entries.push({binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: {type: "uniform"}});
+  const surface = sceneOceanSurface(); entries.push(...surface.layouts()); if (clouds) entries.push({binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: {type: "uniform"}});
   const layout = device.createBindGroupLayout({entries});
   const reflectLayout = reflections ? sceneReflectWebGPULayout(device) : null;
   const dummyReflection = reflections ? sceneReflectWebGPUFallback(device, placeholderView) : null;
@@ -170,7 +170,7 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
     .replace("//GOSX_CLOUD_SOURCE", clouds ? sceneOceanCloudWGSL() : "")
     .replace("//GOSX_CLOUD_REFLECT", clouds ? "let c = gosxClouds(d,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); base = base*(1.0-c.a)+c.rgb;" : "")
     .replace("//GOSX_REFLECTION_LOOKUP", reflections ? "refl = oceanGeometryReflection(in.world, normalize(R), N, rough, refl);" : "")
-    .replace("//GOSX_SUN_PATH", reflections ? "spec = mix(spec, oceanSunPath(N,H,L,V,rough,sunCol), 0.35);" : "") + "\n" + sceneSkyPhysicalSource("wgsl") + window.__gosx_scene3d_ocean_mask.wgsl });
+    .replace("//GOSX_SUN_PATH", reflections ? "spec = mix(spec, oceanSunPath(N,H,L,V,rough,sunCol), 0.35);" : "") + "\n" + sceneSkyPhysicalSource("wgsl") + surface.wgsl });
   const pipelines = new Map();
   const blend = { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" };
   let group: any = null, groupView: any = null, groupMask: any = null;
@@ -191,7 +191,7 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
     prepare: function(opts: any) { pipelineFor(opts); },
     draw: function(pass: any, opts: any) {
       const env = opts.environment, ocean = env.ocean;
-      sceneOceanUniformData(ocean, env, opts.camera, opts.timeSeconds, opts.linear, opts.quality, data.subarray(16)); if (!fft) window.__gosx_scene3d_ocean_drift.apply(opts.mount, ocean, opts.timeSeconds, data.subarray(16));
+      sceneOceanUniformData(ocean, env, opts.camera, opts.timeSeconds, opts.linear, opts.quality, data.subarray(16)); surface.drift(fft, opts.mount, ocean, opts.timeSeconds, data.subarray(16));
       data.set(opts.viewProj, 0);
       let view = placeholderView, state = "surface";
       if (ocean.bathymetry && ocean.bathymetry.src) {
@@ -202,12 +202,12 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
       device.queue.writeBuffer(uniform, 0, data);
       if (clouds) { sceneCloudUniformData(Object.assign({},opts,{aspect: opts.aspect || 1}),cloudData); if (!sceneAtmosphereQuality(opts.meta).clouds) cloudData[44] = 0; device.queue.writeBuffer(cloudBuffer,0,cloudData); }
       const pipeline = pipelineFor(opts);
-      const mask = window.__gosx_scene3d_ocean_mask.viewWebGPU(device, uniform, ocean, opts.bundle);
+      const mask = surface.bindings(device, uniform, ocean, opts.bundle);
       if (!group || view !== groupView || mask !== groupMask) {
         const bindings = [
-          { binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: sampler }, { binding: 2, resource: view }, { binding: 4, resource: mask },
+          { binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: sampler }, { binding: 2, resource: view },
         ];
-        if (clouds) bindings.push({binding: 3, resource: {buffer: cloudBuffer}});
+        bindings.push(...mask); if (clouds) bindings.push({binding: 3, resource: {buffer: cloudBuffer}});
         group = device.createBindGroup({layout,entries: bindings});
         groupView = view; groupMask = mask;
       }

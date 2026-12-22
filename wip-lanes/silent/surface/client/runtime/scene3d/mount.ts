@@ -2422,7 +2422,7 @@
 	        }
 	        if (!target) return null;
 	        const anchor = sceneGizmoTargetAnchor(target);
-	        return { targetID: lastAppliedSelectionID, mode: lastAppliedGizmoMode, anchor: anchor };
+	        return { targetID: lastAppliedSelectionID, mode: lastAppliedGizmoMode, anchor: anchor, size: sceneGizmoForm(objects).size };
 	      }, function(payload: any) {
 	        if (payload && payload.phase !== "start" && payload.mode === "translate" && payload.position) {
 	          applySceneObjectPatch(sceneState, payload.target, { x: payload.position.x, y: payload.position.y, z: payload.position.z });
@@ -2507,7 +2507,7 @@
     if (mount && typeof mount.addEventListener === "function") mount.addEventListener("gosx:scene3d:navigation", cameraMover.stop);
     let lastAppliedSelectionID: any = null;
     let applyingSignalSelection = false;
-    let lastAppliedGizmoMode: any = null;
+    let lastAppliedGizmoMode: any = sceneGizmoForm(sceneStateObjects(sceneState)).mode || null;
     let applyingSignalGizmoMode = false;
     // Per-mount memory of the last string this render loop itself wrote to
     // a given `data-gosx-scene3d-*` telemetry attribute. setAttrValue()

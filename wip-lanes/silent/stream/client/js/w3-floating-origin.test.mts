@@ -620,17 +620,17 @@ test("cell packing enforces signed 32-bit bounds before serialization", () => {
 });
 
 test("the world host draws every kind of record relative to the floating origin", () => {
-  const sandbox = loadWave3WorldContext();
+  const sandbox: any = loadWave3WorldContext();
   const source = ts.transpileModule(readScene3dFile("world-host.ts"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
   vm.runInContext(source, sandbox, { filename: "world-host.ts" });
-  sandbox.__gosx_scene3d_api = { sceneRenderCamera: (camera) => ({ ...camera }) };
+  sandbox.__gosx_scene3d_api = { sceneRenderCamera: (camera: object) => ({ ...camera }) };
 
   const far = 2 ** 23;
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
   const group = [...identity, far, 0, 0, 1];
-  const cases = [
+  const cases: Array<{ name: string; record: any; at: (r: any) => number }> = [
     { name: "position", record: { x: far + 0.25 }, at: (r) => r.x },
     { name: "parent matrix", record: { parentMatrix: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r.parentMatrix[12] },
     { name: "instances", record: { transforms: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r._cachedTransforms[12] },
@@ -648,7 +648,7 @@ test("the world host draws every kind of record relative to the floating origin"
   assert.ok(Math.abs(placed.origin.x - far) <= 512, "the origin follows the camera");
   const local = far - placed.origin.x;
   assert.equal(placed.camera.x, local);
-  assert.equal(hierarchy.get("g")[12], local, "the group moves, so its members need not");
+  assert.equal(hierarchy.get("g")![12], local, "the group moves, so its members need not");
   cases.forEach((c, i) => {
     assert.equal(c.at(placed.lists.objects[i]), c.name === "inside a group" ? 0.25 : local + 0.25, c.name);
   });

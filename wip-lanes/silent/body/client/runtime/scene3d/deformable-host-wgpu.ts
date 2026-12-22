@@ -281,6 +281,43 @@
     return uvs;
   }
 
+  // Moves the points of a tet block so that its hull follows the surface of a
+  // star-shaped mesh: each point keeps its direction from the centre and its
+  // fraction of the way out. A box maps to itself; a direction that misses the
+  // surface keeps the block's point.
+  function sceneFitTetGridToSurface(grid: Float32Array, bounds: Bounds3D, surface: Float32Array, indices: ArrayLike<number> | null): void {
+    const c = [(bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, (bounds.minZ + bounds.maxZ) / 2];
+    const h = [Math.max(1e-6, (bounds.maxX - bounds.minX) / 2), Math.max(1e-6, (bounds.maxY - bounds.minY) / 2), Math.max(1e-6, (bounds.maxZ - bounds.minZ) / 2)];
+    const count = indices ? indices.length : surface.length / 3;
+    const at = (n: number, k: number) => surface[(indices ? indices[n]! : n) * 3 + k]!;
+    for (let p = 0; p < grid.length; p += 3) {
+      const d = [grid[p]! - c[0]!, grid[p + 1]! - c[1]!, grid[p + 2]! - c[2]!];
+      const length = Math.hypot(d[0]!, d[1]!, d[2]!);
+      if (length < 1e-6) continue;
+      const out = Math.max(Math.abs(d[0]!) / h[0]!, Math.abs(d[1]!) / h[1]!, Math.abs(d[2]!) / h[2]!);
+      const x = d[0]! / length, y = d[1]! / length, z = d[2]! / length;
+      let far = 0;
+      for (let t = 0; t + 2 < count; t += 3) {
+        const ax = at(t, 0) - c[0]!, ay = at(t, 1) - c[1]!, az = at(t, 2) - c[2]!;
+        const ux = at(t + 1, 0) - c[0]! - ax, uy = at(t + 1, 1) - c[1]! - ay, uz = at(t + 1, 2) - c[2]! - az;
+        const vx = at(t + 2, 0) - c[0]! - ax, vy = at(t + 2, 1) - c[1]! - ay, vz = at(t + 2, 2) - c[2]! - az;
+        const px = y * vz - z * vy, py = z * vx - x * vz, pz = x * vy - y * vx;
+        const det = ux * px + uy * py + uz * pz;
+        if (Math.abs(det) < 1e-12) continue;
+        const a = -(ax * px + ay * py + az * pz) / det;
+        if (a < -1e-5 || a > 1 + 1e-5) continue;
+        const qx = -ay * uz + az * uy, qy = -az * ux + ax * uz, qz = -ax * uy + ay * ux;
+        const b = (x * qx + y * qy + z * qz) / det;
+        if (b < -1e-5 || a + b > 1 + 1e-5) continue;
+        far = Math.max(far, (vx * qx + vy * qy + vz * qz) / det);
+      }
+      if (!(far > 1e-6)) continue;
+      grid[p] = c[0]! + x * far * out;
+      grid[p + 1] = c[1]! + y * far * out;
+      grid[p + 2] = c[2]! + z * far * out;
+    }
+  }
+
   function extractDeformableGeometry(
     obj: any,
     bundle: any,
@@ -308,6 +345,7 @@
       return [(b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5];
     };
 
+    let surface: Float32Array | null = null;
     if (hasDirectRichMesh) {
       const count = (rawPos.length / 3) | 0;
       const pos = new Float32Array(count * 3);
@@ -326,6 +364,7 @@
       } else {
         for (let k = 0; k < count * 3; k++) pos[k] = Number(rawPos[k]) || 0;
       }
+      surface = pos;
       const rawUV = verts.uvs;
       const uvs = rawUV && rawUV.length >= count * 2 ? new Float32Array(rawUV.slice ? rawUV.slice(0, count * 2) : rawUV) : planarUVs(pos);
       if (isTet && (def?.tets || verts.tets)) {
@@ -390,6 +429,9 @@
     const center: [number, number, number] = [(bounds.minX + bounds.maxX) * 0.5, (bounds.minY + bounds.maxY) * 0.5, (bounds.minZ + bounds.maxZ) * 0.5];
     if (isTet) {
       const tetGrid = buildSubdividedTetGrid(bounds, 5, 5, 5);
+      if (surface && obj.kind !== "box" && obj.kind !== "plane") {
+        sceneFitTetGridToSurface(tetGrid.positions, bounds, surface, verts.indices && verts.indices.length >= 3 ? verts.indices : null);
+      }
       return { mode: "tet", positions: tetGrid.positions, uvs: tetGrid.uvs, tets: tetGrid.tets, center, geometryKey: "tet-grid:" + bKey };
     }
     const clothGrid = buildSubdividedClothGrid(bounds, 20, 20);
@@ -442,6 +484,7 @@
     b3: number;
     dist2: number;
     order: number;
+    turn?: number;
   }
 
   const deformableColliderLocalBounds = new WeakMap<ArrayLike<number> & object, ReturnType<typeof computePositionBounds>>();
@@ -553,6 +596,88 @@
     return [m[4] * half, m[5] * half, m[6] * half, radius];
   }
 
+  // Rotates a vector by Euler angles in the engine's X, Y, Z order.
+  function sceneEulerRotate(v: number[], e: any): number[] {
+    let [x, y, z] = v as [number, number, number];
+    const rx = Number(e && e.x) || 0, ry = Number(e && e.y) || 0, rz = Number(e && e.z) || 0;
+    [y, z] = [y * Math.cos(rx) - z * Math.sin(rx), y * Math.sin(rx) + z * Math.cos(rx)];
+    [x, z] = [x * Math.cos(ry) + z * Math.sin(ry), -x * Math.sin(ry) + z * Math.cos(ry)];
+    [x, y] = [x * Math.cos(rz) - y * Math.sin(rz), x * Math.sin(rz) + y * Math.cos(rz)];
+    return [x, y, z];
+  }
+
+  // The orientation with these three axes as one number for a box record:
+  // which quaternion part is largest and the other three in seven bits each.
+  // 0 means not rotated.
+  function scenePackRotation(ax: number[], ay: number[], az: number[]): number {
+    if (ax[0]! > 0.99999 && ay[1]! > 0.99999 && az[2]! > 0.99999) return 0;
+    const m00 = ax[0]!, m10 = ax[1]!, m20 = ax[2]!, m01 = ay[0]!, m11 = ay[1]!, m21 = ay[2]!, m02 = az[0]!, m12 = az[1]!, m22 = az[2]!;
+    const q = [
+      Math.sqrt(Math.max(0, 1 + m00 - m11 - m22)) / 2,
+      Math.sqrt(Math.max(0, 1 - m00 + m11 - m22)) / 2,
+      Math.sqrt(Math.max(0, 1 - m00 - m11 + m22)) / 2,
+      Math.sqrt(Math.max(0, 1 + m00 + m11 + m22)) / 2,
+    ];
+    let big = 0;
+    for (let i = 1; i < 4; i++) if (q[i]! > q[big]!) big = i;
+    // The other parts, from the largest one.
+    const s = 4 * q[big]!;
+    const xy = (m01 + m10) / s, xz = (m02 + m20) / s, yz = (m12 + m21) / s;
+    const xw = (m21 - m12) / s, yw = (m02 - m20) / s, zw = (m10 - m01) / s;
+    const rest = [[xy, xz, xw], [xy, yz, yw], [xz, yz, zw], [xw, yw, zw]][big]!;
+    let code = 0;
+    for (let i = 2; i >= 0; i--) code = code * 128 + Math.round(Math.max(-1, Math.min(1, rest[i]! * Math.SQRT2)) * 63) + 63;
+    return 1 + big + 4 * code;
+  }
+
+  // Records for the Collider3D shapes that the scene declares. A shape of a
+  // rigid body follows the mesh with its id.
+  function sceneDeclaredColliders(colliders: any[], objects: Map<string, any>): ColliderCandidate[] {
+    const out: ColliderCandidate[] = [];
+    colliders.forEach((shape: any, order: number) => {
+      if (!shape || shape.isTrigger) return;
+      const body = objects.get(String(shape.object || ""));
+      const m = body && body.modelMatrix;
+      const offset = shape.offset || {};
+      let center = [Number(offset.x) || 0, Number(offset.y) || 0, Number(offset.z) || 0];
+      let axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a) => sceneEulerRotate(a, shape.rotation));
+      if (m && m.length >= 16) {
+        // Colliders do not take the mesh's scale.
+        const columns = [0, 4, 8].map((c) => {
+          const len = Math.hypot(m[c], m[c + 1], m[c + 2]) || 1;
+          return [m[c] / len, m[c + 1] / len, m[c + 2] / len];
+        });
+        const turn = (v: number[]) => [0, 1, 2].map((k) => columns[0]![k]! * v[0]! + columns[1]![k]! * v[1]! + columns[2]![k]! * v[2]!);
+        axes = axes.map(turn);
+        center = turn(center).map((value, k) => value + m[12 + k]);
+      } else if (shape.bodyPosition || shape.bodyRotation) {
+        const at = shape.bodyPosition || {};
+        axes = axes.map((a) => sceneEulerRotate(a, shape.bodyRotation));
+        center = sceneEulerRotate(center, shape.bodyRotation).map((value, k) => value + (Number([at.x, at.y, at.z][k]) || 0));
+      }
+      const [cx, cy, cz] = center as [number, number, number];
+      const base = { id: String(shape.object || "collider:" + order), dist2: 0, order };
+      if (shape.shape === "plane") {
+        const n = shape.normal || {};
+        let normal = [Number(n.x) || 0, Number(n.y) || 0, Number(n.z) || 0];
+        const len = Math.hypot(normal[0]!, normal[1]!, normal[2]!);
+        normal = len > 1e-8 ? normal.map((value) => value / len) : [0, 1, 0];
+        const d = Number(shape.distance) || 0;
+        out.push({ ...base, kind: 0, a0: normal[0]!, a1: normal[1]!, a2: normal[2]!, b0: cx + normal[0]! * d, b1: cy + normal[1]! * d, b2: cz + normal[2]! * d, b3: 0 });
+      } else if (shape.shape === "sphere") {
+        out.push({ ...base, kind: 1, a0: cx, a1: cy, a2: cz, b0: 0, b1: 0, b2: 0, b3: Number(shape.radius) || 0 });
+      } else if (shape.shape === "capsule") {
+        const half = (Number(shape.height) || 0) / 2, up = axes[1]!;
+        out.push({ ...base, kind: 2, a0: cx - up[0]! * half, a1: cy - up[1]! * half, a2: cz - up[2]! * half,
+          b0: cx + up[0]! * half, b1: cy + up[1]! * half, b2: cz + up[2]! * half, b3: Number(shape.radius) || 0 });
+      } else if (shape.shape === "box") {
+        out.push({ ...base, kind: 3, a0: cx, a1: cy, a2: cz, b0: (Number(shape.width) || 0) / 2, b1: (Number(shape.height) || 0) / 2,
+          b2: (Number(shape.depth) || 0) / 2, b3: 0.005, turn: scenePackRotation(axes[0]!, axes[1]!, axes[2]!) });
+      }
+    });
+    return out;
+  }
+
   function packDeformableColliders(
     bundle: any,
     skipIds: Set<string>,
@@ -563,6 +688,7 @@
     contactRadius: number,
     entryCenter: [number, number, number],
     startCount = 0,
+    declared: any[] | null = null,
   ): number {
     const kc = 50000.0;
     const seen = new Set<string>();
@@ -607,8 +733,17 @@
       }
     };
 
-    scan(bundle && bundle.meshObjects);
-    scan(bundle && bundle.objects);
+    if (declared && declared.length) {
+      // The scene says what collides, so the meshes are not guessed at.
+      const objects = new Map<string, any>();
+      for (const list of [bundle && bundle.objects, bundle && bundle.meshObjects]) {
+        if (Array.isArray(list)) for (const o of list) if (o && o.id) objects.set(String(o.id), o);
+      }
+      for (const c of sceneDeclaredColliders(declared, objects)) (c.kind === 0 ? planes : shapes).push(c);
+    } else {
+      scan(bundle && bundle.meshObjects);
+      scan(bundle && bundle.objects);
+    }
 
     shapes.sort((a, b) => (a.dist2 !== b.dist2 ? a.dist2 - b.dist2 : a.order - b.order));
 
@@ -620,7 +755,7 @@
         const base = count * 12;
         out[base + 0] = c.a0; out[base + 1] = c.a1; out[base + 2] = c.a2; out[base + 3] = c.kind;
         out[base + 4] = c.b0; out[base + 5] = c.b1; out[base + 6] = c.b2; out[base + 7] = c.b3;
-        out[base + 8] = kc; out[base + 9] = friction; out[base + 10] = contactRadius; out[base + 11] = 0.0;
+        out[base + 8] = kc; out[base + 9] = friction; out[base + 10] = contactRadius; out[base + 11] = c.turn || 0;
         count++;
       }
     };
@@ -725,6 +860,23 @@
       if (o.skin && o.skin.jointMatrices && o.skin.jointMatrices.length >= 16) found = o;
     });
     return found;
+  }
+  // The mesh with this id, or the first part ("id/part") of the model with it.
+  function resolveDeformableTarget(objectMap: Map<string, any>, targetId: string): any {
+    const direct = objectMap.get(targetId);
+    if (direct) return direct;
+    const prefix = targetId + "/";
+    let found: any = null;
+    objectMap.forEach((o: any, id: string) => { if (!found && id.indexOf(prefix) === 0) found = o; });
+    return found;
+  }
+  // A model's parts appear only after it loads, so a target must stay missing
+  // for some seconds before this says so.
+  const missingTargetFrames = new Map<string, number>();
+  function sceneWarnMissingDeformableTarget(targetId: string): void {
+    const frames = (missingTargetFrames.get(targetId) || 0) + 1;
+    missingTargetFrames.set(targetId, frames);
+    if (frames === 300) console.warn("[gosx] deformable target " + JSON.stringify(targetId) + " is no mesh or model in the scene");
   }
   interface BoneCapsuleDef { joint: number; a: [number, number, number]; b: [number, number, number]; radius: number; }
   function isFiniteVec3Strict(value: any): value is [number, number, number] {
@@ -852,6 +1004,7 @@
       num(matIn.bendingStiffness ?? def.bendingStiffness, 0),
       num(matIn.plasticYieldAngle ?? def.plasticYield ?? def.plasticYieldAngle, 0),
       num(matIn.plasticHardening ?? def.plasticHardening, 0),
+      num(matIn.fractureStretchThreshold, 0),
       num(def.damping ?? matIn.damping, 0),
       num(def.youngsModulus, 0),
       num(def.poissonRatio, 0),
@@ -868,6 +1021,18 @@
       num(solverIn.datRelaxation ?? def.datRelaxation, 0),
       bonePinKeyPart(def),
     ].join("|");
+  }
+
+  // The sea under a body with OceanCoupling, taken at the body's centre as a
+  // level surface for the step.
+  function sceneDeformableWater(bundle: any, def: any, center: any, cache: any): any {
+    const coupling = Number(def.oceanCoupling) || 0;
+    const ocean = bundle.environment && bundle.environment.ocean;
+    const api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_ocean_query : null;
+    if (!(coupling > 0) || !ocean || !api || !center) return null;
+    if (cache.ocean !== ocean) { cache.ocean = ocean; cache.query = api.create(ocean, "high", ocean.bathymetry || null, true); }
+    const at = api.sample(cache.query, center[0], center[2], Number(bundle.timeSeconds) || 0);
+    return { height: at.y, coupling, flow: [at.velocity.x, at.velocity.y, at.velocity.z] };
   }
 
   function createDeformableHost(deps: DeformableHostDeps) {
@@ -1079,6 +1244,7 @@
       grav: [number, number, number];
       damping: number | undefined;
       pinTargets: Float32Array | null;
+      water: any;
     }> = [];
     const FIXED_STEP_DT = 1 / 60;
     const MAX_TICKS_PER_FRAME = 3;
@@ -1148,9 +1314,12 @@
       for (let di = 0; di < enabledDefs.length; di++) {
         const item = enabledDefs[di]!;
         const def = item.def;
-        const targetId = String(def.targetObjectId);
-        const obj = objectMap.get(targetId);
-        if (!obj) continue;
+        const obj = resolveDeformableTarget(objectMap, String(def.targetObjectId));
+        if (!obj) {
+          sceneWarnMissingDeformableTarget(String(def.targetObjectId));
+          continue;
+        }
+        const targetId = String(obj.id);
 
         const kindRaw = String(def.kind || "cloth").toLowerCase();
         const defKind: "cloth" | "softbody" | "shell" = (kindRaw === "softbody" || kindRaw === "tet") ? "softbody" : (kindRaw === "shell" ? "shell" : "cloth");
@@ -1234,6 +1403,7 @@
             queryRadius: Number(solverIn.queryRadius ?? def.queryRadius) || undefined,
             datRelaxation: Number(solverIn.datRelaxation ?? def.datRelaxation) || undefined,
             damping: Number.isFinite(dampingVal) ? dampingVal : undefined,
+            tearStretch: Number(matIn.fractureStretchThreshold) || undefined,
             historyAtStepStart: solverIn.historyAtStepStart || def.historyAtStepStart || undefined,
             initialization: solverIn.initialization || def.initialization || undefined,
             scaleResponse: solverIn.scaleResponse || def.scaleResponse || undefined,
@@ -1450,7 +1620,7 @@
           colCount = packBoneColliders(objectMap, d, colliderScratch, colliderIDs, 0, 64, friction, contactRadius);
         }
         if (d.usePhysicsColliders === true && colCount < 64) {
-          colCount = packDeformableColliders(bundle, activeTargets, colliderScratch, colliderIDs, 64, friction, contactRadius, entry.center, colCount);
+          colCount = packDeformableColliders(bundle, activeTargets, colliderScratch, colliderIDs, 64, friction, contactRadius, entry.center, colCount, d.colliders || null);
         }
         if (colCount > 0) {
           entry.system.setColliders(colliderScratch.subarray(0, colCount * 12), colCount, colliderIDs);
@@ -1507,6 +1677,7 @@
           grav,
           damping: Number.isFinite(Number(d.damping ?? matIn.damping)) ? Number(d.damping ?? matIn.damping) : undefined,
           pinTargets: framePinTargets,
+          water: sceneDeformableWater(bundle, d, entry.center, entry),
         });
       });
 
@@ -1541,6 +1712,7 @@
             wind: item.windVec,
             dragCoeff: item.dragCoeff,
             liftCoeff: item.liftCoeff,
+            water: item.water,
             damping: item.damping,
             inlineTiming,
             sharedComputePass,

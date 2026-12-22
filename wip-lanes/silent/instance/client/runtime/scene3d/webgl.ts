@@ -9689,7 +9689,7 @@
         var instanceColorData = sceneInstancedColorBuffer(mesh, instanceCount, preparationOwner);
         if (hasCullConfig) {
           if (typeof instancePassesCullTest === "function" && typeof extractFrustumPlanesJS === "function") {
-            const culled = sceneCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, extractFrustumPlanesJS(scratchSelenaViewProjection, true), sceneWebGLInstancedCullRadius(mesh, geom));
+            const culled = sceneWebGLCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, extractFrustumPlanesJS(scratchSelenaViewProjection, true), sceneWebGLInstancedCullRadius(mesh, geom));
             if (culled.skip) continue;
             instanceCount = culled.instanceCount; transformData = culled.transformData; instanceColorData = culled.instanceColorData;
           }
@@ -9713,11 +9713,13 @@
         if (authored && !streams) { finishRigidBatchMatrices(ip.attributes); continue; }
         if (vaoState) vaoState.instancedDrawInfo = { program: ip.program, bindings };
         try {
-          sceneWebGLWithDoubleSided(gl, mesh, mat, () => sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, drawVertexCount, instanceCount, sceneCachedBuffer));
+          sceneWebGLWithDoubleSided(gl, mesh, mat, () => {
+            sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, drawVertexCount, instanceCount, sceneCachedBuffer);
+            if (vaoState && typeof sceneWebGLResetVAOBinding === "function") sceneWebGLResetVAOBinding(gl, vaoState.vaoCache);
+          });
         } finally {
           if (vaoState) vaoState.instancedDrawInfo = null;
         }
-        if (vaoState && typeof sceneWebGLResetVAOBinding === "function") sceneWebGLResetVAOBinding(gl, vaoState.vaoCache);
         if (hasInstanceColor) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
         if (streams) sceneWebGLReleaseInstancedStreams(gl, streams);
@@ -10037,7 +10039,7 @@
   // sprite asks for both. The mirrored reflection pass flips every winding, so it
   // culls nothing.
   var sceneWebGLCullOff = false;
-  function sceneWebGLWithDoubleSided(gl: WebGL2RenderingContext, mesh: any, mat: any, run: () => void) { var cull = !(sceneWebGLCullOff || mesh?.doubleSided || mat?.doubleSided || mesh?.kind === "sprite" || mat?.kind === "sprite"); if (cull) gl.enable(gl.CULL_FACE); try { run(); } finally { if (cull) gl.disable(gl.CULL_FACE); } }
+  function sceneWebGLWithDoubleSided(gl: WebGL2RenderingContext, mesh: any, mat: any, run: () => void) { var cull = !(sceneWebGLCullOff || mesh?.doubleSided || mat?.doubleSided || mesh?.kind === "sprite" || mat?.kind === "sprite"); var restore = cull && !gl.isEnabled?.(gl.CULL_FACE); if (cull) gl.enable(gl.CULL_FACE); try { run(); } finally { if (restore) gl.disable(gl.CULL_FACE); } }
   function sceneWebGLDrawPBRMesh(gl: WebGL2RenderingContext, obj: any, mat: any, draw: any) { var ref = draw[0], idx = draw[1], cnt = draw[2]; sceneWebGLWithDoubleSided(gl, obj, mat, () => { sceneWebGLBeginReflectedFrontFace(gl, ref); if (idx > 0) gl.drawElements(gl.TRIANGLES, idx, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, cnt); sceneWebGLEndReflectedFrontFace(gl, ref); }); }
   function sceneWebGLInitPostProcessor(gl: WebGL2RenderingContext, hooks: any, create: any) { hooks.resolveUniform._bindPostTextures = (p: any, layout: any, mat: any) => sceneWebGLBindSelenaTextures(gl, { program: p, layout }, mat, hooks.textureCache, hooks.placeholder); return create(gl, hooks.resolveUniform); }
   function sceneWebGLSelenaDecodeHexColor(value: any): number[] | null { var fn: any = sceneWebGLSelenaDecodeHexColor; var cache: Map<string, number[]> = fn._cache || (fn._cache = new Map<string, number[]>());
@@ -10206,6 +10208,16 @@
     if (geom) geom._webglValidIdx = { indices, count, vertexCount, rev, ok };
     return ok;
   }
+  function sceneWebGLCpuCullSurvivors(mesh: any, transformData: any, instanceColorData: any, instanceCount: number, planes: any, r: number) {
+    var nT = instanceCount * 16, nC = instanceCount * 4;
+    if (!mesh._cpuCullScratchTransforms || mesh._cpuCullScratchTransforms.length < nT) mesh._cpuCullScratchTransforms = new Float32Array(nT);
+    var sT = mesh._cpuCullScratchTransforms, sC = null;
+    if (instanceColorData) { if (!mesh._cpuCullScratchColors || mesh._cpuCullScratchColors.length < nC) mesh._cpuCullScratchColors = new Float32Array(nC); sC = mesh._cpuCullScratchColors; }
+    var k = 0; for (var ci = 0; ci < instanceCount; ci++) { if (!instancePassesCullTest(transformData, ci, planes, r)) continue; sT.set(transformData.subarray(ci * 16, ci * 16 + 16), k * 16); if (sC) sC.set(instanceColorData.subarray(ci * 4, ci * 4 + 4), k * 4); k++; }
+    if (k === 0 && !mesh.castShadow && !mesh._taaTrackInstances) return { skip: true, instanceCount, transformData, instanceColorData };
+    return (k > 0 && k < instanceCount) ? { skip: false, instanceCount: k, transformData: sT.subarray(0, k * 16), instanceColorData: sC ? sC.subarray(0, k * 4) : null } : { skip: false, instanceCount, transformData, instanceColorData };
+  }
+
   function sceneWebGLStreamSubData(gl: any, byteOffset: number, data: any, sourceOffset: number, length: number) { if (length <= 0) return; if (gl.bufferSubData.length >= 5) gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, data, sourceOffset, length); else gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, sourceOffset === 0 && length === data.length ? data : data.subarray(sourceOffset, sourceOffset + length)); }
   function sceneWebGLUploadStreamImpl(gl: any, stream: any, data: any, activeLength: any, dirtyRanges: any, ownedRev: any, uploadChangedFn: any, sourceOpt?: any): any {
     const sc = sourceOpt?.sourceChange ?? null, sid = sourceOpt?.sourceIdentity ?? data, n = data.length, clamp = (v: number) => Math.max(0, Math.min(n, v)), len = Number.isFinite(activeLength) ? clamp(Math.floor(activeLength)) : n, resized = stream.bytes !== data.byteLength;

@@ -2936,10 +2936,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // output transform so lazy HDR frames are not tone-mapped twice.
     const agx = effects.some(e => e.kind === "atmosphere" && e.agx && e.enabled !== false);
     if (effects.some(e => e.kind === SCENE_POST_TONE_MAPPING && e.enabled !== false) || (agx && !converting)) return effects;
+    // The AgX pass ends in display values: decode them, convert and encode again.
+    if (agx) return effects.concat({ kind: SCENE_POST_TONE_MAPPING, mode: "linear", encodeSRGB: -1 });
     // A Display-P3 or extended-range canvas is written by the tone-mapping pass, so those need one too.
-    if ((wgpuEnvUsesHDR(env) && !agx) || (converting && !effects.length)) return effects.concat(sceneTransmissionEffects([], env));
-    // This chain already ends in display values: decode them, convert and encode again.
-    return converting ? effects.concat({ kind: SCENE_POST_TONE_MAPPING, mode: "linear", encodeSRGB: -1 }) : effects;
+    return converting || wgpuEnvUsesHDR(env) ? effects.concat(sceneTransmissionEffects([], env)) : effects;
   }
   function wgpuComputeFrameScaling(s: any, bundle: any, postEffects: any[], width: number, height: number) {
     var env = bundle && bundle.environment;

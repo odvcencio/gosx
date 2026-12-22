@@ -255,7 +255,7 @@ func (c *VSMConfig) IsEnabled() bool {
 
 // TAAUConfig opts a Scene3D into compute FSR2-class Temporal Anti-Aliasing
 // Upscaling with reactive masks. It needs compute shaders, so only the WebGPU
-// renderer runs it.
+// renderer runs it; the scene reports temporal-upscale as degraded on WebGL2.
 type TAAUConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// RenderScale is the size the scene is drawn at, as a fraction of the

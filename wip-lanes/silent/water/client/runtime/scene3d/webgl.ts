@@ -2639,6 +2639,40 @@
     for (var i = 0; i < out.length; i += 3) out.set(common.localPoint(matrix, [positions[i], positions[i + 1], positions[i + 2]]), i);
     return out;
   }
+  // What one frame reads off a live WaterSystem: its light and colours, its pool's outline and its floating object.
+  function sceneWaterRenderLook(entry: any, view: any) {
+    var common = window.__gosx_scene3d_water_common, parent = entry.parentMatrix;
+    var light = [sceneWaterNum(entry.lightDirectionX, 2), sceneWaterNum(entry.lightDirectionY, 2), sceneWaterNum(entry.lightDirectionZ, -1)];
+    if (entry.followCamera) light = common.towardCamera(view);
+    if (parent) light = common.localPoint(parent, light, 0);
+    var shallow = sceneWaterRenderHexColor(entry.shallowColor, [0.48, 0.82, 0.92]);
+    var hdr = sceneWaterNum(entry.aboveWaterColorR, 0) !== 0 || sceneWaterNum(entry.aboveWaterColorG, 0) !== 0 || sceneWaterNum(entry.aboveWaterColorB, 0) !== 0;
+    var color = hdr ? [sceneWaterNum(entry.aboveWaterColorR, 0.25), sceneWaterNum(entry.aboveWaterColorG, 1), sceneWaterNum(entry.aboveWaterColorB, 1.25)] : shallow;
+    return { light: light, shallow: shallow, color: color,
+      optics: (entry.reflection || entry.refraction) ? 1 : 0, caustic: entry.caustics ? 1 : 0,
+      surface: { aboveTint: hdr ? color : [0.25, 1, 1.25], shallowColor: shallow, deepColor: sceneWaterRenderHexColor(entry.deepColor, [0.03, 0.18, 0.34]),
+        opticsReflection: entry.reflection === false ? 0 : 1, opticsRefraction: entry.refraction === false ? 0 : 1 } };
+  }
+  function sceneWaterRenderPoolOutline(entry: any, width: number, length: number) {
+    var shaped = sceneWaterPoolShapeRounded(entry), radius = sceneWaterNum(entry.cornerRadius, 0);
+    return { shaped: shaped, radius: shaped ? Math.max(0, Math.min(Math.max(0, Math.min(width, length) - 0.001), radius)) : 0, rounded: shaped && radius > 0.0001 };
+  }
+  function sceneWaterRenderSubject(entry: any) {
+    var name = entry.activeObject || entry.objectKind || "";
+    var meshID = entry.meshID || sceneWaterRenderActiveMeshID(name, entry.objectSubtype || "", entry.objectKind);
+    return { name: name, meshID: meshID, isMesh: Boolean(entry.meshID) || meshID === "float-duck" || meshID === "float-torus" };
+  }
+  // A Group's water is drawn and lit in the group's own frame.
+  function sceneWaterRenderView(parent: any, view: any, proj: any, cam: any) {
+    var eye = [cam.x, cam.y, cam.z];
+    return parent
+      ? { mvp: sceneMat4Multiply(proj, sceneMat4Multiply(view, parent)), eye: window.__gosx_scene3d_water_common.localPoint(parent, eye) }
+      : { mvp: sceneMat4Multiply(proj, view), eye: eye };
+  }
+  function sceneWaterRenderSubjectMesh(bundle: any, meshID: any, parent: any) {
+    var mesh = sceneWaterRenderFindBundleMesh(bundle, meshID);
+    return mesh && parent ? Object.assign({}, mesh, { positions: sceneWaterRenderLocalPositions(parent, mesh.positions) }) : mesh;
+  }
   function sceneWaterRenderObjectColor(bundle: any, targetID: any, fallback: any) {
     var objects = bundle && bundle.meshObjects || [];
     for (var i = 0; i < objects.length; i++) {
@@ -3286,10 +3320,11 @@
         map.delete(ids[i]); setLast(ids[i]); drainedWaterEventCount++;
       }
     }
-    function drainWaterEvents() {
+    function drainWaterEvents(move?: any) {
       primeRipples();
       if (pendingDropEvents.size) drainPendingEvents(pendingDropEvents, function(v) { return sim.drop(v); }, function(id) { lastDropEventID = id; });
       if (pendingObjectDisplacementEvents.size) drainPendingEvents(pendingObjectDisplacementEvents, function(v) { return sim.displace(v); }, function(id) { lastObjectDisplacementEventID = id; });
+      if (move) sim.displace(move);
     }
 
     var disposed = false;
@@ -3391,6 +3426,8 @@
       return Math.max(lo, Math.min(hi, Math.floor(sceneWaterNum(value, fallback)) || fallback));
     }
     function applyWaterQualityProfile(frameMeta: any) {
+      var viewportSide = lastBundle?.waterSystems?.[0]?.viewportSide || entry.viewportSide;
+      if (viewportSide) authoredObjectTextureSize = viewportSide;
       var adaptiveEnabled = Boolean(frameMeta && frameMeta.qualityEnabled === true);
       var profile = adaptiveEnabled && frameMeta && frameMeta.qualityProfile;
       var revision = adaptiveEnabled
@@ -3540,7 +3577,6 @@
       var width = target.width, height = target.height;
       var aspect = canvas.width / Math.max(1, canvas.height);
       var liveEntry = (lastBundle && Array.isArray(lastBundle.waterSystems) && lastBundle.waterSystems[0]) || entry;
-      if (liveEntry.viewportSide) authoredObjectTextureSize = liveEntry.viewportSide;
       applyWaterQualityProfile(frameMeta);
       var nowMS = frameMeta && Number.isFinite(Number(frameMeta.nowMS))
         ? Number(frameMeta.nowMS)
@@ -3554,8 +3590,7 @@
       // Paused/inactive frames therefore retain their queued IDs and data.
       queueWaterEvents(liveEntry);
       if (clockFrame.ticks > 0) {
-        drainWaterEvents();
-        if (liveEntry.objectMove) sim.displace(liveEntry.objectMove);
+        drainWaterEvents(liveEntry.objectMove);
         sim.simulate(clockFrame.substeps);
         sim.recomputeNormal();
       }
@@ -3563,9 +3598,8 @@
       if (!stateTex) return;
 
       var { camera, view, proj } = sceneViewsWaterCamera(frameMeta, target, lastBundle, aspect);
-      var cam = sceneRenderCamera(camera), common = window.__gosx_scene3d_water_common, parent = liveEntry.parentMatrix;
-      var mvp = sceneMat4Multiply(proj, parent ? sceneMat4Multiply(view, parent) : view);
-      var cameraPos = parent ? common.localPoint(parent, [cam.x, cam.y, cam.z]) : [cam.x, cam.y, cam.z];
+      var cam = sceneRenderCamera(camera), parent = liveEntry.parentMatrix, seen = sceneWaterRenderView(parent, view, proj, cam);
+      var mvp = seen.mvp, cameraPos = seen.eye;
       var timeSec = ((sceneWebGLNow()) - causticsStart) / 1000;
 
       // ---- live object selection (A2-refine-2) ----
@@ -3577,25 +3611,13 @@
       var livePoolWidth = sceneWaterNum(liveEntry.poolWidth, poolWidth);
       var livePoolLength = sceneWaterNum(liveEntry.poolLength, poolLength);
       var livePoolHeight = sceneWaterNum(liveEntry.poolHeight, poolHeight);
-      var livePoolMaxCornerRadius = Math.max(0, Math.min(livePoolWidth, livePoolLength) - 0.001);
       var liveNormalScale = sceneWaterNum(liveEntry.normalScale, 1);
-      var liveLightDir = [sceneWaterNum(liveEntry.lightDirectionX, 2), sceneWaterNum(liveEntry.lightDirectionY, 2), sceneWaterNum(liveEntry.lightDirectionZ, -1)];
-      if (liveEntry.followCamera) liveLightDir = common.towardCamera(view);
-      if (parent) liveLightDir = common.localPoint(parent, liveLightDir, 0);
-      var fallbackWaterColor = sceneWaterRenderHexColor(liveEntry.shallowColor, [0.48, 0.82, 0.92]);
-      var hasHDRWaterColor = sceneWaterNum(liveEntry.aboveWaterColorR, 0) !== 0 || sceneWaterNum(liveEntry.aboveWaterColorG, 0) !== 0 || sceneWaterNum(liveEntry.aboveWaterColorB, 0) !== 0;
-      var liveWaterColor = hasHDRWaterColor ? [sceneWaterNum(liveEntry.aboveWaterColorR, 0.25), sceneWaterNum(liveEntry.aboveWaterColorG, 1), sceneWaterNum(liveEntry.aboveWaterColorB, 1.25)] : fallbackWaterColor;
-      var liveOpticsEnable = (liveEntry.reflection || liveEntry.refraction) ? 1 : 0;
-      var liveOpticsCaustic = liveEntry.caustics ? 1 : 0;
-      var livePoolShapeRounded = sceneWaterPoolShapeRounded(liveEntry);
-      var livePoolCornerRadius = livePoolShapeRounded
-        ? Math.max(0, Math.min(livePoolMaxCornerRadius, sceneWaterNum(liveEntry.cornerRadius, 0)))
-        : 0;
-      var livePoolRounded = livePoolShapeRounded && sceneWaterNum(liveEntry.cornerRadius, 0) > 0.0001;
-      var livePoolVertexCount = livePoolRounded ? 44 * 9 : 30;
-      var liveActiveObject = liveEntry.activeObject || liveEntry.objectKind || "", liveSubtype = liveEntry.objectSubtype || "";
-      var liveKindNum = sceneWaterRenderObjectKind(liveEntry), liveMeshID = liveEntry.meshID || sceneWaterRenderActiveMeshID(liveActiveObject, liveSubtype, liveEntry.objectKind);
-      var isMeshObject = Boolean(liveEntry.meshID) || liveMeshID === "float-duck" || liveMeshID === "float-torus";
+      var look = sceneWaterRenderLook(liveEntry, view), liveLightDir = look.light;
+      var fallbackWaterColor = look.shallow, liveWaterColor = look.color, liveOpticsEnable = look.optics, liveOpticsCaustic = look.caustic;
+      var outline = sceneWaterRenderPoolOutline(liveEntry, livePoolWidth, livePoolLength), livePoolShapeRounded = outline.shaped;
+      var livePoolCornerRadius = outline.radius, livePoolRounded = outline.rounded, livePoolVertexCount = livePoolRounded ? 44 * 9 : 30;
+      var subject = sceneWaterRenderSubject(liveEntry), liveActiveObject = subject.name, liveMeshID = subject.meshID, isMeshObject = subject.isMesh;
+      var liveKindNum = sceneWaterRenderObjectKind(liveEntry);
       var liveCenter = [sceneWaterNum(liveEntry.objectX, objectCenter[0]), sceneWaterNum(liveEntry.objectY, objectCenter[1]), sceneWaterNum(liveEntry.objectZ, objectCenter[2])];
       var liveRadius = sceneWaterNum(liveEntry.objectRadius, objectRadius);
       var liveHalfX = sceneWaterNum(liveEntry.objectHalfSizeX, 0), liveHalfY = sceneWaterNum(liveEntry.objectHalfSizeY, 0), liveHalfZ = sceneWaterNum(liveEntry.objectHalfSizeZ, 0);
@@ -3612,8 +3634,7 @@
       var meshProgram = liveMeshID === "float-duck" && duckProgram ? duckProgram : objectProgram;
       var meshUsesModelTex = meshProgram === duckProgram;
       var liveBaseColor = sceneWaterRenderObjectColor((lastBundle as any), liveMeshID, meshUsesModelTex ? [1, 1, 1, 1] : [0.52, 0.54, 0.56, 1]);
-      var meshData = isMeshObject && meshProgram ? sceneWaterRenderFindBundleMesh((lastBundle as any), liveMeshID) : null;
-      if (meshData && parent) meshData = Object.assign({}, meshData, { positions: sceneWaterRenderLocalPositions(parent, meshData.positions) });
+      var meshData = isMeshObject && meshProgram ? sceneWaterRenderSubjectMesh((lastBundle as any), liveMeshID, parent) : null;
       if (meshData) refreshMeshUpload(meshProgram, meshData);
 
       // Object-texture projection matrices (WebGL clip convention, no WebGPU
@@ -3830,7 +3851,7 @@
 
       // ---- 3. surface (above) ----
       var under = cameraPos[1] < 0 && scenePBRProgramReady(gl, belowProgram);
-      var shownProgram = under ? belowProgram : surfaceProgram, shownDesc = under ? belowDesc : surfaceDesc;
+      var [shownProgram, shownDesc] = under ? [belowProgram, belowDesc] : [surfaceProgram, surfaceDesc];
       gl.useProgram(shownProgram);
       gl.bindVertexArray(emptyVAO);
       gl.enable(gl.BLEND);
@@ -3843,10 +3864,7 @@
       var surfRadius = liveRadius;
       sceneWaterRenderSetUniforms(gl, shownProgram, shownDesc, {
         mvp: mvp, normalMatrix: identity3,
-        cornerRadius: livePoolCornerRadius, poolShape: livePoolShapeRounded ? 1 : 0,
-        aboveTint: hasHDRWaterColor ? liveWaterColor : [0.25, 1, 1.25],
-        shallowColor: fallbackWaterColor, deepColor: sceneWaterRenderHexColor(liveEntry.deepColor, [0.03, 0.18, 0.34]),
-        opticsReflection: liveEntry.reflection === false ? 0 : 1, opticsRefraction: liveEntry.refraction === false ? 0 : 1,
+        cornerRadius: livePoolCornerRadius, poolShape: livePoolShapeRounded ? 1 : 0, ...look.surface,
         poolWidth: livePoolWidth, poolLength: livePoolLength, poolHeight: livePoolHeight,
         normalScale: liveNormalScale, gridResolution: gridResolution,
         objectKind: isMeshObject ? 3 : liveKindNum, objectSubtype: liveMeshID === "float-torus" ? 1 : 0,
