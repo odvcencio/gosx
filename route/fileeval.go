@@ -422,6 +422,16 @@ func baseFileRenderValues(page FilePage, bindings fileRequestBindings) map[strin
 	}
 }
 
+// pageFuncs are the functions that every page has, as they work on a page at
+// "/". They serve calls that RenderProgramComponent's caller does not bind.
+var pageFuncs = map[string]any{
+	"actionPath": new(RouteContext).ActionPath,
+	"asset":      server.AssetURL,
+	"flashValue": func(string) any { return nil },
+	"len":        fileEvalLen,
+	"stylesheet": func(href string) gosx.Node { return server.Stylesheet(href) },
+}
+
 func registerBaseFileFuncs(env *fileRenderEnv, bindings fileRequestBindings) {
 	env.funcs["len"] = fileEvalLen
 	env.funcs["asset"] = server.AssetURL

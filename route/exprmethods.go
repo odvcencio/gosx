@@ -70,12 +70,17 @@ func lowerFileMethodCall(sel *ast.SelectorExpr, argExprs []ast.Expr) fileExprFun
 
 // lowerFileCall lowers name(args...), a call of a bound function.
 func lowerFileCall(name string, fn fileExprFunc, args []fileExprFunc) fileExprFunc {
+	pageFunc := pageFuncs[name]
 	return func(env fileRenderEnv) any {
 		value := fn(env)
-		if value == nil {
-			if !env.isBound(name) {
+		if value == nil && !env.isBound(name) {
+			if pageFunc == nil {
 				env.reportExpr(name, unboundCallMessage(name))
+				return nil
 			}
+			value = pageFunc
+		}
+		if value == nil {
 			return nil
 		}
 		return env.call(name, value, args)
