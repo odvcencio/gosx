@@ -64,9 +64,21 @@ func TestBehaveCloseRemovesPresenceAtOnce(t *testing.T) {
 		if !within(2*time.Second, func() bool { return b.hub.Presence().Count() == 1 }) {
 			t.Fatal("Alice never appeared")
 		}
+		closed := a.hub.NodeID()
 		_ = a.hub.Close(context.Background())
 		if !within(2*time.Second, func() bool { return b.hub.Presence().Count() == 0 }) {
 			t.Error("Alice is still listed 2 s after her node closed")
+		}
+		// The client leaving already empties the list. The entry itself must go
+		// too, or every closed node stays stored until its lease ends.
+		entries, err := f.backplane().Presence(context.Background(), "shared")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.Node == closed {
+				t.Errorf("the closed node still has a presence entry: %+v", e)
+			}
 		}
 	})
 }
