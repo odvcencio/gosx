@@ -49,7 +49,7 @@ func TestShapeDocumentScriptsKeepsWhatAPageUses(t *testing.T) {
 	}{
 		"VM island":           {head: vm, body: shapeBody, full: true, live: true},
 		"engine":              {head: engine, body: shapeBody, full: true, live: true},
-		"EnableBootstrap":     {head: asked, body: shapeBody, full: true, live: true},
+		"EnableBootstrap":     {head: asked, body: shapeBody, full: true},
 		"region":              {head: shapeHead, body: `<div data-gosx-region="r"></div>`, full: true, live: true},
 		"action":              {head: shapeHead, body: `<div data-gosx-action="/x"></div>`, full: true, live: true},
 		"deferred slot":       {head: shapeHead, body: `<div id="d" data-gosx-deferred></div>`, full: true, live: true},
@@ -112,7 +112,6 @@ func TestShapeDocumentScriptsKeepsTheRuntimeWhenInDoubt(t *testing.T) {
 		"deferred slot":           {navHead, `<div id="d" data-gosx-deferred>loading</div>`, true},
 		"region":                  {navHead, `<div data-gosx-region="r">x</div>`, true},
 		"full bootstrap":          {bootstrap("full"), `<p>x</p>`, true},
-		"lite bootstrap":          {bootstrap("lite"), `<p>x</p>`, true},
 		"external script":         {navHead + `<script defer src="/app.js"></script>`, `<p>x</p>`, true},
 		"managed script":          {navHead + `<script data-gosx-script="managed" src="/app.js"></script>`, `<p>x</p>`, true},
 		"inline script":           {navHead, `<script>fetch("/x").then(show)</script>`, true},
@@ -124,10 +123,27 @@ func TestShapeDocumentScriptsKeepsTheRuntimeWhenInDoubt(t *testing.T) {
 		"companion":               {navHead + `<script defer data-gosx-navigation-companion="countdown" src="/c.js"></script>`, `<p>x</p>`, true},
 		"unterminated markup":     {navHead, `<div title="`, true},
 		"feature after a raw tag": {navHead, `<textarea></p></textarea><i data-gosx-toast-host></i>`, true},
+		"standalone script":       {navHead, `<script data-gosx-standalone>paint()</script>`, false},
+		"standalone file":         {navHead + `<script data-gosx-standalone defer src="/count.js"></script>`, `<p>x</p>`, false},
+		"standalone and live":     {navHead, `<script data-gosx-standalone>paint()</script><time data-gosx-countdown="x">x</time>`, true},
 	} {
 		got := ShapeDocumentScripts(test.head, "", "", test.body)
 		if eager := !strings.Contains(got, runtimehost.NavigationLoaderAsset.Path); eager != test.eager {
 			t.Errorf("%s: eager navigation = %v, want %v", name, eager, test.eager)
+		}
+		// The lite bootstrap serves disclosures. Everything else that keeps the
+		// runtime without a bootstrap keeps it with a lite one too.
+		if !strings.HasPrefix(test.head, navHead) || strings.Contains(test.head, `data-gosx-script="bootstrap"`) {
+			continue
+		}
+		lite := bootstrap("lite") + strings.TrimPrefix(test.head, navHead)
+		want := test.eager && name != "disclosure"
+		got = ShapeDocumentScripts(lite, "", "", test.body)
+		if eager := !strings.Contains(got, runtimehost.NavigationLoaderAsset.Path); eager != want {
+			t.Errorf("%s with a lite bootstrap: eager navigation = %v, want %v", name, eager, want)
+		}
+		if !strings.Contains(got, `src="/gosx/b.js"`) {
+			t.Errorf("%s: the lite bootstrap is gone:\n%s", name, got)
 		}
 	}
 	// A heartbeat page keeps the runtime but still runs its islands on the core,
@@ -165,12 +181,57 @@ func TestShapeDocumentScriptsDoesNotAllocateWithPageSize(t *testing.T) {
 		head string
 		want float64
 	}{
-		"loader page":         {navHead, 1},
-		"VM island page":      {vm, 0},
-		"full bootstrap page": {strings.Replace(shapeHead, `data-gosx-bootstrap-mode="full"`, `data-gosx-bootstrap-mode="full" data-gosx-full-runtime`, 1), 0},
+		"loader page":    {navHead, 1},
+		"VM island page": {vm, 0},
+		// These islands-only pages get the loader: one allocation, for the head.
+		"full bootstrap page": {strings.Replace(shapeHead, `data-gosx-bootstrap-mode="full"`, `data-gosx-bootstrap-mode="full" data-gosx-full-runtime`, 1), 1},
+		// An application script keeps every script, so nothing is rewritten.
+		"full bootstrap, kept": {shapeHead + `<script defer src="/app.js"></script>`, 0},
 	} {
 		if got := testing.AllocsPerRun(20, func() { ShapeDocumentScripts(test.head, ` lang="en"`, ` class="page" data-gosx-main="true"`, rows) }); got > test.want {
 			t.Errorf("%s: %v allocations, want at most %v", name, got, test.want)
+		}
+	}
+}
+
+// The documentation pages as a production build serves them: a guide with copy
+// buttons on the lite bootstrap, and a guide with a live island on the full one.
+func TestShapeDocumentScriptsDocumentationPagesGetTheLoader(t *testing.T) {
+	copyButton := `<figure data-gosx-copy-scope><button data-gosx-copy-button data-gosx-copy-label="Copy">Copy</button><span data-gosx-copy-status></span></figure>`
+	lite := navHead + `<script defer data-gosx-script="bootstrap" data-gosx-bootstrap-mode="lite" src="/gosx/lite.js"></script>`
+	asked := strings.Replace(shapeHead, `data-gosx-bootstrap-mode="full"`, `data-gosx-bootstrap-mode="full" data-gosx-full-runtime`, 1)
+	for name, test := range map[string]struct{ head, body, bootstrap string }{
+		"getting started": {lite, copyButton, "/gosx/lite.js"},
+		"islands":         {asked, shapeBody + copyButton, "/gosx/runtime.js"},
+	} {
+		got := ShapeDocumentScripts(test.head, "", "", test.body)
+		if !strings.Contains(got, runtimehost.NavigationLoaderAsset.Path) {
+			t.Errorf("%s: the page does not get the loader:\n%s", name, got)
+		}
+		if !strings.Contains(got, `src="`+test.bootstrap+`"`) {
+			t.Errorf("%s: the bootstrap its copy buttons need is gone:\n%s", name, got)
+		}
+	}
+}
+
+func TestAOTOnlyManifest(t *testing.T) {
+	aot := `{"id":"a","programRef":"/a.wasm","programFormat":"aot"}`
+	for text, want := range map[string]bool{
+		`{"version":"0.1.0","islands":[` + aot + `],"bundles":{},"runtime":{"path":""}}`:     true,
+		"{\n  \"islands\": [\n    " + aot + ",\n    " + aot + "\n  ],\n  \"engines\": []\n}": true,
+		`{"islands":[{"programRef":"/a.wasm","props":{"s":"],}\"{"}}],"hubs":null}`:          true,
+		`{"islands":[{"static":true},` + aot + `]}`:                                          true,
+		`{"islands":[` + aot + `],"engines":[{"id":"e"}]}`:                                   false,
+		`{"islands":[` + aot + `],"hubs":[{"id":"h"}]}`:                                      false,
+		`{"islands":[` + aot + `,{"programRef":"/b.gxi","programFormat":"json"}]}`:           false,
+		`{"islands":[{"static":true}]}`:                                                      false,
+		`{"islands":[]}`:                                                                     false,
+		`{"islands":[` + aot + `]`:                                                           false,
+		`{"islands":[` + aot + `]} extra`:                                                    false,
+		``:                                                                                   false,
+	} {
+		if got := aotOnlyManifest(text); got != want {
+			t.Errorf("aotOnlyManifest(%s) = %v, want %v", text, got, want)
 		}
 	}
 }

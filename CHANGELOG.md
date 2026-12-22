@@ -34,7 +34,7 @@
 ### Changed
 
 - **Smaller pages (`server`, `island`, `client/runtime/host`):**
-  - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before.
+  - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before, unless the script carries `data-gosx-standalone`: your word that it calls no GoSX API.
 - **Page rendering (`route`, `markup`):**
   - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
   - A page with 100 items takes 37 allocations instead of 352.
