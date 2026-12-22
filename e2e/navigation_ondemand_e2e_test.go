@@ -17,6 +17,7 @@ const onDemandPlainPage = `package plain
 func Page() Node {
 	return <main>
 		<h1 id="plain">Plain</h1>
+		<a id="self" href="/plain" data-gosx-link>Plain</a>
 		<a id="to-counter" href="/counter">Counter</a>
 		<form id="search" action="/counter" method="get">
 			<input name="q" value="go" />
@@ -127,6 +128,16 @@ func TestProductionBuildLoadsNavigationAndRuntimeOnDemand(t *testing.T) {
 		page := open(t, "/plain")
 		if requested(page, "/navigation-managed.") {
 			t.Fatal("the navigation runtime loaded before anything asked for it")
+		}
+		var current string
+		page.eval(t, `document.querySelector("#self").getAttribute("aria-current")`, &current)
+		if current != "page" {
+			t.Fatalf("the link to this page is not marked current: %q", current)
+		}
+		// The starter home page links to itself twice.
+		home := open(t, "/")
+		if requested(home, "/navigation-managed.") || requested(home, "/bootstrap") {
+			t.Fatalf("the starter home page must open with the loader alone: %v", home.Requests())
 		}
 		page.eval(t, `document.querySelector("#to-counter").click()`, nil)
 		wait(t, page, sameDocument+` && location.pathname.replace(/\/$/, "") === "/counter" && !!document.querySelector("[data-gosx-island] button")`, "soft navigation to the counter")
