@@ -290,9 +290,14 @@ test("WebGL2 unbinds ELEMENT_ARRAY_BUFFER after drawElementsInstanced and delete
   const drawIdx = gl.ops.findIndex((op) => op[0] === "drawElementsInstanced");
   assert.ok(drawIdx >= 0, "expected drawElementsInstanced");
   const unbindOp = gl.ops[drawIdx + 1];
-  assert.equal(unbindOp[0], "bindBuffer", "expected bindBuffer unbind immediately after drawElementsInstanced");
-  assert.equal(unbindOp[1], gl.ELEMENT_ARRAY_BUFFER, "expected unbind target to equal gl.ELEMENT_ARRAY_BUFFER");
-  assert.equal(unbindOp[2], null, "expected ELEMENT_ARRAY_BUFFER unbound to null immediately after drawElementsInstanced");
+  if (unbindOp[0] === "bindVertexArray") {
+    // VAO-backed instanced draws unbind the VAO itself so the cached VAO keeps its EBO binding.
+    assert.equal(unbindOp[1], null, "expected VAO unbound to null immediately after drawElementsInstanced");
+  } else {
+    assert.equal(unbindOp[0], "bindBuffer", "expected bindBuffer unbind immediately after drawElementsInstanced");
+    assert.equal(unbindOp[1], gl.ELEMENT_ARRAY_BUFFER, "expected unbind target to equal gl.ELEMENT_ARRAY_BUFFER");
+    assert.equal(unbindOp[2], null, "expected ELEMENT_ARRAY_BUFFER unbound to null immediately after drawElementsInstanced");
+  }
 
   gl.ops.length = 0;
   h.renderer.render(makeBundle([0, 1, 2, 0, 2, 3, 0, 1, 3], 2), { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });

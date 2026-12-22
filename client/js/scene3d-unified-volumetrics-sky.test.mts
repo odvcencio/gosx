@@ -10,7 +10,7 @@ test("froxel lighting combines sky scattering, cloud attenuation, VSM shadows, a
   assert.match(volumetrics, /shadowSlotData\?: Float32Array/);
   assert.match(volumetrics, /froxelCloudTransmittance\(wp\)/);
   assert.match(volumetrics, /extra\.giAmbient\.rgb/);
-  assert.match(volumetrics, /volPackLightingExtensions\(extra, frame\)/);
+  assert.match(volumetrics, /volPackLightingExtensions\(extra, frame/);
 });
 
 test("aerial perspective publishes the integrated froxel LUT descriptor", () => {

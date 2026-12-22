@@ -713,7 +713,7 @@ test("rectangular lights reuse the light block and upload the fitted table once 
 
 test("instanced mesh VAOs reuse bound streams without synchronous attribute queries", () => {
   const source = readSceneRendererBackendSrc("webgl", { availableSources: architecture.sourceSets.webgl.sources });
-  const gl = createMockWebGL2();
+  const gl: any = createMockWebGL2();
   gl.getVertexAttrib = gl.getVertexAttribOffset = () => assert.fail("attribute readback during submit");
   const pos = gl.createBuffer(), matrix = gl.createBuffer(), color = gl.createBuffer();
   const ctx = createTurboContext({ gl, staticMeshArrayVBOs: new WeakMap(), ensureStaticArrayVBO: () => pos });
@@ -725,12 +725,12 @@ test("instanced mesh VAOs reuse bound streams without synchronous attribute quer
     assert.ok(end > start, name);
     vm.runInContext(transpileTS(source.slice(start, source.indexOf("}", end) + 1)), ctx);
   }
-  const bindings = [];
+  const bindings: any[] = [];
   assert.equal(ctx.bindInstancedVertexAttribute(0, new Float32Array(9), 3, [0, 0, 0], bindings), 3);
   assert.equal(ctx.bindInstancedVertexAttribute(-1, null, 3, [0, 1, 0], bindings), 0);
   ctx.bindInstanceMatrixAttributes(2, bindings, matrix, 128);
   ctx.bindInstanceColors({ attributes: { instanceColor: 6 } }, color, bindings);
-  assert.deepEqual(bindings.map(b => [b.location, b.buffer, b.stride || 0, b.offset || 0, b.divisor || 0]), [
+  assert.deepEqual(bindings.map((b: any) => [b.location, b.buffer, b.stride || 0, b.offset || 0, b.divisor || 0]), [
     [0, pos, 0, 0, 0], [2, matrix, 64, 0, 1], [3, matrix, 64, 16, 1],
     [4, matrix, 64, 32, 1], [5, matrix, 64, 48, 1], [6, color, 0, 0, 1],
   ]);
@@ -744,5 +744,5 @@ test("instanced mesh VAOs reuse bound streams without synchronous attribute quer
   state.instancedDrawInfo.bindings = bindings.slice(0, -1);
   draw();
   assert.equal(state.vaoCache.stats.misses, 2, "disabling per-instance color changes the layout");
-  assert.equal(gl.ops.filter(op => op[0] === "drawArraysInstanced").length, 3);
+  assert.equal(gl.ops.filter((op: any) => op[0] === "drawArraysInstanced").length, 3);
 });

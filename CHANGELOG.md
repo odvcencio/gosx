@@ -19,7 +19,7 @@
   - Fixed `TestSharedSignalBatchArgsUseStackAndStayReentrant` allocation regression in `client/wasm` using per-invocation string scratch.
 - **Synchronous Scene3D Disposal & JS Suite Repairs (`client/runtime/scene3d`, `client/js`):**
   - Made `disposeMountedScene()` in `mount.ts` execute cleanup synchronously while still returning the worker-disposal promise, fixing `scene3d-followup-lifecycle`, `scene3d-render-before-models`, and Chromium CUBICSPLINE disposal mismatches.
-  - Restored moved `webgl-brdf.ts` comment lines so `SCENE_PBR_FRAGMENT_SOURCE` hash matches `swarm-wave-c-webgl2-turbo.test.mts`, fixed bundle exclusion reasons, ocean removal status, crowd/DOF/detail/atmosphere/basis/frontier test suites, and refreshed `docs/packages.md` and `perf-loader` fixtures.
+  - Restored moved WebGL BRDF shader comment lines so `SCENE_PBR_FRAGMENT_SOURCE` hash matches `swarm-wave-c-webgl2-turbo.test.mts`, fixed bundle exclusion reasons, ocean removal status, crowd/DOF/detail/atmosphere/basis/frontier test suites, and refreshed `docs/packages.md` and `perf-loader` fixtures.
 - **Honest Vulkan Recorder Documentation (`render/gpu/vulkan`):**
   - Clarified package, `ProbeLoader()`, `Open()`, and `Device` docs to state plainly that `render/gpu/vulkan` is currently a pure-Go deterministic command recorder (`RecordingDriver`) and `Open()` returns `LoaderError` wrapping `gpu.ErrUnsupported` until loader entry points are bound.
 

@@ -79,7 +79,7 @@ test("tile classification emits an 8x8 workgroup ballot and compacts per-materia
   assert.match(wgsl, /materialBallot: array<u32, 64>/);
   assert.match(wgsl, /workgroupBarrier\(\)/);
   assert.match(wgsl, /atomicAdd\(&materialCounts\[candidate\], 1u\)/);
-  assert.match(wgsl, /candidate \* params\.tilesPerMaterial \+ slot/);
+  assert.match(wgsl, /tileEntryBase \+ lane \* 2u/);
   assert.match(wgsl, /materialId = meshlets\[instanceMeta\.x \+ localMeshlet\]\.materialId/);
 });
 
@@ -90,6 +90,7 @@ test("dispatch-args shader writes indirect dispatch triples from compacted count
   assert.match(wgsl, /dispatchArgs\[base\] = count/);
   assert.match(wgsl, /dispatchArgs\[base \+ 1u\] = 1u/);
   assert.match(wgsl, /dispatchArgs\[base \+ 2u\] = 1u/);
+  assert.match(wgsl, /materialOffset \+ copiedTiles/);
 });
 
 test("Selena VisBuffer registry validates coverage and dispatches material IDs indirectly", () => {

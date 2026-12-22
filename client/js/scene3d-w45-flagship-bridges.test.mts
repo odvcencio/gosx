@@ -314,8 +314,9 @@ test("optics tonemap renders, caches by mapper/look/gamut/format, and disposes r
 
 test("single-argument APIs match the lazy dispatcher call shapes", () => {
   const dispatch = read("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts");
-  assert.match(dispatch, /renderStudioIBLFrame\?\.\(wgpuLazyCtx\(s, encoder, env, frame, null\)\)/);
-  assert.match(dispatch, /renderPlanarReflectorFrame\?\.\(wgpuLazyCtx\(s, encoder, env, frame, null\)\)/);
+  assert.match(dispatch, /\["studioIBL", "studio_ibl", "StudioIBL"\]/);
+  assert.match(dispatch, /\["planarReflector", "planar_reflector", "PlanarReflector"\]/);
+  assert.match(dispatch, /"render" \+ m \+ "Frame".*wgpuLazyCtx\(s, encoder, env, frame, null\)/);
   assert.match(dispatch, /renderSelenaFrame\?\.\(wgpuLazyCtx\(s, encoder, env, f, active\)\)/);
   assert.match(dispatch, /renderOpticsTonemapFrame\(context\)/);
 });

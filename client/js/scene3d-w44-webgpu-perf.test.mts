@@ -77,7 +77,7 @@ test("ocean and shared environment contexts are only built for active features",
   assert.match(render, /wgpuDrawActiveEnv\(/);
   assert.match(render, /wgpuOceanStep\(/);
   const oceanHelper = declaration("wgpuBuildOceanOpts");
-  assert.match(oceanHelper, /if \(!b\.environment\?\.ocean\) return null;/);
+  assert.match(oceanHelper, /if \(!b\.environment\?\.ocean\) \{[^}]*return null; \}/);
   const envHelper = declaration("wgpuDrawActiveEnv");
   assert.match(envHelper, /t = Boolean\(b\.environment\?\.terrain && window\.__gosx_scene3d_terrain_api\)/);
   assert.match(envHelper, /if \(!t && !c\) return;/);

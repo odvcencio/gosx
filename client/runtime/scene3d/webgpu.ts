@@ -3057,12 +3057,9 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     if (flags.gpuDrivenSplit) return "gpu-driven-occlusion";
     if (flags.hasWater) return "water";
     if (flags.hasPoints) return "points";
-    if (flags.hasLabels) return "labels";
-    if (flags.hasScreenLines) return "screen-lines";
     // Labels render in their own pass after bundle execution.
     // Screen lines render in their own pass after bundle execution.
     if (flags.hasSurfaces) return "surfaces";
-    if (flags.hasWorldLines) return "world-lines";
     // World lines are replayed directly after bundled geometry.
     if (flags.hasDynamicMeshes) return "dynamic-meshes";
     if (!flags.hasBundleableDraws) return "nothing-to-bundle";

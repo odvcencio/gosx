@@ -44,12 +44,12 @@ test("W46 lazy feature chunks are strictly environment-gated", async () => {
   assert.deepEqual(Array.from(detect({ environment: { foliage: true } })), ["foliage"]);
   assert.deepEqual(Array.from(detect({ environment: { waterWakes: true } })), ["water-wakes"]);
 
-  const specs = Array.from(context.window.__gosx_scene3d_api.lazyChunkSpecs);
+  const specs = Array.from(context.window.__gosx_scene3d_api.lazyChunkSpecs) as Array<{ key: string; apiKey: string }>;
   for (const [key, apiKey] of [
     ["gpu-driven", "__gosx_scene3d_gpu_driven_api"],
     ["foliage", "__gosx_scene3d_foliage_api"],
     ["water-wakes", "__gosx_scene3d_water_wakes_api"],
-  ]) assert.equal(specs.find((spec: any) => spec.key === key)?.apiKey, apiKey);
+  ]) assert.equal(specs.find((spec) => spec.key === key)?.apiKey, apiKey);
 });
 
 test("W46 WebGPU dispatch honors flags and disposes live APIs", () => {

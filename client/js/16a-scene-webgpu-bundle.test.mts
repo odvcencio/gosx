@@ -466,10 +466,10 @@ test("every excluded draw path names itself", () => {
     ["disabled", "disabled"],
     ["hasWater", "water"],
     ["hasPoints", "points"],
-    ["hasLabels", "labels"],
-    ["hasScreenLines", "screen-lines"],
+    ["hasLabels", ""],
+    ["hasScreenLines", ""],
     ["hasSurfaces", "surfaces"],
-    ["hasWorldLines", "world-lines"],
+    ["hasWorldLines", ""],
     ["hasDynamicMeshes", "dynamic-meshes"],
   ];
   for (const [flag, reason] of cases) {

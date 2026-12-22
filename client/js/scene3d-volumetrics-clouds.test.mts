@@ -211,28 +211,28 @@ test("2. Volumetrics parallel prefix/block integration is option-gated and prese
   const api = loadVolumetricsContext();
   const { device, calls } = createMockDevice();
 
-  // Default serial path: 3 compute passes, 4 3D textures, raymarch [8,5,1].
+  // Default serial path: 4 compute passes (incl. cloud-shadow), 4 3D textures, raymarch [8,5,1].
   const serial = api.createVolumetrics(device, { config: { gridWidth: 64, gridHeight: 36, gridDepth: 32 } });
   serial.update(device.createCommandEncoder(), { cameraPos: [0, 2, 10] });
-  assert.equal(calls.computePasses.length, 3);
-  assert.deepEqual(Array.from(calls.computePasses[2].dispatches[0]), [8, 5, 1]);
-  assert.equal(calls.computePasses[2].pipeline.desc.compute.entryPoint, "raymarchMain");
+  assert.equal(calls.computePasses.length, 4);
+  assert.deepEqual(Array.from(calls.computePasses[3].dispatches[0]), [8, 5, 1]);
+  assert.equal(calls.computePasses[3].pipeline.desc.compute.entryPoint, "raymarchMain");
   assert.equal(calls.textures.filter((t) => t.desc.dimension === "3d").length, 4);
   serial.dispose();
-  assert.equal(calls.destroyed.length, 8);
+  assert.equal(calls.destroyed.length, 10);
 
-  // Parallel prefix/block scan path: same 3 passes & 4 3D textures, raymarchParallelMain [64,36,1].
+  // Parallel prefix/block scan path: same 4 passes & 4 3D textures, raymarchParallelMain [64,36,1].
   const par = createMockDevice();
   const parallel = api.createVolumetrics(par.device, {
     config: { gridWidth: 64, gridHeight: 36, gridDepth: 128, parallelIntegration: true },
   });
   parallel.update(par.device.createCommandEncoder(), { cameraPos: [0, 2, 10] });
-  assert.equal(par.calls.computePasses.length, 3);
-  assert.equal(par.calls.computePasses[2].pipeline.desc.compute.entryPoint, "raymarchParallelMain");
-  assert.deepEqual(Array.from(par.calls.computePasses[2].dispatches[0]), [64, 36, 1]);
+  assert.equal(par.calls.computePasses.length, 4);
+  assert.equal(par.calls.computePasses[3].pipeline.desc.compute.entryPoint, "raymarchParallelMain");
+  assert.deepEqual(Array.from(par.calls.computePasses[3].dispatches[0]), [64, 36, 1]);
   assert.equal(par.calls.textures.filter((t) => t.desc.dimension === "3d").length, 4);
   parallel.dispose();
-  assert.equal(par.calls.destroyed.length, 8);
+  assert.equal(par.calls.destroyed.length, 10);
 
   // Block plan helper normalizes block sizes and counts multi-block depths.
   const plan128 = api.volParallelIntegrationPlan([64, 36, 128], 64);
@@ -322,6 +322,7 @@ test("3. Volumetrics depth-aware XY denoising config clamps inputs and gates com
   const depthView = { id: "scene-depth" };
   vol.update(device.createCommandEncoder(), { cameraPos: [0, 2, 10], depthView });
   assert.deepEqual(calls.computePasses.map((p) => p.label), [
+    "gosx-volumetrics-cloud-shadow",
     "gosx-volumetrics-inject",
     "gosx-volumetrics-temporal",
     "gosx-volumetrics-denoise",
@@ -332,7 +333,7 @@ test("3. Volumetrics depth-aware XY denoising config clamps inputs and gates com
   assert.equal(denoiseWrite!.floats[2], 2);
   assert.equal(denoiseWrite!.floats[4], 1, "depthView present enables depth-aware flag");
   // Verify depthView bound at binding 3 in denoise pass
-  const denoiseBG = calls.computePasses[2].bindGroup;
+  const denoiseBG = calls.computePasses[3].bindGroup;
   const depthBinding = denoiseBG.desc.entries.find((e: any) => e.binding === 3);
   assert.equal(depthBinding.resource, depthView);
   // Second frame without depthView disables depth-aware flag
