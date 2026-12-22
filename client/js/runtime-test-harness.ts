@@ -4649,6 +4649,14 @@ async function createBoardWebGPUHarness(options) {
     env.context,
     "bootstrap-feature-scene3d-compute.js",
   );
+  // The GPU-driven host is its own chunk; the mount fetches it for a scene that
+  // turns GPU-driven drawing on.
+  runScript(
+    opts.fresh ? freshFeatureBundleSource("scene3d-gpu-driven-host", {}) : readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js"),
+    env.context,
+    "bootstrap-feature-scene3d-gpu-driven-host.js",
+    undefined,
+  );
   await flushAsyncWork();
   assert.ok(env.context.__gosx_scene3d_api, "scene3d chunk must publish __gosx_scene3d_api");
 

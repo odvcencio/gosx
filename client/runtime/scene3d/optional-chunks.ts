@@ -158,10 +158,12 @@ function resolveLazyChunkMeta(spec: SceneLazyChunkSpec, opts?: SceneLazyLoadOpti
     if (tag) {
       const url = tag.dataset?.[spec.datasetKey] || tag.getAttribute?.(spec.urlAttr) || "";
       const integrity = tag.dataset?.[spec.integrityKey] || tag.getAttribute?.(spec.integrityAttr) || "";
-      return { url: String(url).trim(), integrity: String(integrity).trim() };
+      if (url) return { url: String(url).trim(), integrity: String(integrity).trim() };
     }
   } catch (_e) {}
-  return { url: "", integrity: "" };
+  // The post chain was part of the WebGPU chunk, so it has a default address
+  // like that chunk: a page that writes its own script tags keeps its effects.
+  return { url: spec.key === "webgpu-post" ? "/gosx/bootstrap-feature-scene3d-webgpu-post.js" : "", integrity: "" };
 }
 
 function reportLazyChunkIssue(key: string, url: string, error: any): void {

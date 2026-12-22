@@ -1194,13 +1194,27 @@
     ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch(function() {});
   }
 
+  // The GPU-driven host draws for both settings. One load per page: a failure is
+  // reported once, and the renderer keeps drawing the ordinary way.
+  var sceneGPUDrivenHostLoad: any = null;
+  function sceneGPUDrivenHostFeature(state: any) {
+    if (!(state?.gpuDriven || state?.environment?.gpuDriven?.enabled) || window.__gosx_scene3d_api?.createSceneGPUDrivenHost) return null;
+    return sceneGPUDrivenHostLoad = sceneGPUDrivenHostLoad || ensureSceneGatedFeatureLoaded("gpu-driven-host", "gosxScene3dGpuDrivenHostUrl", "/gosx/bootstrap-feature-scene3d-gpu-driven-host.js", true).catch((): any => null);
+  }
+
   // requestSceneComputeFeatureIfNeeded starts the fetch without awaiting it.
   // A runtime program or a scene command can add a particle system after the
   // mount settled, and the renderer bridges return null until the chunk lands.
   // The scene then draws its particles one or two frames later instead of
   // throwing.
-  function requestSceneComputeFeatureIfNeeded(state: any) {
+  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void) {
     requestSceneOceanFFTIfNeeded(state);
+    // A still scene has to be asked for a frame once the host lands.
+    const host = sceneGPUDrivenHostFeature(state);
+    if (host && redraw && !state._gosxGPUDrivenHostWait) {
+      state._gosxGPUDrivenHostWait = true;
+      host.then(() => redraw("resource-ready"));
+    }
     if (!sceneNeedsComputeFeature(state)) return;
     try {
       ensureComputeFeatureLoaded().catch(function() {});
@@ -1218,7 +1232,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { await sceneTerrainFeature(state);
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await host;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }

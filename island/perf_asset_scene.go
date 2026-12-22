@@ -50,6 +50,12 @@ func (r *Renderer) legacyPerfSceneStartupGates() (map[string]bool, bool, error) 
 			gates["ocean-fft"] = gates["ocean-fft"] || present && spectrum != nil
 		}
 		gates["compute"] = gates["compute"] || len(list("computeParticles")) > 0 || len(list("instancedMeshes")) > 0
+		for _, root := range []map[string]any{props, scene} {
+			setting, object := root["gpuDriven"].(map[string]any)
+			environment, _ := root["environment"].(map[string]any)
+			controller, _ := environment["gpuDriven"].(map[string]any)
+			gates["gpu-driven-host"] = gates["gpu-driven-host"] || object && setting != nil || controller["enabled"] == true
+		}
 		gates["splat"] = gates["splat"] || len(list("splats")) > 0
 		for _, value := range list("nodes") {
 			node, _ := value.(map[string]any)
@@ -182,6 +188,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["text-atlas"] = gates["text-atlas"] || p.NeedsTextAtlases()
 		gates["terrain"] = gates["terrain"] || p.NeedsTerrain()
 		gates["crowd"] = gates["crowd"] || p.NeedsCrowds()
+		gates["gpu-driven-host"] = gates["gpu-driven-host"] || p.NeedsGPUDrivenHost()
 		gates["splat"] = gates["splat"] || p.NeedsSplats()
 		gates["ribbon"] = gates["ribbon"] || p.NeedsRibbons()
 		gates["deformable"] = gates["deformable"] || p.NeedsDeformable()

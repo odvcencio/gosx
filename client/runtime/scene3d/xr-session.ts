@@ -1,9 +1,8 @@
-// WebXR for Scene3D, on WebGL2 and WebGPU.
+// WebXR sessions for Scene3D, on WebGL2 and WebGPU.
 //
-// attachSceneXR(mount, props) serves scene.XR: it shows an enter button when the
-// device supports the session, and while the session runs it drives the mount's
-// frames (handle.setFrameDriver) with one view per eye and turns controller and
-// hand rays into the scene's own pointer events.
+// enterSceneXR drives a mounted scene's frames (handle.setFrameDriver) with one
+// view per eye and turns controller and hand rays into the scene's own pointer
+// events. The enter button that calls it is in xr-attach.ts.
 //
 // startSceneXR is the lower-level adapter for a page that draws each view itself.
 // XR interfaces are structural so this module works with DOM libs that omit WebXR.
@@ -427,80 +426,8 @@ export async function enterSceneXR(mount: any, config: any = {}, options: Partia
   }
 }
 
-const sceneXRMounts = new WeakMap<object, () => void>();
-
-// attachSceneXR adds the enter control for scene.XR to a mount. It returns the
-// function that removes it, and does nothing on a mount that already has one.
-export function attachSceneXR(mount: any, props: any, env: { xr?: XRLike; session?: Partial<SceneXRSessionOptions> } = {}) {
-  const config = props?.xr;
-  const existing = sceneXRMounts.get(mount);
-  if (existing || !config || !mount) return existing || (() => {});
-  const xr = env.xr ?? (globalThis.navigator as any)?.xr;
-  let button: any = null, active: any = null, busy = false, removed = false;
-  const label = config.enterLabel || (config.mode === "immersive-ar" ? "Enter AR" : "Enter VR");
-  const show = () => { if (button) button.textContent = active ? config.exitLabel || "Exit XR" : label; };
-  // A WebGPU mount needs the browser's WebGPU binding for XR; without it the
-  // mount moves to WebGL2, which every WebXR browser can present.
-  const hasGPUBinding = () => Boolean(env.session?.gpuBindingFactory) || typeof (globalThis as any).XRGPUBinding === "function";
-  const useWebGL = async () => {
-    for (let tries = 0; !mount.__gosxScene3DHandle && !removed && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 50));
-    return Boolean(await mount.__gosxScene3DHandle?.useWebGL?.("webxr"));
-  };
-  const drawable = async () => mount.getAttribute("data-gosx-scene3d-renderer") !== "webgpu" || hasGPUBinding() || useWebGL();
-  const onClick = () => {
-    if (busy) return;
-    if (active) { void active.end(); return; }
-    busy = true;
-    mount.removeAttribute("data-gosx-scene3d-xr-error");
-    enterSceneXR(mount, config, { xr, ...env.session, onEnd: () => { active = null; show(); } }).then(
-      started => { busy = false; active = started; if (removed) void started.end(); show(); },
-      error => {
-        busy = false;
-        mount.setAttribute("data-gosx-scene3d-xr-error", String(error?.message || error));
-        // The browser has the binding but refuses a WebGPU session: the next click uses WebGL2.
-        if (error?.name === "NotSupportedError" && mount.getAttribute("data-gosx-scene3d-renderer") === "webgpu") void useWebGL();
-        sceneXRReport("warn", "xr-start-failed", { error: String(error?.message || error) });
-      });
-  };
-  const check = async () => {
-    let supported = false;
-    try { supported = Boolean(await xr?.isSessionSupported?.(config.mode || "immersive-vr")) && await drawable(); } catch (_) {}
-    if (removed) return;
-    if (supported && !button) {
-      button = mount.ownerDocument.createElement("button");
-      button.setAttribute("type", "button");
-      button.setAttribute("data-gosx-scene3d-xr-enter", "");
-      button.setAttribute("style", "position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:10;" +
-        "min-height:44px;padding:8px 20px;font:600 16px system-ui,sans-serif;color:#fff;background:#111;border:2px solid #fff;border-radius:8px;cursor:pointer");
-      button.addEventListener("click", onClick);
-      show();
-      mount.appendChild(button);
-      mount.setAttribute("data-gosx-scene3d-xr", "ready");
-    } else if (!supported && button && !active) {
-      button.remove();
-      button = null;
-      mount.removeAttribute("data-gosx-scene3d-xr");
-    }
-  };
-  xr?.addEventListener?.("devicechange", check);
-  void check();
-  const detach = () => {
-    if (removed) return;
-    removed = true;
-    sceneXRMounts.delete(mount);
-    xr?.removeEventListener?.("devicechange", check);
-    button?.remove();
-    mount.removeAttribute?.("data-gosx-scene3d-xr");
-    if (active) void active.end();
-  };
-  sceneXRMounts.set(mount, detach);
-  return detach;
-}
-
-function detachSceneXR(mount: any) { sceneXRMounts.get(mount)?.(); }
-
-// Preload this adapter before a user gesture. The click handler can then
-// request a session synchronously without losing transient user activation.
+// xr-attach.ts, which every scene.XR page downloads, loads this module once the
+// device has said it supports a session.
 if (typeof window !== "undefined") {
-  (window as any).__gosx_scene3d_xr_api = { startSession: startSceneXR, attach: attachSceneXR, detach: detachSceneXR, enter: enterSceneXR };
+  (window as any).__gosx_scene3d_xr_session_api = { startSession: startSceneXR, enter: enterSceneXR };
 }

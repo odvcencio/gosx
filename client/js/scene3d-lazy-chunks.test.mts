@@ -366,6 +366,30 @@ test("optional-chunks reports missing URLs and failed loads cleanly and allows r
   assert.equal(h.api.getLazyChunkTelemetry().entries["visbuffer"].status, "loaded");
 });
 
+// The post chain was part of the WebGPU chunk, which has a default address, so a
+// page that writes its own script tags must keep its post effects.
+test("a page that lists no address for the WebGPU post chain loads it from the default path", async () => {
+  const listed: Record<string, string> = { "data-gosx-scene3d-webgpu-post-url": "/assets/post.js", "data-gosx-scene3d-webgpu-post-integrity": "sha384-post" };
+  for (const [name, tag, url, integrity] of [
+    ["no tag", null, "/gosx/bootstrap-feature-scene3d-webgpu-post.js", ""],
+    ["tag without the address", { dataset: {}, attrs: {} }, "/gosx/bootstrap-feature-scene3d-webgpu-post.js", ""],
+    ["tag with the address", { dataset: {}, attrs: listed }, "/assets/post.js", "sha384-post"],
+  ] as const) {
+    const h = createHarness(tag, {
+      onAppend(script, win) {
+        win.__gosx_scene3d_webgpu_post_api = { ready: true };
+        script.onload();
+      },
+    });
+    const api = h.api as { ensureLazyChunkLoaded(key: string): Promise<{ status: string; url: string; integrity: string }> };
+    const result = await api.ensureLazyChunkLoaded("webgpu-post");
+    assert.equal(result.status, "loaded", name);
+    assert.equal(result.url, url, name);
+    assert.equal(result.integrity, integrity, name);
+    assert.equal(h.appendedScripts.length, 1, name);
+  }
+});
+
 test("XR stays opt-in and exposes the compiled stereo session adapter before a gesture", async () => {
   const { readBuilt } = await import("./built-runtime.mts");
   const h = createHarness(null, {

@@ -354,8 +354,9 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
 				{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration")},
 				{"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")}, {"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post")},
+				{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host")},
 			} {
-				if gates[entry.name] && (entry.name != "webgpu-post" || backend == "webgpu") {
+				if gates[entry.name] && (entry.name != "webgpu-post" && entry.name != "gpu-driven-host" || backend == "webgpu") {
 					if err := mark(public(entry.path), "startup", "always", base); err != nil {
 						return nil, err
 					}

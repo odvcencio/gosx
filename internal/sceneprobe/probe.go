@@ -543,6 +543,20 @@ func (p *Probe) NeedsCrowds() bool {
 	return p != nil && (p.Environment.Crowds.Any || p.Scene.NeedsCrowds())
 }
 
+// NeedsGPUDrivenHost reports whether the scene turns GPU-driven drawing on:
+// a gpuDriven object (Props.GPUDriven) or environment.gpuDriven.enabled.
+func (p *Probe) NeedsGPUDrivenHost() bool {
+	if p == nil {
+		return false
+	}
+	object := func(raw json.RawMessage) bool {
+		trimmed := bytes.TrimSpace(raw)
+		return len(trimmed) > 0 && trimmed[0] == '{'
+	}
+	return p.lazyFlags[scenechunks.GPUDriven] || object(p.LazyFields.GPUDriven) ||
+		p.Scene != nil && object(p.Scene.LazyFields.GPUDriven)
+}
+
 // NeedsWebGPUCrowd also covers animated GLB instances. Model hydration
 // decides whether the asset has a compatible skin before fetching the shader.
 func (p *Probe) NeedsWebGPUCrowd() bool {
