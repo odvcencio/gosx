@@ -13,11 +13,22 @@ export function warnSplatOnce(message: string): void {
   console.warn('[gosx] ' + message);
 }
 
+// The browser's own parser rewrites a CSS colour as #rrggbb or rgba(). A canvas
+// keeps its colour for text that is not one, so two tries tell the two apart.
+function cssColour(value: string): string {
+  const context = (globalThis as any).document?.createElement('canvas').getContext?.('2d');
+  if (!context) return value;
+  const read = (before: string): string => { context.fillStyle = before; context.fillStyle = value; return context.fillStyle; };
+  const colour = read('#000000');
+  return colour === read('#ffffff') ? colour : value;
+}
+
 function tintOf(value: string | undefined): number[] | null {
   const parse = (globalThis as any).window?.__gosx_scene3d_api?.sceneColorRGBA;
   if (!value?.trim() || !parse) return null;
   const unknown = [-1, 0, 0, 0];
-  const rgba = parse(value, unknown);
+  let rgba = parse(value, unknown);
+  if (rgba[0] < 0) rgba = parse(cssColour(value), unknown);
   if (rgba[0] >= 0) return rgba;
   warnSplatOnce(`splat tint ${JSON.stringify(value)} is not a colour`);
   return null;

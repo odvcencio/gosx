@@ -320,11 +320,18 @@ func Page() Node {
 							<td>no</td>
 							<td>no</td>
 						</tr>
+						<tr>
+							<th scope="row">virtual-shadow-maps</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
 					</tbody>
 				</table>
 			</div>
 			<p>
-				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities. Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
+				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities, and so is <span class="inline-code">virtual-shadow-maps</span> (WebGL2 draws ordinary shadow maps). Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
 			</p>
 			<h3>Gate a scene to WebGPU on purpose</h3>
 			<p>

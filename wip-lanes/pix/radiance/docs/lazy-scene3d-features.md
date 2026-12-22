@@ -207,9 +207,10 @@ every triangle in hardware.
 image to the scene color, with or without `GI`. A part is bright when one of its
 color channels is above 0.5 before tone mapping. The light fades out at a
 distance set by `CascadeCount`: the default of four reaches an eighth of the
-image width, and each further cascade doubles that. Bright parts block the light
-of what is behind them on screen. Dim parts let it pass, because the effect has
-the picture but not the depth of the scene.
+image width, and each further cascade doubles that. Bright parts dim the light
+of what is behind them on screen: a faint one a little, one at 1.0 or more
+completely. Dim parts let it pass, because the effect has the picture but not the
+depth of the scene.
 
 ---
 

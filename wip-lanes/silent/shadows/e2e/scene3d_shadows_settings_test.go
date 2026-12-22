@@ -33,6 +33,16 @@ func shadowedAt(dark []image.Rectangle, same ...image.Rectangle) func(without, w
 	}
 }
 
+// glows wants the air inside r to shine with the setting.
+func glows(r image.Rectangle) func(without, with image.Image) error {
+	return func(without, with image.Image) error {
+		if a, b := meanLight(without, r), meanLight(with, r); b-a < 60 {
+			return fmt.Errorf("%v: light %.0f without and %.0f with the setting, want lit air", r, a, b)
+		}
+		return nil
+	}
+}
+
 // gaps wants a shadow inside r that lets some light through: lighter than
 // without the setting, and still darker than the lit wall at lit.
 func gaps(r, lit image.Rectangle) func(without, with image.Image) error {
@@ -222,7 +232,7 @@ func TestScene3DShadowSettings(t *testing.T) {
 		{name: "vsm-clipmap-levels", backends: []string{"webgpu"}, without: virtual(coarse), with: virtual(clipped),
 			check: changesPixels(100, 3)},
 		{name: "volumetric-fog", without: fogged(nil), with: fogged(air(false)),
-			check: changesPixels(5000, 8)},
+			check: glows(image.Rect(140, 4, 180, 24))},
 		{name: "volumetric-light-cast-shadow", without: fogged(air(false)), with: fogged(air(true)),
 			check: shadowedAt([]image.Rectangle{image.Rect(148, 122, 172, 142)}, image.Rect(10, 10, 40, 30))},
 		{name: "instanced-cutout-shadow", without: cards(scene.AlphaCutoff{}), with: cards(scene.Cutoff(0.5)), check: gaps(image.Rect(155, 101, 191, 139), image.Rect(60, 40, 120, 90))},

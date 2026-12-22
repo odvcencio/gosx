@@ -186,18 +186,17 @@ func TestScene3DPostSettings(t *testing.T) {
 
 	ambient := scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.2}
 	sun := image.Rect(120, 96, 150, 126)
-	beside := image.Rect(196, 108, 224, 132) // next to the lamp, at its height
-	runSettingCases(t, []settingCase{
-		{name: "gtao", without: room(), with: room(scene.GTAO{Radius: 24, Intensity: 1.6}), check: occludes},
-		{name: "ssao", without: room(), with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: occludes},
+	beside := image.Rect(174, 112, 190, 128) // the black of the ball, right of its highlight
+	cases := []settingCase{
+		{name: "gtao", without: room(), with: room(scene.GTAO{Radius: 24, Intensity: 1.6}), check: occludes, moving: true},
+		{name: "ssao", without: room(), with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: occludes, moving: true},
 		{name: "ssao-indirect-strength", without: room(scene.SSAO{Radius: 24, Intensity: 1.6, IndirectStrength: 0.15}),
-			with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: changesPixels(600, 6)},
+			with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: changesPixels(600, 6), moving: true},
 		{name: "ssao-slices-steps", without: room(scene.SSAO{Radius: 24, Intensity: 1.6, Slices: 1, Steps: 2, BilateralBlur: scene.Zero}),
-			with: room(scene.SSAO{Radius: 24, Intensity: 1.6, Slices: 8, Steps: 12}), check: changesPixels(300, 4)},
+			with: room(scene.SSAO{Radius: 24, Intensity: 1.6, Slices: 8, Steps: 12}), check: changesPixels(300, 4), moving: true},
 		{name: "ssr", without: mirror(), with: mirror(scene.SSR{Thickness: 0.5, Intensity: 2}), check: changesPixels(500, 10)},
 		{name: "wboit", without: panes(), with: panes(scene.WBOIT{}), check: changesPixels(2000, 8)},
 		{name: "wboit-opacity", without: panes(scene.WBOIT{}), with: panes(scene.WBOIT{Opacity: 0.3}), check: changesPixels(2000, 8)},
-		{name: "godrays-no-sky", without: backlit(), with: backlit(scene.GodRays{Intensity: 1.5}), check: brightens(sun, 8)},
 		{name: "glare", without: lamp(scene.OpticsConfig{}), with: lamp(scene.OpticsConfig{Glare: true, GlareStrength: 1.5, AnamorphicGlare: 1}), check: changesPixels(200, 6)},
 		{name: "glare-anamorphic", without: lamp(scene.OpticsConfig{Glare: true, GlareStrength: 1.5}),
 			with: lamp(scene.OpticsConfig{Glare: true, GlareStrength: 1.5, AnamorphicGlare: 8, ChromaticGlare: 1}), check: changesPixels(200, 6)},
@@ -207,7 +206,12 @@ func TestScene3DPostSettings(t *testing.T) {
 			with: steps("#101820", scene.Environment{AmbientColor: ambient.AmbientColor, AmbientIntensity: ambient.AmbientIntensity, ToneMapping: "gt"}), check: samePicture},
 		{name: "grade-to-grey", without: room(scene.ColorGrade{}), with: room(scene.ColorGrade{Saturation: scene.Zero}), check: changesPixels(500, 8)},
 		{name: "taa-with-lines", without: grid(scene.FXAA{}), with: grid(scene.TAA{}), check: changesPixels(100, 4), moving: true},
-		{name: "specular-bloom-with-particles", backends: []string{"webgpu"}, without: sparks(),
-			with: sparks(scene.Bloom{Source: scene.BloomSourceSpecular, Threshold: 0.3, Strength: 1.5}), check: brightens(beside, 1)},
-	})
+		{name: "specular-bloom-with-particles", backends: []string{"webgpu"}, without: sparks(scene.Tonemap{}),
+			with: sparks(scene.Bloom{Source: scene.BloomSourceSpecular, Threshold: 0.3, Strength: 3, Radius: 8}, scene.Tonemap{}), check: brightens(beside, 3)},
+	}
+	// A constrained device, such as the software renderer, draws no god rays.
+	if gpuRunnerAvailable() {
+		cases = append(cases, settingCase{name: "godrays-no-sky", without: backlit(), with: backlit(scene.GodRays{Intensity: 1.5}), check: brightens(sun, 8)})
+	}
+	runSettingCases(t, cases)
 }

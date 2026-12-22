@@ -3852,7 +3852,7 @@
 
       // ---- 3. surface (above) ----
       var under = cameraPos[1] < 0 && scenePBRProgramReady(gl, belowProgram);
-      var shownProgram = under ? belowProgram : surfaceProgram, shownDesc = under ? belowDesc : surfaceDesc;
+      var shown = under ? [belowProgram, belowDesc] : [surfaceProgram, surfaceDesc], shownProgram = shown[0], shownDesc = shown[1];
       gl.useProgram(shownProgram);
       gl.bindVertexArray(emptyVAO);
       gl.enable(gl.BLEND);

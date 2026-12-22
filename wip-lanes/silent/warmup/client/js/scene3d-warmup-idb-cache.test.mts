@@ -32,6 +32,8 @@ function cacheContext() {
   return sandbox.__gosx_scene3d_pipeline_idb_cache_api;
 }
 
+const LAZY_DISPATCH = "client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts";
+
 test("default pipeline cache is manifest-versioned, observable, and memory-backed without IndexedDB", async () => {
   const api = cacheContext();
   assert.equal(api.schemaVersion, 2);
@@ -106,7 +108,7 @@ test("WebGPU cache warmup reports non-blocking hit and miss telemetry", async ()
     dispatchEvent(event: any) { events.push(event); },
     wgpuEnvUsesHDR: () => false,
   };
-  runScript("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts", sandbox);
+  runScript(LAZY_DISPATCH, sandbox);
   const state: any = { device: {}, _gosxLazyIDBWarmed: false };
   sandbox.__gosx_scene3d_pipeline_idb_cache_api = {
     warmFromCache: async (_device: any, key: string) => ({
@@ -206,7 +208,7 @@ test("the pipeline cache settings reach the watched cache", () => {
     },
     wgpuLazyFlag: (value: any) => Boolean(value && value.enabled),
   };
-  runScript("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts", sandbox);
+  runScript(LAZY_DISPATCH, sandbox);
   sandbox.wgpuLazyWarmIDB({ rawDevice: "raw", device: "guarded" }, { pipelineIDBCache: { enabled: true, dbName: "mine", maxEntries: 9 } });
   assert.deepEqual(calls, [["raw", "mine", 9, "gosx-scene3d-default/arena"], ["gosx-scene3d-default/arena", "cache"]]);
 });

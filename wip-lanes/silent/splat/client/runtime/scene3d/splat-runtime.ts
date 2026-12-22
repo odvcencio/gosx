@@ -303,7 +303,9 @@ export class Scene3DSplatController {
     const srcChanged = previous?.node.src !== merged.src;
     // Everything that is baked into the pass.
     const baked = (n: SplatNodeSnapshot) => JSON.stringify([n.transform, n.x, n.y, n.z, n.rotationX, n.rotationY, n.rotationZ,
-      n.scaleX, n.scaleY, n.scaleZ, n.upAxis, n.relight, n.stream, n.opacity, n.shDegree, n.tint, n.clipMin, n.clipMax, n.pointScale]);
+      n.scaleX, n.scaleY, n.scaleZ, n.upAxis, n.relight, n.stream, n.opacity, n.shDegree, n.tint, n.clipMin, n.clipMax, n.pointScale,
+      // A deformed body has moved the points, so new material starts from rest.
+      n.deformable]);
     const changed = previous && (srcChanged || baked(previous.node) !== baked(merged) ||
       (previous.node.stream && merged.visible === false && previous.node.visible !== false));
     if (previous && changed) this.releasePass(previous);

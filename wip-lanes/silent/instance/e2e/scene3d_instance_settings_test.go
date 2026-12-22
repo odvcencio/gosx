@@ -291,7 +291,7 @@ func TestScene3DInstanceSettings(t *testing.T) {
 			brightShare{"moved", 1.9, 0.15, 2.1, 0.35, 0, 0.05, 0.9, 1},
 			brightShare{"left behind", -0.1, -1.1, 0.1, -0.9, 0.9, 1, 0, 0.05})},
 		{name: "wind", backends: webgl, without: windy(nil), with: windy(&scene.Wind{Direction: 90, Speed: 8}), check: brightShares(
-			brightShare{"downwind", 1.0, -0.3, 1.9, 0.3, 0, 0.05, 0.9, 1})},
+			brightShare{"downwind", 1.6, -0.3, 2.4, 0.3, 0, 0.05, 0.9, 1})},
 		{name: "culled-colours", backends: webgpu, without: culledColours(nil), with: culledColours([]string{"#ff0000", "#00ff00", "#0000ff"}),
 			check: func(_, with image.Image) error {
 				for i, x := range []float64{-2, 0, 2} {

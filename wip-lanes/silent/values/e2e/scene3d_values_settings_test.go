@@ -128,6 +128,8 @@ func TestScene3DValueSettings(t *testing.T) {
 	overlays := func(anchor, spriteOpacity, htmlOpacity float64) scene.Props {
 		p := solid(scene.FlatMaterial{Color: "#303840"})
 		p.Graph = scene.NewGraph(
+			// Something for the canvas to draw, behind the overlays.
+			scene.Mesh{ID: "back", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vector3{Z: -3}, Material: scene.FlatMaterial{Color: "#303840"}},
 			scene.Label{ID: "label", Text: "LABEL", Position: scene.Vector3{X: -1.5}, Background: "#ff00ff", Color: "#ff00ff", AnchorX: anchor, AnchorY: anchor, OffsetY: anchor},
 			scene.Sprite{ID: "sprite", Src: square, Width: 0.8, Height: 0.8, AnchorX: anchor, AnchorY: anchor, Opacity: spriteOpacity},
 			scene.HTML{ID: "html", Markup: `<div style="width:48px;height:30px;background:#00ff00"></div>`, Position: scene.Vector3{X: 1.5}, Width: 0.8, Height: 0.5, AnchorX: anchor, AnchorY: anchor, Opacity: htmlOpacity},
@@ -194,8 +196,6 @@ func TestScene3DValueSettings(t *testing.T) {
 		// A short life mixes all ages by the first picture.
 		{name: "particles-end-unset", without: fountain(0.15, scene.ParticleMaterial{Size: 9, SizeEnd: 1}), with: fountain(0.15, scene.ParticleMaterial{Size: 9}), moving: true, check: moreLit},
 		{name: "particles-end-zero", without: fountain(0.15, scene.ParticleMaterial{Size: 9}), with: fountain(0.15, scene.ParticleMaterial{Size: 9, SizeEnd: zero, OpacityEnd: zero}), moving: true, check: lessLit},
-		// The studio's page does not carry the WebGL2 water chunk.
-		{name: "water-light-above", backends: webgpu, without: water(scene.Vector3{X: zero, Y: 1, Z: zero}), with: water(scene.Vector3{Y: 1}), check: samePicture},
 		{name: "overlay-anchor-zero", without: overlays(0, 0, 0), with: overlays(zero, 0, 0), check: movesRightAndDown},
 		{name: "overlay-opacity-zero", without: overlays(0, 0, 0), with: overlays(0, zero, zero), check: overlaysHidden},
 		{name: "area-light-origin", backends: webgpu, without: panel(scene.Vector3{Y: 2}, 4), with: panel(scene.Vector3{}, 4)},
@@ -206,6 +206,9 @@ func TestScene3DValueSettings(t *testing.T) {
 		// A physical sky: there the day also drives the fog colour.
 		{name: "day-cycle-keeps-authored", without: day(physical), with: day(physical, func(e *scene.Environment) { e.FogColor, e.FogDensity = "#ff2000", 0.12 }), check: redder},
 		{name: "environment-harmonics", without: ball(dim), with: ball(dim, environment(func(e *scene.Environment) { e.IBL.SphericalHarmonics = harmonics })), check: redRightBlueTop},
+		// The studio's page does not carry the WebGL2 water chunk. The water case
+		// is last: in software rendering the scene after it can lose WebGPU.
+		{name: "water-light-above", backends: webgpu, without: water(scene.Vector3{X: zero, Y: 1, Z: zero}), with: water(scene.Vector3{Y: 1}), check: samePicture},
 	})
 }
 

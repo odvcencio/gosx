@@ -53,8 +53,7 @@ function sceneWebGLShadowProgramFor(ctx: any, material: any, variant: "static" |
   if (info === undefined) programs.set(key, info = sceneWebGLShadowBuild(gl, host, material, kind, variant) || null);
   if (!info || !scenePBRPassReady(gl, info)) {
     // A program that is still linking must not leave a cached map behind.
-    if (info && !scenePBRProgramFailed(info.program)) host.pending();
-    return null;
+    if (info && !scenePBRProgramFailed(info.program)) host.pending(); return null;
   }
   info.kind = kind;
   return info;
@@ -77,8 +76,7 @@ function sceneWebGLShadowUse(ctx: any, info: any, material: any, light: any) {
   sceneWebGLShadowMatrix(gl, info, "u_viewMatrix", SCENE_WEBGL_SHADOW_IDENTITY);
   sceneWebGLShadowMatrix(gl, info, "u_projectionMatrix", light);
   if (info.kind === "custom") {
-    host.customUniforms(info, material);
-    return;
+    host.customUniforms(info, material); return;
   }
   const layout = material.shaderLayout, block = layout.uniformBlock;
   const prefix = String(layout.surface.glUniformPrefix || "");
@@ -96,11 +94,8 @@ function sceneWebGLShadowCutoutValues(ctx: any, info: any, material: any) {
   sceneWebGLShadowNumber(gl, info, "u_alphaCutoff", material.alphaCutoff);
   sceneWebGLSelenaSurfaceTextures(material);
   SCENE_WEBGL_SELENA_SURFACE_SLOTS.forEach(function(slot: string[], unit: number) {
-    const desc = material.textureDescriptors?.[slot[0]];
-    const record = desc && scenePBRLoadTexture(gl, desc.uri, host.textures, desc, desc.role, desc.colorSpace);
-    const location = record?.loaded && gl.getUniformLocation(info.program, slot[1]);
-    if (!location) return;
-    scenePBRBindTexture(gl, unit, record.texture, gl.TEXTURE_2D);
+    const desc = material.textureDescriptors?.[slot[0]]; const record = desc && scenePBRLoadTexture(gl, desc.uri, host.textures, desc, desc.role, desc.colorSpace);
+    const location = record?.loaded && gl.getUniformLocation(info.program, slot[1]); if (!location) return; scenePBRBindTexture(gl, unit, record.texture, gl.TEXTURE_2D);
     gl.uniform1i(location, unit);
   });
   host.textures._sceneTextureEpoch++;
@@ -112,22 +107,15 @@ function sceneWebGLShadowStreams(ctx: any, info: any, obj: any, bundle: any, use
   const { gl, host, buffers } = ctx;
   const retained = obj.directVertices || obj._worldBakedUpload?.resident;
   for (const [attribute, key, size, world] of SCENE_WEBGL_SHADOW_STREAMS) {
-    const location = gl.getAttribLocation(info.program, attribute);
-    if (location < 0) continue;
-    used.push(location);
+    const location = gl.getAttribLocation(info.program, attribute); if (location < 0) continue; used.push(location);
     if (retained) {
       if (host.attribute(obj, key, location, size, host.data(obj.vertices, key, obj.vertexCount, size))) continue;
     } else if (world && bundle[world]) {
-      const start = obj.vertexOffset * size;
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffers[key] ||= gl.createBuffer());
+      const start = obj.vertexOffset * size; gl.bindBuffer(gl.ARRAY_BUFFER, buffers[key] ||= gl.createBuffer());
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(Array.prototype.slice.call(bundle[world], start, start + obj.vertexCount * size)), gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(location);
-      gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
-      continue;
+      gl.enableVertexAttribArray(location); gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0); continue;
     }
-    if (key === "positions") return false;
-    gl.disableVertexAttribArray(location);
-    gl.vertexAttrib4f(location, 0, key === "normals" ? 1 : 0, 0, 0);
+    if (key === "positions") return false; gl.disableVertexAttribArray(location); gl.vertexAttrib4f(location, 0, key === "normals" ? 1 : 0, 0, 0);
   }
   return true;
 }
@@ -142,13 +130,9 @@ function sceneWebGLShadowObject(ctx: any, obj: any, bundle: any, light: any): bo
   const model = obj.directVertices && obj.modelMatrix ? obj.modelMatrix : SCENE_WEBGL_SHADOW_IDENTITY;
   const used: number[] = [];
   if (info.kind === "selena") {
-    gl.useProgram(info.program);
-    host.selenaUpload(info, material, obj, light);
-    if (!host.selenaStreams(info, obj, bundle)) return false;
+    gl.useProgram(info.program); host.selenaUpload(info, material, obj, light); if (!host.selenaStreams(info, obj, bundle)) return false;
   } else {
-    sceneWebGLShadowUse(ctx, info, material, light);
-    sceneWebGLShadowMatrix(gl, info, "u_modelMatrix", model);
-    if (skinned) sceneWebGLShadowSkin(gl, info, obj.skin);
+    sceneWebGLShadowUse(ctx, info, material, light); sceneWebGLShadowMatrix(gl, info, "u_modelMatrix", model); if (skinned) sceneWebGLShadowSkin(gl, info, obj.skin);
     if (!sceneWebGLShadowStreams(ctx, info, obj, bundle, used)) return false;
   }
   sceneWebGLShadowDraw(ctx, info, obj, retained);
@@ -199,10 +183,8 @@ function sceneWebGLShadowDrawGround(ctx: any, mesh: any, program: any) {
   let groundBuffers = ctx.ground;
   if (groundBuffers?.mesh !== mesh) {
     if (groundBuffers) { gl.deleteBuffer(groundBuffers.position); gl.deleteBuffer(groundBuffers.index); }
-    groundBuffers = ctx.ground = { mesh, position: gl.createBuffer(), index: gl.createBuffer() };
-    gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffers.position);
-    gl.bufferData(gl.ARRAY_BUFFER, mesh.positions, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, groundBuffers.index);
+    groundBuffers = ctx.ground = { mesh, position: gl.createBuffer(), index: gl.createBuffer() }; gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffers.position);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.positions, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, groundBuffers.index);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
   }
   gl.uniformMatrix4fv(program.uniforms.modelMatrix, false, SCENE_WEBGL_SHADOW_IDENTITY);
@@ -227,8 +209,7 @@ function createSceneWebGLAuthoredShadows(gl: any, host: any) {
     // beside its transforms. bind returns whether the geometry has the stream.
     use(info: any, material: any, light: any, geometry: any, bind: (location: number, data: any, size: number, fallback: number[]) => boolean, bound: Record<number, boolean>) {
       for (const [name, size] of [["uv", 2], ["normal", 3], ["tangent", 4]] as Array<[string, number]>) {
-        const location = info.attributes[name];
-        if (location >= 0 && bind(location, geometry[name + "s"], size, [0, 1, 0, 0])) bound[location] = true;
+        const location = info.attributes[name]; if (location >= 0 && bind(location, geometry[name + "s"], size, [0, 1, 0, 0])) bound[location] = true;
       }
       sceneWebGLShadowUse(ctx, info, material, light);
     },

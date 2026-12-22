@@ -34,7 +34,6 @@ interface Mount {
   /** Sources set by setSource, which stand until the scene names another file. */
   overrides: Map<string, { was: string; src: string; upAxis?: SplatNodeSnapshot['upAxis'] }>;
   element?: any;
-  shown: Set<string>;
   watched: Set<string>;
   lost?: Set<string>;
 }
@@ -319,8 +318,6 @@ const api = {
       depthFormat: merged.depthFormat ?? 'depth24plus',
     });
     followParents(mount, splats);
-    for (const id of mount.shown) if (!splats.some(s => s.id === id)) removePoster(mount, id);
-    mount.shown = new Set(splats.map(s => s.id));
     const sig = signature(splats);
     const done = () => {
       updateDeforms(mount!);
@@ -369,6 +366,11 @@ const api = {
     api.sync(key, bundle, { ownerKey: key, renderer: rendererObj || canvasEl, sceneId: key, canvas: canvasEl, gl: rendererObj?.gl, device: rendererObj?.device, onReady });
     const mount = mounts.get(key);
     if (mount) mount.element = mountEl;
+    // A splat removed or hidden before it is drawn leaves no picture behind. A
+    // scene that has lost every splat may have no mount to remember it.
+    const poster = mountEl?.querySelector?.('[data-gosx-scene3d-splat-poster]');
+    const id = poster?.getAttribute('data-gosx-scene3d-splat-poster');
+    if (poster && !extractSplats(bundle).some(s => s.id === id && s.visible !== false)) poster.remove();
   },
   /**
    * Applies one scene command to the splat list of the scene state. The next
@@ -511,7 +513,7 @@ export function createSplatMountBridge(options: SplatMountBridgeOptions = {}) {
   let initialized: Promise<unknown> | null = null;
   let disposed = false;
   const ownerKey = String(options.sceneId ?? (typeof options.ownerKey === 'string' ? options.ownerKey : '') ?? `mount-${Math.random().toString(36).slice(2)}`) || `mount-${Math.random().toString(36).slice(2)}`;
-  const mount: Mount = { key: ownerKey, controller, disposed: false, deform: new Map(), onReady: options.onReady, overrides: new Map(), shown: new Set(), watched: new Set() };
+  const mount: Mount = { key: ownerKey, controller, disposed: false, deform: new Map(), onReady: options.onReady, overrides: new Map(), watched: new Set() };
   controller.onDrawn = id => removePoster(mount, id);
   registerMount(mount, options);
   const init = () => (initialized ??= controller.initRenderer());

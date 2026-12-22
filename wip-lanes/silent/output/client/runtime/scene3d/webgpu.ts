@@ -3493,7 +3493,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment);
 
     var lazyCamera = wgpuLazyCameraBeforeJitter(bundle.environment, uniformState);
-    if (s.temporalAA.beginFrame(postEffects, { postProcessing: usePostProcessing, perspective: !!cam && cam.kind !== "orthographic" && !(bundle.camera && bundle.camera.mode === "ortho2d"), width: scaledW, height: scaledH,
+    if (s.temporalAA.beginFrame(postEffects, { views: s.viewTarget, postProcessing: usePostProcessing, perspective: !!cam && cam.kind !== "orthographic" && !(bundle.camera && bundle.camera.mode === "ortho2d"), width: scaledW, height: scaledH,
       outputWidth: temporalUpscale ? width : scaledW, outputHeight: temporalUpscale ? height : scaledH, bundle: bundle, samples: sampleCount,
       view: uniformState.scratchViewMatrix, projection: uniformState._frameUniformF, projectionOffset: 16, viewProjection: uniformState.scratchSelenaViewProjection, now: performance.now() })) { s.device.queue.writeBuffer(gpuRes.frameUniformBuffer, 64, uniformState._frameUniformF, 16, 16); sceneMat4MultiplyInto(uniformState.scratchSelenaViewProjection, uniformState._frameUniformF.subarray(16, 32), uniformState.scratchViewMatrix); }
 

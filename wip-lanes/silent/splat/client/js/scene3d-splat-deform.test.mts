@@ -81,3 +81,14 @@ test('a resting elastic cage keeps its rest shape', () => {
   for(let i=0;i<60;i++)solver.step(1/60);
   for(let i=0;i<solver.positions.length;i++)assert.ok(Math.abs(solver.positions[i]!-cage.vertices[i]!)<0.01);
 });
+
+test('a poke does not throw a very light body apart', () => {
+  const body={...cloud(), count:2, positions:new Float32Array([-0.5,-0.5,-0.5,0.5,0.5,0.5]), scales:new Float32Array(6).fill(.1), quats:new Float32Array([1,0,0,0,1,0,0,0]), colors:new Float32Array(6), opacities:new Float32Array(2)};
+  const cage=buildGaussianTetCage(body,3), solver=new ElasticTetCageSolver(cage,{youngsModulus:12000,density:1,floorY:cage.vertices[1]});
+  solver.impulse([0,0,0],[0,-2,-4],0.4);
+  for(let i=0;i<120;i++){
+    solver.step(1/60);
+    const reach=solver.positions.reduce((far,value)=>Math.max(far,Math.abs(value)),0);
+    assert.ok(reach<3,`frame ${i}: the cage reaches ${reach}, five times its own size`);
+  }
+});

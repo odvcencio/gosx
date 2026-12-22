@@ -104,3 +104,54 @@ func TestSplatSettingsArrive(t *testing.T) {
 		}
 	}
 }
+
+// A group that never moves is flattened away, so lowering records the ones a
+// splat names; otherwise the browser has nothing to place the splat under.
+func TestSplatParentGroupsAreRecorded(t *testing.T) {
+	props := func(y float64, parent string) Props {
+		return Props{
+			Graph: NewGraph(Group{Position: Vec3(1, 0, 0), Children: []Node{
+				Group{ID: "carrier", Position: Vec3(0, y, 0), Scale: Vec3(2, 2, 2)},
+			}}),
+			Splats: []SplatIR{{ID: "cloud", Src: "cloud.ply", ParentNode: parent}},
+		}
+	}
+	for name, ir := range map[string]SceneIR{
+		"unchecked": props(0.5, "carrier").SceneIR(),
+		"compiled": func() SceneIR {
+			compiled, err := Compile(props(0.5, "carrier"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return compiled.IR
+		}(),
+	} {
+		if len(ir.Groups) != 1 || ir.Groups[0].ID != "carrier" {
+			t.Fatalf("%s: groups %#v", name, ir.Groups)
+		}
+		world, err := GroupWorldMatrices(ir.Groups, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := world["carrier"]
+		if got[0] != 2 || got[12] != 1 || got[13] != 0.5 || got[14] != 0 {
+			t.Errorf("%s: carrier is at %v", name, got)
+		}
+	}
+	if groups := props(0.5, "").SceneIR().Groups; len(groups) != 0 {
+		t.Errorf("a group no splat names is recorded: %#v", groups)
+	}
+	moved := DiffScene(props(0.5, "carrier").SceneIR(), props(0.9, "carrier").SceneIR(), DiffOptions{}).Commands
+	if len(moved) != 1 || moved[0].Kind != CommandSetGroups {
+		t.Errorf("moving the group sends %#v", moved)
+	}
+}
+
+func TestSplatParentMeshIsAKnownIRParent(t *testing.T) {
+	splat := LowerSplat(SplatElementProps{ID: "cloud", Splat: IRSplatNode{Src: "cloud.ply"}})
+	splat.Transform.ParentNode = "carrier"
+	ir := IR{Version: IRVersion, Nodes: []IRNode{{Kind: "mesh", ID: "carrier", Mesh: &IRMeshNode{Kind: "cube"}}, splat}}
+	if err := ir.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -119,6 +119,8 @@ when the kernel implements the interface and the `DiagH` buffer is present.
 - `Initialization`: `"inertia-adaptive"` (default), `"inertia-velocity-only"`, or `"inertia-full"`.
 - `ScaleResponse`: `"legacy"` or `"original"` (default) apply the optimizer's step-scale output as it is. `"log_reciprocal"` maps it through `-log(1+exp(c))`, so the step scale only shrinks.
 
+With the built-in default weights the optimizer advances mostly on its history and step scale, so `"clear"` and `"log_reciprocal"` all but stop a body. Use them with an `OptimizerModel` trained for them.
+
 ### Zero-Readback `RoleVertex` Bus & Surface Look-Dev
 
 All deformable simulation buffers stay on the GPU with zero CPU readback, integrated with `render/compute.DeformablePass` and `render/bundle`:

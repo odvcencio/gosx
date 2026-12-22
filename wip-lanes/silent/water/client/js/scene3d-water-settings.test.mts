@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 
@@ -13,7 +14,7 @@ function load(...names: string[]) {
   const window: any = {};
   const context = vm.createContext({ window, console: { warn: (m: string) => warnings.push(m) }, Float32Array, performance });
   for (const name of names) {
-    const file = path.join(import.meta.dirname, "../runtime/scene3d", name + ".ts");
+    const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "../runtime/scene3d", name + ".ts");
     vm.runInContext(stripTypeScriptTypes(fs.readFileSync(file, "utf8")), context);
   }
   return { window, warnings };

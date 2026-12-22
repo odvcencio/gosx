@@ -54,7 +54,7 @@ function wgpuPostfxTemporalAA(resources: () => any) {
       legacy.prepare(compute ? velocityOnly(effects) : effects, postProcessing, samples, compute ? false : upscale);
     },
     beginFrame: function(effects: any[], frame: any) {
-      const cfg = frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
+      const cfg = !frame?.views && frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
       const res = cfg && taau.beginFrame(frame, cfg);
       taauActive = !!res;
       if (!res) return legacy.beginFrame(effects, frame);

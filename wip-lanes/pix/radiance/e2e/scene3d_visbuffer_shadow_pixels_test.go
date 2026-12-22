@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -90,6 +91,11 @@ func openWebGPUScene(t *testing.T, root, name string, props map[string]any, pass
 func openWebGPUSceneSized(t *testing.T, root, name string, width, height int, props map[string]any, passes ...string) (image.Image, *browserPage) {
 	t.Helper()
 	browser := renderUpgradeBrowser(t, "webgpu", width, height, recordWGPUErrors)
+	// Some hosts limit the window (756 x 469 on the Mac runner), and the canvas
+	// shrinks to fit it.
+	if err := chromedp.Run(browser.ctx, chromedp.EmulateViewport(int64(width+80), int64(height+80))); err != nil {
+		t.Fatal(err)
+	}
 	browser.navigate(t, renderUpgradeServer(t, root, renderUpgradePage(t, "feature-shot", width, height, props))+"/")
 	for _, pass := range passes {
 		requirePass(t, browser, pass)
@@ -118,6 +124,9 @@ func openWebGPUSceneSized(t *testing.T, root, name string, width, height int, pr
 	img, err := png.Decode(bytes.NewReader(shot))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if size := img.Bounds().Size(); size.X != width || size.Y != height {
+		t.Fatalf("%s: the canvas is %v; want %d x %d", name, size, width, height)
 	}
 	return img, browser
 }

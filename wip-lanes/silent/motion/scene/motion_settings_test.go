@@ -102,8 +102,8 @@ func TestMaterialAnimationLoopAndDuration(t *testing.T) {
 		{"a shorter pass is cut", true, 0.5, 0.75, 0.25},
 	}
 	for _, c := range cases {
-		ir := Props{Graph: NewGraph(Mesh{ID: "mesh", Geometry: BoxGeometry{Width: 1}, MaterialAnims: []MaterialUniformAnim{
-			{Uniform: "gain", Times: []float64{0, 1}, Values: []float64{0, 1}, Loop: c.loop, Duration: c.duration},
+		ir := Props{Graph: NewGraph(Mesh{ID: "mesh", Geometry: BoxGeometry{Width: 1}, Material: StandardMaterial{}, MaterialAnims: []MaterialUniformAnim{
+			{Uniform: "roughness", Arity: 1, Times: []float64{0, 1}, Values: []float64{0, 1}, Loop: c.loop, Duration: c.duration},
 		}})}.SceneIR()
 		timeline, _, _, err := motion.DecodeProgram(ir.MaterialMotionProgram)
 		if err != nil {

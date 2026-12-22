@@ -193,8 +193,9 @@ export class ElasticTetCageSolver {
   }
   isAnimating(): boolean { return this.active; }
   impulse(point:ArrayLike<number>, impulse:ArrayLike<number>, radius=0.5): void {
-    // The same poke moves a heavier body less.
-    const r2=Math.max(radius*radius,1e-8), give=1000/this.density;
+    // The same poke moves a heavier body less. A very light body is poked like
+    // one of density 500, or it would fly apart.
+    const r2=Math.max(radius*radius,1e-8), give=Math.min(2,1000/this.density);
     for(let i=0;i<this.positions.length/3;i++){const at=i*3,dx=this.positions[at]!-point[0]!,dy=this.positions[at+1]!-point[1]!,dz=this.positions[at+2]!-point[2]!,w=Math.exp(-0.5*(dx*dx+dy*dy+dz*dz)/r2);for(let k=0;k<3;k++)this.velocities[at+k]+=impulse[k]!*w*give;}
     this.active=true;
   }
@@ -229,8 +230,6 @@ export class ElasticTetCageSolver {
     if(fastest<0.02&&(touching||this.floorY===-Infinity)){v.fill(0);this.active=false;}
     return this.active;
   }
-  // Solves the shape and volume constraints of one tetrahedron together, which
-  // keeps the rest shape an exact rest.
   // One constraint of a tetrahedron: the change of shape at constant volume,
   // or the change of volume. Both are zero at rest, so rest is exact.
   private solveTet(t:number, alpha:number, volume:boolean): void {

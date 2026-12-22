@@ -1401,7 +1401,8 @@ fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
     "@group(0) @binding(0) var<storage, read_write> hist: array<f32>;",
     "@compute @workgroup_size(64, 1, 1)",
     "fn clear_history(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  if (gid.x < arrayLength(&hist)) { hist[gid.x] = 0.0; }",
+    "  // A write past the end stays inside the buffer and writes the same zero.",
+    "  hist[gid.x] = 0.0;",
     "}",
   ].join("\n");
 

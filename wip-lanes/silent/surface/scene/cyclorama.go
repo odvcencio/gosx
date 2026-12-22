@@ -1,11 +1,7 @@
 package scene
 
 import (
-	"bytes"
 	"encoding/base64"
-	"image"
-	"image/color"
-	"image/png"
 	"math"
 	"strings"
 
@@ -61,19 +57,13 @@ func CycloramaFloor(opts CycloramaOptions) Mesh {
 // fadeEnd along the sweep, which the geometry's V coordinate measures.
 func cycloramaFadeTexture(fadeStart, fadeEnd float64) string {
 	const rows = 256
-	ramp := image.NewNRGBA(image.Rect(0, 0, 4, rows))
-	for row := 0; row < rows; row++ {
+	pix := make([]byte, 0, rows*4)
+	for row := range rows {
 		t := clamp((float64(row)/(rows-1)-fadeStart)/(fadeEnd-fadeStart), 0, 1)
-		alpha := uint8(math.Round(255 * (1 - float64(t*t*(3-2*t)))))
-		for x := 0; x < 4; x++ {
-			ramp.SetNRGBA(x, row, color.NRGBA{R: 255, G: 255, B: 255, A: alpha})
-		}
+		alpha := math.Round(255 * (1 - float64(t*t*(3-float64(2*t)))))
+		pix = append(pix, 255, 255, 255, byte(alpha))
 	}
-	var out bytes.Buffer
-	if err := png.Encode(&out, ramp); err != nil {
-		return ""
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(out.Bytes())
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(encodeStoredPNG(pix, 1, rows))
 }
 
 // cycloramaLitLayer is the sweep drawn again without shadows, just above

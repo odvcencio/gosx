@@ -12,6 +12,7 @@ import (
 	"image/color"
 	"image/png"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/scene"
 )
@@ -302,8 +303,6 @@ func TestScene3DBodyDeformables(t *testing.T) {
 	tilted := slab
 	tilted.Rotation = scene.Euler{Z: 0.6}
 	cloth := scene.Deformable{Material: scene.DeformableMaterial{Density: 200}}
-	shrinking := cloth
-	shrinking.Solver = scene.DeformableSolverConfig{HistoryAtStepStart: "clear", ScaleResponse: "log_reciprocal"}
 	ball := scene.Mesh{Geometry: scene.SphereGeometry{Radius: 1, Segments: 32}}
 	soft := scene.Deformable{Kind: scene.DeformableSoftBody, Material: scene.DeformableMaterial{Density: 20, Mu: 4000, Lambda: 8000}}
 	sea := func(p *scene.Props) { p.Environment.Ocean = &scene.Ocean{Level: -0.8, WaveHeight: 0.05} }
@@ -311,9 +310,58 @@ func TestScene3DBodyDeformables(t *testing.T) {
 	runSettingCases(t, []settingCase{
 		{name: "tear", backends: webgpu, moving: true, without: drape(flag, held, nil, nil), with: drape(flag, torn, nil, nil), check: atMost(bodyRed, 0.85)},
 		{name: "collider-shapes", backends: webgpu, moving: true, without: drape(sheet, cloth, nil, nil), with: drape(sheet, cloth, []scene.Collider3D{slab}, nil), check: moreOf(bodyRed, 1500)},
-		{name: "collider-turn", backends: webgpu, moving: true, without: drape(sheet, cloth, []scene.Collider3D{slab, floor}, nil), with: drape(sheet, cloth, []scene.Collider3D{tilted, floor}, nil)},
-		{name: "solver-policies", backends: webgpu, moving: true, without: drape(sheet, cloth, []scene.Collider3D{slab, floor}, nil), with: drape(sheet, shrinking, []scene.Collider3D{slab, floor}, nil)},
+		{name: "collider-turn", backends: webgpu, moving: true, without: drape(sheet, cloth, []scene.Collider3D{slab, floor}, nil), with: drape(sheet, cloth, []scene.Collider3D{tilted, floor}, nil), check: leftHangsLower},
 		{name: "soft-ball", backends: webgpu, moving: true, without: drape(scene.Mesh{Geometry: scene.CubeGeometry{Size: 2}}, soft, []scene.Collider3D{floor}, nil), with: drape(ball, soft, []scene.Collider3D{floor}, nil), check: atMost(bodyRed, 0.9)},
 		{name: "ocean", backends: webgpu, moving: true, without: drape(sheet, scene.Deformable{Material: floating.Material}, nil, sea), with: drape(sheet, floating, nil, sea), check: moreOf(bodyRed, 1500)},
 	})
+}
+
+// leftHangsLower wants the red cloth to reach 20 pixels further down on the
+// left than on the right, as it does over a slab that rises to the right.
+func leftHangsLower(_, with image.Image) error {
+	lowest := func(left, right int) int {
+		for y := settingHeight - 1; y >= 0; y-- {
+			if pixelsWhere(with, image.Rect(left, y, right, y+1), bodyRed) > 0 {
+				return y
+			}
+		}
+		return -settingHeight
+	}
+	left, right := lowest(0, settingWidth/3+20), lowest(settingWidth*2/3-20, settingWidth*4/5)
+	if left < right+20 {
+		return fmt.Errorf("the cloth reaches row %d on the left and row %d on the right", left, right)
+	}
+	return nil
+}
+
+// A cleared history and a shrinking step scale both take the built-in
+// optimizer's momentum, so the sheet stays where it began while the default
+// lets it drape. The pictures are taken after the same wait.
+func TestScene3DBodySolverPolicies(t *testing.T) {
+	s := openSettingStudio(t, "webgpu")
+	slab := []scene.Collider3D{{Shape: "box", Offset: scene.Vector3{Y: -0.6}, Width: 2.4, Height: 0.3, Depth: 4}, {Shape: "plane", Normal: scene.Vector3{Y: 1}, Distance: -1.5}}
+	below := image.Rect(0, 103, settingWidth, settingHeight)
+	for _, c := range []struct {
+		name   string
+		solver scene.DeformableSolverConfig
+		drapes bool
+	}{
+		{name: "default", drapes: true},
+		{name: "history-clear", solver: scene.DeformableSolverConfig{HistoryAtStepStart: "clear"}},
+		{name: "log-reciprocal", solver: scene.DeformableSolverConfig{ScaleResponse: "log_reciprocal"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sheet := scene.Mesh{Geometry: scene.PlaneGeometry{Width: 3, Height: 3}, Position: scene.Vector3{Y: 1}}
+			s.mount(t, drape(sheet, scene.Deformable{Solver: c.solver}, slab, nil))
+			time.Sleep(3 * time.Second)
+			img := s.shoot(t)
+			s.keep(t, "solver-"+c.name, img)
+			if n := pixelsWhere(img, below, bodyRed); (n > 200) != c.drapes {
+				t.Errorf("%d red pixels below the sheet's start, want drape %v", n, c.drapes)
+			}
+			if n := pixelsWhere(img, img.Bounds(), bodyRed); n < 1000 {
+				t.Errorf("%d red pixels: the sheet is not drawn", n)
+			}
+		})
+	}
 }

@@ -50,12 +50,12 @@ scene.Props{
 - `SHDegree` (`1..3`): the highest spherical harmonics degree that is drawn. Not set draws all that the file has; `scene.SplatSHNone` draws none, so a point has one colour from every side. Both backends draw harmonics; a paged (streamed) cloud draws at most degree `1`.
 - `ClipMin`, `ClipMax`: the box of the points that are drawn, in the file's coordinates after `UpAxis` is applied and before the transform. Points outside it are not drawn.
 - `X`, `Y`, `Z`, `RotationX`, `RotationY`, `RotationZ`, `ScaleX`, `ScaleY`, `ScaleZ`, `Visible`: scene transform and visibility, diffed incrementally by `scene.DiffScene` (`SetTransformCommand`) without reloading the point cloud when only transforms change.
-- `ParentNode`: the ID of a model, a mesh, or a group that spins or sits inside one that does. The splat follows that node's movement every frame. A group that never moves is not a node in the browser, so place the splat itself instead. A name that matches nothing is reported once in the browser console.
+- `ParentNode`: the ID of a group, a model or a mesh. The splat is placed relative to that node and follows its movement every frame. A name that matches nothing is reported once in the browser console.
 - `FallbackPosterURL`: an image that covers the scene until the first frame that draws the splat. It stays if the splat cannot be loaded or the browser can draw neither WebGPU nor WebGL2. Only splats that the scene mounts with show a poster.
 
 ### Live commands
 
-`scene.CreateSplatCommand`, `scene.PatchSplatCommand`, `scene.SetTransformCommand` and `scene.CommandRemoveObject` change the splats of a mounted scene. A patch replaces the settings of a splat and keeps its placement. A setting that changes the points (`Src`, `UpAxis`, `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin`, `ClipMax`) loads the cloud again.
+`scene.CreateSplatCommand`, `scene.PatchSplatCommand`, `scene.SetTransformCommand` and `scene.CommandRemoveObject` change the splats of a mounted scene. A patch replaces the settings of a splat and keeps its placement. A setting that changes the points (`Src`, `UpAxis`, `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin`, `ClipMax`, `Deformable`) loads the cloud again. A deformed body then starts from rest.
 
 For graph-based lowering (`scene.IR`), `scene.LowerSplat(scene.SplatElementProps{ID: ..., Transform: ..., Splat: scene.IRSplatNode{...}})` lowers into `IR.Splats` / `IRNode{Kind: "splat"}`.
 
@@ -65,7 +65,7 @@ When `Deformable.Enabled` is `true`, the runtime builds a compact tetrahedral ca
 
 - `YoungsModulus`: stiffness. A higher value deforms less.
 - `PoissonRatio` (`0..0.499`, default `0.3`): how much the body keeps its volume. Not set uses the default; `scene.Zero` asks for `0`.
-- `Density` (default `1000`): weight. A heavier body moves less for the same poke and sags more under its own weight.
+- `Density` (default `1000`): weight. A heavier body moves less for the same poke and sags more under its own weight. A poke moves a body lighter than `500` as it would one of `500`.
 - `FloorY`: the floor that the cage rests and bounces on.
 
 Browser hosts expose `window.__gosx_scene3d_splat_api` (keyed by scene element ID, e.g. `"splat-lab-scene"`):

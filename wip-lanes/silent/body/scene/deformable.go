@@ -31,15 +31,18 @@ const (
 
 // DeformableMaterial holds physical continuum parameters for a Deformable mesh.
 type DeformableMaterial struct {
-	Density                  float64 `json:"density,omitempty"`
-	Mu                       float64 `json:"mu,omitempty"`
-	Lambda                   float64 `json:"lambda,omitempty"`
-	Thickness                float64 `json:"thickness,omitempty"`
-	BendingStiffness         float64 `json:"bendingStiffness,omitempty"`
-	Friction                 float64 `json:"friction,omitempty"`
-	Damping                  float64 `json:"damping,omitempty"`
-	PlasticYieldAngle        float64 `json:"plasticYieldAngle,omitempty"`
-	PlasticHardening         float64 `json:"plasticHardening,omitempty"`
+	Density           float64 `json:"density,omitempty"`
+	Mu                float64 `json:"mu,omitempty"`
+	Lambda            float64 `json:"lambda,omitempty"`
+	Thickness         float64 `json:"thickness,omitempty"`
+	BendingStiffness  float64 `json:"bendingStiffness,omitempty"`
+	Friction          float64 `json:"friction,omitempty"`
+	Damping           float64 `json:"damping,omitempty"`
+	PlasticYieldAngle float64 `json:"plasticYieldAngle,omitempty"`
+	PlasticHardening  float64 `json:"plasticHardening,omitempty"`
+	// FractureStretchThreshold is the edge length over rest length at which an
+	// element tears, for example 1.5. A torn element pulls no more and is not
+	// drawn. Values of 1 or less, the default 0 included, never tear.
 	FractureStretchThreshold float64 `json:"fractureStretchThreshold,omitempty"`
 }
 
@@ -124,14 +127,17 @@ type DeformableSolverConfig struct {
 	QueryRadius float64 `json:"queryRadius,omitempty"`
 	// DATRelaxation scales the DAT projection relaxation factor.
 	DATRelaxation float64 `json:"datRelaxation,omitempty"`
-	// HistoryAtStepStart selects SolverNeDO history carry policy at substep start
-	// ("", "carry", "clear", "keep_scale", "reset_scale").
+	// HistoryAtStepStart says what each substep keeps of the optimizer's
+	// history: "carry" (the default) or "keep_scale" keep it, "clear" or
+	// "reset_scale" zero it and restart the step scale. The built-in default
+	// weights advance on their history, so clearing it all but stops a body.
 	HistoryAtStepStart string `json:"historyAtStepStart,omitempty"`
 	// Initialization selects SolverNeDO initial iterate predictor
 	// ("", "inertia-adaptive", "inertia-velocity-only", "inertia-full").
 	Initialization string `json:"initialization,omitempty"`
-	// ScaleResponse selects SolverNeDO step-scale head mapping
-	// ("", "legacy", "original", "log_reciprocal").
+	// ScaleResponse maps the optimizer's step-scale output: "original" (the
+	// default, also "legacy") applies it as it is, "log_reciprocal" only ever
+	// shrinks the step, which all but stops a body on the default weights.
 	ScaleResponse string `json:"scaleResponse,omitempty"`
 }
 

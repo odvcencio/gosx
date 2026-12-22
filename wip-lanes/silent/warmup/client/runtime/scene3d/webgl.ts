@@ -5925,9 +5925,9 @@
           break;
         case "taa": {
           const api = window.__gosx_scene3d_postfx_webgl_api;
+          api?.warmMotion?.(gl, sceneWebGLPostfxHelpers()); // first: it binds what the resolve source reads
           if (api?.taaSource) scenePBRGetPostProgram(gl, programs, "taa", api.taaSource());
           scenePBRGetPostProgram(gl, programs, "fxaa", SCENE_POST_FXAA_SOURCE); // drawn until history is valid
-          api?.warmMotion?.(gl, sceneWebGLPostfxHelpers());
           break;
         }
         case "motionBlur": window.__gosx_scene3d_postfx_webgl_api?.warmMotion?.(gl, sceneWebGLPostfxHelpers()); break;

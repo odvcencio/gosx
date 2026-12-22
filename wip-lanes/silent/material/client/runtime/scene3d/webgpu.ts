@@ -3731,7 +3731,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       hasWorldLines: hasWorldLines,
       hasDynamicMeshes: sceneWebGPUDrawListHasDynamicMesh(drawList, function(obj: any) {
         return webGPUObjectBlocksBundle(obj, materials);
-      }),
+      }) || materials.some(webGPUMaterialReadsDataTexture),
       hasBundleableDraws: bundleableDraws,
     });
     var lazyMainPassRan = false;
@@ -4579,6 +4579,9 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       materialFrame.resources.delete(key);
     });
   }
+  // A data texture is uploaded when its view is read, which a kept group or bundle never does.
+  function webGPUMaterialReadsDataTexture(mat: any): boolean { return Object.values(mat || {}).some((value) => typeof value === "string" && value.startsWith("gosx:data:")); }
+
   function webGPUFrameMaterialGroup(materialFrame: any, index: number, material: any, receiveShadow: boolean, lean: boolean, createGroup: any): any {
     var slot = (receiveShadow ? 1 : 0) + (lean ? 2 : 0), groups = materialFrame.groups[index] || (materialFrame.groups[index] = []);
     if (groups[slot]) return groups[slot];
@@ -4586,7 +4589,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var key = cachedKeys ? cachedKeys[slot] : (materialFrame.signatures[index] || webGPUMaterialSignature(material)) + ":" + slot, record = materialFrame.resources.get(key);
     if (!record) { record = { owner: {}, bg: null, textureRevision: -1, modelBuffer: null, seenEpoch: materialFrame.epoch }; materialFrame.resources.set(key, record); }
     record.seenEpoch = materialFrame.epoch;
-    if (!record.bg || record.textureRevision !== materialFrame.textureRevision || record.modelBuffer !== materialFrame.buffer) {
+    if (!record.bg || record.textureRevision !== materialFrame.textureRevision || record.modelBuffer !== materialFrame.buffer || webGPUMaterialReadsDataTexture(material)) {
       wgpuPackPBRMaterialExtra(materialFrame.uniformState, material); record.bg = createGroup(material, receiveShadow, record.owner); wgpuPackPBRMaterialExtra(materialFrame.uniformState, null);
       record.textureRevision = materialFrame.textureRevision; record.modelBuffer = materialFrame.buffer;
     }

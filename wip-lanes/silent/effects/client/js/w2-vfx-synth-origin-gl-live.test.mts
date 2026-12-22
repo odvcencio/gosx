@@ -108,6 +108,7 @@ function makeMockWebGPU() {
             end() { rec.ended = true; },
           };
         },
+        copyTextureToTexture() {},
         finish() { return { ok: true }; },
       };
     },
@@ -487,4 +488,21 @@ test("Live Elio VFX: unset switches stay off, and a changed capacity makes a new
   };
   assert.ok(distanceAt(0.2) > 0, "above " + distanceAt(0.2));
   assert.ok(distanceAt(-0.2) < 0, "below " + distanceAt(-0.2));
+});
+
+test("Live Elio Synth: a recipe's records get the asked format and mip levels", () => {
+  const ctx = makeSandbox();
+  vm.runInContext(transpile("client/runtime/scene3d/elio-synth.ts"), ctx, { filename: "elio-synth.ts" });
+  const api = ctx.window.__gosx_scene3d_elio_synth_api;
+  const recipe = { version: 1, name: "cells", nodes: [{ id: "h", op: "voronoi", scale: 4 }], outputs: { heightNode: "h", albedoNode: "h" } };
+  for (const [config, format, levels] of [
+    [{ generateMips: true }, "rgba8unorm-srgb", 7],
+    [{ generateMips: false, format: "rgba16float" }, "rgba16float", 1],
+  ] as const) {
+    const { device, state } = makeMockWebGPU();
+    const record: any = { src: "elio-synth://cells", descriptor: { role: "base-color" } };
+    api.fillTextures(device, new Map([["cells", record]]), { enabled: true, resolution: 64, recipes: [recipe], ...config });
+    const made = (state.textures as any[]).find((texture) => texture.desc.label === "gosx-elio-synth-material");
+    assert.deepEqual([record.loaded, made?.desc.format, made?.desc.mipLevelCount], [true, format, levels]);
+  }
 });

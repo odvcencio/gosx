@@ -17,6 +17,7 @@ import (
 // countCompiles records every program the page links and every pipeline it
 // creates, with enough of the source to tell them apart in a failure.
 const countCompiles = `(() => {
+	window.addEventListener("gosx:scene3d:pipeline-cache", () => { window.__cacheWarmed = true; });
 	window.__compiled = [];
 	const wrap = (type, name, label) => {
 		if (!type) return;
@@ -120,12 +121,14 @@ func warmScene(effects []scene.PostEffect, nodes ...scene.Node) scene.Props {
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 8, Height: 0.2, Depth: 8}, Position: scene.Vector3{Y: -1}, Material: scene.StandardMaterial{Color: "#808080", Roughness: 0.8}, ReceiveShadow: true},
 		scene.Mesh{ID: "cube", Geometry: scene.CubeGeometry{Size: 1}, Material: scene.StandardMaterial{Color: "#4080c0", Roughness: 0.5}, CastShadow: true},
 	}, nodes...)
+	// A slow frame would otherwise shed the effect whose compiles are counted.
 	return scene.Props{
-		Background:  "#101820",
-		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Y: 1, Z: 5}, FOV: 50, Near: 0.1, Far: 50},
-		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.3},
-		PostFX:      scene.PostFX{Effects: effects},
-		Graph:       scene.NewGraph(graph...),
+		AdaptiveQuality: scene.Bool(false),
+		Background:      "#101820",
+		Camera:          scene.PerspectiveCamera{Position: scene.Vector3{Y: 1, Z: 5}, FOV: 50, Near: 0.1, Far: 50},
+		Environment:     scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.3},
+		PostFX:          scene.PostFX{Effects: effects},
+		Graph:           scene.NewGraph(graph...),
 	}
 }
 
@@ -216,6 +219,9 @@ func (c warmCase) run(t *testing.T, backend string) {
 	if made := warmed.apply(t, initial, c.later); len(made) != 0 {
 		t.Errorf("the warm-up left %d compiles for later:\n%s", len(made), strings.Join(made, "\n"))
 	}
+	if console := fmt.Sprint(warmed.browser.Console()); strings.Contains(console, "compile failed") {
+		t.Errorf("the warm-up built a broken program:\n%s", console)
+	}
 }
 
 // Props.PipelineWarmup entries in the backend's language compile with the first
@@ -261,22 +267,38 @@ func TestScene3DPipelineIDBCache(t *testing.T) {
 			if len(first) == 0 {
 				t.Fatal("the first visit compiled nothing for the addition")
 			}
-			s.settle(t) // the set is stored a second after the last compile
+			// The set is stored a second after the last compile, later on a busy
+			// page: wait until it holds what the addition needed.
+			want := ""
+			if backend == "webgpu" {
+				want = "gosx-texture-mips-rgba8unorm"
+			}
 			var stored int
-			s.browser.eval(t, `new Promise((resolve) => {
-				const open = indexedDB.open("warm-test");
-				open.onsuccess = () => {
-					const db = open.result;
-					if (!db.objectStoreNames.length) return resolve(0);
-					const count = db.transaction(db.objectStoreNames[0]).objectStore(db.objectStoreNames[0]).count();
-					count.onsuccess = () => { db.close(); resolve(count.result); };
-				};
-				open.onerror = () => resolve(-1);
-			})`, &stored)
+			s.browser.eval(t, fmt.Sprintf(`(async () => {
+				const read = () => new Promise((resolve) => {
+					const open = indexedDB.open("warm-test");
+					open.onsuccess = () => {
+						const db = open.result;
+						if (!db.objectStoreNames.length) return resolve([]);
+						const all = db.transaction(db.objectStoreNames[0]).objectStore(db.objectStoreNames[0]).getAll();
+						all.onsuccess = () => { db.close(); resolve(all.result); };
+					};
+					open.onerror = () => resolve([]);
+				});
+				for (const start = performance.now();;) {
+					const records = await read();
+					if (records.length && JSON.stringify(records).includes(%q) || performance.now() - start > 20000) return records.length;
+					await new Promise((r) => setTimeout(r, 100));
+				}
+			})()`, want), &stored)
 			if stored < 1 || stored > 64 {
 				t.Fatalf("the warm-test database holds %d records, want 1 to 64", stored)
 			}
 			s.load(t)
+			if backend == "webgpu" {
+				// One slow compile can outlast a quiet spell; the cache says when it is done.
+				s.browser.waitFor(t, `window.__cacheWarmed === true`, time.Minute, "the pipeline cache warm-up")
+			}
 			loaded := s.settle(t)
 			again := s.apply(t, props, later)
 			// WebGPU shares the pipeline it compiled from the cache. WebGL2

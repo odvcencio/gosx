@@ -195,7 +195,13 @@ func TestScene3DSelenaSettings(t *testing.T) {
 		return scene.StandardMaterial{SheenColor: &[3]float64{1, 1, 1}, SheenRoughness: scene.Float(0.4), SheenColorMap: colorMap}
 	}
 
+	instanced := func(material scene.Material) scene.Props {
+		return selenaStage(nil, nil, scene.InstancedMesh{ID: "subject", Count: 1, Geometry: scene.CubeGeometry{Size: 1.4}, Material: material, Positions: []scene.Vector3{{}}})
+	}
+
 	runSettingCases(t, []settingCase{
+		{name: "instanced-surface-detail", without: instanced(plainSurface("Clay", scene.StandardMaterial{})), with: instanced(plainSurface("Clay", scene.StandardMaterial{Detail: detail})),
+			check: pixelIs(160, 120, "the red detail layer", redPixel)},
 		{name: "gpu-driven-displacement", backends: []string{"webgpu"}, without: gpuDriven(surface("Clay", nil)), with: gpuDriven(moved),
 			check: pixelIs(245, 120, "the displaced instance", func(c [3]int) bool { return c[0] > 90 })},
 		{name: "custom-standard-fields", without: selenaStage(plain, nil), with: selenaStage(glowing, nil),

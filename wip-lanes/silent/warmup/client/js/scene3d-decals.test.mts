@@ -154,7 +154,7 @@ test('every named pool is drawn, and the 8192 decal limit is reported once', () 
   assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 10);
   const many = new Float32Array(REC * 8200);
   for (let i = 0; i < 8200; i++) many.set(record({}), i * REC);
-  set.update({ materials: [material()], records: many });
+  set.update({ materials: [material()], records: Array.from(many) });
   set.prepare(orthoVP(), false, new Float32Array(3));
   assert.equal(warned.length, 1);
   assert.match(warned[0], /8200.*8192/);

@@ -4171,6 +4171,7 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureMipStreaming,
 	capability.FeatureManyLights,
 	capability.FeatureTemporalUpscale,
+	capability.FeatureVirtualShadowMaps,
 	capability.FeatureRectAreaLight,
 	capability.FeatureRectAreaSpecular,
 	capability.FeatureLightProbeSH,
@@ -4407,6 +4408,9 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 				seen[capability.FeatureTemporalUpscale] = true
 			}
 		}
+	}
+	if ir.Environment.VSM.IsEnabled() {
+		seen[capability.FeatureVirtualShadowMaps] = true
 	}
 	if sceneIRUsesMipStreaming(ir) {
 		seen[capability.FeatureMipStreaming] = true

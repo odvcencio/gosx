@@ -55,18 +55,13 @@ function wgpuVSMForward(s: any, encoder: any, data: any, records?: any[]): void 
   const words: Uint32Array = state.words.fill(0), floats = new Float32Array(words.buffer);
   words.set([WGPU_VSM_MAGIC, data.axis, data.poolPages, data.pageSize, data.mipCount]);
   (records || []).forEach(function(record: any, i: number) {
-    const light = WGPU_VSM_LIGHTS + record.lightIndex;
-    if (light < WGPU_VSM_RECORDS) words[light] = words[light] ? words[light]! + 256 : 256 + i + 1;
-    const at = WGPU_VSM_RECORDS + i * 32;
-    floats.set(record.viewProj, at);
-    floats[at + 16] = record.bias ?? 0.001;
-    floats[at + 17] = record.softness;
+    const light = WGPU_VSM_LIGHTS + record.lightIndex; if (light < WGPU_VSM_RECORDS) words[light] = words[light] ? words[light]! + 256 : 256 + i + 1;
+    const at = WGPU_VSM_RECORDS + i * 32; floats.set(record.viewProj, at); floats[at + 16] = record.bias ?? 0.001; floats[at + 17] = record.softness;
   });
   device.queue.writeBuffer(state.buffer, WGPU_VSM_LTC_BYTES, words);
   encoder.copyBufferToBuffer(data.pageTable, 0, state.buffer, WGPU_VSM_LTC_BYTES + WGPU_VSM_TABLE * 4, data.tableBytes);
   if (ltc && state.ltc !== ltc) {
-    encoder.copyBufferToBuffer(ltc, 0, state.buffer, 0, WGPU_VSM_LTC_BYTES);
-    state.ltc = ltc;
+    encoder.copyBufferToBuffer(ltc, 0, state.buffer, 0, WGPU_VSM_LTC_BYTES); state.ltc = ltc;
   }
   if (uniforms.vsmForward?.buffer !== state.buffer || uniforms.vsmForward.pool !== data.pool) {
     uniforms.vsmForward = { buffer: state.buffer, view: data.view, pool: data.pool };

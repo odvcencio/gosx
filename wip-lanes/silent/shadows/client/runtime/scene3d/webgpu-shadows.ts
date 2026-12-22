@@ -419,11 +419,6 @@ const WGSL_SHADOW_ALPHA_CUTOUT_FRAGMENT = [
   "}",
 ].join("\n");
 
-function wgpuShadowCasterIncludesPoint(light: any): boolean {
-  var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
-  return Boolean(light && light.castShadow) && (kind === "directional" || kind === "spot" || kind === "point");
-}
-
 function wgpuShadowMaterialAlphaCutoff(mat: any): number {
   if (!mat || typeof sceneNormalizeMaterialAlphaCutoff !== "function") return 0;
   var cutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);

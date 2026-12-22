@@ -371,7 +371,7 @@ test("Scene3D adaptive quality counts every costly post effect", () => {
   const tone = { kind: "toneMapping" };
   for (const kind of ["gtao", "ssr", "wboit", "sharpen", "volumetricFog"]) {
     const effects = [{ kind }, { kind: "vignette" }, tone];
-    assert.deepEqual(kinds(overBudget(effects).sceneState.postEffects), ["toneMapping"], `${kind} sheds under suppression`);
+    assert.deepEqual(kinds(overBudget(effects, undefined, undefined).sceneState.postEffects), ["toneMapping"], `${kind} sheds under suppression`);
     const { api, context } = loadSceneAdaptiveQualityAPI();
     installRealPostFXPublisher(context);
     const state = api.createSceneAdaptiveQualityState({ adaptiveQuality: true, qualityTier: "balanced" }, {}, { tier: "full" });

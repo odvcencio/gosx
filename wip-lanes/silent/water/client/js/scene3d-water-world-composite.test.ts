@@ -19,7 +19,7 @@ test("WebGL water blends over the depth-tested world in one context", () => {
     sceneNumber: (value, fallback) => Number(value) || fallback,
     sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
     window: {
-      __gosx_scene3d_webgl_water_api: { create: (factory, gl, canvas, props) => factory(gl, canvas, props.scene) },
+      __gosx_scene3d_webgl_water_api: { create: (factory: any, gl: any, canvas: any, props: any) => factory(gl, canvas, props.scene) },
       __gosx_scene3d_api: {},
       __gosx_scene3d_webgl_api: {
         createSceneWaterRendererWebGL(receivedGL) {
@@ -78,7 +78,7 @@ test("water wrapper follows live world state and timing methods", () => {
   const context = {
     sceneNumber: (value, fallback) => Number(value) || fallback,
     sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
-    window: { __gosx_scene3d_webgl_water_api: { create: (factory, gl, canvas, props) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
+    window: { __gosx_scene3d_webgl_water_api: { create: (factory: any, gl: any, canvas: any, props: any) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
       createSceneWaterRendererWebGL: () => ({kind:"webgl", isWaterForced:true, pollPerformanceSample:waterSample, render() {}, dispose() {}}),
       createScenePBRRendererOrFallback: () => ({pollPerformanceSample:worldSample, render() {}, renderSurfaces() {}, dispose() {}}),
     } },
@@ -106,7 +106,7 @@ test("water wrapper answers the suppression question with the world renderer's c
   const context = {
     sceneNumber: (value, fallback) => Number(value) || fallback,
     sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
-    window: { __gosx_scene3d_webgl_water_api: { create: (factory, gl, canvas, props) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
+    window: { __gosx_scene3d_webgl_water_api: { create: (factory: any, gl: any, canvas: any, props: any) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
       createSceneWaterRendererWebGL: () => ({kind:"webgl", render() {}, dispose() {}}),
       createScenePBRRendererOrFallback: () => ({suppressedPostFXAddsFXAA:worldAnswer, drawnPostEffects:worldChain, render() {}, renderSurfaces() {}, dispose() {}}),
     } },
@@ -220,7 +220,7 @@ test("water composition propagates complete outcomes and rejects partial subpass
         const context = {
           sceneNumber: (v, fallback) => Number(v) || fallback,
           sceneBool: (v, fallback) => v == null ? fallback : Boolean(v),
-          window: { __gosx_scene3d_webgl_water_api: { create: (factory, gl, canvas, props) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
+          window: { __gosx_scene3d_webgl_water_api: { create: (factory: any, gl: any, canvas: any, props: any) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
             createSceneWaterRendererWebGL: () => ({ render() { calls.push("water"); return waterOutcome; }, dispose() {} }),
             createScenePBRRendererOrFallback: () => ({
               render(bundle, viewport, meta) {
@@ -252,7 +252,7 @@ test("water-only post requests keep canvas MSAA while composite post disables it
     const context = {
       sceneNumber: (value, fallback) => Number(value) || fallback,
       sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
-      window: {__gosx_scene3d_webgl_water_api: { create: (factory, gl, canvas, props) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
+      window: {__gosx_scene3d_webgl_water_api: { create: (factory: any, gl: any, canvas: any, props: any) => factory(gl, canvas, props.scene) }, __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
         createSceneWaterRendererWebGL: () => ({render() {}, dispose() {}}),
         createScenePBRRendererOrFallback: () => ({render() {}, renderSurfaces() {}, dispose() {}}),
       }},

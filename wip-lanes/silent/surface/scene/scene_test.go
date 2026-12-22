@@ -3976,6 +3976,21 @@ func TestScene3DTransformControlsAlwaysLowersAllThreeForms(t *testing.T) {
 	if counts["scale"] != 3 {
 		t.Fatalf("expected 3 scale-form objects (handle cubes), got %d: %#v", counts["scale"], counts)
 	}
+	// The client puts every helper on the selected object, so a cube's place at
+	// the end of its axis is part of its geometry.
+	for _, object := range props.SceneIR().Objects {
+		if object.GizmoFormMode != "scale" {
+			continue
+		}
+		var sum Vector3
+		for _, p := range object.Points {
+			sum = Vec3(sum.X+p.X, sum.Y+p.Y, sum.Z+p.Z)
+		}
+		n := float64(len(object.Points))
+		if object.X != 0 || object.Y != 0 || object.Z != 0 || math.Abs(sum.X/n+sum.Y/n+sum.Z/n-1) > 1e-9 {
+			t.Errorf("%s: position %v,%v,%v and centre %v, want the centre one unit along its axis", object.ID, object.X, object.Y, object.Z, Vec3(sum.X/n, sum.Y/n, sum.Z/n))
+		}
+	}
 }
 
 // TestScene3DTransformControlsEmptyModeBakesEveryFormHidden verifies kiln's

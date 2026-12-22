@@ -29,12 +29,10 @@ function wgpuShadowAuthoredVertexSource(instanced: boolean): string {
 function wgpuShadowAuthoredFragmentSource(material: any, instanced: boolean, cutout: boolean): string {
   let hook = "", test = "";
   if (cutout) {
-    hook = sceneWebGPUSelenaSurfaceHook(material);
-    const names = material.shaderLayout.surface.textureNames || [];
+    hook = sceneWebGPUSelenaSurfaceHook(material); const names = material.shaderLayout.surface.textureNames || [];
     let slots = "@group(1) @binding(0) var<uniform> gosxCut: vec4f;\n";
     for (let i = 0; i < names.length && i < SCENE_WEBGPU_SELENA_SURFACE_SLOTS.length; i++) {
-      const slot = SCENE_WEBGPU_SELENA_SURFACE_SLOTS[i];
-      hook = hook.split(names[i] + "Sampler").join(slot[2]).replace(new RegExp("\\b" + names[i] + "\\b", "g"), slot[1]);
+      const slot = SCENE_WEBGPU_SELENA_SURFACE_SLOTS[i]; hook = hook.split(names[i] + "Sampler").join(slot[2]).replace(new RegExp("\\b" + names[i] + "\\b", "g"), slot[1]);
       slots += "@group(1) @binding(" + (1 + i * 2) + ") var " + slot[1] + ": texture_2d<f32>;\n@group(1) @binding(" + (2 + i * 2) + ") var " + slot[2] + ": sampler;\n";
     }
     hook = sceneWebGPUSelenaEmitOverrides(material, "fragment", hook) + slots + hook + "\n";
@@ -74,15 +72,12 @@ function wgpuShadowAuthoredSurface(drawState: any, device: any, pass: any, mater
   const key = variant.key + (instanced ? "i" : "") + (cutout ? "c" : "") + (reflected ? "r" : "");
   let record = cache.get(key);
   if (!record) {
-    const stage = GPUShaderStage.FRAGMENT;
-    const entries: any[] = [{ binding: 0, visibility: stage, buffer: { type: "uniform" } }];
+    const stage = GPUShaderStage.FRAGMENT; const entries: any[] = [{ binding: 0, visibility: stage, buffer: { type: "uniform" } }];
     for (let i = 0; cutout && i < (material.shaderLayout.surface.textureNames || []).length && i < SCENE_WEBGPU_SELENA_SURFACE_SLOTS.length; i++) {
       entries.push({ binding: 1 + i * 2, visibility: stage, texture: { sampleType: "float" } }, { binding: 2 + i * 2, visibility: stage, sampler: {} });
     }
-    const values = device.createBindGroupLayout({ label: "gosx-shadow-surface", entries: cutout ? entries : [] });
-    const layouts = [pipeState.shadowBindGroupLayout, values];
-    if (variant.groupLayout) layouts.push(variant.groupLayout);
-    const source = sceneWebGPUSelenaSurfaceVertex(wgpuShadowAuthoredVertexSource(instanced), material);
+    const values = device.createBindGroupLayout({ label: "gosx-shadow-surface", entries: cutout ? entries : [] }); const layouts = [pipeState.shadowBindGroupLayout, values];
+    if (variant.groupLayout) layouts.push(variant.groupLayout); const source = sceneWebGPUSelenaSurfaceVertex(wgpuShadowAuthoredVertexSource(instanced), material);
     const fragment = instanced || cutout ? { module: device.createShaderModule({ label: "gosx-shadow-surface-frag", code: wgpuShadowAuthoredFragmentSource(material, instanced, cutout) }), entryPoint: "fragmentMain", targets: [] as any[], constants: variant.constants?.fragment } : null;
     record = { values, entries, pipeline: wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-shadow-surface",
@@ -92,8 +87,7 @@ function wgpuShadowAuthoredSurface(drawState: any, device: any, pass: any, mater
       // A cutout may be a single sheet, and instances are sorted by the fragment stage.
       primitive: { topology: "triangle-list", cullMode: instanced || cutout ? "none" : "front", frontFace: reflected ? "cw" : "ccw" },
       depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
-    }) };
-    cache.set(key, record);
+    }) }; cache.set(key, record);
   }
   pass.setPipeline(wgpuRequirePipeline(record.pipeline));
   pass.setBindGroup(1, wgpuShadowAuthoredValues(drawState, device, material, record, cutout));
@@ -106,8 +100,7 @@ function wgpuShadowAuthoredValues(drawState: any, device: any, material: any, re
   if (!cutout) return record.empty ||= device.createBindGroup({ layout: record.values, entries: [] });
   const gpuRes = drawState.gpuRes;
   const state = material._gosxWGPUShadowValues ||= { buffer: device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), upload: wgpuRetainFloatUpload(new Float32Array(4)) };
-  state.upload.data[0] = clamp01(sceneNumber(material.opacity, 1));
-  state.upload.data[1] = material.alphaCutoff;
+  state.upload.data.set([clamp01(sceneNumber(material.opacity, 1)), material.alphaCutoff]);
   wgpuWriteChangedFloats(device, state.buffer, state.upload);
   sceneWebGPUSelenaSurfaceTextures(material);
   const entries: any[] = [{ binding: 0, resource: { buffer: state.buffer } }];
@@ -138,13 +131,11 @@ function wgpuShadowAuthoredSelena(drawState: any, device: any, pass: any, materi
   // all writes of a frame land before any of its passes runs.
   const owners = obj._gosxShadowOwners ||= [];
   const owner = owners[slot] ||= {};
-  owner.directVertices = obj.directVertices;
-  owner.modelMatrix = obj.modelMatrix;
+  Object.assign(owner, { directVertices: obj.directVertices, modelMatrix: obj.modelMatrix });
   const state = drawState.selenaState;
   const group = createSelenaBindGroup(drawState.meshState, Object.assign({}, state, { frame: Object.assign({}, state.frame, { viewProjection: lightMatrix }) }), device, material, resource, owner);
   if (!group) return null;
-  pass.setPipeline(wgpuRequirePipeline(resource[depth]));
-  pass.setBindGroup(0, group);
+  pass.setPipeline(wgpuRequirePipeline(resource[depth])); pass.setBindGroup(0, group);
   return resource;
 }
 
@@ -156,23 +147,17 @@ function wgpuDrawAuthoredShadowCaster(drawState: any, device: any, pass: any, ma
   const skinned = webGPUObjectIsSkinned(obj);
   const retained = obj.retainedGeometry && obj.directVertices;
   if (kind === "selena") {
-    const resource = wgpuShadowAuthoredSelena(drawState, device, pass, material, obj, opts.lightMatrix, opts.slot);
-    if (!resource) return -1;
+    const resource = wgpuShadowAuthoredSelena(drawState, device, pass, material, obj, opts.lightMatrix, opts.slot); if (!resource) return -1;
     for (const attr of resource.attrs) {
       if (!webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, opts.pbrBuffers, attr, obj, obj.vertexOffset, obj.vertexCount)) return 0;
     }
   } else {
     // A skinned surface caster keeps the pose the skinning pass wrote.
-    if (skinned) return -1;
-    if (!wgpuShadowAuthoredSurface(drawState, device, pass, material, false, sceneWebGPUObjectReflected(obj))) return -1;
-    let matrix = opts.lightMatrix;
+    if (skinned) return -1; if (!wgpuShadowAuthoredSurface(drawState, device, pass, material, false, sceneWebGPUObjectReflected(obj))) return -1; let matrix = opts.lightMatrix;
     if (retained && obj.modelMatrix) {
-      matrix = drawState._shadowCombinedMatrixScratch ||= new Float32Array(16);
-      sceneMat4MultiplyInto(matrix, opts.lightMatrix, obj.modelMatrix);
+      matrix = drawState._shadowCombinedMatrixScratch ||= new Float32Array(16); sceneMat4MultiplyInto(matrix, opts.lightMatrix, obj.modelMatrix);
     }
-    const offset = opts.matrixSlot * drawState.shadowFrameBufferStride;
-    wgpuShadowArenaSet(drawState, offset, matrix);
-    pass.setBindGroup(0, opts.shadowBG, [offset]);
+    const offset = opts.matrixSlot * drawState.shadowFrameBufferStride; wgpuShadowArenaSet(drawState, offset, matrix); pass.setBindGroup(0, opts.shadowBG, [offset]);
     for (let i = 0; i < WGPU_SHADOW_AUTHORED_BUFFERS.length; i++) {
       const [name, size] = WGPU_SHADOW_AUTHORED_BUFFERS[i];
       const bound = retained ? webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, i, obj, name, size)
@@ -181,8 +166,7 @@ function wgpuDrawAuthoredShadowCaster(drawState: any, device: any, pass: any, ma
     }
   }
   const indexCount = retained ? webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj) : 0;
-  if (indexCount > 0) pass.drawIndexed(indexCount);
-  else pass.draw(obj.vertexCount);
+  if (indexCount > 0) pass.drawIndexed(indexCount); else pass.draw(obj.vertexCount);
   return 1;
 }
 
@@ -211,18 +195,11 @@ function wgpuDrawShadowGround(drawState: any, device: any, pass: any, pipeline: 
   if (!mesh) return 0;
   if (mesh.device !== device) {
     const buffer = (data: any, usage: number) => {
-      const out = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
-      device.queue.writeBuffer(out, 0, data);
-      return out;
-    };
-    mesh.device = device;
-    mesh.vertexBuffer = buffer(mesh.positions, GPUBufferUsage.VERTEX);
-    mesh.indexBuffer = buffer(mesh.indices, GPUBufferUsage.INDEX);
+      const out = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(out, 0, data); return out;
+    }; mesh.device = device; mesh.vertexBuffer = buffer(mesh.positions, GPUBufferUsage.VERTEX); mesh.indexBuffer = buffer(mesh.indices, GPUBufferUsage.INDEX);
   }
-  pass.setPipeline(wgpuRequirePipeline(pipeline));
-  pass.setBindGroup(0, shadowBG, [offset]);
-  pass.setVertexBuffer(0, mesh.vertexBuffer);
-  pass.setIndexBuffer(mesh.indexBuffer, "uint32");
+  pass.setPipeline(wgpuRequirePipeline(pipeline)); pass.setBindGroup(0, shadowBG, [offset]);
+  pass.setVertexBuffer(0, mesh.vertexBuffer); pass.setIndexBuffer(mesh.indexBuffer, "uint32");
   pass.drawIndexed(mesh.indices.length);
   return 1;
 }

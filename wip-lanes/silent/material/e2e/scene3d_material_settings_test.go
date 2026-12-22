@@ -375,8 +375,8 @@ func TestScene3DMaterialSettings(t *testing.T) {
 		return litScene(0.8, front, nodes...)
 	}
 
-	// Emissive red on the left and green on the right, base colour grey and
-	// white. offset moves one of the two maps by half.
+	// Emissive red on the left and green on the right, base colour dark and
+	// mid grey. offset moves one of the two maps by half.
 	mapped := func(offsetBase, offsetEmissive bool) scene.Props {
 		g := quadGLB(0, 0, 3, 2)
 		ref := func(index int, offset bool) map[string]any {
@@ -386,9 +386,9 @@ func TestScene3DMaterialSettings(t *testing.T) {
 			}
 			return info
 		}
-		g.images = []string{halvesPNG(t, color.RGBA{60, 60, 60, 255}, white), halvesPNG(t, red, green)}
+		g.images = []string{halvesPNG(t, color.RGBA{30, 30, 30, 255}, color.RGBA{110, 110, 110, 255}), halvesPNG(t, red, green)}
 		g.material = map[string]any{"pbrMetallicRoughness": map[string]any{"baseColorTexture": ref(0, offsetBase), "metallicFactor": 0, "roughnessFactor": 1},
-			"emissiveFactor": []float32{0.4, 0.4, 0.4}, "emissiveTexture": ref(1, offsetEmissive)}
+			"emissiveFactor": []float32{0.8, 0.8, 0.8}, "emissiveTexture": ref(1, offsetEmissive)}
 		return litScene(0.5, front, scene.Model{ID: "quad", Src: g.serve(t, server)})
 	}
 	reddish := func(img image.Image, x float64) bool { c := screen(img, x, 0); return c[0] > c[1]+40 }

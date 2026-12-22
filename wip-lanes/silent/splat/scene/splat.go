@@ -29,10 +29,9 @@ const SplatSHNone = -1
 //     splat's own space, after UpAxis and before its position, rotation and
 //     scale, so it moves with the splat. nil leaves that side open.
 //
-// ParentNode names a retained Group (one that spins or is inside one that
-// does), a Model or a mesh; the splat moves with it, and its own position,
-// rotation and scale are relative to it. A plain static Group is not a node in
-// the browser. A scale of 0 means not set (1).
+// ParentNode names a Group, a Model or a mesh; the splat moves with it, and
+// its own position, rotation and scale are relative to it. A scale of 0 means
+// not set (1).
 //
 // FallbackPosterURL is a picture shown over the whole scene until the splat is
 // first drawn. It stays when the file fails to load or the browser cannot draw
@@ -124,7 +123,8 @@ type SplatRelightConfig struct {
 //   - PoissonRatio is how well the body keeps its volume, from 0 to 0.499;
 //     values outside are cut off. 0 means not set (0.3); scene.Zero asks for 0.
 //   - Density is in kilograms per cubic metre, at least 1. 0 means not set
-//     (1000). A heavier body moves less from the same poke and sags more.
+//     (1000). A heavier body moves less from the same poke and sags more. A
+//     poke moves a body lighter than 500 as it would one of 500.
 //   - FloorY is the height of the floor, in the parent's space when the splat
 //     has a ParentNode. 0 means no floor; scene.Zero puts it at 0.
 type SplatDeformConfig struct {
@@ -145,6 +145,37 @@ func CreateSplatCommand(record SplatIR) Command {
 			"props": record,
 		},
 	}
+}
+
+// anchorSplatGroups records each static group that a splat names as its
+// ParentNode. Lowering flattens such a group into its children, and the
+// browser needs a node to place the splat under.
+func anchorSplatGroups(ir *SceneIR, graph Graph) {
+	wanted := map[string]bool{}
+	for _, splat := range ir.Splats {
+		wanted[splat.ParentNode] = splat.ParentNode != ""
+	}
+	// The walk fails only on graphs that lowering already refused.
+	_ = walkGraph(graph.Nodes, true, func(v graphVisit) error {
+		var group Group
+		switch node := v.node.(type) {
+		case Group:
+			group = node
+		case *Group:
+			group = *node
+		default:
+			return nil
+		}
+		id := strings.TrimSpace(group.ID)
+		// A group that spins, or sits under one that does, is a node already.
+		if !wanted[id] || group.Spin != (Euler{}) || v.world.ParentNode != "" {
+			return nil
+		}
+		world := combineTransforms(v.world, localScaledTransform(group.Position, group.Rotation, group.Scale))
+		ir.Groups = append(ir.Groups, GroupIR{ID: id, ParentMatrix: affineSlice(worldAffine(world))})
+		wanted[id] = false
+		return nil
+	})
 }
 
 func splatTransformPatch(previous, next *SplatIR) (Command, bool) {

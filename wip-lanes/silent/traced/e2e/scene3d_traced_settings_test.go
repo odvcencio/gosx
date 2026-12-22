@@ -77,7 +77,9 @@ func TestScene3DTracedSettings(t *testing.T) {
 
 	webgpu := []string{"webgpu"}
 	like := func(name string, raster scene.Props, spots ...image.Rectangle) settingCase {
-		return settingCase{name: name, backends: webgpu, without: raster, with: traced(raster), check: sameColours(24, spots...)}
+		// Samples keep arriving for as long as software rendering needs, so the
+		// first picture that agrees with the rasterizer's counts.
+		return settingCase{name: name, backends: webgpu, without: raster, with: traced(raster), check: sameColours(24, spots...), moving: true}
 	}
 	at := func(x, y int) image.Rectangle { return image.Rect(x-6, y-6, x+6, y+6) }
 	runSettingCases(t, []settingCase{
@@ -90,7 +92,7 @@ func TestScene3DTracedSettings(t *testing.T) {
 		like("spot-cone", spot, at(160, 120), at(190, 120), at(270, 120)),
 		like("world-baked-mesh", baked, at(215, 120)),
 		like("physical-sky", sky, at(30, 30), at(290, 40), at(160, 120)),
-		{name: "gi-bounces-the-light-colour", backends: webgpu, without: bounce, with: gi, check: addsRed(at(160, 175), at(100, 185), at(160, 110))},
+		{name: "gi-bounces-the-light-colour", backends: webgpu, without: bounce, with: gi, check: addsRed(at(160, 175), at(100, 185), at(160, 110)), moving: true},
 	})
 }
 

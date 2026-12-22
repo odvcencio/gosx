@@ -292,12 +292,16 @@
     return out;
   }
 
+  function sceneSplatParent(splat) {
+    return splat.parentNode || splat.transform && splat.transform.parentNode;
+  }
+
   // A splat under a parent node carries the node's world matrix, which the
   // splat chunk draws it through.
   function sceneSplatsInParents(splats, objects, timeSeconds, hierarchy) {
     if (!Array.isArray(splats)) return [];
     return splats.map(function(splat) {
-      const id = splat.parentNode || splat.transform && splat.transform.parentNode;
+      const id = sceneSplatParent(splat);
       if (!id) return splat;
       const retained = hierarchy && hierarchy.get(id);
       const node = retained ? null : sceneCrowdBatchParentObject(objects, id);
@@ -308,23 +312,29 @@
 
   // For a frame that was not built from the scene state.
   function sceneStateSplats(state, timeSeconds) {
+    const splats = state.splats || [];
+    if (!splats.some(sceneSplatParent)) return splats;
     const hierarchy = state.groups && state.groups.length ? sceneGroupMatrices(state, timeSeconds) : null;
     return sceneSplatsInParents(state.splats, Array.from(state.objects.values()), timeSeconds, hierarchy);
   }
 
   // The splat chunk changes the splat list. A command that arrives before it
-  // waits for it.
+  // waits for it, and an id it creates counts as a splat meanwhile.
   function sceneSplatCommand(state, verb, objectID, data) {
     const id = String(objectID);
+    const created = state._createdSplats || (state._createdSplats = new Set());
+    if (verb === "create") created.add(id);
+    if (verb === "remove") created.delete(id);
     const run = function() { return window.__gosx_scene3d_splat_api?.command(state, verb, id, data); };
     if (window.__gosx_scene3d_splat_api) return run();
-    state._splatsLoading = true;
-    return ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).then(run);
+    // The loader reports a chunk that fails; the other commands still apply.
+    return ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).then(run, function() {});
   }
 
   function sceneHasSplat(state, objectID) {
-    return Boolean(state._splatsLoading && !window.__gosx_scene3d_splat_api) ||
-      (state.splats || []).some(function(splat) { return splat.id === String(objectID); });
+    const id = String(objectID);
+    return Boolean(state._createdSplats?.has(id)) ||
+      (state.splats || []).some(function(splat) { return splat.id === id; });
   }
 
   // The picture a splat names covers the scene until the splat chunk draws the
