@@ -52,6 +52,7 @@ function harness() {
     createShaderModule: (descriptor: any) => { log.push("create"); return { code: descriptor.code }; },
     createComputePipeline: pipeline,
     createRenderPipeline: pipeline,
+    createSampler: () => ({}),
     createBindGroup: (descriptor: any) => { log.push("create"); return { entries: descriptor.entries }; },
   });
   const passEncoder = (record: any) => ({
@@ -127,7 +128,8 @@ test("the frame graph reuses the scene image, so the chain holds fewer textures"
   frame(plain, a, { selenaPostChain: { enabled: true, passCount: 4 } });
   const graph = load(), b = harness();
   const out = frame(graph, b, { selenaPostChain: { enabled: true, passCount: 4 }, frameGraph: { enabled: true } });
-  const colour = (h: any) => live(h).filter((t: any) => t.descriptor.format === "rgba16float").length;
+  // The bloom's small textures are the same with and without the graph.
+  const colour = (h: any) => live(h).filter((t: any) => t.descriptor.format === "rgba16float" && !t.descriptor.label.startsWith("selena-bloom-")).length;
   assert.equal(colour(a), 2);
   assert.equal(colour(b), 1);
   assert.equal(out, b.hdr);
@@ -208,8 +210,10 @@ test("particles move at the same pace on slow and fast displays", () => {
 
 test("Naga accepts the chain shader the controller compiles", { skip: !fs.existsSync(path.join(os.homedir(), ".cargo/bin/naga")) }, () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "selena-chain-")), "chain.wgsl");
-  fs.writeFileSync(file, wgpu.SELENA_POST_CHAIN_WGSL);
-  execFileSync(path.join(os.homedir(), ".cargo/bin/naga"), [file], { stdio: "pipe" });
+  for (const code of [wgpu.SELENA_POST_CHAIN_WGSL, wgpu.SELENA_POST_BLOOM_WGSL]) {
+    fs.writeFileSync(file, code);
+    execFileSync(path.join(os.homedir(), ".cargo/bin/naga"), [file], { stdio: "pipe" });
+  }
 });
 
 test("live changes to colour, centre, radius and size apply without rebuilding the particles", () => {

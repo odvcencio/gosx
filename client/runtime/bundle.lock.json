@@ -715,8 +715,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-selena-effect.js",
-      "sha256": "88bde782b287b14b9de8ae0118fee4b0be62d5e411ef3c9d6584eac97dae91fc",
-      "size": 35304,
+      "sha256": "091e7647960fb338236df3d14d24cd90f67928e22c418ecf36148ff75093fb83",
+      "size": 42450,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1488,7 +1488,7 @@
     "client/runtime/scene3d/script-loader.ts": "961679ad02e196180d59231d70e69b2bbb13c13c588e512cb8a4093c09fa4025",
     "client/runtime/scene3d/selena-effect-bridge.ts": "7dd33414ead0b88f2e807fe12cb455fb5c4062504019f9fae8a47e94884dfd6d",
     "client/runtime/scene3d/selena-effect-entry.ts": "d1a702bcc1cf9031c6f36f2cf4a66fc25ce4cfc22fa3ad87a7312e62a27fddea",
-    "client/runtime/scene3d/selena-effect-wgpu.mts": "b259bdb6180fb8d26bd9818860a9f3a356be129032be1a307327c049eab0c203",
+    "client/runtime/scene3d/selena-effect-wgpu.mts": "ddb9312edca3980651e0732a7456f9d37668cb9605a4d9ba67f9d8d514222a7c",
     "client/runtime/scene3d/smaa-gl.ts": "f4c1edbfe330856921409fd169765b78304acc6b68b68a6e274fcb612de0d0e9",
     "client/runtime/scene3d/smaa-wgpu.ts": "6f26ed72701fec44b39a9aa2604e98bc39cc7a6c7b8ace8780a86346dacd7f21",
     "client/runtime/scene3d/smaa.ts": "3f3d0b2961ef5546558e0499a15823c88f99f06d6bfdf95a9781d33c93df22b4",

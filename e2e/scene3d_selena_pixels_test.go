@@ -4,11 +4,14 @@ package e2e
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/scene"
@@ -34,8 +37,16 @@ func selenaShot(t *testing.T, name string, settings map[string]any, nodes ...sce
 	root := e2eRepoRoot(t)
 	props := baseLazySceneProps(t, "webgpu", nodes...)
 	sceneIR, environment := lazySceneEnvironment(t, props)
+	boxes := strings.HasPrefix(name, "boxes-")
 	if name == "particles-only" {
 		delete(sceneIR, "objects")
+	}
+	if boxes {
+		// Only the test's own boxes, so that everything around them is one flat colour.
+		sceneIR["objects"] = slices.DeleteFunc(sceneIR["objects"].([]any), func(object any) bool {
+			id := object.(map[string]any)["id"]
+			return id == "opaque-hero" || id == "glass-panel"
+		})
 	}
 	for _, other := range []string{"volumetricFog", "elioVFX", "hairSSS", "areaLights"} {
 		delete(environment, other)
@@ -48,7 +59,10 @@ func selenaShot(t *testing.T, name string, settings map[string]any, nodes ...sce
 	if settings["selenaPostChain"] != nil && name != "chain-empty" {
 		requirePass(t, browser, "selena-cinematic-post-pass-0")
 	}
-	assertCanvasPixelsRendered(t, browser, "webgpu", name)
+	// A few boxes on a flat background have too few colours for this check.
+	if !boxes {
+		assertCanvasPixelsRendered(t, browser, "webgpu", name)
+	}
 	var frames bool
 	browser.eval(t, `(async () => { for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r)); return true; })()`, &frames)
 	data := browser.screenshotElement(t, "canvas")
@@ -267,5 +281,233 @@ func TestScene3DSelenaPostChainPixels(t *testing.T) {
 	}
 	if errs := graphPage.PageErrors(); len(errs) != 0 {
 		t.Errorf("page errors: %v", errs)
+	}
+}
+
+// selenaBoxes renders only the given white boxes, square on to the camera, with
+// one post pass in which nothing but the given settings changes the picture.
+func selenaBoxes(t *testing.T, name string, params map[string]float64, boxes ...scene.Mesh) image.Image {
+	t.Helper()
+	all := map[string]float64{"bloomStrength": 0, "chromaticAberration": 0, "vignetteStrength": 0, "grainStrength": 0, "exposure": 1}
+	for key, value := range params {
+		all[key] = value
+	}
+	nodes := make([]scene.Node, len(boxes))
+	for i, box := range boxes {
+		if box.Material == nil {
+			box.Material = scene.StandardMaterial{Color: "#ffffff", Emissive: 6}
+		}
+		nodes[i] = box
+	}
+	_, img := selenaShot(t, "boxes-"+name, map[string]any{"selenaPostChain": scene.SelenaPostChainConfig{Enabled: true,
+		Passes: []scene.SelenaPostPass{{Label: "selena-cinematic-post-pass-0", Params: all}}}}, nodes...)
+	return img
+}
+
+// The light a highlight adds around itself must fall off smoothly in every
+// direction, with no second copy of the box, and reach further sideways.
+func TestScene3DSelenaPostChainGlowPixels(t *testing.T) {
+	// From a few pixels to a quarter of the 320 pixel wide picture.
+	for name, side := range map[string]float64{"dot": 0.07, "square": 0.45, "quarter": 2.4} {
+		t.Run(name, func(t *testing.T) {
+			box := scene.Mesh{ID: "glow-box", Geometry: scene.BoxGeometry{Width: side, Height: side, Depth: 0.02},
+				Position: scene.Vector3{Y: 0.7}}
+			plain := selenaBoxes(t, name+"-plain", nil, box)
+			bloom := selenaBoxes(t, name+"-bloom", map[string]float64{"bloomStrength": 0.8}, box)
+			size := plain.Bounds().Size()
+			cx, cy := size.X/2, size.Y/2
+			added := map[string]float64{}
+			for direction, step := range map[string]image.Point{
+				"left": {-1, 0}, "right": {1, 0}, "up": {0, -1}, "down": {0, 1},
+				"up-left": {-1, -1}, "up-right": {1, -1}, "down-left": {-1, 1}, "down-right": {1, 1},
+			} {
+				at := image.Pt(cx, cy)
+				for at.In(plain.Bounds()) && lumaAt(plain, at.X, at.Y) > 100 {
+					at = at.Add(step)
+				}
+				var profile []float64
+				for at = at.Add(step); at.In(plain.Bounds()); at = at.Add(step) {
+					profile = append(profile, lumaAt(bloom, at.X, at.Y)-lumaAt(plain, at.X, at.Y))
+				}
+				if len(profile) < 40 {
+					t.Fatalf("%s: only %d pixels beside the box", direction, len(profile))
+				}
+				first := profile[0]
+				added[direction] = profile[size.X/16]
+				t.Logf("%s: added luma at 1, 5, 10, 20, 40 pixels: %.0f %.0f %.0f %.0f %.0f",
+					direction, first, profile[4], profile[9], profile[19], profile[39])
+				if profile[4] < 4 {
+					t.Errorf("%s: no glow 5 pixels from the box: %.1f", direction, profile[4])
+				}
+				for i := 1; i < len(profile); i++ {
+					if rise := profile[i] - profile[i-1]; rise > 1.5 {
+						t.Errorf("%s: the glow rises again by %.1f at %d pixels from the box", direction, rise, i+1)
+						break
+					}
+					if profile[i-1] > 10 && profile[i] < profile[i-1]/2 {
+						t.Errorf("%s: the glow ends in an edge: %.1f falls to %.1f in one pixel, %d pixels from the box", direction, profile[i-1], profile[i], i+1)
+						break
+					}
+				}
+			}
+			for _, side := range []string{"left", "right"} {
+				if added[side] <= added["up"] {
+					t.Errorf("no streak: %.1f added %d pixels to the %s, %.1f above", added[side], size.X/16, side, added["up"])
+				}
+			}
+		})
+	}
+}
+
+// A lens splits colours most at the edges of a picture and not at its centre.
+// chromaticAberration is the shift in pixels at the left and right edges.
+func TestScene3DSelenaPostChainFringePixels(t *testing.T) {
+	const shift = 12.0
+	// One box starts at the centre of the picture; the other ends near its right
+	// edge. The centre box is dim: beside an HDR one, even the few hundredths of a
+	// pixel of shift half a pixel from the centre would show.
+	boxes := []scene.Mesh{
+		{ID: "fringe-centre", Geometry: scene.BoxGeometry{Width: 0.8, Height: 0.8, Depth: 0.02}, Position: scene.Vector3{X: 0.4, Y: 0.7},
+			Material: scene.StandardMaterial{Color: "#ffffff", Emissive: 1}},
+		{ID: "fringe-edge", Geometry: scene.BoxGeometry{Width: 0.9, Height: 0.3, Depth: 0.02}, Position: scene.Vector3{X: 3.95, Y: 0.7}},
+	}
+	plain := selenaBoxes(t, "fringe-plain", nil, boxes...)
+	split := selenaBoxes(t, "fringe-split", map[string]float64{"chromaticAberration": shift}, boxes...)
+	size := plain.Bounds().Size()
+	cy := size.Y / 2
+	// How far a pixel's red has moved against its blue.
+	fringed := func(x int) bool {
+		r, _, b, _ := split.At(x, cy).RGBA()
+		pr, _, pb, _ := plain.At(x, cy).RGBA()
+		return math.Abs(float64(int(r>>8)-int(b>>8))-float64(int(pr>>8)-int(pb>>8))) > 30
+	}
+	for x := size.X/2 - 1; x <= size.X/2; x++ {
+		if fringed(x) {
+			t.Errorf("colour fringe at the centre of the picture, pixel %d: %v, without the setting %v", x, split.At(x, cy), plain.At(x, cy))
+		}
+	}
+	// The edge box's right side is the last bright pixel of the row.
+	end := size.X - 1
+	for end > size.X/2 && lumaAt(plain, end, cy) <= 100 {
+		end--
+	}
+	// Red is read from further out and blue from further in, so the edge is split by twice the shift.
+	want := 2 * shift * (float64(end) + 1 - float64(size.X)/2) / (float64(size.X) / 2)
+	width := 0
+	for x := end - 16; x < min(end+16, size.X); x++ {
+		if fringed(x) {
+			width++
+		}
+	}
+	t.Logf("edge at pixel %d of %d: %d pixels fringed, want %.1f", end, size.X, width, want)
+	if end > size.X-int(shift)-2 || end < size.X*3/4 {
+		t.Fatalf("the edge box ends at pixel %d of %d", end, size.X)
+	}
+	if math.Abs(float64(width)-want) > 1.5 {
+		t.Errorf("the fringe near the edge is %d pixels wide, want %.1f", width, want)
+	}
+}
+
+// largeBox is a bright box about a third of the picture high, in its middle.
+var largeBox = scene.Mesh{ID: "large-box", Geometry: scene.BoxGeometry{Width: 1.8, Height: 1.8, Depth: 0.02},
+	Position: scene.Vector3{Y: 0.7}}
+
+// boxBounds finds the box that stands in the middle of the picture.
+func boxBounds(img image.Image) image.Rectangle {
+	size := img.Bounds().Size()
+	at := image.Rect(size.X/2, size.Y/2, size.X/2+1, size.Y/2+1)
+	for at.Min.X > 0 && lumaAt(img, at.Min.X-1, size.Y/2) > 100 {
+		at.Min.X--
+	}
+	for at.Max.X < size.X && lumaAt(img, at.Max.X, size.Y/2) > 100 {
+		at.Max.X++
+	}
+	for at.Min.Y > 0 && lumaAt(img, size.X/2, at.Min.Y-1) > 100 {
+		at.Min.Y--
+	}
+	for at.Max.Y < size.Y && lumaAt(img, size.X/2, at.Max.Y) > 100 {
+		at.Max.Y++
+	}
+	return at
+}
+
+// Beside a large highlight the streak must be light and not a bar: brightest at
+// the height of the box's middle, fading up and down with no step at its edge.
+func TestScene3DSelenaPostChainStreakPixels(t *testing.T) {
+	plain := selenaBoxes(t, "streak-plain", nil, largeBox)
+	bloom := selenaBoxes(t, "streak-bloom", map[string]float64{"bloomStrength": 0.8}, largeBox)
+	box := boxBounds(plain)
+	size := plain.Bounds().Size()
+	if box.Dy() < size.Y/4 || box.Dy() > size.Y/2 {
+		t.Fatalf("the box is %v in a picture of %v", box, size)
+	}
+	middle := (box.Min.Y + box.Max.Y) / 2
+	// Far enough out that the streak, not the round glow, sets the shape.
+	for _, x := range []int{box.Min.X - 1 - size.X/16, box.Max.X + size.X/16} {
+		added := make([]float64, size.Y)
+		for y := range added {
+			added[y] = lumaAt(bloom, x, y) - lumaAt(plain, x, y)
+		}
+		largest, where := 0.0, 0
+		for y := 1; y < size.Y; y++ {
+			if step := math.Abs(added[y] - added[y-1]); step > largest {
+				largest, where = step, y
+			}
+		}
+		t.Logf("column %d: added luma at the middle %.0f, edge rows %.0f and %.0f, 16 rows outside %.0f and %.0f; largest step %.1f at row %d (box rows %d to %d)",
+			x, added[middle], added[box.Min.Y], added[box.Max.Y-1], added[box.Min.Y-16], added[box.Max.Y+15], largest, where, box.Min.Y, box.Max.Y)
+		// A fade from the middle's brightness to nothing that takes half the box's
+		// height changes by this much a row on average. An edge is several times it.
+		if limit := 2 * added[middle] / float64(box.Dy()/2); largest > limit {
+			t.Errorf("column %d: the light steps by %.1f between two rows, want at most %.1f", x, largest, limit)
+		}
+		for _, direction := range []int{-1, 1} {
+			for y := middle + direction; y >= 0 && y < size.Y; y += direction {
+				if rise := added[y] - added[y-direction]; rise > 1.5 {
+					t.Errorf("column %d: the light rises again by %.1f at row %d, away from the middle", x, rise, y)
+					break
+				}
+			}
+		}
+	}
+}
+
+// PassCount repeats the default pass. The passes share the glow between them, so
+// that four do not light the surroundings much more than one.
+func TestScene3DSelenaPostChainPassCountGlowPixels(t *testing.T) {
+	added := func(count int) float64 {
+		name := fmt.Sprintf("boxes-count-%d", count)
+		box := largeBox
+		box.Material = scene.StandardMaterial{Color: "#ffffff", Emissive: 6}
+		shot := func(name string, config scene.SelenaPostChainConfig) image.Image {
+			_, img := selenaShot(t, name, map[string]any{"selenaPostChain": config}, box)
+			return img
+		}
+		// The same passes without bloom, so that only the added light differs.
+		dark := make([]scene.SelenaPostPass, count)
+		for i := range dark {
+			dark[i] = scene.SelenaPostPass{Params: map[string]float64{"bloomStrength": 0}}
+		}
+		dark[0].Label = "selena-cinematic-post-pass-0"
+		plain := shot(name+"-plain", scene.SelenaPostChainConfig{Enabled: true, Passes: dark})
+		bloom := shot(name, scene.SelenaPostChainConfig{Enabled: true, PassCount: count})
+		// A band around the box, clear of its edges and their colour fringe.
+		at := boxBounds(plain)
+		inner, outer := at.Inset(-4), at.Inset(-40).Intersect(plain.Bounds())
+		sum, pixels := 0.0, 0
+		for y := outer.Min.Y; y < outer.Max.Y; y++ {
+			for x := outer.Min.X; x < outer.Max.X; x++ {
+				if !image.Pt(x, y).In(inner) {
+					sum += lumaAt(bloom, x, y) - lumaAt(plain, x, y)
+					pixels++
+				}
+			}
+		}
+		return sum / float64(pixels)
+	}
+	one, four := added(1), added(4)
+	t.Logf("added luma around the box: %.1f with one pass, %.1f with four", one, four)
+	if one < 5 || math.Abs(four-one) > one/4 {
+		t.Errorf("four passes add %.1f around the box and one adds %.1f", four, one)
 	}
 }
