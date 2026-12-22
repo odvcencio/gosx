@@ -332,8 +332,8 @@ export function generateWebGLClusteredLightingGLSL(): string {
   return `#version 300 es
 precision highp float;
 precision highp int;
-uniform sampler2D u_sceneLightData;
-uniform sampler2D u_sceneClusterData;
+uniform highp sampler2D u_sceneLightData;
+uniform highp sampler2D u_sceneClusterData;
 uniform ivec3 u_sceneClusterGrid;
 
 int sceneClusterId(ivec3 cell) {

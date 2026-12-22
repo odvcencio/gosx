@@ -11,6 +11,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { spawnSync } = require("node:child_process");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { rendererConstants } = require("./scene3d-shader-constants.ts");
 
 const ts = require("../runtime/node_modules/typescript");
 const extSource = ts.transpileModule(
@@ -22,33 +23,6 @@ function loadExt() {
   const window = {};
   vm.runInNewContext(extSource, { window, WeakMap, Object, Map, GPUBufferUsage: { VERTEX: 32, COPY_DST: 8 } });
   return window.__gosx_scene3d_asset_ext;
-}
-
-function rendererConstants(names) {
-  const source = readSceneRendererBackendSrc("webgl");
-  const context = vm.createContext({});
-  const loaded = new Set();
-  // Load a constant after every constant its text names, so the fragment
-  // source's helper snippets resolve without hard-coding the list.
-  function load(name) {
-    if (loaded.has(name)) return;
-    loaded.add(name);
-    const start = source.indexOf("const " + name + " = ");
-    assert.ok(start >= 0, name);
-    const valueStart = start + ("const " + name + " = ").length;
-    const end = source[valueStart] === "["
-      ? source.indexOf('].join("\\n");', valueStart) + '].join("\\n");'.length
-      : source[valueStart] === "`"
-        ? source.indexOf("`;", valueStart + 1) + 2
-        : source.indexOf(";\n", valueStart) + 1;
-    const text = source.slice(start, end);
-    for (const ref of new Set(text.match(/\b(?:GLSL|SCENE)_[A-Z0-9_]+\b/g) || [])) {
-      if (ref !== name && source.includes("const " + ref + " = ")) load(ref);
-    }
-    vm.runInContext(text, context);
-  }
-  for (const name of names) load(name);
-  return (name) => vm.runInContext(name, context);
 }
 
 const names = ["SCENE_GLSL_AFFINE_NORMAL", "SCENE_GLSL_JOINT_PALETTE", "SCENE_PBR_VERTEX_SOURCE",
@@ -234,6 +208,10 @@ test("gpuWanted names the maps and refuses paths that cannot bind the fifth slot
     assert.equal(uv1.gpuWanted({ uvs1: stream, ...extra }, { occlusionTexCoord: 1 }), "", JSON.stringify(Object.keys(extra)));
   }
   assert.equal(uv1.gpuWanted({ uvs1: stream }, { occlusionTexCoord: 1, customFragmentWGSL: "x" }), "");
+  // A static model is retained: its record shares the vertices instead of carrying a stream.
+  const retained = { retainedGeometry: true, directVertices: true, vertices: { uvs1: stream } };
+  assert.equal(uv1.gpuWanted(retained, { occlusionTexCoord: 1, emissiveTexCoord: 1 }), "oe");
+  assert.equal(uv1.gpuWanted({ ...retained, skin: {} }, { occlusionTexCoord: 1 }), "");
 });
 
 test("gpuModules builds each variant once and gives the vertex module a five slot layout", () => {

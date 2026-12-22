@@ -505,7 +505,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
   }
 
   var SCENE_GPU_DRIVEN_CULL_2D_WGSL = SCENE_GPU_DRIVEN_CULL_WGSL.replace(
-    "fn cull(@builtin(global_invocation_id) gid : vec3<u32>) {\n  let i = gid.x;",
+    /fn cull\(@builtin\(global_invocation_id\) gid : vec3<u32>\) \{\n[ \t]*let i = gid\.x;/,
     "fn cull(@builtin(workgroup_id) wgid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>, @builtin(num_workgroups) nwg : vec3<u32>) {\n  let i = (wgid.y * nwg.x + wgid.x) * 64u + lid.x;"
   );
 

@@ -49,19 +49,19 @@
       return !uv1.failed && !!mat && !mat.detail && (mat.occlusionTexCoord === 1 || mat.emissiveTexCoord === 1) && !!streamOf(obj);
     },
 
+    // The bundle build shortens the shader's spacing, so the patterns allow
+    // both spellings.
     vertex: function (src: string): string {
       return src
         .replace("out vec2 v_uv;", "out vec2 v_uv;\nout vec2 v_uv1;\nin vec2 a_uv1;")
-        .replace(/(\n[ \t]*v_uv = [^;\n]+;)/, "$1\n    v_uv1 = a_uv1;");
+        .replace(/(\n[ \t]*v_uv ?= ?[^;\n]+;)/, "$1\n    v_uv1 = a_uv1;");
     },
 
     fragment: function (src: string): string {
       return src
         .replace("in vec2 v_uv;", "in vec2 v_uv;\nin vec2 v_uv1;\nuniform bool u_occlusionUV1;\nuniform bool u_emissiveUV1;")
-        .split("texture(u_occlusionMap, materialUV)").join("texture(u_occlusionMap, u_occlusionUV1 ? v_uv1 : materialUV)")
-        .split("texture(u_emissiveMap, materialUV)").join("texture(u_emissiveMap, u_emissiveUV1 ? v_uv1 : materialUV)")
-        .split("texture(u_occlusionMap, v_uv)").join("texture(u_occlusionMap, u_occlusionUV1 ? v_uv1 : v_uv)")
-        .split("texture(u_emissiveMap, v_uv)").join("texture(u_emissiveMap, u_emissiveUV1 ? v_uv1 : v_uv)");
+        .replace(/texture\(u_occlusionMap, ?(materialUV|v_uv)\)/g, "texture(u_occlusionMap, u_occlusionUV1 ? v_uv1 : $1)")
+        .replace(/texture\(u_emissiveMap, ?(materialUV|v_uv)\)/g, "texture(u_emissiveMap, u_emissiveUV1 ? v_uv1 : $1)");
     },
 
     // The program a draw should use, or null for the default path. creators is
@@ -171,7 +171,7 @@
     var g = gpuState(device, owner);
     var bytes = Math.max(16, count * 8);
     var entry = g.buffers.get(data);
-    var revision = obj.revision === undefined ? (data.revision || 0) : obj.revision;
+    var revision = obj.revision === undefined ? (data.revision || obj.geometryRevision || 0) : obj.revision;
     if (!entry || entry.size < bytes) {
       if (entry) { entry.buffer.destroy(); g.owned.delete(entry.buffer); }
       entry = { size: bytes, revision: null, count: 0, buffer: device.createBuffer({ label: "uv1-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
@@ -192,8 +192,11 @@
   uv1.gpuLayout = gpuLayout;
   uv1.gpuSkinnedLayout = gpuSkinnedLayout;
 
+  // World-baked records carry the second stream themselves. Retained records,
+  // which most static models are, share it through their vertices.
   uv1.gpuWanted = function (obj: any, mat: any): string {
-    if (uv1.gpuFailed || !obj || !mat || !obj.uvs1 || obj.directVertices || obj.retainedGeometry || obj.computedMorph || obj.skin) return "";
+    if (uv1.gpuFailed || !obj || !mat || obj.computedMorph || obj.skin) return "";
+    if (obj.retainedGeometry ? !(obj.vertices && obj.vertices.uvs1) : (obj.directVertices || !obj.uvs1)) return "";
     if (mat.detail || mat.customVertexWGSL || mat.customFragmentWGSL || mat.shaderBackend) return "";
     return (mat.occlusionTexCoord === 1 ? "o" : "") + (mat.emissiveTexCoord === 1 ? "e" : "");
   };
@@ -233,7 +236,7 @@
     var count = Math.floor(data.length / 2);
     if (count <= 0) return false;
     var buf = ensureUV1GPUBuffer(device, obj, count, owner);
-    if (!buf) return false;
+    if (!buf) { uv1.gpuFailed = true; return false; }
     pass.setVertexBuffer(typeof slot === "number" ? slot : 4, buf, 0, count * 8);
     return true;
   };
@@ -321,7 +324,7 @@
     vertex: function (src: string): string {
       return src
         .replace("out vec2 v_uv;", "out vec2 v_uv;\nout vec4 v_color0;\nin vec4 a_color0;")
-        .replace(/(\n[ \t]*v_uv = [^;\n]+;)/, "$1\n    v_color0 = a_color0;");
+        .replace(/(\n[ \t]*v_uv ?= ?[^;\n]+;)/, "$1\n    v_color0 = a_color0;");
     },
 
     fragment: function (src: string): string {

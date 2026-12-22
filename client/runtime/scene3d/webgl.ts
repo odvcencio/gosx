@@ -151,7 +151,7 @@
     "#version 300 es",
     "precision highp float;",
     "precision highp int;",
-    "#define GOSX_HDR_IBL 1",
+    "#define GOSX_HDR_IBL 1", // 0: off, 1: image lighting and occlusion maps, 2: occlusion maps only
     "#define GOSX_PBR_LOBE_MAPS 0",
     SCENE_GLSL_ENCODE_SRGB,
     "",
@@ -249,7 +249,7 @@
     "uniform sampler2D u_envMap;",
     "uniform bool u_hasEnvMap;",
     "uniform float u_envMapMaxLod;",
-    "#if GOSX_HDR_IBL",
+    "#if GOSX_HDR_IBL == 1",
     "uniform samplerCube u_iblIrradiance;",
     "uniform samplerCube u_iblRadiance;",
     "uniform sampler2D u_iblBRDFLUT;",
@@ -746,7 +746,7 @@
     // reflection, then the hemisphere fallback. All inputs here are linear;
     // base-color/emissive transfer functions are resolved by texture formats.
     "    vec3 ambient;",
-    "#if GOSX_HDR_IBL",
+    "#if GOSX_HDR_IBL == 1",
     "    if (u_hasIBL) {",
     "        ambient = gosxImageLight(N, V, NoV, envAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer, specularEnvironment) * u_envIntensity;",
     "        specularEnvironment *= u_envIntensity;",
@@ -805,13 +805,13 @@
     "        ambient = gosxCoatOver(hemiBase, envDiffuse, max(dot(gosxCoatNormal, V), 0.0), gosxLayer, specularEnvironment);",
     "    }",
     "    if (!u_hasEnvMap) {",
-    "#if GOSX_HDR_IBL",
+    "#if GOSX_HDR_IBL == 1",
     "        if (!u_hasIBL) {",
     "#endif",
     "        vec3 reflectedTransmission = transmission * transmissionEnvironment(reflect(-V, N), roughness) * fresnelSchlickRoughness(NoV, specF0, specF90, roughness);",
     "        ambient += reflectedTransmission;",
     "        specularEnvironment += reflectedTransmission;",
-    "#if GOSX_HDR_IBL",
+    "#if GOSX_HDR_IBL == 1",
     "        }",
     "#endif",
     "    }",
@@ -4927,10 +4927,10 @@
 
   function sceneWebGLClusteredPBRFragment(source: any) {
     if (typeof gosxWebGLClusteredLightingGLSL !== "function") return "";
-    var fragment = gosxWebGLClusteredLightingGLSL(String(source || ""));
-    const loop = "for (int i = 0; i < 8; i++) {\n        if (i >= u_lightCount) break;";
+    var fragment = gosxWebGLClusteredLightingGLSL(String(source || "").replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL 2")); // frees two units for the light data
+    const loop = /for \(int i ?= ?0; i < 8; i\+\+\) \{\n[ \t]*if \(i >= ?u_lightCount\) break;/; // bundling drops spaces
     const clusteredLoop = "int clusterId = sceneClusterId(ivec3(0));\n    for (int clusterOrdinal = 0; clusterOrdinal < sceneClusterLightCount(clusterId); clusterOrdinal++) {\n        int i = sceneClusterLightIndex(clusterId, clusterOrdinal);\n        if (i < 0) continue;";
-    if (!fragment.includes(loop)) return "";
+    if (!loop.test(fragment)) return "";
     fragment = fragment.replace(loop, clusteredLoop)
       .replaceAll("u_lightTypes[i]", "int(sceneLightDirectionType(i).w + 0.5)")
       .replaceAll("u_lightColors[i]", "sceneLightColorIntensity(i).rgb")
@@ -4938,14 +4938,14 @@
       .replaceAll("u_lightPositions[i]", "sceneLightPositionRange(i).xyz")
       .replaceAll("u_lightDirections[i]", "sceneLightDirectionType(i).xyz")
       .replaceAll("u_lightRanges[i]", "sceneLightPositionRange(i).w")
-      .replaceAll("u_lightDecays[i]", "2.0")
+      .replaceAll("u_lightDecays[i]", "sceneLightShadowParams(i).z")
       .replaceAll("u_lightAngles[i]", "sceneLightShadowParams(i).x")
       .replaceAll("u_lightPenumbras[i]", "sceneLightShadowParams(i).y");
     return fragment;
   }
 
-  function sceneWebGLSelectClusterLights(gl: any, lights: any) {
-    if (!Array.isArray(lights) || lights.length <= 8 || typeof gosxSelectWebGLLightingMode !== "function") return null;
+  function sceneWebGLSelectClusterLights(gl: any, lights: any, environment: any = null) {
+    if (!Array.isArray(lights) || lights.length <= 8 || environment?.ibl || typeof gosxSelectWebGLLightingMode !== "function") return null;
     if (lights.some(function(light: any) { const kind = String(light && light.kind || "point").toLowerCase(); return !["point", "spot", "directional"].includes(kind) || !!(light && light.castsShadow); })) return null;
     const selection = gosxSelectWebGLLightingMode(lights, { gl });
     if (selection.mode !== "clustered") return null;
@@ -4964,7 +4964,7 @@
       lightData.set([sceneNumber(light.x, 0), sceneNumber(light.y, 0), sceneNumber(light.z, 0), sceneNumber(light.range, 0)], base);
       lightData.set([color[0], color[1], color[2], sceneNumber(light.intensity, 1)], base + 4);
       lightData.set([sceneNumber(light.directionX, 0), sceneNumber(light.directionY, -1), sceneNumber(light.directionZ, 0), type], base + 8);
-      lightData.set([sceneNumber(light.angle, 0), sceneNumber(light.penumbra, 0), 0, i], base + 12);
+      lightData.set([sceneNumber(light.angle, 0), sceneNumber(light.penumbra, 0), sceneNumber(light.decay, 2), i], base + 12);
     }
     const clusterData = new Float32Array((1 + Math.ceil(count / 4)) * 4);
     clusterData[1] = count;
@@ -4977,7 +4977,7 @@
     const packed = sceneWebGLPackClusterLights(lights, physical);
     const lightTexture = resources.clusterLightTexture || (resources.clusterLightTexture = gl.createTexture());
     const clusterTexture = resources.clusterDataTexture || (resources.clusterDataTexture = gl.createTexture());
-    const units = [scenePBRMaxTextureUnits(gl) - 2, scenePBRMaxTextureUnits(gl) - 1];
+    const free = scenePBRTextureLayoutForFrame([], [], null, null).ibl, units = [free.irradiance, free.radiance]; // no image lighting here
     gl.activeTexture(gl.TEXTURE0 + units[0]);
     gl.bindTexture(gl.TEXTURE_2D, lightTexture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -6313,7 +6313,7 @@
   function scenePBRUploadShadowUniforms(gl: any, uniforms: any, shadowSlots: any, shadowLightIndices: any, lights: any, environment: any, textureCache: any) {
     var lightArray = Array.isArray(lights) ? lights : [];
     var layout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, environment,
-      scenePBRMaxTextureUnits(gl) - (uniforms._clusteredLighting ? 2 : 0));
+      scenePBRMaxTextureUnits(gl));
     var placeholder = scenePBRPlaceholderShadow(gl, textureCache);
     for (var i = 0; i < 2; i++) {
       var slot = shadowSlots[i];
@@ -6463,7 +6463,7 @@
     var ibl = env.ibl && typeof env.ibl === "object" ? env.ibl : null;
     var envMap = typeof env.envMap === "string" ? env.envMap.trim() : "";
     var hdrIBLAvailable = scenePBRHDRIBLAvailable(gl, Boolean(uniforms.detail));
-    var maxUnits = scenePBRMaxTextureUnits(gl) - (uniforms._clusteredLighting ? 2 : 0);
+    var maxUnits = scenePBRMaxTextureUnits(gl);
     var layout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, env, maxUnits);
     var unit = layout && layout.ibl ? layout.ibl.brdfLUT : null;
     if (hdrIBLAvailable) scenePBRBindPlaceholderIBL(gl, uniforms, textureCache, shadowSlots, shadowLightIndices, maxUnits);
@@ -9071,7 +9071,7 @@
     }
 
     function resolveClusteredDrawState(bundle: any, staticBound: boolean) {
-      const clusteredSelection = sceneWebGLSelectClusterLights(gl, bundle && bundle.lights);
+      const clusteredSelection = sceneWebGLSelectClusterLights(gl, bundle && bundle.lights, bundle && bundle.environment);
       const clusteredInfo = clusteredSelection ? ensureClusteredPBRProgram() : null;
       const drawInfo = clusteredInfo || pbrProgram;
       if (!staticBound || clusteredInfo) gl.useProgram(drawInfo.program);
@@ -9220,7 +9220,7 @@
           if (sp) switchPBRProgram(sp, true);
           else { isSkinned = false; switchPBRProgram(pbrProgram, false); }
         } else {
-          switchPBRProgram(pbrProgram, false);
+          switchPBRProgram(drawInfo, Boolean(clusteredInfo));
         }
 
         // Upload material uniforms only when the material changes.

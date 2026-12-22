@@ -32,13 +32,13 @@ const SCENE_WEBGL_PBR_LOBE_SLOTS = [
 
 // Keep this ES 3 helper in sync with generateWebGLClusteredLightingGLSL in
 // webgl-clustered-lights.mts. With no argument it returns the canonical source;
-// with a shader it inserts only the declarations and functions after #version.
+// with a shader it inserts everything but the #version line after #version.
 function gosxWebGLClusteredLightingGLSL(source: string = ""): string {
   const helpers = `#version 300 es
 precision highp float;
 precision highp int;
-uniform sampler2D u_sceneLightData;
-uniform sampler2D u_sceneClusterData;
+uniform highp sampler2D u_sceneLightData;
+uniform highp sampler2D u_sceneClusterData;
 uniform ivec3 u_sceneClusterGrid;
 
 int sceneClusterId(ivec3 cell) {
@@ -69,8 +69,8 @@ vec4 sceneLightDirectionType(int lightIndex) { return sceneLightTexel(lightIndex
 vec4 sceneLightShadowParams(int lightIndex) { return sceneLightTexel(lightIndex, 3); }
 `;
   if (!source) return helpers;
-  const body = helpers.slice(helpers.indexOf("uniform sampler2D"));
-  const version = source.match(/^\\s*#version[^\\n]*(?:\\n|$)/);
+  const body = helpers.slice(helpers.indexOf("precision"));
+  const version = source.match(/^\s*#version[^\n]*(?:\n|$)/);
   if (!version) return helpers + source;
   return source.slice(0, version[0].length) + body + source.slice(version[0].length);
 }
@@ -261,6 +261,15 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
   return { texture: atlas.texture, mask };
 }
 
+// The sheen colour scaled by the sheen amount, then the sheen roughness, for the plain uniforms and SceneMaterialUBO.
+// The shader adds a sheen lobe for any colour that is not black, so a material without sheen must send black.
+function sceneWebGLSheenFactors(mat: any): number[] {
+  const amount = clamp01(sceneNumber(mat.sheen, 0)), rgb = Array.isArray(mat.sheenColor) && mat.sheenColor.length >= 3 ? mat.sheenColor : null;
+  const scale = amount > 0 ? amount : (rgb || mat.sheenColorMap ? 1 : 0);
+  const channel = (i: number) => (rgb ? Math.max(0, sceneNumber(rgb[i], 1)) : 1) * scale;
+  return [channel(0), channel(1), channel(2), mat.sheenRoughness != null ? clamp01(sceneNumber(mat.sheenRoughness, 0.5)) : (mat.sheenRoughnessMap ? 1 : 0.5)];
+}
+
 function sceneWebGLUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, readyOut: { ready: boolean; height?: boolean }): number {
   if (!uniforms) return 0;
   if (uniforms.diffuseTransmission != null && (mat.diffuseTransmission || uniforms._thinActive)) {
@@ -271,19 +280,10 @@ function sceneWebGLUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textu
   }
   if (uniforms.clearcoatRoughness) gl.uniform1f(uniforms.clearcoatRoughness, clamp01(sceneNumber(mat.clearcoatRoughness, 0)));
   if (uniforms.clearcoatNormalScale) gl.uniform1f(uniforms.clearcoatNormalScale, sceneNumber(mat.clearcoatNormalScale, 1));
-  const sheenScalar = clamp01(sceneNumber(mat.sheen, 0));
-  const hasSheenColor = Array.isArray(mat.sheenColor) && mat.sheenColor.length >= 3;
-  const sheenScale = hasSheenColor ? (sheenScalar > 0 ? sheenScalar : 1) : (sheenScalar > 0 ? sheenScalar : (mat.sheenColorMap ? 1 : 0));
-  if (uniforms.sheenColor) {
-    gl.uniform3f(
-      uniforms.sheenColor,
-      (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[0], 1)) : 1) * sheenScale,
-      (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[1], 1)) : 1) * sheenScale,
-      (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[2], 1)) : 1) * sheenScale,
-    );
-  }
-  if (uniforms.sheenRoughness) {
-    gl.uniform1f(uniforms.sheenRoughness, mat.sheenRoughness != null ? clamp01(sceneNumber(mat.sheenRoughness, 0.5)) : (mat.sheenRoughnessMap ? 1 : 0.5));
+  if (uniforms.sheenColor || uniforms.sheenRoughness) {
+    const sheen = sceneWebGLSheenFactors(mat);
+    if (uniforms.sheenColor) gl.uniform3f(uniforms.sheenColor, sheen[0], sheen[1], sheen[2]);
+    if (uniforms.sheenRoughness) gl.uniform1f(uniforms.sheenRoughness, sheen[3]);
   }
   if (uniforms.iridescenceIOR) gl.uniform1f(uniforms.iridescenceIOR, mat.iridescenceIOR != null ? Math.max(1, sceneNumber(mat.iridescenceIOR, 1.3)) : 1.3);
   if (uniforms.iridescenceThicknessMin) gl.uniform1f(uniforms.iridescenceThicknessMin, mat.iridescenceThicknessMin != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMin, 100)) : 100);

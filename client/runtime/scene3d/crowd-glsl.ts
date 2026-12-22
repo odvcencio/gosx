@@ -181,11 +181,12 @@ function sceneCrowdGLShader(gl: any, type: number, source: string): any {
 // sceneCrowdShadeGLSL scales a fan's colour by its seeded brightness factor
 // (scene.Crowd.ShadeVariation, in uniform slot 18), in [1 - v, 1 + v / 2], from
 // the fan's seed alone so every level of detail gives one fan the same colour.
-// Without shade the text comes back untouched.
+// Without shade the text comes back untouched. The bundle build shortens the
+// shader's spacing and numbers, so the anchor allows both spellings.
 function sceneCrowdShadeGLSL(text: string, shade: boolean): string {
   if (!shade) return text;
-  const anchor = "  v_instanceColor = vec4(color, 1.0);";
-  if (text.indexOf(anchor) < 0) throw new Error("crowd: vertex colour anchor missing");
+  const anchor = /[ \t]*v_instanceColor ?= ?vec4\(color, ?1\.0?\);/;
+  if (!anchor.test(text)) throw new Error("crowd: vertex colour anchor missing");
   return text.replace(anchor, "  float shadeV = u_crowd[4].z;\n  float shadeH = fract(sin(seed * 91.7 + 3.1) * 43758.5453);\n  v_instanceColor = vec4(color * (1.0 - shadeV + 1.5 * shadeV * shadeH), 1.0);");
 }
 

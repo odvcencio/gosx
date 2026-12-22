@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
+const { rendererConstants } = createRequire(import.meta.url)("./scene3d-shader-constants.ts");
 const read = (name) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
 const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const code = ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts"].map((name) => transpile(read(name))).join("\n");
@@ -208,10 +209,22 @@ test("fragment patches insert the terrain surface into the renderer's PBR fragme
   assert.match(patched, /let terrainDx = dpdx\(in.worldPos\)/);
   assert.ok(patched.indexOf("struct TerrainBlock") < patched.indexOf("@fragment fn fragmentMain"));
   assert.throws(() => t.sceneTerrainFragmentWGSL("fn other() {}"), /anchor missing/);
-  const glsl = "void main() {\n    vec3 V = normalize(u_cameraPosition - v_worldPosition);\n}";
+  const glsl = "uniform sampler2D u_transmissionScene;\nuniform sampler2D u_thicknessMap;\nvoid main() {\n    vec3 V = normalize(u_cameraPosition - v_worldPosition);\n}";
   assert.match(t.sceneTerrainFragmentGLSL(glsl), /terrainSurfaceAt\(terrainDx, terrainDy, terrainUx, terrainUy, albedo, N, roughness\)/);
   assert.match(t.SCENE_TERRAIN_VERTEX_GLSL, /texelFetch\(u_terrainHeights/);
   assert.match(t.sceneTerrainVertexWGSL("struct FrameUniforms { cameraPos: vec3f };"), /@vertex fn vertexMain\(in: TerrainIn\)/);
+});
+
+// A program with more fragment samplers than the device has units does not link,
+// and WebGL2 guarantees 16.
+test("the WebGL terrain fragment declares at most 16 samplers", () => {
+  const { t } = runtime();
+  const source = rendererConstants(["SCENE_PBR_FRAGMENT_SOURCE"])("SCENE_PBR_FRAGMENT_SOURCE");
+  const samplers = (text: string) => new Set([...text.matchAll(/^\s*uniform\s+(?:\w+\s+)?i?sampler\w+\s+(\w+)/gm)].map((m) => m[1]));
+  assert.equal(samplers(source).size, 16);
+  const terrain = samplers(t.sceneTerrainFragmentGLSL(source));
+  assert.ok(terrain.has("u_terrainNormal3"));
+  assert.ok(terrain.size <= 16, terrain.size + " samplers: " + [...terrain].join(", "));
 });
 
 test("the shipped renderer fragments still carry every patch anchor", () => {

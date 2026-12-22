@@ -214,7 +214,7 @@ vec2 gosxDFGApprox(float NoV, float roughness) {
     return vec2(-1.04, 1.04) * a004 + r.zw;
 }
 vec2 gosxDFG(float NoV, float roughness) {
-#if GOSX_HDR_IBL
+#if GOSX_HDR_IBL == 1
     if (u_hasIBL) return textureLod(u_iblBRDFLUT, vec2(NoV, roughness), 0.0).rg;
 #endif
     return gosxDFGApprox(NoV, roughness);
@@ -399,7 +399,7 @@ vec3 gosxCoatOver(vec3 base, vec3 coatRadiance, float NoV, GosxLayer layer, inou
     specular = specular * (1.0 - Ec) + coatRadiance * Ec;
     return base * (1.0 - Ec) + coatRadiance * Ec;
 }
-#if GOSX_HDR_IBL
+#if GOSX_HDR_IBL == 1
 vec3 gosxImageLight(vec3 N, vec3 V, float NoV, vec3 albedo, float metalness, float roughness, vec3 F0, float F90, vec3 specF0, float specF90, float transmission, GosxLayer layer, out vec3 specular) {
     vec3 Nr = rotateEnvY(N, u_envRotation);
     vec3 Rbent = reflect(-V, gosxAnisoBentNormal(N, V, gosxAnisoB, roughness, gosxAnisoStrength));

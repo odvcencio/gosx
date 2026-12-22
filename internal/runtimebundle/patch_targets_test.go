@@ -1,0 +1,328 @@
+package runtimebundle
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
+)
+
+// The runtime builds shader variants by searching a shader for a piece of its
+// text and replacing it. Packing shortens shader text, so a search that needs
+// the authored spacing stops matching, in shipped bundles only: a plain replace
+// then does nothing, and the variant is silently wrong. The JavaScript tests
+// read the sources and cannot see it.
+//
+// TestPackedShadersKeepPatchTargets fails when a string or a RegExp written in
+// the runtime matches an authored shader and none of the shipped ones. To fix a
+// failure, search with a RegExp that allows both spellings, or shorten the
+// search to a part that packing keeps.
+func TestPackedShadersKeepPatchTargets(t *testing.T) {
+	dir, err := findClientJS("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range lostPatchTargets(t, dir) {
+		t.Error(line)
+	}
+}
+
+// vertexOutput matches the declaration of a value a vertex shader passes on.
+var vertexOutput = regexp.MustCompile(`\bout\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+(\w+)\s*(?:\[[^\]]*\])?\s*;`)
+
+// GLSL compiles a vertex shader that never writes one of its outputs, and the
+// value is then undefined. The WebGL terrain shader lost its position that way
+// and drew nothing.
+func TestVertexShadersWriteEveryOutput(t *testing.T) {
+	dir, err := findClientJS("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, checked := map[string]bool{}, 0
+	for _, entry := range outputs {
+		for _, src := range entry.sources {
+			if seen[src.rel] {
+				continue
+			}
+			seen[src.rel] = true
+			raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(src.rel)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, shaders := shaderStrings(t, normalizeNewlines(string(raw)))
+			for _, shader := range shaders {
+				if !strings.Contains(shader, "gl_Position") {
+					continue
+				}
+				for _, match := range vertexOutput.FindAllStringSubmatch(shader, -1) {
+					checked++
+					written := regexp.MustCompile(`\b` + match[1] + `(?:\[[^\]]*\])?(?:\.\w+)?\s*=[^=]`)
+					if !written.MatchString(shader) {
+						t.Errorf("%s: a vertex shader declares %q and never writes it", src.rel, strings.TrimSpace(match[0]))
+					}
+				}
+			}
+		}
+	}
+	if checked < 50 {
+		t.Fatalf("checked only %d outputs; the scan no longer finds them", checked)
+	}
+	t.Logf("%d vertex shader outputs are written", checked)
+}
+
+func lostPatchTargets(t *testing.T, dir string) []string {
+	t.Helper()
+	// authored and shipped hold the shaders of the packed chunks before and
+	// after packing. A source in no packed chunk ships as authored. bootstrap.js
+	// repeats the chunk sources unpacked, so it would hide a loss.
+	authored, shipped := map[string]bool{}, map[string]bool{}
+	add := func(set map[string]bool, values []string) {
+		for _, value := range values {
+			if len(value) >= 80 { // shorter ones are pieces of a shader
+				set[value] = true
+			}
+		}
+	}
+	searches := map[string]string{}
+	packed, sources := map[string]bool{}, map[string]bool{}
+	for _, entry := range outputs {
+		for _, src := range entry.sources {
+			sources[src.rel] = true
+		}
+		if !glslPackedChunks[entry.name] && !wgslPackedChunks[entry.name] {
+			continue
+		}
+		built, err := buildCompactedBundleWithMap(dir, entry, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, values := shaderStrings(t, packChunkShaders(entry.name, built.code))
+		add(shipped, values)
+		for _, src := range entry.sources {
+			packed[src.rel] = true
+		}
+	}
+	for rel := range sources {
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, values := shaderStrings(t, normalizeNewlines(string(raw)))
+		add(authored, values)
+		if !packed[rel] {
+			add(shipped, values)
+		}
+		for search, line := range found {
+			searches[search] = fmt.Sprintf("%s:%d", strings.TrimPrefix(rel, "../runtime/"), line)
+		}
+	}
+	var lost []string
+	checked, unsupported := 0, 0
+	for search, where := range searches {
+		matches := func(shader string) bool { return shader != search && strings.Contains(shader, search) }
+		if strings.HasPrefix(search, regexMark) {
+			pattern, err := goRegexp(strings.TrimPrefix(search, regexMark))
+			if err != nil {
+				unsupported++ // Go has no lookahead or lookbehind
+				continue
+			}
+			matches = pattern.MatchString
+		} else if len(strings.TrimSpace(search)) < 6 || len(search) > 300 {
+			continue
+		}
+		// A search is a piece of code: it has punctuation, unlike a kind or a key.
+		if !strings.ContainsAny(search, "(){};=@<>\n") || !anyShader(authored, matches) {
+			continue
+		}
+		checked++
+		if !anyShader(shipped, matches) {
+			lost = append(lost, fmt.Sprintf("%s: %q matches authored shaders and no shipped one", where, search))
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("checked only %d searches; the scan no longer finds them", checked)
+	}
+	t.Logf("%d searches match %d authored shaders; skipped %d patterns Go cannot compile", checked, len(authored), unsupported)
+	sort.Strings(lost)
+	return lost
+}
+
+func anyShader(shaders map[string]bool, matches func(string) bool) bool {
+	for shader := range shaders {
+		if matches(shader) {
+			return true
+		}
+	}
+	return false
+}
+
+// regexMark starts a search that is a RegExp literal. No string literal in the
+// runtime starts with it.
+const regexMark = "RegExp\x00"
+
+// goRegexp compiles a JavaScript RegExp literal.
+func goRegexp(literal string) (*regexp.Regexp, error) {
+	end := strings.LastIndexByte(literal, '/')
+	flags := ""
+	for _, flag := range literal[end+1:] {
+		if strings.ContainsRune("ims", flag) {
+			flags += string(flag)
+		}
+	}
+	if flags != "" {
+		flags = "(?" + flags + ")"
+	}
+	return regexp.Compile(flags + strings.ReplaceAll(literal[1:end], `\/`, "/"))
+}
+
+// shaderStrings returns the values of the shader constants in code, and every
+// other string literal and RegExp literal with its line.
+func shaderStrings(t *testing.T, code string) (literals map[string]int, shaders []string) {
+	t.Helper()
+	grammar := grammars.TypescriptLanguage()
+	tree, err := gotreesitter.NewParser(grammar).Parse([]byte(code))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	bytes, literals, constants := []byte(code), map[string]int{}, map[string]string{}
+	// value evaluates the forms shaders are written in: literals, templates,
+	// arrays joined with newlines, and sums of those. A part it cannot
+	// evaluate becomes a NUL byte, which no search string has.
+	var value func(*gotreesitter.Node) (string, bool)
+	part := func(node *gotreesitter.Node) string {
+		if node != nil {
+			if text, ok := value(node); ok {
+				return text
+			}
+		}
+		return "\x00"
+	}
+	value = func(node *gotreesitter.Node) (string, bool) {
+		switch node.Type(grammar) {
+		case "string":
+			text := node.Text(bytes)
+			return decodeJSString(text[1 : len(text)-1]), true
+		case "template_string":
+			var out strings.Builder
+			at := int(node.StartByte()) + 1
+			for i := 0; i < int(node.ChildCount()); i++ {
+				if child := node.Child(i); child.Type(grammar) == "template_substitution" {
+					out.WriteString(decodeJSString(code[at:child.StartByte()]))
+					out.WriteString(part(child.NamedChild(0)))
+					at = int(child.EndByte())
+				}
+			}
+			return out.String() + decodeJSString(code[at:node.EndByte()-1]), true
+		case "parenthesized_expression":
+			return value(node.NamedChild(0))
+		case "identifier":
+			text, ok := constants[node.Text(bytes)]
+			return text, ok
+		case "binary_expression":
+			left, right := part(node.ChildByFieldName("left", grammar)), part(node.ChildByFieldName("right", grammar))
+			return left + right, left != "\x00" || right != "\x00"
+		case "call_expression":
+			callee := node.ChildByFieldName("function", grammar)
+			if callee == nil || !strings.HasSuffix(callee.Text(bytes), ".join") {
+				return "", false
+			}
+			array := callee.ChildByFieldName("object", grammar)
+			if array == nil || array.Type(grammar) != "array" {
+				return "", false
+			}
+			var lines []string
+			for i := 0; i < int(array.NamedChildCount()); i++ {
+				if child := array.NamedChild(i); child.Type(grammar) != "comment" {
+					lines = append(lines, part(child))
+				}
+			}
+			return strings.Join(lines, "\n"), true
+		}
+		return "", false
+	}
+	var walk func(*gotreesitter.Node)
+	walk = func(node *gotreesitter.Node) {
+		switch node.Type(grammar) {
+		case "variable_declarator":
+			name, init := node.ChildByFieldName("name", grammar), node.ChildByFieldName("value", grammar)
+			if name == nil || init == nil {
+				break
+			}
+			if text, ok := value(init); ok {
+				constants[name.Text(bytes)] = text
+				shaders = append(shaders, text)
+				if isSelectedBuiltinShader(name.Text(bytes), true) || isSelectedBuiltinShader(name.Text(bytes), false) {
+					return // its literals are shader text, not search strings
+				}
+			}
+		case "call_expression":
+			// code.push("...") assembles a shader line by line.
+			if callee := node.ChildByFieldName("function", grammar); callee != nil && strings.HasSuffix(callee.Text(bytes), ".push") {
+				return
+			}
+		case "array", "binary_expression":
+			// The parts of an assembled shader are its text too. A list of
+			// search strings names each one again where it replaces it.
+			if text, ok := value(node); ok {
+				shaders = append(shaders, text)
+			}
+			return
+		case "ternary_expression":
+			// A string that a condition selects is a part of an assembled
+			// shader too.
+			for i := 0; i < int(node.ChildCount()); i++ {
+				if child := node.Child(i); child.Type(grammar) != "string" {
+					walk(child)
+				}
+			}
+			return
+		case "string", "template_string":
+			if text, ok := value(node); ok {
+				literals[text] = int(node.StartPoint().Row) + 1
+			}
+			return
+		case "regex":
+			literals[regexMark+node.Text(bytes)] = int(node.StartPoint().Row) + 1
+			return
+		}
+		for i := 0; i < int(node.ChildCount()); i++ {
+			walk(node.Child(i))
+		}
+	}
+	walk(tree.RootNode())
+	return literals, shaders
+}
+
+// decodeJSString resolves the escapes in the text of a JavaScript literal.
+func decodeJSString(raw string) string {
+	var out strings.Builder
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' || i+1 == len(raw) {
+			out.WriteByte(raw[i])
+			continue
+		}
+		i++
+		width := map[byte]int{'x': 2, 'u': 4}[raw[i]]
+		if width > 0 && i+width < len(raw) {
+			if r, err := strconv.ParseUint(raw[i+1:i+1+width], 16, 32); err == nil {
+				out.WriteRune(rune(r))
+				i += width
+				continue
+			}
+		}
+		if at := strings.IndexByte("ntr\n", raw[i]); at >= 0 {
+			out.WriteString([]string{"\n", "\t", "\r", ""}[at])
+			continue
+		}
+		out.WriteByte(raw[i])
+	}
+	return out.String()
+}

@@ -1367,13 +1367,54 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 	return minifyESBuildWithMap(entry, built, true)
 }
 
+// glslPackedChunks and wgslPackedChunks name the chunks whose built-in shaders
+// ship shortened. The other chunks ship shader text as authored.
+var glslPackedChunks = map[string]bool{
+	"bootstrap-feature-scene3d-webgl.js":        true,
+	"bootstrap-feature-scene3d-postfx-webgl.js": true,
+	"bootstrap-feature-scene3d-crowd.js":        true,
+	"bootstrap-feature-scene3d-terrain.js":      true,
+}
+
+var wgslPackedChunks = map[string]bool{
+	"bootstrap-feature-scene3d-webgpu.js":           true,
+	"bootstrap-feature-scene3d-webgpu-water.js":     true,
+	"bootstrap-feature-scene3d-compute.js":          true,
+	"bootstrap-feature-scene3d-postfx-webgpu.js":    true,
+	"bootstrap-feature-scene3d-visbuffer.js":        true,
+	"bootstrap-feature-scene3d-vsm.js":              true,
+	"bootstrap-feature-scene3d-webgpu-crowd.js":     true,
+	"bootstrap-feature-scene3d-gi.js":               true,
+	"bootstrap-feature-scene3d-taau.js":             true,
+	"bootstrap-feature-scene3d-hair-sss.js":         true,
+	"bootstrap-feature-scene3d-ocean-fft.js":        true,
+	"bootstrap-feature-scene3d-deformable.js":       true,
+	"bootstrap-feature-scene3d-pathtracer.js":       true,
+	"bootstrap-feature-scene3d-gpu-bvh.js":          true,
+	"bootstrap-feature-scene3d-depthfx.js":          true,
+	"bootstrap-feature-scene3d-smaa.js":             true,
+	"bootstrap-feature-scene3d-clustered-lights.js": true,
+	"bootstrap-feature-scene3d-elio-vfx.js":         true,
+	"bootstrap-feature-scene3d-elio-synth.js":       true,
+	"bootstrap-feature-scene3d-neural-ml.js":        true,
+}
+
+// packChunkShaders shortens the built-in shaders of one chunk. Code that
+// patches a shader by its text must match the shortened text too:
+// TestPackedShadersKeepPatchTargets checks that.
+func packChunkShaders(chunk, code string) string {
+	if glslPackedChunks[chunk] {
+		return packBuiltinGLSL(code)
+	}
+	if wgslPackedChunks[chunk] {
+		return packBuiltinWGSL(code)
+	}
+	return code
+}
+
 func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtBundle, error) {
 	code := built.code
-	if entry.name == "bootstrap-feature-scene3d-webgl.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgl.js" || entry.name == "bootstrap-feature-scene3d-crowd.js" || entry.name == "bootstrap-feature-scene3d-terrain.js" {
-		code = packBuiltinGLSL(code)
-	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" || entry.name == "bootstrap-feature-scene3d-visbuffer.js" || entry.name == "bootstrap-feature-scene3d-vsm.js" || entry.name == "bootstrap-feature-scene3d-webgpu-crowd.js" || entry.name == "bootstrap-feature-scene3d-gi.js" || entry.name == "bootstrap-feature-scene3d-taau.js" || entry.name == "bootstrap-feature-scene3d-hair-sss.js" || entry.name == "bootstrap-feature-scene3d-ocean-fft.js" || entry.name == "bootstrap-feature-scene3d-deformable.js" || entry.name == "bootstrap-feature-scene3d-pathtracer.js" || entry.name == "bootstrap-feature-scene3d-gpu-bvh.js" || entry.name == "bootstrap-feature-scene3d-depthfx.js" || entry.name == "bootstrap-feature-scene3d-smaa.js" || entry.name == "bootstrap-feature-scene3d-clustered-lights.js" || entry.name == "bootstrap-feature-scene3d-elio-vfx.js" || entry.name == "bootstrap-feature-scene3d-elio-synth.js" || entry.name == "bootstrap-feature-scene3d-neural-ml.js" {
-		code = packBuiltinWGSL(code)
-	}
+	code = packChunkShaders(entry.name, code)
 	input := code
 	sourcemap := esbuild.SourceMapNone
 	if needMap {

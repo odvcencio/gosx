@@ -60,7 +60,7 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   assert.equal(c.sceneWebGLDetailFragment(base, null), base);
   // Lock the base source alongside the nil-variant equality check. The browser
   // comparison also renders height and optical maps with and without detail.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "b8fd49600e08c6496393a6bf0f384951e5118562b6dda56b35bcdd7c52da2f21");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "a26c9009925d93d4631f0b036f5ac3692afb1584a8882ef8abb3eaf75b04bb31");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);

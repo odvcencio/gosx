@@ -35,7 +35,7 @@ test("WebGL material clustered-light GLSL stays byte-synchronized with the packe
   const shader = "#version 300 es\nprecision highp float;\nout vec4 color;\nvoid main(){ color=vec4(1.0); }";
   const injected = evalMaterial("gosxWebGLClusteredLightingGLSL(" + JSON.stringify(shader) + ")") as string;
   assert.ok(injected.startsWith("#version 300 es\n"));
-  assert.ok(injected.indexOf("uniform sampler2D u_sceneLightData;") > injected.indexOf("#version 300 es"));
+  assert.ok(injected.indexOf("uniform highp sampler2D u_sceneLightData;") > injected.indexOf("#version 300 es"));
   assert.ok(injected.includes("void main(){ color=vec4(1.0); }"));
 });
 

@@ -1918,7 +1918,7 @@
         pass.draw(count); recDraw(); continue;
       }
       if (obj.retainedGeometry) {
-        if (!webGPUBindRetainedPBR(drawState.meshState, device, pass, obj)) continue;
+        if (!webGPUBindRetainedPBR(drawState.meshState, device, pass, obj) || (uv1Key && !uv1.gpuBind(device, pass, obj, 4, drawState.pipeState._owner))) continue;
         var pbrIndexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
         if (pbrIndexCount > 0) pass.drawIndexed(pbrIndexCount); else pass.draw(count);
         recDraw(); continue;

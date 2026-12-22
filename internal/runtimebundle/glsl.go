@@ -6,6 +6,7 @@ package runtimebundle
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -335,6 +336,9 @@ func packBuiltinWGSL(code string) string {
 	return packBuiltinShaders(code, true)
 }
 
+// regexEscape matches an escape in a RegExp literal, such as \b or \(.
+var regexEscape = regexp.MustCompile(`\\.`)
+
 func packBuiltinShaders(code string, wgsl bool) string {
 	grammar := grammars.TypescriptLanguage()
 	tree, err := gotreesitter.NewParser(grammar).Parse([]byte(code))
@@ -353,6 +357,16 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			_, _, value := shaderLiteral(bytes, node, grammar)
 			replacementText = append(replacementText, value)
 			for _, token := range shaderTokens(value) {
+				if token.identifier {
+					pinned[token.text] = true
+				}
+			}
+			return
+		}
+		if kind == "regex" {
+			// A RegExp allows for the shortened spacing itself, but the names
+			// in it must survive too.
+			for _, token := range shaderTokens(regexEscape.ReplaceAllString(node.Text(bytes), " ")) {
 				if token.identifier {
 					pinned[token.text] = true
 				}

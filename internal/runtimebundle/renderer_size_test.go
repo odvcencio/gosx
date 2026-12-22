@@ -151,19 +151,12 @@ func minifyTdewolffKeepVarNames(code string) (string, error) {
 }
 
 // rendererVariantESBuild replicates minifyESBuild in main.go — the same
-// inline source-map composition, the same production GLSL packing for
-// bootstrap-feature-scene3d-webgl.js, WGSL packing for
-// bootstrap-feature-scene3d-webgpu.js, and the same MangleProps /
-// MangleQuoted settings for those chunks — with mutate applied to the
+// inline source-map composition, the same shader packing, and the same
+// MangleProps / MangleQuoted settings — with mutate applied to the
 // TransformOptions before Transform. The production function is unchanged.
 func rendererVariantESBuild(entry output, built builtBundle, mutate func(*esbuild.TransformOptions)) (string, error) {
 	dataURL := "data:application/json;base64," + base64.StdEncoding.EncodeToString([]byte(built.m))
-	code := built.code
-	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
-		code = packBuiltinGLSL(code)
-	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" {
-		code = packBuiltinWGSL(code)
-	}
+	code := packChunkShaders(entry.name, built.code)
 	input := code + "\n//# sourceMappingURL=" + dataURL
 	options := esbuild.TransformOptions{
 		Charset:           esbuild.CharsetUTF8,

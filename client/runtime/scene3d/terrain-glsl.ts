@@ -8,9 +8,11 @@
 // shadow and material uniforms exactly as it does for its own meshes.
 //
 // Texture units: the material units carry the terrain normal map (0, the
-// albedo sampler), the splat map (1, the normal sampler) and the four layer
-// albedos (2, 3, 4 and 7: roughness, metalness, emissive, specular color), so
-// the fragment stage stays at the 14 samplers the PBR program already uses.
+// albedo sampler), the splat map (1, the normal sampler), the four layer
+// albedos (2, 3, 4 and 7: roughness, metalness, emissive, specular color) and
+// two layer normals (6 and 5: specular intensity, occlusion). The other two
+// layer normals take the place of the transmission samplers, so the fragment
+// stage stays at the 16 samplers WebGL2 guarantees.
 // The height texture is a vertex-stage sampler on a unit above the fragment
 // range when the device has one. WebGL2 refines at twice the WebGPU pixel
 // error, so it draws fewer, coarser patches.
@@ -74,6 +76,8 @@ void main() {
   float k = clamp((d - m.x) * m.y, 0.0, 1.0);
   index -= (ij - 2.0 * floor(ij * 0.5)) * a_terrainTile.z * k;
   vec2 xz = min(lo + index * s, hi);
+  v_worldPosition = vec3(xz.x, k != 0.0 ? terrainSurface(xz) : p0Height, xz.y);
+  v_normal = vec3(0.0, 1.0, 0.0);
   v_uv = (terrainGrid(xz) + 0.5) / u_terrain[1].zw;
   v_tangent = vec3(1.0, 0.0, 0.0);
   v_bitangent = vec3(0.0, 0.0, 1.0);
@@ -82,11 +86,12 @@ void main() {
 }`;
 
 // sceneTerrainFragmentGLSL patches the renderer's PBR fragment the same way
-// sceneTerrainFragmentWGSL patches the WGSL one.
+// sceneTerrainFragmentWGSL patches the WGSL one. Terrain never transmits light,
+// so its transmission samplers read the environment map and free two units.
 function sceneTerrainFragmentGLSL(pbr: string): string {
-  const anchors = ["void main() {", "    vec3 V = normalize(u_cameraPosition - v_worldPosition);"];
+  const anchors = ["void main() {", "    vec3 V = normalize(u_cameraPosition - v_worldPosition);", "uniform sampler2D u_transmissionScene;", "uniform sampler2D u_thicknessMap;"];
   for (const anchor of anchors) if (pbr.indexOf(anchor) < 0) throw new Error("terrain: PBR fragment anchor missing: " + anchor.trim());
-  return pbr.replace("void main() {", `uniform vec4 u_terrain[36];
+  return pbr.replace(anchors[2], "#define u_transmissionScene u_envMap").replace(anchors[3], "#define u_thicknessMap u_envMap").replace("void main() {", `uniform vec4 u_terrain[36];
 #if !defined(GOSX_HDR_IBL) || !GOSX_HDR_IBL
 uniform sampler2D u_occlusionMap;
 #endif

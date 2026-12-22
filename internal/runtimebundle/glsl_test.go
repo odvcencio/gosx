@@ -101,6 +101,18 @@ func TestBuiltinShaderPackingPreservesIndentedReplacementTargets(t *testing.T) {
 	}
 }
 
+func TestBuiltinShaderPackingPreservesNamesInRegExpReplacements(t *testing.T) {
+	source := "const SCENE_TEST_SOURCE = [\"void main() {\", \"    float searchedName = 1.0;\", \"    float localName = searchedName;\", \"}\"].join(\"\\n\");\n" +
+		"SCENE_TEST_SOURCE.replace(/\\bfloat\\s+searchedName ?= ?1\\.0?;/, \"detail();\");\n"
+	packed := packBuiltinGLSL(source)
+	if !strings.Contains(packed, "float searchedName = 1.0;") {
+		t.Fatalf("packing renamed a local that a RegExp searches for: %s", packed)
+	}
+	if strings.Contains(packed, "float localName") {
+		t.Fatal("unprotected shader locals were not packed")
+	}
+}
+
 func TestBuiltinShaderPackingSkipsWGSLBodyInterpolation(t *testing.T) {
 	const unsafe = "const WGSL_TEST = `  fn f(longValue: f32) -> f32 { return ${expr}; }`;"
 	const safe = "const WGSL_OTHER = `${header}\n  fn g(longValue: f32) -> f32 { return longValue; }`;"

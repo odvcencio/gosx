@@ -11,7 +11,7 @@ uniform float u_dispersion;
 uniform mat4 u_projectionMatrix;
 vec3 transmissionEnvironment(vec3 ray, float roughness) {
 vec3 d = rotateEnvY(ray, u_envRotation);
-#if GOSX_HDR_IBL
+#if GOSX_HDR_IBL == 1
 if (u_hasIBL) return textureLod(u_iblRadiance, d, roughness * u_iblRadianceMaxLod).rgb * u_envIntensity;
 #endif
 if (u_hasEnvMap) return textureLod(u_envMap, envEquirectUV(d), roughness * u_envMapMaxLod).rgb * u_envIntensity;
