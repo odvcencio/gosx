@@ -65,15 +65,10 @@ func Fragment(html string) (marked companion.Set, contained bool) {
 	if strings.IndexByte(html, '<') < 0 && strings.IndexByte(html, '>') < 0 {
 		return Document(html), true
 	}
-	if containsTag(html, "<template") || containsTag(html, "</template") ||
-		strings.LastIndexByte(html, '<') > strings.LastIndexByte(html, '>') ||
-		strings.Count(html, "<!--") > strings.Count(html, "-->") {
+	if strings.LastIndexByte(html, '<') > strings.LastIndexByte(html, '>') ||
+		strings.Count(html, "<!--") > strings.Count(html, "-->") ||
+		!textElementsClosed(html) {
 		return 0, false
-	}
-	for _, name := range textElements {
-		if countTag(html, "<"+name) != countTag(html, "</"+name) {
-			return 0, false
-		}
 	}
 	return Document(html), true
 }
@@ -85,23 +80,46 @@ var WalkHook func()
 // textElements hold text, not elements, for an HTML parser.
 var textElements = [...]string{"iframe", "noembed", "noframes", "noscript", "plaintext", "script", "style", "textarea", "title", "xmp"}
 
-func containsTag(html, prefix string) bool { return countTag(html, prefix) > 0 }
-
-func countTag(html, prefix string) int {
+// textElementsClosed walks the tags once. It is false for a piece that names a
+// template, or that opens and closes a text element a different number of times.
+func textElementsClosed(html string) bool {
 	if WalkHook != nil {
 		WalkHook()
 	}
-	n := 0
+	var open [len(textElements)]int
 	for {
 		i := strings.IndexByte(html, '<')
-		if i < 0 || len(html)-i < len(prefix) {
-			return n
-		}
-		if strings.EqualFold(html[i:i+len(prefix)], prefix) {
-			n++
+		if i < 0 {
+			break
 		}
 		html = html[i+1:]
+		tag, step := html, 1
+		if strings.HasPrefix(tag, "/") {
+			tag, step = tag[1:], -1
+		}
+		if tag == "" {
+			continue
+		}
+		// Most tags start with a letter none of the names do.
+		switch tag[0] | 0x20 {
+		case 'i', 'n', 'p', 's', 't', 'x':
+		default:
+			continue
+		}
+		if hasPrefixFold(tag, "template") {
+			return false
+		}
+		for k, name := range textElements {
+			if hasPrefixFold(tag, name) {
+				open[k] += step
+			}
+		}
 	}
+	return open == [len(textElements)]int{}
+}
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
 // mayMark reports whether html names any attribute that companion.Attr reads.
