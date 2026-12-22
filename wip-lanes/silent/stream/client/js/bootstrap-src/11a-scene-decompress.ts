@@ -232,7 +232,9 @@
             }
           }
         }
-        if (entry.previewSizes && !entry.sizes) {
+        // Without progressive nothing upgrades a preview later, and only
+        // positions and transforms switch with distance: the rest decodes in full.
+        if (progressive && entry.previewSizes && !entry.sizes) {
           entry.sizes = sceneDecompressArray(entry.previewSizes);
           entry._pendingSizes = entry.compressedSizes;
           delete entry.previewSizes;
@@ -299,7 +301,7 @@
       var channels = clip && Array.isArray(clip.channels) ? clip.channels : [];
       for (var j = 0; j < channels.length; j++) {
         var channel = channels[j];
-        if (progressive || lod) {
+        if (progressive) {
           if (channel.previewTimes && !channel.times) {
             channel.times = sceneDecompressArray(channel.previewTimes);
             channel._pendingTimes = channel.compressedTimes;
@@ -320,10 +322,6 @@
             if (channel.values) {
               delete channel.compressedValues;
             }
-          }
-          if (!progressive) {
-            // Non-progressive (plain compress): decompress immediately
-            sceneDecompressAnimationChannel(channel);
           }
         } else {
           sceneDecompressAnimationChannel(channel);
@@ -421,22 +419,43 @@
     }
   }
 
-  // LOD: swap positions based on camera distance to object center.
-  // Called per-frame in the render loop for LOD-enabled scenes.
-  function sceneApplyLOD(entry, cameraX, cameraY, cameraZ) {
-    if (!entry._fullPositions || !entry._previewPositions) return;
-    var dx = (entry.x || 0) - cameraX;
-    var dy = (entry.y || 0) - cameraY;
-    var dz = (entry.z || 0) - cameraZ;
-    var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    var threshold = entry._lodThreshold || 20;
-    var wantFull = dist < threshold;
-    var hasFull = entry.positions === entry._fullPositions;
-    if (wantFull && !hasFull) {
-      entry.positions = entry._fullPositions;
-      delete entry._cachedPos; // force buffer rebuild
-    } else if (!wantFull && hasFull) {
-      entry.positions = entry._previewPositions;
-      delete entry._cachedPos;
+  // LOD: swap positions, or instance transforms, by the camera's distance to
+  // the layer or batch as it stands in the world. parent is the world matrix of
+  // its group.
+  function sceneApplyLOD(entry, cameraX, cameraY, cameraZ, parent) {
+    var full = entry._fullTransforms, preview = entry._previewTransforms;
+    var points = entry._fullPositions && entry._previewPositions;
+    if (!points && !(full && preview)) return;
+    var x = entry.x || 0, y = entry.y || 0, z = entry.z || 0;
+    if (!points) {
+      // A batch has no position of its own: the middle of its instances.
+      if (!entry._lodCenter || entry._lodCenter.source !== full) {
+        var sum = [0, 0, 0], count = Math.floor(full.length / 16);
+        for (var i = 0; i < count * 16; i++) if (i % 16 >= 12 && i % 16 < 15) sum[i % 16 - 12] += full[i];
+        entry._lodCenter = { source: full, at: sum.map(function(v) { return count ? v / count : 0; }) };
+      }
+      x = entry._lodCenter.at[0];
+      y = entry._lodCenter.at[1];
+      z = entry._lodCenter.at[2];
+    }
+    var matrices = [entry.parentMatrix, parent];
+    for (var m, k = 0; k < matrices.length; k++) {
+      if (!(m = matrices[k])) continue;
+      var px = x, py = y, pz = z;
+      x = m[0] * px + m[4] * py + m[8] * pz + m[12];
+      y = m[1] * px + m[5] * py + m[9] * pz + m[13];
+      z = m[2] * px + m[6] * py + m[10] * pz + m[14];
+    }
+    var wantFull = Math.hypot(x - cameraX, y - cameraY, z - cameraZ) < (entry._lodThreshold || 20);
+    if (points) {
+      var hasFull = entry.positions === entry._fullPositions;
+      if (wantFull !== hasFull) {
+        entry.positions = wantFull ? entry._fullPositions : entry._previewPositions;
+        delete entry._cachedPos; // force buffer rebuild
+      }
+    } else if (entry._lodFull !== wantFull) {
+      entry._lodFull = wantFull;
+      entry.transforms = wantFull ? full : preview;
+      delete entry._cachedTransforms;
     }
   }

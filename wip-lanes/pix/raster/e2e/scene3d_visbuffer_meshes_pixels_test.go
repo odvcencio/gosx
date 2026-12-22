@@ -128,6 +128,7 @@ func edgeScene(t *testing.T, feature map[string]any) map[string]any {
 		Width: 320, Height: 240, Background: "#101418", AutoRotate: &no, PreferWebGPU: &yes,
 		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 10}, FOV: 50, Near: 0.1, Far: 40},
 		PostFX:      scene.PostFX{Effects: []scene.PostEffect{scene.Tonemap{}}},
+		MSAASamples: 4, // whatever the browser's capability tier
 		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.8},
 		Graph: scene.NewGraph(
 			scene.Mesh{ID: "steep", Geometry: scene.BoxGeometry{Width: 2, Height: 3, Depth: 0.2}, Material: light,

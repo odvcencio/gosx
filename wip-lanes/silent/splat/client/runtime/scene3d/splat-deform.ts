@@ -167,32 +167,107 @@ export class ElasticTetCageSolver {
   readonly positions: Float32Array;
   readonly velocities: Float32Array;
   readonly rest: Float32Array;
-  readonly edges: Uint32Array;
   youngsModulus: number;
+  poissonRatio: number;
   floorY: number;
+  private readonly density: number;
+  private readonly volumes: Float32Array;
+  private readonly inverseMass: Float32Array;
   private active = false;
-  constructor(cage: GaussianTetCage, options: { youngsModulus?: number; floorY?: number } = {}) {
+  private readonly deformation = new Float64Array(9);
+  private readonly direction = new Float64Array(9);
+  private readonly gradient = new Float64Array(12);
+  constructor(cage: GaussianTetCage, options: { youngsModulus?: number; poissonRatio?: number; density?: number; floorY?: number } = {}) {
     this.cage=cage; this.positions=cage.vertices.slice(); this.rest=cage.vertices.slice(); this.velocities=new Float32Array(cage.vertices.length);
     this.youngsModulus=options.youngsModulus??1000; this.floorY=options.floorY??-Infinity;
-    const seen=new Set<string>(), edges:number[]=[];
-    for(let t=0;t<cage.indices.length;t+=4) for(let a=0;a<4;a++) for(let b=a+1;b<4;b++) { const i=cage.indices[t+a]!,j=cage.indices[t+b]!,key=i<j?`${i}:${j}`:`${j}:${i}`; if(!seen.has(key)){seen.add(key);edges.push(i,j);} }
-    this.edges=Uint32Array.from(edges);
+    this.poissonRatio=options.poissonRatio??0.3; this.density=Math.max(1,options.density??1000);
+    this.volumes=new Float32Array(cage.indices.length/4);
+    const mass=new Float64Array(cage.vertices.length/3);
+    for(let t=0;t<this.volumes.length;t++){
+      const m=cage.invDm.subarray(t*12,t*12+9);
+      const volume=1/(6*Math.abs(det3([m[0]!,m[3]!,m[6]!],[m[1]!,m[4]!,m[7]!],[m[2]!,m[5]!,m[8]!])));
+      this.volumes[t]=volume;
+      for(let k=0;k<4;k++)mass[cage.indices[t*4+k]!]!+=this.density*volume/4;
+    }
+    this.inverseMass=Float32Array.from(mass,value=>value>0?1/value:0);
   }
   isAnimating(): boolean { return this.active; }
   impulse(point:ArrayLike<number>, impulse:ArrayLike<number>, radius=0.5): void {
-    const r2=Math.max(radius*radius,1e-8);
-    for(let i=0;i<this.positions.length/3;i++){const at=i*3,dx=this.positions[at]!-point[0]!,dy=this.positions[at+1]!-point[1]!,dz=this.positions[at+2]!-point[2]!,w=Math.exp(-0.5*(dx*dx+dy*dy+dz*dz)/r2);for(let k=0;k<3;k++)this.velocities[at+k]+=impulse[k]!*w;}
+    // The same poke moves a heavier body less.
+    const r2=Math.max(radius*radius,1e-8), give=1000/this.density;
+    for(let i=0;i<this.positions.length/3;i++){const at=i*3,dx=this.positions[at]!-point[0]!,dy=this.positions[at+1]!-point[1]!,dz=this.positions[at+2]!-point[2]!,w=Math.exp(-0.5*(dx*dx+dy*dy+dz*dz)/r2);for(let k=0;k<3;k++)this.velocities[at+k]+=impulse[k]!*w*give;}
     this.active=true;
   }
   bounce(): void { const center=[0,0,0]; for(let i=0;i<this.positions.length;i+=3)for(let k=0;k<3;k++)center[k]+=this.positions[i+k]!/(this.positions.length/3); this.impulse(center,[0,4,0],Math.max(.2,this.cage.scene.radius)); }
   reset(): void { this.positions.set(this.rest); this.velocities.fill(0); this.active=false; }
+  // Position-based dynamics with a stable Neo-Hookean energy per tetrahedron
+  // (Macklin and Muller, 2021): stable at any stiffness, so no modulus is cut off.
   step(dt=1/60): boolean {
-    const h=Math.min(1/30,Math.max(1/240,dt)), stiffness=Math.min(1.5,Math.max(.02,this.youngsModulus/10000));
-    const force=new Float32Array(this.positions.length);
-    for(let e=0;e<this.edges.length;e+=2){const a=this.edges[e]!*3,b=this.edges[e+1]!*3,dx=this.positions[b]!-this.positions[a]!,dy=this.positions[b+1]!-this.positions[a+1]!,dz=this.positions[b+2]!-this.positions[a+2]!,len=Math.hypot(dx,dy,dz)||1,rx=this.rest[b]!-this.rest[a]!,ry=this.rest[b+1]!-this.rest[a+1]!,rz=this.rest[b+2]!-this.rest[a+2]!,restLen=Math.hypot(rx,ry,rz),f=(len-restLen)*stiffness*8/len;for(const [k,d] of [[0,dx],[1,dy],[2,dz]] as const){force[a+k]+=f*d;force[b+k]-=f*d;}}
-    let energy=0;
-    for(let i=0;i<this.positions.length;i+=3){for(let k=0;k<3;k++){const gravity=k===1?-9.8*h:0;this.velocities[i+k]=(this.velocities[i+k]!+force[i+k]!*h+gravity)*.96;this.positions[i+k]+=this.velocities[i+k]!*h;energy+=this.velocities[i+k]!**2;} if(this.positions[i+1]!<this.floorY){this.positions[i+1]=this.floorY;if(this.velocities[i+1]!<0)this.velocities[i+1]*=-.45;}}
-    if(energy<1e-5){this.velocities.fill(0);this.active=false;} return this.active;
+    const total=Math.min(1/30,Math.max(1/240,dt)), substeps=6, h=total/substeps;
+    const nu=Math.min(0.499,Math.max(0,this.poissonRatio)), modulus=Math.max(1e-3,this.youngsModulus);
+    const mu=modulus/(2*(1+nu)), bulk=modulus/(3*(1-2*nu));
+    const x=this.positions, v=this.velocities, previous=new Float32Array(x.length);
+    let touching=false;
+    for(let s=0;s<substeps;s++){
+      previous.set(x);
+      for(let i=0;i<x.length;i+=3){ v[i+1]!-=9.8*h; for(let k=0;k<3;k++)x[i+k]!+=v[i+k]!*h; }
+      for(let t=0;t<this.volumes.length;t++){
+        this.solveTet(t,1/(mu*this.volumes[t]!*h*h),false);
+        this.solveTet(t,1/(bulk*this.volumes[t]!*h*h),true);
+      }
+      for(let i=0;i<x.length;i+=3){
+        const falling=v[i+1]!, floored=x[i+1]!<this.floorY;
+        if(floored){ x[i+1]=this.floorY; touching=true; }
+        for(let k=0;k<3;k++)v[i+k]=(x[i+k]!-previous[i+k]!)/h;
+        // Only a real impact bounces; a resting body must come to rest.
+        if(floored) v[i+1]=falling<-0.5?-0.45*falling:0;
+      }
+    }
+    const damping=Math.pow(0.96,total*60);
+    let fastest=0;
+    for(let i=0;i<v.length;i++){ v[i]!*=damping; fastest=Math.max(fastest,Math.abs(v[i]!)); }
+    if(fastest<0.02&&(touching||this.floorY===-Infinity)){v.fill(0);this.active=false;}
+    return this.active;
+  }
+  // Solves the shape and volume constraints of one tetrahedron together, which
+  // keeps the rest shape an exact rest.
+  // One constraint of a tetrahedron: the change of shape at constant volume,
+  // or the change of volume. Both are zero at rest, so rest is exact.
+  private solveTet(t:number, alpha:number, volume:boolean): void {
+    const x=this.positions, ids=this.cage.indices, m=this.cage.invDm, at=t*12;
+    const F=this.deformation, P=this.direction, grad=this.gradient;
+    const a=ids[t*4]!*3;
+    for(let r=0;r<3;r++){
+      const e0=x[ids[t*4+1]!*3+r]!-x[a+r]!, e1=x[ids[t*4+2]!*3+r]!-x[a+r]!, e2=x[ids[t*4+3]!*3+r]!-x[a+r]!;
+      for(let c=0;c<3;c++)F[r*3+c]=e0*m[at+c]!+e1*m[at+3+c]!+e2*m[at+6+c]!;
+    }
+    // P starts as the cofactors of F, the gradient of its determinant.
+    for(let r=0;r<3;r++)for(let c=0;c<3;c++){
+      const r1=(r+1)%3*3, r2=(r+2)%3*3, c1=(c+1)%3, c2=(c+2)%3;
+      P[r*3+c]=F[r1+c1]!*F[r2+c2]!-F[r1+c2]!*F[r2+c1]!;
+    }
+    const J=F[0]!*P[0]!+F[1]!*P[1]!+F[2]!*P[2]!;
+    let C=J-1;
+    if(!volume){
+      let trace=0; for(let i=0;i<9;i++)trace+=F[i]!*F[i]!;
+      const scale=Math.cbrt(1/Math.max(J*J,0.01));
+      C=Math.sqrt(Math.max(0,trace*scale-3));
+      if(C<1e-6)return;
+      const pull=J*J>0.01?trace/(3*J):0;
+      for(let i=0;i<9;i++)P[i]=scale*(F[i]!-pull*P[i]!)/C;
+    }
+    for(let r=0;r<3;r++){
+      let first=0;
+      for(let n=0;n<3;n++){
+        const q=P[r*3]!*m[at+n*3]!+P[r*3+1]!*m[at+n*3+1]!+P[r*3+2]!*m[at+n*3+2]!;
+        grad[(n+1)*3+r]=q;first-=q;
+      }
+      grad[r]=first;
+    }
+    let sum=alpha;
+    for(let n=0;n<4;n++){const w=this.inverseMass[ids[t*4+n]!]!;for(let r=0;r<3;r++)sum+=w*grad[n*3+r]!*grad[n*3+r]!;}
+    const step=-C/sum;
+    for(let n=0;n<4;n++){const id=ids[t*4+n]!,w=this.inverseMass[id]!*step;for(let r=0;r<3;r++)x[id*3+r]!+=w*grad[n*3+r]!;}
   }
 }
 

@@ -2688,6 +2688,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
 		{"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post"), r.scene3DNeedsWebGPUPostChunk()},
+		{"webgl-water", r.requiredFeaturePath("scene3d-webgl-water"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
 		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
 		{"webgpu-crowd", r.requiredFeaturePath("scene3d-webgpu-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd)},
 		// A command may turn GPU-driven drawing on, so every page lists the
@@ -3728,6 +3729,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"terrain":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain),
 		"crowd":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
 		"webgpu-post":        r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPost),
+		"webgl-water":        r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-crowd":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd),
 		"gpu-driven-host":    r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost),

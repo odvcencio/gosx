@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -30,8 +31,11 @@ type sourcePkg struct {
 	module  string // folder of the nested module that holds it, if any
 	name    string
 	symbols map[string]symbol
-	tags    map[string][]string // exported struct fields, by "Type.Field"
-	refs    map[string][]string // the types a declaration shows its callers, as "folder.Name"
+	// Exported struct fields, by "Type.Field", of unexported types too.
+	tags     map[string][]string
+	embedded map[string]bool     // which of those fields are embedded
+	refs     map[string][]string // the types a declaration shows its callers, as "folder.Name"
+	embeds   map[string][]string // those it embeds or is an alias of, so has all of
 }
 
 type sourceFile struct {
@@ -77,7 +81,7 @@ func scan(root string) (map[string]*sourcePkg, error) {
 			return err
 		}
 		for _, g := range file.Comments {
-			if g.Pos() < file.Package && strings.Contains("\n"+rawText(g), "\n//go:build ignore") {
+			if g.Pos() < file.Package && slices.ContainsFunc(g.List, func(c *ast.Comment) bool { return strings.TrimSpace(c.Text) == "//go:build ignore" }) {
 				return nil
 			}
 		}
@@ -88,7 +92,7 @@ func scan(root string) (map[string]*sourcePkg, error) {
 		rel = filepath.ToSlash(rel)
 		dir := filepath.ToSlash(filepath.Dir(rel))
 		if pkgs[dir] == nil {
-			pkgs[dir] = &sourcePkg{ignored: true, symbols: map[string]symbol{}, tags: map[string][]string{}, refs: map[string][]string{}}
+			pkgs[dir] = &sourcePkg{ignored: true, symbols: map[string]symbol{}, tags: map[string][]string{}, embedded: map[string]bool{}, refs: map[string][]string{}, embeds: map[string][]string{}}
 		}
 		// A main file beside library files is a generator or a tool; it says
 		// nothing about the library.
@@ -116,14 +120,6 @@ func scan(root string) (map[string]*sourcePkg, error) {
 		decls.file(f)
 	}
 	return pkgs, nil
-}
-
-func rawText(g *ast.CommentGroup) string {
-	var b strings.Builder
-	for _, c := range g.List {
-		b.WriteString(c.Text + "\n")
-	}
-	return b.String()
 }
 
 // hasDoc ignores groups that hold only directives such as //go:noinline.

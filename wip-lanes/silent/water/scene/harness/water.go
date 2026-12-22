@@ -122,19 +122,19 @@ func (s *Session) CertifyWater(label string, contract WaterContract) WaterTeleme
 	evidence.ObjectTexturePixelBudget = water.ObjectTexturePixelBudget
 	evidence.LightDirection = normalizedWaterVector(water.LightDirectionX, water.LightDirectionY, water.LightDirectionZ)
 	evidence.AboveWaterColor = WaterVector{X: water.AboveWaterColorR, Y: water.AboveWaterColorG, Z: water.AboveWaterColorB}
-	evidence.Optics = WaterOptics{Caustics: water.Caustics, Reflection: water.Reflection, Refraction: water.Refraction}
+	evidence.Optics = WaterOptics{Caustics: !water.NoCaustics, Reflection: !water.NoReflection, Refraction: !water.NoRefraction}
 
 	compareWaterInt(&evidence, "simulation resolution", contract.SimulationResolution, water.Resolution)
 	compareWaterInt(&evidence, "surface resolution", contract.SurfaceResolution, water.SurfaceResolution)
 	compareWaterInt(&evidence, "caustics resolution", contract.CausticsResolution, water.CausticsResolution)
 	compareWaterInt(&evidence, "object shadow resolution", contract.ObjectShadowResolution, water.ObjectShadowResolution)
-	if contract.RequireCaustics && !water.Caustics {
+	if contract.RequireCaustics && water.NoCaustics {
 		evidence.Problems = append(evidence.Problems, "caustics disabled")
 	}
-	if contract.RequireReflection && !water.Reflection {
+	if contract.RequireReflection && water.NoReflection {
 		evidence.Problems = append(evidence.Problems, "reflection disabled")
 	}
-	if contract.RequireRefraction && !water.Refraction {
+	if contract.RequireRefraction && water.NoRefraction {
 		evidence.Problems = append(evidence.Problems, "refraction disabled")
 	}
 	expectedLight := normalizedWaterVector(contract.ExpectedLightDirection.X, contract.ExpectedLightDirection.Y, contract.ExpectedLightDirection.Z)

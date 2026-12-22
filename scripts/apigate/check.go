@@ -1,8 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
+	"go/token"
+	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -66,7 +70,7 @@ func evaluate(in input) result {
 	case base == "" || base == in.Tag:
 	case newestTag([]string{base, in.Tag}) == in.Tag:
 		outdated = true
-		r.Notes = append(r.Notes, fmt.Sprintf("%s is based on %s and %s is now released. To reset it, delete every entry and change the header to `# Baseline: %s`.", acceptedFile, base, in.Tag, in.Tag))
+		r.Notes = append(r.Notes, fmt.Sprintf("%s is based on %s and %s is now released. To reset it, change the header to `# Baseline: %s` and delete the entries that the gate then calls stale.", acceptedFile, base, in.Tag, in.Tag))
 	default:
 		r.Failures = append(r.Failures, fmt.Sprintf("%s is based on %s, but the newest tag in this history is %s. Fetch tags, or correct the `# Baseline:` line.", acceptedFile, base, in.Tag))
 	}
@@ -74,7 +78,8 @@ func evaluate(in input) result {
 	unreleased, headed := unreleasedPart(in.Changelog, in.Tag)
 	used := map[string]bool{}
 	missingHeading := false
-	var shown map[string][]string
+	shown := reached(in, func(p *sourcePkg) map[string][]string { return p.refs })
+	embedded := reached(in, func(p *sourcePkg) map[string][]string { return p.embeds })
 	aliases := newAliases(in.Old, in.New)
 	for _, line := range in.Lines {
 		if releaseVersion.MatchString(line) {
@@ -90,23 +95,30 @@ func evaluate(in input) result {
 			where = "the root package"
 		}
 		subject, tier := "stable package "+where, in.tier(pkg)
-		// A type from a package outside the promise counts when a stable
-		// package hands it to callers.
-		if internalPath(pkg) || tier == "internal-use" {
-			// Only types: a function or value that a stable package passes
-			// on is reported there.
-			name := typeName.FindStringSubmatch(symbol)
-			if name == nil || in.Old[pkg] == nil || !in.Old[pkg].symbols[name[1]].isType {
+		typ := ""
+		if m := typeName.FindStringSubmatch(symbol); m != nil {
+			typ = m[1]
+		}
+		at := pkg + "." + typ
+		// Callers cannot use the name of such a type, so they know it by another.
+		unnamed := typ != "" && (internalPath(pkg) || tier == "internal-use" || !token.IsExported(typ))
+		hiddenTag := strings.Contains(line, tagChange) && !token.IsExported(typ)
+		switch {
+		// Callers meet a type from outside the promise, and the tags of an
+		// unexported one, only where a stable package shows them.
+		case internalPath(pkg) || tier == "internal-use" || hiddenTag:
+			// Apart from tags, only types: a function or value that a stable
+			// package passes on is reported there.
+			if !hiddenTag && (in.Old[pkg] == nil || !in.Old[pkg].symbols[typ].isType) {
 				continue
 			}
-			if shown == nil {
-				shown = exposed(in)
-			}
-			by := shown[pkg+"."+name[1]]
+			by := shown[at]
 			if len(by) == 0 {
 				continue
 			}
 			subject, tier = where+", which stable package "+strings.Join(by, ", ")+" shows to callers", "stable"
+		case tier == "experimental" && len(embedded[at]) > 0:
+			subject, tier = where+", which stable package "+strings.Join(embedded[at], ", ")+" embeds or aliases", "stable"
 		}
 		build := ""
 		if b := in.Builds[line]; b != "" {
@@ -123,14 +135,22 @@ func evaluate(in input) result {
 				}
 				r.Failures = append(r.Failures, fmt.Sprintf("incompatible change in %s%s:\n      %s\n    %s, or add this line to %s (three fields, separated by tabs):\n      %s\tpending\t<what callers must do>%s", subject, build, line, keep, acceptedFile, line, aliasHint(line, pkg, symbol, aliases)))
 			}
-			name := symbol
-			if name == "" {
-				name = pkg
+			name := cmp.Or(symbol, pkg)
+			names := []string{name}
+			if unnamed {
+				public := publicNames(in, at)
+				for i, p := range public {
+					public[i] = plain(strings.Replace(symbol, typ, p, 1))
+				}
+				names = append(names, public...)
+				if len(public) > 0 {
+					name = public[0]
+				}
 			}
 			switch {
 			case !headed:
 				missingHeading = true
-			case !mentions(breaking(unreleased), name):
+			case !slices.ContainsFunc(names, func(n string) bool { return mentions(breaking(unreleased), n) }):
 				r.Failures = append(r.Failures, fmt.Sprintf("CHANGELOG.md does not mention `%s` in a `### Breaking` section. Under `## Unreleased`, in `### Breaking`, say what changed and what callers must do, with the name in backticks (%s).", name, where))
 			}
 		}
@@ -264,11 +284,7 @@ func demotions(in input) []string {
 		if p.ignored || internalPath(dir) || in.New[dir] == nil || len(in.OldRules) == 0 || tierOf(in.OldRules, dir) != "stable" || now == "stable" {
 			continue
 		}
-		full := in.Module
-		if dir != "." {
-			full += "/" + dir
-		}
-		out = append(out, "- package "+full+tierChange+now)
+		out = append(out, "- package "+path.Join(in.Module, dir)+tierChange+now)
 	}
 	return out
 }
@@ -305,10 +321,13 @@ func aliasHint(line, pkg, symbol string, aliases map[string]bool) string {
 			i += next + 1
 		}
 	}
-	if len(aliases) == 0 || !same && !aliases[pkg+"."+symbol] {
+	switch {
+	case len(aliases) == 0 && same:
+		return "\n    Look for a field, result or variable that changed from this type to another one."
+	case len(aliases) == 0 || !same && !aliases[pkg+"."+symbol]:
 		return ""
 	}
-	return "\n    A type here is now an alias. If it names an identical type, callers need nothing: record the line with the note `no action needed: alias to an identical type`."
+	return "\n    A type here is now an alias. If it names an identical type, callers need nothing: record the line with the note `no action needed: alias to an identical type`. The type still has to be named under `### Breaking`, because the gate cannot prove that the two are identical."
 }
 
 var breakingHeading = regexp.MustCompile(`(?m)^##.*$`)
@@ -354,12 +373,14 @@ var (
 	receiverForm = regexp.MustCompile(`\(\*?([A-Z][A-Za-z0-9_]*)\)`)
 )
 
+// plain drops type parameters and the parentheses of a receiver.
+func plain(s string) string {
+	return receiverForm.ReplaceAllString(typeParam.ReplaceAllString(s, ""), "$1")
+}
+
 // mentions reports whether a code span names the symbol: `Name`, `pkg.Name`,
 // `Type.Method` (written "(*Type).Method" by apidiff) or a package path.
 func mentions(text, symbol string) bool {
-	plain := func(s string) string {
-		return receiverForm.ReplaceAllString(typeParam.ReplaceAllString(s, ""), "$1")
-	}
 	word := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(plain(symbol)) + `($|[^A-Za-z0-9_])`)
 	for _, span := range codeSpan.FindAllString(text, -1) {
 		if word.MatchString(plain(span)) {

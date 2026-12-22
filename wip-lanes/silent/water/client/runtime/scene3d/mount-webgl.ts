@@ -189,7 +189,13 @@
     var initialAPI = sceneWebGLInitialProgramAPI();
     var sceneDoc = props?.scene || props;
     var environment = sceneDoc?.environment || props?.environment;
-    var waterOnly = !(Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean));
+    var waterAPI = window.__gosx_scene3d_webgl_water_api;
+    if (!waterAPI) return null;
+    // Anything else to draw takes the world renderer; the water composites into its frame.
+    var worldContent = function(doc: any, env: any) {
+      return Boolean(env && (env.sky || env.ocean) || ["models", "objects", "meshObjects", "points", "instancedMeshes", "instancedGLBMeshes", "computeParticles", "sprites", "surfaces"].some(key => doc?.[key]?.length));
+    };
+    var waterOnly = !worldContent(sceneDoc, environment);
     var gl = initialAPI.createContext ? initialAPI.createContext(canvas, props, capability, false, waterOnly) : typeof canvas.getContext === "function" ? canvas.getContext("webgl2", {
       alpha: false, premultipliedAlpha: false, antialias: sceneWebGLAntialias(props, capability, waterOnly), depth: true,
       powerPreference: capability && (capability.lowPower || capability.tier === "constrained") ? "low-power" : "high-performance",
@@ -197,7 +203,7 @@
     if (!gl) return null;
     var renderer = null;
     try {
-      renderer = waterFactory(gl, canvas, entry);
+      renderer = waterAPI.create(waterFactory, gl, canvas, props);
     } catch (e) {
       try { console.warn("[gosx] WebGL water renderer failed:", e); } catch (_e) {}
       return null;
@@ -220,7 +226,7 @@
         drawnPostEffects: worldRenderer.drawnPostEffects,
       });
     }
-    if (Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean)) ensureWorld();
+    if (!waterOnly) ensureWorld();
     var compositeMS = 0;
     renderer = {
       __proto__: waterRenderer,
@@ -230,7 +236,7 @@
       },
       //
       render: function(bundle: any, viewport: any, frameMeta: any) {
-        if (bundle.environment && (bundle.environment.sky || bundle.environment.ocean)) ensureWorld();
+        if (worldContent(bundle, bundle.environment)) ensureWorld();
         if (!worldRenderer) return worldFailed ? "failed" : waterRenderer.render(bundle, viewport, frameMeta);
         var started = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
         var waterOutcome = "pending";
@@ -954,10 +960,12 @@
     // The monolith keeps 16-scene-webgl.js inline, and a loaded chunk stays
     // loaded; then only the post-effect chunk can be left to fetch.
     const ready = typeof createScenePBRRendererOrFallback === "function" ? sceneWebGLChunkAPI() || { inline: true } : window.__gosx_scene3d_webgl_api;
+    // A page with water lists the water chunk; any other page skips it.
+    const withWater = (api: any) => ensureSceneGatedFeatureLoaded("webgl-water", "gosxScene3dWebglWaterUrl", "", false, true).then(() => api);
     if (!ready && window.__gosx_scene3d_webgl_feature_promise) {
       return window.__gosx_scene3d_webgl_feature_promise;
     }
-    const promise = sceneWithPostFXChunk(ready ? Promise.resolve(ready) : ensureSceneGatedFeatureLoaded("webgl", "gosxScene3dWebglUrl", "/gosx/bootstrap-feature-scene3d-webgl.js"), "postfx-webgl", "gosxScene3dPostfxWebglUrl");
+    const promise = sceneWithPostFXChunk(ready ? Promise.resolve(ready) : ensureSceneGatedFeatureLoaded("webgl", "gosxScene3dWebglUrl", "/gosx/bootstrap-feature-scene3d-webgl.js"), "postfx-webgl", "gosxScene3dPostfxWebglUrl").then(withWater);
     if (ready) return promise;
     sceneMarkRendererChunk("requested", "webgl");
     return window.__gosx_scene3d_webgl_feature_promise = promise.then(function(api: any) { sceneMarkRendererChunk("ready", "webgl"); return api; });
@@ -1076,6 +1084,7 @@
     if (!scene) return false;
     const isKTX2 = (src: any) => typeof src === "string" && /\.ktx2(?:[?#]|$)/i.test(src.trim());
     if (isKTX2(scene.environment && scene.environment.envMap)) return true;
+    if ((scene.waterSystems || []).some((water: any) => isKTX2(water?.cubeMap))) return true;
     for (const list of [scene.objects, scene.models, scene.instancedMeshes, scene.points, scene.sprites]) {
       for (const node of Array.isArray(list) ? list : []) {
         if (!node) continue;

@@ -212,6 +212,8 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgl-frame.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
+			sourceFile("../runtime/scene3d/ocean-drift.ts"),
+			sourceFile("../runtime/scene3d/ocean-mask.ts"),
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
@@ -247,6 +249,8 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
+			sourceFile("../runtime/scene3d/water-common.ts"),
+			sourceFile("../runtime/scene3d/webgl-water.ts"),
 			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-inspector.ts"),
@@ -1402,6 +1406,7 @@ var glslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-postfx-webgl.js": true,
 	"bootstrap-feature-scene3d-crowd.js":        true,
 	"bootstrap-feature-scene3d-terrain.js":      true,
+	"bootstrap-feature-scene3d-webgl-water.js":  true,
 }
 
 var wgslPackedChunks = map[string]bool{

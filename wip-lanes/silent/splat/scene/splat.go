@@ -8,7 +8,36 @@ import (
 	"strings"
 )
 
+// SplatSHNone, as a splat's SHDegree, draws every point in its own colour
+// without spherical harmonics (degree 0). A plain 0 means "not set".
+const SplatSHNone = -1
+
 // SplatIR is one Gaussian-splat asset in the SceneIR compatibility payload.
+//
+// The look of a splat:
+//
+//   - Opacity multiplies the opacity of every point; a product above 1 draws
+//     as 1. 0 means not set (1); scene.Zero hides the splat.
+//   - Tint is a CSS colour that multiplies the colour of every point. Its
+//     alpha multiplies the opacity. Empty keeps the colours.
+//   - PointScale multiplies the size of every point. 0 means not set (1);
+//     scene.Zero shrinks the points to nothing.
+//   - SHDegree (1 to 3) limits the spherical harmonics that give a point a
+//     different colour from each side. 0 means not set: all that the file
+//     holds. SplatSHNone uses none.
+//   - ClipMin and ClipMax hide the points outside a box. The box is in the
+//     splat's own space, after UpAxis and before its position, rotation and
+//     scale, so it moves with the splat. nil leaves that side open.
+//
+// ParentNode names a retained Group (one that spins or is inside one that
+// does), a Model or a mesh; the splat moves with it, and its own position,
+// rotation and scale are relative to it. A plain static Group is not a node in
+// the browser. A scale of 0 means not set (1).
+//
+// FallbackPosterURL is a picture shown over the whole scene until the splat is
+// first drawn. It stays when the file fails to load or the browser cannot draw
+// splats. It applies to the splats a scene has when it mounts, and the first
+// visible one with a poster gives the picture.
 type SplatIR struct {
 	ID                string              `json:"id"`
 	Src               string              `json:"src"`
@@ -87,7 +116,17 @@ type SplatRelightConfig struct {
 	ShadowFactor *float64    `json:"shadowFactor,omitempty"`
 }
 
-// SplatDeformConfig configures an optional deformable Gaussian-splat surface.
+// SplatDeformConfig configures an optional deformable Gaussian-splat surface:
+// a cage of GridRes cells a side (3 to 8; 0 means 5) around the points, stepped
+// as a Neo-Hookean solid.
+//
+//   - YoungsModulus is the stiffness in pascals. 0 means not set (1000).
+//   - PoissonRatio is how well the body keeps its volume, from 0 to 0.499;
+//     values outside are cut off. 0 means not set (0.3); scene.Zero asks for 0.
+//   - Density is in kilograms per cubic metre, at least 1. 0 means not set
+//     (1000). A heavier body moves less from the same poke and sags more.
+//   - FloorY is the height of the floor, in the parent's space when the splat
+//     has a ParentNode. 0 means no floor; scene.Zero puts it at 0.
 type SplatDeformConfig struct {
 	Enabled       bool    `json:"enabled,omitempty"`
 	YoungsModulus float64 `json:"youngsModulus,omitempty"`
@@ -173,8 +212,8 @@ func validateSplat(splat *IRSplatNode) error {
 	default:
 		return fmt.Errorf("invalid splat upAxis %q", splat.UpAxis)
 	}
-	if splat.SHDegree < 0 || splat.SHDegree > 3 {
-		return errors.New("splat shDegree must be between 0 and 3")
+	if splat.SHDegree < SplatSHNone || splat.SHDegree > 3 {
+		return errors.New("splat shDegree must be between 0 and 3, or SplatSHNone")
 	}
 	if splat.Opacity < 0 || splat.PointScale < 0 {
 		return errors.New("splat opacity and pointScale must be non-negative")

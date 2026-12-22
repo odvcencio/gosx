@@ -283,18 +283,13 @@ function createSceneWebGPUWater(...args: any[]) {
   }
 
   function sceneWaterObjectKind(entry: any) {
-    var raw = "";
-    if (entry && typeof entry.objectKind === "string" && entry.objectKind) {
-      raw = entry.objectKind;
-    } else if (entry && typeof entry.activeObject === "string" && entry.activeObject) {
-      raw = entry.activeObject;
-    }
-    var value = String(raw || "").trim().toLowerCase();
-    if (!value || value === "none" || value === "no_object") return 0;
-    if (value.indexOf("sphere") >= 0 || value.indexOf("ball") >= 0) return 1;
-    if (value.indexOf("cube") >= 0 || value.indexOf("box") >= 0) return 2;
-    if (value.indexOf("compound") >= 0 || value.indexOf("mesh") >= 0 || value.indexOf("torus") >= 0 || value.indexOf("duck") >= 0) return 3;
-    return 0;
+    return window.__gosx_scene3d_water_common.objectKind(entry);
+  }
+
+  function sceneWaterLocalLight(light: any, view: any, parent: any) {
+    var common = window.__gosx_scene3d_water_common, toward = view ? common.towardCamera(view) : [light.x, light.y, light.z];
+    if (parent) toward = common.localPoint(parent, toward, 0);
+    return { x: toward[0], y: toward[1], z: toward[2] };
   }
 
   function sceneWaterObjectSubtype(entry: any, kind: any) {
@@ -375,14 +370,7 @@ function createSceneWebGPUWater(...args: any[]) {
   }
 
   function sceneWaterObjectCenter(entry: any, timeSeconds: any) {
-    var time = sceneNumber(timeSeconds, 0);
-    var bobSpeed = sceneNumber(entry && entry.objectBobSpeed, 0);
-    var bob = Math.sin(time * (bobSpeed > 0 ? bobSpeed : 1)) * sceneNumber(entry && entry.objectBobAmplitude, 0);
-    return {
-      x: sceneNumber(entry && entry.objectX, 0) + Math.sin(time * 0.73) * sceneNumber(entry && entry.objectDriftX, 0),
-      y: sceneNumber(entry && entry.objectY, 0) + bob + Math.sin(time * 0.41) * sceneNumber(entry && entry.objectDriftY, 0),
-      z: sceneNumber(entry && entry.objectZ, 0) + Math.cos(time * 0.67) * sceneNumber(entry && entry.objectDriftZ, 0),
-    };
+    return window.__gosx_scene3d_water_common.objectCenter(entry, sceneNumber(timeSeconds, 0));
   }
 
   function sceneWaterNormalizeObjectCenter(center: any, poolWidth: any, poolLength: any) {
@@ -480,7 +468,7 @@ function createSceneWebGPUWater(...args: any[]) {
     return [
       resolution,
       authoredSurfaceResolution,
-      Math.max(0, Math.floor(sceneNumber(entry && entry.seedDrops, 7))),
+      Math.max(0, Math.floor(sceneNumber(entry && entry.seedDrops, 0))),
       sceneNumber(entry && entry.dropRadius, 0.03).toFixed(5),
       sceneNumber(entry && entry.dropStrength, 0.01).toFixed(5),
     ].join("|");
@@ -594,16 +582,7 @@ function createSceneWebGPUWater(...args: any[]) {
   }
 
   function sceneWaterActiveObjectID(entry: any) {
-    var raw = "";
-    if (entry && typeof entry.objectID === "string" && entry.objectID) raw = entry.objectID;
-    else if (entry && typeof entry.objectId === "string" && entry.objectId) raw = entry.objectId;
-    if (raw) return raw;
-    var active = String(entry && entry.activeObject || entry && entry.objectKind || "").trim().toLowerCase();
-    if (active.indexOf("sphere") >= 0) return "float-sphere";
-    if (active.indexOf("cube") >= 0 || active.indexOf("box") >= 0) return "float-cube";
-    if (active.indexOf("torus") >= 0) return "float-torus";
-    if (active.indexOf("duck") >= 0 || active.indexOf("mesh") >= 0) return "float-duck";
-    return "";
+    return window.__gosx_scene3d_water_common.objectIDs(entry)[0] || "";
   }
 
   function sceneWaterMeshObjectID(obj: any) {
@@ -617,14 +596,6 @@ function createSceneWebGPUWater(...args: any[]) {
       obj.name ||
       ""
     );
-  }
-
-  function sceneWaterObjectMeshMatches(obj: any, targetID: any) {
-    if (!targetID) return false;
-    var id = sceneWaterMeshObjectID(obj);
-    if (!id) return false;
-    if (id === targetID) return true;
-    return id.indexOf(targetID + ":") === 0 || id.indexOf(targetID + "/") === 0 || id.indexOf(targetID + "#") === 0;
   }
 
   function sceneWaterObjectMeshKindMatches(obj: any, entry: any) {
@@ -667,17 +638,8 @@ function createSceneWebGPUWater(...args: any[]) {
   }
 
   function sceneWaterObjectMeshList(bundle: any, entry: any) {
-    var targetID = sceneWaterActiveObjectID(entry);
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
-    var selected = [];
-    if (targetID) {
-      for (var i = 0; i < objects.length; i++) {
-        var obj = objects[i];
-        if (!obj) continue;
-        if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0) continue;
-        if (sceneWaterObjectMeshMatches(obj, targetID)) selected.push(obj);
-      }
-    }
+    var selected = window.__gosx_scene3d_water_common.meshes(objects, entry);
     if (selected.length > 0) return selected;
     for (var j = 0; j < objects.length; j++) {
       var fallback = objects[j];
@@ -1285,7 +1247,7 @@ function createSceneWebGPUWater(...args: any[]) {
   // waterUniformScratchF[8]/[9]) so the Selena path reproduces the SAME
   // per-drop values as the hardcoded seedDrops kernel for a given seedSalt.
   function sceneWaterSeedSelenaRenderContext(system: any, entry: any) {
-    var count = Math.max(0, Math.min(64, Math.floor(sceneNumber(entry && entry.seedDrops, 7))));
+    var count = Math.max(0, Math.min(64, Math.floor(sceneNumber(entry && entry.seedDrops, 0))));
     var dropStrength = Math.max(-1, Math.min(1, sceneNumber(entry && entry.dropStrength, 0.01)));
     var dropRadius = Math.max(0.0001, Math.min(0.5, sceneNumber(entry && entry.dropRadius, 0.03)));
     var seedSalt = Math.max(0, sceneNumber(system && system.seedSalt, 0));
@@ -1836,6 +1798,8 @@ function createSceneWebGPUWater(...args: any[]) {
     var resolution = system && system.resolution ? system.resolution : sceneWaterResolution(entry && entry.resolution);
     var cellCount = resolution * resolution;
     var light = sceneWaterLightVector(entry, { x: 0.3, y: 0.9, z: 0.45 });
+    var parent = entry && entry.parentMatrix, view = entry && entry.followCamera && waterState.uniformState && waterState.uniformState.scratchViewMatrix;
+    if (view || parent) light = sceneWaterLocalLight(light, view, parent);
     var lightLen = Math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z) || 1;
     var shallow = sceneColorRGBA(entry && entry.shallowColor, [0.48, 0.82, 0.92, 1]);
     var deep = sceneColorRGBA(entry && entry.deepColor, [0.03, 0.18, 0.34, 1]);
@@ -1876,7 +1840,7 @@ function createSceneWebGPUWater(...args: any[]) {
     }
     waterState.waterUniformScratchU[0] = resolution;
     waterState.waterUniformScratchU[1] = cellCount;
-    waterState.waterUniformScratchU[2] = Math.max(0, Math.floor(sceneNumber(entry && entry.seedDrops, 7)));
+    waterState.waterUniformScratchU[2] = Math.max(0, Math.floor(sceneNumber(entry && entry.seedDrops, 0)));
     waterState.waterUniformScratchU[3] = Math.max(0, Math.floor(system && system.frameIndex || 0));
     waterState.waterUniformScratchF[4] = Math.max(0, Math.min(0.1, sceneNumber(deltaTime, 0)));
     waterState.waterUniformScratchF[5] = sceneNumber(timeSeconds, 0);
@@ -1884,7 +1848,7 @@ function createSceneWebGPUWater(...args: any[]) {
     waterState.waterUniformScratchF[7] = Math.max(0, Math.min(1, sceneNumber(entry && entry.damping, 0.995)));
     waterState.waterUniformScratchF[8] = Math.max(0.0001, Math.min(0.5, sceneNumber(entry && entry.dropRadius, 0.03)));
     waterState.waterUniformScratchF[9] = Math.max(-1, Math.min(1, sceneNumber(entry && entry.dropStrength, 0.01)));
-    waterState.waterUniformScratchF[10] = Math.max(0.01, Math.min(16, sceneNumber(entry && entry.normalScale, 1.0)));
+    waterState.waterUniformScratchF[10] = Math.max(0, Math.min(16, sceneNumber(entry && entry.normalScale, 1.0)));
     waterState.waterUniformScratchF[11] = poolWidth;
     waterState.waterUniformScratchF[12] = poolHeight;
     waterState.waterUniformScratchF[13] = poolLength;
@@ -1927,8 +1891,26 @@ function createSceneWebGPUWater(...args: any[]) {
     waterState.waterUniformScratchF[50] = Math.max(0.0001, Math.min(0.5, sceneNumber(entry && entry.dropEventRadius, sceneNumber(entry && entry.dropRadius, 0.03))));
     waterState.waterUniformScratchF[51] = Math.max(-1, Math.min(1, sceneNumber(entry && entry.dropEventStrength, sceneNumber(entry && entry.dropStrength, 0.01))));
     waterState.waterUniformScratchF[52] = Math.max(0, sceneNumber(system && system.seedSalt, 0));
+    sceneWaterWriteSurfaceUniforms(waterState.waterUniformScratchF, entry);
     sceneWaterWriteObjectSphereBuffer(system, objectState.spheres, waterState, device);
     return waterState.waterUniformScratch;
+  }
+
+  // Words 56 on: the above-water tint, then the Group's matrix and its inverse.
+  function sceneWaterWriteSurfaceUniforms(out: any, entry: any) {
+    var tint = sceneWaterAboveTint(entry), common = window.__gosx_scene3d_water_common, parent = entry && entry.parentMatrix;
+    out.set([tint[0], tint[1], tint[2], 1], 56);
+    for (var i = 0; i < 16; i++) out[60 + i] = parent ? parent[i] : (i % 5 === 0 ? 1 : 0);
+    for (var c = 0; c < 4; c++) {
+      var unit = [c === 0 ? 1 : 0, c === 1 ? 1 : 0, c === 2 ? 1 : 0];
+      var column = parent ? common.localPoint(parent, unit, c === 3 ? 1 : 0) : unit;
+      out.set([column[0], column[1], column[2], c === 3 ? 1 : 0], 76 + c * 4);
+    }
+  }
+
+  function sceneWaterAboveTint(entry: any) {
+    var authored = entry && (entry.aboveWaterColorR || entry.aboveWaterColorG || entry.aboveWaterColorB);
+    return authored ? [sceneNumber(entry.aboveWaterColorR, 0), sceneNumber(entry.aboveWaterColorG, 0), sceneNumber(entry.aboveWaterColorB, 0)] : [0.25, 1, 1.25];
   }
 
   // M6 per-frame churn audit (water-parity-campaign). The "commit" write in
@@ -2092,7 +2074,9 @@ function createSceneWebGPUWater(...args: any[]) {
     waterState.waterObjectTextureMatrixScratch.set(viewMatrix || uniformState.scratchSelenaViewProjection, 0);
     var reflectionMatrix = system.objectReflectionViewProjectionReady ? system.objectReflectionViewProjectionMatrix : null;
     waterState.waterObjectTextureMatrixScratch.set(reflectionMatrix || uniformState.scratchSelenaViewProjection, 16);
-    device.queue.writeBuffer(system.objectTextureMatrixBuffer, 0, waterState.waterObjectTextureMatrixScratch);
+    var parent = system.entry && system.entry.parentMatrix, both = waterState.waterObjectTextureMatrixScratch;
+    if (parent) for (var at of [0, 16]) both.set(sceneMat4MultiplyInto(new Float32Array(16), both.slice(at, at + 16), parent), at);
+    device.queue.writeBuffer(system.objectTextureMatrixBuffer, 0, both);
   }
 
   function createWaterPoolBindGroup(system: any, buffer: any, waterState: any, device: any) {
@@ -2202,7 +2186,7 @@ function createSceneWebGPUWater(...args: any[]) {
       format: "rgba32float",
       usage: stateTextureUsage,
     });
-    var uniformBuffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 256);
+    var uniformBuffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 384);
     var objectSphereBuffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, WATER_MAX_DISPLACEMENT_SPHERES * 16);
     var objectTextureMatrixBuffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 128);
     var objectMeshShadowUniformBuffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 32);
@@ -2618,7 +2602,10 @@ function createSceneWebGPUWater(...args: any[]) {
     var depthWrite = Object.prototype.hasOwnProperty.call(opts, "depthWrite") ? opts.depthWrite : true;
     var selenaResource = getSelenaPipeline(waterState.pipeState, waterState.selenaState, device, material, blendMode, depthWrite, opts);
     if (!selenaResource) return null;
+    var parent = system && system.entry && system.entry.parentMatrix, frame = waterState.selenaState.frame, world = frame && frame.viewProjection;
+    if (parent) frame.viewProjection = sceneMat4MultiplyInto(new Float32Array(16), world, parent);
     var bindGroup = createSelenaBindGroup(waterState.meshState, waterState.selenaState, device, material, selenaResource, system, renderContext);
+    if (parent) frame.viewProjection = world;
     if (!bindGroup) return null;
     // attrs is forwarded (not just pipeline/bindGroup) so a per-object draw
     // loop with its own vertex-buffer binding convention (e.g.
@@ -2760,7 +2747,8 @@ function createSceneWebGPUWater(...args: any[]) {
     var half = (system && system.waterObjectHalfSize) || { x: 0, y: 0, z: 0 };
     var center = (system && system.waterObjectCenter) || { x: 0, y: 0, z: 0 };
     var optics = (system && system.waterOpticsFlags) || {};
-    var camPos = sceneWaterCameraPosFromCam(camera);
+    var camPos = sceneWaterCameraPosFromCam(camera), parent = entry.parentMatrix;
+    if (parent) { var local = window.__gosx_scene3d_water_common.localPoint(parent, [camPos.x, camPos.y, camPos.z]); camPos = { x: local[0], y: local[1], z: local[2] }; }
     var refractionMatrix = (system && system.objectViewProjectionReady) ? system.objectViewProjectionMatrix : waterState.uniformState.scratchSelenaViewProjection;
     var reflectionMatrix = (system && system.objectReflectionViewProjectionReady) ? system.objectReflectionViewProjectionMatrix : waterState.uniformState.scratchSelenaViewProjection;
     var fallbackWaterColor = sceneColorRGBA(entry.shallowColor, [0.48, 0.82, 0.92, 1]);
@@ -2791,13 +2779,17 @@ function createSceneWebGPUWater(...args: any[]) {
         objectCount: sceneNumber(system && system.waterObjectSphereCount, 0),
         meshTextureEnable: waterSystemHasObjectTextureSubject(system) && sceneWaterObjectTextureTargetSlots(system).every(slot => (system.waterObjectTextureReadySlots & (1 << slot)) !== 0) ? 1 : 0,
         opticsEnable: optics.object ? 1 : 0,
+        opticsReflection: optics.reflection === false ? 0 : 1,
+        opticsRefraction: optics.refraction === false ? 0 : 1,
+        shallowColor: fallbackWaterColor.slice(0, 3),
+        deepColor: sceneColorRGBA(entry.deepColor, [0.03, 0.18, 0.34, 1]).slice(0, 3),
         waterColor: [waterColor[0], waterColor[1], waterColor[2]],
         lightDir: [sceneNumber(light.x, 0.3), sceneNumber(light.y, 0.9), sceneNumber(light.z, 0.45)],
         cameraPos: [camPos.x, camPos.y, camPos.z],
         objectCenter: [sceneNumber(center.x, 0), sceneNumber(center.y, 0), sceneNumber(center.z, 0)],
         objectHalf: [sceneNumber(half.x, 0), sceneNumber(half.y, 0), sceneNumber(half.z, 0)],
-        refractionMatrix: refractionMatrix,
-        reflectionMatrix: reflectionMatrix,
+        refractionMatrix: parent ? sceneMat4MultiplyInto(new Float32Array(16), refractionMatrix, parent) : refractionMatrix,
+        reflectionMatrix: parent ? sceneMat4MultiplyInto(new Float32Array(16), reflectionMatrix, parent) : reflectionMatrix,
         spheres: sceneWaterSpheresContextArray(system),
         knot: sceneWaterKnotContextArray(waterState),
       },
@@ -3373,7 +3365,8 @@ function createSceneWebGPUWater(...args: any[]) {
     // compound objects (for example a glTF duck) also needed optical work.
     // Keep both sides only in the narrow surface crossing band.
     var waterCamera = sceneRenderCamera(camera);
-    var cameraY = sceneNumber(waterCamera && waterCamera.y, 0);
+    // Inside a Group the camera's height over the water is not its world height, so both sides are drawn.
+    var cameraY = records.some(function(record: any) { return record.system?.entry?.parentMatrix; }) ? 0 : sceneNumber(waterCamera && waterCamera.y, 0);
     if (cameraY >= -0.025) drawWaterSurfaceSide(renderPass, records, frameBindGroup, "above", stats, camera, waterState, device);
     if (cameraY <= 0.025) drawWaterSurfaceSide(renderPass, records, frameBindGroup, "below", stats, camera, waterState, device); for (var wakeRecord of records) stats.waterDrawCalls += wakeRecord.system?.wake?.drawFoam(renderPass, frameBindGroup) || 0; return stats;
   }
@@ -3978,6 +3971,7 @@ function createSceneWebGPUWater(...args: any[]) {
         applySceneWaterQualityProfile(system, qualityProfile, qualityRevision, width, height, waterState, waterState.timingState, device);
       }
       var entry = system.entry || {};
+      window.__gosx_scene3d_water_common.check(entry);
       stats.waterEntryCausticSourceBytes = Math.max(
         stats.waterEntryCausticSourceBytes,
         typeof entry.causticsWGSL === "string" ? entry.causticsWGSL.trim().length : 0
@@ -4075,7 +4069,7 @@ function createSceneWebGPUWater(...args: any[]) {
       stats.waterExpensivePassCadence = Math.max(stats.waterExpensivePassCadence, system.expensivePassCadence || 1);
       var waterStateDirty = false;
       if (hasSimulationTick && !system.seeded) {
-        if (Math.max(0, Math.floor(sceneNumber(entry.seedDrops, 7))) > 0) {
+        if (Math.max(0, Math.floor(sceneNumber(entry.seedDrops, 0))) > 0) {
           var seedResult = dispatchWaterComputeStage(encoder, system, entry, "seed", seedCompute.pipeline, undefined, waterState, device);
           stats.waterComputeDispatches += seedResult.dispatches;
           stats.waterSelenaComputeDispatches += seedResult.selena;

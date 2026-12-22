@@ -112,8 +112,9 @@
       intensity: arcadeClamp(raw.intensity, 0.05, 1.35, 1),
       pan: arcadeClamp(raw.pan, -0.95, 0.95, 0),
       depth: arcadeClamp(raw.depth, -0.75, 0.75, 0),
-      rate: arcadeClamp(raw.rate, 0.25, 2, 1),
+      rate: arcadeClamp(raw.rate, 0.05, 4, 1),
       bus: typeof raw.bus === "string" ? raw.bus.trim() : "",
+      envelope: raw.envelope && typeof raw.envelope === "object" ? raw.envelope : null,
     };
   }
 
@@ -224,6 +225,22 @@
       tail = panner;
       nodes.push(panner);
     }
+    // Depth: nearer is louder, farther is quieter and duller.
+    if (Math.abs(opts.depth) > 0.001) {
+      const distance = audio.createGain();
+      distance.gain.value = 1 + opts.depth * 0.4;
+      tail.connect(distance);
+      tail = distance;
+      nodes.push(distance);
+      if (opts.depth < 0 && typeof audio.createBiquadFilter === "function") {
+        const air = audio.createBiquadFilter();
+        air.type = "lowpass";
+        if (air.frequency) air.frequency.value = 18000 * Math.pow(2, opts.depth * 4);
+        tail.connect(air);
+        tail = air;
+        nodes.push(air);
+      }
+    }
     tail.connect(arcadeOutput(audio, opts.bus));
   }
 
@@ -249,11 +266,34 @@
     arcadeSetParam(param, value, time);
   }
 
-  function arcadeEnvelope(gain, now, volume, duration) {
+  // arcadeRelease is how long a voice sounds after its duration.
+  function arcadeRelease(envelope) {
+    return envelope ? Math.max(0, hubInputNumber(envelope.release, 0.04)) : 0.04;
+  }
+
+  // arcadeEnvelope writes a layer's loudness: without an ADSR (scene/audio.go)
+  // a 6 ms attack and one exponential fall, with one its four linear stages.
+  // A stage that the duration cuts short ends at the level it has reached.
+  function arcadeEnvelope(gain, now, volume, duration, envelope) {
     if (!gain || !gain.gain) return;
+    const peak = Math.max(0.0001, volume);
     arcadeSetParam(gain.gain, 0.0001, now);
-    arcadeRampParam(gain.gain, Math.max(0.0001, volume), now + 0.006, true);
-    arcadeRampParam(gain.gain, 0.0001, now + duration + 0.04, true);
+    if (!envelope) {
+      arcadeRampParam(gain.gain, peak, now + 0.006, true);
+      arcadeRampParam(gain.gain, 0.0001, now + duration + 0.04, true);
+      return;
+    }
+    const attack = Math.max(0, hubInputNumber(envelope.attack, 0.006));
+    const decay = Math.max(0, hubInputNumber(envelope.decay, 0.05));
+    const sustain = arcadeClamp(envelope.sustain, 0, 1, 1);
+    const rise = Math.min(attack, duration);
+    const top = attack > 0 ? peak * rise / attack : peak;
+    const fall = Math.min(decay, duration - rise);
+    const level = Math.max(0.0001, decay > 0 ? top * (1 - (1 - sustain) * fall / decay) : top * sustain);
+    arcadeRampParam(gain.gain, Math.max(0.0001, top), now + rise, false);
+    arcadeRampParam(gain.gain, level, now + rise + fall, false);
+    arcadeSetParam(gain.gain, level, now + duration);
+    arcadeRampParam(gain.gain, 0.0001, now + duration + arcadeRelease(envelope), false);
   }
 
   function arcadeTrackVoice(record) {
@@ -269,8 +309,9 @@
     const osc = audio.createOscillator();
     const gain = audio.createGain();
     osc.type = type || "square";
+    const startAt = now + opts.delayMS / 1000;
     arcadeSetParam(osc.frequency, freq * opts.rate, now);
-    arcadeEnvelope(gain, now, volume * opts.intensity, duration);
+    arcadeEnvelope(gain, startAt, volume * opts.intensity, duration, opts.envelope);
     osc.connect(gain);
     const nodes = [osc, gain];
     arcadeConnectToOutput(audio, gain, opts, nodes);
@@ -280,9 +321,8 @@
     osc.onended = function() {
       releaseArcadeAudio(record, false);
     };
-    const startAt = now + opts.delayMS / 1000;
     osc.start(startAt);
-    osc.stop(startAt + duration + 0.08);
+    osc.stop(startAt + duration + arcadeRelease(opts.envelope) + 0.04);
   }
 
   function arcadeSweep(audio, startFreq, endFreq, duration, volume, type, options) {
@@ -294,7 +334,7 @@
     const startAt = now + opts.delayMS / 1000;
     arcadeSetParam(osc.frequency, Math.max(20, startFreq * opts.rate), startAt);
     arcadeRampParam(osc.frequency, Math.max(20, endFreq * opts.rate), startAt + duration, false);
-    arcadeEnvelope(gain, startAt, volume * opts.intensity, duration);
+    arcadeEnvelope(gain, startAt, volume * opts.intensity, duration, opts.envelope);
     osc.connect(gain);
     const nodes = [osc, gain];
     arcadeConnectToOutput(audio, gain, opts, nodes);
@@ -304,7 +344,7 @@
       releaseArcadeAudio(record, false);
     };
     osc.start(startAt);
-    osc.stop(startAt + duration + 0.08);
+    osc.stop(startAt + duration + arcadeRelease(opts.envelope) + 0.04);
   }
 
   function arcadeNoise(audio, duration, volume, filterType, frequency, options) {
@@ -314,11 +354,14 @@
     }
     const opts = arcadeSoundOptions(options);
     const sampleRate = Math.max(8000, audio.sampleRate || 44100);
-    const length = Math.max(1, Math.floor(sampleRate * duration));
+    // An ADSR shapes the whole burst, so the noise itself lasts through the
+    // release and does not fade on its own.
+    const seconds = opts.envelope ? duration + arcadeRelease(opts.envelope) : duration;
+    const length = Math.max(1, Math.floor(sampleRate * seconds));
     const buffer = audio.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i += 1) {
-      const falloff = 1 - i / length;
+      const falloff = opts.envelope ? 1 : 1 - i / length;
       data[i] = (Math.random() * 2 - 1) * falloff;
     }
     const source = audio.createBufferSource();
@@ -337,7 +380,7 @@
     }
     const now = audio.currentTime || 0;
     const startAt = now + opts.delayMS / 1000;
-    arcadeEnvelope(gain, startAt, volume * opts.intensity, duration);
+    arcadeEnvelope(gain, startAt, volume * opts.intensity, duration, opts.envelope);
     tail.connect(gain);
     arcadeConnectToOutput(audio, gain, opts, nodes);
     const record = { source: source, nodes: nodes };
@@ -346,7 +389,7 @@
       releaseArcadeAudio(record, false);
     };
     source.start(startAt);
-    source.stop(startAt + duration + 0.08);
+    source.stop(startAt + duration + arcadeRelease(opts.envelope) + 0.04);
   }
 
   function releaseArcadeAudio(record, stop) {

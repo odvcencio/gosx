@@ -247,7 +247,9 @@ type TAAUConfig struct {
 	RenderScale   float64 `json:"renderScale,omitempty"`
 	ReactiveMask  bool    `json:"reactiveMask,omitempty"`
 	HistoryWeight float64 `json:"historyWeight,omitempty"`
-	Sharpness     float64 `json:"sharpness,omitempty"`
+	// Sharpness is the strength of the sharpening pass. 0 keeps the default of
+	// 0.6; scene.Zero turns sharpening off.
+	Sharpness float64 `json:"sharpness,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into compute TAAU.
@@ -271,17 +273,39 @@ func (c *HairSSSConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// GIConfig opts a Scene3D into Tier-1 real-time Global Illumination combining
-// Radiance Cascades and DDGI irradiance probe volumes.
+// The values of GIConfig.Mode. The browser warns about any other name and uses
+// GIModeHybrid.
+const (
+	GIModeHybrid           = "hybrid" // screen-space cascades and probes; the default
+	GIModeDDGI             = "ddgi"   // probe volume only
+	GIModeRadianceCascades = "radiance-cascades"
+)
+
+// GIConfig opts a Scene3D into real-time global illumination: light that
+// bounces between surfaces, from the scene's own lights, environment colours
+// and materials. It is added to the picture the rasterizer draws.
+//
+// It needs WebGPU. WebGL2 draws the scene without it, and the scene's
+// diagnostics name it as degraded (global-illumination).
 type GIConfig struct {
-	Enabled          bool    `json:"enabled,omitempty"`
-	Mode             string  `json:"mode,omitempty"`
-	CascadeCount     int     `json:"cascadeCount,omitempty"`
-	ProbeSpacing     float64 `json:"probeSpacing,omitempty"`
-	RaysPerProbe     int     `json:"raysPerProbe,omitempty"`
-	Hysteresis       float64 `json:"hysteresis,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// Mode is one of the GIMode values. Empty means GIModeHybrid.
+	Mode string `json:"mode,omitempty"`
+	// CascadeCount is the number of radiance cascades, 1 to 6. 0 means 4.
+	CascadeCount int `json:"cascadeCount,omitempty"`
+	// ProbeSpacing is the distance between probes in world units, at least 0.25.
+	// The grid of 8 x 4 x 8 probes is centred on the world origin, with one
+	// layer below it. 0 means 3 across and 2 up.
+	ProbeSpacing float64 `json:"probeSpacing,omitempty"`
+	// RaysPerProbe is the rays each probe casts, 16 to 256. 0 means 64.
+	RaysPerProbe int `json:"raysPerProbe,omitempty"`
+	// Hysteresis is the share of a probe's last value that it keeps each frame,
+	// up to 0.99. 0 means 0.97; scene.Zero keeps none.
+	Hysteresis float64 `json:"hysteresis,omitempty"`
+	// IndirectStrength scales the bounced light. 0 means 1; scene.Zero adds none.
 	IndirectStrength float64 `json:"indirectStrength,omitempty"`
-	RadianceCascades bool    `json:"radianceCascades,omitempty"`
+	// RadianceCascades also runs the screen-space radiance cascades pass.
+	RadianceCascades bool `json:"radianceCascades,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into real-time GI.
@@ -289,20 +313,34 @@ func (c *GIConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// PathTracerConfig opts a Scene3D into the desktop progressive wavefront
-// compute Path Tracer with ReSTIR DI/GI resampling and SVGF denoising.
+// PathTracerConfig opts a Scene3D into the progressive compute path tracer. It
+// traces the scene the rasterizer draws: its meshes, materials, lights and
+// environment, with the rasterizer's own background behind them.
+//
+// It needs WebGPU. WebGL2 draws the rasterized scene, and the scene's
+// diagnostics name it as degraded (path-tracing).
 type PathTracerConfig struct {
-	Enabled         bool `json:"enabled,omitempty"`
-	MaxBounces      int  `json:"maxBounces,omitempty"`
-	SamplesPerPixel int  `json:"samplesPerPixel,omitempty"`
-	MaxFrames       int  `json:"maxFrames,omitempty"`
-	ReSTIRDI        bool `json:"restirDI,omitempty"`
-	ReSTIRGI        bool `json:"restirGI,omitempty"`
-	SVGF            bool `json:"svgf,omitempty"`
-	// NeuralDenoise enables the trained reconstruction pass after indirect lighting.
+	Enabled bool `json:"enabled,omitempty"`
+	// MaxBounces is the length of a light path, 1 to 8. 0 means 4.
+	MaxBounces int `json:"maxBounces,omitempty"`
+	// SamplesPerPixel is the paths traced per pixel each frame, 1 to 8. 0 means 1.
+	SamplesPerPixel int `json:"samplesPerPixel,omitempty"`
+	// MaxFrames is the samples per pixel after which the picture is left alone.
+	// 0 means 64; a negative value keeps refining it for as long as it is shown.
+	MaxFrames int `json:"maxFrames,omitempty"`
+	// ReSTIRDI reuses light samples between pixels and frames. Off, each pixel
+	// takes one light sample of its own.
+	ReSTIRDI bool `json:"restirDI"`
+	// ReSTIRGI reuses bounced light between pixels and frames.
+	ReSTIRGI bool `json:"restirGI"`
+	// SVGF filters the noise of each frame. Off, the picture is the plain average
+	// of its samples, which is what a reference picture wants.
+	SVGF bool `json:"svgf"`
+	// NeuralDenoise enables the trained reconstruction pass after indirect
+	// lighting, in place of SVGF. It needs DenoiseModel.
+	NeuralDenoise bool `json:"neuralDenoise,omitempty"`
 	// DenoiseModel is the URL of a 16→32→16→4 neural_denoise MLL file.
-	NeuralDenoise bool   `json:"neuralDenoise,omitempty"`
-	DenoiseModel  string `json:"denoiseModel,omitempty"`
+	DenoiseModel string `json:"denoiseModel,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into the progressive path tracer.
@@ -345,10 +383,20 @@ func (c *ElioSynthConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// GPUBVHConfig opts a Scene3D into GPU-side LBVH acceleration structures.
+// GPUBVHConfig keeps one bounding volume hierarchy of the scene's triangles,
+// built on the CPU and held in GPU buffers, that GIConfig and PathTracerConfig
+// share. Without it, each of them builds its own with no limit.
+//
+// It needs WebGPU. On other renderers the scene's diagnostics name it as
+// degraded (gpu-bvh).
 type GPUBVHConfig struct {
-	Enabled      bool `json:"enabled,omitempty"`
-	MaxTriangles int  `json:"maxTriangles,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// MaxTriangles limits the tree: a mesh or instance that would pass it is left
+	// out, and the browser console says how many were. 0 means no limit.
+	MaxTriangles int `json:"maxTriangles,omitempty"`
+	// RefitDynamic updates the bounds of the tree, rather than building it again,
+	// while the same meshes only move or deform. It costs less per frame, and
+	// tracing slows down as meshes travel far from where the tree was built.
 	RefitDynamic bool `json:"refitDynamic,omitempty"`
 }
 

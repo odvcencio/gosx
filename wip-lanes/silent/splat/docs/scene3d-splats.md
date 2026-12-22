@@ -44,15 +44,29 @@ scene.Props{
 
 - `ID`, `Src`: unique scene node ID and `.ply` asset URL.
 - `UpAxis`: coordinate convention (`"y"`, `"-y"`, `"z"`, `"-z"`). Standard Z-up datasets (`chair.ply`, `lego.ply`) use `"z"` so vertices and rotations align with Scene3D's Y-up world.
-- `Opacity`, `SHDegree` (`0..3`), `Tint`, `PointScale`, `ClipMin`, `ClipMax`: rendering controls (`SHDegree` defaults up to SH3 coefficients when present in the `.ply`).
-- `X`, `Y`, `Z`, `RotationX`, `RotationY`, `RotationZ`, `ScaleX`, `ScaleY`, `ScaleZ`, `ParentNode`, `Visible`: scene transform and visibility, diffed incrementally by `scene.DiffScene` (`SetTransformCommand`) without reloading the point cloud when only transforms change.
-- `FallbackPosterURL`: static poster image displayed while the `.ply` downloads or on unsupported environments.
+- `Opacity`: multiplies every point's opacity. Not set keeps the file's; `scene.Zero` hides the cloud.
+- `Tint`: a CSS colour that multiplies every point's colour. Its alpha multiplies `Opacity`.
+- `PointScale`: multiplies every point's size. Not set is `1`.
+- `SHDegree` (`1..3`): the highest spherical harmonics degree that is drawn. Not set draws all that the file has; `scene.SplatSHNone` draws none, so a point has one colour from every side. Both backends draw harmonics; a paged (streamed) cloud draws at most degree `1`.
+- `ClipMin`, `ClipMax`: the box of the points that are drawn, in the file's coordinates after `UpAxis` is applied and before the transform. Points outside it are not drawn.
+- `X`, `Y`, `Z`, `RotationX`, `RotationY`, `RotationZ`, `ScaleX`, `ScaleY`, `ScaleZ`, `Visible`: scene transform and visibility, diffed incrementally by `scene.DiffScene` (`SetTransformCommand`) without reloading the point cloud when only transforms change.
+- `ParentNode`: the ID of a group, model or mesh that carries the splat. The splat follows that node's movement every frame. A name that matches nothing is reported once in the browser console.
+- `FallbackPosterURL`: an image that covers the scene until the first frame that draws the splat. It stays if the splat cannot be loaded or the browser can draw neither WebGPU nor WebGL2. Only splats that the scene mounts with show a poster.
+
+### Live commands
+
+`scene.CreateSplatCommand`, `scene.PatchSplatCommand`, `scene.SetTransformCommand` and `scene.CommandRemoveObject` change the splats of a mounted scene. A patch replaces the settings of a splat and keeps its placement. A setting that changes the points (`Src`, `UpAxis`, `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin`, `ClipMax`) loads the cloud again.
 
 For graph-based lowering (`scene.IR`), `scene.LowerSplat(scene.SplatElementProps{ID: ..., Transform: ..., Splat: scene.IRSplatNode{...}})` lowers into `IR.Splats` / `IRNode{Kind: "splat"}`.
 
 ## Soft-Body NeDO Tetrahedral Cage & Browser Controls
 
-When `Deformable.Enabled` is `true`, the runtime builds a compact tetrahedral cage around the Gaussian cloud (`GridRes` clamped to `3..8`, defaulting to `5`) and steps Neo-Hookean elastic deformation in real time using `YoungsModulus`, `PoissonRatio`, `Density`, and `FloorY`.
+When `Deformable.Enabled` is `true`, the runtime builds a compact tetrahedral cage around the Gaussian cloud (`GridRes` clamped to `3..8`, defaulting to `5`) and steps Neo-Hookean elastic deformation in real time.
+
+- `YoungsModulus`: stiffness. A higher value deforms less.
+- `PoissonRatio` (`0..0.499`, default `0.3`): how much the body keeps its volume. Not set uses the default; `scene.Zero` asks for `0`.
+- `Density` (default `1000`): weight. A heavier body moves less for the same poke and sags more under its own weight.
+- `FloorY`: the floor that the cage rests and bounces on.
 
 Browser hosts expose `window.__gosx_scene3d_splat_api` (keyed by scene element ID, e.g. `"splat-lab-scene"`):
 

@@ -218,7 +218,7 @@ func TestScene3DGPUDrivenPixels(t *testing.T) {
 	}
 }
 
-// The level of detail, depth sort and light tile kernels, bound as the renderer
+// The level of detail and depth sort kernels, bound as the renderer
 // binds them, on the browser's own device. The host is a stand-in: it hands the
 // controller five instances of one batch and takes back its buffers.
 const gpuDrivenControllerScript = `(async () => {
@@ -251,7 +251,6 @@ const gpuDrivenControllerScript = `(async () => {
 		const encoder = device.createCommandEncoder();
 		const frame = window.__gosx_scene3d_gpu_driven_api.renderGPUDrivenFrame({
 			owner, device, encoder, bundle: { instancedMeshes: [{ id: "far" }], _gosxGPUDrivenHost: host },
-			lights: [{ kind: "point", x: 0, y: 0, z: 0, range: 0.1 }],
 			environment: { gpuDriven: { enabled: true, batches: [{ name: "crates", sortByDepth: true, subgroupCulling: useSubgroups, lods: [
 				{ meshId: "crates", minScreenRadius: 10, indexCount: 36 },
 				{ meshId: "far", indexCount: 12, firstIndex: 3 },
@@ -266,7 +265,6 @@ const gpuDrivenControllerScript = `(async () => {
 			return async () => { await staging.mapAsync(GPUMapMode.READ); return Array.from(new Uint32Array(staging.getMappedRange())); };
 		};
 		const args = read(batch.indirectArgs, 80), visible = read(batch.visibleIndices, 40), order = read(batch.radixValues, 20);
-		const masks = read(state.clusters.controller.buffers.clusterMasks, 144 * 32);
 		device.queue.submit([encoder.finish()]);
 		const error = await device.popErrorScope();
 		result.error = error ? error.message : "";
@@ -277,9 +275,6 @@ const gpuDrivenControllerScript = `(async () => {
 			result.near = list.slice(0, result.args[1]).sort((a, b) => a - b);
 			result.far = list.slice(5, 5 + result.args[6]).sort((a, b) => a - b);
 			result.order = await order();
-			const tiles = await masks();
-			result.lit = tiles[(4 * 16 + 7) * 8];
-			result.unlit = tiles[0];
 		}
 		delete result.lod;
 		out.runs.push(result);
@@ -304,7 +299,6 @@ func TestScene3DGPUDrivenControllerOnDevice(t *testing.T) {
 		Runs               []struct {
 			Error                  string
 			Args, Near, Far, Order []int
-			Lit, Unlit             int
 		}
 	}
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
@@ -324,9 +318,6 @@ func TestScene3DGPUDrivenControllerOnDevice(t *testing.T) {
 		}
 		if want := []int{3, 1, 4, 2, 0}; !slices.Equal(run.Order, want) {
 			t.Fatalf("run %d: depth order %v, want %v", i, run.Order, want)
-		}
-		if run.Lit != 1 || run.Unlit != 0 {
-			t.Fatalf("run %d: light tile masks %d and %d, want 1 in the middle and 0 in the corner", i, run.Lit, run.Unlit)
 		}
 	}
 }

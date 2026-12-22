@@ -29,20 +29,26 @@ Each package matches a row in [`scripts/pkgmap/layers.txt`](../scripts/pkgmap/la
 An incompatible change is one that `apidiff` reports, or:
 
 - a narrower type parameter list or a different constraint interface;
-- a struct tag on an exported field that changed or went away, or a new `json` tag that renames a field;
+- a struct tag on an exported field that changed or went away, or a new `json` tag that renames a field (on an embedded field, any `json` name). This counts for an unexported struct too, if a `stable` package shows it;
+- a changed package name;
 - a change to a type under `internal/`, or in an `internal-use` package, that a `stable` package shows to its callers, for example through an alias;
+- a change to an `experimental` type that a `stable` type embeds or aliases;
 - a `stable` package moved to another tier. A maintainer decides that.
 
-A package takes the stricter of its row in `scripts/pkgmap/layers.txt` at the release and today. A nested module with a `stable` package, such as `hub/webtransport`, is compared too.
+A package takes the stricter of its row in `scripts/pkgmap/layers.txt` at the release and today. A nested module with a `stable` package, such as `hub/webtransport`, is compared too, and removing its `go.mod` is a break.
 
-To accept a break, copy the line the gate prints into `.github/api-breaks.txt` and add the pull request (`#123` or `pending`) and an upgrade note, separated by tabs. The gate fails on an entry that matches no change, and on an empty or placeholder note. After a release, delete the entries and set `# Baseline:` to the new tag. Until then the gate also compares with the baseline, so only real entries pass.
+To accept a break, copy the line the gate prints into `.github/api-breaks.txt` and add the pull request (`#123` or `pending`) and an upgrade note, separated by tabs. The gate fails on an entry that matches no change, and on an empty or placeholder note. Name the symbol in the changelog as apidiff does, or, for a type that callers know by another name, by the exported name that shows it. After a release, set `# Baseline:` to the new tag and delete the entries that the gate then calls stale. Until then the gate also compares with the baseline, so only real entries pass.
 
 Limits:
 
 - The gate checks Linux/amd64 and js/wasm builds, so it does not see declarations built only for other platforms.
 - It does not report a change to the release number in the root `Version` constant.
-- A type that moved and left an alias to an identical type is still reported. Record it with the note `no action needed: alias to an identical type`.
+- A type that moved and left an alias to an identical type is still reported. Record it with the note `no action needed: alias to an identical type`, and name it under `### Breaking` all the same.
 - A generic type whose constraint widens from `comparable` to `any` is still reported.
+- For an exported variable with no declared type, the gate follows the type of its literal or conversion, or the function it calls, not the arguments. It does not follow an unexported function.
+- It does not report a changed method or field of an unexported type under `internal/` or in an `internal-use` package, apart from struct tags.
+- For a type declared once for each build, it cannot tell which old tags belong to which build, so tags that two builds swap pass.
+- `apidiff` gives different lines from run to run. The gate compares 24 times and keeps the shortest list; in rare cases two runs of one tree can still differ. A changed field can also be reported as `changed from T to T` on its type, without the name of the field.
 
 ## Versioned binary ABI contracts
 

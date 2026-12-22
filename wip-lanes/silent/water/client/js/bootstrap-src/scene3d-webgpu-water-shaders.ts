@@ -8,6 +8,7 @@ poolHeight: f32, poolLength: f32, cornerRadius: f32, poolShape: f32,
 lightDir: vec4f, shallowColor: vec4f, deepColor: vec4f,
 objectCenter: vec4f, objectPreviousCenter: vec4f, objectHalfSizeRadius: vec4f,
 objectParams: vec4f, opticsFlags: vec4f, interactiveDrop: vec4f, seedSalt: f32,
+aboveWaterColor: vec4f, model: mat4x4f, modelInverse: mat4x4f,
 };`;
   const SCENE_WATER_SPHERE_WGSL = `struct WaterDisplacementSphere { offsetRadius: vec4f, };`;
   const SCENE_WATER_INDEX_WGSL = `fn waterIndex(x: u32, y: u32) -> u32 { return y * params.resolution + x; }`;
@@ -118,7 +119,7 @@ let info = state[waterIndex(gx, gy)];
 var out: VertexOutput; out.height = info.x; out.uv = uv;
 out.worldPos = vec3f((uv.x - 0.5) * params.poolWidth * 2.0, info.x * params.poolHeight, (uv.y - 0.5) * params.poolLength * 2.0);
 out.normal = normalize(vec3f(info.z * params.normalScale, sqrt(max(0.0, 1.0 - info.z * info.z - info.w * info.w)), info.w * params.normalScale));
-out.clipPos = frame.projMatrix * frame.viewMatrix * vec4f(out.worldPos, 1.0);
+out.clipPos = frame.projMatrix * frame.viewMatrix * params.model * vec4f(out.worldPos, 1.0);
 return out;
 }`;
 
@@ -186,7 +187,7 @@ let edge = max(0.008, min(params.poolWidth, params.poolLength) / max(f32(params.
 shapeAlpha = smoothstep(edge, -edge, sdf); if (shapeAlpha <= 0.001) { discard; }
 }
 var n = normalize(in.normal); if (WATER_SURFACE_VIEW_BELOW) { n = -n; }
-let viewDir = normalize(frame.cameraPos - in.worldPos); let reflectDir = reflect(-viewDir, n);
+let viewDir = normalize((params.modelInverse * vec4f(frame.cameraPos, 1.0)).xyz - in.worldPos); let reflectDir = reflect(-viewDir, n);
 let refractEta = select(1.0 / 1.333, 1.333 / 1.0, WATER_SURFACE_VIEW_BELOW);
 let refractDir = refract(-viewDir, n, refractEta);
 let fresnelBase = select(0.25, 0.50, WATER_SURFACE_VIEW_BELOW);
@@ -198,13 +199,13 @@ var reflectionTexel = vec4f(0.0); var clippedReflectionTexel = vec4f(0.0); var r
 if (reflectionEnabled > 0.0) { reflectionTexel = sampleObjectReflection(in.worldPos, reflectDir); clippedReflectionTexel = sampleProjectedTexture(objectClippedReflectionTexture, objectTextureMatrices.reflectionViewProjectionMatrix, in.worldPos); }
 if (refractionEnabled > 0.0) { refractionTexel = sampleObjectRefraction(in.worldPos, refractDir); }
 let causticHint = causticTexel.r * causticsEnabled;
-var reflectedColor = sampleWaterSky(reflectDir);
+var reflectedColor = select(params.deepColor.rgb * 0.55, sampleWaterSky(reflectDir), reflectionEnabled > 0.0);
 let depthMix = clamp(0.38 + in.height * 8.0 + in.uv.y * 0.18, 0.0, 1.0);
-var refractedColor = mix(params.deepColor.rgb, params.shallowColor.rgb, depthMix);
+var refractedColor = mix(params.deepColor.rgb, params.shallowColor.rgb, select(0.0, depthMix, refractionEnabled > 0.0));
 if (WATER_SURFACE_VIEW_BELOW) {
 reflectedColor *= vec3f(0.4, 0.9, 1.0); refractedColor = refractedColor * vec3f(0.8, 1.0, 1.1) + vec3f(0.10, 0.38, 0.46) * causticHint * 0.10;
 } else {
-refractedColor = refractedColor * vec3f(0.25, 1.0, 1.25) + vec3f(0.18, 0.28, 0.22) * causticHint * 0.08;
+refractedColor = refractedColor * params.aboveWaterColor.rgb + vec3f(0.18, 0.28, 0.22) * causticHint * 0.08;
 }
 if (params.objectParams.x >= 2.5 && params.opticsFlags.w > 0.0) {
 let b1 = params.objectParams.w > 0.5 && params.objectParams.w < 1.5;
@@ -258,7 +259,7 @@ tuv = vec2f((f32(seg) + q.x) * 0.18, wp.y * 0.72); face = 5.0;
 }
 var out: VertexOutput; out.worldPos = wp; out.normal = n; out.tileUV = tuv;
 out.waterUV = wp.xz / max(vec2f(params.poolWidth * 2.0, params.poolLength * 2.0), vec2f(0.001)) + vec2f(0.5);
-out.face = face; out.clipPos = frame.projMatrix * frame.viewMatrix * vec4f(wp, 1.0); return out;
+out.face = face; out.clipPos = frame.projMatrix * frame.viewMatrix * params.model * vec4f(wp, 1.0); return out;
 }
 @vertex fn vertexMain(@builtin(vertex_index) vi: u32) -> VertexOutput {
 let hw = max(params.poolWidth, 0.001); let hl = max(params.poolLength, 0.001);
@@ -275,7 +276,7 @@ else if (face == 3u) { wp = vec3f(hw, mix(fy, ry, v), mix(hl, -hl, u)); n = vec3
 else { wp = vec3f(-hw, mix(fy, ry, v), mix(-hl, hl, u)); n = vec3f(1.0, 0.0, 0.0); tuv = vec2f(wp.z * 0.42, wp.y * 0.72); }
 var out: VertexOutput; out.worldPos = wp; out.normal = n; out.tileUV = tuv;
 out.waterUV = wp.xz / max(vec2f(params.poolWidth * 2.0, params.poolLength * 2.0), vec2f(0.001)) + vec2f(0.5);
-out.face = f32(face); out.clipPos = frame.projMatrix * frame.viewMatrix * vec4f(wp, 1.0); return out;
+out.face = f32(face); out.clipPos = frame.projMatrix * frame.viewMatrix * params.model * vec4f(wp, 1.0); return out;
 }`;
 
   var SCENE_WATER_POOL_FRAGMENT_SOURCE = `${SCENE_WATER_UNIFORMS_WGSL}
@@ -308,7 +309,7 @@ let os = max(textureSample(objectShadowTexture, poolSampler, waterUV).r, objectP
 let diff = max(dot(normalize(in.normal), normalize(-refractedLight)), 0.0); let below = select(0.0, 1.0, in.worldPos.y < wh);
 let df = 1.0 / max(length(in.worldPos) * 0.52, 1.0);
 var col = tc * (0.46 + diff * 0.34) * df;
-col = mix(col, col * vec3f(0.42, 0.92, 1.0) * (0.72 + diff * 0.22) + ca * (1.55 + dot(ca, vec3f(0.34, 0.44, 0.22)) * params.opticsFlags.x * 0.6), below);
+col = mix(col, col * vec3f(0.42, 0.92, 1.0) * (0.72 + diff * 0.22) + ca * params.opticsFlags.x * (1.55 + dot(ca, vec3f(0.34, 0.44, 0.22)) * 0.6), below);
 col *= (1.0 - clamp(os, 0.0, 1.0) * 0.62);
 col = mix(col, col + vec3f(0.05, 0.035, 0.018), smoothstep(0.0, 0.12, in.worldPos.y) * (1.0 - below));
 return vec4f(col, 1.0);

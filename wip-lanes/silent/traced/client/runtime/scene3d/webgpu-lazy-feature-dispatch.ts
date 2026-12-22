@@ -112,7 +112,7 @@ function wgpuLazyLighting(s: any): any {
 // The image light the forward pass bound this frame: global IBL, else the environment map.
 function wgpuLazyImageLight(s: any): any {
   const u = s?.uniformState, deps = u?._frameBindGroupCache?.deps, kind = u?.iblResources?.active ? "ibl" : u?.envMapResources?.active ? "map" : "";
-  return kind && deps ? { kind, view: deps[kind === "ibl" ? 5 : 8], sampler: deps[kind === "ibl" ? 2 : 3] } : null;
+  return kind && deps ? { kind, view: deps[kind === "ibl" ? 5 : 8], radiance: deps[6], sampler: deps[kind === "ibl" ? 2 : 3] } : null;
 }
 function wgpuLazyMainPass(s: any, pass: any, f: any, target: any): void { // C2: in the main scene pass, after opaque draws; target = { colorFormats, depthFormat, sampleCount }.
   const env = f?.bundle?.environment; if (s?.device && pass && env && target) for (const [k, g, m] of [["planarReflector", "planar_reflector", "PlanarReflector"], ["foliage", "foliage", "Foliage"], ["waterWakes", "water_wakes", "WaterWakes"]]) if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["draw" + m + "MainPass"]?.(wgpuLazyCtx(s, null, env, f, null, { pass, target, frameUniforms: s.gpuRes?.frameUniformBuffer, lighting: wgpuLazyLighting(s), lightBuffer: s.gpuRes?.lightStorageBuffer, imageLight: wgpuLazyImageLight(s) }));
@@ -161,6 +161,7 @@ function wgpuLazyRadianceCascades(s: any, encoder: any, f: any, env: any, source
   const api = wgpuLazyGlobal("radiance_cascades_api");
   const config = Object.assign({}, setting && typeof setting === "object" ? setting : {}, { enabled: true,
     width: setting?.width || f.scaledW || f.width, height: setting?.height || f.scaledH || f.height });
+  config.cascadeCount ||= env.gi?.cascadeCount;
   // Ray intervals in pixels: the default four cascades reach an eighth of the width.
   config.baseProbeSpacing = setting?.baseProbeSpacing || Math.max(1, config.width / 64);
   const context = wgpuLazyCtx(s, encoder, env, f, sourceView, { config, sourceView });
@@ -171,7 +172,7 @@ function wgpuLazyRadianceCascades(s: any, encoder: any, f: any, env: any, source
   try {
     let cached = s._gosxRadianceCascadesController;
     // A changed setting or size changes the ray ranges, so it needs a new controller.
-    const key = JSON.stringify([setting, config.width, config.height]);
+    const key = JSON.stringify([setting, config.width, config.height, config.cascadeCount]);
     if (cached && cached.key !== key) { cached.controller.dispose?.(); cached = s._gosxRadianceCascadesController = null; }
     if (!cached) {
       cached = { controller: api.createRadianceCascadesController(s.device, { config }), key };
@@ -207,6 +208,7 @@ function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
     else if ((k === "studioIBL" && s._gosxStudioIBL) || (k === "planarReflector" && s._gosxPlanarReflector) || (k === "foliage" && s._gosxFoliageState) || (k === "gpuDriven" && s._gosxGPUDrivenState)) wgpuLazyGlobal(g + "_api")?.["dispose" + m]?.(s); // turned off
   const selena = wgpuLazyGlobal("selena_effect_api"); // Also frees what a setting switched off.
   if (selena?.beginSelenaFrame) selena.beginSelenaFrame(wgpuLazyCtx(s, encoder, env, frame, null));
+  s._gosxSharedBVH = wgpuLazyGlobal("bvh_wgpu_api")?.frame?.(s, bundle)?.handle;
   const vis = wgpuLazyVisVSM(s, encoder, bundle, env, frame);
   return wgpuLazyVisBufferTileShade(s, encoder, bundle, env, frame, vis);
 }
@@ -242,11 +244,13 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
     const r = wgpuLazyGlobal(g)?.[m]?.(wgpuLazyCtx(s, encoder, env, f, active, Object.assign({ radianceCascadeView }, extra)));
     if (r?.irradianceAtlasView && f.meta?.inspectBuffer?.view === "ddgi") f.irradianceView = r.irradianceAtlasView;
     if (r && r.rendered !== false && (r.outputView || r.colorView)) active = r.outputView || r.colorView;
+    // A still scene draws once, so a feature that builds up over frames asks for the next one.
+    if (r?.rendered && r.converged === false) s.gpuRes?.textureCache?._gosxGeneration?.onResourceReady?.();
   };
   if ((wgpuLazyFlag(env.wboit) || f.bundle.wboit === true) && !s.postProcessor?.wboitPass) step("wboit_wgpu_api", "renderTransparentPass");
   if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
-  if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", Object.assign({ config: env.gi }, wgpuLazyGISharedHiZ(s, f, radianceCascadeView)));
-  if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, radianceCascadeView, historyViewProj: f.historyViewProj });
+  if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", Object.assign({ config: env.gi, bvh: s._gosxSharedBVH }, wgpuLazyGISharedHiZ(s, f, radianceCascadeView)));
+  if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, bvh: s._gosxSharedBVH, imageLight: wgpuLazyImageLight(s), radianceCascadeView, historyViewProj: f.historyViewProj });
   // Later passes draw into the scene target and check its texture identity, so copy a feature's own output back.
   if (active !== hdr) { s.postProcessor.copySceneColor(encoder, active, hdr); active = hdr; }
   if (wgpuLazyFlag(env.elioVFX)) wgpuLazyElioVFX(s, encoder, f, env, hdr);
@@ -289,6 +293,7 @@ function wgpuLazyDispose(owner: any): void {
   if (!owner) return;
   const call = (sub: string, m: string, a: any) => { try { wgpuLazyGlobal(sub)?.[m]?.(a); } catch (_e) {} };
   for (const [s, m] of [["visbuffer_wgpu", ""], ["vsm_wgpu", ""], ["wboit_wgpu", ""], ["gi_wgpu", "GIResources"], ["pathtracer_wgpu", "PathTracerResources"], ["taau_wgpu", "TAAUResources"], ["hair_sss_wgpu", "HairSSSResources"], ["pipeline_idb_cache", ""], ["studio_ibl", "StudioIBL"], ["planar_reflector", "PlanarReflector"], ["selena_effect", "SelenaEffect"], ["gpu_driven", "GPUDriven"], ["foliage", "Foliage"], ["water_wakes", "WaterWakes"], ["elio_vfx", "Device"], ["elio_synth", "Device"]]) call(s + "_api", "dispose" + m, owner);
+  call("bvh_wgpu_api", "dispose", owner);
   call("floating_origin_api", "rebaseFrame", { owner, dispose: true }); call("world_stream_api", "disposeOwner", owner);
   if (owner._gosxOpticsBridgeState) call("optics_tonemap_api", "disposeOpticsTonemap", owner);
   owner._gosxMirrorGroups = null;

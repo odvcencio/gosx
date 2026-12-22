@@ -66,10 +66,6 @@ interface GIConfig {
   ssrMaxDistance: number;
   ssrThickness: number;
   ssrStrength: number;
-  skyColor: [number, number, number];
-  sunDirection: [number, number, number];
-  sunColor: [number, number, number];
-  sunIntensity: number;
   requireAlbedo?: boolean;
   nrcEnabled?: boolean;
   cascades: GICascadeConfig;
@@ -96,6 +92,7 @@ interface GICreateOptions {
 }
 
 interface GIFrameInput {
+  scene?: { data: Float32Array; hash: string }; // lights and environment, packed
   host?: GIHostOptions;
   viewProj?: Float32Array | number[];
   invViewProj?: Float32Array | number[];
@@ -114,10 +111,6 @@ interface GIFrameInput {
   indirectStrength?: number;
   ssrEnabled?: boolean;
   ssrRoughnessLimit?: number;
-  skyColor?: [number, number, number];
-  sunDirection?: [number, number, number];
-  sunColor?: [number, number, number];
-  sunIntensity?: number;
   geometryHash?: string | number;
   invalidateDDGI?: boolean;
   radianceTransport?: RadianceTransportBridge;
@@ -231,9 +224,9 @@ interface GIController {
     "    invViewProj: mat4x4f,",
     "    cameraPos: vec4f,",      // xyz, frameIndex
     "    screenSize: vec4f,",     // w, h, rcWeight, ddgiWeight
-    "    skyColor: vec4f,",       // rgb, sunIntensity
-    "    sunDir: vec4f,",         // xyz, intervalBase
-    "    sunColor: vec4f,",       // rgb, maxRayDist
+    "    reserved: vec4f,",
+    "    intervalMeta: vec4f,",   // -, -, -, intervalBase
+    "    rayMeta: vec4f,",        // -, -, -, maxRayDist
     "    ddgiOrigin: vec4f,",     // xyz, hysteresis
     "    ddgiSpacing: vec4f,",    // xyz, normalBias
     "    ddgiGrid: vec4u,",       // nx, ny, nz, raysPerProbe
@@ -266,12 +259,6 @@ interface GIController {
     "    let r = sqrt(max(0.0, 1.0 - z * z));",
     "    let phi = golden * i + f32(frame % 256u) * 0.61803399;",
     "    return normalize(vec3f(r * cos(phi), z, r * sin(phi)));",
-    "}",
-    "fn giSkyRadiance(dir: vec3f, p: GIParams) -> vec3f {",
-    "    let up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);",
-    "    let sky = mix(p.skyColor.rgb * 0.25, p.skyColor.rgb, pow(up, 0.65));",
-    "    let sunCos = max(dot(normalize(dir), normalize(p.sunDir.xyz)), 0.0);",
-    "    return sky + p.sunColor.rgb * p.skyColor.w * pow(sunCos, 64.0) * 0.35;",
     "}",
     "fn giReconstructWorld(uv: vec2f, depth: f32, invVP: mat4x4f) -> vec3f {",
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
@@ -378,8 +365,8 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     let spacing = giParams.ddgiSpacing.xyz;
     let pitch = min(spacing.x, min(spacing.y, spacing.z));
     let offset = select(prev.nextOffset.xyz, vec3f(0.0), isDirty);
-    var closestFront = giParams.sunColor.w;
-    var closestBack = giParams.sunColor.w;
+    var closestFront = giParams.rayMeta.w;
+    var closestBack = giParams.rayMeta.w;
     var front = 0u;
     var back = 0u;
     var backs = 0u;
@@ -509,6 +496,21 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     ].join("\n");
   }
 
+  // The lights and environment uniform and the diffuse light of a traced surface.
+  const tracedSurfaceWGSL = (binding: number): string => [
+    (window as any).__gosx_scene3d_bvh_wgpu_api?.SCENE_WGSL || "",
+    `@group(1) @binding(${binding}) var<uniform> traced: GosxTraced;`,
+    "fn giSurfaceLight(P: vec3f, N: vec3f, albedo: vec3f) -> vec3f {",
+    "    var sum = vec3f(0.0);",
+    "    for (var i = 0u; i < traced.count.x; i += 1u) {",
+    "        let s = gosxTracedSample(i, P, vec2f(0.5));",
+    "        let ndl = max(dot(N, s.L), 0.0);",
+    "        if (ndl * dot(s.radiance, vec3f(1.0)) > 0.0 && !bvhTraceAnyHit(P + N * 0.01, s.L, 0.005, min(s.dist - 0.02, giParams.rayMeta.w))) { sum += s.radiance * ndl; }",
+    "    }",
+    "    return albedo * (sum / GI_PI + gosxTracedHemisphere(N));",
+    "}",
+  ].join("\n");
+
   function buildDDGITraceWGSL(): string {
     return [
       buildBVHPrefixWGSL(),
@@ -522,6 +524,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       "@group(1) @binding(5) var<storage, read> ddgiProbes: array<DDGIProbe>;",
       "@group(1) @binding(6) var<uniform> ddgiScroll: DDGIScrollParams;",
       "@group(1) @binding(7) var<storage, read> ddgiUpdateList: array<u32>;",
+      tracedSurfaceWGSL(8),
       "@compute @workgroup_size(64, 1, 1) fn ddgiTrace(@builtin(global_invocation_id) gid: vec3u) {",
       "    let raysPerProbe = max(giParams.ddgiGrid.w, 1u);",
       "    let totalProbes = giParams.ddgiGrid.x * giParams.ddgiGrid.y * giParams.ddgiGrid.z;",
@@ -550,9 +553,9 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       "    let probeOffset = select(probe.nextOffset.xyz, vec3f(0.0), isDirty);",
       "    let probePos = giParams.ddgiOrigin.xyz + (vec3f(logicalCoord) + probeOffset) * giParams.ddgiSpacing.xyz;",
       "    let rayDir = giFibonacciSphere(rayIdx, raysPerProbe, u32(giParams.cameraPos.w));",
-      "    let hit = bvhTraceStacklessClosest(probePos, rayDir, 0.01, giParams.sunColor.w);",
+      "    let hit = bvhTraceStacklessClosest(probePos, rayDir, 0.01, giParams.rayMeta.w);",
       "    var radiance = vec3f(0.0);",
-      "    var outDist = giParams.sunColor.w;",
+      "    var outDist = giParams.rayMeta.w;",
       "    if (hit.hit != 0u) {",
       "        let surf = bvhSampleSurface(hit, rayDir);",
       "        let mat = bvhMaterials[surf.materialIndex];",
@@ -561,20 +564,12 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       "        } else {",
       "            outDist = hit.t;",
       "            let hitPos = probePos + rayDir * hit.t;",
-      "            let sunL = normalize(giParams.sunDir.xyz);",
-      "            let ndl = max(dot(surf.normal, sunL), 0.0);",
-      "            var vis = 1.0;",
-      "            if (ndl > 0.001) {",
-      "                if (bvhTraceAnyHit(hitPos + surf.normal * 0.01, sunL, 0.005, giParams.sunColor.w)) { vis = 0.0; }",
-      "            }",
-      "            let direct = mat.baseColorOpacity.rgb * (giParams.sunColor.rgb * giParams.skyColor.w * ndl * vis / GI_PI);",
+      "            let direct = giSurfaceLight(hitPos, surf.normal, mat.baseColorOpacity.rgb);",
       "            let emissive = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
       "            let multiBounceIrr = ddgiSampleVolume(hitPos, surf.normal, -rayDir, prevIrradianceAtlas, prevDistanceAtlas, atlasSampler, giParams.ddgiOrigin.xyz, giParams.ddgiSpacing.xyz, giParams.ddgiGrid.xyz, giParams.ddgiSpacing.w, 0.05, giParams.atlasParams.x, giParams.atlasParams.y, ddgiScroll.scroll.xyz);",
       "            let safeBounce = min(max(multiBounceIrr.rgb * multiBounceIrr.w, vec3f(0.0)), vec3f(1.0));",
       "            radiance = direct + emissive + mat.baseColorOpacity.rgb * safeBounce * 0.65;",
       "        }",
-      "    } else {",
-      "        radiance = giSkyRadiance(rayDir, giParams);",
       "    }",
       "    ddgiRayResults[probeIdx * raysPerProbe + rayIdx] = vec4f(radiance, outDist);",
       "}",
@@ -733,6 +728,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       "@group(1) @binding(1) var depthTex: texture_depth_2d;",
       "@group(1) @binding(2) var normalTex: texture_2d<f32>;",
       "@group(1) @binding(3) var rcOut: texture_storage_2d<rgba16float, write>;",
+      tracedSurfaceWGSL(4),
       "fn rcIntervalRange(cascadeIdx: u32, baseLen: f32, branch: u32) -> vec2f {",
       "    let b = f32(max(branch, 2u));",
       "    let p0 = pow(b, f32(cascadeIdx));",
@@ -770,23 +766,18 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       "    let worldPos = giReconstructWorld(uv, depth, giParams.invViewProj);",
       "    let nrm = normalize(textureLoad(normalTex, screenPx, 0).xyz * 2.0 - 1.0);",
       "    let dir = rcDirectionFromIndex(dirIdx, dirs);",
-      "    let rng = rcIntervalRange(cIdx, giParams.sunDir.w, branch);",
+      "    let rng = rcIntervalRange(cIdx, giParams.intervalMeta.w, branch);",
       "    let origin = worldPos + nrm * 0.02;",
       "    let hit = bvhTraceStacklessClosest(origin, dir, max(0.005, rng.x), rng.y);",
       "    if (hit.hit != 0u) {",
       "        let surf = bvhSampleSurface(hit, dir);",
       "        let mat = bvhMaterials[surf.materialIndex];",
-      "        let sunL = normalize(giParams.sunDir.xyz);",
-      "        let ndl = max(dot(surf.normal, sunL), 0.0);",
       "        let hitP = origin + dir * hit.t;",
-      "        var vis = 1.0;",
-      "        if (ndl > 0.001 && bvhTraceAnyHit(hitP + surf.normal * 0.01, sunL, 0.005, giParams.sunColor.w)) { vis = 0.0; }",
-      "        let direct = mat.baseColorOpacity.rgb * (giParams.sunColor.rgb * giParams.skyColor.w * ndl * vis / GI_PI);",
+      "        let direct = giSurfaceLight(hitP, surf.normal, mat.baseColorOpacity.rgb);",
       "        let emis = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
       "        textureStore(rcOut, vec2i(gid.xy), vec4f(direct + emis, 0.0));",
       "    } else {",
-      "        let sky = select(vec3f(0.0), giSkyRadiance(dir, giParams), cIdx + 1u >= giParams.rcParams.x);",
-      "        textureStore(rcOut, vec2i(gid.xy), vec4f(sky, 1.0));",
+      "        textureStore(rcOut, vec2i(gid.xy), vec4f(0.0, 0.0, 0.0, 1.0));",
       "    }",
       "}",
     ].join("\n");
@@ -921,7 +912,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     "    if (wDDGI > 0.0) {",
     "        let sampleIrr = ddgiSampleVolume(worldPos, normal, viewDir, irrAtlas, distAtlas, linearSamp, giParams.ddgiOrigin.xyz, giParams.ddgiSpacing.xyz, giParams.ddgiGrid.xyz, giParams.ddgiSpacing.w, 0.05, giParams.atlasParams.x, giParams.atlasParams.y, ddgiScroll.scroll.xyz);",
     "        ddgiIrr = sampleIrr.rgb;",
-    "        if (sampleIrr.w < 1.0) { ddgiIrr = mix(giSkyRadiance(normal, giParams), ddgiIrr, sampleIrr.w); }",
+    "        if (sampleIrr.w < 1.0) { ddgiIrr *= sampleIrr.w; }",
     "    }",
     "    let wSum = max(wRC + wDDGI, 1e-4);",
     "    let combined = (rcIrr * wRC + ddgiIrr * wDDGI) / wSum;",
@@ -973,9 +964,9 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     "    cameraPos: vec4f,",       // xyz, frameIndex
     "    ssrSettings: vec4f,",     // x: maxDist, y: thickness, z: roughLimit, w: strength
     "    screenMeta: vec4f,",      // x: w, y: h, z: maxSteps, w: hizMipCount
-    "    skySun: vec4f,",          // rgb: skyColor, w: sunIntensity
-    "    sunDir: vec4f,",          // xyz: sunDir, w: indirectStrength
-    "    sunColor: vec4f,",        // rgb: sunColor, w: reserved
+    "    reserved0: vec4f,",
+    "    indirect: vec4f,",      // -, -, -, indirectStrength
+    "    reserved1: vec4f,",
     "    ddgiOrigin: vec4f,",      // xyz, hysteresis
     "    ddgiSpacing: vec4f,",     // xyz, normalBias
     "    ddgiGrid: vec4u,",        // nx, ny, nz, raysPerProbe
@@ -992,12 +983,6 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     "@group(0) @binding(8) var ssrOut: texture_storage_2d<rgba16float, write>;",
     "@group(0) @binding(9) var<storage, read> ddgiProbes: array<DDGIProbe>;",
     "@group(0) @binding(10) var<uniform> ddgiScroll: DDGIScrollParams;",
-    "fn giSSRSky(dir: vec3f) -> vec3f {",
-    "    let up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);",
-    "    let sky = mix(ssrParams.skySun.rgb * 0.25, ssrParams.skySun.rgb, pow(up, 0.65));",
-    "    let sunCos = max(dot(normalize(dir), normalize(ssrParams.sunDir.xyz)), 0.0);",
-    "    return sky + ssrParams.sunColor.rgb * ssrParams.skySun.w * pow(sunCos, 64.0) * 0.35;",
-    "}",
     "fn giProjectWorldUVZ(wp: vec3f) -> vec3f {",
     "    let clip = ssrParams.viewProj * vec4f(wp, 1.0);",
     "    if (clip.w <= 1e-5) { return vec3f(-1.0); }",
@@ -1027,7 +1012,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     "    let worldPos = giReconstructWorld(uv, depth, ssrParams.invViewProj);",
     "    let V = normalize(ssrParams.cameraPos.xyz - worldPos);",
     "    let R = normalize(reflect(-V, N));",
-    "    let iblFallback = giSSRSky(R);",
+    "    let iblFallback = vec3f(0.0);",
     "    var glossyFallback = iblFallback;",
     "    if (ssrParams.ddgiGrid.w > 0u) {",
     "        let ddgiFallback = ddgiSampleVolume(worldPos, R, V, irrAtlas, distAtlas, linearSamp, ssrParams.ddgiOrigin.xyz, ssrParams.ddgiSpacing.xyz, ssrParams.ddgiGrid.xyz, ssrParams.ddgiSpacing.w, 0.05, ssrParams.atlasParams.x, ssrParams.atlasParams.y, ddgiScroll.scroll.xyz);",
@@ -1102,9 +1087,9 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     "    cameraPos: vec4f,",
     "    ssrSettings: vec4f,",
     "    screenMeta: vec4f,",
-    "    skySun: vec4f,",
-    "    sunDir: vec4f,",
-    "    sunColor: vec4f,",
+    "    reserved0: vec4f,",
+    "    indirect: vec4f,",      // -, -, -, indirectStrength
+    "    reserved1: vec4f,",
     "    ddgiOrigin: vec4f,",
     "    ddgiSpacing: vec4f,",
     "    ddgiGrid: vec4u,",
@@ -1139,7 +1124,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     "    let albedo = textureLoad(albedoTex, px, 0).rgb;",
     "    let diffGI = textureLoad(giDiffuseTex, px, 0).rgb;",
     "    let specGI = textureLoad(ssrSpecTex, px, 0).rgb;",
-    "    let indirectStrength = max(compParams.sunDir.w, 0.0);",
+    "    let indirectStrength = max(compParams.indirect.w, 0.0);",
     "    let indirectColor = clamp((diffGI * albedo * (vec3f(1.0) - fresnel) + specGI * fresnel) * indirectStrength, vec3f(0.0), vec3f(64.0));",
     "    textureStore(hdrOutTex, px, vec4f(max(baseHDR.rgb + indirectColor, vec3f(0.0)), baseHDR.a));",
     "}",
@@ -1161,8 +1146,9 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
   function buildDDGIConfig(input?: Partial<GIDDGIConfig>): GIDDGIConfig {
     const src = input || {};
     const gd = src.gridDims || [8, 4, 8];
-    const orig = src.origin || [-12, -2, -12];
     const sp = src.probeSpacing || [3, 2, 3];
+    // Centred on the world origin, with one layer of probes below it.
+    const orig = src.origin || [-((gd[0] ?? 8) - 1) * (sp[0] ?? 3) / 2, -(sp[1] ?? 2), -((gd[2] ?? 8) - 1) * (sp[2] ?? 3) / 2];
     const scrolling = Boolean(src.scrolling);
     const defaultDivisor = scrolling ? 3 : 1;
     const rawDivisor = src.scrollUpdateDivisor != null ? Number(src.scrollUpdateDivisor) : defaultDivisor;
@@ -1178,7 +1164,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
         Math.max(2, Math.min(16, (gd[1] ?? 4) | 0)),
         Math.max(2, Math.min(32, (gd[2] ?? 8) | 0)),
       ],
-      origin: [orig[0] ?? -12, orig[1] ?? -2, orig[2] ?? -12],
+      origin: [orig[0], orig[1], orig[2]],
       probeSpacing: [Math.max(0.25, sp[0] ?? 3), Math.max(0.25, sp[1] ?? 2), Math.max(0.25, sp[2] ?? 3)],
       raysPerProbe: Math.max(16, Math.min(256, (src.raysPerProbe ?? 64) | 0)),
       irradianceProbeSize: Math.max(4, Math.min(16, (src.irradianceProbeSize ?? 8) | 0)),
@@ -1193,12 +1179,25 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     };
   }
 
+  // The documented spellings of GIConfig.Mode; anything else is reported once.
+  const GI_MODES: Record<string, string> = {
+    "": "hybrid", hybrid: "hybrid", "radiance-cascades+ddgi": "hybrid", ddgi: "ddgi",
+    "radiance-cascades": "rc", rc: "rc", cascades: "rc",
+  };
+  const unknownModes = new Set<string>();
+  function giMode(value: unknown): string {
+    const name = String(value || "").trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(GI_MODES, name)) return GI_MODES[name]!;
+    if (!unknownModes.has(name)) {
+      unknownModes.add(name);
+      console.warn(`[gosx] GI: unknown mode "${name}"; using "hybrid" (also "ddgi" and "radiance-cascades")`);
+    }
+    return "hybrid";
+  }
+
   function normalizeConfig(input?: GICreateOptions["config"]): GIConfig {
     const src = input || {};
-    const sky = src.skyColor || [0.35, 0.55, 0.9];
-    const sunD = src.sunDirection || [0.4, 0.85, 0.35];
-    const sunC = src.sunColor || [1.0, 0.96, 0.9];
-    const mode = String(src.mode || "hybrid").trim().toLowerCase();
+    const mode = giMode(src.mode);
     const cascadesSrc: Partial<GICascadeConfig> = { ...(src.cascades || {}) };
     if (src.cascadeCount != null && cascadesSrc.cascadeCount == null) cascadesSrc.cascadeCount = src.cascadeCount;
     if (mode === "ddgi") cascadesSrc.enabled = false;
@@ -1210,7 +1209,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     }
     if (src.raysPerProbe != null && ddgiSrc.raysPerProbe == null) ddgiSrc.raysPerProbe = src.raysPerProbe;
     if (src.hysteresis != null && ddgiSrc.hysteresis == null) ddgiSrc.hysteresis = src.hysteresis;
-    if (mode === "rc" || mode === "cascades") ddgiSrc.enabled = false;
+    if (mode === "rc") ddgiSrc.enabled = false;
 
     return {
       enabled: src.enabled !== false,
@@ -1218,7 +1217,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       width: Math.max(1, (src.width ?? 640) | 0),
       height: Math.max(1, (src.height ?? 360) | 0),
       rcWeight: Math.max(0, src.rcWeight ?? (mode === "ddgi" ? 0.0 : 0.55)),
-      ddgiWeight: Math.max(0, src.ddgiWeight ?? (mode === "rc" || mode === "cascades" ? 0.0 : 0.45)),
+      ddgiWeight: Math.max(0, src.ddgiWeight ?? (mode === "rc" ? 0.0 : 0.45)),
       indirectStrength: Math.max(0, src.indirectStrength ?? 1.0),
       ssrEnabled: src.ssrEnabled !== false,
       ssrRoughnessLimit: Math.max(0.05, Math.min(1.0, src.ssrRoughnessLimit ?? 0.65)),
@@ -1226,10 +1225,6 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       ssrMaxDistance: Math.max(0.5, src.ssrMaxDistance ?? 24.0),
       ssrThickness: Math.max(0.005, src.ssrThickness ?? 0.25),
       ssrStrength: Math.max(0, src.ssrStrength ?? 1.0),
-      skyColor: [sky[0] ?? 0.35, sky[1] ?? 0.55, sky[2] ?? 0.9],
-      sunDirection: [sunD[0] ?? 0.4, sunD[1] ?? 0.85, sunD[2] ?? 0.35],
-      sunColor: [sunC[0] ?? 1.0, sunC[1] ?? 0.96, sunC[2] ?? 0.9],
-      sunIntensity: Math.max(0, src.sunIntensity ?? 3.0),
       requireAlbedo: Boolean((src as any).requireAlbedo),
       nrcEnabled: Boolean((src as any).nrcEnabled),
       cascades: buildCascadeConfig(cascadesSrc),
@@ -1260,6 +1255,13 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       size: GI_UNIFORM_FLOATS * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+    // Lights and environment of the scene, as GosxTraced reads them.
+    const tracedBuffer = device.createBuffer({
+      label: prefix + "scene", size: (window as any).__gosx_scene3d_bvh_wgpu_api?.SCENE_BYTES || 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const tracedRes = { buffer: tracedBuffer };
+    let tracedHash = "";
     const cascadeUniformBuffers: any[] = [];
     for (let c = 0; cfg.cascades.enabled && c < cfg.cascades.cascadeCount; c++) {
       cascadeUniformBuffers.push(device.createBuffer({
@@ -1709,16 +1711,8 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       uniformF32[20] = cfg.width; uniformF32[21] = cfg.height;
       uniformF32[22] = cfg.cascades.enabled ? cfg.rcWeight : 0; uniformF32[23] = cfg.ddgi.enabled ? cfg.ddgiWeight : 0;
 
-      const sky = (frame && frame.skyColor) || cfg.skyColor;
-      uniformF32[24] = sky[0] ?? 0.35; uniformF32[25] = sky[1] ?? 0.55; uniformF32[26] = sky[2] ?? 0.9;
-      uniformF32[27] = frame && frame.sunIntensity != null ? frame.sunIntensity : cfg.sunIntensity;
-
-      const sunD = (frame && frame.sunDirection) || cfg.sunDirection;
-      uniformF32[28] = sunD[0] ?? 0.4; uniformF32[29] = sunD[1] ?? 0.85; uniformF32[30] = sunD[2] ?? 0.35;
       uniformF32[31] = cfg.cascades.intervalBase;
 
-      const sunC = (frame && frame.sunColor) || cfg.sunColor;
-      uniformF32[32] = sunC[0] ?? 1.0; uniformF32[33] = sunC[1] ?? 0.96; uniformF32[34] = sunC[2] ?? 0.9;
       uniformF32[35] = cfg.cascades.maxRayDistance;
 
       const activeDDGIOrigin = cfg.ddgi.scrolling ? ddgiOrigin : cfg.ddgi.origin;
@@ -1780,6 +1774,10 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     const update = (encoder: any, frame?: GIFrameInput): boolean => {
       if (disposed || !cfg.enabled || !encoder) return false;
       if (frame && frame.bvh) bvhHandle = frame.bvh;
+      if (frame && frame.scene && frame.scene.hash !== tracedHash) {
+        tracedHash = frame.scene.hash;
+        device.queue.writeBuffer(tracedBuffer, 0, frame.scene.data);
+      }
       prepare();
       const activeBVH = ensureBVHHandle();
       const transport = frame?.radianceTransport || opts?.radianceTransport;
@@ -1832,7 +1830,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
         const tracePipe = pipelines.ddgiTrace;
         const bvhBG = getBVHBindGroup(activeBVH, getLayout(tracePipe, 0));
         const ddgiParity = irrA === irrInitA ? "0" : "1";
-        const ddgiBG = getCachedBG("ddgi-trace:" + ddgiParity, getLayout(tracePipe, 1), [mainUBufRes, ddgiRayRes, irrA.view, distA.view, linearSampler, probeRes, ddgiScrollRes, ddgiUpdateListRes]);
+        const ddgiBG = getCachedBG("ddgi-trace:" + ddgiParity, getLayout(tracePipe, 1), [mainUBufRes, ddgiRayRes, irrA.view, distA.view, linearSampler, probeRes, ddgiScrollRes, ddgiUpdateListRes, tracedRes]);
         tracePass.setPipeline(tracePipe);
         tracePass.setBindGroup(0, bvhBG);
         tracePass.setBindGroup(1, ddgiBG);
@@ -1880,7 +1878,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
           const pipe = pipelines.rcTrace;
           pass.setPipeline(pipe);
           pass.setBindGroup(0, getBVHBindGroup(activeBVH, getLayout(pipe, 0)));
-          pass.setBindGroup(1, getCachedBG("rc-trace:" + c, getLayout(pipe, 1), [cascadeUBufRes[c]!, depthView, normalView, target.view]));
+          pass.setBindGroup(1, getCachedBG("rc-trace:" + c, getLayout(pipe, 1), [cascadeUBufRes[c]!, depthView, normalView, target.view, tracedRes]));
           const cw = target.tex.width || cfg.width;
           const ch = target.tex.height || cfg.height;
           pass.dispatchWorkgroups(Math.ceil(cw / 8), Math.ceil(ch / 8), 1);
@@ -1960,23 +1958,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
         && frame.sharedHiZWidth === cfg.width && frame.sharedHiZHeight === cfg.height
         ? Math.floor(frame.sharedHiZMipCount) : hizMipCount;
 
-      const sky = (frame && frame.skyColor) || cfg.skyColor;
-      ssrF32[44] = sky[0] ?? 0.35;
-      ssrF32[45] = sky[1] ?? 0.55;
-      ssrF32[46] = sky[2] ?? 0.9;
-      ssrF32[47] = frame && frame.sunIntensity != null ? frame.sunIntensity : cfg.sunIntensity;
-
-      const sunD = (frame && frame.sunDirection) || cfg.sunDirection;
-      ssrF32[48] = sunD[0] ?? 0.4;
-      ssrF32[49] = sunD[1] ?? 0.85;
-      ssrF32[50] = sunD[2] ?? 0.35;
       ssrF32[51] = frame && frame.indirectStrength != null ? frame.indirectStrength : cfg.indirectStrength;
-
-      const sunC = (frame && frame.sunColor) || cfg.sunColor;
-      ssrF32[52] = sunC[0] ?? 1.0;
-      ssrF32[53] = sunC[1] ?? 0.96;
-      ssrF32[54] = sunC[2] ?? 0.9;
-      ssrF32[55] = 0;
 
       const activeDDGIOrigin = cfg.ddgi.scrolling ? ddgiOrigin : cfg.ddgi.origin;
       ssrF32[56] = activeDDGIOrigin[0];
@@ -2151,6 +2133,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
         if (disposed) return;
         disposed = true;
         mainUniformBuffer.destroy?.();
+        tracedBuffer.destroy?.();
         ssrFullUniformBuffer.destroy?.();
         for (const b of cascadeUniformBuffers) b.destroy?.();
         ddgiRayBuffer.destroy?.();
@@ -2179,10 +2162,14 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     };
   }
 
+  // Frames the probes and cascades need after the scene changes.
+  const GI_SETTLE_FRAMES = 96;
   const deviceGIState = new WeakMap<object, {
     controller: GIController | null;
     bvhSync: any;
     configKey: string;
+    sceneKey?: string;
+    frames?: number;
   }>();
 
   function resolveGIOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
@@ -2221,10 +2208,6 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       ...rawCfg,
       width,
       height,
-      skyColor: rawCfg.skyColor || (env.sky && env.sky.color) || ctx.skyColor,
-      sunDirection: rawCfg.sunDirection || (env.sky && env.sky.sunDirection) || ctx.sunDirection,
-      sunColor: rawCfg.sunColor || (env.sky && env.sky.sunColor) || ctx.sunColor,
-      sunIntensity: rawCfg.sunIntensity ?? (env.sky && env.sky.sunIntensity) ?? ctx.sunIntensity,
     };
     const normCfg = normalizeConfig(mergedCfg);
     const cfgKey = [
@@ -2291,6 +2274,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       liveCfg.ssrRoughnessLimit = normCfg.ssrRoughnessLimit;
       liveCfg.ssrStrength = normCfg.ssrStrength;
       liveCfg.requireAlbedo = normCfg.requireAlbedo;
+      liveCfg.ddgi.hysteresis = normCfg.ddgi.hysteresis;
     }
 
     const ownEncoder = !ctx.encoder;
@@ -2302,6 +2286,7 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       cameraPos: ctx.cameraPos,
       frameIndex: ctx.frameIndex,
       bvh: activeBVH,
+      scene: bvhApi?.scene?.({ ...ctx.bundle, environment: env }, ctx.lights || ctx.bundle?.lights),
       depthView: ctx.depthView,
       sharedHiZView: ctx.sharedHiZView,
       sharedHiZMipCount: ctx.sharedHiZMipCount,
@@ -2314,10 +2299,6 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       indirectStrength: normCfg.indirectStrength,
       ssrEnabled: normCfg.ssrEnabled,
       ssrRoughnessLimit: normCfg.ssrRoughnessLimit,
-      skyColor: mergedCfg.skyColor,
-      sunDirection: mergedCfg.sunDirection,
-      sunColor: mergedCfg.sunColor,
-      sunIntensity: mergedCfg.sunIntensity,
       geometryHash: bvhSyncStats ? bvhSyncStats.geometryHash : ctx.geometryHash,
       radianceTransport: ctx.radianceTransport || rawCfg.radianceTransport,
       radianceQueries: ctx.radianceQueries,
@@ -2337,8 +2318,13 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       device.queue.submit([encoder.finish()]);
     }
 
+    const sceneKey = `${cfgKey}|${frameInput.scene?.hash}|${frameInput.geometryHash}|${activeBVH?.getDirtyEpoch?.()}`;
+    state.frames = sceneKey === state.sceneKey ? (state.frames || 0) + 1 : 1;
+    state.sceneKey = sceneKey;
+
     return {
       rendered,
+      converged: state.frames >= GI_SETTLE_FRAMES,
       controller: state.controller,
       bvhSync: state.bvhSync,
       bvhStats: bvhSyncStats,

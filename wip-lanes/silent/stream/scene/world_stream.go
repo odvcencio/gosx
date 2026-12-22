@@ -47,14 +47,30 @@ const (
 	WorldStreamLODCulled   WorldStreamLODTier = "culled"
 )
 
-// FloatingOriginConfig configures 64-bit camera-relative floating-origin rebasing.
+// FloatingOriginConfig draws a scene relative to an origin that follows the
+// camera, so a world far from (0,0,0) keeps its precision in the 32-bit floats
+// of the GPU. Coordinates in the scene stay world coordinates. A model keeps the
+// precision of its own placement, about 1 cm at 100 km.
 type FloatingOriginConfig struct {
-	Enabled        bool    `json:"enabled,omitempty"`
-	CellSize       float64 `json:"cellSize,omitempty"`
-	ShiftThreshold float64 `json:"shiftThreshold,omitempty"`
-	Hysteresis     float64 `json:"hysteresis,omitempty"`
-	SnapToCell     bool    `json:"snapToCell,omitempty"`
-	SnapStep       float64 `json:"snapStep,omitempty"`
+	// Enabled turns rebasing on. Default false.
+	Enabled bool `json:"enabled,omitempty"`
+	// CellSize is the edge in meters of the cell the origin is stored against.
+	// Zero or less means 512.
+	CellSize float64 `json:"cellSize,omitempty"`
+	// ShiftThreshold is the distance in meters, per axis, that the camera moves
+	// from the origin before the origin moves. In a scene, 0 (unset) and less
+	// mean 1024, and [Zero] asks for 0.
+	ShiftThreshold float64 `json:"shiftThreshold"`
+	// Hysteresis is added to ShiftThreshold so that a camera at the boundary
+	// does not move the origin back and forth. In a scene, 0 (unset) and less
+	// mean 128, and [Zero] asks for 0.
+	Hysteresis float64 `json:"hysteresis"`
+	// SnapToCell moves the origin only to multiples of SnapStep. Default false;
+	// [DefaultFloatingOriginConfig] sets it.
+	SnapToCell bool `json:"snapToCell"`
+	// SnapStep is that multiple in meters. Zero means CellSize when SnapToCell
+	// is set.
+	SnapStep float64 `json:"snapStep,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into 64-bit floating-origin rebasing.
@@ -96,17 +112,40 @@ func (cfg FloatingOriginConfig) Normalized() FloatingOriginConfig {
 	return out
 }
 
-// WorldStreamConfig configures lazy cell streaming, HLOD, and octahedral impostor tiers.
+// WorldStreamConfig streams a world that was partitioned into cells by
+// assetpipe/worldstream. The browser loads the cells near the camera and draws
+// each one in full (the models of its objects), farther as its HLOD proxy mesh,
+// and farther again as impostor billboards. Raise the camera's Far (default
+// 128) to see as far as the distances here.
 type WorldStreamConfig struct {
-	Enabled          bool                 `json:"enabled,omitempty"`
-	ManifestURI      string               `json:"manifestUri,omitempty"`
-	CellSize         float64              `json:"cellSize,omitempty"`
-	LoadRadius       float64              `json:"loadRadius,omitempty"`
-	UnloadRadius     float64              `json:"unloadRadius,omitempty"`
-	HLODDistance     float64              `json:"hlodDistance,omitempty"`
-	ImpostorDistance float64              `json:"impostorDistance,omitempty"`
-	MaxResidentCells int                  `json:"maxResidentCells,omitempty"`
-	FloatingOrigin   FloatingOriginConfig `json:"floatingOrigin,omitzero"`
+	// Enabled turns streaming on. Default false.
+	Enabled bool `json:"enabled,omitempty"`
+	// ManifestURI is the address of the world manifest, as JSON or in the binary
+	// form of worldstream.MarshalManifestBinary. Without it nothing streams.
+	ManifestURI string `json:"manifestUri,omitempty"`
+	// CellSize is the cell edge in meters that the manifest was built with; the
+	// manifest's own value places the cells. A cell changes its form only after
+	// the camera passes a distance by 5% of CellSize. It is also the default
+	// FloatingOrigin.CellSize. Zero or less means 512.
+	CellSize float64 `json:"cellSize,omitempty"`
+	// LoadRadius is the distance in meters within which cells load. Zero or less
+	// means 2048.
+	LoadRadius float64 `json:"loadRadius,omitempty"`
+	// UnloadRadius is the distance beyond which a loaded cell is dropped. A value
+	// below LoadRadius means LoadRadius plus CellSize.
+	UnloadRadius float64 `json:"unloadRadius,omitempty"`
+	// HLODDistance is the distance beyond which a cell draws its proxy mesh. It
+	// overrides the manifest. Zero or less means 512.
+	HLODDistance float64 `json:"hlodDistance,omitempty"`
+	// ImpostorDistance is the distance beyond which a cell draws billboards. It
+	// overrides the manifest. A value below HLODDistance means the larger of
+	// HLODDistance and 1536.
+	ImpostorDistance float64 `json:"impostorDistance,omitempty"`
+	// MaxResidentCells bounds the cells held at once; the nearest are kept. Zero
+	// or less means 128.
+	MaxResidentCells int `json:"maxResidentCells,omitempty"`
+	// FloatingOrigin is used when Environment.FloatingOrigin is not enabled.
+	FloatingOrigin FloatingOriginConfig `json:"floatingOrigin,omitzero"`
 }
 
 // IsEnabled reports whether c explicitly opts into lazy world cell streaming.

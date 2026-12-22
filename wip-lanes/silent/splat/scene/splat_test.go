@@ -1,6 +1,8 @@
 package scene
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +18,7 @@ func TestSplatValidationAndLowering(t *testing.T) {
 		{UpAxis: "y"},
 		{Src: "cloud.ply", UpAxis: "x"},
 		{Src: "cloud.ply", SHDegree: 4},
+		{Src: "cloud.ply", SHDegree: -2},
 		{Src: "cloud.ply", Opacity: -1},
 		{Src: "cloud.ply", PointScale: -1},
 	} {
@@ -71,5 +74,33 @@ func TestSplatRelightModelAndLazyChunk(t *testing.T) {
 	mix = 1.2
 	if ValidateSplat(*node.Splat) == nil {
 		t.Fatal("invalid intrinsic mix accepted")
+	}
+}
+
+func TestSplatSettingsArrive(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		splat SplatIR
+		want  string
+	}{
+		{"opacity zero", SplatIR{Opacity: Zero}, `"opacity":1e-30`},
+		{"point scale zero", SplatIR{PointScale: Zero}, `"pointScale":1e-30`},
+		{"degree zero", SplatIR{SHDegree: SplatSHNone}, `"shDegree":-1`},
+		{"parent", SplatIR{ParentNode: "turntable"}, `"parentNode":"turntable"`},
+		{"clip", SplatIR{ClipMin: &[3]float64{0, -1, 0}}, `"clipMin":[0,-1,0]`},
+		{"poisson ratio zero", SplatIR{Deformable: &SplatDeformConfig{PoissonRatio: Zero}}, `"poissonRatio":1e-30`},
+		{"floor at zero", SplatIR{Deformable: &SplatDeformConfig{FloorY: Zero}}, `"floorY":1e-30`},
+	} {
+		c.splat.ID, c.splat.Src = "s", "s.ply"
+		raw, err := json.Marshal(Props{Splats: []SplatIR{c.splat}}.SceneIR())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), c.want) {
+			t.Errorf("%s: %s is missing from %s", c.name, c.want, raw)
+		}
+		if err := ValidateSplat(*splatToIRNode(c.splat).Splat); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
 	}
 }

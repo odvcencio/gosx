@@ -8,8 +8,8 @@
 // The first pass keeps the nearest depth, the second the triangle at that depth.
 //
 // Coverage follows the hardware's rules, or a pixel on an edge that a hardware
-// and a software triangle share belongs to neither: vertices snap to 1/256 of a
-// pixel, edge tests are exact integers, a sample on an edge belongs to the
+// and a software triangle share belongs to neither: vertices snap to the
+// hardware's sub-pixel grid, edge tests are exact integers, a sample on an edge belongs to the
 // triangle whose top or left edge it is, and samples sit at the standard
 // multisample positions. Both buffers hold one word per sample.
 
@@ -95,7 +95,7 @@ struct RasterTriangle {
 struct RasterParams {
   viewport: vec2u,
   triangleCount: u32,
-  _padding: u32,
+  coarse: u32, // bits of 1/256 pixel that the hardware drops when it snaps
 };
 `;
 
@@ -110,7 +110,9 @@ const rasterBody = (useF16: boolean, samples: number): string => `${RASTER_DECLA
 @group(0) @binding(1) var<storage, read_write> depthBuffer: array<atomic<u32>>;
 @group(0) @binding(2) var<uniform> params: RasterParams;
 @group(0) @binding(3) var<storage, read_write> visBuffer: array<atomic<u32>>;
-fn snap(p: vec2f) -> vec2i { return vec2i(floor(p * 256.0 + vec2f(0.5))); }
+fn snap(p: vec2f) -> vec2i {
+  return vec2i(floor(p * f32(256u >> params.coarse) + vec2f(0.5))) << vec2u(params.coarse);
+}
 // Exact for a triangle under 181 pixels wide: the products may wrap, their
 // difference does not. The cull pass lists no larger meshlet.
 fn edge(a: vec2i, b: vec2i, p: vec2i) -> i32 {
@@ -231,6 +233,41 @@ export const WGSL_SW_RASTER_SUBGROUPS = generateSWRasterWGSL({ subgroups: true }
 export const WGSL_SW_RASTER_F16 = generateSWRasterWGSL({ f16: true });
 export const WGSL_SW_RASTER_SUBGROUPS_F16 = generateSWRasterWGSL({ subgroups: true, f16: true });
 
+const coarseness = new WeakMap<object, Promise<number>>();
+
+// Most GPUs snap vertices to 1/256 of a pixel; SwiftShader and some mobile ones
+// to 1/16. WebGPU does not say which, so draw one pixel with an edge 1/64 past
+// its centre: it is covered only if that edge snapped back onto the centre.
+function probeCoarseness(device: any): Promise<number> {
+  let result = coarseness.get(device);
+  if (result) return result;
+  result = (async () => {
+    const module = device.createShaderModule({ label: "gosx-sw-raster-probe", code: `
+@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(array<vec2f, 3>(vec2f(0.03125, -3.0), vec2f(5.0, 0.0), vec2f(0.03125, 3.0))[i], 0.0, 1.0);
+}
+@fragment fn f() -> @location(0) vec4f { return vec4f(1.0); }` });
+    const pipeline = device.createRenderPipeline({ label: "gosx-sw-raster-probe", layout: "auto",
+      vertex: { module, entryPoint: "v" }, fragment: { module, entryPoint: "f", targets: [{ format: "rgba8unorm" }] } });
+    const texture = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: 0x01 | 0x10 }); // copy source, attachment
+    const readback = device.createBuffer({ label: "gosx-sw-raster-probe", size: 256, usage: 0x01 | BUFFER_COPY_DST }); // map read
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: "clear", storeOp: "store" }] });
+    pass.setPipeline(pipeline);
+    pass.draw(3);
+    pass.end();
+    encoder.copyTextureToBuffer({ texture }, { buffer: readback, bytesPerRow: 256 }, [1, 1]);
+    device.queue.submit([encoder.finish()]);
+    await readback.mapAsync(1); // read
+    const covered = new Uint8Array(readback.getMappedRange())[0]! > 0;
+    readback.destroy();
+    texture.destroy();
+    return covered ? 4 : 0;
+  })().catch(() => 0); // a lost device draws nothing anyway
+  coarseness.set(device, result);
+  return result;
+}
+
 const BUFFER_COPY_DST = 0x08;
 const BUFFER_UNIFORM = 0x40;
 
@@ -271,11 +308,20 @@ export function createSWRasterWGPUController(
   let mergePipeline: { getBindGroupLayout(index: number): unknown } | null = null;
   let mergeGroup: unknown = null;
   let destroyed = false;
+  let coarse = 0;
+  let listed = 0;
   const writeParams = (count: number): void => {
-    const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
-    device.queue.writeBuffer(paramsBuffer, 0, new Uint32Array([options.width, options.height, safeCount, 0]));
+    listed = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    device.queue.writeBuffer(paramsBuffer, 0, new Uint32Array([options.width, options.height, listed, coarse]));
   };
   writeParams(options.triangleCount);
+  if ("createCommandEncoder" in device) {
+    void probeCoarseness(device).then((bits) => {
+      if (destroyed || bits === coarse) return;
+      coarse = bits;
+      writeParams(listed);
+    });
+  }
   return {
     shader,
     pipeline: depthPipeline,

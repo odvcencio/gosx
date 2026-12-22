@@ -144,6 +144,10 @@ fn particleFragment(input: VertexOutput) -> @location(0) vec4f {
 }
 `;
 
+// Each coarser level of the streak counts this much more. Its texels are larger,
+// so a small highlight's light thins out as it spreads; this keeps its far parts.
+const SELENA_STREAK_GAIN = 2;
+
 export const SELENA_POST_CINEMATIC_WGSL = /* wgsl */ `
 struct PostUniforms {
   resolution: vec2f,
@@ -156,14 +160,17 @@ struct PostUniforms {
   depthFade: f32,
   linearOutput: f32,
   glowLevels: f32,
-  streakLevels: f32,
+  streakWeight: f32,
 };
 @group(0) @binding(0) var sceneColor: texture_2d<f32>;
 @group(0) @binding(1) var sceneDepth: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> post: PostUniforms;
 @group(0) @binding(3) var glowSum: texture_2d<f32>;
-@group(0) @binding(4) var streakSum: texture_2d<f32>;
+@group(0) @binding(4) var streakNear: texture_2d<f32>;
 @group(0) @binding(5) var linearClamp: sampler;
+// The coarse levels of the streak twice over: as fine lines, and blurred vertically.
+@group(0) @binding(6) var streakLines: texture_2d<f32>;
+@group(0) @binding(7) var streakSoft: texture_2d<f32>;
 struct FullscreenOutput {
   @builtin(position) clipPosition: vec4f,
 };
@@ -207,6 +214,19 @@ fn interleavedGradientNoise(pixel: vec2f, time: f32) -> f32 {
 fn glowAt(uv: vec2f) -> vec3f {
   return textureSampleLevel(glowSum, linearClamp, uv, 0.0).rgb;
 }
+// The coarse levels around a point given in the first level's texels.
+fn streakFar(far: texture_2d<f32>, texel: vec2f, height: f32, spread: f32) -> vec3f {
+  let size = vec2f(textureDimensions(far));
+  let uv = vec2f(texel.x * 0.25 / size.x, texel.y / height);
+  var sum = vec3f(0.0);
+  for (var x = -1; x <= 1; x++) {
+    let across = uv.x + f32(x) / size.x;
+    let pair = textureSampleLevel(far, linearClamp, vec2f(across, uv.y - spread / size.y), 0.0).rgb
+      + textureSampleLevel(far, linearClamp, vec2f(across, uv.y + spread / size.y), 0.0).rgb;
+    sum += pair * select(0.125, 0.25, x == 0);
+  }
+  return sum * ${SELENA_STREAK_GAIN}.0;
+}
 @fragment
 fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0) vec4f {
   let colorSize = vec2i(textureDimensions(sceneColor));
@@ -216,7 +236,8 @@ fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0)
   let depthValue = textureLoad(sceneDepth, depthPixel, 0).r;
   let centerTexel = textureLoad(sceneColor, pixel, 0);
   let center = centerTexel.rgb;
-  // The glow is at half resolution and the streak at an eighth of the width, half the height.
+  // The glow and the near part of the streak are at half the height; the streak
+  // starts at an eighth of the width.
   let glowStep = vec2f(0.5) / vec2f(textureDimensions(glowSum));
   let glowUV = fragmentPosition.xy * glowStep;
   let glowTopLeft = glowAt(glowUV + vec2f(-glowStep.x, -glowStep.y));
@@ -225,14 +246,21 @@ fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0)
   let glowBottomRight = glowAt(glowUV + vec2f(glowStep.x, glowStep.y));
   let bloom = (glowTopLeft + glowTopRight + glowBottomLeft + glowBottomRight) * 0.25 / post.glowLevels;
   let warmHalation = bloom * vec3f(0.34, 0.075, 0.022);
-  let streakSize = vec2f(textureDimensions(streakSum));
-  let streakUV = fragmentPosition.xy * vec2f(0.125, 0.5) / streakSize;
+  let streakSize = vec2f(textureDimensions(streakNear));
+  let streakTexel = fragmentPosition.xy * vec2f(0.125, 0.5);
+  let streakUV = streakTexel / streakSize;
   let streakStep = vec2f(1.0 / streakSize.x, 0.0);
-  let streakGlow = textureSampleLevel(streakSum, linearClamp, streakUV - streakStep, 0.0).rgb * 0.25
-    + textureSampleLevel(streakSum, linearClamp, streakUV, 0.0).rgb * 0.5
-    + textureSampleLevel(streakSum, linearClamp, streakUV + streakStep, 0.0).rgb * 0.25;
-  let streakEnergy = dot(streakGlow, vec3f(0.2126, 0.7152, 0.0722)) / post.streakLevels;
-  let anamorphicStreak = vec3f(0.34, 0.38, 0.44) * streakEnergy;
+  let near = textureSampleLevel(streakNear, linearClamp, streakUV - streakStep, 0.0).rgb * 0.25
+    + textureSampleLevel(streakNear, linearClamp, streakUV, 0.0).rgb * 0.5
+    + textureSampleLevel(streakNear, linearClamp, streakUV + streakStep, 0.0).rgb * 0.25;
+  let luma = vec3f(0.2126, 0.7152, 0.0722);
+  let soft = dot(near + streakFar(streakSoft, streakTexel, streakSize.y, 0.75), luma) / post.streakWeight;
+  let line = dot(near + streakFar(streakLines, streakTexel, streakSize.y, 0.5), luma) / post.streakWeight;
+  // A highlight that is low against the blur keeps its line: there the line is
+  // far brighter than the blurred light. Beside a tall one it is at most twice
+  // as bright, at the height of an edge, so only the soft light is left and no bar.
+  let streakEnergy = soft + max(line - 2.0 * soft, 0.0);
+  let anamorphicStreak = vec3f(0.44, 0.49, 0.57) * streakEnergy;
   let lit = center + (bloom + warmHalation + anamorphicStreak) * post.bloomStrength;
   let centered = fragmentPosition.xy / max(post.resolution, vec2f(1.0)) - vec2f(0.5);
   // A lens fringe grows from nothing at the centre. The offset is 1 at the middle
@@ -258,7 +286,8 @@ fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0)
 
 // The glow and the streak of the cinematic pass. Light above 1 is averaged down
 // into ever smaller textures and added back up, so that it falls off smoothly at
-// any size. The glow halves both sides each step; the streak quarters the width.
+// any size. The glow halves both sides each step. The streak quarters the width,
+// and keeps two heights: one for thin lines and one for soft light.
 export const SELENA_POST_BLOOM_WGSL = /* wgsl */ `
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var linearClamp: sampler;
@@ -294,15 +323,28 @@ fn glowUpFragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
 fn streakRow(texel: vec2f, y: f32) -> vec3f {
   return (at(texel, -0.9286, y) + at(texel, 0.9286, y)) * 0.35 + (at(texel, -2.8333, y) + at(texel, 2.8333, y)) * 0.15;
 }
+// The first level keeps the height, so that a dot's streak stays thin near it.
+@fragment
+fn streakFirstFragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  return vec4f(streakRow(position.xy * vec2f(4.0, 1.0), 0.0), 1.0);
+}
+// The rows of the source that one row of the destination covers.
+override rowStep: f32 = 2.0;
 @fragment
 fn streakDownFragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let texel = position.xy * vec2f(4.0, 1.0);
-  return vec4f((streakRow(texel, -0.5) + streakRow(texel, 0.5)) * 0.5, 1.0);
+  let texel = position.xy * vec2f(4.0, rowStep);
+  let quarter = rowStep * 0.25;
+  return vec4f((streakRow(texel, -1.5 * quarter) + streakRow(texel, -0.5 * quarter)
+    + streakRow(texel, 0.5 * quarter) + streakRow(texel, 1.5 * quarter)) * 0.25, 1.0);
+}
+// Reads are spread in both directions, so that a coarse level leaves no corners.
+fn streakColumn(texel: vec2f, x: f32) -> vec3f {
+  return (at(texel, x, -0.5) + at(texel, x, 0.5)) * 0.5;
 }
 @fragment
 fn streakUpFragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let texel = position.xy * vec2f(0.25, 1.0);
-  return vec4f(at(texel, -1.0, 0.0) * 0.25 + at(texel, 0.0, 0.0) * 0.5 + at(texel, 1.0, 0.0) * 0.25, 1.0);
+  let texel = position.xy * vec2f(0.25, 1.0 / rowStep);
+  return vec4f((streakColumn(texel, -1.0) * 0.25 + streakColumn(texel, 0.0) * 0.5 + streakColumn(texel, 1.0) * 0.25) * ${SELENA_STREAK_GAIN}.0, 1.0);
 }
 `;
 
@@ -724,14 +766,24 @@ function postUniformDefaults(width: number, height: number): Float32Array {
 function createSelenaBloom(gpu: SelenaDevice, width: number, height: number, format: string, sampler: unknown) {
   const half: [number, number] = [Math.ceil(width / 2), Math.ceil(height / 2)];
   // The glow's smallest level is about 8 to 16 texels high whatever the
-  // resolution, so its reach is a fixed share of the picture. So is the streak's.
+  // resolution, so its reach is a fixed share of the picture.
   const glowSizes = [half];
   while (glowSizes.length < 8 && Math.min(...glowSizes.at(-1)!) >= 16) {
     const [w, h] = glowSizes.at(-1)!;
     glowSizes.push([Math.ceil(w / 2), Math.ceil(h / 2)]);
   }
-  const streakSizes: [number, number][] = [[Math.ceil(half[0] / 4), half[1]]];
-  while (streakSizes.at(-1)![0] > 12) streakSizes.push([Math.ceil(streakSizes.at(-1)![0] / 4), half[1]]);
+  // The streak's levels end when 12 texels wide or less, two at least. The thin
+  // lines halve their height each level. The soft light's height falls evenly to
+  // that of the glow's smallest level, so that its blur is as wide as the glow's.
+  const streakWidths = [Math.ceil(half[0] / 4)];
+  do streakWidths.push(Math.ceil(streakWidths.at(-1)! / 4)); while (streakWidths.at(-1)! > 12);
+  const lineSizes: [number, number][] = [[streakWidths[0]!, half[1]]];
+  for (const w of streakWidths.slice(1)) lineSizes.push([w, Math.ceil(lineSizes.at(-1)![1] / 2)]);
+  const lowest = glowSizes.at(-1)![1] / half[1];
+  const softSizes = streakWidths.map((w, level): [number, number] => [w, Math.max(1, Math.round(half[1] * lowest ** (level / (streakWidths.length - 1))))]).slice(1);
+  // What the streak's levels add up to, so that more of them on a larger
+  // picture do not brighten it.
+  const streakWeight = streakWidths.reduce((sum, _, level) => sum + SELENA_STREAK_GAIN ** level, 0);
   const textures: SelenaTexture[] = [];
   const views = (name: string, sizes: [number, number][]) => sizes.map(([w, h], level) => {
     const texture = gpu.createTexture({ label: `selena-bloom-${name}-${level}`, size: { width: w, height: h, depthOrArrayLayers: 1 }, format, usage: TEXTURE_BINDING | RENDER_ATTACHMENT });
@@ -739,21 +791,34 @@ function createSelenaBloom(gpu: SelenaDevice, width: number, height: number, for
     return texture.createView();
   });
   const glow = views("glow", glowSizes);
-  const streak = views("streak", streakSizes);
+  const lines = views("streak", lineSizes);
+  const soft = views("streak-soft", softSizes);
   const module = gpu.createShaderModule({ label: "selena-bloom-shader", code: SELENA_POST_BLOOM_WGSL });
   const add = { srcFactor: "one", dstFactor: "one", operation: "add" };
-  const pipeline = (entryPoint: string, blend?: object) => gpu.createRenderPipeline({
+  const pipeline = (entryPoint: string, blend?: object, constants?: Record<string, number>) => gpu.createRenderPipeline({
     label: `selena-bloom-${entryPoint}`,
     layout: "auto",
     vertex: { module, entryPoint: "fullscreenVertex" },
-    fragment: { module, entryPoint, targets: [{ format, ...(blend ? { blend } : {}) }] },
+    fragment: { module, entryPoint, targets: [{ format, ...(blend ? { blend } : {}) }], ...(constants ? { constants } : {}) },
     primitive: { topology: "triangle-list" },
   });
   const bright = pipeline("brightFragment");
   const glowDown = pipeline("glowDownFragment");
   const glowUp = pipeline("glowUpFragment", { color: add, alpha: add });
-  const streakDown = pipeline("streakDownFragment");
-  const streakUp = pipeline("streakUpFragment", { color: add, alpha: add });
+  const streakFirst = pipeline("streakFirstFragment");
+  // Each level of the streak but the first is read from the one above it.
+  const chains = [lines, [lines[0]!, ...soft]].map((views, chain) => {
+    const sizes = chain === 0 ? lineSizes : [lineSizes[0]!, ...softSizes];
+    return views.slice(1).map((view, index) => {
+      const rowStep = sizes[index]![1] / sizes[index + 1]![1];
+      return {
+        above: views[index]!,
+        view,
+        down: pipeline("streakDownFragment", undefined, { rowStep }),
+        up: pipeline("streakUpFragment", { color: add, alpha: add }, { rowStep }),
+      };
+    });
+  });
   const groups = new Map<SelenaPipeline, WeakMap<object, unknown>>();
   const run = (encoder: SelenaCommandEncoder, using: SelenaPipeline, source: SelenaTextureView, destination: SelenaTextureView, loadOp = "clear"): void => {
     let cache = groups.get(using);
@@ -770,17 +835,19 @@ function createSelenaBloom(gpu: SelenaDevice, width: number, height: number, for
     pass.end();
   };
   return {
-    levels: [glow.length, streak.length] as const,
-    bytes: [...glowSizes, ...streakSizes].reduce((sum, [w, h]) => sum + w * h * 8, 0),
-    // Returns the textures that hold the sums of all levels.
-    render(encoder: SelenaCommandEncoder, source: SelenaTextureView): [SelenaTextureView, SelenaTextureView] {
+    levels: [glow.length, streakWeight] as const,
+    bytes: [...glowSizes, ...lineSizes, ...softSizes].reduce((sum, [w, h]) => sum + w * h * 8, 0),
+    // Returns the textures that hold the sums of the glow's and the streak's levels.
+    render(encoder: SelenaCommandEncoder, source: SelenaTextureView): [SelenaTextureView, SelenaTextureView, SelenaTextureView, SelenaTextureView] {
       run(encoder, bright, source, glow[0]!);
       // The streak starts from the bright image, before the glow is added to it.
-      streak.forEach((view, level) => run(encoder, streakDown, level ? streak[level - 1]! : glow[0]!, view));
+      run(encoder, streakFirst, glow[0]!, lines[0]!);
+      for (const chain of chains) for (const level of chain) run(encoder, level.down, level.above, level.view);
       for (let level = 1; level < glow.length; level++) run(encoder, glowDown, glow[level - 1]!, glow[level]!);
       for (let level = glow.length - 2; level >= 0; level--) run(encoder, glowUp, glow[level + 1]!, glow[level]!, "load");
-      for (let level = streak.length - 2; level >= 0; level--) run(encoder, streakUp, streak[level + 1]!, streak[level]!, "load");
-      return [glow[0]!, streak[0]!];
+      // The first level stays apart: the cinematic pass adds it to both sums.
+      for (const chain of chains) for (let level = chain.length - 1; level > 0; level--) run(encoder, chain[level]!.up, chain[level]!.view, chain[level]!.above, "load");
+      return [glow[0]!, lines[0]!, lines[1]!, soft[0]!];
     },
     dispose(): void { for (const texture of textures) texture.destroy?.(); },
   };
@@ -848,6 +915,9 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
   const passRuntimes: PostPassRuntime[] = passes.map((pass, index) => {
     const uniforms = postUniformDefaults(width, height);
     uniforms[9] = 1;
+    // Each pass blooms the light of the one before it. Default passes share the
+    // default strength, so that more of them do not mean more glow.
+    if (!desc.passes) uniforms[3] = uniforms[3]! / passes.length;
     for (const [name, value] of Object.entries(pass.params ?? {})) setUniformValue(uniforms, POST_UNIFORM_SLOTS, name, value, "post");
     const uniformBuffer = gpu.createBuffer({
       label: `${label}-pass-${index}-uniforms`,
@@ -880,10 +950,10 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
       const destination = destinationIndex === SCENE_TARGET ? sceneView : views[destinationIndex]!;
       const cached = groups[index]!;
       // Without bloom the pass reads the source in its place and multiplies it by 0.
-      let glow = sourceView, streak = sourceView;
+      let glow = sourceView, near = sourceView, lines = sourceView, soft = sourceView;
       if (passRuntime.uniforms[3] !== 0) {
         if (!bloom) bloom = createSelenaBloom(gpu, width, height, format, sampler);
-        [glow, streak] = bloom.render(encoder, sourceView);
+        [glow, near, lines, soft] = bloom.render(encoder, sourceView);
         if (passRuntime.uniforms[10] !== bloom.levels[0]) {
           passRuntime.uniforms.set(bloom.levels, 10);
           gpu.queue.writeBuffer(passRuntime.uniformBuffer, 40, passRuntime.uniforms.subarray(10, 12));
@@ -898,8 +968,10 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
             { binding: 1, resource: chosenDepth },
             { binding: 2, resource: { buffer: passRuntime.uniformBuffer } },
             { binding: 3, resource: glow },
-            { binding: 4, resource: streak },
+            { binding: 4, resource: near },
             { binding: 5, resource: sampler },
+            { binding: 6, resource: lines },
+            { binding: 7, resource: soft },
           ],
         });
         cached.source = sourceView;

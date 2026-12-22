@@ -85,7 +85,9 @@ type OrthographicCamera struct {
 
 // Environment describes scene-wide ambient, hemisphere, and image-based lighting.
 type Environment struct {
-	AmbientColor     string
+	AmbientColor string
+	// AmbientIntensity, SkyIntensity and GroundIntensity are the strengths of
+	// the three scene-wide lights, with no upper limit. Unset (0) is no light.
 	AmbientIntensity float64
 	SkyColor         string
 	SkyIntensity     float64
@@ -109,10 +111,14 @@ type Environment struct {
 	// Terrain is the heightmap ground surface. See terrain.go.
 	Terrain *Terrain
 	// Wind is the shared wind field vegetation sways under. See wind.go.
-	Wind         *Wind
+	Wind *Wind
+	// EnvIntensity scales image-based lighting, with no upper limit. Unset (0)
+	// means 1; scene.Zero switches it off.
 	EnvIntensity float64
 	EnvRotation  float64
-	Exposure     float64
+	// Exposure scales the picture before tone mapping, with no upper limit.
+	// Unset (0) means 1; scene.Zero is black.
+	Exposure float64
 	// AutoExposure adapts exposure to the scene's brightness over time. Nil
 	// keeps Exposure fixed. See exposure.go.
 	AutoExposure *AutoExposure
@@ -1011,42 +1017,44 @@ type WaterSystem struct {
 	Refraction                  bool
 	Paused                      bool
 	FollowCamera                bool
-	LightDirection              Vector3
-	ActiveObject                string
-	ObjectKind                  string
-	ObjectX                     float64
-	ObjectY                     float64
-	ObjectZ                     float64
-	ObjectPreviousSet           bool
-	ObjectPreviousX             float64
-	ObjectPreviousY             float64
-	ObjectPreviousZ             float64
-	ObjectRadius                float64
-	ObjectHalfSizeX             float64
-	ObjectHalfSizeY             float64
-	ObjectHalfSizeZ             float64
-	ObjectDriftX                float64
-	ObjectDriftY                float64
-	ObjectDriftZ                float64
-	ObjectBobAmplitude          float64
-	ObjectBobSpeed              float64
-	ObjectDisplacementScale     float64
-	ObjectDisplacementSpheres   []WaterDisplacementSphere
-	ObjectDisplacementEvents    []WaterObjectDisplacementEvent
-	ComputeBackend              string
-	MaterialBackend             string
-	ComputeSource               string
-	MaterialSource              string
-	ComputeSourceFiles          map[string]string
-	MaterialSourceFiles         map[string]string
-	SeedWGSL                    string
-	DropWGSL                    string
-	DisplacementWGSL            string
-	SimulationWGSL              string
-	NormalWGSL                  string
-	CausticsWGSL                string
-	PoolVertexWGSL              string
-	PoolFragmentWGSL            string
+	// LightDirection points from the water toward the light. The zero vector
+	// means (2, 3, -1).
+	LightDirection            Vector3
+	ActiveObject              string
+	ObjectKind                string
+	ObjectX                   float64
+	ObjectY                   float64
+	ObjectZ                   float64
+	ObjectPreviousSet         bool
+	ObjectPreviousX           float64
+	ObjectPreviousY           float64
+	ObjectPreviousZ           float64
+	ObjectRadius              float64
+	ObjectHalfSizeX           float64
+	ObjectHalfSizeY           float64
+	ObjectHalfSizeZ           float64
+	ObjectDriftX              float64
+	ObjectDriftY              float64
+	ObjectDriftZ              float64
+	ObjectBobAmplitude        float64
+	ObjectBobSpeed            float64
+	ObjectDisplacementScale   float64
+	ObjectDisplacementSpheres []WaterDisplacementSphere
+	ObjectDisplacementEvents  []WaterObjectDisplacementEvent
+	ComputeBackend            string
+	MaterialBackend           string
+	ComputeSource             string
+	MaterialSource            string
+	ComputeSourceFiles        map[string]string
+	MaterialSourceFiles       map[string]string
+	SeedWGSL                  string
+	DropWGSL                  string
+	DisplacementWGSL          string
+	SimulationWGSL            string
+	NormalWGSL                string
+	CausticsWGSL              string
+	PoolVertexWGSL            string
+	PoolFragmentWGSL          string
 	// PoolSelenaWGSL is the Selena-emitted combined vertex+fragment WGSL module
 	// for the pool render pass, compiled from the .selena source and consumed
 	// by the generic descriptor-driven Selena WebGPU render path. It is the
@@ -1216,17 +1224,21 @@ type ParticleEmitter struct {
 }
 
 type ParticleForce struct {
-	Kind      string // "gravity", "wind", "turbulence", "orbit", "drag", "radial"/"eject"
-	Strength  float64
+	Kind     string // "gravity", "wind", "turbulence", "orbit", "drag", "radial"/"eject"
+	Strength float64
+	// Direction of the force, scaled by Strength. A "gravity" force without a
+	// direction pulls toward -Y.
 	Direction Vector3
 	Frequency float64
 }
 
 type ParticleMaterial struct {
-	Color       string
-	ColorEnd    string
-	Style       PointStyle
-	Size        float64
+	Color    string
+	ColorEnd string
+	Style    PointStyle
+	Size     float64
+	// SizeEnd and OpacityEnd are the values at the end of a particle's life.
+	// Unset (0) keeps Size and Opacity; scene.Zero fades to 0.
 	SizeEnd     float64
 	Opacity     float64
 	OpacityEnd  float64
@@ -1255,35 +1267,42 @@ type ParticleMaterial struct {
 
 // Label lowers into one legacy scene label.
 type Label struct {
-	ID          string
-	Target      string
-	Text        string
-	ClassName   string
-	Position    Vector3
-	Priority    float64
-	Shift       Vector3
-	DriftSpeed  float64
-	DriftPhase  float64
-	MaxWidth    float64
-	MaxLines    int
-	Overflow    string
-	Font        string
+	ID         string
+	Target     string
+	Text       string
+	ClassName  string
+	Position   Vector3
+	Priority   float64
+	Shift      Vector3
+	DriftSpeed float64
+	DriftPhase float64
+	// MaxWidth wraps the text, in CSS pixels, at least 48. Unset (0) means 180.
+	MaxWidth float64
+	MaxLines int
+	Overflow string
+	Font     string
+	// LineHeight is in CSS pixels, at least 12. Unset (0) means 18.
 	LineHeight  float64
 	Color       string
 	Background  string
 	BorderColor string
 	OffsetX     float64
-	OffsetY     float64
-	AnchorX     float64
-	AnchorY     float64
-	Collision   string
-	Occlude     bool
-	WhiteSpace  string
-	TextAlign   string
-	Transition  Transition
-	InState     *LabelProps
-	OutState    *LabelProps
-	Live        []string
+	// OffsetY moves the label down, in CSS pixels. Unset (0) means -14, just
+	// above the point; scene.Zero is no offset.
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the label that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5 and 1;
+	// scene.Zero asks for 0.
+	AnchorX    float64
+	AnchorY    float64
+	Collision  string
+	Occlude    bool
+	WhiteSpace string
+	TextAlign  string
+	Transition Transition
+	InState    *LabelProps
+	OutState   *LabelProps
+	Live       []string
 }
 
 // Sprite lowers into one projected image billboard overlay.
@@ -1300,9 +1319,13 @@ type Sprite struct {
 	Width      float64
 	Height     float64
 	Scale      float64
-	Opacity    float64
-	OffsetX    float64
-	OffsetY    float64
+	// Opacity runs from 0 to 1. Unset (0) means 1; scene.Zero hides it.
+	Opacity float64
+	OffsetX float64
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the box that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
+	// scene.Zero asks for 0.
 	AnchorX    float64
 	AnchorY    float64
 	Occlude    bool
@@ -1352,17 +1375,21 @@ type HTML struct {
 	// and then the plane starts in the XY plane facing +Z.
 	Rotation Euler
 	// Spin adds constant angular velocity in radians per second.
-	Spin          Euler
-	Priority      float64
-	Shift         Vector3
-	DriftSpeed    float64
-	DriftPhase    float64
-	Width         float64
-	Height        float64
-	Scale         float64
-	Opacity       float64
-	OffsetX       float64
-	OffsetY       float64
+	Spin       Euler
+	Priority   float64
+	Shift      Vector3
+	DriftSpeed float64
+	DriftPhase float64
+	Width      float64
+	Height     float64
+	Scale      float64
+	// Opacity runs from 0 to 1. Unset (0) means 1; scene.Zero hides it.
+	Opacity float64
+	OffsetX float64
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the box that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
+	// scene.Zero asks for 0.
 	AnchorX       float64
 	AnchorY       float64
 	Occlude       bool
@@ -1515,8 +1542,10 @@ type Decal struct {
 
 // AmbientLight adds untargeted scene illumination.
 type AmbientLight struct {
-	ID         string
-	Color      string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 0.28; scene.Zero switches the light off.
 	Intensity  float64
 	Transition Transition
 	InState    *LightProps
@@ -1526,12 +1555,18 @@ type AmbientLight struct {
 
 // DirectionalLight adds a directional scene light.
 type DirectionalLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Direction      Vector3
-	CastShadow     bool
-	ShadowBias     float64
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity  float64
+	Direction  Vector3
+	CastShadow bool
+	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
+	// 0.005; scene.Zero turns the offset off.
+	ShadowBias float64
+	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset
+	// (0) means 1024.
 	ShadowSize     int
 	ShadowCascades int
 	ShadowSoftness float64
@@ -1547,14 +1582,20 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Range          float64
-	Decay          float64
-	CastShadow     bool
-	ShadowBias     float64
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1.1; scene.Zero switches the light off.
+	Intensity  float64
+	Position   Vector3
+	Range      float64
+	Decay      float64
+	CastShadow bool
+	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
+	// 0.005; scene.Zero turns the offset off.
+	ShadowBias float64
+	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset
+	// (0) means 1024.
 	ShadowSize     int
 	ShadowSoftness float64
 	Transition     Transition
@@ -1565,17 +1606,23 @@ type PointLight struct {
 
 // SpotLight adds a positioned cone light with falloff.
 type SpotLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Direction      Vector3
-	Angle          float64 // outer cone angle in radians
-	Penumbra       float64 // 0 = hard edge, 1 = fully soft
-	Range          float64
-	Decay          float64
-	CastShadow     bool
-	ShadowBias     float64
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity  float64
+	Position   Vector3
+	Direction  Vector3
+	Angle      float64 // outer cone angle in radians
+	Penumbra   float64 // 0 = hard edge, 1 = fully soft
+	Range      float64
+	Decay      float64
+	CastShadow bool
+	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
+	// 0.005; scene.Zero turns the offset off.
+	ShadowBias float64
+	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset
+	// (0) means 1024.
 	ShadowSize     int
 	ShadowSoftness float64
 	Transition     Transition
@@ -1589,19 +1636,23 @@ type HemisphereLight struct {
 	ID          string
 	SkyColor    string
 	GroundColor string
-	Intensity   float64
-	Transition  Transition
-	InState     *LightProps
-	OutState    *LightProps
-	Live        []string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity  float64
+	Transition Transition
+	InState    *LightProps
+	OutState   *LightProps
+	Live       []string
 }
 
 // RectAreaLight emits from one side, along Direction. WebGPU integrates
 // the rectangular diffuse footprint and uses fitted GGX tables for isotropic
 // highlights. WebGL2 approximates the panel with a point light.
 type RectAreaLight struct {
-	ID         string
-	Color      string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1.4; scene.Zero switches the light off.
 	Intensity  float64
 	Position   Vector3
 	Direction  Vector3
@@ -1620,8 +1671,10 @@ type RectAreaLight struct {
 // Y, Z, X, XY, YZ, 3Z²-1, XZ and X²-Y². Omitted bands contribute zero.
 // Without coefficients, Color and Intensity supply a flat ambient term.
 type LightProbe struct {
-	ID           string
-	Color        string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 0.25; scene.Zero switches the light off.
 	Intensity    float64
 	Coefficients []Vector3
 	Transition   Transition
@@ -1914,9 +1967,12 @@ type MatteMaterial MaterialStyle
 
 // StandardMaterial is a PBR material using the roughness/metalness workflow.
 type StandardMaterial struct {
-	Detail                *Detail
-	Color                 string
-	Texture               string
+	Detail  *Detail
+	Color   string
+	Texture string
+	// Roughness runs from 0, a mirror, to 1, matte. Unset (0) means 0.5, or the
+	// imported value on Model.Material; scene.Zero asks for 0. Metalness,
+	// Clearcoat: unset is 0, or the imported value; scene.Zero asks for 0.
 	Roughness             float64
 	Metalness             float64
 	Clearcoat             float64

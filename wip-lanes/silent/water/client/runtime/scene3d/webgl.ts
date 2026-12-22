@@ -2361,8 +2361,6 @@
     var current = 0; // index of the state holding the latest valid frame.
 
     // Resting-surface defaults, mirroring the WebGPU runtime clamps.
-    var waveSpeed = sceneWaterClamp(sceneWaterNum(entry.waveSpeed, 1.0), 0, 2);
-    var damping = sceneWaterClamp(sceneWaterNum(entry.damping, 0.995), 0, 1);
     var normalCellSizeX = 2 * Math.max(0.0001, sceneWaterNum(entry.poolWidth, 1)) / resolution;
     var normalCellSizeZ = 2 * Math.max(0.0001, sceneWaterNum(entry.poolLength, 1)) / resolution;
     var dropRadius = sceneWaterClamp(sceneWaterNum(entry.dropRadius, 0.05), 0.0001, 0.5);
@@ -2428,7 +2426,7 @@
     function simulate(substeps: any) {
       substeps = Math.max(0, Math.floor(sceneWaterNum(substeps, 0)));
       if (substeps <= 0) return 0;
-      var simValues = { waveSpeed: waveSpeed, damping: damping };
+      var simValues = { waveSpeed: sceneWaterClamp(sceneWaterNum(entry.waveSpeed, 1.0), 0, 2), damping: sceneWaterClamp(sceneWaterNum(entry.damping, 0.995), 0, 1) };
       for (var i = 0; i < substeps; i++) runPass("simulation", simValues);
       simulationPassCount += substeps;
       normalDirty = true;
@@ -2455,7 +2453,7 @@
     }
     function seed(opts?: any) {
       if (!programs.seed) return false;
-      var count = Math.max(0, Math.min(64, Math.floor(opts && opts.count != null ? opts.count : sceneWaterNum(entry.seedDrops, 7))));
+      var count = Math.max(0, Math.min(64, Math.floor(opts && opts.count != null ? opts.count : sceneWaterNum(entry.seedDrops, 0))));
       if (count <= 0) return false;
       var radius = opts && opts.radius != null ? +opts.radius : dropRadius;
       var strength = opts && opts.strength != null ? +opts.strength : dropStrength;
@@ -2532,16 +2530,8 @@
   // draw order (pool -> object -> surface, depthCompare less-equal) and camera.
   // ===========================================================================
 
-  // Parse a "#rrggbb" / "#rgb" hex string to a normalized [r,g,b] triple.
   function sceneWaterRenderHexColor(value: any, fallback: any) {
-    var fb = fallback || [0.5, 0.7, 0.9];
-    if (typeof value !== "string") return fb.slice();
-    var s = value.trim();
-    if (s.charAt(0) === "#") s = s.slice(1);
-    if (s.length === 3) s = s.replace(/./g, "$&$&");
-    if (s.length < 6) return fb.slice();
-    var rgb = [0, 2, 4].map(function(offset) { return parseInt(s.slice(offset, offset + 2), 16) / 255; });
-    return rgb.every(Number.isFinite) ? rgb : fb.slice();
+    return sceneColorRGBA(value, [fallback[0], fallback[1], fallback[2], 1]).slice(0, 3);
   }
 
   // A 1x1 RGBA texture (used for the caustic + shadow stubs and as the
@@ -2643,6 +2633,12 @@
     };
   }
 
+  // A Group's mesh is baked in world space; the water passes work in the group's frame.
+  function sceneWaterRenderLocalPositions(matrix: any, positions: any) {
+    var out = new Float32Array(positions.length), common = window.__gosx_scene3d_water_common;
+    for (var i = 0; i < out.length; i += 3) out.set(common.localPoint(matrix, [positions[i], positions[i + 1], positions[i + 2]]), i);
+    return out;
+  }
   function sceneWaterRenderObjectColor(bundle: any, targetID: any, fallback: any) {
     var objects = bundle && bundle.meshObjects || [];
     for (var i = 0; i < objects.length; i++) {
@@ -2691,18 +2687,6 @@
     return tex;
   }
 
-  // Resolve the 6 cube-map face URLs from a base, mirroring the WebGPU path's
-  // convention (no -Y image; +Y is reused for both poles).
-  function sceneWaterRenderCubeFaceURLs(value: any) {
-    var base = typeof value === "string" ? value.trim() : "";
-    if (!base) return null;
-    if (base.indexOf("{face}") >= 0) {
-      return ["xpos", "xneg", "ypos", "ypos", "zpos", "zneg"].map(function(f) { return base.replace("{face}", f); });
-    }
-    if (base.charAt(base.length - 1) !== "/") base += "/";
-    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "ypos.jpg", "zpos.jpg", "zneg.jpg"].map(function(f) { return base + f; });
-  }
-
   // Load a cube texture from a base URL. Returns a texture immediately (a
   // bluish 1x1-per-face placeholder) and uploads each decoded face as it loads.
   function sceneWaterRenderLoadCube(gl: any, value: any) {
@@ -2724,20 +2708,25 @@
     }
     scenePBRTextureParameters(gl, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.TEXTURE_CUBE_MAP);
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
-    var urls = sceneWaterRenderCubeFaceURLs(value);
-    if (!urls || typeof Image === "undefined") return tex;
-    for (var f = 0; f < 6; f++) {
-      (function(target, url) {
-        var img = new Image();
-        img.crossOrigin = "anonymous";
-        img.onload = function() {
-          gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
-          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-          gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-        };
-        img.src = url;
-      })(faceTargets[f], urls[f]);
+    var common = window.__gosx_scene3d_water_common, ktx2 = window.__gosx_scene3d_ktx2;
+    if (common.isKTX2(value)) {
+      if (ktx2) ktx2.load(value.trim()).then(function(image: any) { ktx2.uploadWebGL2(gl, image, { texture: tex }); })
+        .catch(function(error: any) { console.warn("[gosx] water cube map " + value + ": " + (error && error.message || error)); });
+      return tex;
     }
+    var faces = common.cubeFaces(value);
+    if (!faces || typeof Image === "undefined") return tex;
+    faces.forEach(function(face: any, f: number) {
+      var img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = function() {
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(faceTargets[f], 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      };
+      img.onerror = function() { if (face.fallback && img.src.indexOf("yneg") >= 0) img.src = face.fallback; };
+      img.src = face.url;
+    });
     return tex;
   }
 
@@ -2908,12 +2897,7 @@
   // Map an objectKind string to the float the render shaders expect:
   // none=0, sphere=1, cube=2, compound=3 (mirrors the WebGPU path).
   function sceneWaterRenderObjectKind(entry: any) {
-    var raw = entry && (entry.objectKind || entry.activeObject) || "";
-    var v = String(raw).trim().toLowerCase();
-    if (!v || v === "none") return 0;
-    if (v.indexOf("sphere") >= 0 || v.indexOf("ball") >= 0) return 1;
-    if (v.indexOf("cube") >= 0 || v.indexOf("box") >= 0) return 2;
-    return 3;
+    return window.__gosx_scene3d_water_common.objectKind(entry);
   }
 
   // Mirrors sceneWaterPoolShapeRounded in 16a-scene-webgpu.js verbatim: true
@@ -2964,6 +2948,8 @@
       ["objectShadowVertexGLES", "objectShadowFragmentGLES", "Water object shadow"],
     ].map(([vk, fk, lbl]) => compile(entry[vk], entry[fk], lbl));
     var compoundShadowProgram = compile(entry.compoundShadowVertexGLES, entry.compoundShadowFragmentGLES, "Water compound shadow");
+    var belowProgram = compile(entry.surfaceBelowVertexGLES, entry.surfaceBelowFragmentGLES, "Water surface below");
+    var meshShadowProgram = compile(entry.objectMeshShadowVertexGLES, entry.objectMeshShadowFragmentGLES, "Water mesh shadow");
     if (!poolProgram || !surfaceProgram) {
       sim.dispose();
       if (compoundShadowProgram) gl.deleteProgram(compoundShadowProgram);
@@ -2973,15 +2959,19 @@
 
     const [poolDesc, surfaceDesc, objectDesc, duckDesc, causticsDesc, shadowDesc, compoundShadowDesc] =
       ["pool", "surface", "objectMaterial", "duckMaterial", "caustics", "objectShadow", "compoundShadow"].map(function(k) { return sceneWaterParseDescriptor(descriptors[k]); });
+    var meshShadowDesc = sceneWaterParseDescriptor(descriptors.objectMeshShadow);
 
     // The torus-knot polyline context array is a pure constant, so upload it
     // ONCE per linked surface program instead of per frame (uniform values
     // persist on the program object; sceneWaterRenderSetUniforms skips every
     // field the values map doesn't name, so only knot[0..64] is written here).
-    scenePBRWhenProgramReady(gl, surfaceProgram, function() {
-      gl.useProgram(surfaceProgram);
-      sceneWaterRenderSetUniforms(gl, surfaceProgram, surfaceDesc, { knot: sceneWaterKnotUniformArray() });
-      gl.useProgram(null);
+    var belowDesc = sceneWaterParseDescriptor(descriptors.surfaceBelow);
+    [[surfaceProgram, surfaceDesc], [belowProgram, belowDesc]].forEach(function([program, desc]) {
+      if (program) scenePBRWhenProgramReady(gl, program, function() {
+        gl.useProgram(program);
+        sceneWaterRenderSetUniforms(gl, program, desc, { knot: sceneWaterKnotUniformArray() });
+        gl.useProgram(null);
+      });
     });
 
     // Pool dims / optics from the entry.
@@ -3550,6 +3540,7 @@
       var width = target.width, height = target.height;
       var aspect = canvas.width / Math.max(1, canvas.height);
       var liveEntry = (lastBundle && Array.isArray(lastBundle.waterSystems) && lastBundle.waterSystems[0]) || entry;
+      if (liveEntry.viewportSide) authoredObjectTextureSize = liveEntry.viewportSide;
       applyWaterQualityProfile(frameMeta);
       var nowMS = frameMeta && Number.isFinite(Number(frameMeta.nowMS))
         ? Number(frameMeta.nowMS)
@@ -3564,6 +3555,7 @@
       queueWaterEvents(liveEntry);
       if (clockFrame.ticks > 0) {
         drainWaterEvents();
+        if (liveEntry.objectMove) sim.displace(liveEntry.objectMove);
         sim.simulate(clockFrame.substeps);
         sim.recomputeNormal();
       }
@@ -3571,9 +3563,9 @@
       if (!stateTex) return;
 
       var { camera, view, proj } = sceneViewsWaterCamera(frameMeta, target, lastBundle, aspect);
-      var cam = sceneRenderCamera(camera);
-      var mvp = sceneMat4Multiply(proj, view);
-      var cameraPos = [cam.x, cam.y, cam.z];
+      var cam = sceneRenderCamera(camera), common = window.__gosx_scene3d_water_common, parent = liveEntry.parentMatrix;
+      var mvp = sceneMat4Multiply(proj, parent ? sceneMat4Multiply(view, parent) : view);
+      var cameraPos = parent ? common.localPoint(parent, [cam.x, cam.y, cam.z]) : [cam.x, cam.y, cam.z];
       var timeSec = ((sceneWebGLNow()) - causticsStart) / 1000;
 
       // ---- live object selection (A2-refine-2) ----
@@ -3588,6 +3580,8 @@
       var livePoolMaxCornerRadius = Math.max(0, Math.min(livePoolWidth, livePoolLength) - 0.001);
       var liveNormalScale = sceneWaterNum(liveEntry.normalScale, 1);
       var liveLightDir = [sceneWaterNum(liveEntry.lightDirectionX, 2), sceneWaterNum(liveEntry.lightDirectionY, 2), sceneWaterNum(liveEntry.lightDirectionZ, -1)];
+      if (liveEntry.followCamera) liveLightDir = common.towardCamera(view);
+      if (parent) liveLightDir = common.localPoint(parent, liveLightDir, 0);
       var fallbackWaterColor = sceneWaterRenderHexColor(liveEntry.shallowColor, [0.48, 0.82, 0.92]);
       var hasHDRWaterColor = sceneWaterNum(liveEntry.aboveWaterColorR, 0) !== 0 || sceneWaterNum(liveEntry.aboveWaterColorG, 0) !== 0 || sceneWaterNum(liveEntry.aboveWaterColorB, 0) !== 0;
       var liveWaterColor = hasHDRWaterColor ? [sceneWaterNum(liveEntry.aboveWaterColorR, 0.25), sceneWaterNum(liveEntry.aboveWaterColorG, 1), sceneWaterNum(liveEntry.aboveWaterColorB, 1.25)] : fallbackWaterColor;
@@ -3600,8 +3594,8 @@
       var livePoolRounded = livePoolShapeRounded && sceneWaterNum(liveEntry.cornerRadius, 0) > 0.0001;
       var livePoolVertexCount = livePoolRounded ? 44 * 9 : 30;
       var liveActiveObject = liveEntry.activeObject || liveEntry.objectKind || "", liveSubtype = liveEntry.objectSubtype || "";
-      var liveKindNum = sceneWaterRenderObjectKind(liveEntry), liveMeshID = sceneWaterRenderActiveMeshID(liveActiveObject, liveSubtype, liveEntry.objectKind);
-      var isMeshObject = liveMeshID === "float-duck" || liveMeshID === "float-torus";
+      var liveKindNum = sceneWaterRenderObjectKind(liveEntry), liveMeshID = liveEntry.meshID || sceneWaterRenderActiveMeshID(liveActiveObject, liveSubtype, liveEntry.objectKind);
+      var isMeshObject = Boolean(liveEntry.meshID) || liveMeshID === "float-duck" || liveMeshID === "float-torus";
       var liveCenter = [sceneWaterNum(liveEntry.objectX, objectCenter[0]), sceneWaterNum(liveEntry.objectY, objectCenter[1]), sceneWaterNum(liveEntry.objectZ, objectCenter[2])];
       var liveRadius = sceneWaterNum(liveEntry.objectRadius, objectRadius);
       var liveHalfX = sceneWaterNum(liveEntry.objectHalfSizeX, 0), liveHalfY = sceneWaterNum(liveEntry.objectHalfSizeY, 0), liveHalfZ = sceneWaterNum(liveEntry.objectHalfSizeZ, 0);
@@ -3619,6 +3613,7 @@
       var meshUsesModelTex = meshProgram === duckProgram;
       var liveBaseColor = sceneWaterRenderObjectColor((lastBundle as any), liveMeshID, meshUsesModelTex ? [1, 1, 1, 1] : [0.52, 0.54, 0.56, 1]);
       var meshData = isMeshObject && meshProgram ? sceneWaterRenderFindBundleMesh((lastBundle as any), liveMeshID) : null;
+      if (meshData && parent) meshData = Object.assign({}, meshData, { positions: sceneWaterRenderLocalPositions(parent, meshData.positions) });
       if (meshData) refreshMeshUpload(meshProgram, meshData);
 
       // Object-texture projection matrices (WebGL clip convention, no WebGPU
@@ -3688,7 +3683,13 @@
       var refreshShadowPass = shadowSignature !== lastShadowSignature;
       if (shadowTarget && refreshShadowPass && (liveKindNum === 0 || scenePBRProgramReady(gl, useCompoundShadow ? compoundShadowProgram : shadowProgram))) {
         beginRTTPass((shadowTarget as any));
-        if (liveKindNum > 0) {
+        if (liveKindNum > 0 && meshData && meshUpload && scenePBRProgramReady(gl, meshShadowProgram)) {
+          gl.useProgram(meshShadowProgram);
+          refreshMeshUpload(meshShadowProgram, meshData);
+          gl.bindVertexArray(meshUpload.vao);
+          sceneWaterRenderSetUniforms(gl, meshShadowProgram, meshShadowDesc, { lightDir: liveLightDir, poolWidth: livePoolWidth, poolLength: livePoolLength, poolHalfW: livePoolWidth, poolHalfL: livePoolLength });
+          gl.drawArrays(gl.TRIANGLES, 0, meshUpload.count);
+        } else if (liveKindNum > 0) {
           if (useCompoundShadow) {
             // objectTop mirrors the raw-WGSL oracle's
             // objectCenter.y + max(halfSizeRadius.y, halfSizeRadius.w) (the
@@ -3776,7 +3777,7 @@
       // puts the caustic pattern on the FLOOR (not the outer walls) and lets the
       // submerged object + its floor shadow read. Restored to no-cull afterward so
       // the analytic object + double-sided surface keep their existing behavior.
-      if (!compositeWorld && liveEntry.renderPool !== false) {
+      if (liveEntry.renderPool !== false) {
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.FRONT);
         gl.useProgram(poolProgram);
@@ -3786,13 +3787,15 @@
           mvp: mvp, normalMatrix: identity3,
           poolWidth: livePoolWidth, poolLength: livePoolLength, poolHeight: livePoolHeight,
           lightDir: liveLightDir,
-          cornerRadius: livePoolCornerRadius, poolShape: livePoolShapeRounded ? 1 : 0,
+          cornerRadius: livePoolCornerRadius, poolShape: livePoolShapeRounded ? 1 : 0, opticsCaustic: liveOpticsCaustic,
         });
         gl.drawArrays(gl.TRIANGLES, 0, livePoolVertexCount);
         gl.disable(gl.CULL_FACE);
       }
 
-      if (isMeshObject && meshData && scenePBRProgramReady(gl, meshProgram) && (meshUpload as any) && (meshUpload as any).count) {
+      if (liveEntry.hideObject) {
+        // The scene's own mesh, drawn by the world renderer, is the object.
+      } else if (isMeshObject && meshData && scenePBRProgramReady(gl, meshProgram) && (meshUpload as any) && (meshUpload as any).count) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(true);
@@ -3826,18 +3829,24 @@
       }
 
       // ---- 3. surface (above) ----
-      gl.useProgram(surfaceProgram);
+      var under = cameraPos[1] < 0 && scenePBRProgramReady(gl, belowProgram);
+      var shownProgram = under ? belowProgram : surfaceProgram, shownDesc = under ? belowDesc : surfaceDesc;
+      gl.useProgram(shownProgram);
       gl.bindVertexArray(emptyVAO);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(compositeWorld);
-      sceneWaterRenderBindSamplers(gl, surfaceProgram, [samp2(sceneWaterRenderStateUniform(surfaceDesc), stateTex), samp2("tileTexture", tileTex), samp2("causticTexture", causticTex), { name: "sky", target: gl.TEXTURE_CUBE_MAP, tex: skyTex }, samp2("objectRefractionTex", meshTextureReady ? objectRefractionTex : objectTextureStub), samp2("objectReflectionTex", meshTextureReady ? objectReflectionTex : objectTextureStub), samp2("objectClippedReflectionTex", meshTextureReady ? objectClippedTex : objectTextureStub)]);
+      sceneWaterRenderBindSamplers(gl, shownProgram, [samp2(sceneWaterRenderStateUniform(shownDesc), stateTex), samp2("tileTexture", tileTex), samp2("causticTexture", causticTex), { name: "sky", target: gl.TEXTURE_CUBE_MAP, tex: skyTex }, samp2("objectRefractionTex", meshTextureReady ? objectRefractionTex : objectTextureStub), samp2("objectReflectionTex", meshTextureReady ? objectReflectionTex : objectTextureStub), samp2("objectClippedReflectionTex", meshTextureReady ? objectClippedTex : objectTextureStub)]);
       // All objects (analytic and mesh) use live center/radius/half so that
       // selection changes (sphere ↔ cube) propagate to the surface shader.
       var surfCenter = liveCenter;
       var surfRadius = liveRadius;
-      sceneWaterRenderSetUniforms(gl, surfaceProgram, surfaceDesc, {
+      sceneWaterRenderSetUniforms(gl, shownProgram, shownDesc, {
         mvp: mvp, normalMatrix: identity3,
+        cornerRadius: livePoolCornerRadius, poolShape: livePoolShapeRounded ? 1 : 0,
+        aboveTint: hasHDRWaterColor ? liveWaterColor : [0.25, 1, 1.25],
+        shallowColor: fallbackWaterColor, deepColor: sceneWaterRenderHexColor(liveEntry.deepColor, [0.03, 0.18, 0.34]),
+        opticsReflection: liveEntry.reflection === false ? 0 : 1, opticsRefraction: liveEntry.refraction === false ? 0 : 1,
         poolWidth: livePoolWidth, poolLength: livePoolLength, poolHeight: livePoolHeight,
         normalScale: liveNormalScale, gridResolution: gridResolution,
         objectKind: isMeshObject ? 3 : liveKindNum, objectSubtype: liveMeshID === "float-torus" ? 1 : 0,
@@ -3904,7 +3913,7 @@
       disposed = true;
       frameTimer.dispose();
       try { sim.dispose(); } catch (e) {}
-      [poolProgram, surfaceProgram, objectProgram, duckProgram, causticsProgram, shadowProgram, compoundShadowProgram].forEach(function(program) {
+      [poolProgram, surfaceProgram, objectProgram, duckProgram, causticsProgram, shadowProgram, compoundShadowProgram, belowProgram, meshShadowProgram].forEach(function(program) {
         if (!program) return;
         sceneWaterForgetUniformLocations(program);
         gl.deleteProgram(program);
@@ -8259,7 +8268,7 @@
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
       const oceanReflection = views ? null : sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
-      sceneOceanWebGLDraw(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
+      sceneOceanWebGLDraw(oceanResources, gl, { bundle, reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
         meta: frameMeta, aspect, linear: frameLinear, reuseSimulation: viewIndex > 0, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
       // Shared water must be present in the opaque capture sampled by glass.
       scenePBRCompositePass(gl, frameMeta, renderTarget);

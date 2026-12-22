@@ -8,13 +8,13 @@
 package wire
 
 import (
-	"m31labs.dev/gosx/internal/scenechunks"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"m31labs.dev/gosx/internal/scenechunks"
 	"net/http"
 	"net/url"
 	"path"

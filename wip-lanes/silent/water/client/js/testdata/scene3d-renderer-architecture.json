@@ -480,6 +480,8 @@
         "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/webgl-frame.ts",
         "../runtime/scene3d/webgl.ts",
+        "../runtime/scene3d/ocean-drift.ts",
+        "../runtime/scene3d/ocean-mask.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
         "../runtime/scene3d/webgl-atmosphere.ts",
@@ -499,6 +501,8 @@
         "../runtime/scene3d/webgl-views.ts": "governed-renderer",
         "../runtime/scene3d/webgl-frame.ts": "governed-renderer",
         "../runtime/scene3d/webgl.ts": "governed-renderer",
+        "../runtime/scene3d/ocean-drift.ts": "governed-renderer",
+        "../runtime/scene3d/ocean-mask.ts": "governed-renderer",
         "../runtime/scene3d/webgl-ocean.ts": "governed-renderer",
         "bootstrap-src/26j-feature-scene3d-webgl-suffix.ts": "chunk-wrapper",
         "../runtime/scene3d/webgl-bloom.ts": "governed-renderer",
@@ -530,6 +534,8 @@
         "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/webgl-frame.ts",
         "../runtime/scene3d/webgl.ts",
+        "../runtime/scene3d/ocean-drift.ts",
+        "../runtime/scene3d/ocean-mask.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
         "../runtime/scene3d/webgl-atmosphere.ts",
@@ -575,6 +581,8 @@
         "../runtime/scene3d/webgpu-textures.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
+        "../runtime/scene3d/ocean-drift.ts",
+        "../runtime/scene3d/ocean-mask.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
         "../runtime/scene3d/webgpu-reflect.ts",
         "../runtime/scene3d/webgpu-atmosphere.ts",
@@ -591,6 +599,8 @@
         "bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts": "backend-support",
         "../runtime/scene3d/webgpu.ts": "governed-renderer",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts": "governed-renderer",
+        "../runtime/scene3d/ocean-drift.ts": "governed-renderer",
+        "../runtime/scene3d/ocean-mask.ts": "governed-renderer",
         "../runtime/scene3d/webgpu-ocean.ts": "governed-renderer",
         "bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts": "chunk-wrapper",
         "../runtime/scene3d/webgpu-bloom.ts": "governed-renderer",
@@ -654,6 +664,8 @@
         "../runtime/scene3d/webgpu-textures.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
+        "../runtime/scene3d/ocean-drift.ts",
+        "../runtime/scene3d/ocean-mask.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
         "../runtime/scene3d/webgpu-reflect.ts",
         "../runtime/scene3d/webgpu-atmosphere.ts",
@@ -685,6 +697,10 @@
     "../runtime/scene3d/mount-webgl.ts": 3100,
     "../runtime/scene3d/mount.ts": 4117,
     "../runtime/scene3d/webgl-ocean.ts": 248,
+    "../runtime/scene3d/ocean-drift.ts": 47,
+    "../runtime/scene3d/ocean-mask.ts": 119,
+    "../runtime/scene3d/water-common.ts": 103,
+    "../runtime/scene3d/webgl-water.ts": 377,
     "../runtime/scene3d/webgpu-ocean.ts": 243,
     "../runtime/scene3d/webgl-bloom.ts": 114,
     "../runtime/scene3d/webgpu-bloom.ts": 228,
@@ -1569,6 +1585,13 @@
     }
   },
   "governedModules": {
+    "webgl-water": {
+      "chunk": "bootstrap-feature-scene3d-webgl-water.js",
+      "sources": [
+        "../runtime/scene3d/water-common.ts",
+        "../runtime/scene3d/webgl-water.ts"
+      ]
+    },
     "webgpu-post": {"chunk": "bootstrap-feature-scene3d-webgpu-post.js", "sources": ["bootstrap-src/26r-feature-scene3d-webgpu-post-prefix.ts", "../runtime/scene3d/webgpu-post.ts", "bootstrap-src/26r-feature-scene3d-webgpu-post-suffix.ts"]}, "walk": {"chunk": "bootstrap-feature-scene3d-walk.js", "sources": ["../runtime/scene3d/walk-surfaces.ts", "../runtime/scene3d/walk-input.ts", "../runtime/scene3d/mount-walk.ts"]},
     "ocean-query": {"chunk": "bootstrap-feature-scene3d-ocean-query.js", "sources": ["../runtime/scene3d/ocean-query.ts"]},
     "vessel": {"chunk": "bootstrap-feature-scene3d-vessel.js", "sources": ["../runtime/scene3d/vessel-instruments.ts", "../runtime/scene3d/vessel-navigation.ts", "../runtime/scene3d/vessel-physics.ts", "../runtime/scene3d/vessel-input.ts", "../runtime/scene3d/vessel-model.ts", "../runtime/scene3d/vessel-wake.ts", "../runtime/scene3d/vessel-external.ts", "../runtime/scene3d/vessel-decks.ts", "../runtime/scene3d/vessel-cutaway.ts", "../runtime/scene3d/mount-vessel.ts"]},
@@ -1586,6 +1609,7 @@
     "webgpu-post": {"chunk": "bootstrap-feature-scene3d-webgpu-post.js", "sources": ["bootstrap-src/26r-feature-scene3d-webgpu-post-prefix.ts", "../runtime/scene3d/webgpu-post.ts", "bootstrap-src/26r-feature-scene3d-webgpu-post-suffix.ts"]}, "webgpu-water": {
       "chunk": "bootstrap-feature-scene3d-webgpu-water.js",
       "sources": [
+        "../runtime/scene3d/water-common.ts",
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts"
       ]

@@ -1,7 +1,10 @@
 package scene
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image/png"
 	"math"
 	"strings"
 	"testing"
@@ -165,7 +168,17 @@ func TestBehaviorHelpersReadZeroAsTheDefault(t *testing.T) {
 			t.Errorf("%s = %v, want %v", row.name, row.got, row.want)
 		}
 	}
-	if texture := shadow(0).Texture; !strings.HasPrefix(texture, "data:image/png;base64,") {
-		t.Errorf("contact shadow texture = %.40q, want a soft edge", texture)
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(shadow(0).Texture, "data:image/png;base64,"))
+	if err != nil {
+		t.Fatalf("contact shadow texture: %v", err)
+	}
+	edge, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("contact shadow texture: %v", err)
+	}
+	alpha := func(x, y int) uint32 { _, _, _, a := edge.At(x, y).RGBA(); return a >> 8 }
+	size := edge.Bounds().Dx()
+	if centre, rim, corner := alpha(size/2, size/2), alpha(0, size/2), alpha(0, 0); centre < 200 || rim > 8 || corner != 0 {
+		t.Errorf("contact shadow alpha: centre %d, rim %d, corner %d; want a soft round edge", centre, rim, corner)
 	}
 }

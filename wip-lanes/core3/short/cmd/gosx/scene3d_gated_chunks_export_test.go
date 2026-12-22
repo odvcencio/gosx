@@ -9,9 +9,9 @@ import (
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/scenechunks"
 	"m31labs.dev/gosx/island"
 	"regexp"
-	"m31labs.dev/gosx/internal/scenechunks"
 )
 
 // A static export finds runtime chunks only through the URLs a page

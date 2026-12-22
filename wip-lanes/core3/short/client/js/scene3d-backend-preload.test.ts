@@ -53,3 +53,14 @@ test("the hint never downloads a WebGPU renderer the mount would not choose", ()
   // A scene that asks for WebGPU gets it on every device.
   assert.deepEqual(href({ media: touch, prefers: true }), ["/gpu.js"]);
 });
+
+test("the hint reads a backend chunk from the file list", () => {
+  const gpu = { requestAdapter() {} };
+  const dataset = {
+    gosxScene3dFilesUrl: "/a/bootstrap-feature-scene3d-,webgpu-post.p.js,webgpu.g.js,webgl.l.js",
+    gosxScene3dWebgpuIntegrity: "sha256-gpu",
+  };
+  assert.deepEqual(hintsFor(gpu, dataset).map(link => [link.href, link.integrity]), [["/a/bootstrap-feature-scene3d-webgpu.g.js", "sha256-gpu"]]);
+  assert.deepEqual(hintsFor(undefined, dataset).map(link => link.href), ["/a/bootstrap-feature-scene3d-webgl.l.js"]);
+  assert.deepEqual(hintsFor(undefined, { gosxScene3dFilesUrl: "/a/bootstrap-feature-scene3d-,input.js" }), []);
+});

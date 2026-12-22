@@ -197,7 +197,8 @@ func (c *SelenaEffectConfig) IsEnabled() bool { return c != nil && c.Enabled }
 type SelenaPostChainConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// PassCount runs that many passes with default settings, at most 8. Zero
-	// means 1. It is ignored when Passes is set.
+	// means 1. It is ignored when Passes is set. These passes share the default
+	// bloomStrength, so that more of them do not mean more glow.
 	PassCount int `json:"passCount,omitempty"`
 	// Passes gives each pass its own settings, at most 8.
 	Passes []SelenaPostPass `json:"passes,omitempty"`

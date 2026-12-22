@@ -451,6 +451,7 @@
       return {};
     }
     mount.appendChild(canvas);
+    sceneShowSplatPoster(mount, sceneState.splats);
     scenePublishWaterShaderSourcesToMount(mount, canvas, mountedWaterShaderSources);
     setAttrValue(mount, sceneAttr("water-frame-seq"),
       Array.isArray(sceneState.waterSystems) && sceneState.waterSystems.length ? "0" : "");
@@ -722,7 +723,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      if (bundle?.splats?.length) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
+      if (bundle?.splats) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else if (bundle.splats.length) (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
@@ -2773,7 +2774,7 @@
         gosxAudio.play(clip, {
           volume: cue.volume,
           rate: cue.rate,
-          loop: Boolean(cue.loop),
+          loop: cue.loop,
           bus: cue.bus,
           pan: cue.pan,
           position: cue.position,
@@ -3248,7 +3249,7 @@
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
             sceneFrameCamera(runtimeBundle.camera || sceneState.camera),
           );
-          effectiveBundle.splats = sceneState.splats; effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
+          effectiveBundle.splats = sceneStateSplats(sceneState, timeSeconds); effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
           effectiveBundle.driverCamera = Boolean(frameDriver.camera());
           latestBundle = effectiveBundle;

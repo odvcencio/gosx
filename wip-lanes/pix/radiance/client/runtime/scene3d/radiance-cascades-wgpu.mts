@@ -200,7 +200,7 @@ fn farther(origin: vec2f, ray: u32) -> vec4f {
 @group(0) @binding(1) var linearSampler: sampler;
 @group(0) @binding(2) var cascadeOutput: texture_storage_2d<rgba16float, write>;
 const SAMPLE_COUNT: u32 = ${interval.sampleCount}u;
-const RAY_STEPS: u32 = ${Math.ceil((interval.rayFar - interval.rayNear) / RADIANCE_RAY_STEP)}u;
+const RAY_STEPS: u32 = ${Math.max(1, Math.ceil((interval.rayFar - interval.rayNear) / RADIANCE_RAY_STEP))}u;
 const RAY_NEAR: f32 = ${float(interval.rayNear)};
 const RAY_FAR: f32 = ${float(interval.rayFar)};
 const REACH: f32 = ${float(reach)};

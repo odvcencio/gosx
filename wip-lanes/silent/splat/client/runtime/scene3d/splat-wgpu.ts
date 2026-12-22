@@ -7,6 +7,7 @@ import {
   type SplatShadowOptions,
   type SplatSurfaceMode,
 } from './splat-wgsl.ts';
+import { splatEye } from './splat-settings.ts';
 import { checkedSplatRange, packSplatRecords, type SplatPageRange } from './splat-records.ts';
 import { SPLAT_SORT_KEYS_WGSL, SPLAT_STREAM_KEYS_WGSL, SPLAT_SORT_KEYS_F16_WGSL, SPLAT_STREAM_KEYS_F16_WGSL, SPLAT_BITONIC_SORT_WGSL, SPLAT_RADIX_HISTOGRAM_WGSL, SPLAT_RADIX_PREFIX_WGSL, SPLAT_RADIX_SCATTER_WGSL, SPLAT_RADIX_SCATTER_SUBGROUP_WGSL } from './splat-sort-wgsl.ts';
 
@@ -476,10 +477,7 @@ export function createWebGPUSplatPass(
   function writeCamera(camera: SplatCameraUniforms, viewProj: ArrayLike<number>, view: ArrayLike<number>, useRelit: boolean) {
     for (let i = 0; i < 16; i++) { cameraData[i] = viewProj[i]!; cameraData[i + 16] = view[i]!; }
     cameraData.set(camera.focal, 32); cameraData.set(camera.viewport, 34);
-    const tx = Number(view[12] ?? 0), ty = Number(view[13] ?? 0), tz = Number(view[14] ?? 0);
-    cameraData[36] = -(view[0]! * tx + view[1]! * ty + view[2]! * tz);
-    cameraData[37] = -(view[4]! * tx + view[5]! * ty + view[6]! * tz);
-    cameraData[38] = -(view[8]! * tx + view[9]! * ty + view[10]! * tz);
+    cameraData.set(splatEye(view), 36);
     cameraDataU32[40] = useRelit ? 0 : shBands;
     device.queue.writeBuffer(cameraBuffer, 0, cameraData);
   }

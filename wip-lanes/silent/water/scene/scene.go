@@ -953,81 +953,156 @@ type ComputeParticles struct {
 	MaterialAnims []MaterialUniformAnim
 }
 
-// WaterSystem declares a GPU heightfield water simulation with the pool and
-// optics knobs needed by the jeantimex water pipeline. Rendering support is
-// WebGPU-first; the Scene3D backend capability verdict treats it as a
-// fidelity-gated feature.
+// WaterSystem declares a GPU heightfield water simulation in a pool, drawn on
+// WebGPU and WebGL2. Each backend ships its own shaders; the shader fields
+// replace them.
+//
+// A water system inside a Group follows the group's position, rotation and
+// scale: the pool, the surface, the object fields and pointer drops are all
+// measured in the group's frame.
+//
+// In a number field, 0 means "not set" and keeps the default. Where 0 is also a
+// useful value, the field says so, and Zero asks for it. The browser cuts a
+// number outside its range to the range and warns once in the console.
 type WaterSystem struct {
-	ID                 string
+	ID string
+	// InteractionProfile names the pointer behaviour of a managed water control
+	// form. "water-object-drop-orbit" makes drops, drags the object and orbits.
 	InteractionProfile string
-	InteractionTarget  string
-	InteractionObject  string
-	Resolution         int
-	// SurfaceResolution is the water boundary topology along one axis. It is
-	// independent from the simulation grid so authors can match a reference
+	// InteractionTarget is the ID of the water system a pointer acts on, for a
+	// control form that names no subject of its own. Default: this system.
+	InteractionTarget string
+	// InteractionObject names the object a pointer drags when the control form
+	// has no object selector: an entry of the form's profile, such as "Sphere",
+	// or "None" for drops and orbit only. Default: "Sphere".
+	InteractionObject string
+	// Resolution is the simulation grid along one side, 16-512. Default: 256.
+	// WebGPU rounds it up to a multiple of 16.
+	Resolution int
+	// SurfaceResolution is the water boundary topology along one axis, 2-512. It
+	// is independent from the simulation grid so authors can match a reference
 	// mesh budget without paying for the same density in compute state.
+	// Default: Resolution.
 	SurfaceResolution int
 	// SurfaceMeshResolution is the previous public name for SurfaceResolution.
 	// It remains accepted so existing authored scenes keep their mesh budget.
 	SurfaceMeshResolution int
-	PoolShape             string
-	PoolWidth             float64
-	PoolHeight            float64
-	PoolLength            float64
+	// PoolShape is "Box" (default) or "Rounded Box".
+	PoolShape string
+	// PoolWidth and PoolLength are half sizes in world units: a PoolWidth of 4
+	// spans x from -4 to 4. PoolHeight is the depth below the water. Default: 1.
+	PoolWidth  float64
+	PoolHeight float64
+	PoolLength float64
 	// RenderPool controls the visible basin. A coastal water volume can use
 	// the live surface without drawing the tank walls over surrounding meshes.
-	RenderPool        *bool
-	CornerRadius      float64
-	WaveSpeed         float64
-	Damping           float64
-	NormalScale       float64
-	SeedDrops         int
-	DropRadius        float64
-	DropStrength      float64
-	DropEventID       int
-	DropX             float64
-	DropZ             float64
+	RenderPool *bool
+	// CornerRadius rounds the corners of a "Rounded Box", in world units.
+	CornerRadius float64
+	// WaveSpeed is how fast waves travel, 0-2. Default: 1. Zero freezes them.
+	WaveSpeed float64
+	// Damping is the share of wave speed kept at each solver step, 0-1.
+	// Default: 0.995. Zero stills the water at once.
+	Damping float64
+	// NormalScale scales the slope of the surface used for lighting, 0-16.
+	// Default: 1. Zero lights the surface as if it were flat.
+	NormalScale float64
+	// SeedDrops is the number of random ripples at the start, 0-64. Default: 0.
+	SeedDrops int
+	// DropRadius is the radius of a ripple as a share of the pool, 0.0001-0.5.
+	// Default: 0.03.
+	DropRadius float64
+	// DropStrength is the height of a ripple, -1 to 1. Default: 0.01. Zero makes
+	// drops that raise no water.
+	DropStrength float64
+	// DropEventID, when it rises, drops one ripple at DropX and DropZ.
+	DropEventID int
+	// DropX and DropZ are pool coordinates, -1 to 1 from one wall to the other.
+	// They are not world units.
+	DropX float64
+	DropZ float64
+	// DropEventRadius and DropEventStrength override DropRadius and DropStrength
+	// for the DropEventID ripple.
 	DropEventRadius   float64
 	DropEventStrength float64
-	TileTexture       string
-	CubeMap           string
-	ShallowColor      string
-	DeepColor         string
+	// TileTexture is the image URL tiled over the pool walls and floor.
+	TileTexture string
+	// CubeMap is the sky the water reflects: a .ktx2 cube map; a folder holding
+	// xpos.jpg, xneg.jpg, ypos.jpg, yneg.jpg, zpos.jpg and zneg.jpg; or a URL
+	// with {face} where those names go. Without yneg.jpg, ypos.jpg is used.
+	CubeMap string
+	// ShallowColor and DeepColor are CSS colours of shallow and deep water.
+	ShallowColor string
+	DeepColor    string
 	// AboveWaterColor is a linear HDR absorption tint. Components may exceed
 	// one, unlike the display-referred ShallowColor fallback.
-	AboveWaterColor             Vector3
-	CausticsResolution          int
-	ObjectTextureResolution     int
+	AboveWaterColor Vector3
+	// CausticsResolution, ObjectTextureResolution and ObjectShadowResolution are
+	// texture sides in texels, 64-2048. Default: 1024, 512 and 1024 on WebGPU.
+	CausticsResolution      int
+	ObjectTextureResolution int
+	// ObjectTextureResolutionMode sizes the object's reflection and refraction
+	// textures: "fixed" (default) uses ObjectTextureResolution, and "viewport"
+	// (also "auto" or "upstream") follows the canvas, up to 1024.
 	ObjectTextureResolutionMode string
-	ObjectTexturePixelBudget    int
-	ObjectShadowResolution      int
-	Caustics                    bool
-	Reflection                  bool
-	Refraction                  bool
-	Paused                      bool
-	FollowCamera                bool
-	LightDirection              Vector3
-	ActiveObject                string
-	ObjectKind                  string
-	ObjectX                     float64
-	ObjectY                     float64
-	ObjectZ                     float64
-	ObjectPreviousSet           bool
-	ObjectPreviousX             float64
-	ObjectPreviousY             float64
-	ObjectPreviousZ             float64
-	ObjectRadius                float64
-	ObjectHalfSizeX             float64
-	ObjectHalfSizeY             float64
-	ObjectHalfSizeZ             float64
-	ObjectDriftX                float64
-	ObjectDriftY                float64
-	ObjectDriftZ                float64
-	ObjectBobAmplitude          float64
-	ObjectBobSpeed              float64
-	ObjectDisplacementScale     float64
-	ObjectDisplacementSpheres   []WaterDisplacementSphere
-	ObjectDisplacementEvents    []WaterObjectDisplacementEvent
+	// ObjectTexturePixelBudget caps the pixels of those textures together.
+	ObjectTexturePixelBudget int
+	ObjectShadowResolution   int
+	// Caustics, Reflection and Refraction are the light patterns on the pool,
+	// the mirrored sky and the view through the surface. All three are on
+	// unless the matching No field turns one off.
+	Caustics   bool
+	Reflection bool
+	Refraction bool
+	// NoCaustics, NoReflection and NoRefraction turn those effects off.
+	NoCaustics   bool
+	NoReflection bool
+	NoRefraction bool
+	// Paused stops the simulation.
+	Paused bool
+	// FollowCamera lights the water from the camera's direction. A control form
+	// with a followCamera checkbox takes this as the box's first value.
+	FollowCamera bool
+	// LightDirection points from the water toward the light.
+	LightDirection Vector3
+	// ActiveObject is what floats in the water: the ID of a mesh or model of the
+	// scene. A name that contains "sphere", "ball", "cube", "box", "torus" or
+	// "duck" is also that shape, drawn by the mesh or model with that ID, else by
+	// the one with the ID float-sphere, float-cube, float-torus or float-duck.
+	// "" and "None" float nothing.
+	ActiveObject string
+	// ObjectKind is the shape that pushes the water: "sphere", "cube" or "mesh"
+	// (which needs ObjectDisplacementSpheres). Default: from ActiveObject, else
+	// "mesh" with spheres and "sphere" without.
+	ObjectKind string
+	// ObjectX, ObjectY and ObjectZ are the object's centre in world units.
+	ObjectX           float64
+	ObjectY           float64
+	ObjectZ           float64
+	ObjectPreviousSet bool
+	ObjectPreviousX   float64
+	ObjectPreviousY   float64
+	ObjectPreviousZ   float64
+	ObjectRadius      float64
+	ObjectHalfSizeX   float64
+	ObjectHalfSizeY   float64
+	ObjectHalfSizeZ   float64
+	// ObjectDriftX, ObjectDriftY and ObjectDriftZ swing the object around its
+	// centre by that distance, and ObjectBobAmplitude and ObjectBobSpeed move it
+	// up and down (speed in radians per second, default 1).
+	ObjectDriftX       float64
+	ObjectDriftY       float64
+	ObjectDriftZ       float64
+	ObjectBobAmplitude float64
+	ObjectBobSpeed     float64
+	// ObjectDisplacementScale scales the waves the object makes. Default: 1.
+	// Zero makes none.
+	ObjectDisplacementScale float64
+	// ObjectDisplacementSpheres are at most 32 spheres that stand for the volume
+	// of a "mesh" object. ObjectDisplacementEvents are one-off object movements,
+	// at most 32 at a time, each played once when its ID rises.
+	ObjectDisplacementSpheres []WaterDisplacementSphere
+	ObjectDisplacementEvents  []WaterObjectDisplacementEvent
 	ComputeBackend              string
 	MaterialBackend             string
 	ComputeSource               string
@@ -1089,10 +1164,9 @@ type WaterSystem struct {
 	// (WebGPU, the *SelenaWGSL slots above) plus a backend-agnostic host
 	// binding descriptor; the GLSL/GLES pair here feeds the WebGL/WebGL2
 	// water fallback, while the WebGPU path consumes the *SelenaWGSL slots
-	// instead. The legacy hand-written *WGSL slots above are retired/
-	// unpopulated; if a *SelenaWGSL module is unexpectedly missing at
-	// runtime, the JS client falls back to its builtin SCENE_WATER_*_SOURCE
-	// constants (see 16a-scene-webgpu.js), not these GLSL slots.
+	// instead. WebGL2 compiles a pass's *GLES pair, else its *GLSL pair, else
+	// the built-in shader; a pass with no *WGSL module uses the built-in one on
+	// WebGPU.
 	SeedVertexGLSL           string
 	SeedFragmentGLSL         string
 	SeedVertexGLES           string
@@ -2817,10 +2891,10 @@ func (l *graphLowerer) lowerNodeValue(node Node, parent worldTransform) {
 			l.lowerScatter(*current)
 		}
 	case WaterSystem:
-		l.lowerWaterSystem(current)
+		l.lowerWaterSystem(current, parent)
 	case *WaterSystem:
 		if current != nil {
-			l.lowerWaterSystem(*current)
+			l.lowerWaterSystem(*current, parent)
 		}
 	case Label:
 		l.pending = append(l.pending, pendingLabel{path: l.path, label: current, parent: parent})
@@ -3899,7 +3973,7 @@ func waterDisplacementSphereIRs(spheres []WaterDisplacementSphere) []WaterDispla
 	return items
 }
 
-func (l *graphLowerer) lowerWaterSystem(w WaterSystem) {
+func (l *graphLowerer) lowerWaterSystem(w WaterSystem, parent worldTransform) {
 	id := strings.TrimSpace(w.ID)
 	if id == "" {
 		id = "scene-water-" + intString(len(l.waterSystems)+1)
@@ -3984,9 +4058,14 @@ func (l *graphLowerer) lowerWaterSystem(w WaterSystem) {
 			ObjectDisplacementSpheres: waterDisplacementSphereIRs(event.ObjectDisplacementSpheres),
 		})
 	}
+	var parentMatrix []float64
+	if matrix := worldAffine(parent); matrix != worldAffine(identityTransform()) {
+		parentMatrix = affineSlice(matrix)
+	}
 	l.validation.record(l.path, id, false)
 	l.waterSystems = append(l.waterSystems, WaterSystemIR{
 		ID:                           id,
+		ParentMatrix:                 parentMatrix,
 		InteractionProfile:           strings.TrimSpace(w.InteractionProfile),
 		InteractionTarget:            strings.TrimSpace(w.InteractionTarget),
 		InteractionObject:            strings.TrimSpace(w.InteractionObject),
@@ -4025,6 +4104,9 @@ func (l *graphLowerer) lowerWaterSystem(w WaterSystem) {
 		Caustics:                     w.Caustics,
 		Reflection:                   w.Reflection,
 		Refraction:                   w.Refraction,
+		NoCaustics:                   w.NoCaustics,
+		NoReflection:                 w.NoReflection,
+		NoRefraction:                 w.NoRefraction,
 		Paused:                       w.Paused,
 		FollowCamera:                 w.FollowCamera,
 		LightDirectionX:              w.LightDirection.X,

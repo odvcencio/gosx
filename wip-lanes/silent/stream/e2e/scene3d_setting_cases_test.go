@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -31,7 +32,8 @@ type settingCase struct {
 	with     scene.Props
 	// check says what is wrong with the two pictures, or nil. The picture with
 	// the setting is taken again until check is content, because a feature may
-	// load after the first frame. Nil means changesPixels(100, 8).
+	// load after the first frame. Nil means changesPixels(100, 8). Both pictures
+	// need an object that always shows, so that an empty canvas never passes.
 	check func(without, with image.Image) error
 	// moving marks a scene that never draws the same picture twice.
 	moving bool
@@ -73,21 +75,36 @@ type settingStudio struct {
 	backend  string
 	browser  *browserPage
 	pictures map[string]image.Image // by the scene's JSON
+	patience time.Duration          // how long a picture may take to become right
 	mounts   int
 	broken   bool
 }
 
 func openSettingStudio(t *testing.T, backend string) *settingStudio {
 	t.Helper()
-	s := &settingStudio{backend: backend, pictures: map[string]image.Image{}}
+	s := &settingStudio{backend: backend, pictures: map[string]image.Image{}, patience: 20 * time.Second}
 	s.browser = newBrowserPage(t, e2eChromePath(t), renderUpgradeFlags(backend), settingWidth+80, settingHeight+80, "", 10*time.Minute)
 	page := renderUpgradePage(t, "setting", settingWidth, settingHeight, s.props(t, scene.Props{
 		Graph: scene.NewGraph(scene.Mesh{ID: "first", Geometry: scene.CubeGeometry{Size: 1}, Material: scene.FlatMaterial{Color: "#ffffff"}}),
 	}))
 	s.browser.navigate(t, renderUpgradeServer(t, e2eRepoRoot(t), page)+"/")
-	s.waitForBackend(t)
+	s.browser.eval(t, countLoadingScripts, nil)
+	s.waitForFrame(t)
 	return s
 }
+
+// countLoadingScripts keeps the number of feature files on their way in
+// window.settingLoads. A scene looks finished while its feature still loads.
+const countLoadingScripts = `(() => {
+	window.settingLoads = 0;
+	new MutationObserver((changes) => {
+		for (const node of changes.flatMap((c) => Array.from(c.addedNodes))) {
+			if (node.tagName !== "SCRIPT" || !node.src) continue;
+			window.settingLoads++;
+			for (const end of ["load", "error"]) node.addEventListener(end, () => { window.settingLoads--; }, { once: true });
+		}
+	}).observe(document, { childList: true, subtree: true });
+})()`
 
 // props is the scene as the browser gets it: on this backend, at full quality,
 // and still unless the case asks for motion.
@@ -119,17 +136,24 @@ func (s *settingStudio) props(t *testing.T, p scene.Props) map[string]any {
 	return props
 }
 
-func (s *settingStudio) waitForBackend(t *testing.T) {
+// waitForFrame waits until the backend has drawn a frame with nothing left to
+// load. A scene without solid objects never reports one, so the wait goes on
+// for only a few seconds once the scene is mounted.
+func (s *settingStudio) waitForFrame(t *testing.T) {
 	t.Helper()
 	var state string
 	s.browser.eval(t, fmt.Sprintf(`(async () => {
-		const mount = document.getElementById("setting"), until = performance.now() + 60000;
-		while (mount.getAttribute("data-gosx-scene3d-backend") !== %q) {
-			if (performance.now() > until) return Array.from(mount.attributes, (a) => a.name + "=" + a.value.slice(0, 80)).join(" ");
+		const mount = document.getElementById("setting"), start = performance.now();
+		let mounted = 0;
+		for (;;) {
+			const now = performance.now(), stats = mount.__gosxScene3DHandle?.getFrameStats?.();
+			if (mount.getAttribute("data-gosx-scene3d-backend") === %q && mount.hasAttribute("data-gosx-scene3d-mounted")) {
+				mounted ||= now;
+				if (!window.settingLoads && (stats?.completeFrames > 0 ? !stats.pendingResources : now - mounted > 3000)) return "";
+			}
+			if (now - start > 60000) return Array.from(mount.attributes, (a) => a.name + "=" + a.value.slice(0, 80)).join(" ");
 			await new Promise((r) => setTimeout(r, 20));
 		}
-		for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
-		return "";
 	})()`, s.backend), &state)
 	if state != "" {
 		s.broken = true
@@ -141,7 +165,7 @@ func (s *settingStudio) mount(t *testing.T, p scene.Props) {
 	t.Helper()
 	s.mounts++
 	remountScene3DCycle(t, s.browser, "setting", s.props(t, p), s.mounts)
-	s.waitForBackend(t)
+	s.waitForFrame(t)
 }
 
 func (s *settingStudio) shoot(t *testing.T) image.Image {
@@ -153,24 +177,46 @@ func (s *settingStudio) shoot(t *testing.T) image.Image {
 	return img
 }
 
-// settled returns the picture once three in a row are the same.
-func (s *settingStudio) settled(t *testing.T, moving bool) image.Image {
+// settled returns the first picture that check accepts and that stays the same
+// for three shots, or the last one and what is wrong with it.
+func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Image) error) (image.Image, error) {
 	t.Helper()
 	last, same := s.shoot(t), 0
-	for deadline := time.Now().Add(20 * time.Second); same < 2 && time.Now().Before(deadline); {
-		time.Sleep(150 * time.Millisecond)
+	for deadline := time.Now().Add(s.patience); ; {
+		err := check(last)
+		if oneColour(last) {
+			err = errors.New("the picture is one flat colour: nothing is drawn, or the scene needs an object that always shows")
+		}
+		if err == nil && (moving || same >= 2) {
+			return last, nil
+		}
+		if time.Now().After(deadline) {
+			if err == nil {
+				err = errors.New("the picture keeps changing; set moving if the scene is meant to move")
+			}
+			return last, err
+		}
+		time.Sleep(100 * time.Millisecond)
 		next := s.shoot(t)
-		if moving || differingPixels(last, next, 1) == 0 {
+		if differingPixels(last, next, 1) == 0 {
 			same++
 		} else {
 			same = 0
 		}
 		last = next
 	}
-	if same < 2 {
-		t.Fatalf("the picture keeps changing; set moving if the scene is meant to move")
+}
+
+func oneColour(img image.Image) bool {
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if pixel8(img, x, y) != pixel8(img, b.Min.X, b.Min.Y) {
+				return false
+			}
+		}
 	}
-	return last
+	return true
 }
 
 func (s *settingStudio) compare(t *testing.T, c settingCase) {
@@ -186,17 +232,15 @@ func (s *settingStudio) compare(t *testing.T, c settingCase) {
 	without := s.pictures[string(key)]
 	if without == nil {
 		s.mount(t, c.without)
-		without = s.settled(t, c.moving)
+		without, err = s.settled(t, c.moving, func(image.Image) error { return nil })
+		s.keep(t, c.name+"-without", without)
+		if err != nil {
+			t.Fatalf("without the setting: %v", err)
+		}
 		s.pictures[string(key)] = without
 	}
 	s.mount(t, c.with)
-	var with image.Image
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		with = s.shoot(t)
-		if err = check(without, with); err == nil || time.Now().After(deadline) {
-			break
-		}
-	}
+	with, err := s.settled(t, c.moving, func(with image.Image) error { return check(without, with) })
 	s.keep(t, c.name+"-without", without)
 	s.keep(t, c.name+"-with", with)
 	if err != nil {
@@ -253,4 +297,14 @@ func TestScene3DSettingCases(t *testing.T) {
 			return nil
 		}},
 	})
+}
+
+// An empty canvas differs from every scene, so it must not count as a change.
+func TestScene3DSettingCasesRefuseAnEmptyCanvas(t *testing.T) {
+	s := openSettingStudio(t, "webgl")
+	s.patience = time.Second
+	s.mount(t, scene.Props{Background: "#101820"})
+	if _, err := s.settled(t, false, func(image.Image) error { return nil }); err == nil {
+		t.Fatal("a picture in one flat colour was accepted")
+	}
 }

@@ -8,8 +8,8 @@
 #   <exact apidiff line><TAB><#pull request or pending><TAB><upgrade note>
 #
 # The gate prints the first field for you. Mention the symbol in backticks in
-# the Unreleased part of CHANGELOG.md too. After a release, delete the entries
-# and set the baseline to the new tag.
+# the Unreleased part of CHANGELOG.md too. After a release, set the baseline to
+# the new tag and delete the entries that the gate then calls stale.
 #
 # Baseline: v0.69.1
 - ./scene.FoliageField: old is comparable, new is not	pending	FoliageField now holds a slice (TrampleNodes), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.

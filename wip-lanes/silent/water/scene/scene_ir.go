@@ -985,6 +985,10 @@ type WaterSystemIR struct {
 	Caustics                    bool                             `json:"caustics,omitempty"`
 	Reflection                  bool                             `json:"reflection,omitempty"`
 	Refraction                  bool                             `json:"refraction,omitempty"`
+	NoCaustics                  bool                             `json:"noCaustics,omitempty"`
+	NoReflection                bool                             `json:"noReflection,omitempty"`
+	NoRefraction                bool                             `json:"noRefraction,omitempty"`
+	ParentMatrix                []float64                        `json:"parentMatrix,omitempty"`
 	Paused                      bool                             `json:"paused,omitempty"`
 	FollowCamera                bool                             `json:"followCamera,omitempty"`
 	LightDirectionX             float64                          `json:"lightDirectionX,omitempty"`
@@ -3405,6 +3409,18 @@ func (item WaterSystemIR) legacyProps() map[string]any {
 	}
 	if item.Refraction {
 		record["refraction"] = true
+	}
+	if item.NoCaustics {
+		record["noCaustics"] = true
+	}
+	if item.NoReflection {
+		record["noReflection"] = true
+	}
+	if item.NoRefraction {
+		record["noRefraction"] = true
+	}
+	if len(item.ParentMatrix) == 16 {
+		record["parentMatrix"] = item.ParentMatrix
 	}
 	if item.Paused {
 		record["paused"] = true

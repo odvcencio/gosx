@@ -15,6 +15,8 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,9 +24,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // apidiffVersion is pinned so that a new release of the tool cannot change the
@@ -165,17 +170,18 @@ func compare(in *input, root, tmp, ref, tree, apidiff string) error {
 		}
 	}
 	for m := range nested {
-		switch {
-		case exists(filepath.Join(tree, m, "go.mod")):
-			sub, err := os.MkdirTemp(dir, "nested-")
-			if err != nil {
-				return err
-			}
-			if err := incompatibleChanges(sub, apidiff, filepath.Join(old, m), filepath.Join(tree, m), m, builds); err != nil {
-				return err
-			}
-		case in.New[m] == nil:
-			builds["- package "+in.Module+"/"+m+": removed"] = 3
+		// Without its go.mod, the folder is gone or part of the root module now.
+		// Either way there is nothing to compare the old module with.
+		if !exists(filepath.Join(tree, m, "go.mod")) {
+			builds["- package "+in.Module+"/"+m+": module removed"] = 3
+			continue
+		}
+		sub, err := os.MkdirTemp(dir, "nested-")
+		if err != nil {
+			return err
+		}
+		if err := incompatibleChanges(sub, apidiff, filepath.Join(old, m), filepath.Join(tree, m), m, builds); err != nil {
+			return err
 		}
 	}
 
@@ -187,9 +193,9 @@ func compare(in *input, root, tmp, ref, tree, apidiff string) error {
 			in.Builds[line] = []string{"Linux", "js/wasm"}[seen-1]
 		}
 	}
-	lines = append(lines, shapeChanges(in.Old, in.New, lines)...)
+	lines = append(lines, shapeChanges(in.Module, in.Old, in.New, lines)...)
 	lines = append(lines, demotions(*in)...)
-	// apidiff walks maps, so only a sorted list is the same from run to run.
+	// The lines come from maps, so their order has to be fixed here.
 	sort.Strings(lines)
 	in.Lines = lines
 	return nil
@@ -287,15 +293,12 @@ func incompatibleChanges(tmp, apidiff, old, tree, nested string, lines map[strin
 			}
 			exports = append(exports, export)
 		}
-		out, err := command(tmp, env, apidiff, "-m", "-incompatible", "-allow-internal", exports[0], exports[1])
+		found, err := diff(tmp, env, apidiff, exports)
 		if err != nil {
 			return err
 		}
-		for _, line := range strings.Split(string(out), "\n") {
-			rest, ok := strings.CutPrefix(line, "- ")
-			if !ok {
-				continue
-			}
+		for _, line := range found {
+			rest := strings.TrimPrefix(line, "- ")
 			if nested != "" && !strings.HasPrefix(rest, "package ") {
 				if sub, ok := strings.CutPrefix(rest, "./"); ok {
 					line = "- ./" + nested + "/" + sub
@@ -303,10 +306,44 @@ func incompatibleChanges(tmp, apidiff, old, tree, nested string, lines map[strin
 					line = "- ./" + nested + "." + rest
 				}
 			}
-			lines[lostInterface.ReplaceAllString(line, "${1}some interfaces")] |= 1 << i
+			lines[line] |= 1 << i
 		}
 	}
 	return nil
+}
+
+// diffRuns is how often each pair of exports is compared. apidiff pairs types in
+// map order, so the lines differ from run to run: a change to one of several
+// fields of a type can come out as changes to all the others. The precise list
+// is the shortest, and can be the rarer one.
+const diffRuns = 24
+
+// diff returns the incompatible changes between two exports: the shortest of
+// diffRuns lists, and the first in sort order on a tie.
+func diff(tmp string, env []string, apidiff string, exports []string) ([]string, error) {
+	lists := make([][]string, diffRuns)
+	errs := make([]error, diffRuns)
+	free := make(chan struct{}, runtime.NumCPU())
+	var wg sync.WaitGroup
+	for i := range lists {
+		free <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-free }()
+			var out []byte
+			out, errs[i] = command(tmp, env, apidiff, "-m", "-incompatible", "-allow-internal", exports[0], exports[1])
+			for _, line := range strings.Split(string(out), "\n") {
+				if strings.HasPrefix(line, "- ") {
+					lists[i] = append(lists[i], lostInterface.ReplaceAllString(line, "${1}some interfaces"))
+				}
+			}
+			slices.Sort(lists[i])
+		})
+	}
+	wg.Wait()
+	shortest := slices.MinFunc(lists, func(a, b []string) int {
+		return cmp.Or(cmp.Compare(len(a), len(b)), slices.Compare(a, b))
+	})
+	return shortest, errors.Join(errs...)
 }
 
 func modulePath(dir string) (string, error) {

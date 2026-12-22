@@ -16,13 +16,13 @@ import (
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase/arena"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase/configurator"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase/studio"
+	"m31labs.dev/gosx/internal/scenechunks"
 	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/island/aot"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/server"
 	"regexp"
-	"m31labs.dev/gosx/internal/scenechunks"
 )
 
 func docsAppRoot(t *testing.T) string {

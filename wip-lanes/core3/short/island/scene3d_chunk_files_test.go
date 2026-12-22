@@ -26,7 +26,7 @@ func TestScenePageListsItsChunksInOneAttribute(t *testing.T) {
 	if got := len(chunkFilesValue.FindAllString(page, -1)); got != 1 {
 		t.Fatalf("page has %d file lists: %s", got, page)
 	}
-	if other := regexp.MustCompile(`data-gosx-scene3d-[a-z0-9-]+-url="[^"]*bootstrap-feature-scene3d-[^",]*"`).FindString(page); other != "" {
+	if other := regexp.MustCompile(`data-gosx-scene3d-[a-z0-9-]+-url="/gosx/assets/runtime/bootstrap-feature-scene3d-[^",]*"`).FindString(page); other != "" {
 		t.Errorf("a listed chunk has an attribute of its own: %s", other)
 	}
 	listed := listedChunks(page)

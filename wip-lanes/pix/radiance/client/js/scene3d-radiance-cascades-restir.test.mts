@@ -126,6 +126,14 @@ test("cascade WGSL averages its rays and merges far light only where near rays s
   assert.deepEqual(mergeRadianceCascade([4, 0, 0], [0, 2, 0], 0.5, 0.5), [4, 1, 0, 0.75]);
 });
 
+test("a cascade past the longest ray still compiles", () => {
+  // Its interval is empty, and WGSL rejects a division by a constant zero.
+  const config = buildRadianceCascadesConfig({ cascadeCount: 8, width: 320, height: 240, baseProbeSpacing: 5 });
+  const last = buildRadianceCascadeIntervals(config).at(-1)!;
+  assert.equal(last.rayFar - last.rayNear, 0);
+  assert.doesNotMatch(buildRadianceCascadeTraceWGSL(last, null, config), /RAY_STEPS: u32 = 0u/);
+});
+
 test("ray ranges follow the image size", () => {
   const ranges = (width: number) => buildRadianceCascadeIntervals({ cascadeCount: 6, width, height: width * 9 / 16, baseProbeSpacing: width / 64 })
     .map((interval) => interval.rayFar);

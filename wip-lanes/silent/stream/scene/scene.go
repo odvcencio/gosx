@@ -455,9 +455,11 @@ type Compression struct {
 	// during idle instead of competing with LCP and input setup.
 	ProgressiveDelayMS int `json:"progressiveDelayMS,omitempty"`
 
-	// LOD enables camera-distance-based level of detail. When true, the scene
-	// ships both preview and full resolution, and the client selects which to
-	// render based on each object's distance from the camera.
+	// LOD draws Points positions and InstancedMesh transforms at preview quality
+	// when their object, measured where it stands in the world (for an instanced
+	// mesh, the centre of its instances), is farther than LODThreshold, and at
+	// full quality when nearer. Point sizes and animation keys do not switch:
+	// they are preview only while a Progressive upgrade is waiting.
 	LOD          bool    `json:"lod,omitempty"`
 	LODThreshold float64 `json:"lodThreshold,omitempty"` // camera distance threshold; objects farther use preview. Default 20.
 }
@@ -712,6 +714,8 @@ type MaterialOscillatorAnim struct {
 // minimum camera distance at which Node becomes active; the next level's
 // Distance becomes this level's maximum distance.
 type LODLevel struct {
+	// Distance is how far the camera is from the level's object, where it stands
+	// in the world, when this level starts. Less than 0 means 0, the default.
 	Distance float64
 	Node     Node
 }

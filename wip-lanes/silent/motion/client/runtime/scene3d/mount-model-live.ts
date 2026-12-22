@@ -388,6 +388,13 @@
       if (!object || !object.vertices || !local || !local.positions) {
         continue;
       }
+      // A rigid instance shares its geometry and takes the pose as a matrix.
+      if (local === object.vertices) {
+        object.parentMatrix = new Float32Array(modelMatrix);
+        sceneApplyModelObjectHiddenState(object, record.model);
+        changed = true;
+        continue;
+      }
       object.vertices.positions = sceneModelTransformMeshFloats(local.positions, 3, function(x: any, y: any, z: any) {
         return sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, true);
       });
@@ -740,7 +747,9 @@
         continue;
       }
       const patch = sceneModelLivePatchForRecord(record, payload);
-      changed = sceneApplyModelLivePatch(state, record, patch) || changed;
+      // A model with update timing eases to the new values.
+      changed = (window as any).__gosx_scene3d_motion_api?.modelUpdate(state, record, patch)
+        || sceneApplyModelLivePatch(state, record, patch) || changed;
       changed = Boolean(record.animationApi && record.animationApi.applyModelAnimation(record, patch)) || changed;
     }
     return changed;

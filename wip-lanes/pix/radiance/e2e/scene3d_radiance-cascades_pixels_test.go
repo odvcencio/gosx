@@ -279,6 +279,10 @@ func TestScene3DRadianceCascadesFalloffPixels(t *testing.T) {
 	t.Run("sphere-default-reach", func(t *testing.T) {
 		checkFalloff(t, addedRed(t, root, "sphere-default", map[string]any{"enabled": true}, sphere), 14, 44, true)
 	})
+	t.Run("sphere-longest-reach", func(t *testing.T) {
+		// Eight cascades pass the longest ray, so the last interval is empty.
+		checkFalloff(t, addedRed(t, root, "sphere-longest", map[string]any{"enabled": true, "cascadeCount": 8}, sphere), 16, 110, true)
+	})
 	t.Run("square", func(t *testing.T) {
 		added := addedRed(t, root, "square", far, glowMesh("lamp", 0, "#ffc080", 4, scene.BoxGeometry{Width: 0.8, Height: 0.8, Depth: 0.8}))
 		// A square looks wider from its corners than from its sides, so its

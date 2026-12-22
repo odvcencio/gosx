@@ -184,6 +184,8 @@ interface SceneTimelineContext {
     };
     playback.finished.then(releaseCamera, releaseCamera);
     mounted.set(handle, playback);
+    // Bindings on records other than meshes and groups need the motion chunk.
+    window.__gosx_scene3d_api.loadMotion?.().then(() => invalidate('timeline'));
     return playback;
   }
 

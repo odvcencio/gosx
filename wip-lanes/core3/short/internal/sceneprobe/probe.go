@@ -1167,13 +1167,6 @@ func (p *Probe) NeedsSceneControls() bool {
 	return p.ControlZoom || p.HasOptics() || p.Vessel != nil && p.Vessel.NodeID != ""
 }
 
-// NeedsSceneControlsOnly reports whether the scene loads the controls chunk:
-// it mounts a camera controller and does not load the input chunk, which holds
-// the controls too.
-func (p *Probe) NeedsSceneControlsOnly() bool {
-	return p.NeedsSceneControls() && !p.NeedsSceneInput()
-}
-
 // NeedsSceneOverlays matches sceneUsesOverlays in mount-parts.ts.
 func (p *Probe) NeedsSceneOverlays() bool {
 	return p != nil && (p.Stats.Truthy || p.Inspector.Truthy)

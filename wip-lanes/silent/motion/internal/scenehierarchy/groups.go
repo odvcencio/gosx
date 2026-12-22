@@ -27,6 +27,10 @@ type Group struct {
 	ScaleY       float64   `json:"scaleY,omitempty"`
 	ScaleZ       float64   `json:"scaleZ,omitempty"`
 	ParentMatrix []float64 `json:"parentMatrix,omitempty"`
+	// Follow names the mesh this boundary moves with. The browser takes the
+	// transform from that mesh as it is drawn; native rendering uses the fields
+	// above, which carry the mesh's authored transform and spin.
+	Follow string `json:"follow,omitempty"`
 }
 
 // WorldMatrices composes local transforms at scene-clock time. Empty input

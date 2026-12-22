@@ -862,12 +862,18 @@
     if (!bus) {
       return null;
     }
+    const given = raw.volume !== undefined && raw.volume !== null;
+    const muteGiven = raw.muted !== undefined && raw.muted !== null;
     gosxAudioState.buses.set(bus.id, bus);
     // Registration is the one path that may set a bus's parent; ordinary
     // lookups must not reparent an existing bus (see gosxMixerBus).
     const mixerBus = typeof gosxMixerRegisterBus === "function"
       ? gosxMixerRegisterBus(bus.id, bus.parent || "master")
       : gosxMixerBus(bus.id, bus.parent || "master");
+    // A scene mounts again with the same manifest; what it leaves out stays as
+    // the player set it.
+    if (!given) bus.volume = mixerBus.volume;
+    if (!muteGiven) bus.muted = mixerBus.muted;
     mixerBus.volume = bus.volume;
     mixerBus.muted = bus.muted;
     gosxMixerApply(mixerBus);
@@ -881,11 +887,56 @@
       return null;
     }
     const previous = gosxAudioState.clips.get(clip.id);
-    if (previous && previous._bufferPromise && previous.src === clip.src) {
+    if (previous && previous.src === clip.src) {
       clip._bufferPromise = previous._bufferPromise;
+      clip._bytesPromise = previous._bytesPromise;
     }
     gosxAudioState.clips.set(clip.id, clip);
+    if (clip.preload) gosxAudioPreloadRegistered(clip);
     return clip;
+  }
+
+  // gosxAudioSupported reports whether the clip's content type, if it names
+  // one, is a type the browser can play.
+  function gosxAudioSupported(clip) {
+    if (!clip.contentType || !document || typeof document.createElement !== "function") {
+      return true;
+    }
+    const probe = document.createElement("audio");
+    if (!probe || typeof probe.canPlayType !== "function" || probe.canPlayType(clip.contentType) !== "") {
+      return true;
+    }
+    if (!clip._unsupportedReported) {
+      clip._unsupportedReported = true;
+      console.warn("[gosx] audio clip " + clip.id + ": this browser cannot play " + clip.contentType);
+    }
+    return false;
+  }
+
+  function gosxAudioFetch(clip) {
+    if (!clip._bytesPromise) {
+      clip._bytesPromise = fetch(clip.src).then(function(response) {
+        if (!response || !response.ok) {
+          throw new Error("audio fetch failed: " + clip.src);
+        }
+        return response.arrayBuffer();
+      });
+    }
+    return clip._bytesPromise;
+  }
+
+  // gosxAudioPreloadRegistered fetches a preload clip at once. It decodes only
+  // when the AudioContext exists: one created before a user gesture stays
+  // suspended.
+  function gosxAudioPreloadRegistered(clip) {
+    if (typeof fetch !== "function" || !gosxAudioSupported(clip) || clip._bufferPromise) {
+      return;
+    }
+    const loading = gosxMixerState.context ? gosxAudioLoadBuffer(clip) : gosxAudioFetch(clip);
+    loading.then(null, function(error) {
+      clip._bytesPromise = null;
+      console.warn("[gosx] audio preload failed", error);
+    });
   }
 
   function gosxAudioRegisterManifest(manifest) {
@@ -894,7 +945,7 @@
       raw.buses.forEach(gosxAudioRegisterBus);
     }
     if (Object.prototype.hasOwnProperty.call(raw, "masterVolume")) {
-      gosxAudioRegisterBus({ id: "master", volume: raw.masterVolume, muted: Boolean(raw.muted) });
+      gosxAudioRegisterBus({ id: "master", volume: raw.masterVolume, muted: raw.muted });
     }
     if (Array.isArray(raw.clips)) {
       raw.clips.forEach(gosxAudioRegisterClip);
@@ -1002,7 +1053,7 @@
   }
 
   function gosxAudioLoadBuffer(clip) {
-    if (!clip) {
+    if (!clip || !gosxAudioSupported(clip)) {
       return Promise.resolve(null);
     }
     const audioContext = gosxAudioEnsureContext();
@@ -1010,14 +1061,10 @@
       return Promise.resolve(null);
     }
     if (!clip._bufferPromise) {
-      const attempt = fetch(clip.src)
-        .then(function(response) {
-          if (!response || !response.ok) {
-            throw new Error("audio fetch failed: " + clip.src);
-          }
-          return response.arrayBuffer();
-        })
+      const attempt = gosxAudioFetch(clip)
         .then(function(data) {
+          // Decoding takes the bytes away, so they are fetched again if needed.
+          clip._bytesPromise = null;
           return audioContext.decodeAudioData(data);
         });
       clip._bufferPromise = attempt;
@@ -1027,6 +1074,7 @@
       attempt.then(null, function() {
         if (clip._bufferPromise === attempt) {
           clip._bufferPromise = null;
+          clip._bytesPromise = null;
         }
       });
     }
@@ -1040,6 +1088,12 @@
     });
   }
 
+  // A playback that says whether it loops wins over the clip.
+  function gosxAudioLoops(clip, options) {
+    const loop = options && options.loop;
+    return loop === undefined || loop === null ? Boolean(clip.loop) : Boolean(loop);
+  }
+
   function gosxAudioPlayWebAudio(audioContext, clip, options, handleID) {
     return gosxAudioLoadBuffer(clip).then(function(buffer) {
       if (!buffer || !audioContext || typeof audioContext.createBufferSource !== "function") {
@@ -1047,7 +1101,7 @@
       }
       const source = audioContext.createBufferSource();
       source.buffer = buffer;
-      source.loop = Boolean((options && options.loop) || clip.loop);
+      source.loop = gosxAudioLoops(clip, options);
       source.playbackRate.value = Math.max(0.05, gosxNumber(options && options.rate, clip.rate || 1));
       const gain = typeof audioContext.createGain === "function" ? audioContext.createGain() : null;
       if (gain && gain.gain) {
@@ -1083,7 +1137,7 @@
     }
     const audio = document.createElement("audio");
     audio.src = clip.src;
-    audio.loop = Boolean((options && options.loop) || clip.loop);
+    audio.loop = gosxAudioLoops(clip, options);
     const routed = gosxMixerRouteElement(audio, gosxAudioBusName(clip, options));
     audio.volume = routed ? gosxAudioPlaybackVolume(clip, options) : gosxAudioPlaybackVolume(clip, options) * gosxAudioBusVolume(gosxAudioBusName(clip, options));
     audio.playbackRate = Math.max(0.05, gosxNumber(options && options.rate, clip.rate || 1));
@@ -1112,7 +1166,7 @@
 
   function gosxAudioPlay(idOrSrc, options) {
     const clip = gosxAudioResolveClip(idOrSrc, options);
-    if (!clip) {
+    if (!clip || !gosxAudioSupported(clip)) {
       return Promise.resolve("");
     }
     const handleID = String(options && options.handle ? options.handle : "audio-" + (++gosxAudioState.nextHandle));

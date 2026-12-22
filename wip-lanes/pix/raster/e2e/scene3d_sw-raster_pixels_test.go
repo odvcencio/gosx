@@ -183,27 +183,23 @@ func TestScene3DSWRasterSeams(t *testing.T) {
 	root := e2eRepoRoot(t)
 	hardware := shootWebGPUScene(t, root, "seam-hw", seamScene(t, map[string]any{"visBuffer": map[string]any{"enabled": true}}), "gosx-visbuffer-deferred-pbr")
 	got := shootWebGPUScene(t, root, "seam-sw", seamScene(t, map[string]any{"swRaster": map[string]any{"enabled": true}}), "gosx-visbuffer-sw-merge")
-	background := pixel8(hardware, 1, 1)
-	isBackground := func(p [3]int) bool {
-		return absInt(p[0]-background[0])+absInt(p[1]-background[1])+absInt(p[2]-background[2]) < 12
-	}
 	bounds := hardware.Bounds()
 	holes := 0
 	for y := 1; y < bounds.Dy()-1; y++ {
-	pixels:
 		for x := 1; x < bounds.Dx()-1; x++ {
+			// Darker, towards the dark background, than anything hardware drew
+			// around it: some samples of the pixel are empty.
+			p := pixel8(got, x, y)
+			darkest := [3]int{255, 255, 255}
 			for dy := -1; dy <= 1; dy++ {
 				for dx := -1; dx <= 1; dx++ {
-					if isBackground(pixel8(hardware, x+dx, y+dy)) {
-						continue pixels
-					}
+					q := pixel8(hardware, x+dx, y+dy)
+					darkest = [3]int{min(darkest[0], q[0]), min(darkest[1], q[1]), min(darkest[2], q[2])}
 				}
 			}
-			p, q := pixel8(got, x, y), pixel8(hardware, x, y)
-			// Darker towards the dark background: some samples of the pixel are empty.
-			if p[0] < q[0]-25 && p[1] < q[1]-25 {
+			if p[0] < darkest[0]-20 && p[1] < darkest[1]-20 {
 				holes++
-				t.Logf("hole at %d,%d: %v, hardware %v", x, y, p, q)
+				t.Logf("hole at %d,%d: %v, hardware %v", x, y, p, pixel8(hardware, x, y))
 			}
 		}
 	}

@@ -617,17 +617,8 @@
     }
   }
   function wgpuWaterCubeMapFaceURLs(value: any) {
-    var base = typeof value === "string" ? value.trim() : "";
-    if (!base) return null;
-    if (base.indexOf("{face}") >= 0) {
-      return ["xpos", "xneg", "ypos", "ypos", "zpos", "zneg"].map(function(face) {
-        return base.replace("{face}", face);
-      });
-    }
-    if (base.charAt(base.length - 1) !== "/") base += "/";
-    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "ypos.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
-      return base + face;
-    });
+    var faces = window.__gosx_scene3d_water_common.cubeFaces(value);
+    return faces && faces.map(function(face: any) { return face.url; });
   }
   function wgpuCreatePlaceholderCubeTexture(device: any) {
     var tex = device.createTexture({
@@ -656,7 +647,8 @@
   }
   function wgpuLoadCubeTexture(device: any, value: any, cache: any) {
     if (!cache) return null;
-    var urls = wgpuWaterCubeMapFaceURLs(value);
+    var ktx2 = window.__gosx_scene3d_water_common?.isKTX2(value);
+    var urls = ktx2 ? [value.trim()] : wgpuWaterCubeMapFaceURLs(value);
     if (!urls) return null;
     var key = "cube:" + urls.join("|");
     if (cache.has(key)) return cache.get(key);
@@ -677,6 +669,7 @@
     };
     cache._completeSize = -1;
     cache.set(key, record);
+    if (ktx2) { void wgpuUploadKTX2Texture(device, urls[0], record); return record; }
     if (typeof Image !== "function" || typeof createImageBitmap !== "function") { fail(); return record; }
     const images = new Array(6);
     let loaded = 0;
@@ -704,10 +697,12 @@
       }
       wgpuNotifyTextureSettled(record);
     }
-    urls.forEach(function(url, index) {
+    urls.forEach(function(url: string, index: number) {
       var image = new Image();
       image.onload = () => { images[index] = image; loaded++; void finishIfReady(); };
-      image.onerror = fail;
+      // Sets without a -Y face use +Y there.
+      let spare = url.indexOf("yneg") >= 0 ? url.replace("yneg", "ypos") : "";
+      image.onerror = () => { if (!spare) return fail(); image.src = spare; spare = ""; };
       image.crossOrigin = "anonymous"; image.src = url;
     });
     return record;

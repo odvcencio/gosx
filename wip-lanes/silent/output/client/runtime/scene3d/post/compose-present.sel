@@ -1,0 +1,165 @@
+// Both renderers compile this complete post pass. The browser's bloom chain
+// supplies an already composed input; native supplies the separate bloom image.
+// Display flags preserve the destination contract: native writes display-linear
+// RGB for FXAA; browser post passes encode sRGB and preserve the input alpha.
+material ComposePresent kind post {
+    param bloom : texture2d
+    param bloomParams : vec4       // threshold, intensity, scale, reserved
+    param presentParams : vec4     // mode, exposure, contrast, edrHeadroom (<=1.0 SDR, >1.0 extended linear [0, edrHeadroom])
+    param displayParams : vec4     // encode sRGB, clamp negative input, force alpha one, gamutMode (0=sRGB, 1=display-p3)
+
+    surface(post) -> color {
+        let inputColor = sceneColor(post.uv)
+        // With bloom off the browser binds the scene itself as the bloom image
+        // at intensity 0. Select a zero sample instead of multiplying the scene
+        // by 0: an overflowed +Inf texel times 0 is NaN, which tone maps to
+        // black. Keep the multiply-add below unchanged so its rounding matches.
+        let glow = bloomParams.y != 0.0 ? sample(bloom, post.uv).rgb : splat3(0.0)
+        let exposed = (inputColor.rgb + glow * bloomParams.y) * presentParams.y
+        let clamped = displayParams.y > 0.0 ? max(exposed, splat3(0.0)) : exposed
+        // A negative encode flag marks input that is already display-encoded.
+        let color = displayParams.x < 0.0 ? decodeSRGB(clamped) : clamped
+        let mode = int(presentParams.x)
+        let zero = vec3f(0.0, 0.0, 0.0)
+        let one = vec3f(1.0, 1.0, 1.0)
+        let edrHeadroom = presentParams.w > 1.0 ? min(presentParams.w, 16.0) : 1.0
+        let isEDR = edrHeadroom > 1.0
+        var mapped = color
+        if (mode == toneMapCode_linear()) {
+            mapped = color
+        } else if (mode == toneMapCode_reinhard()) {
+            mapped = color / (color + 1.0)
+        } else if (mode == toneMapCode_filmic()) {
+            mapped = filmicCurve(color)
+        } else if (mode == toneMapCode_gt()) {
+            mapped = gtCurve(color, max(presentParams.z, 0.01))
+        } else if (mode == toneMapCode_agx()) {
+            mapped = agxCurve(color)
+        } else if (mode == toneMapCode_pbr_neutral()) {
+            mapped = pbrNeutralCurve(color)
+        } else {
+            mapped = acesCurve(color)
+        }
+        // Extended range adds only what lies above 1, so standard-range content keeps its look.
+        if (isEDR && mode != toneMapCode_linear()) {
+            let highlight = max(color - 1.0, splat3(0.0))
+            mapped = mapped + highlight / (highlight + 1.0) * (edrHeadroom - 1.0)
+        }
+        mapped = clamp(mapped, zero, isEDR ? splat3(edrHeadroom) : one)
+        if (displayParams.w > 0.5) {
+            mapped = mapDisplayP3Gamut(linearSRGBToDisplayP3(mapped), edrHeadroom)
+        }
+        var encoded = mapped
+        if (displayParams.x != 0.0 && mode != toneMapCode_filmic()) {
+            encoded = encodeSRGB(mapped)
+        }
+        var noise = 0.0
+        if (displayParams.x != 0.0) {
+            let px = floor(post.uv * sceneSize())
+            noise = (fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0
+        }
+        let alpha = displayParams.z > 0.0 ? 1.0 : inputColor.a
+        return vec4f(encoded + splat3(noise), alpha)
+    }
+}
+
+// Normalized linear sRGB -> linear Display-P3 matrix; row sums keep neutrals exact.
+fn linearSRGBToDisplayP3(c: vec3) -> vec3 {
+    return vec3f(
+        dot(c, vec3f(0.82259287, 0.17753395, 0.0)) / 1.00012682,
+        dot(c, vec3f(0.03319951, 0.96678350, 0.0)) / 0.99998301,
+        dot(c, vec3f(0.01708535, 0.07239572, 0.91030148)) / 0.99978255)
+}
+
+fn mapDisplayP3Gamut(raw: vec3, headroom: float) -> vec3 {
+    let c = vec3f(
+        raw.r == raw.r && abs(raw.r) < 1e30 ? raw.r : 0.0,
+        raw.g == raw.g && abs(raw.g) < 1e30 ? raw.g : 0.0,
+        raw.b == raw.b && abs(raw.b) < 1e30 ? raw.b : 0.0)
+    if (c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0 && c.r <= headroom && c.g <= headroom && c.b <= headroom) {
+        return c
+    }
+    let weights = vec3f(0.22897456, 0.69173852, 0.07928691)
+    let weightSum = 0.22897456 + 0.69173852 + 0.07928691
+    let y = clamp(dot(c, weights) / weightSum, 0.0, headroom)
+    let delta = c - splat3(y)
+    let tr = delta.r > 0.0 ? (headroom - y) / delta.r : (delta.r < 0.0 ? -y / delta.r : 1.0)
+    let tg = delta.g > 0.0 ? (headroom - y) / delta.g : (delta.g < 0.0 ? -y / delta.g : 1.0)
+    let tb = delta.b > 0.0 ? (headroom - y) / delta.b : (delta.b < 0.0 ? -y / delta.b : 1.0)
+    let chroma = clamp(min(tr, min(tg, tb)), 0.0, 1.0)
+    return clamp(splat3(y) + delta * chroma, splat3(0.0), splat3(headroom))
+}
+
+// This table also generates the native and browser name-to-mode lookups.
+fn toneMapCode_linear() -> int { return 0i }
+fn toneMapCode_none() -> int { return toneMapCode_linear() }
+fn toneMapCode_aces() -> int { return 1i }
+fn toneMapCode_reinhard() -> int { return 2i }
+fn toneMapCode_filmic() -> int { return 3i }
+fn toneMapCode_gt() -> int { return 5i }
+fn toneMapCode_agx() -> int { return 6i }
+fn toneMapCode_pbr_neutral() -> int { return 7i }
+
+fn filmicCurve(color: vec3) -> vec3 {
+    let y = max(splat3(0.0), color - 0.004)
+    return (y * (6.2 * y + 0.5)) / (y * (6.2 * y + 1.7) + 0.06)
+}
+
+fn acesCurve(color: vec3) -> vec3 {
+    return (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14)
+}
+
+fn encodeSRGB(radiance: vec3) -> vec3 {
+    let c = max(radiance, splat3(0.0))
+    // Per-channel selects preserve the piecewise transfer at its exact knee.
+    let high = 1.055 * pow(c, splat3(1.0 / 2.4)) - 0.055
+    let low = c * 12.92
+    return vec3f(c.r <= 0.0031308 ? low.r : high.r,
+                 c.g <= 0.0031308 ? low.g : high.g,
+                 c.b <= 0.0031308 ? low.b : high.b)
+}
+
+fn decodeSRGB(value: vec3) -> vec3 {
+    let c = max(value, splat3(0.0))
+    let high = pow((c + 0.055) / 1.055, splat3(2.4))
+    let low = c / 12.92
+    return vec3f(c.r <= 0.04045 ? low.r : high.r,
+                 c.g <= 0.04045 ? low.g : high.g,
+                 c.b <= 0.04045 ? low.b : high.b)
+}
+
+fn gtCurve(x: vec3, a: float) -> vec3 {
+    // Sanitize channels individually, as WGSL select(vec3(0), x, x == x).
+    let finite = vec3f(x.r == x.r ? x.r : 0.0, x.g == x.g ? x.g : 0.0, x.b == x.b ? x.b : 0.0)
+    let cx = clamp(finite, splat3(0.0), splat3(1024.0))
+    let l0 = 0.78 * 0.4 / a
+    let s0 = 0.22 + l0
+    let s1 = 0.22 + a * l0
+    let w0 = splat3(1.0) - smoothstep(splat3(0.0), splat3(0.22), cx)
+    let w2 = step(splat3(s0), cx)
+    let w1 = splat3(1.0) - w0 - w2
+    let toe = 0.22 * pow(cx / 0.22, splat3(1.33))
+    let shoulder = splat3(1.0) - (1.0 - s1) * exp(-a / (1.0 - s1) * (cx - splat3(s0)))
+    return toe * w0 + (splat3(0.22) + a * (cx - splat3(0.22))) * w1 + shoulder * w2
+}
+
+fn agxCurve(color: vec3) -> vec3 {
+    let a = max(color, splat3(0.0))
+    let c = vec3f(dot(vec3f(0.8425, 0.0784, 0.0792), a), dot(vec3f(0.0423, 0.8785, 0.0792), a), dot(vec3f(0.0424, 0.0784, 0.8791), a))
+    let x = clamp((log2(max(c, splat3(1e-4))) + 12.47393) / 16.5, splat3(0.0), splat3(1.0))
+    let y = ((((15.5 * x - 40.14) * x + 31.96) * x - 6.868) * x + 0.4298) * x * x + 0.1191 * x - 0.0023
+    let o = vec3f(dot(vec3f(1.1969, -0.0980, -0.0990), y), dot(vec3f(-0.0529, 1.1519, -0.0990), y), dot(vec3f(-0.0530, -0.0980, 1.1511), y))
+    return pow(max(o, splat3(0.0)), splat3(2.2))
+}
+
+fn pbrNeutralCurve(color: vec3) -> vec3 {
+    let x = min(color.r, min(color.g, color.b))
+    let c = color - (x < 0.08 ? x - 6.25 * x * x : 0.04)
+    let p = max(c.r, max(c.g, c.b))
+    let q = max(p, 0.76)
+    let np = 1.0 - 0.0576 / (q - 0.52)
+    let hi = mix(c * (np / q), splat3(np), 1.0 - 1.0 / (0.15 * (q - np) + 1.0))
+    return p < 0.76 ? c : hi
+}
+
+fn splat3(value: float) -> vec3 { return vec3f(value, value, value) }

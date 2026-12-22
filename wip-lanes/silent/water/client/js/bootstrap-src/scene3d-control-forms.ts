@@ -209,6 +209,12 @@ function createSceneControlForms(host: any) {
     return Date.now() / 1000;
   }
 
+  // A form without the checkbox keeps what the WaterSystem says.
+  function sceneManagedFluidObjectChecked(form: any, name: "paused" | "followCamera") {
+    const field = sceneManagedFluidObjectField(form, name);
+    return !!(field ? field.checked : form.__gosxWaterSystem && form.__gosxWaterSystem[name]);
+  }
+
   function sceneManagedFluidObjectReadControls(form: any) {
     const objectField = sceneManagedFluidObjectField(form, "object");
     const poolShapeField = sceneManagedFluidObjectField(form, "poolShape");
@@ -216,8 +222,8 @@ function createSceneControlForms(host: any) {
     const poolHeight = sceneManagedFluidObjectClamp(sceneNumber(sceneManagedFluidObjectField(form, "poolHeight") && sceneManagedFluidObjectField(form, "poolHeight").value, 1), 0.3, 2);
     const poolLength = sceneManagedFluidObjectClamp(sceneNumber(sceneManagedFluidObjectField(form, "poolLength") && sceneManagedFluidObjectField(form, "poolLength").value, 1), 0.5, 3);
     return {
-      paused: !!(sceneManagedFluidObjectField(form, "paused") && sceneManagedFluidObjectField(form, "paused").checked),
-      object: objectField && objectField.value ? objectField.value : "Sphere",
+      paused: sceneManagedFluidObjectChecked(form, "paused"),
+      object: objectField && objectField.value ? objectField.value : (form.__gosxWaterSystem && form.__gosxWaterSystem.interactionObject) || "Sphere",
       gravity: !!(sceneManagedFluidObjectField(form, "gravity") && sceneManagedFluidObjectField(form, "gravity").checked),
       densityEnabled: !!(sceneManagedFluidObjectField(form, "densityEnabled") && sceneManagedFluidObjectField(form, "densityEnabled").checked),
       density: sceneManagedFluidObjectClamp(sceneNumber(sceneManagedFluidObjectField(form, "density") && sceneManagedFluidObjectField(form, "density").value, 0.9), 0.2, 2),
@@ -226,7 +232,7 @@ function createSceneControlForms(host: any) {
       poolWidth,
       poolHeight,
       poolLength,
-      followCamera: !!(sceneManagedFluidObjectField(form, "followCamera") && sceneManagedFluidObjectField(form, "followCamera").checked),
+      followCamera: sceneManagedFluidObjectChecked(form, "followCamera"),
     };
   }
 
@@ -803,13 +809,16 @@ function createSceneControlForms(host: any) {
     return mount.querySelector ? mount.querySelector("canvas") : null;
   }
 
-  function sceneManagedFluidObjectSubjectID(form: any) {
-    return form && (form.getAttribute("data-gosx-scene3d-control-subject")
-      || "water-main") || "water-main";
+  // The form's own subject, else the one a WaterSystem names as its InteractionTarget.
+  function sceneManagedFluidObjectSubjectID(form: any, sceneState?: any) {
+    const own = form && form.getAttribute("data-gosx-scene3d-control-subject");
+    const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
+    const named = systems.find(function(system: any) { return system && system.interactionTarget; });
+    return own || (named && named.interactionTarget) || "water-main";
   }
 
   function sceneManagedFluidObjectSceneSystem(form: any, sceneState: any) {
-    const waterID = sceneManagedFluidObjectSubjectID(form);
+    const waterID = sceneManagedFluidObjectSubjectID(form, sceneState);
     const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
     return sceneManagedFluidObjectWaterSystemByID(systems, waterID);
   }
@@ -1017,18 +1026,24 @@ function createSceneControlForms(host: any) {
     if (!sample || typeof sceneScreenToRay !== "function") return null;
     const camera = sceneManagedControlCamera(sceneState, options);
     if (!camera) return null;
-    return {
-      sample,
-      camera,
-      ray: sceneScreenToRay(sample.pointerX, sample.pointerY, sample.rect.width, sample.rect.height, camera),
-    };
+    const ray = sceneScreenToRay(sample.pointerX, sample.pointerY, sample.rect.width, sample.rect.height, camera);
+    return { sample, camera, ray };
   }
 
-  function sceneManagedFluidObjectPointerPoint(event: any, canvas: any, sceneState: any, controls: any, options: any) {
+  // The pool is measured in its Group's frame, so the pointer ray is taken into it.
+  function sceneManagedFluidObjectPoolRay(form: any, ray: any) {
+    const parent = form && form.__gosxWaterSystem && form.__gosxWaterSystem.parentMatrix;
+    if (!parent || !ray) return ray;
+    const common = window.__gosx_scene3d_water_common;
+    const local = function(v: any, w: number) { const p = common.localPoint(parent, [v.x, v.y, v.z], w); return { x: p[0], y: p[1], z: p[2] }; };
+    return Object.assign({}, ray, { origin: local(ray.origin, 1), dir: local(ray.dir, 0) });
+  }
+
+  function sceneManagedFluidObjectPointerPoint(event: any, canvas: any, sceneState: any, controls: any, options: any, form?: any) {
     const raySample = sceneManagedFluidObjectPointerRay(event, canvas, sceneState, options);
     const pool = sceneManagedFluidObjectEffectivePoolControls(controls);
     if (raySample && typeof sceneRayIntersectYPlane === "function") {
-      const hit = sceneRayIntersectYPlane(raySample.ray, 0);
+      const hit = sceneRayIntersectYPlane(sceneManagedFluidObjectPoolRay(form, raySample.ray), 0);
       if (hit) {
         return {
           x: sceneManagedFluidObjectClamp(hit.x / Math.max(0.001, pool.poolWidth), -1, 1),
@@ -1144,7 +1159,8 @@ function createSceneControlForms(host: any) {
     const raySample = sceneManagedFluidObjectPointerRay(event, canvas, sceneState, options);
     if (!raySample) return null;
     const hitMode = sceneManagedFluidObjectHitTestMode(config);
-    const analyticHit = sceneManagedFluidObjectAnalyticObjectHit(controlState, controls, config, raySample);
+    const poolSample = Object.assign({}, raySample, { ray: sceneManagedFluidObjectPoolRay(form, raySample.ray) });
+    const analyticHit = sceneManagedFluidObjectAnalyticObjectHit(controlState, controls, config, poolSample);
     if (analyticHit) {
       return {
         config,
@@ -1254,7 +1270,7 @@ function createSceneControlForms(host: any) {
     const canvas = sceneManagedFluidObjectMountCanvas(mount);
     const raySample = sceneManagedFluidObjectPointerRay(event, canvas, sceneState, options);
     if (raySample && typeof sceneRayIntersectYPlane === "function") {
-      const hit = sceneRayIntersectYPlane(raySample.ray, 0);
+      const hit = sceneRayIntersectYPlane(sceneManagedFluidObjectPoolRay(form, raySample.ray), 0);
       const interaction = sceneManagedFluidObjectInteractionSettings(profile);
       if (interaction.pointerDrops && sceneManagedFluidObjectPoolHit(hit, controls)) {
         controlState.pointerMode = "AddDrops";
@@ -1274,7 +1290,7 @@ function createSceneControlForms(host: any) {
     const canvas = sceneManagedFluidObjectMountCanvas(mount);
     const raySample = sceneManagedFluidObjectPointerRay(event, canvas, sceneState, options);
     if (!raySample) return false;
-    const nextHit = sceneRayIntersectPlane(raySample.ray, drag.previousHit, drag.dragPlaneNormal);
+    const nextHit = sceneRayIntersectPlane(sceneManagedFluidObjectPoolRay(form, raySample.ray), drag.previousHit, drag.dragPlaneNormal);
     if (!nextHit) return false;
     const controls = sceneManagedFluidObjectReadControls(form);
     const profile = sceneManagedFluidObjectProfile(form);
@@ -1327,7 +1343,7 @@ function createSceneControlForms(host: any) {
     if (!interaction.pointerDrops) return false;
     const controls = sceneManagedFluidObjectReadControls(form);
     const canvas = sceneManagedFluidObjectMountCanvas(mount);
-    const point = sceneManagedFluidObjectPointerPoint(event, canvas, sceneState, controls, options);
+    const point = sceneManagedFluidObjectPointerPoint(event, canvas, sceneState, controls, options, form);
     if (!point) return false;
     const controlState = sceneManagedFluidObjectControlState(form);
     if (!controlState) return false;
@@ -1393,7 +1409,7 @@ function createSceneControlForms(host: any) {
     sceneManagedFluidObjectReflectLightDirection(form, controlState);
     if (controlState) controlState.poolKey = poolKey;
     if (!ready) return false;
-    const waterID = sceneManagedFluidObjectSubjectID(form);
+    const waterID = sceneManagedFluidObjectSubjectID(form, sceneState);
     const commands: any[] = [];
     sceneManagedFluidObjectPatchObjects(commands, config, controls, profile, objectStep);
     sceneManagedFluidObjectPatchModels(commands, sceneState, config, controls, profile, objectStep);
@@ -1418,6 +1434,9 @@ function createSceneControlForms(host: any) {
     let disposed = false;
     let scheduled = false;
     let physicsFrame = 0;
+    form.__gosxWaterSystem = sceneManagedFluidObjectSceneSystem(form, sceneState);
+    const lit = !!(form.__gosxWaterSystem && form.__gosxWaterSystem.followCamera);
+    if (lit) sceneManagedFluidObjectSetChecked(form, "followCamera", lit);
     let lightFrame = 0;
     let readyTimer = 0;
     let pointerActive = false;

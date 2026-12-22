@@ -150,6 +150,7 @@
         "../runtime/scene3d/mount-viewport.ts",
         "../runtime/scene3d/overlay-dom.ts",
         "../runtime/scene3d/mount-controls.ts",
+        "../runtime/scene3d/scene-motion.ts",
         "../runtime/scene3d/controls-runtime.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
@@ -1203,6 +1204,15 @@
         "bootstrap-src/26t-feature-scene3d-overlays-prefix.ts",
         "../runtime/scene3d/overlays.ts",
         "bootstrap-src/26t-feature-scene3d-overlays-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-motion.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26w-feature-scene3d-motion-prefix.ts",
+        "../runtime/scene3d/scene-motion.ts",
+        "bootstrap-src/26w-feature-scene3d-motion-suffix.ts"
       ]
     },
     {

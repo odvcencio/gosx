@@ -1,0 +1,498 @@
+// water-surface.sel — selena port of the JeantimeX above-water surface pass
+// (surface.vertex.sel + surface.fragment.sel from the GoSX water demo).
+//
+// This is the most complex shader in the demo: a vertex-texture-fetch (VTF)
+// displaced water grid whose fragment stage raytraces analytic objects
+// (sphere / box / a compound cluster of displacement spheres / a torus-knot
+// SDF) through the refracted and reflected view rays, samples the pool tile +
+// live caustic, and tints the result through the water volume with a Fresnel
+// blend.
+//
+// PORT NOTES — how the raw WGSL maps onto selena, and where selena's surface
+// is narrower than hand-WGSL (these are the precise feature gaps):
+//
+//  * VERTEX STAGE (vertex(): let-chain + varying writes only). The raw vertex
+//    builds the grid with `var ox/oy` + `if` and integer `%`/`/`. selena's
+//    vertex stage forbids var/if/for/arrays, so the grid index math is done in
+//    float with `floor`/`-` (mod) and ternaries, exactly like water-pool.sel.
+//    The live heightfield is read with stateAt(uv) (vertex texture fetch).
+//
+//  * stateAt(uv) replaces the raw `state : array<vec4f>` storage read. .x is
+//    the height, .zw the slope used to rebuild the surface normal.
+//
+//  * select(a,b,cond) has no selena builtin — every one is rewritten as the
+//    ternary `cond ? b : a` (which lowers back to WGSL select()).
+//
+//  * Vector comparisons (`abs(ray) > vec3f(eps)`) are unavailable — selena's
+//    comparisons are scalar-only. The safe-ray / safe-divide guards are done
+//    component-wise (per-axis ternary, then rebuild the vector).
+//
+//  * Texture sampling: general wall/sky samples use `sample()` in uniform
+//    control flow. Conditional analytic-object caustics and projected mesh
+//    targets use `sampleLevel(..., 0.0)`, which Selena lowers to
+//    textureSampleLevel and therefore permits hit/subtype branches to avoid
+//    fetching work that the active object cannot use.
+//
+//  * fn = expression-only (let-chain + one return). The analytic sphere / box /
+//    pool intersections and per-hit colour math are pure expressions. Complex
+//    mesh objects use their real projected refraction/reflection targets rather
+//    than a second approximate SDF/compound-sphere raymarch in this shader.
+//
+//  GAPS reported (not silently approximated):
+//   1. (RESOLVED) waterSkyTexture is a texture_cube<f32>. selena now has the
+//      textureCube param type + sampleCube(tex, dir), so the sky is sampled as a
+//      real cube by the reflected/refracted direction (sampleCube(sky, dir).rgb),
+//      exactly like the raw shader. The sun-glint term is added on top.
+//   2. Reflections and refractions raytrace sphere/box analytic objects. Torus
+//      and glTF assets use the projected real-mesh targets described below.
+//   3. (PARTIAL, M3) The analytic object wall-occlusion term is now ported:
+//      jeantimex/webgpu-water's surface-above.frag.wgsl:78-81 multiplies the
+//      wall's ambient scale by
+//      `mix(1.0, 1.0 - 0.9/pow(length(point-sphere.center)/sphere.radius,4.0),
+//      shadows.sphere)` — the object darkens nearby pool walls. wallShade
+//      below now takes the object center/radius/kind/half-extent and applies
+//      the SAME falloff (box/compound kinds substitute an effective radius
+//      from their half-extent, same style as caustics.sel's singleR0/singleRC
+//      per-kind radius pick), with a max(...,0.0) floor this port adds since
+//      the raw formula can go negative at very close range (unguarded in the
+//      reference; walls never get that close to the object in its scene, but
+//      gosx's box/compound objects can have a larger effective footprint).
+//      Rounded-corner wall UVs remain UNPORTED: wallUVRect/wallNormalRect
+//      below assume a rectangular pool (matching the reference exactly, which
+//      only ever has a box pool); gosx additionally supports poolShape=Rounded
+//      (see water-pool.sel), and this shader's wall tile UV/normal do not
+//      bend to match a rounded wall in that mode. Surface COVERAGE is still
+//      exact (roundedWaterDistance discards the water mesh correctly at the
+//      curved edge above), only the WALL shading a refracted/reflected ray
+//      lands on past the water edge keeps the rectangular mapping. Left
+//      unported: a correct rounded-wall parameterization needs the same
+//      per-corner arc-length math water-pool.sel's vertex() inlines (four
+//      corner cases x wall/floor split), which is a substantially larger,
+//      separate change from the point-fix this milestone scoped.
+//   4. (RESOLVED) The projected real-mesh object textures (sampleObjectRefraction
+//      / sampleProjectedTexture, the raw objectParams.x>=2.5 mix block) are now
+//      ported: projectMeshTexel(tex, mat4, worldPoint) projects through the
+//      per-pass view-projection (selena now has mat4 params + multi-texture2d
+//      sampling) and the surface() tail blends the refraction / reflection /
+//      clipped-reflection mesh targets where the rays hit the object bounds
+//      sphere. The host renders the mesh to those RTTs (the duck / torus-knot);
+//      meshTextureEnable gates the whole block off for the analytic objects.
+
+fn raySphere(origin: vec3, ray: vec3, center: vec3, radius: float) -> float {
+    let toC  = origin - center
+    let a    = dot(ray, ray)
+    let b    = 2.0 * dot(toC, ray)
+    let c    = dot(toC, toC) - radius * radius
+    let disc = b * b - 4.0 * a * c
+    let t    = (-b - sqrt(max(disc, 0.0))) / (2.0 * max(a, 0.0000001))
+    return disc > 0.0 && a > 0.0000001 && t > 0.0 ? t : 1000000.0
+}
+
+fn raySphereBounds(origin: vec3, ray: vec3, center: vec3, radius: float) -> float {
+    let toC  = origin - center
+    let a    = dot(ray, ray)
+    let b    = 2.0 * dot(toC, ray)
+    let c    = dot(toC, toC) - radius * radius
+    let disc = b * b - 4.0 * a * c
+    let root = sqrt(max(disc, 0.0))
+    let near = (-b - root) / (2.0 * max(a, 0.0000001))
+    let far  = (-b + root) / (2.0 * max(a, 0.0000001))
+    let ok   = disc > 0.0 && a > 0.0000001
+    let r0   = far > 0.0 ? 0.0 : 1000000.0
+    let r1   = near > 0.0 ? near : r0
+    return ok ? r1 : 1000000.0
+}
+
+fn rayBox(origin: vec3, ray: vec3, cubeMin: vec3, cubeMax: vec3) -> vec2 {
+    let sx    = abs(ray.x) > 0.0001 ? ray.x : 0.0001
+    let sy    = abs(ray.y) > 0.0001 ? ray.y : 0.0001
+    let sz    = abs(ray.z) > 0.0001 ? ray.z : 0.0001
+    let inv   = vec3f(1.0 / sx, 1.0 / sy, 1.0 / sz)
+    let t0    = (cubeMin - origin) * inv
+    let t1    = (cubeMax - origin) * inv
+    let near3 = min(t0, t1)
+    let far3  = max(t0, t1)
+    return vec2f(max(max(near3.x, near3.y), near3.z), min(min(far3.x, far3.y), far3.z))
+}
+
+fn poolBox(origin: vec3, ray: vec3, hw: float, hh: float, hl: float) -> vec2 {
+    let sx    = abs(ray.x) > 0.0001 ? ray.x : 0.0001
+    let sy    = abs(ray.y) > 0.0001 ? ray.y : 0.0001
+    let sz    = abs(ray.z) > 0.0001 ? ray.z : 0.0001
+    let inv   = vec3f(1.0 / sx, 1.0 / sy, 1.0 / sz)
+    let cmin  = vec3f(-hw, -hh, -hl)
+    let cmax  = vec3f(hw, 2.0, hl)
+    let t0    = (cmin - origin) * inv
+    let t1    = (cmax - origin) * inv
+    let near3 = min(t0, t1)
+    let far3  = max(t0, t1)
+    return vec2f(max(max(near3.x, near3.y), near3.z), min(min(far3.x, far3.y), far3.z))
+}
+
+fn normalFromState(info: vec4, scale: float) -> vec3 {
+    let sx    = clamp(info.z * scale, -0.999, 0.999)
+    let sy    = clamp(info.w * scale, -0.999, 0.999)
+    let lenSq = min(sx * sx + sy * sy, 0.999)
+    return normalize(vec3f(sx, sqrt(max(0.001, 1.0 - lenSq)), sy))
+}
+
+fn roundedPoolDistance(point: vec2, halfSize: vec2, radius: float) -> float {
+    let r = clamp(radius, 0.0, max(0.0, min(halfSize.x, halfSize.y) - 0.001))
+    let q = abs(point) - max(halfSize - vec2f(r, r), vec2f(0.001, 0.001))
+    return length(max(q, vec2f(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r
+}
+
+fn roundedWaterDistance(point: vec2, halfSize: vec2, radius: float) -> float {
+    let inset = max(min(halfSize.x, halfSize.y) * 0.018, 0.012)
+    return roundedPoolDistance(point, max(halfSize - vec2f(inset, inset), vec2f(0.001, 0.001)), max(radius - inset, 0.0))
+}
+
+fn boxNormal(point: vec3, center: vec3, half: vec3) -> vec3 {
+    let local = (point - center) / max(half, vec3f(0.001, 0.001, 0.001))
+    let axis  = abs(local)
+    let xMax  = axis.x > axis.y && axis.x > axis.z
+    let yMax  = axis.y > axis.z
+    return xMax ? vec3f(sign(local.x), 0.0, 0.0) : yMax ? vec3f(0.0, sign(local.y), 0.0) : vec3f(0.0, 0.0, sign(local.z))
+}
+
+fn objectHitSimple(origin: vec3, ray: vec3, kind: float, center: vec3, radius: float, half: vec3) -> vec2 {
+    let sd    = raySphere(origin, ray, center, radius)
+    let bh    = rayBox(origin, ray, center - half, center + half)
+    let boxOk = bh.x <= bh.y && bh.y > 0.0
+    let bdIn  = bh.x > 0.0 ? bh.x : bh.y
+    let bd    = boxOk ? bdIn : 1000000.0
+    let dist  = kind < 1.5 ? sd : kind < 2.5 ? bd : 1000000.0
+    let hk    = kind < 1.5 ? 1.0 : kind < 2.5 ? 2.0 : 0.0
+    return vec2f(dist, hk)
+}
+
+fn pointToWaterUV(point: vec3, hw: float, hl: float) -> vec2 {
+    return clamp(point.xz / vec2f(max(hw * 2.0, 0.001), max(hl * 2.0, 0.001)) + vec2f(0.5, 0.5), vec2f(0.0, 0.0), vec2f(1.0, 1.0))
+}
+
+fn objectCausticUV(point: vec3, lightDir: vec3, hw: float, hl: float) -> vec2 {
+    let rl    = refract(-lightDir, vec3f(0.0, 1.0, 0.0), 1.0 / 1.333)
+    let sy    = abs(rl.y) > 0.0001 ? rl.y : 0.0001
+    let denom = vec2f(max(hw * 2.0, 0.001), max(hl * 2.0, 0.001))
+    let proj  = point.xz - point.y * rl.xz / sy
+    return clamp(0.75 * proj / denom + vec2f(0.5, 0.5), vec2f(0.0, 0.0), vec2f(1.0, 1.0))
+}
+
+fn wallCausticUV(point: vec3, lightDir: vec3, hw: float, hl: float) -> vec2 {
+    let rl       = -refract(-lightDir, vec3f(0.0, 1.0, 0.0), 1.0 / 1.333)
+    let fallback = rl.y >= 0.0 ? 0.0001 : -0.0001
+    let sy       = abs(rl.y) > 0.0001 ? rl.y : fallback
+    let denom    = vec2f(max(hw * 2.0, 0.001), max(hl * 2.0, 0.001))
+    let proj     = point.xz - point.y * rl.xz / sy
+    return clamp(0.75 * proj / denom + vec2f(0.5, 0.5), vec2f(0.0, 0.0), vec2f(1.0, 1.0))
+}
+
+fn wallNormalRect(point: vec3, hw: float, hl: float, ph: float) -> vec3 {
+    let onFloor = point.y < (-ph + 0.001)
+    let nx      = abs(point.x) / hw
+    let nz      = abs(point.z) / hl
+    let side    = nx > nz ? vec3f(-sign(point.x), 0.0, 0.0) : vec3f(0.0, 0.0, -sign(point.z))
+    return onFloor ? vec3f(0.0, 1.0, 0.0) : side
+}
+
+fn wallUVRect(point: vec3, hw: float, hl: float, ph: float) -> vec2 {
+    let onFloor = point.y < (-ph + 0.001)
+    let nx      = abs(point.x) / hw
+    let nz      = abs(point.z) / hl
+    let side    = nx > nz ? point.yz * 0.5 + vec2f(1.0, 0.5) : point.yx * 0.5 + vec2f(1.0, 0.5)
+    let floorUV = point.xz * 0.5 + vec2f(0.5, 0.5)
+    return onFloor ? floorUV : side
+}
+
+fn objectColorSB(normal: vec3, kind: float, lightDir: vec3, caustic: float, submerged: float, opticsCaustic: float) -> vec3 {
+    let rl          = refract(-lightDir, vec3f(0.0, 1.0, 0.0), 1.0 / 1.333)
+    let diffuseBase = max(dot(-rl, normal), 0.0) * 0.5
+    let bias        = kind >= 1.5 ? 0.06 : 0.0
+    let wet         = (diffuseBase + bias) * caustic * 4.0 * clamp(opticsCaustic, 0.0, 1.0)
+    let diffuse     = submerged > 0.5 ? wet : diffuseBase
+    return vec3f(0.5, 0.5, 0.5) + vec3f(diffuse, diffuse, diffuse)
+}
+
+// wallShade's objActive/objC/objR/objKind/objH params carry the M3 wall-AO
+// term (surface-above.frag.wgsl:78-81): the object darkens nearby pool walls
+// via a proximity falloff on the wall's ambient `scale0`, gated off (mix ->
+// 1.0) when no object is active, matching `mix(1.0, wallAO, shadows.sphere)`.
+// objKind >= 1.5 (box/compound) substitutes an effective radius from the
+// object's half-extent since the reference formula is written for a sphere
+// radius; sphere/default kinds use objR directly.
+fn wallShade(point: vec3, hw: float, hl: float, ph: float, lightDir: vec3, tileRGB: vec3, caustic: vec4, submerged: float, poolNear: float, poolFar: float, opticsCaustic: float, objActive: float, objC: vec3, objR: float, objKind: float, objH: vec3) -> vec3 {
+    let nrm      = wallNormalRect(point, hw, hl, ph)
+    let effR     = max(objKind > 1.5 ? max(max(objH.x, objH.z), objH.y) * 1.2 : objR, 0.001)
+    let aoRatio  = max(length(point - objC) / effR, 0.15)
+    let wallAO   = max(1.0 - 0.9 / pow(aoRatio, 4.0), 0.0)
+    let scale0   = (0.5 / max(length(point), 0.1)) * (objActive > 0.0 ? wallAO : 1.0)
+    let rl       = -refract(-lightDir, vec3f(0.0, 1.0, 0.0), 1.0 / 1.333)
+    let diffuse  = max(dot(rl, nrm), 0.0)
+    let span     = max(poolFar - poolNear, 0.0001)
+    let exponent = -200.0 / (1.0 + 10.0 * span) * (point.y + rl.y * poolFar - 2.0 / 12.0)
+    let dry      = scale0 + diffuse * 0.5 / (1.0 + exp(exponent))
+    let wet      = scale0 + diffuse * caustic.x * 2.0 * caustic.y * clamp(opticsCaustic, 0.0, 1.0)
+    let scale    = submerged > 0.5 ? wet : dry
+    return tileRGB * scale
+}
+
+fn sunGlint(ray: vec3, lightDir: vec3) -> vec3 {
+    let s = pow(max(dot(lightDir, normalize(ray)), 0.0), 5000.0)
+    return vec3f(s, s, s) * vec3f(10.0, 8.0, 6.0)
+}
+
+// projectMeshTexel projects a world point through one object-texture view-
+// projection matrix and samples the corresponding offscreen mesh target. Port
+// of the raw WGSL sampleProjectedTexture: clip -> ndc -> [0,1] uv (y-flipped),
+// gated to the front half-space by step(eps, clip.w). The sample() sits in
+// uniform control flow (called only from top-level lets in surface()), so it
+// lowers cleanly across every backend. The returned alpha is the mesh coverage
+// mask the caller blends by.
+fn projectMeshTexel(tex: texture2d, m: mat4, point: vec3) -> vec4 {
+    let clip    = m * vec4f(point, 1.0)
+    let safeW   = abs(clip.w) > 0.0001 ? clip.w : 0.0001
+    let ndc     = clip.xyz / safeW
+    let uv      = clamp(ndc.xy * vec2f(0.5, -0.5) + vec2f(0.5, 0.5), vec2f(0.0, 0.0), vec2f(1.0, 1.0))
+    let inFront = step(0.0001, clip.w)
+    return sampleLevel(tex, uv, 0.0) * inFront
+}
+
+material WaterSurface {
+    param poolWidth     : float = 1.5
+    param poolLength    : float = 1.5
+    param poolHeight    : float = 0.3
+    param cornerRadius  : float = 0.0
+    param poolShape     : float = 0.0
+    param normalScale   : float = 1.0
+    param objectRadius  : float = 0.3
+    param opticsCaustic : float = 1.0
+    param opticsReflection : float = 1.0
+    param opticsRefraction : float = 1.0
+    param meshTextureEnable : float = 0.0
+
+    param waterColor    : vec3
+
+    context {
+        gridResolution: float = 64.0
+        objectKind    : float = 0.0
+        objectSubtype : float = 0.0
+        objectCount   : float = 0.0
+        opticsEnable  : float = 1.0
+        lightDir      : vec3
+        cameraPos     : vec3
+        objectCenter  : vec3
+        objectHalf    : vec3
+        refractionMatrix : mat4
+        reflectionMatrix : mat4
+        spheres       : array<vec4, 32>
+    }
+
+    param tileTexture   : texture2d
+    param causticTexture: texture2d
+    param sky           : textureCube
+    param objectRefractionTex        : texture2d
+    param objectReflectionTex        : texture2d
+    param objectClippedReflectionTex : texture2d
+
+    state height
+
+    varying vWorldPos : vec3
+    varying vUv       : vec2
+
+    vertex() -> vec4 {
+        let fi    = float(vertexIndex)
+        let res   = max(gridResolution, 1.0)
+        let cells = max(res - 1.0, 1.0)
+        let quad  = floor(fi / 6.0)
+        let corn  = fi - quad * 6.0
+        let cellY = floor(quad / cells)
+        let cellX = quad - cellY * cells
+        let ox    = corn == 1.0 || corn == 2.0 || corn == 4.0 ? 1.0 : 0.0
+        let oy    = corn == 2.0 || corn == 4.0 || corn == 5.0 ? 1.0 : 0.0
+        let gx    = min(cellX + ox, res - 1.0)
+        let gy    = min(cellY + oy, res - 1.0)
+        let uvx   = gx / cells
+        let uvy   = gy / cells
+        let uv    = vec2f(uvx, uvy)
+        let info  = stateAt(uv)
+        let wp    = vec3f((uvx - 0.5) * poolWidth * 2.0, info.x * poolHeight, (uvy - 0.5) * poolLength * 2.0)
+        vWorldPos = wp
+        vUv       = uv
+        return mvp * vec4f(wp, 1.0)
+    }
+
+    surface(geo) -> color {
+        let wp = geo.vWorldPos
+
+        if (poolShape > 0.5 && roundedWaterDistance(wp.xz, vec2f(poolWidth, poolLength), cornerRadius) > 0.0) {
+            discard
+        }
+
+        var coord = clamp(geo.vUv, vec2f(0.0, 0.0), vec2f(1.0, 1.0))
+        var pinfo = stateAt(coord)
+        for (var pi = 0i; pi < 5i; pi = pi + 1i) {
+            coord = clamp(coord + pinfo.zw * 0.005, vec2f(0.0, 0.0), vec2f(1.0, 1.0))
+            pinfo = stateAt(coord)
+        }
+        // Preserve the simulation normal as the low-frequency shape, then add
+        // two low-amplitude, incommensurate detail bands. The detail is
+        // procedural and texture-free, so it survives every asset/backend
+        // path without adding a sample or changing the heightfield itself.
+        let baseNormal  = normalFromState(pinfo, normalScale)
+        let detailPhase = coord.x * 71.0 + coord.y * 53.0 + pinfo.x * 19.0
+        let microPhase  = coord.x * 173.0 - coord.y * 137.0 - pinfo.x * 31.0
+        let fineSlope   = vec2f(
+            sin(detailPhase) * 0.010 + sin(microPhase) * 0.004,
+            cos(detailPhase * 0.91) * 0.010 + cos(microPhase * 1.07) * 0.004
+        )
+        let n         = normalize(vec3f(baseNormal.x + fineSlope.x, max(baseNormal.y, 0.08), baseNormal.z + fineSlope.y))
+        let ldir      = normalize(lightDir)
+        let viewDir   = normalize(cameraPos - wp)
+        let reflectD  = reflect(-viewDir, n)
+        let waterIOR  = 1.333
+        let refractD  = refract(-viewDir, n, 1.0 / waterIOR)
+        let f0Ratio   = (1.0 - waterIOR) / (1.0 + waterIOR)
+        let f0        = f0Ratio * f0Ratio
+        let viewCos   = clamp(dot(n, viewDir), 0.0, 1.0)
+        let fresnel   = f0 + (1.0 - f0) * pow(1.0 - viewCos, 5.0)
+
+        let objC      = vec3f(objectCenter.x * poolWidth, objectCenter.y, objectCenter.z * poolLength)
+        let objH      = vec3f(objectHalf.x * poolWidth, objectHalf.y, objectHalf.z * poolLength)
+        let objR      = max(objectRadius * poolLength, 0.001)
+        let objActive    = opticsEnable > 0.0 && objectKind > 0.5
+        let hw        = max(poolWidth, 0.001)
+        let hl        = max(poolLength, 0.001)
+        let ph        = max(poolHeight, 0.001)
+
+        // Analytic sphere/box shading is irrelevant for projected meshes. Keep
+        // its ray test, state lookup, normal work, and caustic fetch out of the
+        // duck/torus fragment path entirely; before this branch those values
+        // were evaluated across every water pixel and then selected away.
+        var rfHitObj  = 0.0
+        var rfObjColor = vec3f(0.0, 0.0, 0.0)
+        var rfObjTravel = 1000000.0
+        if (objActive && objectKind < 2.5) {
+            let rfSimple  = objectHitSimple(wp, refractD, objectKind, objC, objR, objH)
+            let rfObjDist = rfSimple.x
+            let rfObjKind = rfSimple.y
+            if (rfObjDist < 1000000.0) {
+                let rfObjP        = wp + refractD * rfObjDist
+                let rfSphereN     = normalize(rfObjP - objC)
+                let rfBoxN        = boxNormal(rfObjP, objC, objH)
+                let rfObjN        = rfObjKind < 1.5 ? rfSphereN : rfBoxN
+                let rfObjWaterH   = stateAt(pointToWaterUV(rfObjP, poolWidth, poolLength)).x
+                let rfObjSub      = rfObjP.y < rfObjWaterH ? 1.0 : 0.0
+                let rfObjCaustic  = sampleLevel(causticTexture, objectCausticUV(rfObjP, ldir, poolWidth, poolLength), 0.0).x
+                rfObjColor = objectColorSB(rfObjN, rfObjKind, ldir, rfObjCaustic, rfObjSub, opticsCaustic)
+                rfObjTravel = rfObjDist
+                rfHitObj = 1.0
+            }
+        }
+
+        let rfPool        = poolBox(wp, refractD, hw, ph, hl)
+        let rfWallP       = wp + refractD * max(rfPool.y, 0.0)
+        let rfWallTile    = sample(tileTexture, fract(wallUVRect(rfWallP, hw, hl, ph))).xyz
+        let rfWallCaustic = sample(causticTexture, wallCausticUV(rfWallP, ldir, poolWidth, poolLength))
+        let rfWallRL      = -refract(-ldir, vec3f(0.0, 1.0, 0.0), 1.0 / 1.333)
+        let rfWallPool    = poolBox(rfWallP, rfWallRL, hw, ph, hl)
+        let rfWallSub     = rfWallP.y < stateAt(pointToWaterUV(rfWallP, poolWidth, poolLength)).x ? 1.0 : 0.0
+        let rfWallColor   = wallShade(rfWallP, hw, hl, ph, ldir, rfWallTile, rfWallCaustic, rfWallSub, rfWallPool.x, rfWallPool.y, opticsCaustic, objActive ? 1.0 : 0.0, objC, objR, objectKind, objH)
+
+        let rfSky      = sampleCube(sky, refractD).rgb + sunGlint(refractD, ldir)
+        let rfHitWall  = refractD.y < 0.0 || rfWallP.y < 2.0 / 12.0
+        let rfBase     = rfHitObj > 0.5 ? rfObjColor : rfHitWall ? rfWallColor : rfSky
+        let waterTravel = clamp(
+            rfHitObj > 0.5 ? max(rfObjTravel, 0.0) : max(rfPool.y, 0.0),
+            0.0,
+            max(ph * 2.5, 0.1)
+        )
+        // Beer-Lambert attenuation: red leaves the volume first, while a
+        // restrained blue-green in-scatter keeps deep water luminous instead
+        // of multiplying every underwater hit by one flat tint.
+        let transmittance = vec3f(
+            exp(-0.72 * waterTravel),
+            exp(-0.24 * waterTravel),
+            exp(-0.11 * waterTravel)
+        )
+        let scatterAmount = 1.0 - (transmittance.x + transmittance.y + transmittance.z) / 3.0
+        let scatterColor  = mix(vec3f(0.025, 0.20, 0.24), waterColor, 0.32)
+        let volumeColor   = rfBase * transmittance + scatterColor * scatterAmount * 0.58
+        let refracted     = refractD.y < 0.0 ? volumeColor : rfBase
+
+        var rlHitObj   = 0.0
+        var rlObjColor = vec3f(0.0, 0.0, 0.0)
+        if (objActive && objectKind < 2.5) {
+            let rlSimple  = objectHitSimple(wp, reflectD, objectKind, objC, objR, objH)
+            let rlObjDist = rlSimple.x
+            let rlObjKind = rlSimple.y
+            if (rlObjDist < 1000000.0) {
+                let rlObjP        = wp + reflectD * rlObjDist
+                let rlObjN        = rlObjKind < 1.5 ? normalize(rlObjP - objC) : boxNormal(rlObjP, objC, objH)
+                let rlObjWaterH   = stateAt(pointToWaterUV(rlObjP, poolWidth, poolLength)).x
+                let rlObjSub      = rlObjP.y < rlObjWaterH ? 1.0 : 0.0
+                let rlObjCaustic  = sampleLevel(causticTexture, objectCausticUV(rlObjP, ldir, poolWidth, poolLength), 0.0).x
+                rlObjColor = objectColorSB(rlObjN, rlObjKind, ldir, rlObjCaustic, rlObjSub, opticsCaustic)
+                rlHitObj = 1.0
+            }
+        }
+
+        let rlPool        = poolBox(wp, reflectD, hw, ph, hl)
+        let rlWallP       = wp + reflectD * max(rlPool.y, 0.0)
+        let rlWallTile    = sample(tileTexture, fract(wallUVRect(rlWallP, hw, hl, ph))).xyz
+        let rlWallCaustic = sample(causticTexture, wallCausticUV(rlWallP, ldir, poolWidth, poolLength))
+        let rlWallRL      = -refract(-ldir, vec3f(0.0, 1.0, 0.0), 1.0 / 1.333)
+        let rlWallPool    = poolBox(rlWallP, rlWallRL, hw, ph, hl)
+        let rlWallSub     = rlWallP.y < stateAt(pointToWaterUV(rlWallP, poolWidth, poolLength)).x ? 1.0 : 0.0
+        let rlWallColor   = wallShade(rlWallP, hw, hl, ph, ldir, rlWallTile, rlWallCaustic, rlWallSub, rlWallPool.x, rlWallPool.y, opticsCaustic, objActive ? 1.0 : 0.0, objC, objR, objectKind, objH)
+
+        let rlSky      = sampleCube(sky, reflectD).rgb + sunGlint(reflectD, ldir)
+        let rlHitWall  = reflectD.y < 0.0 || rlWallP.y < 2.0 / 12.0
+        let rlBase     = rlHitObj > 0.5 ? rlObjColor : rlHitWall ? rlWallColor : rlSky
+        let reflected  = reflectD.y < 0.0 ? rlBase * waterColor : rlBase
+
+        // Projected real-mesh optics follow upstream's subtype-specific path.
+        // Both torus and duck sample refraction only when the ray intersects
+        // the object's bounds. Torus then samples its reflected-camera target;
+        // glTF meshes such as the duck sample only the clipped reflection at
+        // the surface point. This avoids the previous three unconditional RTT
+        // fetches across the entire water surface.
+        var refractedM = refracted
+        var reflectedM = reflected
+        if (meshTextureEnable > 0.0 && objActive) {
+            let meshBoundR  = max(objR, 0.31)
+            let meshRefrHit = raySphereBounds(wp, refractD, objC, meshBoundR)
+            if (meshRefrHit < 100000.0) {
+                let meshRefrP     = wp + refractD * meshRefrHit
+                let meshRefrTexel = projectMeshTexel(objectRefractionTex, refractionMatrix, meshRefrP)
+                refractedM = mix(refractedM, meshRefrTexel.rgb, clamp(meshRefrTexel.a * meshTextureEnable, 0.0, 1.0))
+            }
+            if (objectSubtype > 0.5 && objectSubtype < 1.5) {
+                let meshReflHit = raySphereBounds(wp, reflectD, objC, meshBoundR)
+                if (meshReflHit < 100000.0) {
+                    let meshReflP     = wp + reflectD * meshReflHit
+                    let meshReflTexel = projectMeshTexel(objectReflectionTex, reflectionMatrix, meshReflP)
+                    reflectedM = mix(reflectedM, meshReflTexel.rgb, clamp(meshReflTexel.a * meshTextureEnable, 0.0, 1.0))
+                }
+            } else {
+                let meshClipTexel = projectMeshTexel(objectClippedReflectionTex, reflectionMatrix, wp)
+                reflectedM = mix(reflectedM, meshClipTexel.rgb, clamp(meshClipTexel.a * meshTextureEnable, 0.0, 1.0))
+            }
+        }
+
+        let opticalColor = mix(opticsRefraction > 0.5 ? refractedM : scatterColor, reflectedM, fresnel * opticsReflection)
+
+        // A narrow boundary meniscus and a restrained object-contact ring make
+        // the water read as touching its container/subject. These are cues,
+        // not opaque white decals: they remain subordinate to reflection and
+        // disappear quickly away from contact.
+        let edgeDistance = -roundedPoolDistance(wp.xz, vec2f(hw, hl), cornerRadius)
+        let edgeFoam     = (1.0 - smoothstep(0.012, 0.070, edgeDistance)) * 0.10
+        let contactRing  = abs(length(wp.xz - objC.xz) - objR)
+        let contactNear  = 1.0 - smoothstep(0.10, 0.34, abs(objC.y - wp.y))
+        let contactFoam  = objActive ? (1.0 - smoothstep(0.014, 0.052, contactRing)) * contactNear * 0.16 : 0.0
+        let crestFoam    = smoothstep(0.14, 0.42, length(pinfo.zw) * normalScale) * 0.045
+        let foam         = clamp(edgeFoam + contactFoam + crestFoam, 0.0, 0.22)
+        let heroColor    = opticalColor + vec3f(0.42, 0.72, 0.78) * foam
+        return vec4f(heroColor, 1.0)
+    }
+}

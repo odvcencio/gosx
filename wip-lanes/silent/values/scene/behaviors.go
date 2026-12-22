@@ -1,13 +1,8 @@
 package scene
 
 import (
-	"bytes"
-	"encoding/base64"
-	"image"
-	"image/png"
 	"math"
 	"strings"
-	"sync"
 
 	"m31labs.dev/gosx/det"
 )
@@ -251,29 +246,23 @@ func ContactShadow(opts ContactShadowOptions) Mesh {
 	opacity := creativeFiniteClampOr(opts.Opacity, .24, 0, 1)
 	return Mesh{
 		ID: id, Geometry: PlaneGeometry{Width: width, Height: depth},
-		Material: StandardMaterial{Color: "#000000", Roughness: 1, Opacity: creativeFloatPtr(opacity), BlendMode: BlendAlpha, Texture: contactShadowTexture()},
+		Material: StandardMaterial{Color: "#000000", Roughness: 1, Opacity: creativeFloatPtr(opacity), BlendMode: BlendAlpha, Texture: contactShadowTexture},
 		Position: opts.Position, ReceiveShadow: true,
 	}
 }
 
-// contactShadowTexture is black, opaque at the centre and clear at the rim of
-// the inscribed circle.
-var contactShadowTexture = sync.OnceValue(func() string {
-	const size = 64
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := range size {
-		for x := range size {
-			dx, dy := float64(2*x+1-size)/size, float64(2*y+1-size)/size
-			t := math.Max(0, 1-math.Sqrt(float64(dx*dx)+float64(dy*dy)))
-			img.Pix[img.PixOffset(x, y)+3] = uint8(float64(255*t*t) * (3 - float64(2*t)))
-		}
-	}
-	var data bytes.Buffer
-	if err := png.Encode(&data, img); err != nil {
-		return ""
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data.Bytes())
-})
+// contactShadowTexture is a 32x32 PNG, black, 0.91 opaque at the centre pixels and
+// clear at the rim of the inscribed circle. It is stored, not encoded, because
+// js/wasm builds do not link a PNG encoder.
+const contactShadowTexture = "data:image/png;base64," +
+	"iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAACHUlEQVR42rWVP0gCYRjGnzwvLDk1ChQOERcFEZRwEQcJcbwlWo4W" +
+	"wVEEwcVVCBwCJwenBoe2thsaHVoaGlpdXFtcmlqCfkHSH4qMu+5ZXp73eb73+97vvTvpn54tGQrL1DYwiQyYjZ8QloiishRXAsSJ" +
+	"ojAmmY3Mu4ppX0nZSisD0kRJmBiZXxYxqGPpAENWeRVVUhmUiPIwNhkLhfGzfYcNp5AWdKiq6mqoCRpEVZgCmRSKne+XeLXvUSVH" +
+	"zRo2RydydQpcIgemRiaHYu+7JUJsLUEyr4qOkLtqq6Oe+qBH1IZxyFRQ2CgjX3thcroU61fY8LFa6mqgoUY6ByOiAUyLTANFDqWF" +
+	"41P9XRqUZYtHiNpUHWqsqS40AxdEY5g+mWMUZZQHOEIf68fYWIFTOtTp60wTjFfydA08ohnMGZkWihpKG4f5PnURbjlLn5uctEut" +
+	"iS6xzXWrO3BL5MFMyHRRNFFmcUTW02kwZ0maU2X1NqcdU8/Tje610BIsiG5gZmQGKByUeRzR9V2EaYnNsNS5rg5Vpmx5jmmpB63A" +
+	"A9E9zBWZIYoTlEUcFs63DsQZ1xIddrmyEU3z2PYC46OewCPRAsYjM0LhoizhiK+7sM29Zuhtk6Hpc20zGndH1RXmZ/BEtIS5JnOO" +
+	"4hRlGUcCZzAL+D6C7yb6vkbfg+R7lAN4mXy/zgF8UHx/0gL4qAbwWQ/gxxLAry2Qn+ufnhdkUe6t0l0klgAAAABJRU5ErkJggg=="
 
 // MirrorFloor creates a highly metallic floor surface. It is a material-based
 // mirror approximation and requires no special renderer extension.

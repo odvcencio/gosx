@@ -487,7 +487,7 @@ func TestExperimentalTypeInsideAStableOne(t *testing.T) {
 	has(t, r, "./exp.Held.Run: removed")
 
 	m.write("exp/e.go", strings.NewReplacer("func (Base) Start() {}\n", "", "Close() }", "Close(); Flush() }", "func (Aliased) Stop() {}\n", "").Replace(exp))
-	has(t, m.check(), "apigate: 6 problem(s)", "- ./exp.Base.Start: removed", "- ./exp.Flusher.Flush: added", "- ./exp.Aliased.Stop: removed")
+	has(t, m.check(), "apigate: 8 problem(s)", "- ./exp.Base.Start: removed", "- ./exp.Flusher.Flush: added", "- ./exp.Aliased.Stop: removed")
 }
 
 func TestHarmlessChangesPass(t *testing.T) {
@@ -557,4 +557,14 @@ func TestOnlyTheIgnoreTagIsIgnored(t *testing.T) {
 	m := newTiny(t, map[string]string{"web/web.go": old, "web/gen.go": "//go:build ignore\n\npackage web\n\nfunc Skipped() {}\n"})
 	m.write("web/web.go", strings.Replace(old, `json:"a"`, `json:"b"`, 1)+"\nfunc Bare() {}\n")
 	has(t, m.check(), "field tags changed: A", "symbol Bare ", "apigate: 3 problem(s)")
+}
+
+// Only a type that callers cannot name goes by another one: a function that
+// returns an exported type does not stand for it.
+func TestAnExportedTypeKeepsItsName(t *testing.T) {
+	old := head + "// Kept is one.\ntype Kept struct {\n\tA int `json:\"a\"`\n}\n\n// NewKept makes one.\nfunc NewKept() Kept { return Kept{} }\n"
+	m := newTiny(t, map[string]string{"web/web.go": old})
+	m.write("web/web.go", strings.Replace(old, `json:"a"`, `json:"b"`, 1))
+	m.accept("Breaking", "`NewKept` has a new key.", `- ./web.Kept: field tags changed: A json:"a" to json:"b"`)
+	has(t, m.check(), "does not mention `Kept`", "apigate: 1 problem(s)")
 }

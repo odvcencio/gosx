@@ -2681,6 +2681,8 @@
         ? item[name]
         : (typeof current[name] === "string" ? current[name] : "");
     };
+    // Go leaves a zero component out, so only a direction with no component at all is unset.
+    const lit = ["X", "Y", "Z"].some(axis => sceneNumber(item["lightDirection" + axis], 0) !== 0);
     const normalized = {
       id: item.id || current.id || ("scene-water-" + index),
       interactionProfile: typeof item.interactionProfile === "string" ? item.interactionProfile : (typeof current.interactionProfile === "string" ? current.interactionProfile : ""),
@@ -2717,14 +2719,15 @@
       objectTextureResolutionMode: typeof item.objectTextureResolutionMode === "string" ? item.objectTextureResolutionMode : (typeof current.objectTextureResolutionMode === "string" ? current.objectTextureResolutionMode : ""),
       objectTexturePixelBudget: Math.max(0, Math.floor(sceneNumber(item.objectTexturePixelBudget, sceneNumber(current.objectTexturePixelBudget, 0)))),
       objectShadowResolution: Math.max(0, Math.floor(sceneNumber(item.objectShadowResolution, sceneNumber(current.objectShadowResolution, 0)))),
-      caustics: sceneBoolFallback(item, current, "caustics", true),
-      reflection: sceneBoolFallback(item, current, "reflection", true),
-      refraction: sceneBoolFallback(item, current, "refraction", true),
+      caustics: !sceneBool(item.noCaustics, false) && sceneBoolFallback(item, current, "caustics", true),
+      reflection: !sceneBool(item.noReflection, false) && sceneBoolFallback(item, current, "reflection", true),
+      refraction: !sceneBool(item.noRefraction, false) && sceneBoolFallback(item, current, "refraction", true),
       paused: sceneBoolFallback(item, current, "paused", false),
       followCamera: sceneBoolFallback(item, current, "followCamera", false),
-      lightDirectionX: sceneFallbackNumber(item, current, "lightDirectionX", 2),
-      lightDirectionY: sceneFallbackNumber(item, current, "lightDirectionY", 3),
-      lightDirectionZ: sceneFallbackNumber(item, current, "lightDirectionZ", -1),
+      lightDirectionX: sceneFallbackNumber(item, current, "lightDirectionX", lit ? 0 : 2),
+      lightDirectionY: sceneFallbackNumber(item, current, "lightDirectionY", lit ? 0 : 3),
+      lightDirectionZ: sceneFallbackNumber(item, current, "lightDirectionZ", lit ? 0 : -1),
+      parentMatrix: sceneNormalizeParentMatrix(item.parentMatrix || current.parentMatrix),
       activeObject: sceneFallbackString(item, current, "activeObject"),
       objectKind: sceneFallbackString(item, current, "objectKind"),
       objectX: sceneFallbackNumber(item, current, "objectX", 0),
@@ -2813,6 +2816,8 @@
     return out;
   }
 
+  const sceneOceanWarned = {}, sceneWaterWarned = {};
+
   // normalizeSceneWaterOneShotEvents: clones a bounded id-tagged one-shot
   // event queue array (objectDisplacementEvents / dropEvents) through the
   // command pipeline. Prefers the incoming command's array when present
@@ -2826,6 +2831,7 @@
   function normalizeSceneWaterOneShotEvents(value, fallback) {
     const source = Array.isArray(value) ? value : (Array.isArray(fallback) ? fallback : []);
     const out = [];
+    if (source.length > 32) scenePostEffectPatchWarn(sceneWaterWarned, "events", "[gosx] water: only the first 32 queued drop or displacement events are used");
     for (let i = 0; i < source.length && out.length < 32; i++) {
       const raw = source[i];
       if (!sceneIsPlainObject(raw)) continue;
@@ -3389,6 +3395,7 @@
     if (Array.isArray(raw.masks)) out.masks = raw.masks.filter(id => id && typeof id === "string");
     // Presentation (scene.OceanPresentation): the water's clock scale, drift in m/s and sea-state transition time.
     const view = sceneIsPlainObject(raw.presentation) ? raw.presentation : null;
+    if (raw.shorelineError) scenePostEffectPatchWarn(sceneOceanWarned, raw.shorelineError, "[gosx] " + raw.shorelineError);
     if (view) { const num = key => sceneNumber(view[key], 0); out.presentation = { timeScale: Math.max(0, Math.min(4, num("timeScale"))) || 1, waterDriftX: Math.max(-100, Math.min(100, num("waterDriftX"))), waterDriftZ: Math.max(-100, Math.min(100, num("waterDriftZ"))), transitionSeconds: Math.max(0.1, Math.min(600, num("transitionSeconds") || 20)) }; }
     return out;
   }
@@ -4845,7 +4852,13 @@
       const id = sceneWaterSystemID(entry, index);
       const currentFallback = currentWaterByID.get(id) || currentWater[index] || null;
       const sourceFallback = waterShaderSourceByID.get(id) || null;
-      const fallback = sourceFallback ? Object.assign({}, currentFallback || {}, sourceFallback) : currentFallback;
+      // An update carries the whole record, with zeros and false left out, so only the shader text carries over.
+      const shaders = {};
+      if (currentFallback) {
+        for (const stem of SCENE_WATER_SELENA_WGSL_STEMS) shaders[stem + "SelenaWGSL"] = currentFallback[stem + "SelenaWGSL"];
+        for (const key of ["shaderDescriptors", "computeSource", "materialSource", "computeSourceFiles", "materialSourceFiles"]) shaders[key] = currentFallback[key];
+      }
+      const fallback = Object.assign(shaders, sourceFallback);
       const normalized = normalizeSceneWaterSystemEntry(entry, index, fallback);
       sceneMergeWaterShaderSources(waterShaderSourceByID, normalized, index);
       return normalized;
@@ -8893,6 +8906,7 @@
     async loadHDR(key) { return Promise.all([fetch(key).then(response => { if (!response || response.ok === false) throw new Error('HDR fetch failed'); return response.arrayBuffer(); }), window.__gosx_scene3d_hdr_api || ensureSceneGatedFeatureLoaded('hdr', 'gosxScene3dHdrUrl', '/gosx/bootstrap-feature-scene3d-hdr.js', true)]); },
     loadClusteredLights: loadSceneClusteredLights,
     loadEnvironmentProbes: () => Promise.all([ensureGLTFFeatureLoaded(), ensureSceneGatedFeatureLoaded("environment-probes", "gosxScene3dEnvironmentProbesUrl", "/gosx/bootstrap-feature-scene3d-environment-probes.js", true)]),
+    normalizeSceneWaterSystemEntry,
     appendSceneObjectToBundle,
     appendSceneSurfaceToBundle,
     applySceneCommands,

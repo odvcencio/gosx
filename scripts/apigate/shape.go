@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/printer"
@@ -21,21 +22,23 @@ type decls struct {
 	module string
 	pkgs   map[string]*sourcePkg
 	// local holds the unexported types of each folder, so that a constraint
-	// that names one compares by what it says.
-	local map[string]ast.Expr
+	// that names one compares by what it says. Build tags allow several
+	// declarations of one name.
+	local map[string][]ast.Expr
 
 	dir, rel string
 	imports  map[string]string // local name to import path
 }
 
 func newDecls(fset *token.FileSet, module string, pkgs map[string]*sourcePkg, files []sourceFile) *decls {
-	d := &decls{fset: fset, module: module, pkgs: pkgs, local: map[string]ast.Expr{}}
+	d := &decls{fset: fset, module: module, pkgs: pkgs, local: map[string][]ast.Expr{}}
 	for _, f := range files {
 		for _, decl := range f.ast.Decls {
 			if g, ok := decl.(*ast.GenDecl); ok {
 				for _, spec := range g.Specs {
 					if s, ok := spec.(*ast.TypeSpec); ok && !s.Name.IsExported() {
-						d.local[f.dir+"."+s.Name.Name] = s.Type
+						key := f.dir + "." + s.Name.Name
+						d.local[key] = append(d.local[key], s.Type)
 					}
 				}
 			}
@@ -84,9 +87,12 @@ func (d *decls) file(f sourceFile) {
 							continue
 						}
 						d.add(p, n.Name, n.Pos(), hasDoc(s.Doc) || hasDoc(x.Doc) || hasDoc(s.Comment), symbol{})
-						d.ref(p, n.Name, s.Type)
-						for _, v := range s.Values {
-							d.ref(p, n.Name, v)
+						d.ref(p.refs, n.Name, s.Type)
+						// A declared type is all that callers see of the value.
+						if s.Type == nil {
+							for _, v := range s.Values {
+								d.ref(p.refs, n.Name, outer(v))
+							}
 						}
 					}
 				}
@@ -129,29 +135,28 @@ func (d *decls) function(p *sourcePkg, x *ast.FuncDecl) {
 	}
 	if x.Recv != nil && len(x.Recv.List) == 1 {
 		recv := receiver(x.Recv.List[0].Type)
-		d.ref(p, recv, x.Type)
+		d.ref(p.refs, recv, x.Type)
 		if ast.IsExported(recv) {
 			d.add(p, recv+"."+x.Name.Name, x.Pos(), hasDoc(x.Doc), symbol{})
 		}
 		return
 	}
-	d.ref(p, x.Name.Name, x.Type)
+	d.ref(p.refs, x.Name.Name, x.Type)
 	d.add(p, x.Name.Name, x.Pos(), hasDoc(x.Doc), symbol{params: [][]string{d.typeParams(x.Type.TypeParams)}})
 }
 
 func (d *decls) typeSpec(p *sourcePkg, g *ast.GenDecl, s *ast.TypeSpec) {
 	name := s.Name.Name
 	// Field tags and type sets are read before normalising renames anything.
-	d.ref(p, name, s.Type)
+	d.ref(p.refs, name, s.Type)
 	if s.TypeParams != nil {
 		for _, f := range s.TypeParams.List {
-			d.ref(p, name, f.Type)
+			d.ref(p.refs, name, f.Type)
 		}
 	}
-	if !s.Name.IsExported() {
-		return
+	if s.Assign.IsValid() {
+		d.ref(p.embeds, name, s.Type)
 	}
-	more := symbol{isType: true, alias: s.Assign.IsValid()}
 	switch t := s.Type.(type) {
 	case *ast.StructType:
 		for _, f := range t.Fields.List {
@@ -161,20 +166,69 @@ func (d *decls) typeSpec(p *sourcePkg, g *ast.GenDecl, s *ast.TypeSpec) {
 			}
 			names := f.Names
 			if len(names) == 0 {
+				d.ref(p.embeds, name, f.Type)
 				names = []*ast.Ident{ast.NewIdent(embeddedName(f.Type))}
 			}
 			for _, n := range names {
 				if n.IsExported() {
-					p.tags[name+"."+n.Name] = addOnce(p.tags[name+"."+n.Name], tag)
+					key := name + "." + n.Name
+					p.tags[key] = addOnce(p.tags[key], tag)
+					p.embedded[key] = p.embedded[key] || len(f.Names) == 0
 				}
 			}
 		}
 	case *ast.InterfaceType:
-		more.constraint = d.isConstraint(t, 0)
-		more.iface = []string{d.normal(t, nil, 0)}
+		for _, f := range t.Methods.List {
+			if len(f.Names) == 0 {
+				d.ref(p.embeds, name, f.Type)
+			}
+		}
+	}
+	if !s.Name.IsExported() {
+		return
+	}
+	more := symbol{isType: true, alias: s.Assign.IsValid()}
+	for _, t := range d.resolve(s.Type, 0) {
+		if in, ok := t.(*ast.InterfaceType); ok {
+			more.constraint = more.constraint || d.isConstraint(in, 0)
+			more.iface = addOnce(more.iface, d.normal(in, nil, 0))
+		}
 	}
 	more.params = [][]string{d.typeParams(s.TypeParams)}
 	d.add(p, name, s.Pos(), hasDoc(s.Doc) || hasDoc(g.Doc), more)
+}
+
+// resolve follows unexported names to what they are declared as.
+func (d *decls) resolve(e ast.Expr, depth int) []ast.Expr {
+	if id, ok := e.(*ast.Ident); ok && depth <= 8 {
+		var out []ast.Expr
+		for _, t := range d.local[d.dir+"."+id.Name] {
+			out = append(out, d.resolve(t, depth+1)...)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return []ast.Expr{e}
+}
+
+// outer is the part of a value that gives it its type: the type of a literal or
+// conversion, or the function called, but not what goes into them.
+func outer(v ast.Expr) ast.Expr {
+	switch x := v.(type) {
+	case *ast.ParenExpr:
+		return outer(x.X)
+	case *ast.UnaryExpr:
+		return outer(x.X)
+	case *ast.CompositeLit:
+		return x.Type
+	case *ast.CallExpr:
+		if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "new" || id.Name == "make") && len(x.Args) > 0 {
+			return x.Args[0]
+		}
+		return outer(x.Fun)
+	}
+	return v
 }
 
 func embeddedName(e ast.Expr) string {
@@ -187,9 +241,9 @@ func embeddedName(e ast.Expr) string {
 	return receiver(e)
 }
 
-// ref records the types that node shows to whoever can see it: exported and
-// embedded fields, signatures, and what a value is built from.
-func (d *decls) ref(p *sourcePkg, node string, e ast.Expr) {
+// ref records in m the types that node shows to whoever can see it: exported
+// and embedded fields, signatures, and the type of a value.
+func (d *decls) ref(m map[string][]string, node string, e ast.Expr) {
 	if e == nil {
 		return
 	}
@@ -204,14 +258,14 @@ func (d *decls) ref(p *sourcePkg, node string, e ast.Expr) {
 		case *ast.SelectorExpr:
 			if id, ok := x.X.(*ast.Ident); ok {
 				if dir, ok := d.folder(d.imports[id.Name]); ok {
-					p.refs[node] = addOnce(p.refs[node], dir+"."+x.Sel.Name)
+					m[node] = addOnce(m[node], dir+"."+x.Sel.Name)
 					return false
 				}
 			}
 			visit(x.X)
 			return false
 		case *ast.Ident:
-			p.refs[node] = addOnce(p.refs[node], d.dir+"."+x.Name)
+			m[node] = addOnce(m[node], d.dir+"."+x.Name)
 		case *ast.StructType:
 			for _, f := range x.Fields.List {
 				if len(f.Names) == 0 || slices.ContainsFunc(f.Names, (*ast.Ident).IsExported) {
@@ -224,9 +278,6 @@ func (d *decls) ref(p *sourcePkg, node string, e ast.Expr) {
 			return false
 		case *ast.FuncLit:
 			visit(x.Type)
-			return false
-		case *ast.KeyValueExpr:
-			visit(x.Value)
 			return false
 		}
 		return true
@@ -288,8 +339,12 @@ func (d *decls) normal(e ast.Expr, params map[string]string, depth int) string {
 		}
 		return "interface{ " + strings.Join(elems, "; ") + " }"
 	case *ast.Ident:
-		if t, ok := d.local[d.dir+"."+x.Name]; ok && params[x.Name] == "" {
-			return d.normal(t, params, depth+1)
+		if decls := d.resolve(x, depth); params[x.Name] == "" && decls[0] != e {
+			var each []string
+			for _, t := range decls {
+				each = addOnce(each, d.normal(t, params, depth+1))
+			}
+			return strings.Join(each, " or ")
 		}
 	}
 	return d.print(e, params)
@@ -339,7 +394,10 @@ func (d *decls) isConstraint(t *ast.InterfaceType, depth int) bool {
 				if x.Name != "any" && x.Name != "error" {
 					return true
 				}
-			} else if in, ok := d.local[d.dir+"."+x.Name].(*ast.InterfaceType); ok && d.isConstraint(in, depth+1) {
+			} else if slices.ContainsFunc(d.resolve(x, 0), func(t ast.Expr) bool {
+				in, ok := t.(*ast.InterfaceType)
+				return ok && d.isConstraint(in, depth+1)
+			}) {
 				return true
 			}
 		case *ast.SelectorExpr:
@@ -406,9 +464,21 @@ func widens(old, new []string) bool {
 	return true
 }
 
+// says replaces the name of each exported constraint with what it says, so that
+// giving an inline constraint a name is no change.
+func says(params []string, p *sourcePkg) []string {
+	out := slices.Clone(params)
+	for i, c := range out {
+		if s := p.symbols[c]; len(s.iface) == 1 {
+			out[i] = s.iface[0]
+		}
+	}
+	return out
+}
+
 // shapeChanges lists the changes that apidiff does not see, in the form of its
 // lines. reported holds the lines it did print.
-func shapeChanges(old, new map[string]*sourcePkg, reported []string) []string {
+func shapeChanges(module string, old, new map[string]*sourcePkg, reported []string) []string {
 	var out []string
 	for dir, o := range old {
 		n := new[dir]
@@ -419,9 +489,14 @@ func shapeChanges(old, new map[string]*sourcePkg, reported []string) []string {
 		if dir == "." {
 			prefix = "- "
 		}
+		if o.name != n.name {
+			out = append(out, "- package "+path.Join(module, dir)+": name changed from "+o.name+" to "+n.name)
+		}
 		add := func(symbol, format string, args ...any) {
+			// apidiff shows type parameters in its lines about a type, but never
+			// in those about a function.
 			for _, line := range reported {
-				if strings.HasPrefix(line, prefix+symbol+": ") || strings.HasPrefix(line, prefix+symbol+"[") {
+				if o.symbols[symbol].isType && (strings.HasPrefix(line, prefix+symbol+": ") || strings.HasPrefix(line, prefix+symbol+"[")) {
 					return
 				}
 			}
@@ -433,7 +508,7 @@ func shapeChanges(old, new map[string]*sourcePkg, reported []string) []string {
 				continue
 			}
 			for _, v := range is.params {
-				if len(was.params) > 0 && !slices.ContainsFunc(was.params, func(w []string) bool { return widens(w, v) }) {
+				if len(was.params) > 0 && !slices.ContainsFunc(was.params, func(w []string) bool { return widens(w, v) || slices.Equal(says(w, o), says(v, n)) }) {
 					add(name, "type parameters changed from [%s] to [%s]", strings.Join(was.params[0], ", "), strings.Join(v, ", "))
 					break
 				}
@@ -447,20 +522,48 @@ func shapeChanges(old, new map[string]*sourcePkg, reported []string) []string {
 		for key, was := range o.tags {
 			is, ok := n.tags[key]
 			typ, field, _ := strings.Cut(key, ".")
-			if ok && !slices.Equal(was, is) && tagBroke(strings.Join(was, " "), strings.Join(is, " "), field) {
-				fields[typ] = addOnce(fields[typ], field)
+			// The json name of a field with no tag; an embedded one has none.
+			name := field
+			if n.embedded[key] {
+				name = ""
+			}
+			if ok && !slices.Equal(was, is) && tagsBroke(was, is, name) {
+				// The tags are part of the line, so that an accepted line does
+				// not cover a later change to the same field.
+				fields[typ] = addOnce(fields[typ], field+" "+showTags(was)+" to "+showTags(is))
 			}
 		}
 		for typ, changed := range fields {
-			out = append(out, prefix+typ+": field tags changed: "+strings.Join(changed, ", "))
+			out = append(out, prefix+typ+tagChange+strings.Join(changed, "; "))
 		}
 	}
 	return out
 }
 
+const tagChange = ": field tags changed: "
+
+func showTags(declared []string) string {
+	each := slices.Clone(declared)
+	for i := range each {
+		each[i] = cmp.Or(each[i], "(no tag)")
+	}
+	return strings.Join(each, " or ")
+}
+
+// tagsBroke compares the tags that each build declares. Nothing says which old
+// one pairs with which new one, so each must suit one of the other side.
+func tagsBroke(was, is []string, name string) bool {
+	return slices.ContainsFunc(is, func(v string) bool {
+		return !slices.ContainsFunc(was, func(w string) bool { return !tagBroke(w, v, name) })
+	}) || slices.ContainsFunc(was, func(w string) bool {
+		return !slices.ContainsFunc(is, func(v string) bool { return !tagBroke(w, v, name) })
+	})
+}
+
 // tagBroke reports a key that was changed or removed, or a new json key that
-// renames the field or changes when it is written.
-func tagBroke(was, is, field string) bool {
+// renames the field or changes when it is written. An embedded field has no name
+// of its own: any json name nests its fields.
+func tagBroke(was, is, name string) bool {
 	have := tagPair.FindAllString(is, -1)
 	for _, pair := range tagPair.FindAllString(was, -1) {
 		if !slices.Contains(have, pair) {
@@ -468,7 +571,7 @@ func tagBroke(was, is, field string) bool {
 		}
 	}
 	for _, pair := range have {
-		if strings.HasPrefix(pair, "json:") && !strings.Contains(was, "json:") && pair != `json:"`+field+`"` {
+		if strings.HasPrefix(pair, "json:") && !strings.Contains(was, "json:") && pair != `json:"`+name+`"` && !(name == "" && strings.HasPrefix(pair, `json:",`)) {
 			return true
 		}
 	}
@@ -479,18 +582,23 @@ func internalPath(dir string) bool {
 	return slices.Contains(strings.Split(dir, "/"), "internal")
 }
 
-// exposed maps each type that a stable package shows to its callers, as
-// "folder.Name", to those packages.
-func exposed(in input) map[string][]string {
+// promised reports whether callers may rely on what the package exports.
+func (in input) promised(dir string, p *sourcePkg) bool {
+	return !p.ignored && !internalPath(dir) && in.tier(dir) == "stable"
+}
+
+// reached maps each type that the exported symbols of stable packages lead to
+// along edges, as "folder.Name", to those packages.
+func reached(in input, edges func(*sourcePkg) map[string][]string) map[string][]string {
 	out := map[string][]string{}
 	for _, tree := range []map[string]*sourcePkg{in.Old, in.New} {
 		for dir, p := range tree {
-			if p.ignored || internalPath(dir) || in.tier(dir) != "stable" {
+			if !in.promised(dir, p) {
 				continue
 			}
 			var queue []string
 			for name := range p.symbols {
-				if first, _, _ := strings.Cut(name, "."); first == name {
+				if !strings.Contains(name, ".") {
 					queue = append(queue, dir+"."+name)
 				}
 			}
@@ -505,7 +613,42 @@ func exposed(in input) map[string][]string {
 				out[node] = addOnce(out[node], dir)
 				i := strings.LastIndex(node, ".")
 				if q := tree[node[:i]]; q != nil {
-					queue = append(queue, q.refs[node[i+1:]]...)
+					queue = append(queue, edges(q)[node[i+1:]]...)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// publicNames lists what callers call the type at target: the exported symbols
+// of stable packages that show it, with no other such symbol in between.
+func publicNames(in input, target string) []string {
+	var out []string
+	for _, tree := range []map[string]*sourcePkg{in.Old, in.New} {
+		for dir, p := range tree {
+			if !in.promised(dir, p) {
+				continue
+			}
+			for name := range p.symbols {
+				seen := map[string]bool{}
+				queue := slices.Clone(p.refs[name])
+				for len(queue) > 0 {
+					node := queue[0]
+					queue = queue[1:]
+					if node == target {
+						out = addOnce(out, name)
+						break
+					}
+					i := strings.LastIndex(node, ".")
+					q := tree[node[:i]]
+					if seen[node] || q == nil {
+						continue
+					}
+					seen[node] = true
+					if _, named := q.symbols[node[i+1:]]; !named || !in.promised(node[:i], q) {
+						queue = append(queue, q.refs[node[i+1:]]...)
+					}
 				}
 			}
 		}

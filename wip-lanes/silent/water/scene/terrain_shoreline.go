@@ -64,12 +64,23 @@ func normalizeOceanShoreline(s *OceanShoreline) *OceanShoreline {
 // shorelineOcean installs the baked shoreline as the ocean's bathymetry when
 // the ocean asks for one, has no authored bathymetry, and a terrain is set.
 func shorelineOcean(ocean *Ocean, terrain *Terrain) *Ocean {
-	if ocean == nil || ocean.Shoreline == nil || ocean.Bathymetry != nil || terrain == nil {
+	if ocean == nil {
+		return nil
+	}
+	ocean.ShorelineError = ""
+	if ocean.Shoreline == nil || ocean.Bathymetry != nil {
 		return ocean
 	}
-	if baked, err := BakeShoreline(terrain, ocean.Level, *ocean.Shoreline); err == nil {
-		ocean.Bathymetry = baked
+	if terrain == nil {
+		ocean.ShorelineError = "scene: a shoreline needs Environment.Terrain or Ocean.Bathymetry"
+		return ocean
 	}
+	baked, err := BakeShoreline(terrain, ocean.Level, *ocean.Shoreline)
+	if err != nil {
+		ocean.ShorelineError = err.Error()
+		return ocean
+	}
+	ocean.Bathymetry = baked
 	return ocean
 }
 

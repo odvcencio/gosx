@@ -228,8 +228,9 @@ test("Naga accepts every standalone beauty shader and vertex module", { skip: !n
   }
 });
 
-// Passes a chain of one 640x360 pass encodes: every bloom texture is written
-// going down, and every one but the smallest again going up.
+// What one 640x360 pass with bloom encodes. The glow writes each texture going
+// down and all but the smallest again going up. The streak has one first level,
+// and two coarser ones twice over (thin and soft), of which one of each is added up.
 test("Selena bloom is shared by the passes of a chain and costs nothing at strength 0", () => {
   const off = makeDevice();
   const dark = createSelenaPostChainController(off.device, { width: 640, height: 360, passes: [{ params: { bloomStrength: 0 } }] });
@@ -242,9 +243,25 @@ test("Selena bloom is shared by the passes of a chain and costs nothing at stren
   const post = createSelenaPostChainController(on.device, { width: 640, height: 360, passCount: 2 });
   post.draw(on.encoder, { source: "scene-color" } as never);
   const names = on.state.textures.map((texture) => texture.label).filter((label) => label.startsWith("selena-bloom-"));
-  assert.deepEqual(names, [0, 1, 2, 3, 4].map((level) => `selena-bloom-glow-${level}`).concat([0, 1, 2].map((level) => `selena-bloom-streak-${level}`)));
+  assert.deepEqual(names, [0, 1, 2, 3, 4].map((level) => `selena-bloom-glow-${level}`).concat([0, 1, 2].map((level) => `selena-bloom-streak-${level}`), [0, 1].map((level) => `selena-bloom-streak-soft-${level}`)));
   const bloom = on.state.renderPasses.filter((pass) => pass.descriptor.label === "selena-bloom");
-  assert.equal(bloom.length, 2 * (2 * 5 - 1 + 2 * 3 - 1));
+  assert.equal(bloom.length, 2 * (2 * 5 - 1 + 7));
+  // Sizes in texels: the glow; the streak's thin levels; its soft levels.
+  const texels = [[320, 180], [160, 90], [80, 45], [40, 23], [20, 12], [80, 180], [20, 90], [5, 45], [20, 46], [5, 12]]
+    .reduce((sum, [width, height]) => sum + width! * height!, 0);
+  assert.equal(post.stats.textureBytes, (2 * 640 * 360 + texels) * 8);
+});
+
+test("Selena default passes share the default bloom strength, listed passes keep theirs", () => {
+  const strengths = (desc: Parameters<typeof createSelenaPostChainController>[1]): number[] => {
+    const mock = makeDevice();
+    createSelenaPostChainController(mock.device, desc);
+    return mock.state.writes.filter((write) => (write.buffer as MockBuffer).label.endsWith("-uniforms"))
+      .map((write) => Math.round(write.data[3]! * 1e4) / 1e4);
+  };
+  assert.deepEqual(strengths({ width: 64, height: 64, passCount: 1 }), [0.55]);
+  assert.deepEqual(strengths({ width: 64, height: 64, passCount: 4 }), [0.1375, 0.1375, 0.1375, 0.1375]);
+  assert.deepEqual(strengths({ width: 64, height: 64, passes: [{}, { params: { bloomStrength: 0.8 } }] }), [0.55, 0.8]);
 });
 
 test("effect shaders use the intended kernels without reserved identifier words", () => {

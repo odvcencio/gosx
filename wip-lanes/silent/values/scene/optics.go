@@ -19,6 +19,8 @@ type Optics struct {
 
 // Landmark is a surveyed world position, shared by instruments and navigation.
 // A bearing cue describes the survey direction, not an occlusion/visibility test.
+// The instrument sights only landmarks at least 12 world units away across the
+// ground and within 12 degrees of its bearing.
 type Landmark struct {
 	ID       string  `json:"id"`
 	Name     string  `json:"name"`

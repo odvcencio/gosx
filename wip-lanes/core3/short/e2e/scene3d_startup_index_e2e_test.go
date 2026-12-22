@@ -53,7 +53,8 @@ func TestScene3DPagesDoNotFetchTheChunkIndexAtStartup(t *testing.T) {
     if(!mounted){ if(i%20===10) for(const el of document.querySelectorAll('[data-gosx-engine="GoSXScene3D"],[data-gosx-scene3d]')) el.scrollIntoView(); await wait(100); }
   }
   await wait(5000);
-  const listed=new Set(Array.from(tag().attributes).filter(a=>/^data-gosx-scene3d-.*-url$/.test(a.name)).map(a=>new URL(a.value,location.href).pathname));
+  const addresses=a=>{ if(a.name!=='data-gosx-scene3d-files-url') return [a.value]; const [start,...files]=a.value.split(','); return files.map(file=>start+file); };
+  const listed=new Set(Array.from(tag().attributes).filter(a=>/^data-gosx-scene3d-.*-url$/.test(a.name)).flatMap(addresses).map(address=>new URL(address,location.href).pathname));
   const fetched=performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname);
   return JSON.stringify({scene:true,mounted,
     renderer:Array.from(document.querySelectorAll('[data-gosx-scene3d-renderer]')).map(e=>e.getAttribute('data-gosx-scene3d-renderer')+(e.getAttribute('data-gosx-scene3d-offscreen')?'/worker':'')),

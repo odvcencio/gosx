@@ -4,7 +4,7 @@
   type RenderRecord = Record<string, any>;
   type Matrix = ArrayLike<number>;
   type Group = RenderRecord & {id: string; parentNode: string};
-  type State = {groups: Group[]; _gosxMotionRuntimeBindings?: Map<unknown, Map<unknown, {binding: {target: string; node: string; property: string}; value: number}>>};
+  type State = {groups: Group[]; objects?: Map<string, RenderRecord>; _posed?: Map<string, RenderRecord>; _gosxMotionRuntimeBindings?: Map<unknown, Map<unknown, {binding: {target: string; node: string; property: string}; value: number}>>};
   type GroupNode = {group: Group; world: Float64Array; local: Float64Array; prefix: Float64Array; mark: number};
   type Frame = {nodes: Map<string, GroupNode>; matrices: Map<string, Float64Array>};
   type RecordCache = {view: RenderRecord; matrix: Float64Array; transforms: Float32Array | null; skin?: RenderRecord; skinRevision?: number; streamRevision?: number; revision?: number};
@@ -23,6 +23,7 @@
       const parentMatrix=sceneNormalizeParentMatrix(source.parentMatrix);
       if (source.parentMatrix!=null && !parentMatrix) throw new Error("Scene3D group parent matrix is invalid");
       const group: Group = {id: String(source.id || "").trim(), parentNode: String(source.parentNode || "").trim(), parentMatrix};
+      if (source.follow) group.follow = String(source.follow);
       if (!group.id || seen.has(group.id)) throw new Error("Scene3D group IDs must be unique and non-empty");
       seen.add(group.id);
       for (const prefix of ["", "rotation", "spin", "scale"]) for (const axis of ["x", "y", "z"]) {
@@ -76,6 +77,23 @@
       if (node.mark===1) throw new Error("Scene3D group parent cycle");
       node.mark=1;
       let group=node.group, rotationBound=false;
+      // A follow group carries the children of a moving mesh: it takes that
+      // mesh's placement at this time, without its scale.
+      const followed = group.follow ? state._posed?.get(group.follow) || state.objects?.get(group.follow) : null;
+      if (followed) {
+        const phase=followed.driftPhase || 0, angle=phase+seconds*(followed.driftSpeed || 0);
+        group=Object.assign({},group,{
+          x:(followed.x || 0)+Math.cos(angle)*(followed.shiftX || 0),
+          y:(followed.y || 0)+Math.sin(angle*0.82+phase*0.35)*(followed.shiftY || 0),
+          z:(followed.z || 0)+Math.sin(angle)*(followed.shiftZ || 0),
+          rotationX:(followed.rotationX || 0)+seconds*(followed.spinX || 0),
+          rotationY:(followed.rotationY || 0)+seconds*(followed.spinY || 0),
+          rotationZ:(followed.rotationZ || 0)+seconds*(followed.spinZ || 0),
+          spinX:0, spinY:0, spinZ:0, _spinQuaternion:null,
+          // The mesh record holds its placement under static parents already.
+          parentMatrix:followed.parentMatrix || null,
+        });
+      }
       const motionItems = motionByNode.get(group.id);
       if (motionItems) {
         group=Object.assign({},group);

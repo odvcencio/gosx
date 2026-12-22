@@ -1,0 +1,1091 @@
+// @ts-check
+// Camera controls (orbit, fly, pointer lock, zoom hand-off). Ships in
+// bootstrap-feature-scene3d-controls.js; mount-controls.ts keeps what a scene
+// without controls still runs.
+
+
+  function sceneMotionCancelFrame() {
+    const handle = arguments[0];
+    const scheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;
+    if (scheduler && typeof scheduler.cancel === "function") scheduler.cancel(handle);
+    else if (typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(handle);
+    else clearTimeout(handle);
+  }
+
+  // sceneControlsApplyOrbit changes the orbit target and its distance and
+  // pitch limits after mount. orbit is {target?, minDistance?, maxDistance?,
+  // pitchLimit?}; a field left out keeps its current value. It reports whether
+  // anything changed. The caller then re-derives the orbit state from the
+  // camera (applySceneControlsCamera), so the orbit continues from the new
+  // target without a jump. A limit that is not a positive number keeps its
+  // value. Controllers with no orbit (walk, vessel, fly) ignore it.
+  //
+  function sceneControlsApplyOrbit(controls: any, orbit: any) {
+    // A vessel scene wraps the orbit controller in its own, which forwards to the one inside.
+    if (controls && typeof controls.applyOrbit === "function") return controls.applyOrbit(orbit);
+    if (!controls || (controls.mode !== "orbit" && controls.mode !== "fixed") || !sceneIsPlainObject(orbit)) {
+      return false;
+    }
+    let changed = false;
+    if (sceneIsPlainObject(orbit.target)) {
+      const current = controls.target || { x: 0, y: 0, z: 0 };
+      const next = {
+        x: sceneNumber(orbit.target.x, current.x),
+        y: sceneNumber(orbit.target.y, current.y),
+        z: sceneNumber(orbit.target.z, current.z),
+      };
+      changed = next.x !== current.x || next.y !== current.y || next.z !== current.z;
+      controls.target = next;
+    }
+    if (controls.mode === "orbit") {
+      //
+      const finite = (value: any) => typeof value === "number" && Number.isFinite(value) && value > 0; // zero leaves a limit as it is
+      const minDistance = finite(orbit.minDistance) ? Math.max(0.001, orbit.minDistance) : controls.minDistance;
+      const maxDistance = Math.max(minDistance, finite(orbit.maxDistance) ? orbit.maxDistance : controls.maxDistance);
+      const pitchLimit = finite(orbit.pitchLimit) ? sceneOrbitPitchLimit(orbit.pitchLimit) : controls.pitchLimit;
+      //
+      const number = (value: any, current: any) => typeof value === "number" && Number.isFinite(value) ? value : current;
+      const minPitch = number(orbit.minPitch, controls.minPitch), maxPitch = number(orbit.maxPitch, controls.maxPitch), minHeight = number(orbit.minHeight, controls.minHeight);
+      changed = changed || minDistance !== controls.minDistance || maxDistance !== controls.maxDistance || pitchLimit !== controls.pitchLimit ||
+        minPitch !== controls.minPitch || maxPitch !== controls.maxPitch || minHeight !== controls.minHeight;
+      controls.minPitch = minPitch;
+      controls.maxPitch = maxPitch;
+      controls.minHeight = minHeight;
+      controls.minDistance = minDistance;
+      controls.maxDistance = maxDistance;
+      controls.pitchLimit = pitchLimit;
+    }
+    return changed;
+  }
+
+  function sceneControlsRotateSpeed(props: any) {
+    return Math.max(0.1, sceneNumber(props && props.controlRotateSpeed, 1));
+  }
+
+  function sceneControlsZoomSpeed(props: any) {
+    return Math.max(0.05, sceneNumber(props && props.controlZoomSpeed, 1));
+  }
+
+  function sceneControlsLookSpeed(props: any) {
+    return Math.max(0.05, sceneNumber(props && props.controlLookSpeed, sceneNumber(props && props.controlRotateSpeed, 1)));
+  }
+
+  function sceneControlsMoveSpeed(props: any) {
+    return Math.max(0.01, sceneNumber(props && props.controlMoveSpeed, 4));
+  }
+
+  const SCENE_ORBIT_MAX_SPEED = Math.PI * 6;
+  const SCENE_ORBIT_DAMPING = 6;
+  const SCENE_ORBIT_STOP_SPEED = (Math.PI / 180) * 0.01;
+  const SCENE_ORBIT_DEFAULT_PITCH_LIMIT = 1.4;
+  const SCENE_ORBIT_MAX_PITCH_LIMIT = Math.PI / 2 - (Math.PI / 180) * 0.001;
+  const SCENE_ORBIT_MAX_PITCH_SINE = Math.sin(SCENE_ORBIT_MAX_PITCH_LIMIT);
+  const SCENE_ORBIT_DEFAULT_MIN_DISTANCE = 0.6;
+  const SCENE_ORBIT_DEFAULT_MAX_DISTANCE = 256;
+
+  function sceneOrbitPitchLimit(value: any) {
+    return sceneClamp(
+      sceneNumber(value, SCENE_ORBIT_DEFAULT_PITCH_LIMIT),
+      0.1,
+      SCENE_ORBIT_MAX_PITCH_LIMIT,
+    );
+  }
+
+  // A floor above the target needs enough radius to reach it without a pole
+  // singularity. The floor wins when authored distance/pitch bounds conflict.
+  //
+  function sceneOrbitClampRadius(limits: any, target: any, radius: any) {
+    let min = Math.max(0.001, sceneNumber(limits.minDistance, SCENE_ORBIT_DEFAULT_MIN_DISTANCE));
+    if (Number.isFinite(limits.minHeight)) {
+      const height = limits.minHeight - sceneNumber(target && target.y, 0);
+      min = Math.max(min, height / SCENE_ORBIT_MAX_PITCH_SINE);
+    }
+    return sceneClamp(radius, min, Math.max(min, sceneNumber(limits.maxDistance, SCENE_ORBIT_DEFAULT_MAX_DISTANCE)));
+  }
+
+  // The pitch an orbit may take at its radius. PitchLimit is the symmetric default; MinPitch and MaxPitch
+  // (either may be zero or negative) replace its two sides; MinHeight raises the lower side so the camera
+  // stays at or above that world height. limits is the controls or an orbit state.
+  //
+  function sceneOrbitClampPitch(limits: any, orbit: any, pitch: any) {
+    const limit = sceneOrbitPitchLimit(limits.pitchLimit), cap = SCENE_ORBIT_MAX_PITCH_LIMIT;
+    let min = sceneClamp(sceneNumber(limits.minPitch, -limit), -cap, cap);
+    const max = sceneClamp(sceneNumber(limits.maxPitch, limit), -cap, cap);
+    if (Number.isFinite(limits.minHeight)) {
+      const ratio = (limits.minHeight - sceneNumber(orbit.target && orbit.target.y, 0)) / Math.max(sceneNumber(orbit.radius, 1), 0.001);
+      min = Math.max(min, Math.asin(sceneClamp(ratio, -1, 1)));
+    }
+    return sceneClamp(pitch, min, Math.max(min, max));
+  }
+
+  function sceneControlsRotateMode(props: any) {
+    const mode = String(props && props.controlRotateMode || "").trim().toLowerCase();
+    if (mode === "pixel-degrees" || mode === "pixel-degree" || mode === "pixels-degrees") {
+      return "pixel-degrees";
+    }
+    return "viewport";
+  }
+
+  function sceneControlsRotateDirection(props: any) {
+    const direction = String(props && props.controlRotateDirection || "").trim().toLowerCase();
+    switch (direction) {
+      case "grab":
+      case "track":
+      case "direct":
+        return -1;
+      default:
+        return 1;
+    }
+  }
+
+  function sceneControlsPitchLimit(props: any) {
+    return sceneOrbitPitchLimit(props && props.controlPitchLimit);
+  }
+
+  function sceneControlsMinDistance(props: any) {
+    return Math.max(0.001, sceneNumber(props && props.controlMinDistance, SCENE_ORBIT_DEFAULT_MIN_DISTANCE));
+  }
+
+  function sceneControlsMaxDistance(props: any, minDistance: any) {
+    return Math.max(
+      Math.max(0.001, sceneNumber(minDistance, SCENE_ORBIT_DEFAULT_MIN_DISTANCE)),
+      sceneNumber(props && props.controlMaxDistance, SCENE_ORBIT_DEFAULT_MAX_DISTANCE),
+    );
+  }
+
+  function scenePointerLockRequested(props: any) {
+    return sceneBool(props && props.pointerLock, false);
+  }
+
+  function scenePointerLockElement() {
+    if (typeof document === "undefined" || !document) {
+      return null;
+    }
+    return document.pointerLockElement ||
+      document.mozPointerLockElement ||
+      document.webkitPointerLockElement ||
+      null;
+  }
+
+  function scenePointerLockActive(canvas: any) {
+    return Boolean(canvas && scenePointerLockElement() === canvas);
+  }
+
+  function sceneRequestPointerLock(canvas: any) {
+    if (!canvas || typeof canvas.requestPointerLock !== "function") {
+      return false;
+    }
+    const fallback = () => {
+      try {
+        const request = canvas.requestPointerLock();
+        if (request) Promise.resolve(request).catch(() => {});
+        return true;
+      } catch (_error) { return false; }
+    };
+    try {
+      const request = canvas.requestPointerLock({ unadjustedMovement: true });
+      // Modern browsers reject unsupported raw input asynchronously. The
+      // synchronous catch below only covers the older, void-returning API.
+      if (request) Promise.resolve(request).catch((error) => {
+        if (error && error.name === "NotSupportedError") fallback();
+      });
+      return true;
+    } catch (_unadjustedError) {
+      return fallback();
+    }
+  }
+
+  function sceneExitPointerLock(canvas: any) {
+    if (!scenePointerLockActive(canvas)) {
+      return;
+    }
+    const exit = document.exitPointerLock || document.mozExitPointerLock || document.webkitExitPointerLock;
+    if (typeof exit !== "function") {
+      return;
+    }
+    try {
+      exit.call(document);
+    } catch (_error) {}
+  }
+
+  function sceneWorldCameraPosition(camera: any) {
+    const normalized = sceneRenderCamera(camera);
+    return {
+      x: normalized.x,
+      y: normalized.y,
+      z: normalized.z,
+    };
+  }
+
+  function sceneFlyStateFromCamera(camera: any) {
+    const normalized = sceneRenderCamera(camera);
+    return {
+      position: sceneWorldCameraPosition(normalized),
+      yaw: sceneNumber(normalized.rotationY, 0),
+      pitch: sceneClamp(sceneNumber(normalized.rotationX, 0), -SCENE_ORBIT_MAX_PITCH_LIMIT, SCENE_ORBIT_MAX_PITCH_LIMIT),
+      kind: normalized.kind,
+      fov: normalized.fov,
+      left: normalized.left,
+      right: normalized.right,
+      top: normalized.top,
+      bottom: normalized.bottom,
+      zoom: normalized.zoom,
+      near: normalized.near,
+      far: normalized.far,
+    };
+  }
+
+  function sceneFlyCamera(state: any, fallbackCamera: any) {
+    const base = sceneRenderCamera(fallbackCamera);
+    const fly = state || sceneFlyStateFromCamera(base);
+    const position = fly.position || { x: 0, y: 0, z: 6 };
+    return {
+      x: sceneNumber(position.x, base.x),
+      y: sceneNumber(position.y, base.y),
+      z: sceneNumber(position.z, base.z),
+      kind: base.kind,
+      rotationX: sceneClamp(sceneNumber(fly.pitch, base.rotationX), -SCENE_ORBIT_MAX_PITCH_LIMIT, SCENE_ORBIT_MAX_PITCH_LIMIT),
+      rotationY: sceneNumber(fly.yaw, base.rotationY),
+      rotationZ: 0,
+      fov: sceneNumber(fly.fov, base.fov),
+      left: sceneNumber(fly.left, base.left),
+      right: sceneNumber(fly.right, base.right),
+      top: sceneNumber(fly.top, base.top),
+      bottom: sceneNumber(fly.bottom, base.bottom),
+      zoom: sceneNumber(fly.zoom, base.zoom),
+      near: sceneNumber(fly.near, base.near),
+      far: sceneNumber(fly.far, base.far),
+    };
+  }
+
+  function sceneOrbitStateFromCamera(camera: any, target: any, controls?: any) {
+    const normalized = sceneRenderCamera(camera);
+    const worldPosition = sceneWorldCameraPosition(normalized);
+    const orbitTarget = target || { x: 0, y: 0, z: 0 };
+    const offsetX = worldPosition.x - sceneNumber(orbitTarget.x, 0);
+    const offsetY = worldPosition.y - sceneNumber(orbitTarget.y, 0);
+    const offsetZ = worldPosition.z - sceneNumber(orbitTarget.z, 0);
+    const minDistance = Math.max(0.001, sceneNumber(controls && controls.minDistance, SCENE_ORBIT_DEFAULT_MIN_DISTANCE));
+    const maxDistance = Math.max(minDistance, sceneNumber(controls && controls.maxDistance, SCENE_ORBIT_DEFAULT_MAX_DISTANCE));
+    const radius = sceneOrbitClampRadius(controls || {}, orbitTarget, Math.hypot(offsetX, offsetY, offsetZ));
+    const limits = controls || {};
+    const state = {
+      target: {
+        x: sceneNumber(orbitTarget.x, 0),
+        y: sceneNumber(orbitTarget.y, 0),
+        z: sceneNumber(orbitTarget.z, 0),
+      },
+      radius, zoomRadius: radius, // the radius at which the camera's zoom is as authored
+      minDistance,
+      maxDistance,
+      pitchLimit: sceneOrbitPitchLimit(limits.pitchLimit),
+      minPitch: limits.minPitch,
+      maxPitch: limits.maxPitch,
+      minHeight: limits.minHeight,
+      yaw: Math.atan2(offsetX, offsetZ),
+      pitch: Math.asin(sceneClamp(offsetY / Math.max(radius, 0.001), -1, 1)),
+      kind: normalized.kind,
+      fov: normalized.fov,
+      left: normalized.left,
+      right: normalized.right,
+      top: normalized.top,
+      bottom: normalized.bottom,
+      zoom: normalized.zoom,
+      near: normalized.near,
+      far: normalized.far,
+    };
+    state.pitch = sceneOrbitClampPitch(state, state, state.pitch);
+    return state;
+  }
+
+  function sceneOrbitCamera(state: any, fallbackCamera: any) {
+    const base = sceneRenderCamera(fallbackCamera);
+    const orbit = state || sceneOrbitStateFromCamera(base, { x: 0, y: 0, z: 0 });
+    const radius = sceneOrbitClampRadius(orbit, orbit.target, sceneNumber(orbit.radius, 6));
+    const pitch = sceneOrbitClampPitch(orbit, Object.assign({}, orbit, { radius }), sceneNumber(orbit.pitch, 0));
+    const yaw = sceneNumber(orbit.yaw, 0);
+    const target = orbit.target || { x: 0, y: 0, z: 0 };
+    const cosPitch = Math.cos(pitch);
+    const worldPosition = {
+      x: sceneNumber(target.x, 0) + Math.sin(yaw) * cosPitch * radius,
+      y: sceneNumber(target.y, 0) + Math.sin(pitch) * radius,
+      z: sceneNumber(target.z, 0) + Math.cos(yaw) * cosPitch * radius,
+    };
+    const forward = {
+      x: sceneNumber(target.x, 0) - worldPosition.x,
+      y: sceneNumber(target.y, 0) - worldPosition.y,
+      z: sceneNumber(target.z, 0) - worldPosition.z,
+    };
+    const horizontal = Math.max(0.0001, Math.hypot(forward.x, forward.z));
+    return {
+      x: worldPosition.x,
+      y: worldPosition.y,
+      z: worldPosition.z,
+      kind: base.kind,
+      rotationX: Math.atan2(forward.y, horizontal),
+      rotationY: Math.atan2(-forward.x, -forward.z),
+      rotationZ: 0,
+      fov: sceneNumber(orbit.fov, base.fov),
+      left: sceneNumber(orbit.left, base.left),
+      right: sceneNumber(orbit.right, base.right),
+      top: sceneNumber(orbit.top, base.top),
+      bottom: sceneNumber(orbit.bottom, base.bottom),
+      zoom: sceneNumber(orbit.zoom, base.zoom) * (base.kind === "orthographic" && orbit.zoomRadius > 0 ? orbit.zoomRadius / radius : 1), // no distance to see, so the radius zooms
+      near: sceneNumber(orbit.near, base.near),
+      far: sceneNumber(orbit.far, base.far),
+    };
+  }
+
+  function createSceneControls(props: any) {
+    const mode = normalizeSceneControlsMode(props && props.controls);
+    if (!mode) {
+      return null;
+    }
+    const minDistance = sceneControlsMinDistance(props);
+    const maxDistance = sceneControlsMaxDistance(props, minDistance);
+    return {
+      mode,
+      active: false,
+      touched: false,
+      pointerId: null as any,
+      lastX: 0,
+      lastY: 0,
+      rotateMode: sceneControlsRotateMode(props),
+      rotateDirection: sceneControlsRotateDirection(props),
+      rotateSpeed: sceneControlsRotateSpeed(props),
+      zoomSpeed: sceneControlsZoomSpeed(props),
+      lookSpeed: sceneControlsLookSpeed(props),
+      moveSpeed: sceneControlsMoveSpeed(props),
+      minDistance,
+      maxDistance,
+      pitchLimit: sceneControlsPitchLimit(props), flyPitchLimit: Math.min(sceneNumber(props && props.controlPitchLimit, 1.52) || 1.52, SCENE_ORBIT_MAX_PITCH_LIMIT),
+      pointerLock: mode !== "orbit" && scenePointerLockRequested(props),
+      pointerLocked: false,
+      orbit: null as any,
+      orbitVelocityYaw: 0,
+      orbitVelocityPitch: 0,
+      orbitLastMoveMS: 0,
+      fly: null as any,
+      keys: new Set(),
+      target: sceneControlsTarget(props),
+    };
+  }
+
+  function sceneOrbitStopInertia(controls: any) {
+    if (!controls) return;
+    controls.orbitVelocityYaw = 0;
+    controls.orbitVelocityPitch = 0;
+  }
+
+  function sceneOrbitInertiaActive(controls: any) {
+    if (!controls || controls.active) return false;
+    return Math.abs(sceneNumber(controls.orbitVelocityYaw, 0)) > SCENE_ORBIT_STOP_SPEED ||
+      Math.abs(sceneNumber(controls.orbitVelocityPitch, 0)) > SCENE_ORBIT_STOP_SPEED;
+  }
+
+  function sceneOrbitApplyInertia(controls: any, readSourceCamera: any, deltaSeconds: any) {
+    if (!sceneOrbitInertiaActive(controls)) return false;
+    if (!controls.orbit) {
+      syncSceneControlsFromSource(controls, readSourceCamera);
+    }
+    if (!controls.orbit) return false;
+    const seconds = Math.max(0.001, Math.min(0.05, sceneNumber(deltaSeconds, 0)));
+    controls.orbit.yaw += sceneNumber(controls.orbitVelocityYaw, 0) * seconds;
+    const wanted = controls.orbit.pitch + sceneNumber(controls.orbitVelocityPitch, 0) * seconds;
+    const nextPitch = sceneOrbitClampPitch(controls, controls.orbit, wanted);
+    if (nextPitch !== wanted) {
+      controls.orbitVelocityPitch = 0;
+    }
+    controls.orbit.pitch = nextPitch;
+    const damping = Math.exp(-SCENE_ORBIT_DAMPING * seconds);
+    controls.orbitVelocityYaw *= damping;
+    controls.orbitVelocityPitch *= damping;
+    if (Math.abs(controls.orbitVelocityYaw) <= SCENE_ORBIT_STOP_SPEED) controls.orbitVelocityYaw = 0;
+    if (Math.abs(controls.orbitVelocityPitch) <= SCENE_ORBIT_STOP_SPEED) controls.orbitVelocityPitch = 0;
+    controls.touched = true;
+    return true;
+  }
+
+  function syncSceneControlsFromCamera(controls: any, camera: any) {
+    if (controls && controls.syncCamera) { controls.syncCamera(camera); return; }
+    if (!controls || controls.active || controls.touched) {
+      return;
+    }
+    if (controls.mode === "orbit") {
+      controls.orbit = sceneOrbitStateFromCamera(camera, controls.target, controls);
+    } else if (controls.mode === "first-person" || controls.mode === "fly") {
+      controls.fly = sceneFlyStateFromCamera(camera);
+    }
+  }
+
+  function applySceneControlsCamera(controls: any, camera: any) {
+    if (controls && controls.applyCamera) { controls.applyCamera(camera); return; }
+    if (!controls) {
+      return;
+    }
+    controls.active = false;
+    controls.touched = true;
+    controls.pointerId = null;
+    sceneOrbitStopInertia(controls);
+    if (controls.keys && typeof controls.keys.clear === "function") {
+      controls.keys.clear();
+    }
+    if (controls.mode === "orbit") {
+      controls.orbit = sceneOrbitStateFromCamera(camera, controls.target, controls);
+    } else if (controls.mode === "first-person" || controls.mode === "fly") {
+      controls.fly = sceneFlyStateFromCamera(camera);
+    }
+  }
+
+  function sceneControlsMetrics(readViewport: any, props: any) {
+    const viewport = readViewport?.() || null;
+    return {
+      width: Math.max(1, sceneViewportValue(viewport, "cssWidth", sceneNumber(props?.width, 720))),
+      height: Math.max(1, sceneViewportValue(viewport, "cssHeight", sceneNumber(props?.height, 420))),
+    };
+  }
+
+  function syncSceneControlsFromSource(controls: any, readSourceCamera: any) {
+    syncSceneControlsFromCamera(controls, readSourceCamera?.() || null);
+  }
+
+  // Pointer and wheel gestures belong to the active canvas. Cancellation
+  // during disposal can finish a drag without a corresponding DOM event.
+  function consumeScenePointer(event = Object.create(null)) {
+    if (typeof event?.preventDefault === "function") event.preventDefault();
+    if (typeof event?.stopPropagation === "function") event.stopPropagation();
+  }
+
+  function startSceneDrag(controls: any, canvas: any, props: any, readViewport: any, attachDocumentListeners: any, event: any, fly: any) {
+    controls.active = true;
+    controls.touched = true;
+    controls.pointerId = event.pointerId;
+    const metrics = sceneControlsMetrics(readViewport, props);
+    const point = sceneLocalPointerPoint(event, canvas, metrics.width, metrics.height);
+    controls.lastX = point.x;
+    controls.lastY = point.y;
+    canvas.style.cursor = "grabbing";
+    if (fly) canvas.focus?.({ preventScroll: true });
+    attachDocumentListeners();
+    if (fly && controls.pointerLock) {
+      sceneRequestPointerLock(canvas);
+      controls.pointerLocked = scenePointerLockActive(canvas);
+    }
+    if (event.isTrusted === true && event.pointerType !== "" && event.pointerId != null) {
+      try { canvas.setPointerCapture?.(event.pointerId); } catch (_) {}
+    }
+    consumeScenePointer(event);
+  }
+
+  function sceneOrbitStartDrag(controls: any, canvas: any, props: any, readViewport: any, readSourceCamera: any, attachDocumentListeners: any, event: any) {
+    if (controls.active || !scenePointerCanStartDrag(controls, event)) {
+      return;
+    }
+    syncSceneControlsFromSource(controls, readSourceCamera);
+    sceneOrbitStopInertia(controls);
+    controls.orbitLastMoveMS = sceneNumber(event && event.timeStamp, sceneNowMilliseconds());
+    startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, false);
+  }
+
+  function sceneOrbitMoveDrag(controls: any, canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, event: any) {
+    if (!sceneDragMatchesActivePointer(controls, event)) {
+      return;
+    }
+    const metrics = sceneControlsMetrics(readViewport, props);
+    const sample = sceneLocalPointerSample(event, canvas, metrics.width, metrics.height, controls, "move");
+    if (!controls.orbit) {
+      syncSceneControlsFromSource(controls, readSourceCamera);
+    }
+    const now = sceneNumber(event && event.timeStamp, sceneNowMilliseconds());
+    const seconds = Math.max((now - sceneNumber(controls.orbitLastMoveMS, now)) / 1000, 1 / 240);
+    const rotateSpeed = sceneNumber(controls.rotateSpeed, 1);
+    const rotateDirection = sceneNumber(controls.rotateDirection, 1) < 0 ? -1 : 1;
+    // Horizontal camera orbit is opposite a grabbed scene. Vertical camera
+    // pitch is the inverse projection: moving the camera down makes the
+    // grabbed scene track upward with the pointer.
+    const pitchDirection = rotateDirection < 0 ? 1 : rotateDirection;
+    const pixelRadians = (Math.PI / 180) * rotateSpeed;
+    const deltaYaw = controls.rotateMode === "pixel-degrees"
+      ? sample.deltaX * pixelRadians * rotateDirection
+      : (sample.deltaX / Math.max(metrics.width, 1)) * Math.PI * rotateSpeed * rotateDirection;
+    const deltaPitch = controls.rotateMode === "pixel-degrees"
+      ? sample.deltaY * pixelRadians * pitchDirection
+      : (sample.deltaY / Math.max(metrics.height, 1)) * Math.PI * rotateSpeed * pitchDirection;
+    controls.orbit.yaw += deltaYaw;
+    controls.orbit.pitch = sceneOrbitClampPitch(controls, controls.orbit, controls.orbit.pitch + deltaPitch);
+    controls.orbitVelocityYaw = sceneClamp(deltaYaw / seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED);
+    controls.orbitVelocityPitch = sceneClamp(deltaPitch / seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED);
+    controls.orbitLastMoveMS = now;
+    consumeScenePointer(event);
+    scheduleRender("controls");
+  }
+
+  function sceneOrbitFinishDrag(controls: any, canvas: any, detachDocumentListeners: any, event: any, scheduleOrbitInertia: any) {
+    if (!sceneDragMatchesActivePointer(controls, event)) {
+      return;
+    }
+    const pointerId = controls.pointerId;
+    const releaseTime = sceneNumber(event && event.timeStamp, sceneNowMilliseconds());
+    const releaseDelay = Math.max(0, (releaseTime - sceneNumber(controls.orbitLastMoveMS, releaseTime)) / 1000);
+    const releaseDamping = Math.exp(-SCENE_ORBIT_DAMPING * releaseDelay);
+    controls.orbitVelocityYaw *= releaseDamping;
+    controls.orbitVelocityPitch *= releaseDamping;
+    controls.active = false;
+    controls.pointerId = null;
+    canvas.style.cursor = "grab";
+    detachDocumentListeners();
+    if (pointerId != null) try { canvas.releasePointerCapture?.(pointerId); } catch (_error) {}
+    consumeScenePointer(event);
+    if (typeof scheduleOrbitInertia === "function") {
+      scheduleOrbitInertia();
+    }
+  }
+
+  function sceneOrbitApplyWheel(controls: any, readSourceCamera: any, scheduleRender: any, event: any) {
+    syncSceneControlsFromSource(controls, readSourceCamera);
+    sceneOrbitStopInertia(controls);
+    controls.touched = true;
+    const dy = sceneNumber(event?.deltaY, 0) * (event?.deltaMode === 1 ? 16 : event?.deltaMode === 2 ? 400 : 1);
+    controls.orbit.radius = sceneOrbitClampRadius(controls.orbit, controls.orbit.target,
+      controls.orbit.radius * Math.exp(dy * 0.001 * controls.zoomSpeed));
+    controls.orbit.pitch = sceneOrbitClampPitch(controls, controls.orbit, controls.orbit.pitch);
+    consumeScenePointer(event);
+    scheduleRender("controls");
+  }
+
+  function sceneFlyEnsureState(controls: any, readSourceCamera: any) {
+    if (!controls.fly) {
+      syncSceneControlsFromSource(controls, readSourceCamera);
+    }
+    if (!controls.fly) {
+      controls.fly = sceneFlyStateFromCamera(null);
+    }
+    if (!controls.fly.position) {
+      controls.fly.position = { x: 0, y: 0, z: -6 };
+    }
+    return controls.fly;
+  }
+
+  function sceneFlyMoveDrag(controls: any, canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, event: any) {
+    if (!sceneDragMatchesActivePointer(controls, event)) {
+      return;
+    }
+    const metrics = sceneControlsMetrics(readViewport, props);
+    const pointerLocked = controls.pointerLock && scenePointerLockActive(canvas);
+    controls.pointerLocked = pointerLocked;
+    const sample = pointerLocked ? {
+      deltaX: sceneNumber(event && event.movementX, 0),
+      deltaY: sceneNumber(event && event.movementY, 0),
+    } : sceneLocalPointerSample(event, canvas, metrics.width, metrics.height, controls, "move");
+    const fly = sceneFlyEnsureState(controls, readSourceCamera);
+    fly.yaw += (sample.deltaX / Math.max(metrics.width, 1)) * Math.PI * controls.lookSpeed * (controls.zoomScale || 1);
+    fly.pitch = sceneClamp(
+      fly.pitch + (sample.deltaY / Math.max(metrics.height, 1)) * Math.PI * controls.lookSpeed * (controls.zoomScale || 1),
+      -controls.flyPitchLimit, controls.flyPitchLimit,
+    );
+    consumeScenePointer(event);
+    scheduleRender("controls");
+  }
+
+  function sceneFlyFinishDrag(controls: any, canvas: any, detachDocumentListeners: any, event: any) {
+    if (!sceneDragMatchesActivePointer(controls, event)) {
+      return;
+    }
+    if (controls.pointerLock && scenePointerLockActive(canvas) && event && event.type !== "pointerlockchange") {
+      consumeScenePointer(event);
+      return;
+    }
+    const pointerId = controls.pointerId;
+    controls.active = false;
+    controls.pointerId = null;
+    controls.pointerLocked = false;
+    canvas.style.cursor = "crosshair";
+    detachDocumentListeners();
+    if (pointerId != null && typeof canvas.releasePointerCapture === "function") {
+      try {
+        canvas.releasePointerCapture(pointerId);
+      } catch (_error) {}
+    }
+    consumeScenePointer(event);
+  }
+
+  function sceneFlyKeyCode(event: any) {
+    const code = String(event && (event.code || event.key) || "").toLowerCase();
+    switch (code) {
+      case "keyw":
+      case "w":
+      case "arrowup":
+        return "forward";
+      case "keys":
+      case "s":
+      case "arrowdown":
+        return "back";
+      case "keya":
+      case "a":
+      case "arrowleft":
+        return "left";
+      case "keyd":
+      case "d":
+      case "arrowright":
+        return "right";
+      case "space":
+      case " ":
+        return "up";
+      case "shiftleft":
+      case "shiftright":
+      case "controlleft":
+      case "controlright":
+        return "down";
+      default:
+        return "";
+    }
+  }
+
+  function sceneOrbitKeyCode(event: any) {
+    const code = String(event && (event.code || event.key) || "").toLowerCase();
+    switch (code) {
+      case "arrowleft":
+        return "left";
+      case "arrowright":
+        return "right";
+      case "arrowup":
+        return "up";
+      case "arrowdown":
+        return "down";
+      case "equal":
+      case "numpadadd":
+      case "+":
+        return "zoom-in";
+      case "minus":
+      case "numpadsubtract":
+      case "-":
+        return "zoom-out";
+      case "home":
+        return "reset";
+      default:
+        return "";
+    }
+  }
+
+  function sceneOrbitApplyKey(controls: any, readSourceCamera: any, key: any) {
+    if (!controls || controls.mode !== "orbit" || !key) {
+      return false;
+    }
+    if (key === "reset") {
+      const sourceCamera = typeof readSourceCamera === "function" ? readSourceCamera() : null;
+      applySceneControlsCamera(controls, sourceCamera);
+      return true;
+    }
+    syncSceneControlsFromSource(controls, readSourceCamera);
+    sceneOrbitStopInertia(controls);
+    controls.touched = true;
+    if (key === "left" || key === "right") {
+      controls.orbit.yaw += (key === "left" ? -1 : 1) * (Math.PI / 24) * controls.rotateSpeed;
+      return true;
+    }
+    if (key === "up" || key === "down") {
+      controls.orbit.pitch = sceneOrbitClampPitch(controls, controls.orbit, controls.orbit.pitch + (key === "up" ? -1 : 1) * (Math.PI / 36) * controls.rotateSpeed);
+      return true;
+    }
+    const zoomScale = Math.exp((key === "zoom-in" ? -1 : 1) * 0.12 * controls.zoomSpeed);
+    controls.orbit.radius = sceneOrbitClampRadius(controls.orbit, controls.orbit.target, controls.orbit.radius * zoomScale);
+    controls.orbit.pitch = sceneOrbitClampPitch(controls, controls.orbit, controls.orbit.pitch);
+    return true;
+  }
+
+  function sceneFlyApplyMovement(controls: any, readSourceCamera: any, deltaSeconds: any) {
+    if (!controls || !controls.keys || controls.keys.size === 0) {
+      return false;
+    }
+    const fly = sceneFlyEnsureState(controls, readSourceCamera);
+    const speed = controls.moveSpeed * (controls.zoomScale || 1) * Math.max(0.001, deltaSeconds || 1 / 60);
+    const yaw = sceneNumber(fly.yaw, 0);
+    const pitch = controls.mode === "fly" ? sceneNumber(fly.pitch, 0) : 0;
+    const cosPitch = Math.cos(pitch);
+    const forward = {
+      x: Math.sin(yaw) * cosPitch,
+      y: -Math.sin(pitch),
+      z: -Math.cos(yaw) * cosPitch,
+    };
+    const right = { x: Math.cos(yaw), y: 0, z: Math.sin(yaw) };
+    let dx = 0;
+    let dy = 0;
+    let dz = 0;
+    if (controls.keys.has("forward")) {
+      dx += forward.x; dy += forward.y; dz += forward.z;
+    }
+    if (controls.keys.has("back")) {
+      dx -= forward.x; dy -= forward.y; dz -= forward.z;
+    }
+    if (controls.keys.has("right")) {
+      dx += right.x; dz += right.z;
+    }
+    if (controls.keys.has("left")) {
+      dx -= right.x; dz -= right.z;
+    }
+    if (controls.keys.has("up")) {
+      dy += 1;
+    }
+    if (controls.keys.has("down")) {
+      dy -= 1;
+    }
+    const length = Math.hypot(dx, dy, dz);
+    if (length <= 0.0001) {
+      return false;
+    }
+    fly.position.x += (dx / length) * speed;
+    fly.position.y += (dy / length) * speed;
+    fly.position.z += (dz / length) * speed;
+    controls.touched = true;
+    return true;
+  }
+
+  function setupSceneBuiltInControls(canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, sceneState: any) {
+    let base = Object.create(null);
+    //
+    const schedule = (reason: any) => {
+      if (base && base.resetZoom && (reason === "controls-reset" || reason === "vessel-reset")) base.resetZoom();
+      scheduleRender(reason);
+    };
+    base = setupSceneBaseControls(canvas, props, readViewport, readSourceCamera, schedule, sceneState);
+    if ((props.controlZoom || props.optics || sceneBool(props.autoRotate, false) || sceneDragTurnsCamera(props)) && !base.controller) {
+      // Fixed cameras retain their authored angle. Opt-in navigation must not
+      // enable orbit rotation or consume single-pointer object gestures.
+      const fixed = {
+        mode: "fixed", touched: false, keys: new Set(), target: sceneControlsTarget(props),
+        camera: sceneRenderCamera(readSourceCamera()),
+        //
+        syncCamera: (camera: any) => { if (!fixed.touched) fixed.camera = sceneRenderCamera(camera); },
+        currentCamera: () => { fixed.syncCamera(readSourceCamera()); return fixed.camera; },
+        //
+        applyCamera: (camera: any) => { fixed.camera = sceneRenderCamera(camera); fixed.touched = true; },
+      };
+      base.controller = fixed;
+      if (sceneState) sceneState._gosxMotionController = fixed;
+    }
+    if (sceneVesselEnabled(props)) base = window.__gosx_scene3d_vessel_api.setup(canvas, props, base, sceneState, {
+      schedule, current: sceneCurrentControlCamera, apply: applySceneControlsCamera, orbit: sceneControlsApplyOrbit,
+      subscribe: typeof gosxSubscribeSharedSignal === "function" ? gosxSubscribeSharedSignal : undefined,
+      publish: typeof setSharedSignalValue === "function" ? setSharedSignalValue : undefined,
+      //
+      addObject: (state: any, id: any, object: any) => state.objects.set(id, normalizeSceneObject(Object.assign({ id, kind: "mesh" }, object), id)),
+      lowHardware: sceneLowHardware,
+    });
+    base = sceneSetupTurn(base, canvas, props, readViewport, readSourceCamera, schedule);
+    if ((!props.controlZoom && !props.optics) || !base.controller) return base;
+    const controller = base.controller, current = controller.currentCamera;
+    //
+    if (!current) controller.syncCamera = (camera: any) => {
+      if (controller.touched) return;
+      if (controller.mode === "orbit") controller.orbit = sceneOrbitStateFromCamera(camera, controller.target, controller);
+      else controller.fly = sceneFlyStateFromCamera(camera);
+    };
+    const read = current ? () => current() : () => {
+      controller.syncCamera(readSourceCamera());
+      return controller.mode === "orbit" ? sceneOrbitCamera(controller.orbit, readSourceCamera()) : sceneFlyCamera(controller.fly, readSourceCamera());
+    };
+    return window.__gosx_runtime_api.scene3DZoom.setup(canvas, props, base, {
+      read,
+      subscribe: typeof gosxSubscribeSharedSignal === "function" ? gosxSubscribeSharedSignal : undefined,
+      publish: typeof setSharedSignalValue === "function" ? setSharedSignalValue : undefined,
+      //
+      fov: (camera: any) => sceneViewportCamera(camera, sceneState.camera || readSourceCamera(), readViewport()).fov,
+      //
+      apply: (camera: any) => {
+        controller.active = false; controller.touched = true; controller.pointerId = null; sceneOrbitStopInertia(controller);
+        controller.keys.clear();
+        if (controller.mode === "orbit") controller.orbit = sceneOrbitStateFromCamera(camera, controller.target, controller);
+        else controller.fly = sceneFlyStateFromCamera(camera);
+      },
+      //
+      pan: (delta: any) => {
+        const camera = read();
+        if (controller.mode === "orbit") {
+          for (const key of ["x", "y", "z"]) controller.orbit.target[key] += delta[key];
+          controller.target = Object.assign({}, controller.orbit.target);
+        } else if (controller.mode === "fixed") {
+          controller.camera = Object.assign({}, camera, { x: camera.x + delta.x, y: camera.y + delta.y, z: camera.z + delta.z });
+          for (const key of ["x", "y", "z"]) controller.target[key] += delta[key];
+        } else if (controller.fly) {
+          for (const key of ["x", "y", "z"]) controller.fly.position[key] += delta[key];
+        }
+        controller.touched = true;
+      }, schedule: scheduleRender, requestFrame: sceneMotionRequestFrame, cancelFrame: sceneMotionCancelFrame, now: sceneNowMilliseconds,
+    });
+  }
+  //
+  function setupSceneBaseControls(canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, sceneState: any) {
+    if (sceneWalkEnabled(props)) {
+      return window.__gosx_scene3d_walk_api.setup(canvas, props, readSourceCamera, scheduleRender, sceneState, {
+        camera: sceneRenderCamera, requestLock: sceneRequestPointerLock, exitLock: sceneExitPointerLock,
+        locked: scenePointerLockActive, requestFrame: sceneMotionRequestFrame, cancelFrame: sceneMotionCancelFrame, now: sceneNowMilliseconds,
+      });
+    }
+    const controls = createSceneControls(props);
+    if (sceneState) sceneState._gosxMotionController = controls;
+    if (!canvas || !controls) {
+      return {
+        controller: controls,
+        dispose() {},
+      };
+    }
+
+    let disposed = false;
+    let documentListenersAttached = false;
+    let orbitFrame = 0;
+    let orbitLastFrameMS = 0;
+    let flyFrame = 0;
+    let flyLastFrameMS = 0;
+    const flyMode = controls.mode === "first-person" || controls.mode === "fly";
+    canvas.style.cursor = flyMode ? "crosshair" : "grab";
+    canvas.style.touchAction = "none";
+    if (!canvas.hasAttribute("tabindex")) {
+      canvas.setAttribute("tabindex", "0");
+    }
+    if (!flyMode && !canvas.hasAttribute("aria-keyshortcuts")) {
+      canvas.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Home + -");
+    }
+
+    function onPointerLockChange(event: any) {
+      if (!flyMode || !controls.pointerLock) {
+        return;
+      }
+      const locked = scenePointerLockActive(canvas);
+      controls.pointerLocked = locked;
+      if (!locked && controls.active) {
+        sceneFlyFinishDrag(controls, canvas, detachDocumentListeners, event || { type: "pointerlockchange" });
+      }
+    }
+
+    function attachDocumentListeners() {
+      if (documentListenersAttached) {
+        return;
+      }
+      documentListenersAttached = true;
+      document.addEventListener("pointermove", onPointerMove);
+      document.addEventListener("pointerup", finishPointerDrag);
+      document.addEventListener("pointercancel", finishPointerDrag);
+    }
+
+    function detachDocumentListeners() {
+      if (!documentListenersAttached) {
+        return;
+      }
+      documentListenersAttached = false;
+      document.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerup", finishPointerDrag);
+      document.removeEventListener("pointercancel", finishPointerDrag);
+    }
+
+    function cancelOrbitInertia() {
+      if (orbitFrame) {
+        sceneMotionCancelFrame.call(null, orbitFrame);
+        orbitFrame = 0;
+      }
+    }
+
+    function scheduleOrbitInertia() {
+      if (flyMode || orbitFrame || !sceneOrbitInertiaActive(controls)) {
+        return;
+      }
+      orbitLastFrameMS = sceneNowMilliseconds();
+      const step = function(now: any) {
+        orbitFrame = 0;
+        if (disposed) return;
+        const current = sceneNumber(now, sceneNowMilliseconds());
+        const delta = Math.min(0.05, Math.max(0.001, (current - orbitLastFrameMS) / 1000));
+        orbitLastFrameMS = current;
+        if (sceneOrbitApplyInertia(controls, readSourceCamera, delta)) {
+          scheduleRender("controls-inertia");
+        }
+        if (sceneOrbitInertiaActive(controls)) {
+          orbitFrame = sceneMotionRequestFrame.call(null, step);
+        }
+      };
+      orbitFrame = sceneMotionRequestFrame.call(null, step);
+    }
+
+    function onPointerDown(event: any) {
+      if (event?.defaultPrevented) {
+        return;
+      }
+      if (flyMode) {
+        if (controls.active || !scenePointerCanStartDrag(controls, event)) return;
+        sceneFlyEnsureState(controls, readSourceCamera);
+        startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, true);
+      } else {
+        cancelOrbitInertia();
+        sceneOrbitStartDrag(controls, canvas, props, readViewport, readSourceCamera, attachDocumentListeners, event);
+      }
+      // A drag takes the camera from a move in progress; a move's next step
+      // would otherwise end the drag (applySceneControlsCamera clears active).
+      if (controls.active) sceneCameraMoveStop(sceneState);
+    }
+
+    function onPointerMove(event: any) {
+      if (flyMode) {
+        sceneFlyMoveDrag(controls, canvas, props, readViewport, readSourceCamera, scheduleRender, event);
+      } else {
+        sceneOrbitMoveDrag(controls, canvas, props, readViewport, readSourceCamera, scheduleRender, event);
+      }
+    }
+
+    function finishPointerDrag(event: any) {
+      if (flyMode) {
+        sceneFlyFinishDrag(controls, canvas, detachDocumentListeners, event);
+      } else {
+        sceneOrbitFinishDrag(controls, canvas, detachDocumentListeners, event, scheduleOrbitInertia);
+      }
+    }
+
+    function onWheel(event: any) {
+      if (!flyMode) {
+        sceneCameraMoveStop(sceneState);
+        sceneOrbitApplyWheel(controls, readSourceCamera, scheduleRender, event);
+      }
+    }
+
+    function scheduleFlyMovement() {
+      if (!flyMode || flyFrame || controls.keys.size === 0) {
+        return;
+      }
+      flyLastFrameMS = sceneNowMilliseconds();
+      const step = function(now: any) {
+        flyFrame = 0;
+        if (disposed) return;
+        const current = sceneNumber(now, sceneNowMilliseconds());
+        const delta = Math.min(0.05, Math.max(0.001, (current - flyLastFrameMS) / 1000));
+        flyLastFrameMS = current;
+        if (sceneFlyApplyMovement(controls, readSourceCamera, delta)) {
+          scheduleRender("controls");
+        }
+        if (controls.keys.size > 0) {
+          flyFrame = sceneMotionRequestFrame.call(null, step);
+        }
+      };
+      flyFrame = sceneMotionRequestFrame.call(null, step);
+    }
+
+    // Keep buttons and keyboard on the same camera path, including authored
+    // bounds, camera moves, optical zoom reset and inertia cancellation.
+    function applyOrbitAction(orbitKey = "") {
+      // A reused render bundle may already contain the orbited pose.
+      const source = orbitKey === "reset" && sceneState?.camera ? () => sceneState.camera : readSourceCamera;
+      if (!sceneOrbitApplyKey(controls, source, orbitKey)) return false;
+      cancelOrbitInertia();
+      sceneCameraMoveStop(sceneState);
+      scheduleRender(orbitKey === "reset" ? "controls-reset" : "controls-keyboard");
+      return true;
+    }
+
+    const scopeSelector = "[data-gosx-scene3d-control-scope]";
+    const orbitScope = !flyMode && canvas.closest?.(scopeSelector);
+    function onOrbitClick(event = Object.create(null)) {
+      const button = event.target?.closest?.("button[data-gosx-scene3d-orbit]");
+      if (!button || button.disabled || button.closest(scopeSelector) !== orbitScope) return;
+      const action = button.getAttribute("data-gosx-scene3d-orbit");
+      if (!["left", "right", "up", "down", "zoom-in", "zoom-out", "reset"].includes(action)) return;
+      if (applyOrbitAction(action)) event.preventDefault();
+    }
+
+    function clearFlyKeys() {
+      controls.keys.clear();
+      if (flyFrame) {
+        sceneMotionCancelFrame.call(null, flyFrame);
+        flyFrame = 0;
+      }
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("blur", clearFlyKeys);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", clearFlyKeys);
+    }
+
+    function onKeyDown(event: any) {
+      if (!flyMode) {
+        if (document.activeElement !== canvas) return;
+        if (applyOrbitAction(sceneOrbitKeyCode(event))) event.preventDefault?.();
+        return;
+      }
+      if (document.activeElement !== canvas && !controls.touched) {
+        return;
+      }
+      const key = sceneFlyKeyCode(event);
+      if (!key) {
+        return;
+      }
+      if (event && event.repeat) { event.preventDefault?.(); return; }
+      controls.keys.add(key);
+      sceneCameraMoveStop(sceneState);
+      sceneFlyApplyMovement(controls, readSourceCamera, 1 / 60);
+      scheduleFlyMovement();
+      scheduleRender("controls");
+      event.preventDefault?.();
+    }
+
+    function onKeyUp(event: any) {
+      if (!flyMode) {
+        return;
+      }
+      const key = sceneFlyKeyCode(event);
+      if (!key) {
+        return;
+      }
+      controls.keys.delete(key);
+      event.preventDefault?.();
+    }
+
+    // Registration and disposal must cover the same targets, including an
+    // outer control scope that outlives this mount.
+    function bindInputs(add = true) {
+      const method = add ? "addEventListener" : "removeEventListener";
+      canvas[method]("pointerdown", onPointerDown);
+      canvas[method]("pointermove", onPointerMove);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        canvas[method](type, finishPointerDrag);
+      }
+      canvas[method]("wheel", onWheel, { passive: false });
+      if (orbitScope) orbitScope[method]("click", onOrbitClick);
+      if (flyMode) {
+        document[method]("keyup", onKeyUp);
+        if (controls.pointerLock) {
+          for (const type of ["pointerlockchange", "mozpointerlockchange", "webkitpointerlockchange"]) {
+            document[method](type, onPointerLockChange);
+          }
+        }
+      }
+    }
+
+    bindInputs();
+    document.addEventListener("keydown", onKeyDown);
+
+    return {
+      controller: controls,
+      reset: flyMode ? undefined : () => applyOrbitAction("reset"),
+      cancelTouch() { controls.active = false; controls.pointerId = null; detachDocumentListeners(); cancelOrbitInertia(); sceneOrbitStopInertia(controls); },
+      // stopInertia cancels an orbit glide. The managed control-forms camera
+      // callback used to read flyMode, cancelOrbitInertia and controls
+      // directly, but those are locals of this function, so the callback threw
+      // ReferenceError. Expose the operation on the handle instead.
+      stopInertia() {
+        if (flyMode) return false;
+        cancelOrbitInertia();
+        sceneOrbitStopInertia(controls);
+        return true;
+      },
+      dispose() {
+        disposed = true;
+        detachDocumentListeners();
+        cancelOrbitInertia();
+        if (sceneState) sceneState._gosxMotionController = null;
+        if (flyFrame) {
+          sceneMotionCancelFrame.call(null, flyFrame);
+          flyFrame = 0;
+        }
+        bindInputs(false);
+        document.removeEventListener("keydown", onKeyDown);
+        if (flyMode) sceneExitPointerLock(canvas);
+      },
+    };
+  }

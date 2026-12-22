@@ -17,9 +17,9 @@ type Ocean struct {
 	WaveHeight float64 `json:"waveHeight,omitempty"`
 	// WaveLength is in meters, 2-120. Default: 18.
 	WaveLength float64 `json:"waveLength,omitempty"`
-	// Choppiness is 0-1. Default: 0.6.
+	// Choppiness is 0-1. Default: 0.6. Zero rounds the waves off.
 	Choppiness float64 `json:"choppiness,omitempty"`
-	// Speed is 0-4. Default: 1.
+	// Speed is 0-4. Default: 1. Zero holds the waves still.
 	Speed float64 `json:"speed,omitempty"`
 	// DeepColor is an sRGB hex color. Default: "#03141f".
 	DeepColor string `json:"deepColor,omitempty"`
@@ -33,16 +33,19 @@ type Ocean struct {
 	Clarity float64 `json:"clarity,omitempty"`
 	// Roughness is 0.01-0.5. Default: 0.06.
 	Roughness float64 `json:"roughness,omitempty"`
-	// Foam is 0-1. Default: 0.6.
+	// Foam is 0-1. Default: 0.6. Zero draws no foam.
 	Foam float64 `json:"foam,omitempty"`
-	// Surf is the shore run-up amount, 0-1. Default: 0.5.
+	// Surf is the shore run-up amount, 0-1. Default: 0.5. Zero turns it off.
 	Surf float64 `json:"surf,omitempty"`
 	// Extent is in meters, 100-20000. Default: 4000.
 	Extent     float64          `json:"extent,omitempty"`
 	Bathymetry *OceanBathymetry `json:"bathymetry,omitempty"`
 	// Shoreline bakes the seabed and a shoreline distance field from
 	// Environment.Terrain when Bathymetry is nil. See OceanShoreline.
-	Shoreline   *OceanShoreline   `json:"shoreline,omitempty"`
+	Shoreline *OceanShoreline `json:"shoreline,omitempty"`
+	// ShorelineError is computed during normalization and is read-only: why
+	// Shoreline could not be baked, so the sea has no shore. The browser logs it.
+	ShorelineError string `json:"shorelineError,omitempty"`
 	Reflections *OceanReflections `json:"reflections,omitempty"`
 	// Spectrum switches the surface from the six-wave Gerstner sum to the
 	// spectral ocean. When it is set, WaveHeight, WaveLength and Speed are
@@ -114,6 +117,11 @@ type OceanWake struct {
 // simulation. The CPU queries (OceanQuery, vessel.Sea) do not apply it; see
 // OceanQuery for the coordinate frame and the time base they use.
 //
+// A Gerstner sea (no Spectrum) applies it too, on both backends and to the
+// browser's own wave queries: its waves run at TimeScale and drift with
+// WaterDriftX and WaterDriftZ, and a change of WaveHeight, WaveLength,
+// Choppiness, Speed or WindDirection eases in over TransitionSeconds.
+//
 // Each field is the value of a named parameter of the Elio ocean pass graph
 // (`elio emit ts --set ocean --backend webgpu`, kernel set "ocean"), which the
 // GoSX graph runner fills from the normalized scene:
@@ -130,8 +138,7 @@ type OceanWake struct {
 //	                  windDirDeg, swellDirDeg and lambda
 //
 // Zero is the default marker for TimeScale and TransitionSeconds, as elsewhere
-// in Ocean; a zero drift is no drift. TimeScale cannot be zero on the wire, so
-// to freeze the sea an app pauses the scene clock instead.
+// in Ocean; a zero drift is no drift. Zero as TimeScale holds the waves still.
 type OceanPresentation struct {
 	// TimeScale multiplies presentation time for wave evolution. 1 is natural
 	// motion. 0-4, default 1. A voyage at 1,000x game speed keeps TimeScale at 1
