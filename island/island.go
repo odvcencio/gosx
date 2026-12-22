@@ -1651,6 +1651,10 @@ func (r *Renderer) bootstrapScriptWithHost(nonce string, hostProvided bool) gosx
 	}
 	bootstrapPath := r.selectedBootstrapPath()
 	b.WriteString(fmt.Sprintf(`<script defer data-gosx-script="bootstrap" data-gosx-bootstrap-mode="%s"`, plan.Mode))
+	if r.bootstrapOnly && plan.Mode == "full" {
+		// Asked for by name: ShapeDocumentScripts must not swap it out.
+		b.WriteString(` data-gosx-full-runtime`)
+	}
 	if r.hasSceneEngines() && bootstrapPath == r.bootstrapPath {
 		r.writeScene3DChunkURLs(&b)
 	}

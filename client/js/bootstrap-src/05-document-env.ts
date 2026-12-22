@@ -1393,6 +1393,21 @@
     });
   }
 
+  // Teardowns for the environment and document observers, so that a bootstrap
+  // being replaced can release them.
+  const gosxStateTeardowns = [];
+
+  function gosxObserveState(target, type, listener, options) {
+    target.addEventListener(type, listener, options);
+    gosxStateTeardowns.push(function() { target.removeEventListener?.(type, listener, options); });
+  }
+
+  function disposeGosxStateObservers() {
+    for (const teardown of gosxStateTeardowns.splice(0)) teardown();
+    gosxEnvironmentObserversInstalled = false;
+    gosxDocumentObserversInstalled = false;
+  }
+
   function installGosxEnvironmentObservers() {
     if (gosxEnvironmentObserversInstalled) {
       return;
@@ -1404,7 +1419,7 @@
     };
 
     if (document && typeof document.addEventListener === "function") {
-      document.addEventListener("visibilitychange", function() {
+      gosxObserveState(document, "visibilitychange", function() {
         refresh("visibility");
       });
     }
@@ -1416,21 +1431,21 @@
     // from the hint since it lets the compositor skip extra coordination.
     const passive = { passive: true };
     if (typeof window.addEventListener === "function") {
-      window.addEventListener("resize", function() {
+      gosxObserveState(window, "resize", function() {
         refresh("viewport");
       }, passive);
-      window.addEventListener("orientationchange", function() {
+      gosxObserveState(window, "orientationchange", function() {
         refresh("viewport");
       }, passive);
-      window.addEventListener("pageshow", function() {
+      gosxObserveState(window, "pageshow", function() {
         refresh("pageshow");
       }, passive);
     }
     if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
-      window.visualViewport.addEventListener("resize", function() {
+      gosxObserveState(window.visualViewport, "resize", function() {
         refresh("visual-viewport");
       }, passive);
-      window.visualViewport.addEventListener("scroll", function() {
+      gosxObserveState(window.visualViewport, "scroll", function() {
         refresh("visual-viewport");
       }, passive);
     }
@@ -1457,15 +1472,16 @@
         refresh("media");
       };
       if (typeof media.addEventListener === "function") {
-        media.addEventListener("change", onChange);
+        gosxObserveState(media, "change", onChange);
       } else if (typeof media.addListener === "function") {
         media.addListener(onChange);
+        gosxStateTeardowns.push(function() { media.removeListener?.(onChange); });
       }
     }
 
     const connection = gosxNavigatorConnection();
     if (connection && typeof connection.addEventListener === "function") {
-      connection.addEventListener("change", function() {
+      gosxObserveState(connection, "change", function() {
         refresh("connection");
       });
     }
@@ -2129,16 +2145,16 @@
     }
     gosxDocumentObserversInstalled = true;
     if (document && typeof document.addEventListener === "function") {
-      document.addEventListener("gosx:navigate", function() {
+      gosxObserveState(document, "gosx:navigate", function() {
         scheduleGosxDocumentRefresh("navigate");
         scheduleGosxEnvironmentRefresh("navigate");
       });
-      document.addEventListener("gosx:ready", function() {
+      gosxObserveState(document, "gosx:ready", function() {
         scheduleGosxDocumentRefresh("ready");
       });
     }
     if (typeof window.addEventListener === "function") {
-      window.addEventListener("pageshow", function() {
+      gosxObserveState(window, "pageshow", function() {
         scheduleGosxDocumentRefresh("pageshow");
       });
     }
@@ -2147,6 +2163,7 @@
         scheduleGosxDocumentRefresh("head-mutation");
       });
       if (typeof headObserver.observe === "function") {
+        gosxStateTeardowns.push(function() { headObserver.disconnect?.(); });
         headObserver.observe(document.head, {
           subtree: true,
           childList: true,

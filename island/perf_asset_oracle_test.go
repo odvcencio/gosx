@@ -210,7 +210,7 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 	if set["text"] {
 		content = append(content, gosx.El("p", gosx.Attrs(gosx.Attr("data-gosx-text-layout", "")), gosx.Text("Loader fixture text")))
 	}
-	opts := PerfAssetOptions{Navigation: set["navigation"], TextLayout: set["text"], RuntimeFetches: []PerfRuntimeFetch{}}
+	opts := PerfAssetOptions{Navigation: set["navigation"], NavigationOnDemand: set["navigation"], TextLayout: set["text"], RuntimeFetches: []PerfRuntimeFetch{}}
 	props := map[string]any{}
 	hasScene := false
 	for _, name := range []string{"scene-gpu", "scene-webgl", "gpu-fallback", "gpu-only", "zoom", "label", "walk", "vessel", "particles", "compressed", "ktx", "model", "command", "timeline", "burst", "instance-stream", "animation", "late-text"} {

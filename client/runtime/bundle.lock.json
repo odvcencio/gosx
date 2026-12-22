@@ -915,31 +915,31 @@
     },
     {
       "path": "client/js/bootstrap-lite.js",
-      "sha256": "3c20e4da1290ddf3293584d7c3687edb924a5f643e716539e439c940da61f6f8",
-      "size": 161165,
+      "sha256": "026cf124223b1c1800cc02fc48863f61e24a9bfb508700c277d6f1cf041cb449",
+      "size": 161596,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-runtime.js",
-      "sha256": "6577ded38524998f42ebcc447bf7650a823c4ea89a7e405d5fad0d868f175bda",
-      "size": 203642,
+      "sha256": "f2cdc3a4fb12dcbef4650796608aa33d8d2d73df9748dc8778bb40e7a1778152",
+      "size": 203736,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "358c0ced7c697a967eb0e901aec8b291fa7c19d4d2bf03d1c25e8ba6da6e4e17",
-      "size": 41508,
+      "sha256": "353beb64bb8d53b945eef7bc58e18a43146d6fe16b2933e98148af543b40c53e",
+      "size": 42069,
       "gzipSize": 0,
       "brotliSize": 0
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "e5fe5cbf7a2ede7ca286fa6dab3da171190fd036a696d67db395eeab6e9c1c18",
-      "size": 2591832,
+      "sha256": "f7b8eec159bea1281d3a3c9f92eab04c1f74aa68cfc45e0317581e2ef78694ed",
+      "size": 2591940,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1000,6 +1000,13 @@
       "brotliSize": 1338
     },
     {
+      "path": "client/runtime/host/islands-managed.js",
+      "sha256": "d19d52546fdddfab275694a81a5e8ed28640fe9a58dbf28a60b7e3f81b7d3bf3",
+      "size": 32271,
+      "gzipSize": 11168,
+      "brotliSize": 10383
+    },
+    {
       "path": "client/runtime/host/navigation-countdown.js",
       "sha256": "72e0cc4702dd8df06c32c530134f61a7c90eb0b91eb6f0151c0dad2ab604fe14",
       "size": 5106,
@@ -1014,11 +1021,18 @@
       "brotliSize": 501
     },
     {
+      "path": "client/runtime/host/navigation-loader.js",
+      "sha256": "bbe544a9c64e4014de7861d63c83b0cdba72545d5e32ee1fbdcb74309eaf38f3",
+      "size": 4255,
+      "gzipSize": 1750,
+      "brotliSize": 1566
+    },
+    {
       "path": "client/runtime/host/navigation-managed.js",
-      "sha256": "d1cf4c11a2de4cd73fc6a518aa5f3bdbdd238041002663f685701896520e19f8",
-      "size": 90153,
-      "gzipSize": 26943,
-      "brotliSize": 24773
+      "sha256": "34293162f834829e59c0aed7dd3076ad32745250c36ec054d8994166fa23dd3e",
+      "size": 90889,
+      "gzipSize": 27172,
+      "brotliSize": 24970
     },
     {
       "path": "client/runtime/host/navigation-reorder.js",
@@ -1029,10 +1043,10 @@
     },
     {
       "path": "client/runtime/host/navigation-runtime.min.js",
-      "sha256": "d6ab1735a7135c343d174fd9105044124000f4566f255075c044571e3d627d7c",
-      "size": 97083,
-      "gzipSize": 28220,
-      "brotliSize": 25871
+      "sha256": "9f6087956f0e451a442d7dd1d8b9d7f22f67212c543f9e2e09c82270d423abb4",
+      "size": 97819,
+      "gzipSize": 28440,
+      "brotliSize": 26125
     },
     {
       "path": "client/runtime/host/navigation-transfer.js",
@@ -1111,7 +1125,7 @@
     "client/js/bootstrap-src/01a-textlayout-inline-prefix.ts": "5149c47a049b341be4288f2b187502731b32b1930a6cda6d70ef4ff68b93ffcd",
     "client/js/bootstrap-src/01b-textlayout-inline-suffix.ts": "05f0d80d53f35f38174f7354716f20357089c94d02f0c882daa1787d92c98eba",
     "client/js/bootstrap-src/04-telemetry.ts": "ca1ce9cee82c21ff4f88566d8b3c4bf5694dab7c27458e8870caefb43cc3fec6",
-    "client/js/bootstrap-src/05-document-env.ts": "745357d628da287686ffd32f5aae7e3903cdff30c3c03fa0b3b3d423bdac23e9",
+    "client/js/bootstrap-src/05-document-env.ts": "31d6d12c44f8595af1973af1b87e2942eef5dbfaf8b3319720107c86e0d2c245",
     "client/js/bootstrap-src/05a-audio-mixer.ts": "bfbcfeaddf8e680b465713185a14c131257ef946b9077ef013804ae16a399f32",
     "client/js/bootstrap-src/06-motion-core.ts": "be8e7bbee70a886323bf7294de59b2be2009fe1cca89c46ad3dcf5292ee2090b",
     "client/js/bootstrap-src/10-runtime-primitives.ts": "bbc673fd3da6934ece7e0940a385b6f71c0abe76b197e62e96ee4c64f6effb61",
@@ -1144,11 +1158,13 @@
     "client/js/bootstrap-src/18-scene-canvas.ts": "ffd6029435a2ee6a5aeda39e2af0f031f077d005b973ba0bf27989c718e636ac",
     "client/js/bootstrap-src/19a-scene-ktx2.ts": "bcb2cab30c6c3bd2adb7f8bf1ff0ab959cfd1010408030c79de66ce478f40e26",
     "client/js/bootstrap-src/19b-scene-control-forms.ts": "5c3c4951afaebe30c028536a711fbb7489e830a2d3ce5764a8b3d6a454a4384b",
-    "client/js/bootstrap-src/25-lite-tail.ts": "e7278fc3f4575cec449ddaebe8b650c27f33a10e16f5ca95096e375681be698c",
+    "client/js/bootstrap-src/25-lite-tail.ts": "840a0e8e5c41495efbb4ceb26f9c66d824af1aab7ffba362f4db3e56a44402e5",
     "client/js/bootstrap-src/26-runtime-blocks.ts": "9b2313b8d6d3723ec5c40e29b2555bcd0c29cd719380ecc45298afb27ae9d4b8",
     "client/js/bootstrap-src/26-runtime-tail.ts": "49552f1f715464dcf70c46af3fa59e0cee3b0767cbad23fe41f2bcfaf237445f",
     "client/js/bootstrap-src/26a-feature-islands-prefix.ts": "74c3b55c9e12b8a4fd7ef51691539561304496afa0e063c66270e7cf6075a80e",
     "client/js/bootstrap-src/26a-feature-islands-suffix.ts": "8edc40fe54251d8660388e322fd00fef9be5b09e77cdfb6a5b0298819e7c82d7",
+    "client/js/bootstrap-src/26a-island-core-prefix.ts": "2ea71f76ba4f810d90e01f7f53824ddc739e48bb39246d042666e86118fc21ee",
+    "client/js/bootstrap-src/26a-island-core-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
     "client/js/bootstrap-src/26b-feature-engines-prefix.ts": "dac25646b59faf984591733eeaa2b7758c517c20d66508570d5b8e7e5c160ef5",
     "client/js/bootstrap-src/26b-feature-engines-suffix.ts": "a8fa0bc111edeebca46b0f55bd26fc662a6eac3142d8e62ec9ef917ba99e8c4b",
     "client/js/bootstrap-src/26b1-canvas2d-painter.ts": "a2848f91258583c87dc98f960c322a765585f029134b801fb460471f11f3c4c1",
@@ -1222,13 +1238,15 @@
     "client/runtime/host/hub-document.ts": "16a5d51806be4845c31b8750bdaa9df452174073873a38fd2a66af7e2821d11e",
     "client/runtime/host/hubs.ts": "4fd86c564bd1a032ad568cda6c339b757af323423c008f31a889853ec85a7823",
     "client/runtime/host/hydration.ts": "5d6dc7dfeb4392cabc6059c172babf2032bf4670dac7e744acecfc11d7957feb",
+    "client/runtime/host/island-core.ts": "17e67ef4fe6031c9b7b809d253c1ad9b702ee5a1f0cacafb2d9bd3ea17aadf59",
     "client/runtime/host/modules.ts": "df874cf9c0ec6bd0b26eb7ec13885fd89afb47b6af7ba8b882f1b3086e06c517",
     "client/runtime/host/navigation-countdown.ts": "a0eacff46377fef12427ee74d2dce8f38a9860dcd28af4700a3f862c761868e3",
     "client/runtime/host/navigation-cues.ts": "76622fa6e9dc53317f33bea60ff0ec3e3154c8eac0f732e04e4da6ae90dd474f",
+    "client/runtime/host/navigation-loader.ts": "76089d727d8da5ee92995c6f413beba0af7b393b06c46734bc1f6bf8acfbf7e7",
     "client/runtime/host/navigation-page-services.ts": "82301595992b5bba6824820df9e2bbb9d67d7a13d6704f4813523d4fa1ce185d",
     "client/runtime/host/navigation-reorder.ts": "aef35d2865e8df17efda4e4fccf0913744e972fcd9dbffeaa8d799abd6670dc1",
     "client/runtime/host/navigation-transfer.ts": "b10d9d31d8b6f664f9dd78fc61b7c9b3f58a38692a8fac243d9d62533ccf0936",
-    "client/runtime/host/navigation.ts": "dba236d919c2f2552f0c431101acbffc740769f5ad3353e5c4bff02e6a264822",
+    "client/runtime/host/navigation.ts": "b8e930bbfc32be7a27115d9e82bb683251a2ba5cdf1019d4b21434ca40991354",
     "client/runtime/host/netplay.ts": "19b6c854d5246d6f2cd72c8d8cdcc9668678a8d32d517cd02f30293e56e22591",
     "client/runtime/host/opengame-sdk-register.ts": "109b10ae278afc8dfa6bf710a485489b1c51f31c6224d8a4b69dcacd33af77da",
     "client/runtime/host/opengame.ts": "acf520d8e45da875c66c2357624b708d361d5d73e66a4f6454bb70a1cae551d5",

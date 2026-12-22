@@ -2067,9 +2067,13 @@
       for (const child of toArray(node.childNodes)) {
         if (isElement(child, "SCRIPT") && child.hasAttribute(SCRIPT_ROLE) && child.getAttribute("src")) {
           const attributes: Record<string, any> = {};
-          for (const name of ["type", "integrity", "crossorigin", "referrerpolicy"]) {
+          for (const name of ["type", "integrity", "crossorigin", "referrerpolicy",
+            "data-gosx-bootstrap-mode", "data-gosx-navigation-patch-url"]) {
             if (child.hasAttribute(name)) attributes[name] = child.getAttribute(name) || "";
           }
+          // Relative to the page that wrote it, like src.
+          const patch = attributes["data-gosx-navigation-patch-url"];
+          if (patch) attributes["data-gosx-navigation-patch-url"] = absolutizeURL(patch, baseURL);
           found.push({
             role: child.getAttribute(SCRIPT_ROLE),
             src: absolutizeURL(child.getAttribute("src"), baseURL),
@@ -2124,8 +2128,45 @@
     // absent until the bootstrap bundle installs it, matching the pre-typed
     // behavior this guard restores.
     if (role === "bootstrap" && typeof gosxHostCompatibility.read("__gosx_bootstrap_page") === "function") {
+      return replaceBootstrap(src, attributes);
+    }
+    return loadManagedScriptOnce(role, src, attributes);
+  }
+
+  // A full bootstrap serves every page. A partial one ("lite", "islands")
+  // records its name in window.__gosx.partialBootstrap and can be retired: when
+  // the next page needs a different one, retire it and either wake the resident
+  // bootstrap or load the new script, which then starts the page itself.
+  async function replaceBootstrap(src: any, attributes?: any) {
+    const page: any = window.__gosx;
+    const running = page.partialBootstrap;
+    const wanted = attributes && attributes["data-gosx-bootstrap-mode"];
+    if (!running) {
+      // The island-only core patches by itself, so its page carries no patch
+      // script. A full runtime already running still needs one.
+      const patch = attributes && attributes["data-gosx-navigation-patch-url"];
+      if (patch && !(gosxHost.patch && (gosxHost.patch as any).apply)) {
+        await loadManagedScriptOnce("patch", absolutizeURL(patch, windowLocationHref()));
+      }
       return false;
     }
+    if (!wanted || wanted === running) return false;
+    const partials = page.partialBootstraps;
+    partials[running].retire();
+    if (partials[wanted]) {
+      partials[wanted].activate();
+      return false;
+    }
+    try {
+      await loadManagedScriptOnce("bootstrap", src, attributes);
+    } catch (error) {
+      partials[running].activate();
+      throw error;
+    }
+    return true;
+  }
+
+  async function loadManagedScriptOnce(role: any, src?: any, attributes?: any) {
     const cacheKey = "dom:" + src;
     // The initial document already executed its deferred runtime chunks, but
     // the navigation cache starts empty. Reusing the exact same chunk on the
@@ -3028,7 +3069,9 @@
         return false;
       }
       const nextNavScript = page.nextDoc.querySelector?.("script[data-gosx-navigation]");
-      const nextRuntimeSrc = nextNavScript?.getAttribute("src");
+      // A page that loads navigation on demand names the runtime beside its loader.
+      const nextRuntimeSrc = nextNavScript?.getAttribute("data-gosx-navigation-runtime-url")
+        || nextNavScript?.getAttribute("src");
       if (navigationRuntimeURL && nextRuntimeSrc && absolutizeURL(nextRuntimeSrc, page.nextURL) !== navigationRuntimeURL) {
         hardNavigate(page.nextURL, !!opts.replace);
         return true;
@@ -4293,6 +4336,10 @@
     const anchor = closestLink(event.target);
     if (!shouldHandleLink(anchor, event)) return;
     event.preventDefault();
+    followLink(anchor);
+  }
+
+  function followLink(anchor: any) {
     const url = new URL(anchor.getAttribute("href"), window.location.href);
     navigate(url.href, {
       replace: false,
@@ -4367,12 +4414,16 @@
     const form = event.target;
     if (!shouldHandleForm(form, event)) return;
     event.preventDefault();
-    submitForm(form, event.submitter || null).catch(function(err: any) {
+    followForm(form, event.submitter || null);
+  }
+
+  function followForm(form: any, submitter: any) {
+    submitForm(form, submitter).catch(function(err: any) {
       console.error("[gosx] form submit failed:", err);
       if (err && err.__gosxActionDispatched) {
         reportNavigationFailure("form action", err, {
-          source: formSubmissionAction(form, event.submitter || null),
-          telemetry: { method: formSubmissionMethod(form, event.submitter || null) },
+          source: formSubmissionAction(form, submitter),
+          telemetry: { method: formSubmissionMethod(form, submitter) },
         });
         return;
       }
@@ -4386,7 +4437,7 @@
     prefetchLink(anchor, "focus");
   }
 
-  function onPopState(event: any) {
+  function onPopState(event: any, force?: boolean) {
     // Local application state can own a history entry without replacing the
     // document. Emit the intent before starting navigation so handler order
     // cannot force an unnecessary page morph (for example, editor selection).
@@ -4397,7 +4448,9 @@
       });
       if (!document.dispatchEvent(intent)) return;
     }
-    navigate(window.location.href, { replace: true, preserveScroll: true }).catch(function(err: any) {
+    // force: the traversal happened before this runtime loaded, so its state
+    // already names the destination and would otherwise skip the render.
+    navigate(window.location.href, { replace: true, preserveScroll: true, force: force === true }).catch(function(err: any) {
       console.error("[gosx] popstate navigation failed:", err);
       // The browser already moved the URL. A soft-nav failure here would
       // leave the old DOM under the new URL, so fall back to a hard load
@@ -4873,6 +4926,11 @@
       refreshState: refreshNavigationState,
       revalidate: revalidateNavigation,
       transfer: transferAPI,
+      // The on-demand loader hands over what it intercepted before this ran.
+      followLink: followLink,
+      followForm: followForm,
+      prefetchLink: prefetchLink,
+      popState: function(event: any) { onPopState(event, true); },
       // debugCueLog is a small, honest test/debug hook (gosx#213): a copy of
       // every {cue, at} entry recorded the moment a named tone actually
       // played (see recordAudioCueDebug above), not merely requested.

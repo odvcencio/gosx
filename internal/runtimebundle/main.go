@@ -748,6 +748,17 @@ var inlineAssets = []output{
 		sources: []source{sourceFile("../runtime/host/patch.ts")}, requires: []string{hostCompatOutput}},
 	{name: "../runtime/host/relay-managed.js",
 		sources: []source{sourceFile("../runtime/host/relay.ts")}, requires: []string{hostCompatOutput}},
+	{name: "../runtime/host/navigation-loader.js",
+		sources: []source{sourceFile("../runtime/host/navigation-loader.ts")}, requires: []string{hostCompatOutput}},
+	{name: "../runtime/host/islands-managed.js", sources: []source{
+		sourceFile("bootstrap-src/26a-island-core-prefix.ts"),
+		sourceFile("bootstrap-src/04-telemetry.ts"),
+		sourceFile(tailEventDelegationFile),
+		sourceFile(tailIslandDisposeFile),
+		sourceFile(tailHydrationFile),
+		sourceFile("../runtime/host/island-core.ts"),
+		sourceFile("bootstrap-src/26a-island-core-suffix.ts"),
+	}, requires: []string{hostCompatOutput}},
 }
 
 const base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
