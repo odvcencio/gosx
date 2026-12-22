@@ -117,3 +117,77 @@ test("engine/wasm registers and disposes through the version-matched standard-Go
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+function stalledWasmFixture(wasmAPI: object = WebAssembly) {
+  const src = fs.readFileSync(path.join(__dirname,"bootstrap-src/30b-tail-engine-mounting.ts"),"utf8");
+  const body = src.slice(src.indexOf("async function compileGoWASMEngine"),src.indexOf("function invalidateGoWASMEngineModule"));
+  const requests: {url:string;options:{signal:AbortSignal}; resolve:(r:Response)=>void; reject:(e:Error)=>void}[] = [];
+  let timer: (()=>void) | null = null;
+  let cancel: (error:Error)=>void;
+  const record = {programRef:"/client.wasm", controller:new AbortController(), cancellation:new Promise((_,reject)=>{cancel=reject})};
+  const compile = vm.runInNewContext(body+";compileGoWASMEngine",{
+    URL, AbortController, WebAssembly: wasmAPI, location: {origin:"https://example.test"}, document:{baseURI:"https://example.test/"},
+    setTimeout(callback:()=>void, ms:number) {assert.equal(ms,8000);timer=callback;return 1},
+    clearTimeout() {timer=null},
+    goWASMEngineError(code:string) {return Error(code)},
+    fetch(url:string,options:{signal:AbortSignal}) {
+      return new Promise<Response>((resolve,reject)=>{requests.push({url,options,resolve,reject})});
+    },
+  });
+  const wasm = () => new Response(new Uint8Array([0,97,115,109,1,0,0,0]),{headers:{"Content-Type":"application/wasm"}});
+  return {requests, wasm, record, start:()=>compile(record), expire:async()=>{if(!timer)throw Error("preload timer missing");timer();await new Promise(resolve=>setImmediate(resolve))}, cancel:()=>cancel(Error("disposed"))};
+}
+
+test("a stalled WASM preload gets one fresh compilation before registration", async () => {
+  const f = stalledWasmFixture();
+  const module = f.start();
+  assert.equal(f.requests.length,1);
+  await f.expire();
+  assert.equal(f.requests.length,2);
+  assert.equal(f.requests[1].url,"https://example.test/client.wasm?__gosx_retry=1");
+  f.requests[1].resolve(f.wasm());
+  assert.ok(await module instanceof WebAssembly.Module);
+  assert.ok(f.requests[0].options.signal.aborted);
+});
+
+test("slow original WASM can win even after a retry fails", async () => {
+  const f = stalledWasmFixture();
+  const module = f.start();
+  await f.expire();
+  f.requests[1].reject(Error("offline"));
+  f.requests[0].resolve(f.wasm());
+  assert.ok(await module instanceof WebAssembly.Module);
+});
+
+test("disposal cancels a hedged WASM download", async () => {
+  const f = stalledWasmFixture();
+  const module = f.start();
+  await f.expire();
+  f.record.controller.abort();
+  f.cancel();
+  await assert.rejects(module,/disposed/);
+  assert.ok(f.requests.every(r=>r.options.signal.aborted));
+});
+
+test("a valid WASM response needs only one fetch, including the non-streaming fallback", async () => {
+  const f = stalledWasmFixture();
+  const module = f.start();
+  const response = f.wasm();
+  response.headers.set("Content-Type","application/octet-stream");
+  f.requests[0].resolve(response);
+  assert.ok(await module instanceof WebAssembly.Module);
+  assert.equal(f.requests.length,1);
+});
+
+test("a rejected streaming compilation uses the bytes that are already downloaded", async () => {
+  let streams = 0;
+  const f = stalledWasmFixture({
+    compileStreaming: async () => { streams++; throw Error("stream rejected"); },
+    compile: (bytes: ArrayBuffer) => WebAssembly.compile(bytes),
+  });
+  const module = f.start();
+  f.requests[0].resolve(f.wasm());
+  assert.ok(await module instanceof WebAssembly.Module);
+  assert.equal(streams,1);
+  assert.equal(f.requests.length,1);
+});

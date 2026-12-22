@@ -49,3 +49,87 @@ test("sub-ms timestamp jitter does not halve a 60 Hz rate", () => {
   }
   assert.equal(count, 600);
 });
+
+test("a capped hook carries two missed intervals and drops larger stalls", () => {
+  const step = 1000 / 60;
+  const late = gate(1035, 1000, step, step, true);
+  assert.equal(late.atMS, 1000 + step);
+  assert.equal(gate(1040, late.atMS, step, step, true).shouldRender, true);
+  assert.equal(gate(1035, 1000, step, step).atMS, 1000 + 2 * step);
+  assert.equal(gate(1050, 1000, step, step, true).atMS, 1000 + step);
+  assert.equal(gate(1000 + step * 4, 1000, step, step, true).atMS, 1000 + step * 4);
+  assert.equal(gate(1100, 1000, step, step, true).atMS, 1100);
+  assert.equal(gate(1035, 1000, step, 2 * step, true).atMS, 1035);
+});
+
+test("capped engine hooks keep phase through occasional missed 100 Hz ticks", () => {
+  let phase = 1000, count = 0;
+  const step = 1000 / 60;
+  for (let tick = 1; tick <= 1000; tick++) {
+    if (tick % 41 === 7 || tick % 41 === 8) continue;
+    const result = gate(1000 + tick * 10, phase, step, step, true);
+    phase = result.atMS;
+    if (result.shouldRender) count++;
+  }
+  assert.equal(count, 600);
+});
+
+test("mount decodes only the matching anonymous environment image preload", async () => {
+  const mount = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount.ts"), "utf8");
+  const ts = require("../runtime/node_modules/typescript");
+  const code = mount.slice(mount.indexOf("  function sceneDecodePreloadedEnvironment("), mount.indexOf("  window.__gosx_register_engine_factory"));
+  const warm = vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + ";sceneDecodePreloadedEnvironment");
+  const calls: string[] = [];
+  class TestImage {
+    src = "";
+    crossOrigin = "";
+    decode() {
+      calls.push(this.crossOrigin + " " + this.src);
+      return Promise.reject(new Error("offline"));
+    }
+  }
+  const link = { crossOrigin: "anonymous", href: "https://example.com/map.webp", getAttribute: () => "/map.webp" };
+  const doc = { head: { querySelectorAll: () => [link] } };
+  warm("/map.webp", doc, TestImage);
+  warm("/other.webp", doc, TestImage);
+  warm("/map.webp", doc, undefined);
+  link.crossOrigin = "use-credentials";
+  warm("/map.webp", doc, TestImage);
+  await Promise.resolve();
+  assert.deepEqual(calls, ["anonymous https://example.com/map.webp"]);
+});
+
+test("paced hooks regain phase after a missed group of 100 Hz display ticks", () => {
+  let phase = 1000, draws = 0;
+  const step = 1000 / 60;
+  for (let tick = 1; tick <= 1000; tick++) {
+    if (tick % 100 >= 11 && tick % 100 < 15) continue;
+    const frame = gate(1000 + tick * 10, phase, step, step, true);
+    phase = frame.atMS;
+    if (frame.shouldRender) draws++;
+  }
+  assert.equal(draws, 600);
+});
+
+test("a stalled software present yields once for input and resumes without clock debt", () => {
+  const src = source.slice(source.indexOf("function sceneSoftwareFrameBackpressure("));
+  const queue = vm.runInNewContext(src + ";sceneSoftwareFrameBackpressure()");
+  for (let t = 0; t <= 2000; t += 16) {
+    assert.equal(queue.defer(t), false);
+    queue.submit(t);
+  }
+  assert.equal(queue.defer(5200), true);
+  assert.equal(queue.defer(5299), true);
+  // A 3200 ms gap leaves a 640 ms input window, measured from discovery.
+  assert.equal(queue.defer(5839), true);
+  assert.equal(queue.defer(5840), false);
+  assert.equal(queue.defer(5841), false);
+  queue.submit(5850);
+  assert.equal(queue.defer(11000), true);
+  assert.equal(queue.defer(11799), true);
+  assert.equal(queue.defer(11800), false);
+  queue.submit(11810);
+  assert.equal(queue.defer(12200), true);
+  queue.reset();
+  assert.equal(queue.defer(12201), false);
+});
