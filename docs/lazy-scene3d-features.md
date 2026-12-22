@@ -108,6 +108,8 @@ The runtime requests each optional WebGPU feature when the scene uses it.
 | `scene3d-splat` | `[]scene.SplatIR` (`Props.Splats`) | `data-gosx-scene3d-splat-url` (`bootstrap-feature-scene3d-splat.js`) |
 
 - **Detection & Resolution**: `scene.DetectLazyFeatures(propsJSON)` and `scene.ParseLazyFeatures(propsJSON)` scan `Scene3D` props; `island.Renderer.ResolveLazyChunks` emits `<key>-url` and `<key>-integrity` attributes only for enabled keys (plus `data-gosx-scene3d-gpu-bvh-url` when `gi` or `pathtracer` is active).
+- **Chunks switched on later**: a page lists the addresses of the chunks its scene uses when it is served. Its scene script also names `scene3d-chunks.<hash>.json`, an index of every chunk, which the browser fetches once if a command, island, Go program or hub switches on a setting that needs another chunk. `gosx build` and the static export write the index beside the chunks.
+- **Content-Security-Policy**: GoSX sends no `connect-src` limit by default; if your policy sets `connect-src` (or only `default-src`), allow the origin that serves the runtime assets, or later settings cannot load their chunks.
 - **Geometry & Acceleration Baking**: `assetpipe/meshlet` (`Build`, `BuildDAG`, `SelectDAGCut`) builds deterministic 64-vertex / 124-triangle meshlets and QEM LOD DAGs; `scene/gpu_bvh_pack.go` builds 16-byte-aligned `"GBVH"` v1 SAH BVH packs.
 
 ### Use a trained lighting model

@@ -28,13 +28,28 @@
   - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
 - **Pages compiled to Go (`cmd/gosx`, `route`):**
   - With `build.pages.compile` set to `true`, `gosx build` turns file-routed pages and layouts into Go functions that write the same HTML, byte for byte. The build lists what stays interpreted, and why.
+- **WebXR (`scene`, `client/runtime/scene3d`):**
+  - `scene.XR` adds a button that starts a VR or AR session, with controller and hand select events. Both renderers draw one view per eye. It is tested with simulated devices only, not yet with a headset. See `docs/scene3d-xr.md`.
+- **Scenes in a web worker (`scene`, `client/runtime/scene3d`):**
+  - `Props.OffscreenWorker` draws a scene in a worker. Scenes with splats, text atlases, water, deformables, HTML textures or DOM-region effects stay on the main thread.
+- **External frame loops (`client/runtime/scene3d`):**
+  - `handle.setFrameDriver` lets a host drive the frames of a mounted scene. See `docs/engine-frame-loop.md`.
 - **Benchmarks (`perf/bench`, `Makefile`):**
   - `make bench` measures server rendering, realtime, the editor, page size and Scene3D, and compares two runs. `make test-counters` fails when allocations or bytes sent grow more than 2% over the recorded counts.
 
 ### Changed
 
 - **Smaller pages (`server`, `island`, `client/runtime/host`):**
-  - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before.
+  - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before, unless the script carries `data-gosx-standalone`: your word that it calls no GoSX API.
+- **3D settings that did nothing (`scene`, `client/js/bootstrap-src`):**
+  - The browser dropped eleven scene settings without a message: `Foliage`, `WaterWakes`, `GPUDriven`, `SWRaster`, `RadianceCascades`, `Optics`, `StudioIBL`, `PlanarReflector`, `SelenaEffect`, `SelenaPostChain` and `FrameGraph`. They now take effect, on WebGPU only; a page that falls back to WebGL2 draws the scene without them. A scene that already sets one of them can look different.
+  - `GPUDriven.Batches` now sets level of detail, occlusion and moving transforms per batch. An invalid batch is logged and left out. A device that cannot draw this way keeps the ordinary path.
+- **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
+  - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
+  - A moving camera no longer scans every instance of a large batch on the CPU.
+- **3D start-up (`island`, `client/runtime/scene3d`):**
+  - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
+  - Camera controls, pointer input, WebGPU post effects, the GPU-driven host and the XR session are files of their own now. Pages that GoSX renders need no change. If you write the script tags yourself, also serve the new `bootstrap-feature-scene3d-*.js` files.
 - **Page rendering (`route`, `markup`):**
   - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
   - A page with 100 items takes 37 allocations instead of 352.
@@ -51,6 +66,8 @@
   - Islands and page CSS from folders in `build.bundle.exclude` were still written to `dist/assets`, which is public. If you use the setting to hide pages, rebuild and deploy.
 - **Lost edits in shared documents (`client/bridge`):**
   - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
+- **Shadowed instance batches (`client/runtime/scene3d`):**
+  - On WebGPU, a batch of 4,096 or more instances that casts shadows skipped its culling step and could draw old data.
 - **Navigation from a small page to an island page (`client/runtime/host`):**
   - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
 - **WebAssembly start (`client/runtime`):**

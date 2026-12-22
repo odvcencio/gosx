@@ -22,13 +22,27 @@ Each package matches a row in [`scripts/pkgmap/layers.txt`](../scripts/pkgmap/la
 
 | Tier | What the gate does |
 |---|---|
-| `stable` | Fails on an incompatible change unless [`.github/api-breaks.txt`](../.github/api-breaks.txt) lists it and `CHANGELOG.md` names the symbol in backticks above the last release heading. Fails on a new exported function, method, type, constant or variable with no doc comment. |
+| `stable` | Fails on an incompatible change unless [`.github/api-breaks.txt`](../.github/api-breaks.txt) lists it and `CHANGELOG.md` names the symbol in backticks under a `### Breaking` heading above the last release. Fails on a new exported function, method, type, constant or variable with no doc comment; `Error`, `Unwrap`, `Is`, `As` and `String` methods need none. |
 | `experimental` | Prints the incompatible changes as a list to paste into the pull request. It does not fail. |
-| `internal-use` | Ignores the package. |
+| `internal-use` | Ignores the package, except for a type that a `stable` package shows to its callers. |
 
-To accept a break, copy the line the gate prints into `.github/api-breaks.txt` and add the pull request (`#123` or `pending`) and an upgrade note, separated by tabs. The gate fails on an entry that matches no change and on an empty note. After a release, delete the entries and set `# Baseline:` to the new tag.
+An incompatible change is one that `apidiff` reports, or:
 
-The gate checks Linux/amd64 and js/wasm builds, so it does not see declarations built only for other platforms. It does not report a change to the root `Version` constant.
+- a narrower type parameter list or a different constraint interface;
+- a struct tag on an exported field that changed or went away, or a new `json` tag that renames a field;
+- a change to a type under `internal/`, or in an `internal-use` package, that a `stable` package shows to its callers, for example through an alias;
+- a `stable` package moved to another tier. A maintainer decides that.
+
+A package takes the stricter of its row in `scripts/pkgmap/layers.txt` at the release and today. A nested module with a `stable` package, such as `hub/webtransport`, is compared too.
+
+To accept a break, copy the line the gate prints into `.github/api-breaks.txt` and add the pull request (`#123` or `pending`) and an upgrade note, separated by tabs. The gate fails on an entry that matches no change, and on an empty or placeholder note. After a release, delete the entries and set `# Baseline:` to the new tag. Until then the gate also compares with the baseline, so only real entries pass.
+
+Limits:
+
+- The gate checks Linux/amd64 and js/wasm builds, so it does not see declarations built only for other platforms.
+- It does not report a change to the release number in the root `Version` constant.
+- A type that moved and left an alias to an identical type is still reported. Record it with the note `no action needed: alias to an identical type`.
+- A generic type whose constraint widens from `comparable` to `any` is still reported.
 
 ## Versioned binary ABI contracts
 

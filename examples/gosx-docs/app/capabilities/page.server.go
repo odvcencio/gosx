@@ -115,17 +115,17 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 	},
 	capability.FeatureRectAreaLight: {
 		capability.BackendWebGPU:   "The shader evaluates the rectangle's analytic light shape.",
-		capability.BackendWebGL:    "The light is lowered as a point and loses its rectangle dimensions.",
+		capability.BackendWebGL:    "The shader evaluates the rectangle's one-sided diffuse shape.",
 		capability.BackendCanvas2D: "Canvas2D does not shade light sources on meshes.",
 	},
 	capability.FeatureRectAreaSpecular: {
-		capability.BackendWebGPU:   "A representative-point lobe does not match the fitted specular shape.",
-		capability.BackendWebGL:    "WebGL2 has no rectangle-light shading path.",
+		capability.BackendWebGPU:   "The shader uses fitted LTC tables; anisotropic highlights use a representative point.",
+		capability.BackendWebGL:    "The shader uses fitted LTC tables; anisotropic highlights use a representative point.",
 		capability.BackendCanvas2D: "Canvas2D does not shade specular lobes on meshes.",
 	},
 	capability.FeatureLightProbeSH: {
-		capability.BackendWebGPU:   "Probe coefficients are lowered but the shader does not evaluate them.",
-		capability.BackendWebGL:    "Probe coefficients are lowered but the shader does not evaluate them.",
+		capability.BackendWebGPU:   "The shader evaluates nine spherical harmonic coefficients against the surface normal.",
+		capability.BackendWebGL:    "The shader evaluates nine spherical harmonic coefficients against the surface normal.",
 		capability.BackendCanvas2D: "Canvas2D does not shade spherical-harmonic probes.",
 	},
 	capability.FeatureSkyEnvironment: {

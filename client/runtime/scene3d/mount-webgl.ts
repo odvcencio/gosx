@@ -899,7 +899,7 @@
   // advertises only for scenes that declare them. It loads with the renderer
   // chunk; with no URL it settles at once and the renderer skips those passes.
   function sceneWithPostFXChunk(renderer: Promise<any>, kind: string, key: string) {
-    return Promise.all([renderer, ensureSceneGatedFeatureLoaded(kind, key, "").catch((): any => null), ensureSceneGatedFeatureLoaded("smaa", "gosxScene3dSmaaUrl", "").catch((): any => null)]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
+    return Promise.all([renderer, ensureSceneGatedFeatureLoaded(kind, key, "", false, true).catch((): any => null), ensureSceneGatedFeatureLoaded("smaa", "gosxScene3dSmaaUrl", "", false, true).catch((): any => null)]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
   }
 
   // sceneNeedsWebGPUPost mirrors sceneprobe's NeedsWebGPUPost for the mount.
@@ -1199,7 +1199,7 @@
   var sceneGPUDrivenHostLoad: any = null;
   function sceneGPUDrivenHostFeature(state: any) {
     if (!(state?.gpuDriven || state?.environment?.gpuDriven?.enabled) || window.__gosx_scene3d_api?.createSceneGPUDrivenHost) return null;
-    return sceneGPUDrivenHostLoad = sceneGPUDrivenHostLoad || ensureSceneGatedFeatureLoaded("gpu-driven-host", "gosxScene3dGpuDrivenHostUrl", "", true).catch((): any => null);
+    return sceneGPUDrivenHostLoad = sceneGPUDrivenHostLoad || ensureSceneGatedFeatureLoaded("gpu-driven-host", "gosxScene3dGpuDrivenHostUrl", "/gosx/bootstrap-feature-scene3d-gpu-driven-host.js", true).catch((): any => null);
   }
 
   // requestSceneComputeFeatureIfNeeded starts the fetch without awaiting it.

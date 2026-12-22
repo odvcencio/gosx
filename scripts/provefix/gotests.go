@@ -20,40 +20,28 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
-
-// testsForData adds the tests of a package whose testdata changed: an edited
-// golden file is a test change even when no Go file moved.
-func (c change) testsForData() []string {
-	var files []string
-	for _, p := range c.paths {
-		dir, _, ok := strings.Cut("/"+p, "/testdata/")
-		if !ok {
-			continue
-		}
-		matches, _ := filepath.Glob(filepath.Join(c.repo, filepath.FromSlash(dir), "*_test.go"))
-		for _, m := range matches {
-			rel, _ := filepath.Rel(c.repo, m)
-			rel = filepath.ToSlash(rel)
-			if !slices.Contains(c.paths, rel) && !slices.Contains(files, rel) {
-				files = append(files, rel)
-			}
-		}
-	}
-	return files
-}
 
 type testFunc struct{ name, source string }
 
-func testFuncs(src []byte) []testFunc {
+func parseGo(src []byte) (*token.FileSet, *ast.File) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "x_test.go", src, parser.ParseComments)
 	if err != nil {
+		return fset, nil
+	}
+	return fset, file
+}
+
+func testFuncs(src []byte) []testFunc {
+	fset, file := parseGo(src)
+	if file == nil {
 		return nil
 	}
 	var funcs []testFunc
 	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && isTestFunc(fn) {
+		if fn, ok := decl.(*ast.FuncDecl); ok && isTestFunc(file, fn) {
 			start, end := fset.Position(fn.Pos()).Offset, fset.Position(fn.End()).Offset
 			funcs = append(funcs, testFunc{fn.Name.Name, string(src[start:end])})
 		}
@@ -61,91 +49,74 @@ func testFuncs(src []byte) []testFunc {
 	return funcs
 }
 
-func isTestFunc(fn *ast.FuncDecl) bool {
+var exampleOutput = regexp.MustCompile(`(?i)^//\s*(unordered )?output:`)
+
+func isTestFunc(file *ast.File, fn *ast.FuncDecl) bool {
 	name := fn.Name.Name
-	if fn.Recv != nil || name == "TestMain" || fn.Type.Params.NumFields() != 1 {
+	if fn.Recv != nil || name == "TestMain" {
 		return false
 	}
-	return strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Fuzz")
-}
-
-// changedTests returns the tests of a file that the change adds or edits. When
-// only helpers moved, it returns every test in the file.
-func changedTests(src []byte, old map[string]bool) []string {
-	var all, changed []string
-	for _, fn := range testFuncs(src) {
-		all = append(all, fn.name)
-		if !old[fn.source] {
-			changed = append(changed, fn.name)
-		}
-	}
-	if len(changed) == 0 {
-		return all
-	}
-	return changed
-}
-
-// oldTests collects the source of every test the base has in a directory, so a
-// test that only moved between files does not count as new.
-func (c change) oldTests(dir string) map[string]bool {
-	old := map[string]bool{}
-	list, err := git(c.repo, "ls-tree", "-z", "--name-only", c.base, "--", dir+"/")
-	if dir == "." {
-		list, err = git(c.repo, "ls-tree", "-z", "--name-only", c.base)
-	}
-	if err != nil {
-		return old
-	}
-	for _, p := range nulList(list) {
-		if strings.HasSuffix(p, "_test.go") {
-			if src, ok := c.before(p); ok {
-				for _, fn := range testFuncs(src) {
-					old[fn.source] = true
-				}
+	if strings.HasPrefix(name, "Example") && fn.Body != nil && fn.Type.Params.NumFields() == 0 {
+		// go test runs an example only when it states its output.
+		for _, group := range file.Comments {
+			if group.Pos() > fn.Body.Pos() && group.End() < fn.Body.End() && exampleOutput.MatchString(group.List[0].Text) {
+				return true
 			}
 		}
+		return false
 	}
-	return old
+	return fn.Type.Params.NumFields() == 1 && (strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Fuzz"))
 }
 
-// buildTags returns the tags a test file needs, or false when it cannot build on
-// this system at all (for example a js/wasm test).
-func buildTags(dir, name string) ([]string, bool) {
-	ctx := build.Default
-	if ok, err := ctx.MatchFile(dir, name); ok && err == nil {
-		return nil, true
-	}
+// goPackage is one go test run: a folder for one target.
+type goPackage struct {
+	module, rel string // module folder and package folder, repository relative
+	js          bool   // run for js/wasm
+	tags        []string
+	names       []string
+	edited      map[string]bool
+}
+
+func (p *goPackage) browser() bool { return slices.Contains(p.tags, "e2e") }
+
+func (p *goPackage) label(name string) string { return p.rel + "." + name }
+
+// target says how a test file builds here: natively or for js/wasm, and with
+// which tags.
+func target(dir, name string, preferJS bool) (js bool, tags []string, ok bool) {
 	src, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
-		return nil, false
+		return false, nil, false
 	}
-	var tags []string
 	for _, line := range strings.Split(string(src), "\n") {
 		if !constraint.IsGoBuild(line) {
 			continue
 		}
 		expr, err := constraint.Parse(line)
 		if err != nil {
-			return nil, false
+			return false, nil, false
 		}
 		expr.Eval(func(tag string) bool {
 			switch tag {
-			case "race", "cgo", "ignore", "js", "wasm", "windows", "darwin", "linux", "amd64", "arm64":
+			case "race", "cgo", "ignore", "js", "wasm", "unix", "windows", "darwin", "linux", "amd64", "arm64":
 			default:
 				tags = append(tags, tag)
 			}
 			return false
 		})
 	}
-	ctx.BuildTags = tags
-	ok, err := ctx.MatchFile(dir, name)
-	return tags, ok && err == nil
-}
-
-type goPackage struct {
-	module, rel string // module folder and package folder, repository relative
-	tags        []string
-	tests       map[string][]string // test file -> test names
+	native, wasm := build.Default, build.Default
+	wasm.GOOS, wasm.GOARCH, wasm.CgoEnabled = "js", "wasm", false
+	native.BuildTags, wasm.BuildTags = tags, tags
+	onNative, _ := native.MatchFile(dir, name)
+	onJS, _ := wasm.MatchFile(dir, name)
+	switch {
+	case onJS && (preferJS || !onNative):
+		return true, tags, true
+	case onNative:
+		return false, tags, true
+	}
+	return false, nil, false
 }
 
 func moduleOf(dir, pkg string) string {
@@ -157,84 +128,166 @@ func moduleOf(dir, pkg string) string {
 	return "."
 }
 
-func proveGo(opts options, c change, s sides, files []string, r *report) error {
-	packages := map[string]*goPackage{}
-	sort.Strings(files)
-	for _, file := range files {
-		dir := path.Dir(file)
-		src, ok := c.after(file)
-		if !ok {
-			continue
-		}
-		names := changedTests(src, c.oldTests(dir))
-		if !slices.Contains(c.paths, file) { // added for a testdata change
-			names = changedTests(src, nil)
-		}
-		if len(names) == 0 {
-			continue
-		}
-		tags, ok := buildTags(filepath.Join(s.changeDir, filepath.FromSlash(dir)), path.Base(file))
-		if !ok {
-			r.notes = append(r.notes, fmt.Sprintf("Not run: `%s` does not build on this system (GOOS, GOARCH or another constraint).", file))
-			continue
-		}
-		p := packages[dir]
-		if p == nil {
-			p = &goPackage{module: moduleOf(s.changeDir, dir), rel: dir, tests: map[string][]string{}}
-			packages[dir] = p
-		}
-		p.tests[file] = names
-		for _, tag := range tags {
-			if !slices.Contains(p.tags, tag) {
-				p.tags = append(p.tags, tag)
-			}
+// goFiles lists the files of a folder whose names end with suffix.
+func goFiles(root, dir, suffix string) []string {
+	entries, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
+			files = append(files, path.Join(dir, e.Name()))
 		}
 	}
-	dirs := make([]string, 0, len(packages))
-	for dir := range packages {
-		dirs = append(dirs, dir)
-	}
-	sort.Strings(dirs)
-	for _, dir := range dirs {
-		p := packages[dir]
-		after, output, err := runGoTests(opts, p, s.changeDir, "", p.names())
-		if err != nil {
-			return err
+	return files
+}
+
+// onlyJS reports whether every product Go file the change touches in a folder
+// builds for js/wasm only, so that a native test run would not reach it.
+func (c change) onlyJS(root, dir string) bool {
+	found := false
+	for _, p := range c.paths {
+		if path.Dir(p) != dir || !strings.HasSuffix(p, ".go") || !product(p) {
+			continue
 		}
-		if len(after) == 0 && output != "" {
-			r.notes = append(r.notes, fmt.Sprintf("`%s` does not build with the change: %s", dir, firstError(output)))
-		}
-		before, err := runBase(opts, c, s, p, r)
-		if err != nil {
-			return err
-		}
-		for _, name := range p.names() {
-			item := row{test: dir + "." + name, base: before[name], change: after[name]}
-			if item.base == "" {
-				item.base = notRun
+		if ok, err := build.Default.MatchFile(filepath.Join(root, filepath.FromSlash(dir)), path.Base(p)); err == nil {
+			if ok {
+				return false
 			}
-			if item.change == "" {
-				item.change = notRun
-				if len(after) == 0 && output != "" {
-					item.change = noBuild
+			found = true
+		}
+	}
+	return found
+}
+
+// baseTests collects the tests the base has in a folder: name to source, and the
+// file that holds each.
+func (c change) baseTests(dir string) (sources, files map[string]string) {
+	sources, files = map[string]string{}, map[string]string{}
+	args := []string{"ls-tree", "-z", "--name-only", c.base}
+	if dir != "." {
+		args = append(args, "--", dir+"/")
+	}
+	list, err := git(c.repo, args...)
+	if err != nil {
+		return
+	}
+	for _, p := range nulList(list) {
+		if strings.HasSuffix(p, "_test.go") {
+			if src, ok := c.before(p); ok {
+				for _, fn := range testFuncs(src) {
+					sources[fn.name], files[fn.name] = fn.source, p
 				}
 			}
-			r.rows = append(r.rows, item)
 		}
 	}
-	return nil
+	return
 }
 
-func (p *goPackage) names() []string {
-	var names []string
-	for _, list := range p.tests {
-		names = append(names, list...)
+// planner collects the go test runs.
+type planner struct {
+	c        change
+	root     string // the change checkout
+	packages map[string]*goPackage
+	notes    []string
+}
+
+func (pl *planner) add(dir, file, name string, edited bool) {
+	js, tags, ok := target(filepath.Join(pl.root, filepath.FromSlash(dir)), path.Base(file), pl.c.onlyJS(pl.root, dir))
+	if !ok {
+		note := fmt.Sprintf("Not run: `%s` does not build on this system (GOOS, GOARCH or another constraint).", file)
+		if !slices.Contains(pl.notes, note) {
+			pl.notes = append(pl.notes, note)
+		}
+		return
 	}
-	sort.Strings(names)
-	return names
+	key := fmt.Sprint(dir, " ", js, " ", slices.Contains(tags, "e2e"))
+	p := pl.packages[key]
+	if p == nil {
+		p = &goPackage{module: moduleOf(pl.root, dir), rel: dir, js: js, edited: map[string]bool{}}
+		pl.packages[key] = p
+	}
+	for _, tag := range tags {
+		if !slices.Contains(p.tags, tag) {
+			p.tags = append(p.tags, tag)
+		}
+	}
+	if !slices.Contains(p.names, name) {
+		p.names = append(p.names, name)
+	}
+	p.edited[name] = p.edited[name] || edited
 }
 
-var compileError = regexp.MustCompile(`(?m)^\s*(?:vet: )?(\S+?\.go):(\d+):\d+:`)
+// addFolder adds every test of a folder, as tests the change did not edit.
+func (pl *planner) addFolder(dir string) {
+	for _, file := range goFiles(pl.root, dir, "_test.go") {
+		src, err := os.ReadFile(filepath.Join(pl.root, filepath.FromSlash(file)))
+		if err != nil {
+			continue
+		}
+		for _, fn := range testFuncs(src) {
+			pl.add(dir, file, fn.name, false)
+		}
+	}
+}
+
+// addFile adds the tests of a changed test file. When only helpers or a table
+// moved, the tests that use them count.
+func (pl *planner) addFile(file string) {
+	src, err := os.ReadFile(filepath.Join(pl.root, filepath.FromSlash(file)))
+	if err != nil {
+		return
+	}
+	dir := path.Dir(file)
+	old, _ := pl.c.baseTests(dir)
+	was := map[string]bool{} // by source, so that a test that only moved is not new
+	for _, source := range old {
+		was[source] = true
+	}
+	funcs := testFuncs(src)
+	changed := false
+	for _, fn := range funcs {
+		if !was[fn.source] {
+			pl.add(dir, file, fn.name, true)
+			changed = true
+		}
+	}
+	switch {
+	case changed:
+	case len(funcs) == 0:
+		pl.addFolder(dir)
+	default:
+		for _, fn := range funcs {
+			pl.add(dir, file, fn.name, false)
+		}
+	}
+}
+
+// list returns the runs in a fixed order.
+func (pl *planner) list() []*goPackage {
+	keys := make([]string, 0, len(pl.packages))
+	for key, p := range pl.packages {
+		sort.Strings(p.names)
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var list []*goPackage
+	for _, key := range keys {
+		list = append(list, pl.packages[key])
+	}
+	return list
+}
+
+type goRun struct {
+	results map[string]result
+	output  map[string]string // last lines for each test that failed
+	broken  string            // what go printed when the package does not build or load
+	gaveUp  bool              // the go command failed before it could build
+	cut     bool              // the run reached its time limit
+}
+
+var (
+	compileError = regexp.MustCompile(`(?m)^\s*(?:vet: )?(\S+?\.go):(\d+):\d+:`)
+	goTimeout    = "panic: test timed out after"
+)
 
 func firstError(output string) string {
 	for _, line := range strings.Split(output, "\n") {
@@ -246,229 +299,107 @@ func firstError(output string) string {
 	return "`" + cell(lines[len(lines)-1]) + "`"
 }
 
-// runBase runs the tests against the base code. A new test that uses a new
-// symbol stops the whole package from building, so it takes such tests out and
-// runs the rest: they may still show the bug.
-func runBase(opts options, c change, s sides, p *goPackage, r *report) (map[string]result, error) {
-	results := map[string]result{}
-	remaining := p.names()
-	trimmed := s
-	if s.overlay != nil {
-		trimmed.overlay = map[string]string{}
-		for k, v := range s.overlay {
-			trimmed.overlay[k] = v
-		}
-	}
-	noted := false
-	for attempt := 0; attempt < 6 && len(remaining) > 0; attempt++ {
-		overlay, err := trimmed.overlayFile()
-		if err != nil {
-			return nil, err
-		}
-		got, output, err := runGoTests(opts, p, s.baseDir, overlay, remaining)
-		if err != nil {
-			return nil, err
-		}
-		if len(got) > 0 || output == "" {
-			for name, res := range got {
-				results[name] = res
-			}
-			return results, nil
-		}
-		if !noted {
-			r.notes = append(r.notes, fmt.Sprintf("`%s` on the base does not build: %s", p.rel, firstError(output)))
-			noted = true
-		}
-		removed, err := removeBroken(c, &trimmed, p, output)
-		if err != nil {
-			return nil, err
-		}
-		if len(removed) == 0 {
-			break // the error is not in a new test
-		}
-		for _, name := range removed {
-			results[name] = noBuild
-		}
-		remaining = slices.DeleteFunc(remaining, func(n string) bool { return slices.Contains(removed, n) })
-	}
-	for _, name := range remaining {
-		results[name] = noBuild
-	}
-	return results, nil
-}
-
-// removeBroken takes the tests that the compiler named out of the base side.
-func removeBroken(c change, s *sides, p *goPackage, output string) ([]string, error) {
-	lines := map[string][]int{}
-	for _, m := range compileError.FindAllStringSubmatch(output, -1) {
-		line, _ := strconv.Atoi(m[2])
-		file := path.Join(p.rel, filepath.Base(m[1]))
-		if _, ok := p.tests[file]; ok {
-			lines[file] = append(lines[file], line)
-		}
-	}
-	var removed []string
-	for file, broken := range lines {
-		dest := filepath.Join(s.baseDir, filepath.FromSlash(file))
-		current := dest
-		if s.overlay != nil && s.overlay[dest] != "" {
-			current = s.overlay[dest]
-		}
-		src, err := os.ReadFile(current)
-		if err != nil {
-			return nil, err
-		}
-		rest, gone := dropFuncs(src, broken)
-		if rest == nil { // the error is in a helper or an import: the whole file goes
-			gone = p.tests[file]
-		}
-		for _, name := range gone {
-			if slices.Contains(p.tests[file], name) {
-				removed = append(removed, name)
-			}
-		}
-		target := dest
-		if s.overlay != nil {
-			target = filepath.Join(s.scratch, "trimmed", file)
-			if rest == nil {
-				s.overlay[dest] = ""
-				continue
-			}
-			s.overlay[dest] = target
-		}
-		if rest == nil {
-			if err := os.Remove(dest); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if err := writeFile(target, rest, 0o644); err != nil {
-			return nil, err
-		}
-	}
-	return removed, nil
-}
-
-// dropFuncs removes the test functions that hold the given lines, and then the
-// imports nothing else uses. It returns nil when a line is outside any test.
-func dropFuncs(src []byte, lines []int) ([]byte, []string) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "x_test.go", src, parser.ParseComments)
+// execJS is the -exec value that runs a js/wasm test binary with Node. It passes
+// a short environment, because wasm has a small limit for it.
+func execJS() (string, error) {
+	root, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {
-		return nil, nil
+		return "", fmt.Errorf("go env GOROOT: %w", err)
 	}
-	drop := map[*ast.FuncDecl]bool{}
-	var names []string
-	for _, line := range lines {
-		found := false
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && isTestFunc(fn) && fset.Position(fn.Pos()).Line <= line && line <= fset.Position(fn.End()).Line {
-				found = true
-				if !drop[fn] {
-					drop[fn] = true
-					names = append(names, fn.Name.Name)
-				}
-			}
-		}
-		if !found {
-			return nil, nil
-		}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		return "", fmt.Errorf("js/wasm tests changed and need Node: %w", err)
 	}
-	used := map[string]bool{}
-	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && drop[fn] {
-			continue
-		}
-		ast.Inspect(decl, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok {
-					used[id.Name] = true
-				}
-			}
-			return true
-		})
-	}
-	out := bytes.Clone(src)
-	blank := func(from, to token.Pos) { // keeps line numbers
-		for i := fset.Position(from).Offset; i < fset.Position(to).Offset; i++ {
-			if out[i] != '\n' {
-				out[i] = ' '
-			}
-		}
-	}
-	for fn := range drop {
-		blank(fn.Pos(), fn.End())
-	}
-	for _, imp := range file.Imports {
-		importPath, _ := strconv.Unquote(imp.Path.Value)
-		name := path.Base(importPath)
-		if imp.Name != nil {
-			name = imp.Name.Name
-		} else if regexp.MustCompile(`^v\d+$`).MatchString(name) {
-			name = path.Base(path.Dir(importPath))
-		}
-		if name != "_" && name != "." && !used[name] {
-			blank(imp.Pos(), imp.End())
-		}
-	}
-	return out, names
+	runner := filepath.Join(strings.TrimSpace(string(root)), "lib", "wasm", "go_js_wasm_exec")
+	return fmt.Sprintf("env -i 'PATH=%s:/usr/bin:/bin' 'HOME=%s' 'TMPDIR=%s' GOMAXPROCS=1 '%s'",
+		filepath.Dir(node), os.Getenv("HOME"), os.TempDir(), runner), nil
 }
 
-// runGoTests returns a result per test that ran. When none ran and the package
-// failed, output holds what the compiler or the test binary printed.
-func runGoTests(opts options, p *goPackage, root, overlay string, names []string) (map[string]result, string, error) {
-	args := []string{"test", "-json", "-count=1", "-vet=off", "-timeout=" + opts.timeout.String(),
+// runGo runs the named tests of a package in one checkout.
+func runGo(ctx context.Context, limit time.Duration, p *goPackage, root string, names []string, race bool) (goRun, error) {
+	r := goRun{results: map[string]result{}, output: map[string]string{}}
+	args := []string{"test", "-json", "-count=1", "-vet=off", "-timeout=" + limit.String(),
 		"-run=^(" + strings.Join(names, "|") + ")$"}
-	if overlay != "" {
-		args = append(args, "-overlay="+overlay)
+	env := append(os.Environ(), "GOWORK=off")
+	if p.js {
+		runner, err := execJS()
+		if err != nil {
+			return r, err
+		}
+		args = append(args, "-exec="+runner)
+		env = append(env, "GOOS=js", "GOARCH=wasm")
+	}
+	if race {
+		args = append(args, "-race")
+		env = append(env, "CGO_ENABLED=1")
 	}
 	if len(p.tags) > 0 {
 		args = append(args, "-tags="+strings.Join(p.tags, ","))
 	}
+	if p.browser() {
+		env = append(env, "GOSX_REQUIRE_CHROME=1") // a skip must not look like a pass
+	}
 	rel, err := filepath.Rel(filepath.FromSlash(p.module), filepath.FromSlash(p.rel))
 	if err != nil {
-		return nil, "", err
+		return r, err
 	}
 	args = append(args, "./"+filepath.ToSlash(rel))
 	// The extra minutes cover the build, which -timeout does not.
-	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout+6*60e9)
+	runCtx, cancel := context.WithTimeout(ctx, limit+6*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd := exec.CommandContext(runCtx, "go", args...)
+	killGroup(cmd)
 	cmd.Dir = filepath.Join(root, filepath.FromSlash(p.module))
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
-	if ctx.Err() != nil {
-		return nil, "", fmt.Errorf("go test %s: no result within %s", p.rel, opts.timeout+6*60e9)
+	if runCtx.Err() != nil {
+		r.cut = true
+		return r, nil
 	}
-	results, output, buildFailed, started := parseGoJSON(stdout.Bytes(), names)
-	output = stderr.String() + output
+	events := parseGoJSON(stdout.Bytes(), names)
+	all := stderr.String() + events.all
+	r.results = events.results
+	r.cut = strings.Contains(all, goTimeout)
 	if runErr == nil {
-		return results, "", nil
+		return r, nil
 	}
-	if buildFailed || (len(results) == 0 && compileError.MatchString(stderr.String())) {
-		return map[string]result{}, output, nil
+	if events.buildFailed || len(r.results) == 0 && (!events.started || compileError.MatchString(stderr.String())) {
+		r.results = map[string]result{}
+		r.broken = all
+		r.gaveUp = !events.buildFailed && !compileError.MatchString(all)
+		return r, nil
 	}
-	if len(results) == 0 {
-		if !started { // the go command gave up: that is not a test result
-			return nil, "", fmt.Errorf("go test %s did not run: %s", p.rel, strings.TrimSpace(output))
-		}
-		// The package built but died before the first test: that is a failure.
+	if len(r.results) == 0 && !r.cut { // the binary died before the first test
 		for _, name := range names {
-			results[name] = failed
+			r.results[name] = failed
 		}
 	}
-	return results, output, nil
+	for name, res := range r.results {
+		if res == failed {
+			out := events.output[name]
+			if strings.TrimSpace(out) == "" || r.cut {
+				out += events.output[""]
+			}
+			r.output[name] = tail(out)
+		}
+	}
+	return r, nil
 }
 
-// parseGoJSON reads go test -json. ran reports that a test binary started.
-func parseGoJSON(data []byte, names []string) (map[string]result, string, bool, bool) {
-	results := map[string]result{}
-	started := map[string]bool{}
-	var output strings.Builder
-	buildFailed, ran := false, false
+type goEvents struct {
+	results              map[string]result
+	output               map[string]string // by top level test; "" for the package
+	all                  string
+	buildFailed, started bool
+}
+
+// parseGoJSON reads go test -json.
+func parseGoJSON(data []byte, names []string) goEvents {
+	e := goEvents{results: map[string]result{}, output: map[string]string{}}
+	running := map[string]bool{}
+	var all strings.Builder
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 1<<16), 1<<24)
 	for scanner.Scan() {
@@ -476,29 +407,175 @@ func parseGoJSON(data []byte, names []string) (map[string]result, string, bool, 
 		if json.Unmarshal(scanner.Bytes(), &ev) != nil {
 			continue
 		}
-		output.WriteString(ev.Output)
-		ran = ran || ev.Action == "start"
+		all.WriteString(ev.Output)
+		top, _, _ := strings.Cut(ev.Test, "/")
+		e.output[top] += ev.Output
+		e.started = e.started || ev.Action == "start"
 		if ev.Action == "build-fail" || ev.FailedBuild != "" || strings.Contains(ev.Output, "[setup failed]") {
-			buildFailed = true
+			e.buildFailed = true
 		}
 		if !slices.Contains(names, ev.Test) {
 			continue
 		}
 		switch ev.Action {
 		case "run":
-			started[ev.Test] = true
+			running[ev.Test] = true
 		case "pass":
-			results[ev.Test] = passed
+			e.results[ev.Test] = passed
 		case "fail":
-			results[ev.Test] = failed
+			e.results[ev.Test] = failed
 		case "skip":
-			results[ev.Test] = skipped
+			e.results[ev.Test] = skipped
 		}
 	}
-	for name := range started {
-		if results[name] == "" {
-			results[name] = failed // it started and the process died
+	for name := range running {
+		if e.results[name] == "" {
+			e.results[name] = failed // it started and the process died
 		}
 	}
-	return results, output.String(), buildFailed, ran
+	e.all = all.String()
+	return e
+}
+
+// runTrimmed runs tests against base code. A new test that uses a new symbol
+// stops the whole package from building, so it takes such code out of the test
+// files and runs the rest: they may still show the bug.
+func runTrimmed(ctx context.Context, limit time.Duration, p *goPackage, root string, names []string, race bool) (goRun, string, error) {
+	total := goRun{results: map[string]result{}, output: map[string]string{}}
+	note, remaining := "", slices.Clone(names)
+	for attempt := 0; attempt < 10 && len(remaining) > 0; attempt++ {
+		got, err := runGo(ctx, limit, p, root, remaining, race)
+		if err != nil {
+			return total, note, err
+		}
+		if got.broken == "" {
+			for name, res := range got.results {
+				total.results[name], total.output[name] = res, got.output[name]
+			}
+			total.cut = got.cut
+			return total, note, nil
+		}
+		if note == "" {
+			note = fmt.Sprintf("`%s` on the base does not build: %s", p.rel, firstError(got.broken))
+		}
+		gone, changed, err := trimBroken(root, p.rel, got.broken)
+		if err != nil {
+			return total, note, err
+		}
+		if !changed {
+			break // the error is not in the tests
+		}
+		remaining = slices.DeleteFunc(remaining, func(n string) bool {
+			if slices.Contains(gone, n) {
+				total.results[n] = noBuild
+				return true
+			}
+			return false
+		})
+	}
+	for _, name := range remaining {
+		total.results[name] = noBuild
+	}
+	return total, note, nil
+}
+
+// trimBroken takes the code that the compiler named out of a folder's test
+// files, and returns the tests that went with it.
+func trimBroken(root, dir, output string) (gone []string, changed bool, err error) {
+	lines := map[string][]int{}
+	for _, m := range compileError.FindAllStringSubmatch(output, -1) {
+		line, _ := strconv.Atoi(m[2])
+		if file := path.Join(dir, filepath.Base(m[1])); strings.HasSuffix(file, "_test.go") {
+			lines[file] = append(lines[file], line)
+		}
+	}
+	for file, broken := range lines {
+		dest := filepath.Join(root, filepath.FromSlash(file))
+		src, readErr := os.ReadFile(dest)
+		if readErr != nil {
+			continue
+		}
+		rest, names := dropDecls(src, broken)
+		if rest == nil { // the whole file goes
+			for _, fn := range testFuncs(src) {
+				names = append(names, fn.name)
+			}
+			err = os.Remove(dest)
+		} else {
+			err = writeFile(dest, rest, 0o644)
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		gone, changed = append(gone, names...), true
+	}
+	return gone, changed, nil
+}
+
+// dropDecls blanks the declarations and imports that hold the given lines, and
+// keeps every other line where it was. It returns nil when it cannot.
+func dropDecls(src []byte, lines []int) ([]byte, []string) {
+	fset, file := parseGo(src)
+	if file == nil {
+		return nil, nil
+	}
+	out := bytes.Clone(src)
+	blank := func(node ast.Node) {
+		for i := fset.Position(node.Pos()).Offset; i < fset.Position(node.End()).Offset; i++ {
+			if out[i] != '\n' {
+				out[i] = ' '
+			}
+		}
+	}
+	holds := func(node ast.Node, line int) bool {
+		return fset.Position(node.Pos()).Line <= line && line <= fset.Position(node.End()).Line
+	}
+	var names []string
+	done := map[ast.Node]bool{}
+	for _, line := range lines {
+		found := false
+		for _, decl := range file.Decls {
+			if !holds(decl, line) {
+				continue
+			}
+			found = true
+			var node ast.Node = decl
+			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.IMPORT && len(gen.Specs) > 1 {
+				for _, spec := range gen.Specs {
+					if holds(spec, line) {
+						node = spec
+					}
+				}
+				if node == ast.Node(decl) {
+					continue
+				}
+			}
+			if fn, ok := decl.(*ast.FuncDecl); ok && !done[node] && isTestFunc(file, fn) {
+				names = append(names, fn.Name.Name)
+			}
+			done[node] = true
+			blank(node)
+		}
+		if !found {
+			return nil, nil
+		}
+	}
+	if len(done) == 0 {
+		return nil, nil
+	}
+	return out, names
+}
+
+// tail keeps the last 20 lines of a test's output.
+func tail(output string) string {
+	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
+	if len(lines) > 20 {
+		lines = lines[len(lines)-20:]
+	}
+	for i, line := range lines {
+		if len(line) > 300 {
+			lines[i] = strings.ToValidUTF8(line[:300], "") + " ..."
+		}
+	}
+	return strings.Join(lines, "\n")
 }

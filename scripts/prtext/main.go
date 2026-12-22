@@ -1,7 +1,10 @@
 // Command prtext checks the text of a pull request against the template. Every
-// section and checkbox of the template must be there, a section that asks for
-// text must have some, "Not verified" must say something, and an unticked box
-// needs a reason on the line below it. The headings come from the template file.
+// section and checkbox of the template must be there. A section that asks for
+// text needs an answer, not only TBD, x or dots. The section with "results" in
+// its heading needs a filled table row or a command in backticks. "Not verified"
+// must say something, and an unticked box needs a reason: on its line after a
+// dash, below it, or one line for each box after the list. The headings come
+// from the template file.
 //
 //	go run ./scripts/prtext -event "$GITHUB_EVENT_PATH"
 //	go run ./scripts/prtext -body my-pull-request.md
@@ -19,71 +22,110 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 var (
-	comment = regexp.MustCompile(`(?s)<!--.*?(-->|\z)`)
 	heading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$`)
 	box     = regexp.MustCompile(`^\s*[-*+] \[([ xX])\]\s*(.*?)\s*$`)
-	fence   = regexp.MustCompile("^\\s*(```|~~~)")
-	nothing = regexp.MustCompile(`(?i)^(?:[-*+]\s+)?(?:nothing|none|n/?a|no)\b[\s:.,;()-]*(.*)$`)
+	// An answer that says there is no answer, and nothing else.
+	nothing  = regexp.MustCompile(`(?i)^(?:[-*+]\s+)?(?:(?:nothing|none|n/a|no)[\s.!]*$|(?:nothing|none)\s*:(.*))`)
+	noEffect = regexp.MustCompile(`(?i)^(?:[-*+]\s+)?no effect\b(.*)`)
+	todo     = regexp.MustCompile(`(?i)^[-*+>\s]*(todo|tbd)\s*:`)
+	codeSpan = regexp.MustCompile("`[^`]*[\\pL\\pN][^`]*`")
+	tableBar = regexp.MustCompile(`^\s*\|?[\s:|-]*-[\s:|-]*$`)
+	dash     = regexp.MustCompile(`^\s*(?:-{1,2}|–|—)(.*)$`)
 )
 
 type section struct {
 	title string
-	lines []string // comments removed
+	lines []line
 }
 
 // sections splits Markdown at its headings. With known set, only those headings
 // split, so an author's own sub-heading stays inside its section.
 func sections(text string, known map[string]bool) []section {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = comment.ReplaceAllStringFunc(text, func(c string) string {
-		return strings.Repeat("\n", strings.Count(c, "\n"))
-	})
 	list := []section{{}}
-	fenced := false
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimRight(line, " \t")
-		if fence.MatchString(line) {
-			fenced = !fenced
-		}
-		if m := heading.FindStringSubmatch(line); m != nil && !fenced && (known == nil || known[key(m[1])]) {
+	for _, l := range read(text) {
+		if m := heading.FindStringSubmatch(l.text); m != nil && !l.code && (known == nil || known[key(m[1])]) {
 			list = append(list, section{title: m[1]})
 			continue
 		}
-		list[len(list)-1].lines = append(list[len(list)-1].lines, line)
+		list[len(list)-1].lines = append(list[len(list)-1].lines, l)
 	}
 	return list[1:]
 }
 
 func key(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
 
-func boxes(lines []string) (labels []string) {
-	for _, line := range lines {
-		if m := box.FindStringSubmatch(line); m != nil {
+// boxLine matches a checkbox that a reader can see.
+func boxLine(l line) []string {
+	if l.code {
+		return nil
+	}
+	return box.FindStringSubmatch(l.text)
+}
+
+func boxes(lines []line) (labels []string) {
+	for _, l := range lines {
+		if m := boxLine(l); m != nil {
 			labels = append(labels, key(m[2]))
 		}
 	}
 	return labels
 }
 
-// written returns the lines an author added: not blank, not from the template,
-// and not an empty list marker or code fence.
-func written(lines, template []string) []string {
+// placeholder reports a line that answers nothing: dots, "?", x, TBD or TODO.
+func placeholder(s string) bool {
+	words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	return todo.MatchString(s) || !slices.ContainsFunc(words, func(w string) bool { return w != "x" && w != "tbd" && w != "todo" })
+}
+
+// written returns the lines that answer something: not from the template, not a
+// fence and not a placeholder.
+func written(lines, template []line) []string {
 	fromTemplate := map[string]bool{}
-	for _, line := range template {
-		fromTemplate[key(line)] = true
+	for _, l := range template {
+		fromTemplate[key(l.text)] = true
 	}
 	var own []string
-	for _, line := range lines {
-		t := strings.TrimSpace(line)
-		if t == "" || t == "-" || t == "*" || fence.MatchString(t) || fromTemplate[key(t)] {
+	for _, l := range lines {
+		t := strings.TrimSpace(l.text)
+		if l.mark || placeholder(t) || fromTemplate[key(t)] {
 			continue
 		}
 		own = append(own, t)
 	}
 	return own
+}
+
+// proof reports a filled table row, or a command or output in code.
+func proof(lines, template []line) bool {
+	table := false
+	for i, l := range lines {
+		switch {
+		case len(written(lines[i:i+1], template)) == 0:
+		case l.code || codeSpan.MatchString(l.text):
+			return true
+		}
+		switch {
+		case !l.code && strings.Contains(l.text, "|") && tableBar.MatchString(l.text):
+			table = i > 0 && strings.Contains(lines[i-1].text, "|")
+		case !strings.Contains(l.text, "|"):
+			table = false
+		case table:
+			filled := 0
+			for _, cell := range strings.Split(l.text, "|") {
+				if !placeholder(cell) {
+					filled++
+				}
+			}
+			if filled >= 2 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // check returns one message per mistake.
@@ -118,47 +160,105 @@ func check(template, body string) []string {
 			}
 		}
 		own := written(lines, s.lines)
-		if strings.Contains(key(name), "not verified") {
-			if m := nothing.FindStringSubmatch(strings.Join(own, " ")); len(own) == 0 {
-				add("%q is empty. Say what you did not check, or write \"nothing: \" and why.", name)
+		all := strings.Join(own, " ")
+		switch {
+		case strings.Contains(key(name), "not verified"):
+			if m := nothing.FindStringSubmatch(all); len(own) == 0 {
+				add("%q has no answer. Say what you did not check, or write \"nothing: \" and why.", name)
 			} else if m != nil && len(strings.Fields(m[1])) < 3 {
 				add("%q says nothing was left unchecked without saying why. Write \"nothing: <how you checked all of it>\".", name)
 			}
-		} else if len(templateBoxes) == 0 && len(own) == 0 {
-			add("%q is empty. Write your answer under that heading, outside the <!-- --> comments.", name)
+		case len(templateBoxes) > 0:
+		case len(own) == 0:
+			add("%q has no answer. Write it under that heading, outside the <!-- --> comments. TBD, TODO, x or dots do not count.", name)
+		case strings.Contains(key(name), "results") && !proof(lines, s.lines):
+			add("%q shows no proof. Add a filled row to a table, or a command in `backticks` with its result.", name)
+		case strings.Contains(key(name), "counters"):
+			m := noEffect.FindStringSubmatch(all)
+			if m == nil {
+				m = nothing.FindStringSubmatch(all)
+			}
+			if m != nil && len(strings.FieldsFunc(m[1], func(r rune) bool { return !unicode.IsLetter(r) })) < 3 {
+				add("%q does not say why. Write \"No effect: <why nothing can change>\", in at least three words.", name)
+			}
 		}
 		problems = append(problems, unexplained(name, lines, s.lines)...)
 	}
 	return problems
 }
 
-// unexplained finds unticked boxes with no reason on the line below.
-func unexplained(name string, lines, template []string) []string {
-	fromTemplate := map[string]bool{}
-	for _, line := range template {
-		if t := key(line); t != "" && !box.MatchString(line) {
-			fromTemplate[t] = true // a wrapped label or a fixed note is not a reason
-		}
-	}
-	var problems []string
-	for i, line := range lines {
-		m := box.FindStringSubmatch(line)
-		if m == nil || m[1] != " " {
+// unexplained finds unticked boxes with no reason. A reason stands on the box
+// line after a dash, or below it. A pull request tool may move the reasons to
+// the end of the list, so one line there explains one more box.
+func unexplained(name string, lines, template []line) []string {
+	labels := boxes(template)
+	var pending []string
+	spare := 0 // lines after the last box that are not yet a reason
+	for i, l := range lines {
+		m := boxLine(l)
+		if m == nil {
+			if len(written(lines[i:i+1], template)) > 0 && !heading.MatchString(l.text) {
+				spare++
+			}
 			continue
 		}
-		next := i + 1
-		for next < len(lines) && fromTemplate[key(lines[next])] {
-			next++
+		spare = 0
+		if m[1] != " " {
+			continue
 		}
-		if next < len(lines) {
-			t := strings.TrimSpace(lines[next])
-			if t != "" && !box.MatchString(lines[next]) && !heading.MatchString(lines[next]) {
-				continue
+		label := ""
+		for _, want := range labels {
+			if len(want) > len(label) && strings.HasPrefix(key(m[2]), want) {
+				label = want
 			}
 		}
-		problems = append(problems, fmt.Sprintf("In %q the box %q is not ticked. Tick it, or write the reason on the line directly below it.", name, m[2]))
+		if r := dash.FindStringSubmatch(key(m[2])[len(label):]); label != "" && r != nil && !placeholder(r[1]) {
+			continue
+		}
+		if reasonBelow(lines[i+1:], template) {
+			spare-- // that line is taken
+			continue
+		}
+		pending = append(pending, m[2])
+	}
+	if len(pending) <= spare {
+		return nil
+	}
+	var problems []string
+	for _, label := range pending {
+		problems = append(problems, fmt.Sprintf("In %q the box %q is not ticked. Tick it, or write the reason on the line below it, or on its line after \" - \".", name, label))
 	}
 	return problems
+}
+
+// reasonBelow looks past the rest of a wrapped label and one blank line.
+func reasonBelow(lines, template []line) bool {
+	blank := false
+	for _, l := range lines {
+		switch {
+		case strings.TrimSpace(l.text) == "":
+			if blank {
+				return false
+			}
+			blank = true
+		case boxLine(l) != nil || heading.MatchString(l.text):
+			return false
+		default:
+			if len(written([]line{l}, template)) > 0 {
+				return true
+			}
+			if placeholder(l.text) {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// inert keeps author text from being read as a workflow command: the runner
+// takes "::" at the start of a line and "##[" anywhere in one.
+func inert(s string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ", "##[", "## [", "::", ": : ").Replace(s)
 }
 
 func main() {
@@ -171,7 +271,7 @@ func main() {
 
 func run(templatePath, eventPath, bodyPath string, out io.Writer) int {
 	fail := func(err error) int {
-		fmt.Fprintln(out, "prtext:", err)
+		fmt.Fprintln(out, "prtext:", inert(err.Error()))
 		return 2
 	}
 	template, err := os.ReadFile(templatePath)
@@ -188,7 +288,7 @@ func run(templatePath, eventPath, bodyPath string, out io.Writer) int {
 			PullRequest struct {
 				Body string `json:"body"`
 				User struct {
-					Type string `json:"type"`
+					Login string `json:"login"`
 				} `json:"user"`
 			} `json:"pull_request"`
 		}
@@ -199,8 +299,9 @@ func run(templatePath, eventPath, bodyPath string, out io.Writer) int {
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return fail(fmt.Errorf("read event: %w", err))
 		}
-		if ev.PullRequest.User.Type == "Bot" {
-			fmt.Fprintln(out, "prtext: opened by a bot; not checked.")
+		// Only the dependency bot cannot fill the template in.
+		if ev.PullRequest.User.Login == "dependabot[bot]" {
+			fmt.Fprintln(out, "prtext: opened by the dependency bot; not checked.")
 			return 0
 		}
 		body = ev.PullRequest.Body
@@ -220,8 +321,7 @@ func run(templatePath, eventPath, bodyPath string, out io.Writer) int {
 	}
 	fmt.Fprintf(out, "prtext: %d problem(s) in the pull request text. Edit the description; this check runs again.\n", len(problems))
 	for _, p := range problems {
-		// One line each, so the text cannot start a workflow command.
-		fmt.Fprintln(out, "- "+strings.NewReplacer("\r", " ", "\n", " ").Replace(p))
+		fmt.Fprintln(out, "- "+inert(p))
 	}
 	return 1
 }

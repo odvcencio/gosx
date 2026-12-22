@@ -48,7 +48,7 @@ func TestStableBreakNeedsEntryAndChangelog(t *testing.T) {
 	wantFailures(t, evaluate(in), "add this line", "does not mention `(*Graph).Add`")
 
 	in.Accepted = []byte("# Baseline: v0.2.0\n" + removedStable + "\tpending\tUse Put.\n")
-	in.Changelog = []byte("## Unreleased\n\n- Removed `Graph.Add`; use `Graph.Put`.\n\n## v0.2.0\n")
+	in.Changelog = []byte("## Unreleased\n\n### Breaking\n\n- Removed `Graph.Add`; use `Graph.Put`.\n\n## v0.2.0\n")
 	wantFailures(t, evaluate(in))
 }
 

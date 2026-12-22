@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -82,32 +83,12 @@ func run(root, tree string, log io.Writer) (result, error) {
 	}
 	defer os.RemoveAll(tmp)
 
-	old := filepath.Join(tmp, "old")
-	if err := os.Mkdir(old, 0o755); err != nil {
-		return none, err
-	}
-	archive := filepath.Join(tmp, "old.tar")
-	if _, err := command(root, nil, "git", "archive", "--output="+archive, tag); err != nil {
-		return none, err
-	}
-	if _, err := command(old, nil, "tar", "-xf", archive); err != nil {
-		return none, err
-	}
-
-	fmt.Fprintf(log, "apigate: comparing %s with %s\n", tag, tree)
-	lines, err := incompatibleChanges(tmp, old, tree)
+	module, err := modulePath(tree)
 	if err != nil {
 		return none, err
 	}
-
-	in := input{Tag: tag, Lines: lines}
-	if in.Module, err = modulePath(tree); err != nil {
-		return none, err
-	}
+	in := input{Tag: tag, Module: module}
 	if in.Rules, err = readTiers(filepath.Join(tree, "scripts", "pkgmap", "layers.txt")); err != nil {
-		return none, err
-	}
-	if in.Old, err = scan(old); err != nil {
 		return none, err
 	}
 	if in.New, err = scan(tree); err != nil {
@@ -119,7 +100,104 @@ func run(root, tree string, log io.Writer) (result, error) {
 	if in.Changelog, err = os.ReadFile(filepath.Join(tree, "CHANGELOG.md")); err != nil {
 		return none, err
 	}
+	apidiff, err := buildAPIDiff(tmp, tree)
+	if err != nil {
+		return none, err
+	}
+
+	fmt.Fprintf(log, "apigate: comparing %s with %s\n", tag, tree)
+	if err := compare(&in, root, tmp, tag, tree, apidiff); err != nil {
+		return none, err
+	}
+	// A list that is behind a release still names changes since its own
+	// baseline, and only those excuse an entry.
+	if _, base, _ := parseAccepted(in.Accepted); base != "" && base != tag && newestTag([]string{base, tag}) == tag {
+		before := in
+		fmt.Fprintf(log, "apigate: %s is behind, comparing %s as well\n", acceptedFile, base)
+		if err := compare(&before, root, tmp, base, tree, apidiff); err != nil {
+			return none, fmt.Errorf("cannot compare with %s, the baseline of %s; fetch tags or correct that line: %w", base, acceptedFile, err)
+		}
+		in.Earlier = map[string]bool{}
+		for _, line := range before.Lines {
+			in.Earlier[line] = true
+		}
+	}
 	return evaluate(in), nil
+}
+
+// compare fills in what changed between the release ref and tree.
+func compare(in *input, root, tmp, ref, tree, apidiff string) error {
+	dir, err := os.MkdirTemp(tmp, "release-")
+	if err != nil {
+		return err
+	}
+	old := filepath.Join(dir, "old")
+	if err := os.Mkdir(old, 0o755); err != nil {
+		return err
+	}
+	archive := filepath.Join(dir, "old.tar")
+	if _, err := command(root, nil, "git", "archive", "--output="+archive, ref); err != nil {
+		return err
+	}
+	if _, err := command(old, nil, "tar", "-xf", archive); err != nil {
+		return err
+	}
+	if in.Old, err = scan(old); err != nil {
+		return err
+	}
+	in.OldRules = nil
+	if rules := filepath.Join(old, "scripts", "pkgmap", "layers.txt"); exists(rules) {
+		if in.OldRules, err = readTiers(rules); err != nil {
+			return err
+		}
+	}
+
+	builds := map[string]int{}
+	if err := incompatibleChanges(dir, apidiff, old, tree, "", builds); err != nil {
+		return err
+	}
+	// A nested module is a module of its own to Go, so apidiff needs one run
+	// for each that holds a stable package.
+	nested := map[string]bool{}
+	for pkg, p := range in.Old {
+		if p.module != "" && !p.ignored && in.tier(pkg) == "stable" {
+			nested[p.module] = true
+		}
+	}
+	for m := range nested {
+		switch {
+		case exists(filepath.Join(tree, m, "go.mod")):
+			sub, err := os.MkdirTemp(dir, "nested-")
+			if err != nil {
+				return err
+			}
+			if err := incompatibleChanges(sub, apidiff, filepath.Join(old, m), filepath.Join(tree, m), m, builds); err != nil {
+				return err
+			}
+		case in.New[m] == nil:
+			builds["- package "+in.Module+"/"+m+": removed"] = 3
+		}
+	}
+
+	var lines []string
+	in.Builds = map[string]string{}
+	for line, seen := range builds {
+		lines = append(lines, line)
+		if seen != 3 {
+			in.Builds[line] = []string{"Linux", "js/wasm"}[seen-1]
+		}
+	}
+	lines = append(lines, shapeChanges(in.Old, in.New, lines)...)
+	lines = append(lines, demotions(*in)...)
+	// apidiff walks maps, so only a sorted list is the same from run to run.
+	sort.Strings(lines)
+	in.Lines = lines
+	return nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 var stableTag = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
@@ -166,54 +244,69 @@ func less(a, b [3]int) bool {
 	return false
 }
 
-// incompatibleChanges returns the lines `apidiff -m -incompatible` prints for
-// any platform, without repeats.
-func incompatibleChanges(tmp, old, tree string) ([]string, error) {
+// buildAPIDiff installs the pinned apidiff in tmp.
+func buildAPIDiff(tmp, tree string) (string, error) {
 	// The tool must be built with the toolchain that the tree asks for, or it
 	// cannot load the tree. Outside the module, Go would pick an older one.
 	toolchain, err := command(tree, nil, "go", "env", "GOVERSION")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	// Build the tool for this machine first: GOOS below is for the packages it
 	// loads, not for the tool.
 	bin := filepath.Join(tmp, "bin")
 	if _, err := command(tmp, []string{"GOBIN=" + bin, "GOOS=", "GOARCH=", "GOTOOLCHAIN=" + strings.TrimSpace(string(toolchain))}, "go", "install", "golang.org/x/exp/cmd/apidiff@"+apidiffVersion); err != nil {
-		return nil, err
+		return "", err
 	}
-	apidiff := filepath.Join(bin, "apidiff")
-	var lines []string
-	seen := map[string]bool{}
+	return filepath.Join(bin, "apidiff"), nil
+}
+
+// apidiff names one of the interfaces that a type lost, and not the same one on
+// every run.
+var lostInterface = regexp.MustCompile(`(: no longer implements ).*`)
+
+// incompatibleChanges adds the lines `apidiff -m -incompatible` prints for one
+// module, with a bit for each platform that prints them. nested is the folder of
+// a nested module; its lines are rewritten to name packages from the root.
+func incompatibleChanges(tmp, apidiff, old, tree, nested string, lines map[string]int) error {
 	for i, platform := range platforms {
 		env := append([]string{"CGO_ENABLED=0"}, platform...)
 		var exports []string
 		for j, dir := range []string{old, tree} {
 			module, err := modulePath(dir)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			export := filepath.Join(tmp, fmt.Sprintf("%d-%d.export", i, j))
 			if _, err := command(dir, env, apidiff, "-m", "-w", export, module); err != nil {
 				side := "the release tag"
-				if dir == tree {
+				if j == 1 {
 					side = "the tree under check"
 				}
-				return nil, fmt.Errorf("cannot load %s for %s; fix the build errors first: %w", side, strings.Join(platform, " "), err)
+				return fmt.Errorf("cannot load %s of %s for %s; fix the build errors first: %w", module, side, strings.Join(platform, " "), err)
 			}
 			exports = append(exports, export)
 		}
-		out, err := command(tmp, env, apidiff, "-m", "-incompatible", exports[0], exports[1])
+		out, err := command(tmp, env, apidiff, "-m", "-incompatible", "-allow-internal", exports[0], exports[1])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, line := range strings.Split(string(out), "\n") {
-			if strings.HasPrefix(line, "- ") && !seen[line] {
-				seen[line] = true
-				lines = append(lines, line)
+			rest, ok := strings.CutPrefix(line, "- ")
+			if !ok {
+				continue
 			}
+			if nested != "" && !strings.HasPrefix(rest, "package ") {
+				if sub, ok := strings.CutPrefix(rest, "./"); ok {
+					line = "- ./" + nested + "/" + sub
+				} else {
+					line = "- ./" + nested + "." + rest
+				}
+			}
+			lines[lostInterface.ReplaceAllString(line, "${1}some interfaces")] |= 1 << i
 		}
 	}
-	return lines, nil
+	return nil
 }
 
 func modulePath(dir string) (string, error) {

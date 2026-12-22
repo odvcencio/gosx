@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,19 +14,29 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
-// nodeRunnable matches the folders `make test-js-node` runs.
+//go:embed reporter.mts
+var reporter []byte
+
+// nodeRunnable matches the folders CI runs Node tests in.
 func nodeRunnable(p string) bool {
-	dir := path.Dir(p)
-	return dir == "client/js" || dir == "scripts" || path.Dir(dir) == "client/runtime"
+	switch dir := path.Dir(p); dir {
+	case "client/js", "scripts", "dev/studio_ui", "perf/scene3d_bench/browser", "perf/memory":
+		return true
+	default:
+		return path.Dir(dir) == "client/runtime"
+	}
 }
 
+// aloneNodeTests measure elapsed time, so they get the machine to themselves,
+// as in the Makefile.
+var aloneNodeTests = []string{"client/js/w1-gpu-wireup.test.mts"}
+
 var (
-	nodeDecl   = regexp.MustCompile(`(?m)^[ \t]*(?:test|it)(?:\.\w+)?\(\s*`)
-	nodeName   = regexp.MustCompile("^(?:\"((?:[^\"\\\\\n]|\\\\.)*)\"|'((?:[^'\\\\\n]|\\\\.)*)'|`([^`$]*)`)")
-	tapResult  = regexp.MustCompile(`^(ok|not ok) \d+ - (.*?)(?: # (SKIP|TODO)\b.*)?$`)
-	tapUnquote = strings.NewReplacer(`\#`, "#", `\\`, `\`)
+	nodeDecl = regexp.MustCompile(`(?m)^[ \t]*(?:test|it)(?:\.\w+)?\(\s*`)
+	nodeName = regexp.MustCompile("^(?:\"((?:[^\"\\\\\n]|\\\\.)*)\"|'((?:[^'\\\\\n]|\\\\.)*)'|`([^`$]*)`)")
 )
 
 // nodeBlocks maps each literal test name to its source, up to the next test.
@@ -47,49 +59,195 @@ func nodeBlocks(src []byte) map[string]string {
 	return blocks
 }
 
-func parseTAP(data []byte, file string) (results map[string]result, loaded bool) {
-	results, loaded = map[string]result{}, true
+type nodeFile struct {
+	results map[string]result
+	output  map[string]string
+	loaded  bool
+	text    string // what the file printed, for one that did not load
+}
+
+// parseNode reads the reporter's lines into one entry for each file.
+func parseNode(data []byte, dir string, files []string) map[string]*nodeFile {
+	found := map[string]*nodeFile{}
+	for _, file := range files {
+		found[file] = &nodeFile{results: map[string]result{}, output: map[string]string{}, loaded: true}
+	}
 	seen := map[string]int{}
+	failedWhole := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
-		m := tapResult.FindStringSubmatch(strings.TrimRight(line, "\r"))
-		if m == nil {
-			continue // subtests are indented
+		var ev struct {
+			Kind, File, Name, Text string
+			Nesting                int
 		}
-		name := tapUnquote.Replace(m[2])
-		if strings.HasSuffix(name, path.Base(file)) {
-			if m[1] == "not ok" {
-				loaded = false // node reports the file itself when it cannot load
-			}
+		if json.Unmarshal([]byte(line), &ev) != nil {
 			continue
 		}
-		if seen[name]++; seen[name] > 1 {
-			name = fmt.Sprintf("%s (%d)", name, seen[name])
+		file := filepath.ToSlash(ev.File)
+		file = strings.TrimPrefix(file, filepath.ToSlash(dir)+"/")
+		f := found[file]
+		if f == nil {
+			continue
 		}
 		switch {
-		case m[3] != "":
-			results[name] = skipped
-		case m[1] == "ok":
-			results[name] = passed
+		case ev.Kind == "output":
+			f.text += ev.Text
+		case ev.Nesting != 0:
+		case strings.HasSuffix(filepath.ToSlash(ev.Name), path.Base(file)): // node reports the file itself
+			if ev.Kind == "fail" {
+				failedWhole[file] = true
+				f.text += ev.Text
+			}
 		default:
-			results[name] = failed
+			name := ev.Name
+			if seen[file+"\x00"+name]++; seen[file+"\x00"+name] > 1 {
+				name = fmt.Sprintf("%s (%d)", name, seen[file+"\x00"+name])
+			}
+			switch ev.Kind {
+			case "skip":
+				f.results[name] = skipped
+			case "pass":
+				f.results[name] = passed
+			default:
+				f.results[name], f.output[name] = failed, tail(ev.Text)
+			}
 		}
 	}
-	return results, loaded
+	for file := range failedWhole {
+		f := found[file]
+		f.loaded = len(f.results) > 0
+	}
+	return found
+}
+
+// nodeSide runs the Node tests of one checkout.
+type nodeSide struct {
+	dir, bundles, reporter string
+	limit                  time.Duration
+}
+
+// newNodeSide links the Node tools and builds the browser bundles from the
+// checkout's own sources.
+func newNodeSide(repo, dir, scratch string, limit time.Duration) (nodeSide, error) {
+	s := nodeSide{dir: dir, limit: limit, reporter: filepath.Join(scratch, "reporter.mjs")}
+	modules := filepath.Join(repo, "client", "runtime", "node_modules")
+	if _, err := os.Stat(modules); err != nil {
+		return s, fmt.Errorf("Node tests changed but %s is missing; run: cd client/runtime && npm ci", modules)
+	}
+	if err := os.WriteFile(s.reporter, reporter, 0o644); err != nil {
+		return s, err
+	}
+	link := filepath.Join(dir, "client", "runtime", "node_modules")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		return s, err
+	}
+	if err := os.Symlink(modules, link); err != nil && !os.IsExist(err) {
+		return s, err
+	}
+	cmd := exec.Command("go", "run", "./runtimetest/cmd/root")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return s, fmt.Errorf("build the browser bundles: %w\n%s", err, tail(stderr.String()))
+	}
+	s.bundles = strings.TrimSpace(string(out))
+	return s, nil
+}
+
+// call runs files in one node --test, and reports whether the limit stopped it.
+func (s nodeSide) call(files []string) (map[string]*nodeFile, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.limit)
+	defer cancel()
+	args := []string{"--test", "--test-reporter=" + s.reporter, "--test-reporter-destination=stdout"}
+	cmd := exec.CommandContext(ctx, "node", append(args, files...)...)
+	killGroup(cmd)
+	cmd.Dir = s.dir
+	// Node's reporter would answer to a test runner above us.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "NODE_TEST_CONTEXT=") })
+	cmd.Env = append(cmd.Env, "GOWORK=off", "GOSX_BUILT_RUNTIME_ROOT="+s.bundles)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, true, nil
+	}
+	found := parseNode(stdout.Bytes(), s.dir, files)
+	if err != nil && stdout.Len() == 0 {
+		return nil, false, fmt.Errorf("node --test did not run: %w\n%s", err, tail(stderr.String()))
+	}
+	return found, false, nil
+}
+
+// run gives a result for every file. When the files together reach the limit,
+// each runs alone, and one that does not end counts as a failure.
+func (s nodeSide) run(files []string) (map[string]*nodeFile, error) {
+	results := map[string]*nodeFile{}
+	var groups [][]string
+	var together []string
+	for _, file := range files {
+		if _, err := os.Stat(filepath.Join(s.dir, filepath.FromSlash(file))); err != nil {
+			continue
+		}
+		if slices.Contains(aloneNodeTests, file) {
+			groups = append(groups, []string{file})
+		} else {
+			together = append(together, file)
+		}
+	}
+	if len(together) > 0 {
+		groups = append(groups, together)
+	}
+	for i := 0; i < len(groups); i++ {
+		group := groups[i]
+		found, cut, err := s.call(group)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !cut:
+			for file, f := range found {
+				results[file] = f
+			}
+		case len(group) > 1:
+			for _, file := range group {
+				groups = append(groups, []string{file})
+			}
+		default:
+			src, err := os.ReadFile(filepath.Join(s.dir, filepath.FromSlash(group[0])))
+			if err != nil {
+				return nil, err
+			}
+			f := &nodeFile{results: map[string]result{}, output: map[string]string{}, loaded: true}
+			for name := range nodeBlocks(src) {
+				f.results[name], f.output[name] = failed, fmt.Sprintf("the file did not finish within %s", s.limit)
+			}
+			f.loaded = len(f.results) > 0
+			f.text = fmt.Sprintf("the file did not finish within %s", s.limit)
+			results[group[0]] = f
+		}
+	}
+	return results, nil
 }
 
 // nodeRows keeps the tests the change adds or edits, plus any test whose result
 // says something: it differs between the sides or fails with the change.
-func nodeRows(file string, old, current []byte, before, after map[string]result, baseLoaded, changeLoaded bool) []row {
-	if !changeLoaded {
-		return []row{{test: file, base: map[bool]result{true: notRun, false: noBuild}[baseLoaded], change: failed}}
+func nodeRows(file string, old, current []byte, before, after *nodeFile) []row {
+	if !after.loaded {
+		item := row{test: file, base: noBuild, change: failed, edited: true, output: tail(after.text)}
+		if before.loaded {
+			item.base = notRun
+		}
+		return []row{item}
 	}
 	oldBlocks, newBlocks := nodeBlocks(old), nodeBlocks(current)
-	names := make([]string, 0, len(after))
-	for name := range after {
+	names := make([]string, 0, len(after.results))
+	for name := range after.results {
 		names = append(names, name)
 	}
-	for name := range before { // a test that only the base reports means it crashed with the change
-		if _, ok := after[name]; !ok {
+	for name := range before.results { // a test that only the base reports means it crashed with the change
+		if _, ok := after.results[name]; !ok {
 			if _, stillThere := newBlocks[name]; stillThere {
 				names = append(names, name)
 			}
@@ -98,9 +256,10 @@ func nodeRows(file string, old, current []byte, before, after map[string]result,
 	sort.Strings(names)
 	var rows []row
 	for _, name := range names {
-		item := row{test: file + ": " + name, base: before[name], change: after[name]}
-		if !baseLoaded {
-			item.base = noBuild
+		item := row{test: file + ": " + name, base: before.results[name], change: after.results[name],
+			output: after.output[name], baseOutput: before.output[name]}
+		if !before.loaded {
+			item.base, item.baseOutput = noBuild, tail(before.text)
 		}
 		if item.base == "" {
 			item.base = notRun
@@ -109,70 +268,10 @@ func nodeRows(file string, old, current []byte, before, after map[string]result,
 			item.change = notRun
 		}
 		block, literal := newBlocks[name]
-		edited := literal && block != oldBlocks[name]
-		if edited || item.change == failed || item.change == notRun || (item.base == failed && item.change == passed) {
+		item.edited = literal && block != oldBlocks[name]
+		if item.edited || item.change == failed || item.change == notRun || (item.base == failed && item.change == passed) {
 			rows = append(rows, item)
 		}
 	}
 	return rows
-}
-
-func proveNode(opts options, c change, s sides, files []string, r *report) error {
-	modules := filepath.Join(c.repo, "client", "runtime", "node_modules")
-	if _, err := os.Stat(modules); err != nil {
-		return fmt.Errorf("Node tests changed but %s is missing; run: cd client/runtime && npm ci", modules)
-	}
-	roots := map[string]string{}
-	for _, dir := range []string{s.baseDir, s.changeDir} {
-		if err := os.Symlink(modules, filepath.Join(dir, "client", "runtime", "node_modules")); err != nil && !os.IsExist(err) {
-			return err
-		}
-		// Each side builds its own bundles from its own sources.
-		cmd := exec.Command("go", "run", "./runtimetest/cmd/root")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			return fmt.Errorf("build the browser bundles for the %s side: %w\n%s", filepath.Base(dir), err, stderr.String())
-		}
-		roots[dir] = strings.TrimSpace(string(out))
-	}
-	test := func(dir, file string) (map[string]result, bool, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "node", "--test", "--test-reporter=tap", file)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOSX_BUILT_RUNTIME_ROOT="+roots[dir])
-		// Node's reporter would answer to a test runner above us.
-		cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, "NODE_TEST_CONTEXT=") })
-		out, err := cmd.Output()
-		if ctx.Err() != nil {
-			return nil, false, fmt.Errorf("node --test %s: no result within %s", file, opts.timeout)
-		}
-		results, loaded := parseTAP(out, file)
-		if err != nil && len(results) == 0 {
-			loaded = false
-		}
-		return results, loaded, nil
-	}
-	sort.Strings(files)
-	for _, file := range files {
-		after, changeLoaded, err := test(s.changeDir, file)
-		if err != nil {
-			return err
-		}
-		before, baseLoaded, err := test(s.baseDir, file)
-		if err != nil {
-			return err
-		}
-		if !baseLoaded {
-			r.notes = append(r.notes, fmt.Sprintf("`%s` does not load on the base.", file))
-		}
-		old, _ := c.before(file)
-		current, _ := c.after(file)
-		r.rows = append(r.rows, nodeRows(file, old, current, before, after, baseLoaded, changeLoaded)...)
-	}
-	return nil
 }

@@ -225,26 +225,26 @@ type Probe struct {
 	DragToRotate                                                                                          bool
 	PickSignalNamespace, EventSignalNamespace, CursorOutputSignal, SelectionInputSignal, GizmoInputSignal string
 
-	Scene                                                                                                                                            *Probe
-	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                         bool
-	PostEffects, PostFX                                                                                                                              json.RawMessage
-	HTML                                                                                                                                             json.RawMessage `json:"html"`
-	Scene3DRules                                                                                                                                     json.RawMessage `json:"scene3dRules"`
-	Scene3DBindings                                                                                                                                  json.RawMessage `json:"scene3dBindings"`
-	CSSUniforms                                                                                                                                      json.RawMessage `json:"cssUniforms"`
-	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                           bool
-	OffscreenWorker                                                                                                                                  bool
-	PreferWebGL                                                                                                                                      *bool
-	BackendCaps                                                                                                                                      *struct{ Capable []string }
-	Compression                                                                                                                                      Presence
-	ShaderWarmup                                                                                                                                     WarmupProbe // gate the opt-in warm-up and text atlas chunks
-	TextAtlases                                                                                                                                      Presence
-	XR                                                                                                                                               Presence // Props.XR gates the WebXR chunk
-	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes []Record
-	ComputeGraphs                                                                                                                                    []struct{ Enabled *bool }
-	Deformables                                                                                                                                      []struct{ Enabled *bool }
-	Animations                                                                                                                                       []Clip
-	Environment                                                                                                                                      struct {
+	Scene                                                                                                                                                    *Probe
+	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                                 bool
+	PostEffects, PostFX                                                                                                                                      json.RawMessage
+	HTML                                                                                                                                                     json.RawMessage `json:"html"`
+	Scene3DRules                                                                                                                                             json.RawMessage `json:"scene3dRules"`
+	Scene3DBindings                                                                                                                                          json.RawMessage `json:"scene3dBindings"`
+	CSSUniforms                                                                                                                                              json.RawMessage `json:"cssUniforms"`
+	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                                   bool
+	OffscreenWorker                                                                                                                                          bool
+	PreferWebGL                                                                                                                                              *bool
+	BackendCaps                                                                                                                                              *struct{ Capable []string }
+	Compression                                                                                                                                              Presence
+	ShaderWarmup                                                                                                                                             WarmupProbe // gate the opt-in warm-up and text atlas chunks
+	TextAtlases                                                                                                                                              Presence
+	XR                                                                                                                                                       Presence // Props.XR gates the WebXR chunk
+	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes, Labels []Record
+	ComputeGraphs                                                                                                                                            []struct{ Enabled *bool }
+	Deformables                                                                                                                                              []struct{ Enabled *bool }
+	Animations                                                                                                                                               []Clip
+	Environment                                                                                                                                              struct {
 		LazyFields
 		Optics            json.RawMessage `json:"optics"`
 		StudioIBL         json.RawMessage `json:"studioIBL"`

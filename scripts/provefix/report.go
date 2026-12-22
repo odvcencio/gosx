@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 type result string
@@ -13,73 +14,168 @@ const (
 	skipped result = "skip"
 	noBuild result = "does not build"
 	notRun  result = "did not run"
+	flaky   result = "flaky"
 )
 
 type row struct {
-	test         string
-	base, change result
+	test               string
+	base, change       result
+	edited, race       bool
+	output, baseOutput string // why it failed
+
+	pkg        *goPackage // how to run a Go test again
+	name, file string     // the Go test name, or the Node test file
+}
+
+// fixes reports whether the test shows the fix.
+func (r row) fixes() bool { return r.base == failed && r.change == passed }
+
+// confirm keeps a proof only when another run agrees with the first one.
+func (r *row) confirm(base, change result, output string) {
+	if !r.fixes() {
+		return
+	}
+	if base != failed && base != "" {
+		r.base = flaky
+	}
+	if change != passed {
+		r.change, r.output = flaky, output
+	}
+	if base == "" || change == "" {
+		r.change = notRun
+	}
+}
+
+type goneTest struct {
+	test, how, output string
+	red               bool
 }
 
 type report struct {
-	base, head string
-	rows       []row
-	notes      []string
+	base, head  string
+	nothing     string // why there is nothing to run
+	rows        []row
+	gone        []goneTest
+	notes       []string
+	existing    bool // no test changed, so the existing ones ran
+	checked     []string
+	browserLeft []string // commands for browser tests that could not run
+	browserLate []string // browser tests the budget left no time for
+	limit       time.Duration
 }
 
-// verdict applies the rule: every test passes with the change, and at least one
-// failed on the base. A test that does not build on the base counts only when
-// no test at all could run there, because it shows new code, not a fixed bug.
-func (r report) verdict() (string, bool) {
-	if len(r.rows) == 0 {
-		return "NO PROOF. The change adds or edits no test that can run here. Add a test that fails without the fix, " +
-			`or ask a maintainer for the label "no-regression-test".`, false
-	}
-	var broken []string
-	ran, proofs, unbuilt := 0, 0, 0
+func (r report) proven() bool {
 	for _, row := range r.rows {
-		switch row.change {
-		case failed, noBuild, notRun:
-			broken = append(broken, "`"+row.test+"`")
-		}
-		if row.base == passed || row.base == failed {
-			ran++
-		}
-		if row.change == passed && row.base == failed {
-			proofs++
-		}
-		if row.change == passed && row.base == noBuild {
-			unbuilt++
+		if row.fixes() {
+			return true
 		}
 	}
+	return false
+}
+
+const twoWays = `Two ways out: write a test that uses only what already exists on the base and fails there, or ask a maintainer ` +
+	`for the label "no-regression-test" and add the line "No regression test: <reason>" to the pull request text.`
+
+// verdict applies the rule: every test passes with the change, at least one
+// failed on the base, and no test that was red is removed or skipped. A test
+// that does not build on the base is no proof: it shows new code, not a bug.
+func (r report) verdict() (string, bool) {
+	if r.nothing != "" {
+		return r.nothing, true
+	}
+	var red, broken, late, unbuilt, unsteady []string
+	proofs := 0
+	for _, g := range r.gone {
+		if g.red {
+			red = append(red, "`"+cell(g.test)+"`")
+		}
+	}
+	for _, row := range r.rows {
+		name := "`" + cell(row.test) + "`"
+		switch {
+		case row.fixes():
+			proofs++
+		case row.base == flaky || row.change == flaky:
+			unsteady = append(unsteady, name)
+		case row.change == notRun:
+			late = append(late, name)
+		case (row.change == failed || row.change == noBuild) && (row.edited || row.base != failed):
+			broken = append(broken, name)
+		case row.base == noBuild && row.change == passed && row.edited:
+			unbuilt = append(unbuilt, name)
+		}
+	}
+	list := func(names []string) string { return strings.Join(names, ", ") }
 	switch {
+	case len(red) > 0:
+		return "NO PROOF. This change removes or skips a test that fails on the base: " + list(red) +
+			". Keep the test and change the code until it passes.", false
 	case len(broken) > 0:
-		return "NO PROOF. These tests do not pass with the change: " + strings.Join(broken, ", ") + ". Fix them first.", false
+		return "NO PROOF. These tests do not pass with the change: " + list(broken) + ". Their output is above. Fix them first.", false
+	case len(late) > 0:
+		return fmt.Sprintf("NO PROOF. These tests had no turn: %s. The run stopped early, at the limit of %s for each run or at a crash in an earlier test.",
+			list(late), r.limit), false
 	case proofs > 0:
 		return fmt.Sprintf("PROVEN. %d test(s) fail on the base and pass with the change.", proofs), true
-	case unbuilt > 0 && ran == 0:
-		return fmt.Sprintf("PROVEN BY COMPILE FAILURE ONLY. %d test(s) do not build on the base and no other new test could run there. "+
-			"This shows that the tests use new code, not that they catch a bug.", unbuilt), true
+	case len(r.browserLate) > 0:
+		return fmt.Sprintf("NO PROOF. These browser tests had no turn within the limit of %s for browser tests: %s. ", browserBudget,
+			list(r.browserLate)) + "A faster test can show the fix. " + twoWays, false
+	case len(unsteady) > 0:
+		return "NO PROOF. These tests are flaky: they did not give the same result on every run: " + list(unsteady) +
+			". Make each fail on every run of the base and pass on every run with the change.", false
+	case len(unbuilt) > 0:
+		return "NO PROOF. These tests do not build or load on the base, so they do not show the bug: " + list(unbuilt) + ". " + twoWays, false
+	case r.existing:
+		where := "no package with tests holds the changed code"
+		if len(r.checked) > 0 {
+			where = "no existing test of " + list(r.checked) + " went from fail to pass"
+		}
+		return "NO PROOF. The change edits product code but no test changed, and " + where +
+			". Add a test that fails without the fix. " + twoWays, false
+	case len(r.rows) == 0:
+		return "NO PROOF. No test that the change adds or edits gave a proof here. Add a test that fails without the fix. " + twoWays, false
 	}
-	return "NO PROOF. No test failed on the base. Add a test that calls the old behaviour and fails without the fix, " +
-		`or ask a maintainer for the label "no-regression-test".`, false
+	return "NO PROOF. No test failed on the base. Add a test that calls the old behaviour and fails without the fix. " + twoWays, false
 }
 
 func cell(s string) string {
 	return strings.NewReplacer("|", `\|`, "`", "'", "\n", " ").Replace(s)
 }
 
+// block shows test output as text that cannot end its own block.
+func block(b *strings.Builder, title, output string) {
+	if output != "" {
+		fmt.Fprintf(b, "%s\n\n~~~text\n%s\n~~~\n\n", title, strings.ReplaceAll(output, "~~~", "~ ~ ~"))
+	}
+}
+
 func (r report) markdown() string {
 	var b strings.Builder
+	verdict, _ := r.verdict()
+	if r.nothing != "" {
+		return "provefix: " + verdict + "\n"
+	}
 	head := "the working tree"
 	if r.head != "" {
 		head = "`" + short(r.head) + "`"
 	}
 	fmt.Fprintf(&b, "### Proof that the change does what it says\n\nBase `%s`, change %s.\n\n", short(r.base), head)
+	for _, g := range r.gone {
+		on := ""
+		if g.red {
+			on = ", which fails on the base"
+		}
+		fmt.Fprintf(&b, "**The change %s `%s`%s.**\n\n", g.how, cell(g.test), on)
+	}
 	if len(r.rows) > 0 {
 		b.WriteString("| Test | Base | Change |\n|---|---|---|\n")
 		var both []string
 		for _, row := range r.rows {
-			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", cell(row.test), row.base, row.change)
+			with := ""
+			if row.race {
+				with = " (with -race)"
+			}
+			fmt.Fprintf(&b, "| `%s`%s | %s | %s |\n", cell(row.test), with, row.base, row.change)
 			if row.base == passed && row.change == passed {
 				both = append(both, "`"+cell(row.test)+"`")
 			}
@@ -95,7 +191,19 @@ func (r report) markdown() string {
 	if len(r.notes) > 0 {
 		b.WriteString("\n")
 	}
-	verdict, _ := r.verdict()
+	for _, g := range r.gone {
+		if g.red {
+			block(&b, "`"+cell(g.test)+"` on the base:", g.output)
+		}
+	}
+	for _, row := range r.rows {
+		switch {
+		case row.change == failed || row.change == flaky || row.change == noBuild:
+			block(&b, "`"+cell(row.test)+"` with the change:", row.output)
+		case row.fixes():
+			block(&b, "`"+cell(row.test)+"` on the base, which should be the bug:", row.baseOutput)
+		}
+	}
 	fmt.Fprintf(&b, "%s\n", verdict)
 	return b.String()
 }

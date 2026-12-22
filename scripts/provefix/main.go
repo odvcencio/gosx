@@ -1,16 +1,16 @@
 // Command provefix shows that a change does what it says. It runs the tests a
-// change adds or edits against the base code and against the change, and needs
-// at least one of them to fail on the base and all of them to pass with the
-// change. It prints a Markdown table for the pull request.
+// change adds or edits on a checkout of the base commit and on a checkout of the
+// change, and needs at least one of them to fail on the base and all of them to
+// pass with the change. It prints a Markdown table for the pull request.
 //
 //	go run ./scripts/provefix -base origin/main
 //	go run ./scripts/provefix -base <commit>^ -head <commit>
-//	go run ./scripts/provefix -event "$GITHUB_EVENT_PATH"
+//	go run ./scripts/provefix -event "$GITHUB_EVENT_PATH" -head <commit>
 //
 // Without -head the change is the working tree, uncommitted files included.
-// With -event it reads a pull request event: it runs only when the title starts
-// with "fix", and the label "no-regression-test" waives the proof if the pull
-// request text gives a reason.
+// With -event it reads a pull request event: it runs only when the title says
+// that it is a fix, and the label "no-regression-test" waives the proof if the
+// pull request text gives a reason.
 //
 // Exit 0: proven, waived or not needed. Exit 1: no proof. Exit 2: could not run.
 package main
@@ -29,7 +29,7 @@ import (
 const waiverLabel = "no-regression-test"
 
 var (
-	fixTitle     = regexp.MustCompile(`(?i)^fix\b`)
+	fixTitle     = regexp.MustCompile(`(?i)^\s*[\[(]?\s*(?:fix(?:es|ed)?|bug[ -]?fix|hotfix)\b`)
 	htmlComment  = regexp.MustCompile(`(?s)<!--.*?-->`)
 	waiverReason = regexp.MustCompile(`(?im)^[\s>*-]*no regression test:[ \t]*(.*)$`)
 )
@@ -64,9 +64,19 @@ func main() {
 
 	code, err := run(opts, eventPath, os.Stdout)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "provefix:", err)
+		fmt.Fprintln(os.Stderr, "provefix:", safe(err.Error()))
 	}
 	os.Exit(code)
+}
+
+// safe keeps text from the pull request and from its tests from reaching the
+// CI runner as a command.
+func safe(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	for strings.Contains(s, "::") {
+		s = strings.ReplaceAll(s, "::", ": :")
+	}
+	return strings.ReplaceAll(s, "##[", "## [")
 }
 
 func run(opts options, eventPath string, out io.Writer) (int, error) {
@@ -80,7 +90,7 @@ func run(opts options, eventPath string, out io.Writer) (int, error) {
 			return 2, fmt.Errorf("read event: %w", err)
 		}
 		if done, code, message := gate(ev); done {
-			fmt.Fprintln(out, message)
+			fmt.Fprintln(out, safe(message))
 			return code, nil
 		}
 		if opts.base == "" {
@@ -94,7 +104,7 @@ func run(opts options, eventPath string, out io.Writer) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	text := report.markdown()
+	text := safe(report.markdown())
 	fmt.Fprint(out, text)
 	if summary := os.Getenv("GITHUB_STEP_SUMMARY"); summary != "" {
 		f, err := os.OpenFile(summary, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -114,7 +124,7 @@ func run(opts options, eventPath string, out io.Writer) (int, error) {
 func gate(ev event) (done bool, code int, message string) {
 	pr := ev.PullRequest
 	if !fixTitle.MatchString(pr.Title) {
-		return true, 0, `provefix: the title does not start with "fix"; nothing to prove.`
+		return true, 0, `provefix: the title does not say that this is a fix, so no proof is asked for. If it fixes a bug, start the title with "fix:".`
 	}
 	for _, label := range pr.Labels {
 		if label.Name != waiverLabel {

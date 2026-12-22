@@ -287,7 +287,7 @@ test-api:
 
 # test-static keeps new staticcheck findings and dead code out. STATIC_BASE is
 # the base commit: the baseline may not grow past it.
-STATIC_BASE ?=
+STATIC_BASE ?= $(shell git merge-base HEAD origin/main 2>/dev/null)
 .PHONY: test-static test-static-update
 test-static:
 	GOWORK=off $(GO) test -count=1 ./scripts/staticgate

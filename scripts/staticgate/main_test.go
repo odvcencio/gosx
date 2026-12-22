@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,15 +12,15 @@ import (
 )
 
 func at(file, message string, line int) finding {
-	return finding{entry: entry{file, "U1000", message}, line: line}
+	return finding{entry: entry{path.Dir(file), "U1000", message}, file: file, line: line}
 }
 
 func TestCompareIgnoresLinesAndCountsDuplicates(t *testing.T) {
-	known := []entry{{"a.go", "U1000", "x is unused"}, {"a.go", "U1000", "gone is unused"}}
-	found := []finding{at("a.go", "x is unused", 40), at("a.go", "x is unused", 90), at("b.go", "x is unused", 1)}
+	known := []entry{{"a", "U1000", "x is unused"}, {"a", "U1000", "gone is unused"}}
+	found := []finding{at("a/a.go", "x is unused", 40), at("a/b.go", "x is unused", 90), at("b/b.go", "x is unused", 1)}
 	added, stale, kept := compare(found, known)
-	if len(added) != 2 || added[0].file != "a.go" || added[1].file != "b.go" {
-		t.Errorf("added = %v, want the second a.go finding and b.go", added)
+	if len(added) != 2 || added[0].file != "a/b.go" || added[1].file != "b/b.go" {
+		t.Errorf("added = %v, want the second finding in a and the one in b", added)
 	}
 	if !slices.Equal(stale, known[1:]) || !slices.Equal(kept, known[:1]) {
 		t.Errorf("stale = %v, kept = %v", stale, kept)
@@ -44,12 +45,25 @@ func TestBaselineRoundTripKeepsNotes(t *testing.T) {
 	}
 }
 
-func TestGrewFollowsRenames(t *testing.T) {
-	before := []entry{{"old.go", "U1000", "x is unused"}}
-	current := []entry{{"new.go", "U1000", "x is unused"}, {"new.go", "U1000", "y is unused"}}
-	got := grew(current, before, renames([]byte("M\x00other.go\x00R087\x00old.go\x00new.go\x00A\x00z.go\x00")))
+func TestGrewFollowsMovedFolders(t *testing.T) {
+	before := []entry{{"old", "U1000", "x is unused"}}
+	current := []entry{{"new", "U1000", "x is unused"}, {"new", "U1000", "y is unused"}}
+	moves := folderMoves(renames([]byte("M\x00other.go\x00R087\x00old/a.go\x00new/a.go\x00A\x00z.go\x00")))
+	got := grew(current, before, moves)
 	if !slices.Equal(got, current[1:]) {
 		t.Errorf("grew = %v", got)
+	}
+}
+
+// The list and the markers in this repository must agree.
+func TestGeneratedListMatchesTheRepository(t *testing.T) {
+	t.Chdir("../..")
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSources(root); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -59,7 +73,7 @@ func TestParseFindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := finding{entry{"mod/p/a.go", "SA1019", "deprecated: use y"}, 3, 2}
+		want := finding{entry{"mod/p", "SA1019", "deprecated: use y"}, "mod/p/a.go", 3, 2}
 		if len(found) != 1 || found[0] != want {
 			t.Errorf("%s: found = %v", file, found)
 		}
@@ -76,7 +90,7 @@ func TestUncoveredSelectsPackagesWithOtherFiles(t *testing.T) {
 
 func TestReportSaysWhatToDo(t *testing.T) {
 	var out bytes.Buffer
-	report(&out, []finding{at("a.go", "x is unused", 7)}, []entry{{"b.go", "S1000", "m"}}, []entry{{"c.go", "S1000", "m"}})
+	report(&out, []finding{at("a.go", "x is unused", 7)}, []entry{{"b", "S1000", "m"}}, []entry{{"c", "S1000", "m"}})
 	for _, want := range []string{"a.go:7:", "//lint:ignore", "make test-static-update", "may only remove"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report does not say %q:\n%s", want, out.String())
@@ -107,16 +121,16 @@ func TestGrowthComparesWithTheBaseCommit(t *testing.T) {
 	git("init", "-q")
 	git("commit", "-q", "--allow-empty", "-m", "before the gate")
 	write(old)
-	if got, err := growth(io.Discard, "HEAD", []entry{old}); err != nil || got != nil {
+	if got, err := growth(io.Discard, "HEAD", []entry{old}, nil, nil); err != nil || got != nil {
 		t.Errorf("base without a baseline: got %v, %v", got, err)
 	}
 	git("add", ".")
 	git("commit", "-q", "-m", "gate")
-	got, err := growth(io.Discard, "HEAD", []entry{old, added})
+	got, err := growth(io.Discard, "HEAD", []entry{old, added}, nil, nil)
 	if err != nil || !slices.Equal(got, []entry{added}) {
 		t.Errorf("got %v, %v, want the added entry", got, err)
 	}
-	if _, err := growth(io.Discard, "0000000000000000000000000000000000000000", nil); err == nil {
+	if _, err := growth(io.Discard, "0000000000000000000000000000000000000000", nil, nil, nil); err == nil {
 		t.Error("an unknown base commit was accepted")
 	}
 }

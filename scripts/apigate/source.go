@@ -15,18 +15,37 @@ import (
 type symbol struct {
 	documented bool
 	pos        string // file:line, relative to the tree
+
+	// What apidiff does not compare. A list holds one item for each different
+	// declaration, because build tags allow several.
+	params     [][]string // type parameter constraints of a function or type
+	iface      []string   // type set and methods of an interface type
+	constraint bool       // the interface can only constrain a type parameter
+	isType     bool
+	alias      bool
 }
 
 type sourcePkg struct {
-	ignored bool // a command or an example: nothing can rely on importing it
+	ignored bool   // a command or an example: nothing can rely on importing it
+	module  string // folder of the nested module that holds it, if any
+	name    string
 	symbols map[string]symbol
+	tags    map[string][]string // exported struct fields, by "Type.Field"
+	refs    map[string][]string // the types a declaration shows its callers, as "folder.Name"
 }
 
-// scan reads the exported declarations of every package of the module at root,
-// from all files whatever their build tags.
+type sourceFile struct {
+	dir, rel string
+	ast      *ast.File
+}
+
+// scan reads the declarations of every package of the module at root and of its
+// nested modules, from all files whatever their build tags.
 func scan(root string) (map[string]*sourcePkg, error) {
 	pkgs := map[string]*sourcePkg{}
 	fset := token.NewFileSet()
+	module, _ := modulePath(root)
+	var files []sourceFile
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -36,12 +55,16 @@ func scan(root string) (map[string]*sourcePkg, error) {
 			if path == root {
 				return nil
 			}
-			if name == "internal" || name == "testdata" || name == "vendor" || name == "node_modules" ||
+			if name == "testdata" || name == "vendor" || name == "node_modules" ||
 				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
 				return filepath.SkipDir
 			}
 			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-				return filepath.SkipDir // another module
+				// Only a module at its import path is part of this one.
+				rel, err := filepath.Rel(root, path)
+				if nested, _ := modulePath(path); err != nil || nested != module+"/"+filepath.ToSlash(rel) {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
@@ -62,30 +85,37 @@ func scan(root string) (map[string]*sourcePkg, error) {
 		if err != nil {
 			return err
 		}
+		rel = filepath.ToSlash(rel)
 		dir := filepath.ToSlash(filepath.Dir(rel))
-		p := pkgs[dir]
-		if p == nil {
-			p = &sourcePkg{symbols: map[string]symbol{}}
-			pkgs[dir] = p
+		if pkgs[dir] == nil {
+			pkgs[dir] = &sourcePkg{ignored: true, symbols: map[string]symbol{}, tags: map[string][]string{}, refs: map[string][]string{}}
 		}
+		// A main file beside library files is a generator or a tool; it says
+		// nothing about the library.
 		if file.Name.Name == "main" || dir == "examples" || strings.HasPrefix(dir, "examples/") {
-			p.ignored = true
 			return nil
 		}
-		add := func(name string, at token.Pos, documented bool) {
-			s, ok := p.symbols[name]
-			if !ok {
-				s.pos = fmt.Sprintf("%s:%d", filepath.ToSlash(rel), fset.Position(at).Line)
-			}
-			s.documented = s.documented || documented
-			p.symbols[name] = s
-		}
-		for _, decl := range file.Decls {
-			declare(decl, add)
-		}
+		pkgs[dir].ignored = false
+		pkgs[dir].name = file.Name.Name
+		files = append(files, sourceFile{dir, rel, file})
 		return nil
 	})
-	return pkgs, err
+	if err != nil {
+		return nil, err
+	}
+	for dir, p := range pkgs {
+		for m := dir; m != "."; m = filepath.ToSlash(filepath.Dir(m)) {
+			if _, err := os.Stat(filepath.Join(root, m, "go.mod")); err == nil {
+				p.module = m
+				break
+			}
+		}
+	}
+	decls := newDecls(fset, module, pkgs, files)
+	for _, f := range files {
+		decls.file(f)
+	}
+	return pkgs, nil
 }
 
 func rawText(g *ast.CommentGroup) string {
@@ -94,39 +124,6 @@ func rawText(g *ast.CommentGroup) string {
 		b.WriteString(c.Text + "\n")
 	}
 	return b.String()
-}
-
-func declare(decl ast.Decl, add func(string, token.Pos, bool)) {
-	switch d := decl.(type) {
-	case *ast.FuncDecl:
-		if !d.Name.IsExported() {
-			return
-		}
-		name := d.Name.Name
-		if d.Recv != nil && len(d.Recv.List) == 1 {
-			recv := receiver(d.Recv.List[0].Type)
-			if !ast.IsExported(recv) {
-				return
-			}
-			name = recv + "." + name
-		}
-		add(name, d.Pos(), hasDoc(d.Doc))
-	case *ast.GenDecl:
-		for _, spec := range d.Specs {
-			switch s := spec.(type) {
-			case *ast.TypeSpec:
-				if s.Name.IsExported() {
-					add(s.Name.Name, s.Pos(), hasDoc(s.Doc) || hasDoc(d.Doc))
-				}
-			case *ast.ValueSpec:
-				for _, n := range s.Names {
-					if n.IsExported() {
-						add(n.Name, n.Pos(), hasDoc(s.Doc) || hasDoc(d.Doc) || hasDoc(s.Comment))
-					}
-				}
-			}
-		}
-	}
 }
 
 // hasDoc ignores groups that hold only directives such as //go:noinline.

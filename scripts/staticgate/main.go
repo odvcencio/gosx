@@ -1,23 +1,27 @@
 // Command staticgate runs a pinned staticcheck over every module in the
 // repository and compares the findings with baseline.txt. A finding that is not
 // in the baseline fails, and so does a baseline entry that no longer matches, so
-// the list of accepted findings can only shrink.
+// the list of accepted findings can only shrink. It also refuses the two ways to
+// hide every finding in a file: //lint:file-ignore, and a "Code generated" line
+// in a file that generated.txt does not list.
 //
 // Usage, from the repository root:
 //
 //	go run ./scripts/staticgate [-base commit]   check
-//	go run ./scripts/staticgate -update          drop entries that are fixed
+//	go run ./scripts/staticgate -update          drop entries that are fixed, move renamed ones
 //	go run ./scripts/staticgate -rewrite         accept every finding (tool upgrades)
 package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +37,9 @@ const (
 )
 
 // target is one build configuration. Every target but the first analyzes only
-// the packages that have files the first one does not compile.
+// the packages that have files the first one does not compile. A TinyGo target
+// analyzes only those with files that no earlier target compiled: TinyGo builds
+// only the browser runtime, so other packages need not type-check with its tag.
 type target struct {
 	name, goos, goarch, tags string
 }
@@ -44,6 +50,16 @@ var targets = []target{
 	{name: "wasm", goos: "js", goarch: "wasm"},
 	{name: "windows", goos: "windows", goarch: "amd64"},
 	{name: "darwin", goos: "darwin", goarch: "arm64"},
+	// The tag sets of the browser runtimes that cmd/gosx/build.go builds, with
+	// the standard compiler and with TinyGo.
+	{name: "core", goos: "js", goarch: "wasm", tags: "gosx_tiny_runtime gosx_runtime_core"},
+	{name: "engine", goos: "js", goarch: "wasm", tags: "gosx_tiny_runtime gosx_runtime_engine"},
+	{name: "collab", goos: "js", goarch: "wasm", tags: "gosx_runtime_collab"},
+	{name: "islands", goos: "js", goarch: "wasm", tags: "gosx_tiny_runtime gosx_tiny_islands_only"},
+	{name: "tinygo", goos: "js", goarch: "wasm", tags: "tinygo"},
+	{name: "tinygo core", goos: "js", goarch: "wasm", tags: "tinygo gosx_tiny_runtime gosx_runtime_core"},
+	{name: "tinygo engine", goos: "js", goarch: "wasm", tags: "tinygo gosx_tiny_runtime gosx_runtime_engine"},
+	{name: "tinygo islands", goos: "js", goarch: "wasm", tags: "tinygo gosx_tiny_islands_only"},
 }
 
 func main() {
@@ -67,18 +83,26 @@ func run(w io.Writer, base string, update, rewrite bool) error {
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return err
 	}
+	if err := checkSources(root); err != nil {
+		return err
+	}
 	found, err := analyze(root)
 	if err != nil {
 		return err
 	}
-	var broken []string
+	var unread []string
 	for _, f := range found {
 		if f.check == "compile" {
-			broken = append(broken, f.message)
+			at := ""
+			// A type error carries its position in the message instead.
+			if f.file != "" {
+				at = fmt.Sprintf("%s:%d:%d: ", f.file, f.line, f.column)
+			}
+			unread = append(unread, "  "+at+f.message)
 		}
 	}
-	if len(broken) > 0 {
-		return fmt.Errorf("the code does not type-check, fix this first:\n%s", strings.Join(broken, "\n"))
+	if len(unread) > 0 {
+		return fmt.Errorf("staticcheck could not read this code, fix this first:\n%s", strings.Join(unread, "\n"))
 	}
 	old, err := os.ReadFile(baselinePath)
 	if err != nil && !(rewrite && errors.Is(err, fs.ErrNotExist)) {
@@ -93,25 +117,73 @@ func run(w io.Writer, base string, update, rewrite bool) error {
 	}
 
 	added, stale, kept := compare(found, known.entries)
+	var moves map[[2]string]bool
+	if len(added)+len(stale) > 0 || base != "" {
+		if moves, err = movedSince(cmp.Or(base, "HEAD")); err != nil {
+			return err
+		}
+	}
+	// A finding that moved with its file is not new, but the baseline must name
+	// its new folder, or the next change fails.
+	moved, _ := follow(stale, accept(added), moves)
+	for _, m := range moved {
+		i := slices.IndexFunc(added, func(f finding) bool { return f.entry == m.to })
+		added = slices.Delete(added, i, i+1)
+		stale = slices.Delete(stale, slices.Index(stale, m.from), slices.Index(stale, m.from)+1)
+		if note := known.notes[m.from]; note != "" {
+			known.notes[m.to] = note
+		}
+	}
 	if update {
+		for _, m := range moved {
+			kept = append(kept, m.to)
+		}
 		if err := os.WriteFile(baselinePath, formatBaseline(kept, known.notes), 0o644); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "removed %d fixed entries from %s\n", len(stale), baselinePath)
-		stale, known.entries = nil, kept
+		fmt.Fprintf(w, "removed %d fixed entries from %s, moved %d\n", len(stale), baselinePath, len(moved))
+		stale, moved, known.entries = nil, nil, kept
 	}
 	var grown []entry
 	if base != "" {
-		if grown, err = growth(w, base, known.entries); err != nil {
+		if grown, err = growth(w, base, known.entries, found, moves); err != nil {
 			return err
 		}
 	}
 	report(w, added, stale, grown)
-	if len(added)+len(stale)+len(grown) > 0 {
+	reportMoves(w, moved)
+	if len(added)+len(stale)+len(grown)+len(moved) > 0 {
 		return errFailed
 	}
 	fmt.Fprintf(w, "staticgate: ok, %d accepted findings remain in %s\n", len(known.entries), baselinePath)
 	return nil
+}
+
+func reportMoves(w io.Writer, moved []move) {
+	if len(moved) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "%d accepted findings moved with their files. Change the folder in %s, or run `make test-static-update`:\n",
+		len(moved), baselinePath)
+	for _, m := range moved {
+		fmt.Fprintf(w, "  %s -> %s: %s (%s)\n", m.from.dir, m.to.dir, m.to.message, m.to.check)
+	}
+}
+
+// movedSince returns the folders that files moved between since the commit.
+func movedSince(commit string) (map[[2]string]bool, error) {
+	// A repository without a commit has moved nothing.
+	if _, err := output("git", "rev-parse", "-q", "--verify", "HEAD"); err != nil {
+		return nil, nil
+	}
+	if _, err := output("git", "cat-file", "-e", commit+"^{commit}"); err != nil {
+		return nil, fmt.Errorf("base commit %s is not in this clone, fetch it first: %w", commit, err)
+	}
+	diff, err := output("git", "diff", "--name-status", "-M", "-z", commit, "--")
+	if err != nil {
+		return nil, err
+	}
+	return folderMoves(renames(diff)), nil
 }
 
 func report(w io.Writer, added []finding, stale, grown []entry) {
@@ -127,21 +199,21 @@ func report(w io.Writer, added []finding, stale, grown []entry) {
 	if len(stale) > 0 {
 		fmt.Fprintf(w, "%d baseline entries no longer match:\n", len(stale))
 		for _, e := range stale {
-			fmt.Fprintf(w, "  %s: %s (%s)\n", e.file, e.message, e.check)
+			fmt.Fprintf(w, "  %s: %s (%s)\n", e.dir, e.message, e.check)
 		}
 		fmt.Fprintf(w, "If you fixed them, run `make test-static-update` and commit %s.\n", baselinePath)
 	}
 	if len(grown) > 0 {
 		fmt.Fprintf(w, "%d entries were added to %s:\n", len(grown), baselinePath)
 		for _, e := range grown {
-			fmt.Fprintf(w, "  %s: %s (%s)\n", e.file, e.message, e.check)
+			fmt.Fprintf(w, "  %s: %s (%s)\n", e.dir, e.message, e.check)
 		}
 		fmt.Fprintf(w, "A change may only remove entries. Fix the finding and remove the line.\n")
 	}
 }
 
 // growth returns the entries that the base commit's baseline does not allow.
-func growth(w io.Writer, base string, current []entry) ([]entry, error) {
+func growth(w io.Writer, base string, current []entry, found []finding, moves map[[2]string]bool) ([]entry, error) {
 	if _, err := output("git", "cat-file", "-e", base+"^{commit}"); err != nil {
 		return nil, fmt.Errorf("base commit %s is not in this clone, fetch it first: %w", base, err)
 	}
@@ -161,15 +233,51 @@ func growth(w io.Writer, base string, current []entry) ([]entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("baseline at %s: %w", base, err)
 	}
-	if before.version != version {
-		fmt.Fprintf(w, "staticgate: staticcheck changed from %s to %s, so the baseline may grow\n", before.version, version)
-		return nil, nil
+	grown := grew(current, before.entries, moves)
+	if before.version == version {
+		return grown, nil
 	}
-	diff, err := output("git", "diff", "--name-status", "-M", "-z", base, "--")
+	fmt.Fprintf(w, "staticgate: staticcheck changed from %s to %s, so the baseline may grow, "+
+		"but not by findings in files this change adds or edits. %d entries are new:\n", before.version, version, len(grown))
+	for _, e := range grown {
+		fmt.Fprintf(w, "  %s: %s (%s)\n", e.dir, e.message, e.check)
+	}
+	edited, err := editedSince(base)
 	if err != nil {
 		return nil, err
 	}
-	return grew(current, before.entries, renames(diff)), nil
+	return fromEdits(grown, current, before.entries, found, edited), nil
+}
+
+// editedSince returns the files that were added or changed since the commit. A
+// file that was only renamed is not one of them.
+func editedSince(commit string) (map[string]bool, error) {
+	changed, err := output("git", "diff", "--numstat", "--no-renames", "-z", commit, "--")
+	if err != nil {
+		return nil, err
+	}
+	renamed, err := output("git", "diff", "--name-status", "-M100%", "-z", commit, "--")
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := output("git", "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	edited := map[string]bool{}
+	for _, line := range strings.Split(string(changed), "\x00") {
+		if fields := strings.SplitN(line, "\t", 3); len(fields) == 3 {
+			edited[fields[2]] = true
+		}
+	}
+	for _, name := range strings.Split(string(untracked), "\x00") {
+		edited[name] = true
+	}
+	// renames pairs old with new only for identical contents here.
+	for _, to := range renames(renamed) {
+		delete(edited, to)
+	}
+	return edited, nil
 }
 
 // analyze returns the merged findings of every target in every module.
@@ -196,19 +304,24 @@ func analyze(root string) ([]finding, error) {
 	for i, dir := range modules {
 		var results []string
 		var covered map[string]bool
+		seen := map[string]bool{}
 		for _, t := range targets {
 			files, err := list(dir, t)
 			if err != nil {
 				return nil, err
 			}
-			pkgs := uncovered(files, covered)
-			if covered == nil {
-				covered = map[string]bool{}
-				for _, names := range files {
-					for _, name := range names {
-						covered[name] = true
-					}
+			known := covered
+			if strings.HasPrefix(t.tags, "tinygo") {
+				known = seen
+			}
+			pkgs := uncovered(files, known)
+			for _, names := range files {
+				for _, name := range names {
+					seen[name] = true
 				}
+			}
+			if covered == nil {
+				covered = maps.Clone(seen)
 			}
 			if len(pkgs) == 0 {
 				continue

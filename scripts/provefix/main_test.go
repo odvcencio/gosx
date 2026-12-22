@@ -86,7 +86,7 @@ func TestFailingWithTheChangeIsNoProof(t *testing.T) {
 func TestNoTestIsNoProof(t *testing.T) {
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum})
-	check(t, repo, 1, "adds or edits no test")
+	check(t, repo, 1, "no test changed", "no-regression-test")
 }
 
 const newSymbolTest = `package sum
@@ -103,14 +103,11 @@ func TestDouble(t *testing.T) {
 }
 `
 
-func TestCompileFailureCountsOnlyWhenNothingElseRan(t *testing.T) {
+// A behavioural test beside a test of a new symbol still runs on the base, and it decides.
+func TestCompileFailureBesideOtherTests(t *testing.T) {
 	repo, write := fixture(t)
 	write(map[string]string{"sum/double.go": "package sum\n\nfunc Double(a int) int { return 2 * a }\n",
-		"sum/double_test.go": newSymbolTest})
-	check(t, repo, 0, "| `sum.TestDouble` | does not build | pass |", "PROVEN BY COMPILE FAILURE ONLY")
-
-	// A behavioural test beside it must still run on the base, and it decides.
-	write(map[string]string{"sum/sum.go": fixedSum,
+		"sum/double_test.go": newSymbolTest, "sum/sum.go": fixedSum,
 		"sum/add_test.go": strings.Replace(addTest, "Add(2, 3) != 5", "Add(0, 0) != 0", 1)})
 	check(t, repo, 1, "| `sum.TestAdd` | pass | pass |", "| `sum.TestDouble` | does not build | pass |", "NO PROOF")
 	write(map[string]string{"sum/add_test.go": addTest})
@@ -134,9 +131,9 @@ func TestOnlyEditedTestsAreRows(t *testing.T) {
 	}
 }
 
-// A file that is not Go sends both sides to copies; the base copy must hold the
-// base version of a file a test reads at run time.
-func TestCopiesPutBackFilesReadAtRunTime(t *testing.T) {
+// The base checkout must hold the base version of a file a test reads at run
+// time.
+func TestBaseHoldsFilesReadAtRunTime(t *testing.T) {
 	repo, write := fixture(t)
 	write(map[string]string{"sum/greeting.txt": "hello\n", "sum/read_test.go": `package sum
 
@@ -158,16 +155,21 @@ func TestGreeting(t *testing.T) {
 func TestNodeRows(t *testing.T) {
 	old := []byte("test(\"kept\", () => {});\n")
 	now := []byte("test(\"kept\", () => {});\ntest(\"new one\", () => {});\ntest('only passes', () => {});\n")
-	before, loaded := parseTAP([]byte("ok 1 - kept\nnot ok 2 - new one\n    ok 1 - sub\nok 3 - only passes\n"), "client/js/a.test.ts")
-	after, _ := parseTAP([]byte("ok 1 - kept\nok 2 - new one\nok 3 - only passes\n"), "client/js/a.test.ts")
-	rows := nodeRows("client/js/a.test.ts", old, now, before, after, loaded, true)
-	r := report{rows: rows}
-	got := r.markdown()
+	files := []string{"client/js/a.test.ts"}
+	side := func(second string) *nodeFile {
+		var out []byte
+		for _, event := range [][2]string{{"kept", "pass"}, {"new one", second}, {"only passes", "pass"}} {
+			out = append(out, `{"kind":"`+event[1]+`","file":"/x/client/js/a.test.ts","name":"`+event[0]+`","nesting":0}`+"\n"...)
+		}
+		return parseNode(out, "/x", files)[files[0]]
+	}
+	rows := nodeRows(files[0], old, now, side("fail"), side("pass"))
+	got := report{rows: rows}.markdown()
 	if len(rows) != 2 || !strings.Contains(got, "new one` | fail | pass") || !strings.Contains(got, "PROVEN. 1 test(s)") {
 		t.Fatalf("rows %v\n%s", rows, got)
 	}
-	_, loaded = parseTAP([]byte("not ok 1 - client/js/a.test.ts\n"), "client/js/a.test.ts")
-	if loaded {
+	broken := `{"kind":"fail","file":"/x/client/js/a.test.ts","name":"client/js/a.test.ts","nesting":0}`
+	if parseNode([]byte(broken), "/x", files)[files[0]].loaded {
 		t.Fatal("a file that cannot load must be reported")
 	}
 }
@@ -203,17 +205,20 @@ func TestEventGate(t *testing.T) {
 	}
 }
 
-func TestDropFuncsKeepsTheRestOfTheFile(t *testing.T) {
+func TestDropDeclsKeepsTheRestOfTheFile(t *testing.T) {
 	src := []byte(newSymbolTest + "\nfunc TestKept(t *testing.T) {}\n")
-	out, names := dropFuncs(src, []int{9})
+	out, names := dropDecls(src, []int{9})
 	if len(names) != 1 || names[0] != "TestDouble" {
 		t.Fatal(names)
 	}
-	got := string(out)
-	if !strings.Contains(got, "TestKept") || strings.Contains(got, "Double") || strings.Contains(got, `"strconv"`) {
+	if got := string(out); !strings.Contains(got, "TestKept") || strings.Contains(got, "Double") {
 		t.Fatalf("got:\n%s", got)
 	}
-	if rest, _ := dropFuncs(src, []int{4}); rest != nil {
-		t.Fatal("an error outside a test must drop the whole file")
+	// The compiler then names the import that nothing uses.
+	if out, _ = dropDecls(out, []int{4}); strings.Contains(string(out), `"strconv"`) || !strings.Contains(string(out), `"testing"`) {
+		t.Fatalf("got:\n%s", out)
+	}
+	if rest, _ := dropDecls(src, []int{1}); rest != nil {
+		t.Fatal("an error outside every declaration must drop the whole file")
 	}
 }

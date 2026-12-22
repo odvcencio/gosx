@@ -2,7 +2,7 @@
   type SceneSelenaIBLTextures = { active: boolean; radiance?: { view: unknown }; irradiance?: { view: unknown }; brdfLUT?: { view: unknown } };
   type SceneSelenaTextureBindingContext = {
     device: Parameters<typeof wgpuLoadTexture>[0]; textureCache: Parameters<typeof wgpuLoadTexture>[2]; iblResources: SceneSelenaIBLTextures;
-    placeholderCubeView: unknown; placeholderView: unknown; placeholderDepthView?: unknown; placeholderDepthTexture?: { destroy: () => void };
+    placeholderCubeView: unknown; placeholderView: unknown; placeholderDepthView?: unknown; ownedTextures?: unknown[];
     envMapSampler: unknown; linearSampler: unknown; nearestSampler?: unknown; frame?: any;
     liveView: (material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor) => unknown;
     url: (material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor, index: number) => string;
@@ -20,11 +20,6 @@
     return "";
   }
 
-  // Destroy the owned depth placeholder when its renderer context is disposed.
-  function sceneWebGPUDestroySelenaTexturePlaceholders(context: SceneSelenaTextureBindingContext) {
-    if (context.placeholderDepthTexture) context.placeholderDepthTexture.destroy();
-    context.placeholderDepthTexture = context.placeholderDepthView = undefined;
-  }
   function sceneWebGPUAppendSelenaTextures(context: SceneSelenaTextureBindingContext, material: SceneSelenaTextureMaterial, textures: SceneSelenaTextureDescriptor[], entries: { binding: number; resource: unknown }[], cacheViews: unknown[]) {
     const { device, textureCache, iblResources, placeholderCubeView, placeholderView, envMapSampler, linearSampler } = context;
     for (var i = 0; i < textures.length; i++) {
@@ -33,7 +28,8 @@
       var eng = tex.engine, engTex = eng && context.frame && context.frame._gosxEngineTextures;
       var engineView = eng === "opaqueDepth" ? ((engTex && engTex.opaqueDepth) || context.placeholderDepthView || (function() {
         const texture = (device as any).createTexture({ size: [1, 1, 1], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING });
-        return (context.placeholderDepthTexture = texture, context.placeholderDepthView = texture.createView());
+        context.ownedTextures?.push(texture); // The renderer frees these when it is disposed.
+        return context.placeholderDepthView = texture.createView();
       })()) : (eng === "planarReflection" || eng === "opaqueColor") ? ((engTex && engTex[eng]) || placeholderView) : null;
       var liveView = environmentSlot ? (environmentRecord && environmentRecord.view) : (sceneSelenaShadowMapView(context, tex) || engineView || sceneDataTextureView(context, material, tex) || context.liveView(material, tex));
       var url = liveView || environmentSlot || engineView ? "" : context.url(material, tex, i);

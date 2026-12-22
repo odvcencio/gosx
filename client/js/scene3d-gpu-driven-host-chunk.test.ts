@@ -13,7 +13,7 @@ const identity = (x = 0) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
 
 // mounted loads a page as the server writes it: the host chunk's URL is on the
 // scene script's tag, and nothing runs the chunk but the mount.
-async function mounted(scene: any, route: any = { text: readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js") }) {
+async function mounted(scene: any, route: any = { text: readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js") }, listed = true) {
   const mount = new H.FakeElement("div", null);
   mount.id = "scene-host-chunk";
   const fake = H.makeFakeGPUDevice({ renderBundles: true }), uploads: string[] = [], issues: any[] = [];
@@ -42,7 +42,7 @@ async function mounted(scene: any, route: any = { text: readBuilt("bootstrap-fea
   const tag = env.context.document.createElement("script");
   tag.setAttribute("data-gosx-script", "feature-scene3d");
   tag.setAttribute("data-gosx-scene3d-compute-url", "/gosx/bootstrap-feature-scene3d-compute.js");
-  tag.setAttribute("data-gosx-scene3d-gpu-driven-host-url", URL_HOST);
+  if (listed) tag.setAttribute("data-gosx-scene3d-gpu-driven-host-url", URL_HOST);
   env.context.document.head.appendChild(tag);
   H.runScript(H.bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   env.context.__gosx.reportIssue = (issue: any) => { if (String(issue.ref).includes("gpu-driven-host")) issues.push(issue); };
@@ -74,6 +74,15 @@ test("Props.GPUDriven loads the host and draws through it", async () => {
   const m = await mounted((mesh: any) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }));
   assert.equal(m.requests(), 1);
   assert.ok(m.hostDraws(), "the host uploaded its instance records");
+});
+
+// Hand-written pages list only the chunks they know. The host was part of the
+// compute chunk, which has a default address.
+test("a page that does not list the host loads it from the default path", async () => {
+  const m = await mounted((mesh: any) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }), undefined, false);
+  assert.equal(m.requests(), 1);
+  assert.ok(m.hostDraws(), "the host uploaded its instance records");
+  assert.deepEqual(m.issues, []);
 });
 
 test("turning GPU-driven drawing on later loads the host", async () => {

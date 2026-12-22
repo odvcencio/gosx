@@ -2647,10 +2647,10 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// Pose interpolation is demand-loaded from JS on the first timed pose
 		// frame; that demand is unknowable from scene content, so advertise
 		// its versioned URL/integrity unconditionally like command.
-		{"pose-interp", r.requiredFeaturePath("scene3d-pose-interp"), true},
+		{"pose-interp", r.requiredFeaturePath("scene3d-pose-interp"), false},
 		{"experience", r.bootstrapFeatureScene3dExperiencePath, r.scene3DNeedsExperienceChunk()},
 		{"instance-stream", r.bootstrapFeatureScene3dInstanceStreamPath, true},
-		{"hierarchy", r.bootstrapFeatureScene3dHierarchyPath, true},
+		{"hierarchy", r.bootstrapFeatureScene3dHierarchyPath, r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Groups) > 0 })},
 		{"selena-lighting", r.bootstrapFeatureScene3dSelenaLightingPath, r.scene3DNeedsSelenaLightingChunk()},
 		{"data-texture", r.bootstrapFeatureScene3dDataTexturePath, r.scene3DNeedsSelenaDataTextureChunk()},
 		{"warmup", r.bootstrapFeatureScene3dWarmupPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShaderWarmup)},
@@ -2682,23 +2682,23 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// Scene3D page without fetching it at startup so scenes that toggle
 		// Environment.ClusteredLighting at runtime (e.g., Afternoon -> Night)
 		// still pack the chunk during export and resolve the hashed asset.
-		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), true},
+		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.sceneMentions(`"clusteredLighting"`)},
 		{"offscreen-worker", r.requiredFeaturePath("scene3d-offscreen-worker"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOffscreenWorker)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
-		{"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post"), true}, // a command or hub update may switch post effects on
+		{"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post"), r.scene3DNeedsWebGPUPostChunk()},
 		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
 		{"webgpu-crowd", r.requiredFeaturePath("scene3d-webgpu-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd)},
 		// A command may turn GPU-driven drawing on, so every page lists the
 		// host; only a scene that turns it on downloads it.
-		{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host"), true},
-		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), true},
+		{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost)},
+		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Models) > 0 || len(p.InstancedGLBMeshes) > 0 })},
 		// A scene may get focusable nodes or controls from a command, so every
 		// page lists these; only a scene that uses one downloads it.
-		{"controls", r.requiredFeaturePath("scene3d-controls"), true},
-		{"input", r.requiredFeaturePath("scene3d-input"), true},
+		{"controls", r.requiredFeaturePath("scene3d-controls"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneControls) || r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneInput)},
+		{"input", r.requiredFeaturePath("scene3d-input"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneInput)},
 		{"control-forms", r.requiredFeaturePath("scene3d-control-forms"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
-		{"overlay-dom", r.requiredFeaturePath("scene3d-overlay-dom"), true},
+		{"overlay-dom", r.requiredFeaturePath("scene3d-overlay-dom"), r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Labels) > 0 || len(p.Sprites) > 0 || len(p.HTML) > 0 })},
 		{"dom-regions", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dDOMRegionsPath, "scene3d-dom-regions"), r.scene3DNeedsDOMRegionsChunk()},
 		{"compute", r.bootstrapFeatureScene3dComputePath, needsCompute},
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
@@ -2727,6 +2727,15 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		}
 	}
 	r.writeLazyChunkURLs(b, r.Scene3DLazyChunkFlags())
+	if r.hasSceneEngines() {
+		url, integrity := r.sceneChunkIndex()
+		b.WriteString(" " + sceneChunkIndexAttr + `="` + html.EscapeString(url) + `"`)
+		// An index from this origin is as trustworthy as the page that names
+		// it; one from another host is checked against its hash.
+		if !strings.HasPrefix(url, "/") || strings.HasPrefix(url, "//") {
+			b.WriteString(" " + sceneChunkIndexIntegrityAttr + `="` + integrity + `"`)
+		}
+	}
 }
 
 func (r *Renderer) scene3DLazyChunks() map[string]string {

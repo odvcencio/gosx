@@ -1,11 +1,9 @@
 package main
 
 import (
-	"archive/tar"
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -75,16 +73,6 @@ func loadChange(opts options) (change, error) {
 	return c, nil
 }
 
-// after returns a file as the change has it.
-func (c change) after(p string) ([]byte, bool) {
-	if c.head == "" {
-		data, err := os.ReadFile(filepath.Join(c.repo, filepath.FromSlash(p)))
-		return data, err == nil
-	}
-	data, err := git(c.repo, "show", c.head+":"+p)
-	return data, err == nil
-}
-
 // before returns a file as the base has it.
 func (c change) before(p string) ([]byte, bool) {
 	data, err := git(c.repo, "show", c.base+":"+p)
@@ -104,6 +92,24 @@ func testSide(p string) bool {
 	return false
 }
 
+var toolFolders = []string{".github/", "docs/", "scripts/", "e2e/", "internal/repohygiene/", "internal/ciscope/",
+	"internal/citest/", "internal/perfbrowserpin/"}
+
+// product reports whether a change to the file can change what a user gets.
+// go.mod and go.sum are left to the dependency gate.
+func product(p string) bool {
+	switch path.Base(p) {
+	case "go.mod", "go.sum", "Makefile", "LICENSE", ".gitignore", ".gitattributes", ".editorconfig":
+		return false
+	}
+	for _, folder := range toolFolders {
+		if strings.HasPrefix(p, folder) {
+			return false
+		}
+	}
+	return !testSide(p) && !strings.HasSuffix(p, ".md")
+}
+
 func isScript(name string) bool {
 	switch path.Ext(name) {
 	case ".ts", ".mts", ".js", ".mjs":
@@ -117,97 +123,100 @@ func isNodeTest(p string) bool {
 	return isScript(name) && strings.HasSuffix(strings.TrimSuffix(name, path.Ext(name)), ".test")
 }
 
-// goOnly reports whether go test -overlay can put every non-test change back.
-// Tests that read other files at run time would still see the new ones.
-func (c change) goOnly() bool {
-	for _, p := range c.paths {
-		if testSide(p) || strings.HasSuffix(p, ".md") || strings.HasPrefix(p, ".github/") {
-			continue
+// checkouts are two real repositories in a temporary folder that share the
+// objects of the repository, so that tests can run git and the go command and
+// read any file, and see only their own side.
+type checkouts struct{ base, change string }
+
+func (c change) checkout(scratch string) (checkouts, error) {
+	co := checkouts{base: filepath.Join(scratch, "base"), change: filepath.Join(scratch, "change")}
+	head := c.head
+	if head == "" {
+		head = "HEAD"
+	}
+	sha, err := git(c.repo, "rev-parse", head+"^{commit}")
+	if err != nil {
+		return co, err
+	}
+	for dir, commit := range map[string]string{co.base: c.base, co.change: strings.TrimSpace(string(sha))} {
+		if _, err := git(c.repo, "clone", "--quiet", "--shared", "--no-checkout", c.repo, dir); err != nil {
+			return co, err
 		}
-		switch {
-		case strings.HasSuffix(p, ".go"), path.Base(p) == "go.mod", path.Base(p) == "go.sum":
-		default:
-			return false
+		for _, args := range [][]string{
+			{"checkout", "--quiet", "--detach", commit},
+			{"update-ref", "refs/remotes/origin/main", c.base},
+		} {
+			if _, err := git(dir, args...); err != nil {
+				return co, err
+			}
+		}
+		// The link to the Node tools is not part of either side.
+		if err := writeFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("node_modules\n"), 0o644); err != nil {
+			return co, err
 		}
 	}
-	return true
+	if c.head != "" {
+		return co, nil
+	}
+	for _, p := range c.paths {
+		if err := copyPath(c.repo, co.change, p); err != nil {
+			return co, err
+		}
+	}
+	return co, commitAll(co.change, "the working tree")
 }
 
-// writeTree copies the files of a commit, or of the working tree, into dir.
-func writeTree(repo, ref, dir string) error {
-	if ref == "" {
-		list, err := git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+// addTests gives the base checkout the change's version of the test files, as a
+// commit on top of the base commit.
+func (c change) addTests(co checkouts) error {
+	for _, p := range c.paths {
+		if testSide(p) {
+			if err := copyPath(co.change, co.base, p); err != nil {
+				return err
+			}
+		}
+	}
+	return commitAll(co.base, "the tests of the change")
+}
+
+func commitAll(dir, message string) error {
+	if _, err := git(dir, "add", "-A"); err != nil {
+		return err
+	}
+	_, err := git(dir, "-c", "user.name=provefix", "-c", "user.email=provefix@example.invalid", "-c", "commit.gpgsign=false",
+		"-c", "core.hooksPath="+os.DevNull, "commit", "--quiet", "--no-verify", "--allow-empty", "-m", message)
+	return err
+}
+
+// copyPath makes a file in one folder the same as in another: content, mode,
+// link, or absence.
+func copyPath(from, to, p string) error {
+	source, dest := filepath.Join(from, filepath.FromSlash(p)), filepath.Join(to, filepath.FromSlash(p))
+	info, err := os.Lstat(source)
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.RemoveAll(dest)
+	}
+	if err != nil || info.IsDir() { // a nested repository stays as it is
+		return err
+	}
+	if err := os.RemoveAll(dest); err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		target, err := os.Readlink(source)
 		if err != nil {
 			return err
 		}
-		for _, p := range nulList(list) {
-			source := filepath.Join(repo, filepath.FromSlash(p))
-			info, err := os.Lstat(source)
-			if errors.Is(err, fs.ErrNotExist) || (err == nil && info.IsDir()) {
-				continue // deleted in the working tree, or a nested repository
-			}
-			if err != nil {
-				return err
-			}
-			if info.Mode()&fs.ModeSymlink != 0 {
-				target, err := os.Readlink(source)
-				if err != nil {
-					return err
-				}
-				if err := symlink(target, filepath.Join(dir, filepath.FromSlash(p))); err != nil {
-					return err
-				}
-				continue
-			}
-			data, err := os.ReadFile(source)
-			if err != nil {
-				return err
-			}
-			if err := writeFile(filepath.Join(dir, filepath.FromSlash(p)), data, info.Mode().Perm()); err != nil {
-				return err
-			}
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
 		}
-		return nil
+		return os.Symlink(target, dest)
 	}
-	archive, err := git(repo, "archive", "--format=tar", ref)
+	data, err := os.ReadFile(source)
 	if err != nil {
 		return err
 	}
-	reader := tar.NewReader(bytes.NewReader(archive))
-	for {
-		header, err := reader.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !filepath.IsLocal(header.Name) {
-			continue
-		}
-		dest := filepath.Join(dir, filepath.FromSlash(header.Name))
-		switch header.Typeflag {
-		case tar.TypeSymlink:
-			if err := symlink(header.Linkname, dest); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			data, err := io.ReadAll(reader)
-			if err != nil {
-				return err
-			}
-			if err := writeFile(dest, data, fs.FileMode(header.Mode).Perm()); err != nil {
-				return err
-			}
-		}
-	}
-}
-
-func symlink(target, dest string) error {
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
-	}
-	return os.Symlink(target, dest)
+	return writeFile(dest, data, info.Mode().Perm())
 }
 
 func writeFile(dest string, data []byte, mode fs.FileMode) error {
