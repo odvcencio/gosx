@@ -2,10 +2,10 @@ package vm
 
 import (
 	"sort"
-	"strconv"
 	"strings"
 	"unsafe"
 
+	"m31labs.dev/gosx/internal/exprmethod"
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/island/program"
 )
@@ -118,6 +118,9 @@ const (
 	tagControlShift = 4
 	// tagControlMask selects the control signal, bits 4 and 5.
 	tagControlMask uint8 = 0x30
+	// tagMissingBit marks a value that is not there, such as the result of a
+	// find that matched nothing. It equals nil and prints nothing.
+	tagMissingBit uint8 = 0x40
 )
 
 // --- Payload accessors ---
@@ -677,6 +680,9 @@ func (v Value) stringAtDepth(depth int) string {
 	if v.isMap() {
 		return v.objectStringAtDepth(depth)
 	}
+	if v.tag&tagMissingBit != 0 {
+		return ""
+	}
 	// TypeAny is also the VM's legacy untyped numeric-zero sentinel.
 	if v.Type == program.TypeAny {
 		return exprsem.Format(exprsem.Scalar{Kind: exprsem.Float, F: v.num})
@@ -691,7 +697,7 @@ func (v Value) arrayStringAtDepth(depth int) string {
 	for i := range items {
 		parts[i] = items[i].stringAtDepth(depth + 1)
 	}
-	return "[" + strings.Join(parts, ", ") + "]"
+	return exprmethod.List(parts)
 }
 
 // objectStringAtDepth renders an object payload as "{k:v, k:v}". Keys sort so
@@ -703,24 +709,24 @@ func (v Value) objectStringAtDepth(depth int) string {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	var b strings.Builder
-	b.Grow(2 + len(keys)*16)
-	b.WriteByte('{')
+	values := make([]string, len(keys))
 	for i, key := range keys {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteString(key)
-		b.WriteByte(':')
 		field := fields[key]
-		b.WriteString(field.stringAtDepth(depth + 1))
+		values[i] = field.stringAtDepth(depth + 1)
 	}
-	b.WriteByte('}')
-	return b.String()
+	return exprmethod.Object(keys, values)
+}
+
+// missingValue is what a find with no match returns.
+func missingValue() Value {
+	return Value{Type: program.TypeAny, tag: tagMissingBit}
 }
 
 // IndexVal returns an indexed element from an array, object, or string.
 func (v Value) IndexVal(index Value) Value {
+	if v.tag&tagMissingBit != 0 {
+		return missingValue()
+	}
 	if v.isList() {
 		items := v.list()
 		idx, ok := exprsem.Index(index.ExprScalar(), len(items))
@@ -799,22 +805,7 @@ func (v Value) FindFunc(pred func(Value) bool) Value {
 // values already inside [0, n].
 func (v Value) SliceVal(start, end int) Value {
 	items := v.list()
-	n := len(items)
-	if start < 0 {
-		start = 0
-	}
-	if start > n {
-		start = n
-	}
-	if end < 0 {
-		end = 0
-	}
-	if end > n {
-		end = n
-	}
-	if start > end {
-		start = end
-	}
+	start, end = exprmethod.Bounds(len(items), start, end)
 	newItems := make([]Value, end-start)
 	copy(newItems, items[start:end])
 	return ArrayVal(newItems)
@@ -831,7 +822,7 @@ func (v Value) ContainsVal(elem Value) Value {
 		}
 		return BoolVal(false)
 	}
-	return BoolVal(strings.Contains(v.text(), elem.text()))
+	return BoolVal(exprmethod.ContainsText(v.text(), elem.text()))
 }
 
 // JoinVal joins the array payload as strings with the given separator.
@@ -841,29 +832,29 @@ func (v Value) JoinVal(sep string) Value {
 	for i, item := range items {
 		parts[i] = item.String()
 	}
-	return StringVal(strings.Join(parts, sep))
+	return StringVal(exprmethod.JoinText(parts, sep))
 }
 
 // --- String methods ---
 
 // ToUpper returns a new Value with the text payload uppercased.
 func (v Value) ToUpper() Value {
-	return StringVal(strings.ToUpper(v.text()))
+	return StringVal(exprmethod.Upper(v.text()))
 }
 
 // ToLower returns a new Value with the text payload lowercased.
 func (v Value) ToLower() Value {
-	return StringVal(strings.ToLower(v.text()))
+	return StringVal(exprmethod.Lower(v.text()))
 }
 
 // TrimVal returns a new Value with whitespace trimmed from the text payload.
 func (v Value) TrimVal() Value {
-	return StringVal(strings.TrimSpace(v.text()))
+	return StringVal(exprmethod.TrimSpace(v.text()))
 }
 
 // SplitVal splits the text payload by sep and returns an ArrayVal of StringVals.
 func (v Value) SplitVal(sep string) Value {
-	parts := strings.Split(v.text(), sep)
+	parts := exprmethod.SplitText(v.text(), sep)
 	items := make([]Value, len(parts))
 	for i, p := range parts {
 		items[i] = StringVal(p)
@@ -874,7 +865,7 @@ func (v Value) SplitVal(sep string) Value {
 // ReplaceVal returns a new Value with all occurrences of old replaced by new
 // in the text payload.
 func (v Value) ReplaceVal(old, new string) Value {
-	return StringVal(strings.ReplaceAll(v.text(), old, new))
+	return StringVal(exprmethod.ReplaceAll(v.text(), old, new))
 }
 
 // SubstringVal returns the text payload from start to end with bounds clamping.
@@ -884,34 +875,17 @@ func (v Value) ReplaceVal(old, new string) Value {
 // example, from `s[0:len(s)-1]` on an empty string) never reaches
 // the string-slice expression as a negative index.
 func (v Value) SubstringVal(start, end int) Value {
-	text := v.text()
-	n := len(text)
-	if start < 0 {
-		start = 0
-	}
-	if start > n {
-		start = n
-	}
-	if end < 0 {
-		end = 0
-	}
-	if end > n {
-		end = n
-	}
-	if start > end {
-		start = end
-	}
-	return StringVal(text[start:end])
+	return StringVal(exprmethod.Cut(v.text(), start, end))
 }
 
 // StartsWithVal reports whether v's text starts with prefix's text.
 func (v Value) StartsWithVal(prefix Value) Value {
-	return BoolVal(strings.HasPrefix(v.text(), prefix.text()))
+	return BoolVal(exprmethod.HasPrefix(v.text(), prefix.text()))
 }
 
 // EndsWithVal reports whether v's text ends with suffix's text.
 func (v Value) EndsWithVal(suffix Value) Value {
-	return BoolVal(strings.HasSuffix(v.text(), suffix.text()))
+	return BoolVal(exprmethod.HasSuffix(v.text(), suffix.text()))
 }
 
 // --- Type conversions ---
@@ -962,17 +936,7 @@ func (v Value) ToIntVal() Value {
 	case program.TypeFloat:
 		return Int64Val(int64(v.num))
 	case program.TypeString:
-		text := v.text()
-		n, err := strconv.ParseInt(text, 10, 64)
-		if err != nil {
-			// Try parsing as float then truncating
-			f, err2 := strconv.ParseFloat(text, 64)
-			if err2 != nil {
-				return IntVal(0)
-			}
-			return Int64Val(int64(f))
-		}
-		return Int64Val(n)
+		return Int64Val(exprmethod.ParseInt(v.text()))
 	case program.TypeBool:
 		if v.truth() {
 			return IntVal(1)
@@ -991,11 +955,7 @@ func (v Value) ToFloatVal() Value {
 	case program.TypeInt:
 		return FloatVal(v.number())
 	case program.TypeString:
-		f, err := strconv.ParseFloat(v.text(), 64)
-		if err != nil {
-			return FloatVal(0)
-		}
-		return FloatVal(f)
+		return FloatVal(exprmethod.ParseFloat(v.text()))
 	case program.TypeBool:
 		if v.truth() {
 			return FloatVal(1)

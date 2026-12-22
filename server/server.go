@@ -930,7 +930,7 @@ func renderDocumentHTML(doc *DocumentContext) string {
 	headHTML := gosx.RenderHTML(HeadOutlet(head))
 	bodyHTML := gosx.RenderHTML(body)
 	if doc.Navigation && strings.Contains(headHTML, `data-gosx-navigation="true"`) {
-		headHTML += navigationCompanionScripts("<body"+bodyAttrs+">"+bodyHTML, doc.Nonce)
+		headHTML += documentCompanionScripts(bodyAttrs, body, bodyHTML, doc.Nonce)
 	}
 
 	headHTML = island.ShapeDocumentScripts(headHTML, htmlAttrs, bodyAttrs, bodyHTML)
@@ -1112,6 +1112,10 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 	bodyHTML := gosx.RenderHTML(body)
 	renderedBody := gosx.RawHTML(bodyHTML)
 	a.decoratePageContext(ctx)
+	// Markers matter only when navigation is emitted, which needs a runtime.
+	if a.navigation && !ctx.runtimeDisabled {
+		renderedBody = recordedBody(body, bodyHTML)
+	}
 	doc := ctx.documentContext(pattern, defaultTitle, renderedBody, a.navigation)
 	switch {
 	case a.document != nil:
@@ -1119,7 +1123,7 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 	case a.layout != nil:
 		head := doc.Head
 		if a.navigation && !ctx.runtimeDisabled {
-			head = gosx.Fragment(head, gosx.RawHTML(navigationCompanionScripts(bodyHTML, ctx.Nonce())))
+			head = gosx.Fragment(head, gosx.RawHTML(documentCompanionScripts("", renderedBody, bodyHTML, ctx.Nonce())))
 		}
 		return renderLegacyLayout(a.layout(pageTitle(ctx, pattern, defaultTitle), renderedBody), head)
 	default:

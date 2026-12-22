@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
 )
@@ -191,13 +190,14 @@ func (r *fileProgramRenderer) writeSharedComponent(b *strings.Builder, node *ir.
 			return true
 		}
 	}
-	childrenNode := gosx.RawHTML(r.renderChildren(node.Children, env))
+	childrenNode := r.renderChildrenNode(node.Children, env)
 	// Children and slots are both rendered on r — the CALLER's renderer, in
 	// the caller's env, against the caller's program — before the callee is
 	// entered. A slot child's NodeID indexes the caller's program, so the
 	// child renderer built below could not resolve it. See renderCallSlots.
 	slotNodes := r.renderCallSlots(node.Slots, env)
 	child := newFileProgramRenderer(target.prog, fileRenderOptions{Profile: r.opts.Profile, SourceFile: target.file})
+	child.record = r.record
 	child.writeLocalComponentWithChildren(b, target.comp, node, env, childrenNode, slotNodes)
 	if child.err != nil {
 		r.err = child.err
@@ -219,7 +219,7 @@ func (r *fileProgramRenderer) writeTargetIsland(b *strings.Builder, name string,
 		return
 	}
 	child := newFileProgramRenderer(target.prog, fileRenderOptions{Profile: r.opts.Profile, SourceFile: target.file})
-	b.WriteString(child.renderLocalIsland(name, node, env))
+	r.writeHTML(b, child.renderLocalIsland(name, node, env))
 	if child.err != nil {
 		r.err = child.err
 	}
@@ -264,9 +264,10 @@ func (r *fileProgramRenderer) writeSiblingComponent(b *strings.Builder, node *ir
 			return true
 		}
 	}
-	childrenNode := gosx.RawHTML(r.renderChildren(node.Children, env))
+	childrenNode := r.renderChildrenNode(node.Children, env)
 	slotNodes := r.renderCallSlots(node.Slots, env)
 	child := newFileProgramRenderer(target.prog, fileRenderOptions{Profile: r.opts.Profile, SourceFile: target.file, SourceDir: filepath.Dir(target.file)})
+	child.record = r.record
 	child.writeLocalComponentWithChildren(b, target.comp, node, env, childrenNode, slotNodes)
 	if child.err != nil {
 		r.err = child.err

@@ -901,7 +901,7 @@ func lengthSelectorDiagnostics(span Span, source string) []Diagnostic {
 		diags = append(diags, Diagnostic{
 			Span:    span,
 			Message: fmt.Sprintf("unsupported member \".length\" in expression %q", source),
-			Hint:    "Go has no automatic .length; pass a precomputed count from a DataLoader (e.g. \"picksEmpty\": len(picks) == 0), or add a typed component that calls len(...) directly",
+			Hint:    "use len(x) or x.len()",
 		})
 		return true
 	})
