@@ -249,6 +249,31 @@ test-netplay-wasm:
 bench-netplay:
 	GOWORK=off $(GO) test -run '^$$' -bench . -benchmem ./netplay
 
+# bench runs GoSX's own benchmarks and writes BENCH_OUT plus a table.
+# BENCH_FULL=1 runs every 3D scene, the page builds and several trials; BENCH_PART picks parts (server, realtime,
+# editor, page, 3d). See docs/scene3d-benchmarks.md.
+BENCH_OUT ?= build/bench/report.json
+.PHONY: bench bench-server bench-realtime bench-editor bench-page bench-3d bench-compare
+bench:
+	GOWORK=off $(GO) run ./perf/bench/cmd/gosxbench run -out $(BENCH_OUT) $(if $(BENCH_FULL),-full) $(if $(BENCH_PART),-part "$(BENCH_PART)") $(BENCH_FLAGS)
+
+bench-server bench-realtime bench-editor bench-page bench-3d:
+	$(MAKE) bench BENCH_PART=$(patsubst bench-%,%,$@)
+
+# bench-compare prints before, after and change for two reports from bench.
+bench-compare:
+	@GOWORK=off $(GO) run ./perf/bench/cmd/gosxbench compare $(BENCH_COMPARE_FLAGS) "$(BEFORE)" "$(AFTER)"
+
+# test-counters measures the server, realtime and editor benchmarks and fails
+# when a count in perf/bench/ledger.json got more than 2% worse. The ledger
+# holds Linux numbers. COUNTER_BASE names the git ref whose ledger this one may
+# not loosen without a reason (none to skip). COUNTER_FLAGS=-write updates the
+# file; a worse count also needs -reason="...".
+COUNTER_BASE ?= origin/main
+.PHONY: test-counters
+test-counters:
+	GOWORK=off $(GO) run ./perf/bench/cmd/gosxbench ledger -base $(COUNTER_BASE) $(COUNTER_FLAGS)
+
 .PHONY: test-telemetry-fuzz
 test-telemetry-fuzz:
 	GOWORK=off GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./server -run '^$$' -fuzz FuzzTrustedProxyResolution -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
@@ -642,6 +667,12 @@ perf-budget-ci:
 # involved, so the numbers are deterministic for a given build.
 wire-gate:
 	$(SHELL) ./scripts/wire-gate.sh
+
+# wire-pages prints bytes and requests for a page with no island, an AOT island,
+# a VM island, and the first in-page navigation to the island page.
+.PHONY: wire-pages
+wire-pages:
+	$(SHELL) ./scripts/wire-pages.sh
 
 # wire-gate-update rewrites perf/budgets/wire.json to the current measurements.
 # Limits only move down; a raise needs `-allow-raise` and a new reason in the
