@@ -1,0 +1,1987 @@
+{
+  "schema": "gosx.counter-ledger/v1",
+  "platform": "linux/amd64",
+  "go": "go1.26.0",
+  "entries": [
+    {
+      "part": "editor",
+      "name": "lsp IndexFindReferences",
+      "metric": "files-parsed/op",
+      "value": 0
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexFindReferences",
+      "metric": "files-read/op",
+      "value": 0
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexFindReferences",
+      "metric": "packages-checked/op",
+      "value": 0
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexFirst",
+      "metric": "files-parsed/op",
+      "value": 1000
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexFirst",
+      "metric": "files-read/op",
+      "value": 1000
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexFirst",
+      "metric": "packages-checked/op",
+      "value": 100
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexOneFileUpdate",
+      "metric": "allocs/op",
+      "value": 1246
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexOneFileUpdate",
+      "metric": "files-parsed/op",
+      "value": 1
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexOneFileUpdate",
+      "metric": "files-read/op",
+      "value": 1
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexOneFileUpdate",
+      "metric": "packages-checked/op",
+      "value": 1
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexRename",
+      "metric": "files-parsed/op",
+      "value": 1000
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexRename",
+      "metric": "files-read/op",
+      "value": 0
+    },
+    {
+      "part": "editor",
+      "name": "lsp IndexRename",
+      "metric": "packages-checked/op",
+      "value": 100
+    },
+    {
+      "part": "realtime",
+      "name": "crdt IdlePeerFanout/1024",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt IdlePeerFanout/4096",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt IdlePeerFanout/64",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt IdlePeerFanout/64",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqMidInsert/n=10000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqMidInsert/n=100000",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqMidInsert/n=100000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqMidInsert/n=1000000",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqMidInsert/n=1000000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqRandomVisibleAt/n=10000",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqRandomVisibleAt/n=10000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqRandomVisibleAt/n=1000000",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqRandomVisibleAt/n=1000000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqSetVisibilityMid/n=10000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqSetVisibilityMid/n=1000000",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqSetVisibilityMid/n=1000000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqTailInsert/n=10000",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqTailInsert/n=10000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqTailInsert/n=1000000",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt SeqTailInsert/n=1000000",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextToString",
+      "metric": "allocs/op",
+      "value": 14
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=1600",
+      "metric": "B/op",
+      "value": 1707
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=1600",
+      "metric": "allocs/op",
+      "value": 10
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=200",
+      "metric": "B/op",
+      "value": 2060
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=200",
+      "metric": "allocs/op",
+      "value": 8
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=3200",
+      "metric": "B/op",
+      "value": 1707
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=3200",
+      "metric": "allocs/op",
+      "value": 10
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=400",
+      "metric": "B/op",
+      "value": 2527
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=400",
+      "metric": "allocs/op",
+      "value": 10
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=800",
+      "metric": "B/op",
+      "value": 1707
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeChar/size=800",
+      "metric": "allocs/op",
+      "value": 10
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeCharCommitted/size=200",
+      "metric": "allocs/op",
+      "value": 27
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeCharCommitted/size=3200",
+      "metric": "allocs/op",
+      "value": 29
+    },
+    {
+      "part": "realtime",
+      "name": "crdt TextTypeSequence/size=200",
+      "metric": "allocs/op",
+      "value": 1918
+    },
+    {
+      "part": "realtime",
+      "name": "hub BroadcastFanout",
+      "metric": "allocs/op",
+      "value": 7
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubLocalBroadcast",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubLocalBroadcastLatched",
+      "metric": "allocs/op",
+      "value": 3
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObservedBroadcast256/false",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObservedBroadcast256/true",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObservedEnqueue/false",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObservedEnqueue/false",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObservedEnqueue/true",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObservedEnqueue/true",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObserverDispatch/disabled",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObserverDispatch/disabled",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObserverDispatch/enabled",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObserverDispatch/enabled",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObserverDispatchParallel/disabled",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubObserverDispatchParallel/enabled",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubPresence",
+      "metric": "B/op",
+      "value": 2368
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubPresence",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubSharedState",
+      "metric": "B/op",
+      "value": 5
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubSharedState",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub HubSlimEncodeMessage",
+      "metric": "allocs/op",
+      "value": 3
+    },
+    {
+      "part": "realtime",
+      "name": "hub ObserverDispatch/nil",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub ObserverDispatch/nil",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub ObserverDispatch/one",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub ObserverDispatch/one",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "hub/redis EnvelopeDecode",
+      "metric": "B/op",
+      "value": 784
+    },
+    {
+      "part": "realtime",
+      "name": "hub/redis EnvelopeDecode",
+      "metric": "allocs/op",
+      "value": 11
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d Commands/objects=100",
+      "metric": "allocs/op",
+      "value": 2150
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d Commands/objects=1000",
+      "metric": "allocs/op",
+      "value": 21055
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d Commands/objects=5000",
+      "metric": "allocs/op",
+      "value": 105072
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d DiffOnly/objects=100",
+      "metric": "B/op",
+      "value": 37760
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d DiffOnly/objects=100",
+      "metric": "allocs/op",
+      "value": 26
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d DiffOnly/objects=1000",
+      "metric": "B/op",
+      "value": 374624
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d DiffOnly/objects=1000",
+      "metric": "allocs/op",
+      "value": 209
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d DiffOnly/objects=5000",
+      "metric": "allocs/op",
+      "value": 1011
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d View/objects=100",
+      "metric": "allocs/op",
+      "value": 2359
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d View/objects=1000",
+      "metric": "allocs/op",
+      "value": 23065
+    },
+    {
+      "part": "realtime",
+      "name": "hub/scene3d View/objects=5000",
+      "metric": "allocs/op",
+      "value": 115082
+    },
+    {
+      "part": "realtime",
+      "name": "netplay GameStep",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "netplay GameStep",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "netplay Rollback8",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "netplay Rollback8",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "netplay TickPair",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "realtime",
+      "name": "netplay TickPair",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm AutoKey/index",
+      "metric": "B/op",
+      "value": 32
+    },
+    {
+      "part": "server",
+      "name": "client/vm AutoKey/index",
+      "metric": "allocs/op",
+      "value": 3
+    },
+    {
+      "part": "server",
+      "name": "client/vm AutoKey/key",
+      "metric": "B/op",
+      "value": 37
+    },
+    {
+      "part": "server",
+      "name": "client/vm AutoKey/key",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm AutoKey/wide-index",
+      "metric": "B/op",
+      "value": 77
+    },
+    {
+      "part": "server",
+      "name": "client/vm AutoKey/wide-index",
+      "metric": "allocs/op",
+      "value": 3
+    },
+    {
+      "part": "server",
+      "name": "client/vm CanvasBoardAdapterRenderBundle1000Nodes",
+      "metric": "allocs/op",
+      "value": 2003
+    },
+    {
+      "part": "server",
+      "name": "client/vm CompositeWrite/oneRow",
+      "metric": "B/op",
+      "value": 48339
+    },
+    {
+      "part": "server",
+      "name": "client/vm CompositeWrite/oneRow",
+      "metric": "allocs/op",
+      "value": 43
+    },
+    {
+      "part": "server",
+      "name": "client/vm CompositeWrite/title",
+      "metric": "B/op",
+      "value": 1345
+    },
+    {
+      "part": "server",
+      "name": "client/vm CompositeWrite/title",
+      "metric": "allocs/op",
+      "value": 5
+    },
+    {
+      "part": "server",
+      "name": "client/vm CompositeWrite/unread",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm DispatchIncrementCounter",
+      "metric": "B/op",
+      "value": 250
+    },
+    {
+      "part": "server",
+      "name": "client/vm DispatchIncrementCounter",
+      "metric": "allocs/op",
+      "value": 4
+    },
+    {
+      "part": "server",
+      "name": "client/vm FieldSet",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm FieldSet",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndexSetMap",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndexSetMap",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndexSetSlice",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndexSetSlice",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndirectCallNoArg",
+      "metric": "B/op",
+      "value": 64
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndirectCallNoArg",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndirectCallRecursive",
+      "metric": "B/op",
+      "value": 3840
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndirectCallRecursive",
+      "metric": "allocs/op",
+      "value": 24
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndirectCallTwoArgs",
+      "metric": "B/op",
+      "value": 544
+    },
+    {
+      "part": "server",
+      "name": "client/vm IndirectCallTwoArgs",
+      "metric": "allocs/op",
+      "value": 4
+    },
+    {
+      "part": "server",
+      "name": "client/vm InvokeClosureCapturedWrite",
+      "metric": "B/op",
+      "value": 64
+    },
+    {
+      "part": "server",
+      "name": "client/vm InvokeClosureCapturedWrite",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm InvokeClosureZeroArg",
+      "metric": "B/op",
+      "value": 64
+    },
+    {
+      "part": "server",
+      "name": "client/vm InvokeClosureZeroArg",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm MapCompositeThenLookup100",
+      "metric": "B/op",
+      "value": 7080
+    },
+    {
+      "part": "server",
+      "name": "client/vm MapCompositeThenLookup100",
+      "metric": "allocs/op",
+      "value": 6
+    },
+    {
+      "part": "server",
+      "name": "client/vm MapLookupHit",
+      "metric": "B/op",
+      "value": 464
+    },
+    {
+      "part": "server",
+      "name": "client/vm MapLookupHit",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm MapLookupMiss",
+      "metric": "B/op",
+      "value": 464
+    },
+    {
+      "part": "server",
+      "name": "client/vm MapLookupMiss",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm NewIslandCounter",
+      "metric": "B/op",
+      "value": 3632
+    },
+    {
+      "part": "server",
+      "name": "client/vm NewIslandCounter",
+      "metric": "allocs/op",
+      "value": 34
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpClosureNoCapture",
+      "metric": "B/op",
+      "value": 80
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpClosureNoCapture",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpHostCallDrawShape",
+      "metric": "B/op",
+      "value": 128
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpHostCallDrawShape",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpHostCallTwoArgs",
+      "metric": "B/op",
+      "value": 64
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpHostCallTwoArgs",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpHostCallZeroArg",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpHostCallZeroArg",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpMakeMap",
+      "metric": "B/op",
+      "value": 48
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpMakeMap",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpMakeSliceSized",
+      "metric": "B/op",
+      "value": 512
+    },
+    {
+      "part": "server",
+      "name": "client/vm OpMakeSliceSized",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ReconcileCounterAfterSet",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ReconcileCounterAfterSet",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveElementAttrsChecked",
+      "metric": "B/op",
+      "value": 368
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveElementAttrsChecked",
+      "metric": "allocs/op",
+      "value": 4
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveElementAttrsLoaded",
+      "metric": "B/op",
+      "value": 352
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveElementAttrsLoaded",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveInitialTreeCounter",
+      "metric": "B/op",
+      "value": 3632
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveInitialTreeCounter",
+      "metric": "allocs/op",
+      "value": 34
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveInitialTreeForm",
+      "metric": "B/op",
+      "value": 5888
+    },
+    {
+      "part": "server",
+      "name": "client/vm ResolveInitialTreeForm",
+      "metric": "allocs/op",
+      "value": 48
+    },
+    {
+      "part": "server",
+      "name": "client/vm Scene3D_1000Boxes",
+      "metric": "allocs/op",
+      "value": 4462
+    },
+    {
+      "part": "server",
+      "name": "client/vm Scene3D_1000BoxesLit",
+      "metric": "allocs/op",
+      "value": 4217
+    },
+    {
+      "part": "server",
+      "name": "client/vm Scene3D_1000StaticOrbit",
+      "metric": "allocs/op",
+      "value": 58528
+    },
+    {
+      "part": "server",
+      "name": "client/vm Scene3D_100Boxes",
+      "metric": "allocs/op",
+      "value": 395
+    },
+    {
+      "part": "server",
+      "name": "client/vm Scene3D_100BoxesLit",
+      "metric": "allocs/op",
+      "value": 403
+    },
+    {
+      "part": "server",
+      "name": "client/vm Scene3D_100Spheres",
+      "metric": "allocs/op",
+      "value": 395
+    },
+    {
+      "part": "server",
+      "name": "client/vm Scene3D_500Mixed",
+      "metric": "allocs/op",
+      "value": 2650
+    },
+    {
+      "part": "server",
+      "name": "client/vm SceneAdapterComputedTransform",
+      "metric": "B/op",
+      "value": 961
+    },
+    {
+      "part": "server",
+      "name": "client/vm SceneAdapterComputedTransform",
+      "metric": "allocs/op",
+      "value": 13
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Derived",
+      "metric": "B/op",
+      "value": 1136
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Derived",
+      "metric": "allocs/op",
+      "value": 27
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Editor",
+      "metric": "B/op",
+      "value": 3048
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Editor",
+      "metric": "allocs/op",
+      "value": 48
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Form",
+      "metric": "B/op",
+      "value": 3600
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Form",
+      "metric": "allocs/op",
+      "value": 58
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/List",
+      "metric": "B/op",
+      "value": 2920
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/List",
+      "metric": "allocs/op",
+      "value": 45
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Tabs",
+      "metric": "B/op",
+      "value": 2976
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Tabs",
+      "metric": "allocs/op",
+      "value": 44
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Todo",
+      "metric": "B/op",
+      "value": 2264
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Todo",
+      "metric": "allocs/op",
+      "value": 30
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Toggle",
+      "metric": "B/op",
+      "value": 368
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeDispatch/Toggle",
+      "metric": "allocs/op",
+      "value": 12
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Derived",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Derived",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Editor",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Editor",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Form",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Form",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/List",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/List",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Tabs",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Tabs",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Todo",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Todo",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Toggle",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ShapeReconcile/Toggle",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm SourceAnchoredRows/100",
+      "metric": "B/op",
+      "value": 22216
+    },
+    {
+      "part": "server",
+      "name": "client/vm SourceAnchoredRows/100",
+      "metric": "allocs/op",
+      "value": 23
+    },
+    {
+      "part": "server",
+      "name": "client/vm SourceAnchoredRows/2000",
+      "metric": "allocs/op",
+      "value": 41
+    },
+    {
+      "part": "server",
+      "name": "client/vm ValueFloatToString",
+      "metric": "B/op",
+      "value": 8
+    },
+    {
+      "part": "server",
+      "name": "client/vm ValueFloatToString",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "client/vm ValueIntToString",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "client/vm ValueIntToString",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "markup MarkupSlimRenderHTML",
+      "metric": "B/op",
+      "value": 3488
+    },
+    {
+      "part": "server",
+      "name": "markup MarkupSlimRenderHTML",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "markup MarkupSlimRenderHTMLTo",
+      "metric": "allocs/op",
+      "value": 1
+    },
+    {
+      "part": "server",
+      "name": "markup PageTreeRender",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "markup PageTreeRenderMarked",
+      "metric": "B/op",
+      "value": 6176
+    },
+    {
+      "part": "server",
+      "name": "markup PageTreeRenderMarked",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "route CachedPage200",
+      "metric": "allocs/op",
+      "value": 61
+    },
+    {
+      "part": "server",
+      "name": "route CachedPage304",
+      "metric": "B/op",
+      "value": 11000
+    },
+    {
+      "part": "server",
+      "name": "route CachedPage304",
+      "metric": "allocs/op",
+      "value": 62
+    },
+    {
+      "part": "server",
+      "name": "route EnginePropsSceneSpread",
+      "metric": "allocs/op",
+      "value": 66
+    },
+    {
+      "part": "server",
+      "name": "route GSXExprEval",
+      "metric": "B/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "route GSXExprEval",
+      "metric": "allocs/op",
+      "value": 0
+    },
+    {
+      "part": "server",
+      "name": "route GSXPage100Items",
+      "metric": "allocs/op",
+      "value": 37
+    },
+    {
+      "part": "server",
+      "name": "route GSXPageDepth100",
+      "metric": "allocs/op",
+      "value": 31
+    },
+    {
+      "part": "server",
+      "name": "route GSXPageOutputSize",
+      "metric": "B/op",
+      "value": 6400
+    },
+    {
+      "part": "server",
+      "name": "route GSXPageOutputSize",
+      "metric": "allocs/op",
+      "value": 31
+    },
+    {
+      "part": "server",
+      "name": "route GSXPageOutputSize",
+      "metric": "output_bytes",
+      "value": 2308
+    },
+    {
+      "part": "server",
+      "name": "route GSXPageZeroItems",
+      "metric": "allocs/op",
+      "value": 33
+    },
+    {
+      "part": "server",
+      "name": "route GSXRenderEnvWithValue",
+      "metric": "B/op",
+      "value": 96
+    },
+    {
+      "part": "server",
+      "name": "route GSXRenderEnvWithValue",
+      "metric": "allocs/op",
+      "value": 2
+    },
+    {
+      "part": "server",
+      "name": "route IslandRendererConstruction",
+      "metric": "allocs/op",
+      "value": 19
+    },
+    {
+      "part": "server",
+      "name": "route PageRuntimeConstruction",
+      "metric": "allocs/op",
+      "value": 31
+    },
+    {
+      "part": "server",
+      "name": "route PatternParamNames",
+      "metric": "B/op",
+      "value": 128
+    },
+    {
+      "part": "server",
+      "name": "route PatternParamNames",
+      "metric": "allocs/op",
+      "value": 4
+    },
+    {
+      "part": "server",
+      "name": "route RouterServeNestedLayouts",
+      "metric": "allocs/op",
+      "value": 24
+    },
+    {
+      "part": "server",
+      "name": "route RouterServeParam",
+      "metric": "allocs/op",
+      "value": 27
+    },
+    {
+      "part": "server",
+      "name": "route RouterServeStatic",
+      "metric": "allocs/op",
+      "value": 22
+    },
+    {
+      "part": "server",
+      "name": "route SceneIrGalaxyLower",
+      "metric": "allocs/op",
+      "value": 343
+    },
+    {
+      "part": "server",
+      "name": "route UncachedPage200",
+      "metric": "allocs/op",
+      "value": 34
+    },
+    {
+      "part": "server",
+      "name": "server DynamicBrotli/180KiB/level4",
+      "metric": "compressed-B",
+      "value": 6421
+    },
+    {
+      "part": "server",
+      "name": "server DynamicBrotli/180KiB/level5",
+      "metric": "compressed-B",
+      "value": 6410
+    },
+    {
+      "part": "server",
+      "name": "server DynamicBrotli/740KiB/level4",
+      "metric": "compressed-B",
+      "value": 27854
+    },
+    {
+      "part": "server",
+      "name": "server DynamicBrotli/740KiB/level5",
+      "metric": "compressed-B",
+      "value": 25676
+    },
+    {
+      "part": "server",
+      "name": "server PageNavigationRawPlain",
+      "metric": "allocs/op",
+      "value": 142
+    },
+    {
+      "part": "server",
+      "name": "server RenderDeferredChunk",
+      "metric": "allocs/op",
+      "value": 14
+    },
+    {
+      "part": "server",
+      "name": "server RenderDocumentComplex",
+      "metric": "allocs/op",
+      "value": 25
+    },
+    {
+      "part": "server",
+      "name": "server RenderDocumentSimple",
+      "metric": "allocs/op",
+      "value": 24
+    },
+    {
+      "part": "server",
+      "name": "server ShareableHTMLBrotliGET",
+      "metric": "allocs/op",
+      "value": 70
+    },
+    {
+      "part": "server",
+      "name": "server SidecarMatchesSourceLarge",
+      "metric": "allocs/op",
+      "value": 15
+    },
+    {
+      "part": "server",
+      "name": "server WriteHtmlComplex",
+      "metric": "allocs/op",
+      "value": 10
+    },
+    {
+      "part": "server",
+      "name": "server WriteHtmlSimple",
+      "metric": "allocs/op",
+      "value": 10
+    }
+  ],
+  "leftOut": [
+    {
+      "key": "editor | lsp CompletionManySiblingsUncached | B/op",
+      "why": "549540 to 552193 between runs on linux/amd64"
+    },
+    {
+      "key": "editor | lsp CompletionManySiblingsUncached | allocs/op",
+      "why": "6878 to 6880 between runs on linux/amd64"
+    },
+    {
+      "key": "editor | lsp CompletionManySiblingsWarm | B/op",
+      "why": "87464 to 88382 between runs on linux/amd64"
+    },
+    {
+      "key": "editor | lsp CompletionManySiblingsWarm | allocs/op",
+      "why": "487 to 489 between runs on darwin/arm64"
+    },
+    {
+      "key": "editor | lsp IndexFindReferences | B/op",
+      "why": "1.571056e+06 to 1.57112e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "editor | lsp IndexFindReferences | allocs/op",
+      "why": "11524 to 11525 between runs on darwin/arm64"
+    },
+    {
+      "key": "editor | lsp IndexFirst | B/op",
+      "why": "2.1123316e+07 to 2.1191223e+07 between runs on darwin/arm64"
+    },
+    {
+      "key": "editor | lsp IndexFirst | allocs/op",
+      "why": "189523 to 189539 between runs on linux/amd64"
+    },
+    {
+      "key": "editor | lsp IndexOneFileUpdate | B/op",
+      "why": "129922 to 132925 between runs on linux/amd64"
+    },
+    {
+      "key": "editor | lsp IndexRename | B/op",
+      "why": "2.4531863e+07 to 2.4824764e+07 between runs on linux/amd64"
+    },
+    {
+      "key": "editor | lsp IndexRename | allocs/op",
+      "why": "206246 to 206254 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt DocSave | B/op",
+      "why": "1.372631e+06 to 1.372712e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt DocSave | allocs/op",
+      "why": "48 to 49 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt IdlePeerFanout/1024 | B/op",
+      "why": "0 to 8 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | crdt IdlePeerFanout/4096 | B/op",
+      "why": "0 to 2 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt SeqMidInsert/n=10000 | B/op",
+      "why": "0 to 2 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | crdt SeqSetVisibilityMid/n=10000 | B/op",
+      "why": "0 to 2 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt TextToString | B/op",
+      "why": "23288 to 23292 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | crdt TextTypeCharCommitted/size=200 | B/op",
+      "why": "4379 to 4426 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt TextTypeCharCommitted/size=3200 | B/op",
+      "why": "4036 to 4075 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt TextTypeSequence/size=1600 | B/op",
+      "why": "579135 to 592338 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt TextTypeSequence/size=1600 | allocs/op",
+      "why": "2029 to 2030 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | crdt TextTypeSequence/size=200 | B/op",
+      "why": "511174 to 511299 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub BroadcastFanout | B/op",
+      "why": "525 to 544 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub HubLateJoinLatched | B/op",
+      "why": "54099 to 54756 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub HubLateJoinLatched | allocs/op",
+      "why": "192 to 196 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub HubLocalBroadcast | B/op",
+      "why": "196 to 224 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub HubLocalBroadcastLatched | B/op",
+      "why": "228 to 248 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub HubObservedBroadcast256/false | B/op",
+      "why": "95 to 180 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | hub HubObservedBroadcast256/true | B/op",
+      "why": "95 to 180 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | hub HubObserverDispatchParallel/disabled | B/op",
+      "why": "8 to 37 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub HubObserverDispatchParallel/enabled | B/op",
+      "why": "8 to 27 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub HubSlimEncodeMessage | B/op",
+      "why": "283 to 286 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/redis EnvelopeEncode | B/op",
+      "why": "714 to 1038 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/redis EnvelopeEncode | allocs/op",
+      "why": "2 to 6 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d ApplyOnly/objects=100/commands=20 | B/op",
+      "why": "48058 to 48972 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d ApplyOnly/objects=100/commands=20 | allocs/op",
+      "why": "105 to 106 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | hub/scene3d ApplyOnly/objects=1000/commands=200 | B/op",
+      "why": "458809 to 467912 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d ApplyOnly/objects=1000/commands=200 | allocs/op",
+      "why": "750 to 752 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d ApplyOnly/objects=5000/commands=1000 | B/op",
+      "why": "2.099042e+06 to 2.133228e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d ApplyOnly/objects=5000/commands=1000 | allocs/op",
+      "why": "3572 to 3574 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d Commands/objects=100 | B/op",
+      "why": "77424 to 77428 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d Commands/objects=1000 | B/op",
+      "why": "746521 to 746527 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d Commands/objects=5000 | B/op",
+      "why": "3.967994e+06 to 3.968002e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyFullScene/objects=100 | B/op",
+      "why": "1.213937e+06 to 1.234589e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyFullScene/objects=100 | allocs/op",
+      "why": "1742 to 1748 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyFullScene/objects=1000 | B/op",
+      "why": "1.2696439e+07 to 1.3043558e+07 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyFullScene/objects=1000 | allocs/op",
+      "why": "18903 to 18913 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyFullScene/objects=5000 | B/op",
+      "why": "6.9134056e+07 to 7.2112093e+07 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyFullScene/objects=5000 | allocs/op",
+      "why": "95096 to 95105 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyIncrementalEdit/objects=100 | B/op",
+      "why": "431343 to 433941 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyIncrementalEdit/objects=100 | allocs/op",
+      "why": "135 to 138 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyIncrementalEdit/objects=1000 | B/op",
+      "why": "4.20965e+06 to 4.22998e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyIncrementalEdit/objects=1000 | allocs/op",
+      "why": "963 to 968 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyIncrementalEdit/objects=5000 | B/op",
+      "why": "2.0787656e+07 to 2.0869111e+07 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffAndApplyIncrementalEdit/objects=5000 | allocs/op",
+      "why": "4588 to 4592 between runs on darwin/arm64"
+    },
+    {
+      "key": "realtime | hub/scene3d DiffOnly/objects=5000 | B/op",
+      "why": "1.84176e+06 to 1.841762e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d MergePartitionedEdits/objects=100 | B/op",
+      "why": "95432 to 102438 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d MergePartitionedEdits/objects=100 | allocs/op",
+      "why": "329 to 335 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d MergePartitionedEdits/objects=1000 | B/op",
+      "why": "880478 to 937757 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d MergePartitionedEdits/objects=1000 | allocs/op",
+      "why": "2496 to 2503 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d View/objects=100 | B/op",
+      "why": "960183 to 960204 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d View/objects=1000 | B/op",
+      "why": "1.1211071e+07 to 1.1211095e+07 between runs on linux/amd64"
+    },
+    {
+      "key": "realtime | hub/scene3d View/objects=5000 | B/op",
+      "why": "7.0190128e+07 to 7.0190157e+07 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm CanvasBoardAdapterColdMount100Nodes | B/op",
+      "why": "301136 to 301206 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm CanvasBoardAdapterColdMount100Nodes | allocs/op",
+      "why": "4288 to 4289 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm CanvasBoardAdapterRenderBundle1000Nodes | B/op",
+      "why": "610565 to 610574 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm CompositeWrite/unread | B/op",
+      "why": "8 to 10 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | client/vm Scene3D_1000Boxes | B/op",
+      "why": "2.80861e+06 to 2.808628e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_1000BoxesLit | B/op",
+      "why": "2.80574e+06 to 2.80578e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_1000BoxesMultiMaterial | B/op",
+      "why": "2.824971e+06 to 2.824997e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_1000BoxesMultiMaterial | allocs/op",
+      "why": "4391 to 4392 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | client/vm Scene3D_1000StaticOrbit | B/op",
+      "why": "2.3151699e+07 to 2.3151758e+07 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_100Boxes | B/op",
+      "why": "268550 to 268557 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_100BoxesLit | B/op",
+      "why": "277544 to 277553 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_100Spheres | B/op",
+      "why": "268550 to 268559 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_12SolidSpheres | B/op",
+      "why": "4.954152e+06 to 4.95419e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm Scene3D_12SolidSpheres | allocs/op",
+      "why": "382 to 383 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | client/vm Scene3D_500Mixed | B/op",
+      "why": "1.27576e+06 to 1.275781e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "server | client/vm SourceAnchoredRows/2000 | B/op",
+      "why": "540849 to 540859 between runs on linux/amd64"
+    },
+    {
+      "key": "server | markup MarkupSlimRenderHTMLTo | B/op",
+      "why": "58 to 714 between runs on linux/amd64"
+    },
+    {
+      "key": "server | markup PageTreeRender | B/op",
+      "why": "5408 to 5541 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route CachedPage200 | B/op",
+      "why": "11426 to 11427 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route EnginePropsGalaxyEndToEnd | B/op",
+      "why": "505587 to 510867 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route EnginePropsGalaxyEndToEnd | allocs/op",
+      "why": "679 to 681 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route EnginePropsSceneEndToEnd | B/op",
+      "why": "137737 to 138182 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route EnginePropsSceneEndToEnd | allocs/op",
+      "why": "234 to 235 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route EnginePropsSceneSpread | B/op",
+      "why": "10264 to 10268 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | route ExprCacheLookup | B/op",
+      "why": "309 to 341 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route ExprCacheLookup | allocs/op",
+      "why": "4 to 5 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route FileRoutedRenderCopies | B/op",
+      "why": "523198 to 524603 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route FileRoutedRenderCopies | allocs/op",
+      "why": "190 to 191 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route GSXPage100Items | B/op",
+      "why": "32384 to 32422 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route GSXPageDepth100 | B/op",
+      "why": "6352 to 6384 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route GSXPageZeroItems | B/op",
+      "why": "3808 to 3856 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route IslandRendererConstruction | B/op",
+      "why": "8670 to 8676 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageEach100Rows | B/op",
+      "why": "22508 to 22632 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageEach100Rows | allocs/op",
+      "why": "9 to 11 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageExpressionMethods | B/op",
+      "why": "2981 to 3392 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageExpressionMethods | allocs/op",
+      "why": "62 to 71 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageLayoutsScopedCSS | B/op",
+      "why": "53589 to 54585 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageLayoutsScopedCSS | allocs/op",
+      "why": "332 to 333 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageNestedLayouts | B/op",
+      "why": "33339 to 35299 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | route PageNestedLayouts | allocs/op",
+      "why": "237 to 252 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageNoLayout | B/op",
+      "why": "17671 to 19617 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageNoLayout | allocs/op",
+      "why": "103 to 114 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageRuntimeConstruction | B/op",
+      "why": "9566 to 9575 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PageScopedCSS | B/op",
+      "why": "22838 to 36062 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | route PageScopedCSS | allocs/op",
+      "why": "127 to 254 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PreboundExprEval | B/op",
+      "why": "309 to 351 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route PreboundExprEval | allocs/op",
+      "why": "4 to 5 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | route RouterServeNestedLayouts | B/op",
+      "why": "3002 to 3659 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route RouterServeParam | B/op",
+      "why": "3113 to 3770 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route RouterServeStatic | B/op",
+      "why": "2602 to 3259 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route Scene3DRouteLargeGeometry/composable | B/op",
+      "why": "4.890111e+06 to 5.07871e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route Scene3DRouteLargeGeometry/composable | allocs/op",
+      "why": "2020 to 2035 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route Scene3DRouteLargeGeometry/typed | B/op",
+      "why": "4.222421e+06 to 4.297054e+06 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route Scene3DRouteLargeGeometry/typed | allocs/op",
+      "why": "1789 to 1888 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route SceneIrGalaxyLower | B/op",
+      "why": "302744 to 302746 between runs on linux/amd64"
+    },
+    {
+      "key": "server | route UncachedPage200 | B/op",
+      "why": "9461 to 10118 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/180KiB/level4 | B/op",
+      "why": "204908 to 206187 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/180KiB/level4 | allocs/op",
+      "why": "0 to 1 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/180KiB/level5 | B/op",
+      "why": "215886 to 217163 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/180KiB/level5 | allocs/op",
+      "why": "0 to 1 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/740KiB/level4 | B/op",
+      "why": "231774 to 240832 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/740KiB/level4 | allocs/op",
+      "why": "0 to 1 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/740KiB/level5 | B/op",
+      "why": "243523 to 253769 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server DynamicBrotli/740KiB/level5 | allocs/op",
+      "why": "0 to 1 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server PageNavigationMarkers | B/op",
+      "why": "56431 to 57182 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server PageNavigationMarkers | allocs/op",
+      "why": "147 to 148 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server PageNavigationPlain | B/op",
+      "why": "54175 to 55566 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server PageNavigationPlain | allocs/op",
+      "why": "143 to 144 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server PageNavigationRawMarkers | B/op",
+      "why": "54157 to 55537 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server PageNavigationRawMarkers | allocs/op",
+      "why": "261 to 262 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | server PageNavigationRawPlain | B/op",
+      "why": "48120 to 49447 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server RenderDeferredChunk | B/op",
+      "why": "1618 to 1622 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server RenderDocumentComplex | B/op",
+      "why": "13392 to 13406 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server RenderDocumentSimple | B/op",
+      "why": "10448 to 10461 between runs on darwin/arm64"
+    },
+    {
+      "key": "server | server ShareableHTMLBrotliGET | B/op",
+      "why": "175472 to 175485 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server SidecarMatchesSourceLarge | B/op",
+      "why": "111312 to 111315 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server WriteHtmlComplex | B/op",
+      "why": "2410 to 3066 between runs on linux/amd64"
+    },
+    {
+      "key": "server | server WriteHtmlSimple | B/op",
+      "why": "1114 to 1771 between runs on darwin/arm64"
+    }
+  ]
+}
