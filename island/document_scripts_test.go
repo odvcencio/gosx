@@ -20,7 +20,7 @@ const shapeBody = `<html data-gosx-document="true" data-gosx-document-id="d" dat
 	`<a href="/" data-gosx-link="">Home</a><div id="a" data-gosx-island="Counter" data-gosx-enhance="island" data-gosx-enhance-layer="runtime" data-gosx-fallback="server"><button data-gosx-path="0" data-gosx-on-click="x">0</button></div></body>`
 
 func TestShapeDocumentScriptsUsesTheCoreAndTheLoader(t *testing.T) {
-	got := ShapeDocumentScripts(shapeHead, shapeBody)
+	got := ShapeDocumentScripts(shapeHead, "", "", shapeBody)
 	for _, want := range []string{
 		`data-gosx-bootstrap-mode="islands"`, `src="` + runtimehost.IslandCoreAsset.Path + `"`,
 		`data-gosx-navigation-patch-url="/gosx/patch.js"`, `src="` + runtimehost.NavigationLoaderAsset.Path + `"`,
@@ -63,7 +63,7 @@ func TestShapeDocumentScriptsKeepsWhatAPageUses(t *testing.T) {
 		"countdown":           {head: shapeHead, body: `<time data-gosx-countdown="x"></time>`, live: true},
 		"beacon":              {head: shapeHead + `<script type="application/json" data-gosx-navigation-beacon>{}</script>`, body: shapeBody, live: true},
 	} {
-		got := ShapeDocumentScripts(test.head, test.body)
+		got := ShapeDocumentScripts(test.head, "", "", test.body)
 		if full := !strings.Contains(got, runtimehost.IslandCoreAsset.Path); full != test.full {
 			t.Errorf("%s: full bootstrap = %v, want %v", name, full, test.full)
 		}
@@ -94,6 +94,20 @@ func TestShapeDocumentScriptsKeepsTheRuntimeWhenInDoubt(t *testing.T) {
 		"data script":        {navHead, `<script type="application/ld+json">{"a":"onclick="}</script>`, false},
 		"telemetry consent":  {navHead + `<script>window.__gosx_telemetry_config=Object.assign({},window.__gosx_telemetry_config||{},{"enabled":false});</script>`, `<p>x</p>`, false},
 
+		"cue toggle":              {navHead, `<button data-gosx-cue-toggle>m</button>`, true},
+		"reorder":                 {navHead, `<ul data-gosx-reorder="/x"></ul>`, true},
+		"transfer":                {navHead, `<ul data-gosx-transfer="/x"></ul>`, true},
+		"toast host":              {navHead, `<div data-gosx-toast-host></div>`, true},
+		"countdown":               {navHead, `<time data-gosx-countdown="x">x</time>`, true},
+		"revalidate":              {navHead, `<div data-gosx-revalidate-src="/x"></div>`, true},
+		"heartbeat":               {navHead, `<div data-gosx-heartbeat="/x"></div>`, true},
+		"live":                    {navHead, `<div data-gosx-live-src="/x"></div>`, true},
+		"filter":                  {navHead, `<input data-gosx-filter="x">`, true},
+		"watch":                   {navHead, `<form data-gosx-watch="x"></form>`, true},
+		"action":                  {navHead, `<button data-gosx-action="/x">x</button>`, true},
+		"render prefetch":         {navHead, `<a href="/x" data-gosx-prefetch="render">x</a>`, true},
+		"forced prefetch":         {navHead, `<a href="/x" data-gosx-prefetch="force">x</a>`, true},
+		"beacon":                  {navHead + `<script type="application/json" data-gosx-navigation-beacon>{}</script>`, `<p>x</p>`, true},
 		"disclosure":              {navHead, `<button data-gosx-disclosure-target="#m">M</button><div id="m" data-gosx-disclosure hidden></div>`, true},
 		"deferred slot":           {navHead, `<div id="d" data-gosx-deferred>loading</div>`, true},
 		"region":                  {navHead, `<div data-gosx-region="r">x</div>`, true},
@@ -111,7 +125,7 @@ func TestShapeDocumentScriptsKeepsTheRuntimeWhenInDoubt(t *testing.T) {
 		"unterminated markup":     {navHead, `<div title="`, true},
 		"feature after a raw tag": {navHead, `<textarea></p></textarea><i data-gosx-toast-host></i>`, true},
 	} {
-		got := ShapeDocumentScripts(test.head, test.body)
+		got := ShapeDocumentScripts(test.head, "", "", test.body)
 		if eager := !strings.Contains(got, runtimehost.NavigationLoaderAsset.Path); eager != test.eager {
 			t.Errorf("%s: eager navigation = %v, want %v", name, eager, test.eager)
 		}
@@ -119,8 +133,26 @@ func TestShapeDocumentScriptsKeepsTheRuntimeWhenInDoubt(t *testing.T) {
 	// A heartbeat page keeps the runtime but still runs its islands on the core,
 	// unless an inline handler could call an API the core does not have.
 	handler := strings.Replace(shapeBody, `<a href="/"`, `<a onclick="window.__gosx.cues.toggle()" href="/"`, 1)
-	if got := ShapeDocumentScripts(shapeHead, handler); strings.Contains(got, runtimehost.IslandCoreAsset.Path) {
+	if got := ShapeDocumentScripts(shapeHead, "", "", handler); strings.Contains(got, runtimehost.IslandCoreAsset.Path) {
 		t.Errorf("an inline handler kept the core:\n%s", got)
+	}
+}
+
+// The server passes the attributes of <html> and <body> apart from the body.
+func TestShapeDocumentScriptsReadsTheOuterTags(t *testing.T) {
+	for name, test := range map[string]struct {
+		html, body string
+		loader     bool
+	}{
+		"plain":            {` lang="en"`, ` class="page" data-gosx-main="true"`, true},
+		"watcher on body":  {` lang="en"`, ` data-gosx-watch="cart"`, false},
+		"handler on html":  {` onclick="open()"`, ``, false},
+		"unfinished value": {` lang="en`, ``, false},
+	} {
+		got := ShapeDocumentScripts(navHead, test.html, test.body, `<a href="/" data-gosx-link>Home</a>`)
+		if strings.Contains(got, runtimehost.NavigationLoaderAsset.Path) != test.loader {
+			t.Errorf("%s: loader = %v, want %v\n%s", name, !test.loader, test.loader, got)
+		}
 	}
 }
 
@@ -137,7 +169,7 @@ func TestShapeDocumentScriptsDoesNotAllocateWithPageSize(t *testing.T) {
 		"VM island page":      {vm, 0},
 		"full bootstrap page": {strings.Replace(shapeHead, `data-gosx-bootstrap-mode="full"`, `data-gosx-bootstrap-mode="full" data-gosx-full-runtime`, 1), 0},
 	} {
-		if got := testing.AllocsPerRun(20, func() { ShapeDocumentScripts(test.head, "<body>", rows) }); got > test.want {
+		if got := testing.AllocsPerRun(20, func() { ShapeDocumentScripts(test.head, ` lang="en"`, ` class="page" data-gosx-main="true"`, rows) }); got > test.want {
 			t.Errorf("%s: %v allocations, want at most %v", name, got, test.want)
 		}
 	}
