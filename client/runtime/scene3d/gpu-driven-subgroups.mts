@@ -174,6 +174,8 @@ export function generateCullLODIndirectWGSL(options: CullLODIndirectWGSLOptions)
   hizMipCount: u32,
   instanceBase: u32,
   sortEnabled: u32,
+  // The part of a culling sphere's radius that the mesh fills.
+  lodRadiusScale: f32,
   lodThresholds: vec4f,
   indexCounts: vec4u,
   firstIndices: vec4u,
@@ -208,7 +210,7 @@ fn cullInstances(@builtin(global_invocation_id) gid: vec3u) {
   // The vertical scale of the projection, whichever way the camera is turned.
   let scaleY = length(vec3f(params.viewProj[0][1], params.viewProj[1][1], params.viewProj[2][1]));
   let projectedRadius = sphere.w * scaleY / max(abs(clip.w), 0.00001) * f32(params.viewport.y) * 0.5;
-  let selectedLOD = chooseLOD(projectedRadius);
+  let selectedLOD = chooseLOD(projectedRadius * params.lodRadiusScale);
   ${hiZTest}
   ${compact}
 }

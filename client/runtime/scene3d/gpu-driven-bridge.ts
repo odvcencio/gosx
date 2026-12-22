@@ -203,32 +203,64 @@ function sphereStretch(m: ArrayLike<number>, t: number): number {
   return Math.sqrt(skew(dot(0, 4), x, y) || skew(dot(0, 8), x, z) || skew(dot(4, 8), y, z) ? x + y + z : Math.max(x, y, z));
 }
 
-function writeSpheres(device: any, batch: BatchResources, source: any): void {
-  const stamp = source.first + ":" + source.count + ":" + source.content + ":" + source.radius;
-  if (stamp === batch.uploaded) return;
+const meshSpheres = new WeakMap<object, number[]>();
+
+// meshSphere is [centre x, y, z, radius] of a mesh in its own space: the middle
+// of its box, and its farthest vertex from there. Null without positions.
+function meshSphere(geometry: any): number[] | null {
+  const positions = geometry?.positions;
+  if (!positions || positions.length < 3) return null;
+  let sphere = meshSpheres.get(positions);
+  if (sphere) return sphere;
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i + 2 < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) {
+    min[axis] = Math.min(min[axis], positions[i + axis]);
+    max[axis] = Math.max(max[axis], positions[i + axis]);
+  }
+  const [x, y, z] = min.map((value, axis) => (value + max[axis]) / 2);
+  let radius = 0;
+  for (let i = 0; i + 2 < positions.length; i += 3) radius = Math.max(radius, Math.hypot(positions[i] - x, positions[i + 1] - y, positions[i + 2] - z));
+  meshSpheres.set(positions, sphere = [x, y, z, radius]);
+  return sphere;
+}
+
+// writeSpheres uploads each instance's sphere for culling and returns the part
+// of its radius that the mesh really fills, which chooses the level. The host's
+// radius is padded and measured from the mesh's origin: safe to cull with, but
+// 1.8 times a sphere's size on screen.
+function writeSpheres(device: any, batch: BatchResources, source: any): number {
+  const mesh = meshSphere(source.geometry);
+  const [x, y, z] = mesh || [0, 0, 0];
+  // Moved to the mesh's centre, and grown so it still holds the host's sphere.
+  const cull = source.radius + Math.hypot(x, y, z);
+  const filled = mesh && cull > 0 ? mesh[3] / cull : 1;
+  const stamp = source.first + ":" + source.count + ":" + source.content + ":" + cull + ":" + x + ":" + y + ":" + z;
+  if (stamp === batch.uploaded) return filled;
   batch.uploaded = stamp;
   const transforms = source.mesh.transforms;
   const spheres = batch.spheres;
   for (let i = 0; i < source.count; i++) {
     const t = i * 16;
     const scale = sphereStretch(transforms, t);
-    spheres[i * 4] = transforms[t + 12];
-    spheres[i * 4 + 1] = transforms[t + 13];
-    spheres[i * 4 + 2] = transforms[t + 14];
-    spheres[i * 4 + 3] = source.radius * (scale > 0 ? scale : 1);
+    for (let axis = 0; axis < 3; axis++) {
+      spheres[i * 4 + axis] = transforms[t + axis] * x + transforms[t + 4 + axis] * y + transforms[t + 8 + axis] * z + transforms[t + 12 + axis];
+    }
+    spheres[i * 4 + 3] = cull * (scale > 0 ? scale : 1);
   }
   device.queue.writeBuffer(batch.sphereBuffer, 0, spheres, 0, source.count * 4);
+  return filled;
 }
 
 function recordBatch(state: GPUDrivenState, encoder: any, batch: BatchResources, source: any, view: any, levels: any[], sort: boolean): void {
   const device = state.device;
   const count = source.count;
-  writeSpheres(device, batch, source);
+  const filled = writeSpheres(device, batch, source);
   const f32 = new Float32Array(batch.cullData);
   const u32 = new Uint32Array(batch.cullData);
   f32.set(view.viewProjection, 0);
   f32.set(view.planes, 16);
   u32.set([view.width, view.height, count, levels.length, 0, source.first, sort ? 1 : 0, 0], 40);
+  f32[47] = filled;
   f32.set([0, 1, 2, 3].map((i) => levels[i]?.radius ?? 0), 48);
   u32.set([0, 1, 2, 3].map((i) => levels[i]?.count ?? 0), 52);
   u32.set([0, 1, 2, 3].map((i) => levels[i]?.first ?? 0), 56);
