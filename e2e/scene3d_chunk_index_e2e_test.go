@@ -38,7 +38,7 @@ func TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex(t *testing.T) {
 		}
 		// Without antialiasing a bare frame has too few colours to count as
 		// rendered. These match in both frames.
-		for i, hue := range []string{"#00ff00", "#ffff00", "#ff00ff"} {
+		for i, hue := range []string{"#00ff00", "#ffff00", "#ff00ff", "#00ffff", "#8080ff", "#ffffff"} {
 			p.Graph.Nodes = append(p.Graph.Nodes, scene.Mesh{ID: "swatch" + hue[1:], Geometry: scene.BoxGeometry{Width: 0.3, Height: 0.3, Depth: 0.3}, Position: scene.Vector3{X: -2.4 + 0.6*float64(i), Y: 2.8}, Material: scene.FlatMaterial{Color: hue, Wireframe: &no}})
 		}
 		if field != nil {

@@ -286,7 +286,7 @@
     if (out.length > 0 && typeof window !== "undefined" && typeof ensureSceneGatedFeatureLoaded === "function") {
       ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).catch(function() {});
       if (out.some(function(entry) { return entry && entry.relight; })) {
-        ensureSceneGatedFeatureLoaded("neural-ml", "gosxScene3dNeuralMLUrl", "", true).catch(function() {});
+        ensureSceneGatedFeatureLoaded("neural-ml", "gosxScene3dNeuralMlUrl", "", true).catch(function() {});
       }
     }
     return out;
@@ -4718,7 +4718,7 @@
     const settings = command.data;
     const giSettings = settings && (settings.gi || settings.GI || settings.pathTracer || settings.pathtracer);
     if (settings && (settings.neuralDenoise === true || settings.nrcEnabled === true || (giSettings && (giSettings.neuralDenoise === true || giSettings.nrcEnabled === true))) && typeof ensureSceneGatedFeatureLoaded === "function") {
-      ensureSceneGatedFeatureLoaded("neural-ml", "gosxScene3dNeuralMLUrl", "", true).catch(function() {});
+      ensureSceneGatedFeatureLoaded("neural-ml", "gosxScene3dNeuralMlUrl", "", true).catch(function() {});
     }
     switch (command.kind) {
       case SCENE_CMD_CREATE_OBJECT:
