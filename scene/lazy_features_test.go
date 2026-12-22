@@ -594,8 +594,8 @@ func TestLazyFeatureFrontierChunkRequests(t *testing.T) {
 		raw  string
 		want []string
 	}{
-		{"software raster config", `{"scene":{"swRaster":{"enabled":true}}}`, []string{LazyFeatureSWRaster}},
-		{"software raster visbuffer mode", `{"scene":{"visBuffer":{"enabled":false,"hybridSW":true}}}`, []string{LazyFeatureSWRaster}},
+		{"software raster config", `{"scene":{"swRaster":{"enabled":true}}}`, []string{LazyFeatureVisBuffer, LazyFeatureSWRaster}},
+		{"software raster visbuffer mode", `{"scene":{"visBuffer":{"enabled":false,"hybridSW":true}}}`, []string{LazyFeatureVisBuffer, LazyFeatureSWRaster}},
 		{"visibility buffer tile classify", `{"scene":{"visBuffer":{"enabled":false,"tileClassify":true}}}`, []string{LazyFeatureVisBufferTile}},
 		{"GI radiance cascades", `{"scene":{"gi":{"enabled":false,"radianceCascades":true}}}`, []string{LazyFeatureRadianceCascades}},
 		{"radiance cascades config", `{"scene":{"radianceCascades":{"enabled":true}}}`, []string{LazyFeatureRadianceCascades}},

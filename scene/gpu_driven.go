@@ -35,6 +35,18 @@ type GPUDriven struct {
 	// ShadowCulling culls shadow casters against each shadow light's frustum
 	// before the shadow pass draws them. Nil means true.
 	ShadowCulling *bool
+	// Batches adds level of detail and depth order to named InstancedMesh
+	// batches. Each Name is the ID of the InstancedMesh it applies to.
+	//
+	// A batch with two or more LODs, or with SortByDepth, is culled by the
+	// subgroup controller instead of by the instancing culler, so occlusion
+	// culling does not apply to it. MeshID names the batch's own mesh or
+	// another InstancedMesh whose geometry draws that level. The browser uses
+	// MinScreenRadius (in pixels) to pick a level, and FirstIndex and
+	// IndexCount as the vertex range of the level's unindexed geometry. It does
+	// not use MaxDistance or BaseVertex. HiZOcclusion on any batch turns on
+	// Occlusion. SubgroupCulling needs a device with the subgroups feature.
+	Batches []GPUDrivenBatch
 }
 
 // GPUDrivenIR is the wire form of GPUDriven. ShadowCulling is always resolved,
@@ -50,11 +62,24 @@ func (g *GPUDriven) sceneIR() *GPUDrivenIR {
 	if g == nil {
 		return nil
 	}
+	occlusion := g.Occlusion
+	for _, batch := range g.Batches {
+		occlusion = occlusion || batch.HiZOcclusion
+	}
 	shadowCulling := true
 	if g.ShadowCulling != nil {
 		shadowCulling = *g.ShadowCulling
 	}
-	return &GPUDrivenIR{Occlusion: g.Occlusion, ShadowCulling: shadowCulling}
+	return &GPUDrivenIR{Occlusion: occlusion, ShadowCulling: shadowCulling}
+}
+
+// controllerConfig is the environment setting that loads and configures the
+// browser's controller. Without batches there is nothing for it to do.
+func (g *GPUDriven) controllerConfig() *GPUDrivenConfig {
+	if g == nil || len(g.Batches) == 0 {
+		return nil
+	}
+	return &GPUDrivenConfig{Enabled: true, Batches: append([]GPUDrivenBatch(nil), g.Batches...)}
 }
 
 // legacyProps mirrors the reflection marshal of GPUDrivenIR for the map-tree

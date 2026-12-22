@@ -170,7 +170,7 @@ func TestLazyChunkResolutionParityAndManifestWiring(t *testing.T) {
 		{LazyChunkElioSynth, `{"scene":{"materials":[{"elioSynth":{"enabled":true}}]}}`, []string{LazyChunkElioSynth}},
 		{LazyChunkWorldStream, `{"scene":{"environment":{"worldStream":{"enabled":true}}}}`, []string{LazyChunkWorldStream}},
 		{LazyChunkPipelineIDBCache, `{"scene":{"environment":{"pipelineIDBCache":{"enabled":true}}}}`, []string{LazyChunkPipelineIDBCache}},
-		{LazyChunkSWRaster, `{"scene":{"swRaster":{"enabled":true}}}`, []string{LazyChunkSWRaster}},
+		{LazyChunkSWRaster, `{"scene":{"swRaster":{"enabled":true}}}`, []string{LazyChunkVisBuffer, LazyChunkSWRaster}},
 		{LazyChunkVisBufferTile, `{"scene":{"visBuffer":{"enabled":false,"tileClassify":true}}}`, []string{LazyChunkVisBufferTile}},
 		{LazyChunkRadianceCascades, `{"scene":{"radianceCascades":{"enabled":true}}}`, []string{LazyChunkRadianceCascades}},
 		{LazyChunkOptics, `{"scene":{"optics":{"enabled":true}}}`, []string{LazyChunkOptics}},
@@ -191,8 +191,12 @@ func TestLazyChunkResolutionParityAndManifestWiring(t *testing.T) {
 		t.Run(tc.key, func(t *testing.T) {
 			sceneFlags := scene.DetectLazyFeatures([]byte(tc.raw))
 			islandFlags := DetectLazyChunkFlags([]byte(tc.raw))
-			if !reflect.DeepEqual(sceneFlags.EnabledKeys(), []string{tc.key}) {
-				t.Fatalf("scene enabled keys = %v, want [%s]", sceneFlags.EnabledKeys(), tc.key)
+			want := []string{tc.key}
+			if tc.key == LazyChunkSWRaster {
+				want = tc.wantKeys // it turns the visibility buffer on
+			}
+			if !reflect.DeepEqual(sceneFlags.EnabledKeys(), want) {
+				t.Fatalf("scene enabled keys = %v, want %v", sceneFlags.EnabledKeys(), want)
 			}
 			if len(islandFlags) != len(tc.wantKeys) {
 				t.Fatalf("island flags = %+v, want keys %v", islandFlags, tc.wantKeys)

@@ -784,6 +784,10 @@ func (p *Probe) finalizeDerived() {
 		if probeLazyFieldTwo(lf.SWRaster, lf.SWRasterKebab) {
 			addLazy(scenechunks.SWRaster)
 		}
+		// The software rasterizer fills the visibility buffer.
+		if p.lazyFlags[scenechunks.SWRaster] {
+			addLazy(scenechunks.VisBuffer)
+		}
 		if probeLazyFieldEnabled(lf.VSM) {
 			addLazy(scenechunks.VSM)
 		}
