@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"m31labs.dev/gosx/internal/runtimebundle"
 	"m31labs.dev/gosx/scene/selenabuild"
 )
 
@@ -25,6 +26,12 @@ type scaffoldFile struct {
 
 //go:embed templates/docs
 var initTemplateFS embed.FS
+
+// The docs starter's browser script is written in TypeScript. Init builds it,
+// so the new project gets plain JavaScript without a build step of its own.
+//
+//go:embed template-scripts/watch-transport.ts
+var watchTransportSource []byte
 
 func normalizeInitTemplate(template string) (string, error) {
 	template = strings.ToLower(strings.TrimSpace(template))
@@ -106,6 +113,12 @@ func docsTemplateFiles(module string) ([]scaffoldFile, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	watchTransport, err := runtimebundle.TranspileScript("watch-transport.ts", watchTransportSource)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, scaffoldFile{Path: "public/runtime/watch-transport.js", Contents: string(watchTransport)})
 
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path

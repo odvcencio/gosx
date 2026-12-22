@@ -2098,7 +2098,7 @@ func classifyExcluded(rel string) (ExcludedFile, bool) {
 		ex.Reason = "generated O0.1 ABI scaffold"
 		return ex, true
 	}
-	if strings.HasPrefix(rel, "cmd/gosx/templates/") && isBrowserSourceExt(rel) {
+	if (strings.HasPrefix(rel, "cmd/gosx/templates/") || strings.HasPrefix(rel, "cmd/gosx/template-scripts/")) && isBrowserSourceExt(rel) {
 		ex.Kind = "template"
 		ex.Language = languageForPath(rel)
 		ex.Reason = "scaffold template browser asset outside the GoSX runtime baseline"
