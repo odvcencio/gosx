@@ -1,10 +1,11 @@
 package route
 
 import (
-	"go/parser"
 	"strings"
 	"sync"
 
+	"m31labs.dev/gosx/internal/gsxexpr"
+	"m31labs.dev/gosx/internal/pageexpr"
 	"m31labs.dev/gosx/ir"
 )
 
@@ -85,11 +86,36 @@ func compiledFileExpr(src string) fileExprFunc {
 // ternary before this gives up and returns nil, matching go/parser's
 // original "malformed hole renders empty" contract.
 func lowerFileExprSource(src string) fileExprFunc {
-	if parsed, err := parser.ParseExpr(src); err == nil {
+	lowered := lowerSupportedFileExpr(src)
+	findings := pageexpr.Check(src)
+	if len(findings) == 0 {
+		return lowered
+	}
+	// "gosx check" reports the same finding. A page served without it must
+	// not render a silent blank either.
+	message := findings[0].Message
+	return func(env fileRenderEnv) any {
+		env.reportExpr(src, message)
+		if lowered == nil {
+			return nil
+		}
+		return lowered(env)
+	}
+}
+
+// lowerSupportedFileExpr lowers what the evaluator can run and answers nil for
+// the rest.
+func lowerSupportedFileExpr(src string) fileExprFunc {
+	if parsed, err := gsxexpr.ParseExpr(src); err == nil {
 		return lowerFileExpr(parsed)
 	}
 	if lowered, ok := lowerTernaryExprSource(src); ok {
 		return lowered
+	}
+	if grouped := gsxexpr.RewriteGroupedTernaries(src); grouped != src {
+		if parsed, err := gsxexpr.ParseExpr(grouped); err == nil {
+			return lowerFileExpr(parsed)
+		}
 	}
 	return nil
 }

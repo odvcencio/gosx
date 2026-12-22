@@ -318,6 +318,7 @@ func (r *Router) AddDir(root string, opts FileRoutesOptions) error {
 		}
 	}
 	r.Add(routes...)
+	checkCompiledPages(bundle)
 	// Remembered for Build/BuildChecked, which re-checks the registry at build
 	// time rather than here: registration in the shared registry usually runs
 	// from package init() blocks that execute before AddDir either way, but

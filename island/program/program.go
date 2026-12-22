@@ -454,6 +454,10 @@ const IndexTypedMap = "typed-map"
 // is carried in Expr.Type, including when the slice is empty or nil.
 const IndexTypedSlice = "typed-slice"
 
+// IndexFloat marks an OpIndex that reads a prop declared as a float, or as a
+// slice or string-keyed map of floats.
+const IndexFloat = "float"
+
 // Program is the client-side representation of an island component.
 // It is the VM-oriented artifact shipped to the browser, distinct from the
 // compiler IR.

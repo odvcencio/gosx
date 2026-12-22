@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"m31labs.dev/gosx/internal/companion"
 	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/htmlattr"
 )
@@ -20,7 +21,11 @@ import (
 // of this type, so a Node built here and one built through package gosx are
 // the same value.
 type Node struct {
-	kind     nodeKind
+	kind nodeKind
+	// marks and flags describe HTML the framework built; see companion.go.
+	// They sit beside kind so that Node does not grow.
+	marks    companion.Set
+	flags    uint8
 	tag      string
 	text     string
 	attrs    []Attribute

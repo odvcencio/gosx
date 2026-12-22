@@ -18,6 +18,7 @@ import (
 	gosxcss "m31labs.dev/gosx/css"
 	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
+	"m31labs.dev/gosx/markup"
 )
 
 // gsxCompileCache caches compiled .gsx IR programs.
@@ -312,10 +313,6 @@ func buildFileLayout(file string, page FilePage, module FileModule, opts FileLay
 }
 
 func renderFileLayout(file string, ctx *RouteContext, content gosx.Node, page FilePage, module FileModule, opts FileLayoutOptions) (gosx.Node, error) {
-	slotHTML := ""
-	if !content.IsZero() {
-		slotHTML = gosx.RenderHTML(content)
-	}
 	var layoutOwn any
 	var preloaded bool
 	var parentProps any
@@ -353,7 +350,8 @@ func renderFileLayout(file string, ctx *RouteContext, content gosx.Node, page Fi
 	}
 	entryProps := forwardStrictStructProps(parentProps, layoutOwn)
 	return renderFileNode(file, fileRenderOptions{
-		ComponentReplacements: slotComponentReplacements(slotHTML, opts),
+		ComponentReplacements: slotComponentReplacements("", opts),
+		SlotContent:           content,
 		HTMLPlaceholders:      htmlSlotPlaceholders(opts),
 		EvalEnv:               filePageRenderEnv(layoutCtx, page, module),
 		EntryProps:            entryProps,
@@ -394,10 +392,14 @@ func layoutFilePage(root, file string) FilePage {
 
 type fileRenderOptions struct {
 	ComponentReplacements map[string]string
-	HTMLPlaceholders      []string
-	EvalEnv               fileRenderEnv
-	RequireReplacement    bool
-	Scene3DStyles         gosxcss.Scene3DStylesheet
+	// SlotContent is the page output a layout places at its slot.
+	SlotContent      gosx.Node
+	HTMLPlaceholders []string
+	// ScopeID is the sidecar stylesheet scope written onto root elements.
+	ScopeID            string
+	EvalEnv            fileRenderEnv
+	RequireReplacement bool
+	Scene3DStyles      gosxcss.Scene3DStylesheet
 	// Profile installs an EXPERIMENTAL render-profile hook (gosx#185). A nil
 	// Profile reproduces today's rendering exactly, byte for byte. See
 	// RenderProfile. Only RenderProgramComponent sets this field, from
@@ -480,12 +482,11 @@ func renderFileNode(path string, opts fileRenderOptions) (gosx.Node, error) {
 		if err != nil {
 			return gosx.Node{}, err
 		}
-		rendered, used := replaceHTMLPlaceholders(source, opts.ComponentReplacements, opts.HTMLPlaceholders)
+		node, used := renderHTMLFile(source, opts, scopeID)
 		if opts.RequireReplacement && !used {
 			return gosx.Node{}, fmt.Errorf("layout %s is missing a slot placeholder", path)
 		}
-		rendered = scopeHTMLFragmentRoots(rendered, scopeID)
-		return gosx.RawHTML(rendered), nil
+		return node, nil
 	case ".gsx":
 		return renderGSXFile(path, opts, scopeID)
 	default:
@@ -517,7 +518,8 @@ func renderGSXFile(path string, opts fileRenderOptions, scopeID string) (gosx.No
 	opts.SourceDir = filepath.Dir(path)
 	opts.SourceFile = path
 
-	htmlOut, replaced, err := renderFileProgramHTML(prog, component, opts)
+	opts.ScopeID = scopeID
+	node, replaced, err := renderGSXProgram(path, prog, component, opts)
 	if err != nil {
 		// Programs are shared by content hash; filenames belong to this
 		// request's error rather than to the cached program.
@@ -526,8 +528,7 @@ func renderGSXFile(path string, opts fileRenderOptions, scopeID string) (gosx.No
 	if opts.RequireReplacement && !replaced {
 		return gosx.Node{}, fmt.Errorf("layout %s is missing a <Slot /> or <Outlet /> component", path)
 	}
-	htmlOut = scopeHTMLFragmentRoots(htmlOut, scopeID)
-	return gosx.RawHTML(htmlOut), nil
+	return node, nil
 }
 
 func preferredGSXRenderComponent(path string, prog *ir.Program) (string, error) {
@@ -567,6 +568,42 @@ func htmlSlotPlaceholders(opts FileLayoutOptions) []string {
 	return append([]string(nil), defaultLayoutHTMLPlaceholders...)
 }
 
+// renderHTMLFile places the slot content into an .html layout. Without a CSS
+// scope the content node is placed as is; scoping rewrites the whole text.
+func renderHTMLFile(source string, opts fileRenderOptions, scopeID string) (gosx.Node, bool) {
+	slot := opts.SlotContent
+	if strings.TrimSpace(scopeID) != "" || !markup.HasHTML(slot) {
+		replacements := opts.ComponentReplacements
+		if markup.HasHTML(slot) {
+			replacements = map[string]string{"Slot": gosx.RenderHTML(slot)}
+		}
+		rendered, used := replaceHTMLPlaceholders(source, replacements, opts.HTMLPlaceholders)
+		return gosx.RawHTML(scopeHTMLFragmentRoots(rendered, scopeID)), used
+	}
+	var parts []gosx.Node
+	used := false
+	for {
+		// The earliest placeholder wins, then the first listed, as with
+		// strings.Replacer.
+		at, size := -1, 0
+		for _, placeholder := range opts.HTMLPlaceholders {
+			if placeholder == "" {
+				continue
+			}
+			if i := strings.Index(source, placeholder); i >= 0 && (at < 0 || i < at) {
+				at, size = i, len(placeholder)
+			}
+		}
+		if at < 0 {
+			break
+		}
+		used = true
+		parts = append(parts, gosx.RawHTML(source[:at]), slot)
+		source = source[at+size:]
+	}
+	return gosx.Fragment(append(parts, gosx.RawHTML(source))...), used
+}
+
 func replaceHTMLPlaceholders(input string, replacements map[string]string, placeholders []string) (string, bool) {
 	replacement := replacements["Slot"]
 	if replacement == "" {
@@ -599,20 +636,48 @@ func scopeHTMLFragmentRoots(fragment, scopeID string) string {
 	if fragment == "" || scopeID == "" {
 		return fragment
 	}
-	attrName := "data-gosx-s"
-	attrValue := html.EscapeString(scopeID)
-
 	var out strings.Builder
 	out.Grow(len(fragment) + 64)
-	depth := 0
+	walk := htmlWalk{attr: html.EscapeString(scopeID)}
+	walk.feed(&out, fragment)
+	return out.String()
+}
+
+// htmlWalk follows element depth through HTML written in pieces. With an attr
+// it also copies each piece to out, adding the scope to root elements.
+type htmlWalk struct {
+	attr  string // escaped scope ID, or "" to only measure
+	depth int
+	// split: a tag or comment ran past the end of its piece.
+	split bool
+	// underflow: an end tag had no element to close.
+	underflow bool
+	// added holds the spans of out where the scope was written.
+	added [][2]int
+}
+
+const scopeAttrName = "data-gosx-s"
+
+// htmlWalkHook, when a test sets it, sees the length of each piece walked.
+var htmlWalkHook func(int)
+
+func (w *htmlWalk) feed(out *strings.Builder, fragment string) {
+	if htmlWalkHook != nil {
+		htmlWalkHook(len(fragment))
+	}
+	write := func(s string) {
+		if w.attr != "" {
+			out.WriteString(s)
+		}
+	}
 	for i := 0; i < len(fragment); {
 		if fragment[i] != '<' {
 			next := strings.IndexByte(fragment[i:], '<')
 			if next < 0 {
-				out.WriteString(fragment[i:])
-				break
+				write(fragment[i:])
+				return
 			}
-			out.WriteString(fragment[i : i+next])
+			write(fragment[i : i+next])
 			i += next
 			continue
 		}
@@ -620,48 +685,71 @@ func scopeHTMLFragmentRoots(fragment, scopeID string) string {
 		case strings.HasPrefix(fragment[i:], "<!--"):
 			end := strings.Index(fragment[i+4:], "-->")
 			if end < 0 {
-				out.WriteString(fragment[i:])
-				return out.String()
+				w.split = true
+				write(fragment[i:])
+				return
 			}
 			end += i + 7
-			out.WriteString(fragment[i:end])
-			i = end
-			continue
-		case strings.HasPrefix(fragment[i:], "</"):
-			end := findHTMLTagEnd(fragment, i+2)
-			if depth > 0 {
-				depth--
-			}
-			out.WriteString(fragment[i:end])
-			i = end
-			continue
-		case strings.HasPrefix(fragment[i:], "<!") || strings.HasPrefix(fragment[i:], "<?"):
-			end := findHTMLTagEnd(fragment, i+1)
-			out.WriteString(fragment[i:end])
+			write(fragment[i:end])
 			i = end
 			continue
 		}
-
 		end := findHTMLTagEnd(fragment, i+1)
+		if fragment[end-1] != '>' {
+			w.split = true
+		}
 		tagText := fragment[i:end]
-		name := htmlTagName(tagText)
-		if name == "" {
-			out.WriteString(tagText)
-			i = end
-			continue
+		added := false
+		switch {
+		case strings.HasPrefix(tagText, "</"):
+			w.close()
+		case strings.HasPrefix(tagText, "<!") || strings.HasPrefix(tagText, "<?"):
+		default:
+			if name := htmlTagName(tagText); name != "" {
+				added = w.attr != "" && w.depth == 0 && !strings.Contains(tagText, scopeAttrName+"=")
+				w.open(name, htmlTagSelfClosing(tagText))
+			}
 		}
-
-		if depth == 0 && !strings.Contains(tagText, attrName+"=") {
-			tagText = injectHTMLTagAttr(tagText, attrName, attrValue)
-		}
-		out.WriteString(tagText)
-
-		if !htmlTagSelfClosing(tagText) && !ir.VoidElements[strings.ToLower(name)] {
-			depth++
+		if added {
+			w.addScope(out, tagText)
+		} else {
+			write(tagText)
 		}
 		i = end
 	}
-	return out.String()
+}
+
+// addScope writes tag with the scope attribute before its closing delimiter.
+func (w *htmlWalk) addScope(out *strings.Builder, tag string) {
+	at := len(tag) - 1
+	if at > 0 && tag[at-1] == '/' {
+		at--
+	}
+	out.WriteString(tag[:at])
+	w.writeScope(out)
+	out.WriteString(tag[at:])
+}
+
+func (w *htmlWalk) writeScope(out *strings.Builder) {
+	from := out.Len()
+	out.WriteString(" " + scopeAttrName + `="`)
+	out.WriteString(w.attr)
+	out.WriteByte('"')
+	w.added = append(w.added, [2]int{from, out.Len()})
+}
+
+func (w *htmlWalk) open(name string, selfClosing bool) {
+	if !selfClosing && !ir.VoidElements[strings.ToLower(name)] {
+		w.depth++
+	}
+}
+
+func (w *htmlWalk) close() {
+	if w.depth > 0 {
+		w.depth--
+	} else {
+		w.underflow = true
+	}
 }
 
 func findHTMLTagEnd(fragment string, start int) int {
@@ -714,19 +802,6 @@ func htmlTagName(tag string) string {
 func htmlTagSelfClosing(tag string) bool {
 	trimmed := strings.TrimSpace(tag)
 	return strings.HasSuffix(trimmed, "/>")
-}
-
-func injectHTMLTagAttr(tag, name, value string) string {
-	insertAt := len(tag) - 1
-	if insertAt > 0 && tag[insertAt-1] == '/' {
-		insertAt--
-	}
-	var out strings.Builder
-	out.Grow(len(tag) + len(name) + len(value) + 4)
-	out.WriteString(tag[:insertAt])
-	fmt.Fprintf(&out, ` %s="%s"`, name, value)
-	out.WriteString(tag[insertAt:])
-	return out.String()
 }
 
 type fileComponentHTMLAttrs struct {
