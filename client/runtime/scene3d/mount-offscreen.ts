@@ -338,6 +338,20 @@ async function sceneCreateWorkerHost(target: any, options: any, port: any) {
     }, watch ? 100 : 16);
   }
 
+  // A command can switch a setting on in a later frame. Its chunk has to load
+  // in this worker, and a still scene is drawn again when it arrives.
+  const late: any = {};
+  const loadEnvironmentChunks = sceneEnvironmentChunkLoader(late, canvas, function() {
+    if (disposed || !active) return;
+    try {
+      const next = draw();
+      port.post({ type: "frame-status", sequence, result: next });
+      settle(next);
+    } catch (error: any) {
+      fail("frame", String(error?.message || error));
+    }
+  });
+
   return {
     readyInfo: {
       kind: renderer.kind,
@@ -351,6 +365,8 @@ async function sceneCreateWorkerHost(target: any, options: any, port: any) {
       sequence = frame.sequence;
       // Compute and terrain chunks land before the frame that needs them.
       await settleSceneComputeFeature(last.bundle, props);
+      late.environment = last.bundle.environment;
+      loadEnvironmentChunks();
       if (first) renderer.prepareFirstFrame?.(last.bundle, last.viewport, sceneWorkerFrameMeta(last.meta, new Set()));
       const result = draw();
       settle(result);

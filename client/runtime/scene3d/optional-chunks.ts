@@ -163,7 +163,11 @@ function resolveLazyChunkMeta(spec: SceneLazyChunkSpec, opts?: SceneLazyLoadOpti
   } catch (_e) {}
   // The post chain was part of the WebGPU chunk, so it has a default address
   // like that chunk: a page that writes its own script tags keeps its effects.
-  return { url: spec.key === "webgpu-post" ? "/gosx/bootstrap-feature-scene3d-webgpu-post.js" : "", integrity: "" };
+  return { url: spec.key === "webgpu-post" && !sceneHasChunkIndex() ? "/gosx/bootstrap-feature-scene3d-webgpu-post.js" : "", integrity: "" };
+}
+
+function sceneHasChunkIndex(): boolean {
+  return typeof resolveSceneSubFeatureURL === "function" && Boolean(resolveSceneSubFeatureURL("gosxScene3dChunksUrl", ""));
 }
 
 function reportLazyChunkIssue(key: string, url: string, error: any): void {
@@ -205,8 +209,8 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
     return inflight;
   }
 
-  const meta = resolveLazyChunkMeta(spec, opts);
-  if (!meta.url) {
+  let meta = resolveLazyChunkMeta(spec, opts);
+  if (!meta.url && (opts?.resolveChunk || !sceneHasChunkIndex())) {
     const missingErr = new Error("scene3d-" + key + " chunk URL was not advertised");
     tel(key, "missing-url", { integrity: meta.integrity, error: missingErr.message });
     reportLazyChunkIssue(key, "", missingErr);
@@ -234,6 +238,11 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
   }
 
   async function load() {
+    if (!meta.url) {
+      const found = await sceneChunkAddress(key);
+      if (!found) throw new Error("scene3d-" + key + " chunk URL was not advertised");
+      meta = found;
+    }
     const retries = ["webgpu-water", "webgpu-post", "webgpu-crowd", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
     for (let n = 0; ; n++) {
       try { return await attempt(); }
