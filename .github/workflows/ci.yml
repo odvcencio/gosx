@@ -86,7 +86,8 @@ jobs:
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
             ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \
-            motion/ physics/ island/scene_preload.go dev/studio_ui/ perf/scene3d_bench/browser/
+            motion/ physics/ island/scene_preload.go dev/studio_ui/ perf/scene3d_bench/browser/ \
+            render/bundle/ cmd/buildbootstrap/ internal/runtimebundle/
           emit_flag wasm client/wasm/ client/vm/ client/runtime/wasm/ cmd/gosx/ \
             island/ ir/ game/ crdt/ hub/ netplay/ motion/ physics/ det/ vessel/ \
             ':(glob)client/js/*parity*'
@@ -750,6 +751,59 @@ jobs:
       - name: Scene3D renderer contract tests (second half)
         run: make test-js-node NODE_TEST_GROUP=scene3d-b
 
+  # shader-validation: the tests that check shader source with naga or
+  # glslangValidator (make test-shaders). js-tests and go-tests run the same
+  # files without those tools, where the shader checks skip or pass unchecked.
+  shader-validation:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install glslangValidator and the CPU rasterizer
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y glslang-tools libosmesa6
+
+      - name: Cache pinned Naga
+        id: naga
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/naga
+          key: ${{ runner.os }}-naga-cli-29.0.3
+
+      - name: Set up Rust
+        if: steps.naga.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install pinned Naga
+        if: steps.naga.outputs.cache-hit != 'true'
+        run: cargo install naga-cli --version 29.0.3 --locked
+
+      - name: Check the Naga version
+        run: test "$(naga --version)" = '29.0.3'
+
+      - name: Install runtime test dependencies
+        run: npm ci --prefix client/runtime
+
+      - name: Validate shaders with naga and glslangValidator
+        run: make test-shaders
+
   # wasm-tests: Go + TinyGo. Also needs Node, because `go test -exec
   # go_js_wasm_exec` (used by test-wasm / test-wasm-islands) shells out to
   # `node` under the hood (see $(go env GOROOT)/lib/wasm/go_js_wasm_exec).
@@ -830,9 +884,11 @@ jobs:
       # deep island or deep JSON, or a change that lets the heap grow without
       # bound again, fails here. See scripts/check-wasm-heap.sh.
       - name: WASM heap gate
+        if: ${{ !cancelled() }}
         run: make wasm-heap-gate
 
       - name: Production water bundle smoke test
+        if: ${{ !cancelled() }}
         run: make test-water-prod
 
       # `make build-runtime` ran the same `gosx build-runtime` as the size
@@ -1268,6 +1324,7 @@ jobs:
       - js-tests-b
       - js-tests-scene3d
       - js-tests-scene3d-b
+      - shader-validation
       - wire-gates
       - wasm-tests
       - scene3d-v1-browser-renderer-proof
@@ -1299,6 +1356,7 @@ jobs:
           JS_TESTS_B_RESULT: ${{ needs.js-tests-b.result }}
           JS_TESTS_SCENE3D_RESULT: ${{ needs.js-tests-scene3d.result }}
           JS_TESTS_SCENE3D_B_RESULT: ${{ needs.js-tests-scene3d-b.result }}
+          SHADER_VALIDATION_RESULT: ${{ needs.shader-validation.result }}
           WIRE_GATES_RESULT: ${{ needs.wire-gates.result }}
           WASM_TESTS_RESULT: ${{ needs.wasm-tests.result }}
           SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT: ${{ needs.scene3d-v1-browser-renderer-proof.result }}
@@ -1342,6 +1400,7 @@ jobs:
             "js-tests-b=$JS_TESTS_B_RESULT" \
             "js-tests-scene3d=$JS_TESTS_SCENE3D_RESULT" \
             "js-tests-scene3d-b=$JS_TESTS_SCENE3D_B_RESULT" \
+            "shader-validation=$SHADER_VALIDATION_RESULT" \
             "wire-gates=$WIRE_GATES_RESULT" \
             "wasm-tests=$WASM_TESTS_RESULT" \
             "scene3d-v1-browser-renderer-proof=$SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT" \
@@ -1360,7 +1419,7 @@ jobs:
                     go-desktop-fuzz) [ "$DESKTOP" = false ] && [ "$FUZZ" = false ] && continue ;;
                     water-webgpu-certification) continue ;;
                     js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
-                    js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
+                    js-tests-scene3d|js-tests-scene3d-b|shader-validation|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
                     wasm-tests) [ "$WASM" = false ] && continue ;;
                     wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
                     browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;

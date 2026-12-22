@@ -30,6 +30,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `go-cli-tests`, `-b`, `-c` | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. |
 | `go-runtime-without-bundles` (pushes only) | `test-without-bundles` | The tests that read runtime output pass in a copy of the tree with the committed bundles deleted, so they read built output only. |
 | `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b` | `test-js`, `test-js-node NODE_TEST_GROUP=...`, `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. |
+| `shader-validation` | `test-shaders` | Every test that uses `naga` or `glslangValidator` runs with both installed. The other jobs lack them, so there those shader checks skip or pass unchecked. |
 | `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
 | `wire-gates` | `wire-gate` | The wire-size budgets for pages and runtime chunks. |
 | `scene3d-v1-browser-renderer-proof`, `scene3d-v1-adapter-proof` | none (inline steps) | The Scene3D v1 contract in [scene3d-v1-support.md](scene3d-v1-support.md) holds in a real browser renderer and in the adapters. |

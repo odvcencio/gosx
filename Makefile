@@ -370,6 +370,20 @@ else
 	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b or other; got $(NODE_TEST_GROUP))
 endif
 
+# test-shaders runs every test that checks shader source with naga or
+# glslangValidator. Without those tools the tests skip, or pass unchecked, so
+# this target requires both. It finds the files by content: a new shader test
+# joins by naming its validator, and a Go one needs Naga in its name too.
+SHADER_VALIDATORS := \bnaga\b|glslangValidator
+SHADER_NODE_TESTS = $(shell git grep -lE '$(SHADER_VALIDATORS)' -- 'client/js/*.test.*' 'client/runtime/*/*.test.*')
+SHADER_GO_PACKAGES = $(sort $(dir $(shell git grep -lE '$(SHADER_VALIDATORS)' -- '*_test.go')))
+.PHONY: test-shaders
+test-shaders:
+	naga --version
+	glslangValidator --version
+	GOSX_REQUIRE_NAGA=1 GOSX_REQUIRE_NAGA_HLSL=1 $(JS_TEST_NODE) --test $(SHADER_NODE_TESTS)
+	GOWORK=off $(GO) test -count=1 -v -run Naga $(addprefix ./,$(SHADER_GO_PACKAGES))
+
 # test-editor builds, vets and tests the nested editor module.
 #
 # editor/ is its own Go module, so nothing at the repository root reaches it:

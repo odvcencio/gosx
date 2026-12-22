@@ -382,6 +382,9 @@ func TestChangedDomainFlagsCoverOwningJobs(t *testing.T) {
 		{"route/route.go", "fuzz"},
 		{"client/vm/vm.go", "fuzz"},
 		{"motion/eval.go", "wasm"},
+		{"client/runtime/scene3d/foliage-wgpu.mts", "scene3d"},
+		{"render/bundle/lit.wgsl", "scene3d"},
+		{"internal/runtimebundle/wgsl_naga_cert_test.go", "scene3d"},
 	}
 	for _, c := range cases {
 		if !domainCovers(emitFlagTokens(t, script, c.domain), c.file) {
