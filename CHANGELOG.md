@@ -45,6 +45,9 @@
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.
+- **3D start-up (`island`, `client/runtime/scene3d`):**
+  - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
+  - Camera controls, pointer input, WebGPU post effects, the GPU-driven host and the XR session are files of their own now. Pages that GoSX renders need no change. If you write the script tags yourself, also serve the new `bootstrap-feature-scene3d-*.js` files.
 - **Page rendering (`route`, `markup`):**
   - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
   - `route.RenderProgramComponent` runs `actionPath`, `asset`, `flashValue`, `len` and `stylesheet` without a binding. Before, they rendered nothing there.
