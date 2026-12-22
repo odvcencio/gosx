@@ -244,6 +244,21 @@ func compareCompiledProject(t *testing.T, dir, root string, extraPaths []string,
 // Values that differ between any two processes.
 var compiledCorpusNoise = regexp.MustCompile(`nonce="[^"]*"|data-gosx-request-id="[^"]*"|"requestID":"[^"]*"`)
 
+// maskPort hides the server's port, which differs between two runs. It changes
+// addresses only, because a coordinate in a page can contain the same digits.
+func maskPort(body, port string) string {
+	address := regexp.MustCompile(`((?:localhost|127\.0\.0\.1)(?::|%3A))` + port + `\b`)
+	return address.ReplaceAllString(body, "${1}PORT")
+}
+
+func TestMaskPortChangesAddressesOnly(t *testing.T) {
+	body := `{"z":10.799673443357765,"url":"http://localhost:43357/a","src":"http%3A%2F%2F127.0.0.1%3A43357%2Fb"}`
+	want := `{"z":10.799673443357765,"url":"http://localhost:PORT/a","src":"http%3A%2F%2F127.0.0.1%3APORT%2Fb"}`
+	if got := maskPort(body, "43357"); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 func serveAndFetch(t *testing.T, dir, binary, mode string, paths []string) (map[string]string, string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -291,8 +306,7 @@ func serveAndFetch(t *testing.T, dir, binary, mode string, paths []string) (map[
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := strings.ReplaceAll(string(body), port, "PORT")
-		bodies[path] = response.Status + "\n" + compiledCorpusNoise.ReplaceAllString(text, "NOISE")
+		bodies[path] = response.Status + "\n" + compiledCorpusNoise.ReplaceAllString(maskPort(string(body), port), "NOISE")
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
