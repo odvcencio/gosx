@@ -14,8 +14,6 @@ const ROOT = path.join(__dirname, "../..");
 function loadTypeScript() {
   const localPath = path.join(ROOT, "client/runtime/node_modules/typescript");
   if (fs.existsSync(localPath)) return require(localPath);
-  const fallback = "/home/draco/work/gosx/client/runtime/node_modules/typescript";
-  if (fs.existsSync(fallback)) return require(fallback);
   return require("typescript");
 }
 
