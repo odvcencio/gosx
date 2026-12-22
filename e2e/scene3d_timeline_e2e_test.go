@@ -91,6 +91,10 @@ func TestScene3DTimelineLazyPlaybackInBrowser(t *testing.T) {
 	page.waitFor(t, `Math.abs(handle.getCamera().y - 0.5) < 1e-6`, 5*time.Second, "settled camera controls")
 	page.waitFor(t, `document.getElementById('scene').__gosxScene3DState.objects.get('piece').x === 1`, 5*time.Second, "settled piece")
 	after := page.screenshotElement(t, "#scene canvas")
+	// After a slow frame, software WebGL waits before it draws the next one.
+	for deadline := time.Now().Add(10 * time.Second); bytes.Equal(before, after) && time.Now().Before(deadline); {
+		after = page.screenshotElement(t, "#scene canvas")
+	}
 	if bytes.Equal(before, after) {
 		t.Fatal("timeline did not change rendered pixels")
 	}

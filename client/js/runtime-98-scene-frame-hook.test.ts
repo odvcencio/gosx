@@ -13,6 +13,7 @@
 //      frame and does not add a second frame request.
 //   4. Removing the hook lets a static scene stop; replacing it or disposing
 //      the mount tells the old hook it was let go.
+//   5. The pause after a slow software frame holds back drawing, not the hook.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -20,6 +21,7 @@ const assert = require("node:assert/strict");
 const {
   bootstrapSource,
   FakeElement,
+  FakeWebGLContext,
   createContext,
   runScript,
   flushAsyncWork,
@@ -27,7 +29,7 @@ const {
   flushSceneInitialFrameBoundary,
 } = require("./runtime-test-harness.ts");
 
-function staticManifest() {
+function staticManifest(props = {}) {
   return {
     engines: [
       {
@@ -41,6 +43,7 @@ function staticManifest() {
           height: 200,
           autoRotate: false,
           scene: { points: [{ id: "still", count: 2, positions: [0, 0, 0, 1, 0, 0], sizes: [2, 2], color: "#ffffff" }] },
+          ...props,
         },
         capabilities: ["canvas", "animation"],
       },
@@ -48,10 +51,10 @@ function staticManifest() {
   };
 }
 
-async function mountStaticScene() {
+async function mountStaticScene(options = {}, props = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-frame-hook-root";
-  const env = createContext({ elements: [mount], manifest: staticManifest() });
+  const env = createContext({ elements: [mount], manifest: staticManifest(props), ...options });
   const raf = installManualRAF(env.context);
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
@@ -97,6 +100,41 @@ test("a frame hook drives a static scene once per frame, before the draw", async
   assert.equal(handle.getTelemetry().frameHook, null);
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "stopped", "without a hook the static scene stops again");
   assert.equal(raf.count(), 0);
+});
+
+test("a slow software frame pauses drawing, not the engine's frame hook", async () => {
+  let clock = 0;
+  const { raf, handle } = await mountStaticScene({
+    performanceNow: () => clock,
+    createWebGL2Context: () => new FakeWebGLContext({
+      vendor: "Google Inc.",
+      renderer: "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))",
+    }),
+  }, {
+    requireWebGL: true,
+    scene: { objects: [{ id: "still", kind: "box", width: 1, height: 1, depth: 1, color: "#8de1ff" }] },
+  });
+  const deltas = [];
+  handle.setFrameHook(function(now, delta) {
+    deltas.push(delta);
+    return 0;
+  });
+  const drawn = () => handle.getFrameStats().completeFrames;
+  const frame = async (ms) => {
+    clock = ms;
+    raf.flush(ms);
+    await flushAsyncWork();
+  };
+  await frame(100);
+  await frame(116);
+  const before = drawn();
+  // The 1000 ms gap starts a 200 ms pause.
+  for (const ms of [1116, 1132, 1148]) await frame(ms);
+  assert.equal(drawn(), before, "nothing is drawn during the pause");
+  assert.deepEqual(deltas, [0, 16, 1000, 16, 16], "the hook runs in every frame of the pause");
+  await frame(1332);
+  assert.equal(drawn(), before + 1, "drawing goes on after the pause");
+  assert.equal(raf.count(), 1, "the page keeps one frame request");
 });
 
 test("a replaced hook and a disposed mount release the hook", async () => {
