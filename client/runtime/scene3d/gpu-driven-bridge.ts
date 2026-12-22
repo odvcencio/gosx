@@ -49,8 +49,8 @@ const TILES_X = 16;
 const TILES_Y = 9;
 const MAX_LIGHTS = 256;
 
-// Rings by batch name, for producers that do not hold the renderer.
-const namedRings = new Map<string, any>();
+// The renderers that run the controller now, for producers that look a ring up.
+const liveStates = new Set<GPUDrivenState>();
 
 interface BatchResources {
   capacity: number;
@@ -77,6 +77,12 @@ interface GPUDrivenState {
   depthKeys: any;
   clusters: any;
   warned: Set<string>;
+  canvas: any;
+  host: any;
+  // Each batch's transform ring, and the publish it last woke the frame for.
+  rings: Map<string, any>;
+  seen: Map<string, number>;
+  watching: boolean;
 }
 
 function warnOnce(state: GPUDrivenState, message: string): void {
@@ -165,6 +171,7 @@ function disposeBatch(batch: BatchResources): void {
 // The vertex ranges of a batch's levels, most detailed first. Null when a level
 // names a mesh the scene does not have.
 function levelsFor(host: any, state: GPUDrivenState, config: any, source: any, meshes: any[]): any[] | null {
+  if (config.lods?.length > 4) warnOnce(state, `batch "${config.name}" has ${config.lods.length} levels; only the first 4 are drawn`);
   const authored = Array.isArray(config.lods) && config.lods.length > 0 ? config.lods.slice(0, 4) : [{}];
   const levels: any[] = [];
   for (const lod of authored) {
@@ -301,6 +308,77 @@ function recordLightClusters(state: GPUDrivenState, encoder: any, lights: any[],
   return local.length;
 }
 
+function nextFrame(run: () => void): void {
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  else (setTimeout(run, 16) as any)?.unref?.();
+}
+
+// A still scene draws no frames, and a producer may publish from a worker, so
+// look at the rings once per display frame and ask for a frame when one changed.
+function watchRings(state: GPUDrivenState): void {
+  if (state.watching) return;
+  state.watching = true;
+  const look = () => {
+    if (!liveStates.has(state) || state.rings.size === 0) {
+      state.watching = false;
+      return;
+    }
+    let fresh = false;
+    state.rings.forEach((ring, name) => {
+      const at = ring.published();
+      if (state.seen.get(name) === at) return;
+      state.seen.set(name, at);
+      fresh = true;
+    });
+    if (fresh) {
+      const type = "gosx:scene3d:resource-ready";
+      state.canvas?.dispatchEvent?.(typeof CustomEvent === "function" ? new CustomEvent(type) : { type });
+    }
+    nextFrame(look);
+  };
+  nextFrame(look);
+}
+
+// Sizes a batch's ring for its maximum, so growth does not replace it under the
+// producer, and hands it to the host.
+function attachRing(state: GPUDrivenState, host: any, name: string, capacity: number): void {
+  let ring = state.rings.get(name);
+  if (!ring || ring.capacity < capacity) {
+    ring = createSABTransformRing(capacity);
+    state.rings.set(name, ring);
+    state.seen.set(name, ring.published());
+  }
+  host.setTransformRing(name, ring);
+  watchRings(state);
+}
+
+function detachRing(state: GPUDrivenState, name: string): void {
+  state.rings.delete(name);
+  state.seen.delete(name);
+  state.host?.setTransformRing(name, null);
+}
+
+function dropBatch(state: GPUDrivenState, name: string): void {
+  const batch = state.batches.get(name);
+  if (!batch) return;
+  disposeBatch(batch);
+  state.batches.delete(name);
+}
+
+// Releases what the settings no longer ask for.
+function pruneBatches(state: GPUDrivenState, configs: any[]): void {
+  const named = new Map(configs.filter(Boolean).map((config: any) => [config.name, config]));
+  for (const name of [...state.batches.keys()]) if (!named.has(name)) dropBatch(state, name);
+  for (const name of [...state.rings.keys()]) if (named.get(name)?.sabTransformRing !== true) detachRing(state, name);
+}
+
+// One level of the batch's own mesh in any order is what the host already culls
+// and draws, with occlusion.
+function needsController(config: any): boolean {
+  const lods = Array.isArray(config.lods) ? config.lods : [];
+  return config.sortByDepth === true || lods.length > 1 || Boolean(lods[0]?.meshId && lods[0].meshId !== config.name);
+}
+
 function renderGPUDrivenFrame(ctx: any): any {
   if (!ctx || typeof ctx !== "object") return undefined;
   const owner = ctx.owner;
@@ -312,16 +390,21 @@ function renderGPUDrivenFrame(ctx: any): any {
     disposeGPUDriven(owner);
     state = owner._gosxGPUDrivenState = {
       device: ctx.device, templates: new Map(), batches: new Map(), depthKeys: null, clusters: null, warned: new Set(),
+      canvas: owner.canvas, host: null, rings: new Map(), seen: new Map(), watching: false,
     } as GPUDrivenState;
+    liveStates.add(state);
   }
+  const configs: any[] = Array.isArray(setting.batches) ? setting.batches : [];
+  pruneBatches(state, configs);
   // Without the host's frame there is nothing to add to: record nothing.
   const host = ctx.bundle?._gosxGPUDrivenHost;
+  if (host) state.host = host;
   const view = host?.view?.();
   if (!view || typeof ctx.encoder.beginComputePass !== "function") return { rendered: false, batches: 0, lights: 0 };
 
   let drawn = 0;
   const meshes = Array.isArray(ctx.bundle?.instancedMeshes) ? ctx.bundle.instancedMeshes : [];
-  for (const config of Array.isArray(setting.batches) ? setting.batches : []) {
+  for (const config of configs) {
     const source = config && host.batch(config.name);
     if (!source) continue;
     const limit = config.maxInstances > 0 ? config.maxInstances : DEFAULT_MAX_INSTANCES;
@@ -329,19 +412,11 @@ function renderGPUDrivenFrame(ctx: any): any {
       warnOnce(state, `batch "${config.name}" has ${source.count} instances, above its maximum of ${limit}`);
       continue;
     }
-    if (config.sabTransformRing === true) {
-      let ring = namedRings.get(config.name);
-      if (!ring || ring.capacity < source.count) {
-        ring = createSABTransformRing(Math.max(source.count, config.maxInstances || 0));
-        namedRings.set(config.name, ring);
-      }
-      host.setTransformRing(config.name, ring);
+    if (config.sabTransformRing === true) attachRing(state, host, config.name, Math.max(source.count, limit));
+    if (!needsController(config)) {
+      dropBatch(state, config.name);
+      continue;
     }
-    // One level of the batch's own mesh in any order is what the host already
-    // culls and draws, with occlusion.
-    const lods = Array.isArray(config.lods) ? config.lods : [];
-    const sort = config.sortByDepth === true;
-    if (!sort && lods.length < 2 && !(lods[0]?.meshId && lods[0].meshId !== config.name)) continue;
     const levels = levelsFor(host, state, config, source, meshes);
     if (!levels) continue;
     let batch = state.batches.get(config.name);
@@ -350,7 +425,7 @@ function renderGPUDrivenFrame(ctx: any): any {
       batch = createBatch(state, Math.ceil(source.count * 1.25), config.subgroupCulling === true && ctx.device.features?.has("subgroups") === true);
       state.batches.set(config.name, batch);
     }
-    recordBatch(state, ctx.encoder, batch, source, view, levels, sort);
+    recordBatch(state, ctx.encoder, batch, source, view, levels, config.sortByDepth === true);
     host.setLOD(config.name, {
       args: batch.controller.buffers.indirectArgs,
       visible: batch.controller.buffers.visibleIndices,
@@ -370,12 +445,32 @@ function disposeGPUDriven(owner: any): void {
   state.clusters?.controller.dispose();
   state.clusters?.params.destroy?.();
   state.clusters?.bounds.destroy?.();
+  for (const name of [...state.rings.keys()]) detachRing(state, name);
+  liveStates.delete(state);
   delete owner._gosxGPUDrivenState;
 }
 
-/** The ring that feeds one batch's transforms, once the batch has drawn. */
-function transformRing(batchName: string): any {
-  return namedRings.get(batchName) ?? null;
+function inScene(canvas: any, scene: any): boolean {
+  if (scene === undefined || scene === null) return true;
+  for (let node = canvas; node; node = node.parentNode) {
+    if (node === scene || (typeof scene === "string" && node.id === scene)) return true;
+  }
+  return false;
+}
+
+/**
+ * The ring that feeds one batch's transforms in one scene, once the batch has
+ * drawn. scene is the scene's mount element or its id; it may be left out on a
+ * page where only one scene has a ring of that name.
+ */
+function transformRing(batchName: string, scene?: any): any {
+  const found: any[] = [];
+  liveStates.forEach((state) => {
+    const ring = state.rings.get(batchName);
+    if (ring && inScene(state.canvas, scene)) found.push(ring);
+  });
+  if (found.length > 1) console.warn(`[gosx] gpu-driven: several scenes have a batch "${batchName}"; pass transformRing the scene`);
+  return found.length === 1 ? found[0] : null;
 }
 
 export { renderGPUDrivenFrame, disposeGPUDriven, transformRing };

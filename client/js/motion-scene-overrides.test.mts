@@ -21,6 +21,7 @@ function createAdapterHarness() {
   });
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), { mode: "strip" }), context);
   vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, { filename: "mount-controls.ts" });
+  vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/controls-runtime.ts"), "utf8"), { mode: "strip" }), context, { filename: "controls-runtime.ts" });
   vm.runInContext(stripTypeScriptTypes(trackSource, { mode: "strip" }), context, { filename: "track.ts" });
   const state = { camera: { x: 0, y: 0, z: 5, fov: 75 }, objects: new Map() };
   context.attachSceneMotionBridge({}, state, (reason) => invalidations.push(reason));

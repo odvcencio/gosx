@@ -931,6 +931,9 @@ fn gdDepthAt(p: vec2u) -> f32 {
       var ring = entry.mesh.transformRing || rings.get(entry.mesh.id);
       if (!ring || typeof ring.consume !== "function") return;
       var mesh = entry.mesh;
+      // A batch with a parent node publishes in the parent's space. Its source
+      // transforms keep that; the drawn ones are composed with the parent.
+      var local = mesh._gosxLocalTransforms, parent = mesh._gosxParentWorld;
       ring.consume(function(floats: Float32Array, start: number, count: number) {
         var end = Math.min(entry.count, start + count);
         if (!(end > start)) return;
@@ -941,9 +944,16 @@ fn gdDepthAt(p: vec2u) -> f32 {
           var at = (entry.first + j) * 24;
           for (var k = 0; k < 16; k++) {
             var value = floats[from + k];
+            if (local) {
+              local[from + k] = value;
+              var row = k % 4, column = k - row;
+              value = parent[row] * floats[from + column] + parent[row + 4] * floats[from + column + 1] +
+                parent[row + 8] * floats[from + column + 2] + parent[row + 12] * floats[from + column + 3];
+            }
             instanceF32![at + k] = value;
             mesh.transforms[from + k] = value;
-            if (mesh._instanceStreamBuffer && mesh._instanceStreamBuffer !== mesh.transforms) mesh._instanceStreamBuffer[from + k] = value;
+            var stream = mesh._instanceStreamBuffer;
+            if (stream && stream !== mesh.transforms && stream !== local) stream[from + k] = value;
           }
         }
         uploadRecords(entry, start, end);
@@ -1183,6 +1193,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
         counters.draws = 0;
         counters.shadowDraws = 0;
         cameraSlot = 0;
+        // The next bundle may leave culling to this host only while it draws.
+        if (bundle && bundle.gpuDriven) bundle.gpuDriven.hostCulls = false;
         occlusion.prepared = false;
         occlusion.split = false;
         occlusion.resolveTargets = [];
@@ -1279,6 +1291,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         // The controller runs from another chunk, where the renderer's private
         // state has other names. The frame's bundle reaches both.
         bundle._gosxGPUDrivenHost = this;
+        if (bundle.gpuDriven) bundle.gpuDriven.hostCulls = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
         var cullEnc = !frame.inlineCull && typeof device.createCommandEncoder === "function"
           ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })

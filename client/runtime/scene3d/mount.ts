@@ -110,6 +110,8 @@
       await applySceneCommands(sceneState, initialRuntimeCommands);
       if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     }
+    if (sceneUsesInput(props, sceneState)) await sceneLoadMountParts(props, sceneState); // focusable nodes
+    if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
 
     const sceneMountOwner = { m: mount };
     mount.__gosxScene3DOwner = sceneMountOwner;
@@ -3197,12 +3199,12 @@
       }
       if (disposed || sceneState._hierarchyPending) return;
       const frameStart = sceneFrameNowMS();
-      if (capability.softwareWebGL && renderer.kind === "webgl" && sceneCanRender() &&
-          !frameDriver.active() && softwareFrames.defer(frameStart)) {
+      if (capability.softwareWebGL && renderer.kind === "webgl" && sceneCanRender() && !frameDriver.active() && softwareFrames.defer(frameStart)) {
         // Coalesce pending changes into the next complete frame, including
-        // a one-shot refresh for scenes with no continuous animation.
-        scheduleRender(reason || "software-pending");
-        return;
+        // a one-shot refresh for scenes with no continuous animation. Only
+        // drawing waits: an engine's hook still steps its simulation.
+        sceneFrameOwnerRun(frameOwner, now, sceneNowMilliseconds());
+        scheduleRender(reason || "software-pending"); return;
       }
       const perfEnabled = typeof window !== "undefined" && window.__gosx_scene3d_perf === true;
       recordScenePerfCounter("render:" + (reason || "animation"));

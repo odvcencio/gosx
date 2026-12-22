@@ -135,7 +135,7 @@ func TestScene3DObjectBatchLivePixels(t *testing.T) {
 	steps := []struct{ name, script string }{
 		{"spinning boxes", `handle.setAnimationClock({timeSeconds: 0.3, paused: true})`},
 		{"later in the spin", `handle.setAnimationClock({timeSeconds: 1.1, paused: true})`},
-		{"after a live event moved one box", `document.dispatchEvent(new CustomEvent("gosx:hub:event", {detail: {event: "nudge", data: {x: 1.1}}}))`},
+		{"after a live event moved one box", `document.dispatchEvent(new CustomEvent("gosx:hub:event", {detail: {event: "nudge", data: {x: 1.1}}})); handle.setAnimationClock({timeSeconds: 1.101, paused: true})`},
 		{"camera over the right side", `handle.setCamera({x: 2.6, y: 6, z: 0.001, rotationX: -Math.PI / 2, fov: 36, near: 0.1, far: 30})`},
 		{"camera over the left side", `handle.setCamera({x: -2.6, y: 6, z: 0.001, rotationX: -Math.PI / 2, fov: 36, near: 0.1, far: 30})`},
 	}

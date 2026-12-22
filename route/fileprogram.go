@@ -226,7 +226,10 @@ func renderFileProgram(prog *ir.Program, component string, opts fileRenderOption
 	if renderer.err != nil {
 		return gosx.Node{}, renderer.replaced, renderer.err
 	}
-	renderer.size.Store(int64(b.Len()))
+	// One very large render must not size every small one after it.
+	if b.Len() <= compiledSizeKeep {
+		renderer.size.Store(int64(b.Len()))
+	}
 	return renderer.record.finish(), renderer.replaced, nil
 }
 
@@ -1592,8 +1595,6 @@ func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder
 }
 
 func (r *fileProgramRenderer) renderLocalIsland(name string, node *ir.Node, env fileRenderEnv) string {
-	if comp := r.components[name]; comp != nil {
-	}
 	if env.renderIsland == nil {
 		return defaultRenderedComponent(node.Tag, r.componentHTMLAttrs(node.Attrs, env), r.renderChildren(node.Children, env))
 	}
@@ -2127,14 +2128,12 @@ func listText(value any, render func(any) string) (string, bool) {
 	if isNilFileValue(value) {
 		return "", true
 	}
-	if items, ok := value.([]any); ok && len(items) > 0 {
-		if _, node := items[0].(gosx.Node); node {
-			var b strings.Builder
-			for _, item := range items {
-				b.WriteString(render(item))
-			}
-			return b.String(), true
+	if items, ok := value.([]any); ok && holdsNode(items) {
+		var b strings.Builder
+		for _, item := range items {
+			b.WriteString(render(item))
 		}
+		return b.String(), true
 	}
 	text := methodString(list.Interface(), 0)
 	return render(text), true

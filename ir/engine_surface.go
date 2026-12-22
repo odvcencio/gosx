@@ -263,7 +263,7 @@ func computeFingerprint(files []SurfaceSourceFile, caps []string, handlers []Sur
 	}
 	hb := make([]handlerJSON, len(handlers))
 	for i, bind := range handlers {
-		hb[i] = handlerJSON{EventName: bind.EventName, FunctionName: bind.FunctionName}
+		hb[i] = handlerJSON(bind)
 	}
 	handlersJSON, _ := json.Marshal(hb)
 	h.Write(handlersJSON)

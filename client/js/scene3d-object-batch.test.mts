@@ -56,7 +56,10 @@ async function mountScene(props: any[], capabilities: any = { retainedGeometry: 
       };
     },
     seen: new Map<string, number>(),
-    move(id: string, patch: Record<string, unknown>) { Object.assign(state.objects.get(id), patch); },
+    // Through a scene command, as a program, hub or island moves an object.
+    move(id: string, patch: Record<string, unknown>) { api.applySceneCommands(state, [{ kind: 2, objectId: id, data: patch }]); },
+    // For what a mount writes onto a record itself and no command carries.
+    assign(id: string, patch: Record<string, unknown>) { Object.assign(state.objects.get(id), patch); },
   };
 }
 
@@ -88,8 +91,8 @@ test("10,000 objects sharing 8 geometries and materials make 8 batches with per-
 });
 
 test("10,000 unbatched objects: moving keeps the cached plan and mirroring misses it", async () => {
-  // A depth override keeps each object on its own draw, so the planner sees all of them.
-  const scene = await mountScene(Array.from({ length: COUNT }, (_, i) => authored(i, { depthWrite: true })));
+  // Depth writes off keeps each object on its own draw, so the planner sees all of them.
+  const scene = await mountScene(Array.from({ length: COUNT }, (_, i) => authored(i, { depthWrite: false })));
   const expect = (rebuilds: number, label: string) =>
     assert.deepEqual(counts(scene.frame()), { rebuilds, rescanned: COUNT, batches: 0, bytes: 0 }, label);
   expect(1, "first frame");
@@ -140,8 +143,8 @@ test("objects that need their own draw are not batched", async () => {
   const scene = await mountScene(props);
   // The runtime sets these two on mounted objects; they are not authored props.
   for (const n of [0, 1]) {
-    scene.move("cutaway" + n, { cutaway: new Float32Array(8) });
-    scene.move("morph" + n, { computedMorph: { weights: [1] } });
+    scene.assign("cutaway" + n, { cutaway: new Float32Array(8) });
+    scene.assign("morph" + n, { computedMorph: { weights: [1] } });
   }
   const { bundle } = scene.frame();
   const batched = bundle.instancedMeshes.flatMap((b: any) => [...b.sourceObjectIds]);
@@ -286,7 +289,7 @@ for (const castShadow of [false, true]) {
     const scene = await mountScene(Array.from({ length: 200 }, (_, i) =>
       ({ id: "h" + i, kind: "gltf-mesh", color: "#ff0000", wireframe: false, castShadow, x: i < 5 ? i - 2 : 500 + i, y: 0, z: 0 })));
     // The mount loads geometry onto the state objects; props cannot carry it.
-    for (let i = 0; i < 200; i++) scene.move("h" + i, { vertices });
+    for (let i = 0; i < 200; i++) scene.assign("h" + i, { vertices });
     const submitted = (bundle: any, pass: "color" | "shadow") => bundle.instancedMeshes.reduce((sum: number, b: any) => {
       const culled = pass === "color" ? b.viewCulled : (b.shadowCulled ?? b.viewCulled) || !b.castShadow;
       return sum + (culled ? 0 : b.count * b.vertices.count / 3);
@@ -401,5 +404,68 @@ test("a mirror can draw batch members the camera cannot see", async () => {
   // The mirror pass ignores viewCulled and draws each record's count.
   const scene = await mountScene([0, 1, 400, 401].map((x, i) => ({ id: "m" + i, kind: "box", size: 1, x, color: "#ff0000", wireframe: false })));
   const records = Array.from(scene.frame().bundle.instancedMeshes, (b: any) => [b.count, b.instanceCount, b.viewCulled, b.shadowCulled]);
-  assert.deepEqual(records, [[2, 2, false, false], [2, 2, true, true]]);
+  // These cast no shadow and receive none, so no shadow pass reads either record.
+  assert.deepEqual(records, [[2, 2, false, true], [2, 2, true, true]]);
+});
+
+test("a scene command leaves a batched object batched", async () => {
+  const scene = await mountScene(Array.from({ length: 64 }, (_, i) => authored(0, { id: "o" + i, x: (i % 8) * 2, z: -Math.floor(i / 8) * 2 })), everything);
+  const drawn = () => { const { bundle } = scene.frame(); return [bundle.instancedMeshes.reduce((n: number, b: any) => n + b.count, 0), bundle.meshObjects.length]; };
+  assert.deepEqual(drawn(), [64, 0]);
+  const commands: [number, Record<string, unknown>][] = [[2, { x: 1 }], [3, { color: "#00ff00" }], [2, { castShadow: true }], [2, {}]];
+  for (const [kind, data] of commands) {
+    for (let i = 0; i < 64; i++) scene.api.applySceneCommands(scene.state, [{ kind, objectId: "o" + i, data }]);
+    assert.deepEqual(drawn(), [64, 0], JSON.stringify(data));
+  }
+  assert.equal(scene.frame().bundle.instancedMeshes.every((b: any) => b.pickable === true), true, "and still takes clicks");
+  // Only a material that turns depth writes off still needs its own draw.
+  scene.move("o3", { depthWrite: false });
+  assert.deepEqual(drawn(), [63, 1]);
+});
+
+const row = () => Array.from({ length: 41 }, (_, i) => authored(0, { id: "o" + i, x: (i - 20) * 3, z: 0 }));
+const inView = (bundle: any) => Array.from(bundle.instancedMeshes.filter((b: any) => !b.viewCulled)
+  .flatMap((b: any) => Array.from(b.sourceObjects, (o: any) => o.x)));
+
+test("a camera change rebuilds the frame while a batch has objects out of view", async () => {
+  const scene = await mountScene(row());
+  const { bundle } = scene.frame();
+  assert.ok(inView(bundle).length < 41);
+  assert.equal(scene.api.sceneTryRetainedCamera(bundle, { ...scene.state.camera, x: 30 }), false);
+  // With everything in view, moving the camera closer to nothing new may reuse it.
+  const near = await mountScene(row().slice(19, 22));
+  assert.equal(near.api.sceneTryRetainedCamera(near.frame().bundle, { ...near.state.camera, x: 0.5 }), true);
+});
+
+test("batches are culled for the camera a motion program drives", async () => {
+  const scene = await mountScene(row());
+  scene.state._gosxMotionRuntimeBindings = new Map([["flight", new Map([["x", { binding: { target: "camera", property: "position.x" }, value: 45 }]])]]);
+  const seen = inView(scene.frame().bundle) as number[];
+  assert.ok(seen.includes(45) && !seen.includes(0), JSON.stringify(seen));
+});
+
+test("a mesh no other object shares is not worked out for batching", async () => {
+  const reads = async (capabilities: any) => {
+    const scene = await mountScene(Array.from({ length: 50 }, (_, i) => authored(i, { size: 1 + i / 100, x: 0, z: 0 })), capabilities);
+    scene.frame();
+    let count = 0;
+    for (const object of scene.state.objects.values()) {
+      const held = object.depthWrite;
+      Object.defineProperty(object, "depthWrite", { get() { count++; return held; }, configurable: true });
+    }
+    assert.equal(scene.frame().batches, 0);
+    return count;
+  };
+  assert.equal(await reads(everything), await reads({ ...everything, objectBatches: false }));
+});
+
+test("cut-out casters keep their own draw and shadowless batches leave the shadow fit alone", async () => {
+  const two = (extra: Record<string, unknown>) => mountScene([authored(0, extra), authored(8, { ...extra, x: 2, z: 0 })], everything);
+  assert.equal((await two({ alphaCutoff: 0.5, castShadow: true })).frame().batches, 0, "cut-out casters");
+  assert.equal((await two({ alphaCutoff: 0.5 })).frame().batches, 1, "cut-outs that cast nothing still batch");
+  const [plain] = (await two({})).frame().bundle.instancedMeshes;
+  assert.equal(plain.shadowCulled, true, "neither casts nor receives");
+  for (const extra of [{ castShadow: true }, { receiveShadow: true }]) {
+    assert.equal((await two(extra)).frame().bundle.instancedMeshes[0].shadowCulled, false, JSON.stringify(extra));
+  }
 });

@@ -305,6 +305,16 @@
     return closest;
   }
 
+  // The nearest batched object the ray hits that allowObject accepts, judged by
+  // the object's own kind and world bounds, as for a mesh drawn alone.
+  function sceneRaycastPickBatches(ray, bundle, allowObject) {
+    const batches = (bundle.instancedMeshes || []).filter(function(mesh) { return mesh && mesh._gosxObjectBatch === true; });
+    return sceneRaycastPickInstancedMeshes(ray, batches, (bundle.meshObjects || []).length, function(source, mesh, transforms, base) {
+      const local = sceneMeshLocalBounds(mesh.vertices, sceneMeshGeometryRevision(source, mesh.vertices));
+      return allowObject({ kind: source.kind, bounds: sceneTransformMeshBounds(local, transforms.subarray(base, base + 16)) });
+    });
+  }
+
   function sceneNearestRaycastHit(current, candidate) {
     if (!candidate) return current;
     if (!current || candidate.distance < current.distance) return candidate;
@@ -343,7 +353,7 @@
   // Intersects the world-space ray with each transformed instance. The inverse
   // basis projection preserves the ray parameter, so non-uniformly scaled
   // spheres (the checkers sockets are flattened ellipsoids) remain exact.
-  function sceneRaycastPickInstancedMeshes(ray, meshes, indexOffset) {
+  function sceneRaycastPickInstancedMeshes(ray, meshes, indexOffset, allowSlot) {
     if (!Array.isArray(meshes) || !meshes.length || !ray) return null;
     var closest = null;
     var localOrigin = {}, localDir = {};
@@ -380,6 +390,7 @@
         var source = sources ? sources[instanceIndex] : null;
         // A vacated batch slot holds no object.
         if (sources && (!source || source.pickable === false)) continue;
+        if (sources && allowSlot && !allowSlot(source, mesh, transforms, base)) continue;
         var triangle = null;
         if (batch && mesh.vertices && mesh.vertices.positions) {
           triangle = sceneRaycastLocalTriangles(localOrigin, { x: dx, y: dy, z: dz }, mesh.vertices);

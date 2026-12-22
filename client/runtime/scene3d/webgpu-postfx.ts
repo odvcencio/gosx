@@ -1,3 +1,38 @@
+// The post chain ships in bootstrap-feature-scene3d-webgpu-post.js
+// for split pages and beside the renderer in bootstrap.js.
+function wgpuPostChainReady(): boolean {
+  return Boolean((window as any).__gosx_scene3d_webgpu_post_api) || typeof wgpuCreatePostProcessor === "function";
+}
+function wgpuCreatePostChain(device: any, format: any, onAllocationError: any, packSelenaUniforms: any): any {
+  const api = (window as any).__gosx_scene3d_webgpu_post_api;
+  return api ? api.create(wgpuPostChainHelpers(), device, format, onAllocationError, packSelenaUniforms)
+    : typeof wgpuCreatePostProcessor === "function" ? wgpuCreatePostProcessor(device, format, onAllocationError, packSelenaUniforms) : null;
+}
+function wgpuPostChainHelpers() {
+  return {
+    SCENE_POST_BLOOM, SCENE_POST_COLOR_GRADE, SCENE_POST_CUSTOM_POST, SCENE_POST_DOF, SCENE_POST_FXAA,
+    SCENE_POST_SSAO, SCENE_POST_TONE_MAPPING, SCENE_POST_VIGNETTE, WGSL_POST_BLIT_FRAGMENT,
+    WGSL_POST_BLOOM_BRIGHT_FRAGMENT, WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, WGSL_POST_BLUR_FRAGMENT,
+    WGSL_POST_BLUR_FRAGMENT_F16, WGSL_POST_COLORGRADE_FRAGMENT, WGSL_POST_CONTACT_SHADOWS_FRAGMENT,
+    WGSL_POST_FXAA_FRAGMENT, WGSL_POST_FXAA_FRAGMENT_F16, WGSL_POST_SSAO_FRAGMENT,
+    WGSL_POST_TONEMAPPING_FRAGMENT, WGSL_POST_VERTEX, WGSL_POST_VIGNETTE_FRAGMENT, _fT, _s, _uB,
+    createSceneAtmospherePostWebGPU, createSceneWebGPUMipBloom, renderTruth, sceneNumber,
+    scenePostDOMRegionPixelBounds, sceneReportPipelineFailure, sceneShaderModuleError,
+    sceneWebGPUContactUniforms, sceneWebGPUPostFrameContext, sceneWebGPUPostPrecisionMode,
+    sceneWebGPUSSAOUniforms, sceneWebGPUToneMapMode, wgpuAlignUp, wgpuBGL, wgpuBuildSelenaPostEntries,
+    wgpuCanvasPostShader, wgpuCreateBloomCompositeBindGroupLayout, wgpuCreateBuiltinSelenaPost,
+    wgpuCreatePostBindGroupLayout, wgpuCreatePostColors, wgpuCreatePostPipeline,
+    wgpuCreatePostRenderGraphManager, wgpuCreatePostWithParamsBindGroupLayout, wgpuCreateSSAOBindGroupLayout,
+    wgpuCreateValidatedPipeline, wgpuDeferPipelines, wgpuDepthFxDispose, wgpuDepthFxPass,
+    wgpuIsBuiltinSelenaPost, wgpuIsVolumetricEffect, wgpuMakePostStats, wgpuPopScopedErrorScope,
+    wgpuPostBlitBindGroup, wgpuPostBloomScale, wgpuPostCachedBindGroup, wgpuPostCanPresent, wgpuPostKeyOwner,
+    wgpuPostOutput, wgpuPostParamScratch, wgpuPostPipelineName, wgpuPostfxDOFFragment, wgpuPostfxDOFParams,
+    wgpuPostfxGTAO, wgpuPostfxRCASFragment, wgpuPostfxRCASParams, wgpuPostfxSSR, wgpuPostfxVolumetrics,
+    wgpuPostfxWBOIT, wgpuRequirePipeline, wgpuResolveSelenaPostBGL, wgpuTrackPostPassEffect,
+    wgpuTrackVolumetricDims, wgpuTrim, wgpuWarmPostOutputs,
+  };
+}
+
 // TAA, DoF and auto exposure ship in bootstrap-feature-scene3d-postfx-webgpu.js; stand-ins delegate once loaded.
 function wgpuPostfxHelpers() {
   return { wgpuCreateValidatedPipeline, wgpuRequirePipeline, WGSL_FRAME_STRUCTS, WGSL_POINTS_SHADE, WGSL_POINTS_UNIFORM_FIELDS };

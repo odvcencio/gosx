@@ -933,7 +933,7 @@ func renderDocumentHTML(doc *DocumentContext) string {
 		headHTML += documentCompanionScripts(bodyAttrs, body, bodyHTML, doc.Nonce)
 	}
 
-	headHTML = island.ShapeDocumentScripts(headHTML, "<html"+htmlAttrs+">", "<body"+bodyAttrs+">", bodyHTML)
+	headHTML = island.ShapeDocumentScripts(headHTML, htmlAttrs, bodyAttrs, bodyHTML)
 
 	// Pre-size the builder to roughly the static template size plus
 	// the dynamic chunks. Avoids 2-3 grow doublings on a typical page.
@@ -1133,7 +1133,7 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 
 func renderLegacyLayout(document, extraHead gosx.Node) gosx.Node {
 	rendered := gosx.RenderHTML(document)
-	head := island.ShapeDocumentScripts(gosx.RenderHTML(extraHead), rendered)
+	head := island.ShapeDocumentScripts(gosx.RenderHTML(extraHead), "", "", rendered)
 	if strings.TrimSpace(head) == "" {
 		return gosx.RawHTML(rendered)
 	}

@@ -1605,24 +1605,39 @@ function gpuSceneMaterialNeedsForward(mat: any): boolean {
   return false;
 }
 
+function gpuSceneUsesCustomShader(obj: any, mat: any): boolean {
+  if (obj && (obj.selena || obj.selenaShader || obj.surface || obj.customShader || obj.shaderName)) return true;
+  return Boolean(mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.customFragmentWGSL || mat.customVertexWGSL ||
+    mat.shader || mat.shaderName || mat.shaderBackend || mat.detail));
+}
+
+// Texture maps and these lobes exist only in the forward shader.
+function gpuSceneUsesMapsOrLobes(mat: any): boolean {
+  if (!mat) return false;
+  const maps = ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"];
+  if (maps.some(key => typeof mat[key] === "string" && mat[key])) return true;
+  if (mat.anisotropy !== undefined && Number(mat.anisotropy) !== 0) return true;
+  return Number(mat.sheen) > 0 || Number(mat.iridescence) > 0 || Number(mat.rimStrength) > 0;
+}
+
+function gpuSceneBlendMode(obj: any, mat: any): string {
+  return String((obj && (obj.renderPass || obj.blendMode)) || (mat && (mat.renderPass || mat.blendMode)) || (mat && mat.alphaMode) || "opaque").toLowerCase();
+}
+
+function gpuSceneIsSeeThrough(blend: string, mat: any): boolean {
+  if (blend === "alpha" || blend === "blend") return true;
+  if (!mat) return false;
+  const opacity = typeof mat.opacity === "number" ? mat.opacity
+    : Array.isArray(mat.baseColor) && typeof mat.baseColor[3] === "number" ? mat.baseColor[3] : 1;
+  return Number(mat.alphaCutoff) > 0 || mat.transparent === true || Number(mat.transmission) > 0 || opacity < 0.999;
+}
+
 function gpuSceneClassifyDrawMaterial(obj: any, mat: any): "alpha" | "additive" | "selena" | "opaque" {
-  if ((obj && (obj.selena || obj.selenaShader || obj.surface || obj.customShader || obj.shaderName)) ||
-    (mat && (mat.selena || mat.selenaShader || mat.customWGSL || mat.customFragmentWGSL || mat.customVertexWGSL || mat.shader || mat.shaderName || mat.shaderBackend || mat.detail))) {
-    return "selena";
-  }
-  // Texture maps and these lobes exist only in the forward shader.
-  if (mat && (["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"].some(key => typeof mat[key] === "string" && mat[key]) ||
-    Number(mat.sheen) > 0 || Number(mat.iridescence) > 0 || Number(mat.anisotropy) !== 0 && mat.anisotropy !== undefined || Number(mat.rimStrength) > 0)) {
-    return "selena";
-  }
-  const blend = String((obj && (obj.renderPass || obj.blendMode)) || (mat && (mat.renderPass || mat.blendMode)) || (mat && mat.alphaMode) || "opaque").toLowerCase();
+  if (gpuSceneUsesCustomShader(obj, mat) || gpuSceneUsesMapsOrLobes(mat)) return "selena";
+  const blend = gpuSceneBlendMode(obj, mat);
   if (blend === "additive") return "additive";
-  const opacity = mat && typeof mat.opacity === "number" ? mat.opacity : (mat && Array.isArray(mat.baseColor) && typeof mat.baseColor[3] === "number" ? mat.baseColor[3] : 1);
-  if (blend === "alpha" || blend === "blend" || (mat && Number(mat.alphaCutoff) > 0) || (mat && mat.transparent === true) || (mat && Number(mat.transmission) > 0) || opacity < 0.999) {
-    return "alpha";
-  }
-  if (mat && gpuSceneMaterialNeedsForward(mat)) return "selena";
-  return "opaque";
+  if (gpuSceneIsSeeThrough(blend, mat)) return "alpha";
+  return mat && gpuSceneMaterialNeedsForward(mat) ? "selena" : "opaque";
 }
 
 // The bundle authors colors as CSS strings. Shading wants linear values, as

@@ -95,6 +95,7 @@ async function harness(options: any = {}) {
     fresh: true,
     configureDevice(device: any) {
       checkGPUBindings(device);
+      Object.assign(device.limits, options.limits || {});
       court = judge(device, options);
       const createBuffer = device.createBuffer;
       device.createBuffer = function (d: any) { const b = createBuffer.call(this, d); all.push(b); return b; };

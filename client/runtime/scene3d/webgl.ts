@@ -7225,7 +7225,7 @@
     const activeStaticPointKeys = new Set();
     const computeParticles = createSceneWebGLComputePoints(releaseStaticPointEntryBuffers);
     var softParticles = createSceneWebGLSoftParticles(gl), exposureGL = sceneWebGLPostfxAutoExposure(gl), motionHelpers = { attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer, instanced: { geometry: getInstancedGeometry, owner: instancedStreamOwner, prepare: scenePrepareInstancedTransforms, capacity: sceneInstancedAttributeCapacity, renderPass: scenePBRObjectRenderPass, bindPositions: bindInstancedVertexAttribute, upload: uploadInstancedStream, bindMatrices: bindInstanceMatrixAttributes, finish: finishRigidBatchMatrices } };
-    var lastPreparedScene: any = null;
+    var lastPreparedScene: any = null; const frameInput: any = {}, skyDraw: any = {}; // reused each frame
     var webglComputeParticleDrawStats = {
       drawEntries: 0,
       drawInstances: 0,
@@ -7939,10 +7939,10 @@
       scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(bundle, frameMeta, canvas.parentNode), programPreparation); if (frameMeta?.warmup) scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(frameMeta.warmup, frameMeta, canvas.parentNode), programPreparation);
       postProcessor = programPreparation.postProcessor;
       if (!scenePBRFrameProgramsReady(gl, program)) return "pending";
-
-      if (views) return sceneViewsKeepTarget(gl, () => renderFrame(bundle, viewport, frameMeta, preparedScene, views));
+      frameInput.preparedScene = preparedScene; frameInput.views = views;
+      if (views) return sceneViewsKeepTarget(gl, () => renderFrame(bundle, viewport, frameMeta, frameInput));
       sceneViewsPublishDropped(canvas, []);
-      return renderFrame(bundle, viewport, frameMeta, preparedScene, null);
+      return renderFrame(bundle, viewport, frameMeta, frameInput);
     }
 
     // renderStaticShadowLayer fits and draws a directional light's static shadow layer, and says whether it drew one. The layer
@@ -7964,7 +7964,7 @@
       return slot.staticReady && layer._lastPassHash !== before ? 1 : 0;
     }
 
-    function renderFrame(bundle: any, viewport: any, frameMeta: any, preparedScene: any, views: any[] | null) {
+    function renderFrame(bundle: any, viewport: any, frameMeta: any, { preparedScene, views }: any) {
       // Optional browser-bench instrumentation brackets complete frame draws.
       resetWebGLRenderTruthStats();
       var perfEnabled = typeof window !== "undefined" && window.__gosx_scene3d_perf === true;
@@ -8231,8 +8231,8 @@
         if (selectiveBloom) gl.clearBufferfv(gl.COLOR, 1, sceneZeroClear4);
       }
 
-      sceneViewsSymmetric(gl, renderTarget, renderW, renderH, () => sceneWebGLDrawSky(gl, skyResources, canvas, textureCache, selenaPlaceholderTexture,
-        bundle.environment, frameMeta, viewMatrix, renderTarget, cam, aspect, frameLinear));
+      skyDraw.canvas = canvas; skyDraw.textureCache = textureCache; skyDraw.placeholder = selenaPlaceholderTexture; skyDraw.environment = bundle.environment; skyDraw.meta = frameMeta; skyDraw.view = viewMatrix; skyDraw.target = renderTarget; skyDraw.camera = cam; skyDraw.aspect = aspect; skyDraw.linear = frameLinear;
+      sceneViewsSymmetric(gl, renderTarget, renderW, renderH, () => sceneWebGLDrawSky(gl, skyResources, skyDraw));
 
       // Refresh the Selena context-injection state (cameraPos/sunDir/
       // sunColor/ambient) — also outside `if (hasPBRData)`, so scenes whose

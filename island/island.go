@@ -2685,6 +2685,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"offscreen-worker", r.requiredFeaturePath("scene3d-offscreen-worker"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOffscreenWorker)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
+		{"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post"), true}, // a command or hub update may switch post effects on
 		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
 		{"webgpu-crowd", r.requiredFeaturePath("scene3d-webgpu-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd)},
 		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), true},
@@ -3708,6 +3709,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"ocean-fft":          r.scene3DNeedsOceanFFTChunk(),
 		"terrain":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain),
 		"crowd":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
+		"webgpu-post":        r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPost),
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-crowd":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd),
 		"control-forms":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),

@@ -183,7 +183,7 @@
     s = swap(s, "  color = mix(color, fl, foam); alpha = mix(alpha, 1.0, foam);", "  let sAer = swv.z * smoothstep(0.45, 1.0, swf.w);\n  let sTurq = vec3f(0.05, 0.42, 0.44) * (ambient * 0.9 + sunCol * 0.05);\n  color = mix(color, sTurq, sAer * " + WAKE.glow.toFixed(2) + " * (1.0 - foam)); alpha = mix(alpha, 1.0, sAer * 0.5);\n  color = mix(color, fl, foam); alpha = mix(alpha, 1.0, foam);\n" +
       // Wake foam: lit white where the sun reaches it, blue-grey where it faces away or is shadowed; the sun glint still shows through thin foam.
       // A moving body's foam is broken into strands by the same lace as the vessel's wake.
-      "  let sBf = smoothstep(0.02, 0.9, sbf.w) * sbm;\n  if (sBf > 0.0) { sOp = max(sOp, sBf * (0.12 + 0.88 * smoothstep(0.1, 0.8, spLace(wxz, t, sFw))) * " + BODY_FOAM.toFixed(2) + "); }\n" +
+      "  let sBf = smoothstep(0.02, 0.9, sbf.w) * sbm;\n  if (sBf > 0.0) { sOp = max(sOp, sBf * (0.45 + 0.55 * smoothstep(0.1, 0.8, spLace(wxz, t, sFw))) * " + BODY_FOAM.toFixed(2) + "); }\n" +
       "  let sSun = smoothstep(0.0, 0.55, dot(N, L));\n  let sWfl = fl * mix(vec3f(0.66, 0.76, 0.9), vec3f(1.0), sSun) * sAlb + ocean.p[4].xyz * sunCol * 0.2 * max(dot(N, L), 0.0) * sAlb;\n  color = mix(color, sWfl, sOp) + spec * sOp * 0.25; alpha = mix(alpha, 1.0, sOp);");
     // Foam is lit like the base shader lights it, with the sky term lifted so it reads as white foam under a bright sky.
     s = swap(s, "(ambient * 0.55 + sunCol * 0.04 * max(dot(N, L), 0.0))", "(ambient * 1.4 + sunCol * 0.2 * max(dot(N, L), 0.0) + vec3f(0.05))");

@@ -463,6 +463,32 @@ func (p *Probe) NeedsWebGPUPostFX() bool {
 	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("gtao", "ssr", "taau", "wboit", "motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
 }
 
+// NeedsWebGPUPost reports whether the WebGPU renderer draws the scene through
+// its post chain, which ships in bootstrap-feature-scene3d-webgpu-post.js: a
+// declared post effect, or a feature that renders in HDR (wgpuEnvUsesHDR).
+func (p *Probe) NeedsWebGPUPost() bool {
+	if p == nil {
+		return false
+	}
+	flags := p.LazyChunkFlags()
+	for _, key := range []string{scenechunks.TAAU, "gi", "pathtracer", scenechunks.HairSSS, "elio-vfx", "wboit", scenechunks.VisBuffer, scenechunks.SWRaster, "radiance-cascades", scenechunks.SelenaEffect, "optics"} {
+		if flags[key] {
+			return true
+		}
+	}
+	return p.NeedsWebGPUPostFX() || p.NeedsDepthFX() || p.NeedsSMAA() || p.hasAnyPostEffect() || p.Scene.NeedsWebGPUPost()
+}
+
+func (p *Probe) hasAnyPostEffect() bool {
+	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX, p.ShaderWarmup.PostEffects} {
+		var list []json.RawMessage
+		if json.Unmarshal(field, &list) == nil && len(list) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // NeedsSMAA reports whether the scene declares an smaa post effect in either
 // accepted props shape. Both renderers run SMAA from
 // bootstrap-feature-scene3d-smaa.js; no other scene fetches it.

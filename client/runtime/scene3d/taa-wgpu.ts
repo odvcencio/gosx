@@ -644,16 +644,30 @@ function taaDrawInstancedMovers(st: any, r: any, pass: any, frame: any, ms: bool
       seen.add(mesh.id);
       const current = info.matrices.subarray(0, info.count * 16);
       const record = st.instanced.get(mesh.id);
+      // An automatic batch stands for ordinary meshes: always tracked, by object
+      // id, since its slots move as objects enter and leave the view.
+      const ids = mesh._gosxObjectBatch ? mesh.sourceObjectIds : null;
       if (!record) {
-        st.instanced.set(mesh.id, { data: current.slice() });
+        st.instanced.set(mesh.id, { data: current.slice(), ids: ids && ids.slice() });
         continue;
       }
-      const prior = record.data;
+      let prior = record.data;
+      if (ids) {
+        const held = new Map<string, number>(record.ids?.map((id: string, i: number) => [id, i]));
+        const aligned = current.slice();
+        for (let i = 0; i < ids.length; i++) {
+          const from = held.get(ids[i]);
+          if (from !== undefined) aligned.set(prior.subarray(from * 16, from * 16 + 16), i * 16);
+        }
+        prior = aligned;
+        record.data = current.slice();
+        record.ids = ids.slice();
+      }
       let changed = prior.length !== current.length;
       for (let i = 0; !changed && i < current.length; i++) changed = prior[i] !== current[i];
       if (!changed) continue;
       record.data = current.slice();
-      if (!st.trackInstances) { st.untrackedMovers++; continue; }
+      if (!st.trackInstances && !ids) { st.untrackedMovers++; continue; }
       if (!drawNow) continue;
       // New slots move with the camera alone. Retained slots use their
       // previous matrices even if the instance count changed.
@@ -886,7 +900,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false, particleMask = false) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
       var r = st.resources(); taaVelocityPipeline(st, r);
-      if (effects.some((e: any) => (e?.kind === "taa" || e?.kind === "motionBlur") && e.trackInstances === true)) { taaInstancePipeline(st, r); taaInstancePipeline(st, r, true, samples > 1); }
+      if (effects.some((e: any) => (e?.kind === "taa" || e?.kind === "motionBlur") && e.trackInstances === true) || (particleMask as any)?.instancedMeshes?.some((m: any) => m?._gosxObjectBatch)) { taaInstancePipeline(st, r); taaInstancePipeline(st, r, true, samples > 1); }
       if (effects.some(function(e: any) { return e && e.kind === "taa"; })) {
         taaResolvePipeline(st, r, samples > 1, upscale);
         if (!upscale) taaBlitPipeline(st, r, "rgba16float");

@@ -594,7 +594,6 @@
         "../runtime/scene3d/webgpu-bloom-bright-shader.ts",
         "../runtime/scene3d/webgpu-textures.ts",
         "../runtime/scene3d/webgpu.ts",
-        "../runtime/scene3d/webgpu-post.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
         "../runtime/scene3d/webgpu-reflect.ts",
@@ -833,6 +832,15 @@
       "sources": [
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-post.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26r-feature-scene3d-webgpu-post-prefix.ts",
+        "../runtime/scene3d/webgpu-post.ts",
+        "bootstrap-src/26r-feature-scene3d-webgpu-post-suffix.ts"
       ]
     },
     {

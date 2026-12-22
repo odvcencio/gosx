@@ -17,7 +17,7 @@ function transpileTS(relPath) {
   return transpileSource(fs.readFileSync(path.join(REPO, relPath), "utf8"), relPath);
 }
 
-function transpileSource(src, relPath) {
+function transpileSource(src: string, relPath: string) {
   const out = ts.transpileModule(src, {
     fileName: relPath,
     compilerOptions: {

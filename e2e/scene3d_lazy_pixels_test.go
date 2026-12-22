@@ -436,7 +436,10 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 		for _, other := range []string{"volumetricFog", "elioVFX", "hairSSS", "areaLights"} {
 			delete(environment, other)
 		}
-		sceneIR["objects"].([]any)[0].(map[string]any)["subsurface"] = 1
+		// The visibility buffer leaves a subsurface material to the forward pass.
+		if key != "visBuffer" && key != "forwardOnly" {
+			sceneIR["objects"].([]any)[0].(map[string]any)["subsurface"] = 1
+		}
 		// Dim the other lights, so an area light shows.
 		environment["ambientIntensity"], environment["skyIntensity"] = 0.1, 0.1
 		if key != "" {
@@ -494,6 +497,7 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 	t.Run("visibility-buffer", func(t *testing.T) {
 		const pass = "gosx-visbuffer-deferred-pbr"
 		total := plain.Bounds().Dx() * plain.Bounds().Dy()
+		plain := shoot(t, "forwardOnly", "", nil)
 		differs := differingPixels(plain, shoot(t, "visBuffer", pass, enabled), 14)
 		painted := differingPixels(plain, shoot(t, "visBuffer", pass, enabled, paintVisBufferShading), 14)
 		t.Logf("%d pixels differ; %d come from the visibility buffer", differs, painted)

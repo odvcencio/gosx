@@ -204,7 +204,7 @@ function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   wgpuLazyWarmIDB(s, env, frame?.pipelineManifest || bundle?.pipelineWarmupManifest || env?.pipelineIDBCache?.manifest || s._gosxPipelineManifestForWarmup); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
   for (const [k, g, m] of [["studioIBL", "studio_ibl", "StudioIBL"], ["planarReflector", "planar_reflector", "PlanarReflector"], ["gpuDriven", "gpu_driven", "GPUDriven"], ["foliage", "foliage", "Foliage"]]) // simulations run before what reads them is drawn
     if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["render" + m + "Frame"]?.(wgpuLazyFeatureCtx(s, k, frame, wgpuLazyCtx(s, encoder, env, frame, null)));
-    else if ((k === "studioIBL" && s._gosxStudioIBL) || (k === "planarReflector" && s._gosxPlanarReflector) || (k === "foliage" && s._gosxFoliageState)) wgpuLazyGlobal(g + "_api")?.["dispose" + m]?.(s); // turned off
+    else if ((k === "studioIBL" && s._gosxStudioIBL) || (k === "planarReflector" && s._gosxPlanarReflector) || (k === "foliage" && s._gosxFoliageState) || (k === "gpuDriven" && s._gosxGPUDrivenState)) wgpuLazyGlobal(g + "_api")?.["dispose" + m]?.(s); // turned off
   const selena = wgpuLazyGlobal("selena_effect_api"); // Also frees what a setting switched off.
   if (selena?.beginSelenaFrame) selena.beginSelenaFrame(wgpuLazyCtx(s, encoder, env, frame, null));
   const vis = wgpuLazyVisVSM(s, encoder, bundle, env, frame);

@@ -1094,7 +1094,7 @@
       interactiveOrder: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "interactiveOrder", 0))),
       pickable: sceneBoolFallback(item, current, "interactive", false)
         ? true
-        : (sceneHasOwn(item, "pickable") ? sceneBool(item.pickable, false) : current.pickable),
+        : (item.pickable !== undefined && item.pickable !== null ? sceneBool(item.pickable, false) : current.pickable),
       visible: sceneHasOwn(item, "visible")
         ? sceneBool(item.visible, true)
         : (sceneHasOwn(current, "visible") ? sceneBool(current.visible, true) : true),
@@ -1154,7 +1154,7 @@
       // planarReflection: false keeps this mesh out of the ocean's planar mirror (scene.Mesh.PlanarReflection). Every other mesh reflects.
       planarReflection: sceneBoolFallback(item, current, "planarReflection", true),
       doubleSided: sceneBoolFallback(item, current, "doubleSided", false),
-      depthWrite: sceneHasOwn(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      depthWrite: item.depthWrite !== undefined && item.depthWrite !== null ? sceneBool(item.depthWrite, true) : current.depthWrite,
       overlay: sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lodGroup: typeof item.lodGroup === "string" && item.lodGroup ? item.lodGroup : (typeof current.lodGroup === "string" ? current.lodGroup : ""),
@@ -5490,7 +5490,6 @@
             ...current,
             ...sceneNormalizeLifecycle(current, current),
             color: colorOnly,
-            depthWrite: sceneBool(current.depthWrite, true),
             points: [],
             lineSegments: [],
             specularColor: current.specularColor.slice(),
@@ -6073,7 +6072,8 @@
   // or projected overlays. A new content frame owns a fresh bundle.
   const scenePanBundles = new WeakSet();
   function sceneTryRetainedCamera(bundle, camera) {
-    if (!scenePanBundles.has(bundle) || bundle.ribbons?.length || bundle.deformables?.length) return false;
+    // A batch with objects out of view was split for one camera.
+    if (!scenePanBundles.has(bundle) || bundle.objectBatchesCulled || bundle.ribbons?.length || bundle.deformables?.length) return false;
     const prev = bundle.camera, next = sceneRenderCamera(camera);
     if (prev.kind !== next.kind || prev.near !== next.near || prev.far !== next.far ||
         prev.rotationX !== next.rotationX || prev.rotationY !== next.rotationY || prev.rotationZ !== next.rotationZ ||
@@ -6180,7 +6180,7 @@
       // A GPU-driven scene on WebGPU culls on the GPU. Splitting its batches by
       // view here would move and upload every instance again as the camera turns.
       objectBatchViewCullingEnabled: !rendererCapabilities || rendererCapabilities.batchViewCulling !== false &&
-        !(hierarchyState && hierarchyState.gpuDriven && rendererCapabilities.retainedGeometry === true && rendererCapabilities.worldBakedAttributeViews !== true),
+        !(hierarchyState && hierarchyState.gpuDriven && hierarchyState.gpuDriven.hostCulls === true && rendererCapabilities.retainedGeometry === true && rendererCapabilities.worldBakedAttributeViews !== true),
       // Canvas2D's final fallback draws projected edges, not PBR triangles.
       // Preserve recognizable imported assets when no GPU backend is usable.
       meshWireframeFallback: Boolean(rendererCapabilities && rendererCapabilities.meshWireframeFallback === true),
@@ -6336,11 +6336,14 @@
     if (object.visible === false || object.viewCulled || object.selected || object.interactive || object._modelHidden ||
         object.skin || object._crowdSkin || object.computedMorph || object._morphAnim || object._nodeAnimLive ||
         object.cutaway || object.overlay || object.staticShadow || object.wind || object.outlineWidth > 0 ||
-        object.depthWrite !== undefined && object.depthWrite !== null ||
+        object.depthWrite === false ||
         (bundle.rigidImportedBatchesEnabled && object.parentMatrix) ||
         vertices.colors || vertices.uvs1 || vertices.joints || vertices.customAttributes) return null;
     const material = sceneObjectMaterialProfile(object);
     if (!material || !sceneObjectBatchMaterial(material) || sceneMeshObjectEffectivelyInvisible(object, material)) return null;
+    // The instanced shadow pass draws whole triangles: a cut-out that casts
+    // keeps its own draw, which discards the holes.
+    if (object.castShadow && sceneMaterialMaskActive(material.alphaCutoff)) return null;
     if (!sceneMeshCanRetainLocalGeometry(bundle, object, material, vertices, false, timeSeconds)) return null;
     const matrix = sceneObjectModelMatrix(object, timeSeconds);
     // A mirrored object needs the opposite winding.
@@ -6412,6 +6415,25 @@
     return true;
   }
 
+  // The camera that will draw the frame: a motion program writes its camera
+  // values onto the finished bundle (mount-controls.ts), after the split here.
+  function sceneObjectBatchCamera(camera, state) {
+    const layers = state && state._gosxMotionRuntimeBindings;
+    if (!layers || !layers.values) return camera;
+    let driven = camera;
+    for (const layer of layers.values()) {
+      for (const item of layer.values()) {
+        if (item.binding.target !== "camera") continue;
+        const parts = String(item.binding.property || "").split(".");
+        const last = parts[parts.length - 1];
+        const field = parts.length > 1 && parts[0] === "rotation" ? "rotation" + last.toUpperCase() : last;
+        if (driven === camera) driven = Object.assign({}, camera);
+        driven[field] = item.value;
+      }
+    }
+    return driven;
+  }
+
   function sceneObjectBatchFrustum(bundle, camera, width, height) {
     if (!bundle.objectBatchViewCullingEnabled || typeof scenePBRViewMatrix !== "function" ||
         typeof scenePBRProjectionMatrixForCamera !== "function" || typeof extractFrustumPlanesJS !== "function") return null;
@@ -6453,7 +6475,15 @@
     const active = [];
     const candidates = new Array(objects.length);
     const seen = new Set();
+    // A batch shares one mesh. Only a mesh used twice, or one that already has
+    // a batch, is worth the material and matrix work below.
+    const uses = new Map();
+    for (const object of objects) {
+      if (object && object.vertices) uses.set(object.vertices, (uses.get(object.vertices) || 0) + 1);
+    }
     for (let index = 0; index < objects.length; index += 1) {
+      const vertices = objects[index] && objects[index].vertices;
+      if (!vertices || (uses.get(vertices) < 2 && !state.groups.has(vertices))) continue;
       const candidate = sceneObjectBatchCandidate(bundle, objects[index], boundIDs, timeSeconds);
       if (!candidate) continue;
       candidate.index = index;
@@ -6515,7 +6545,7 @@
       }
       if (!byKey.size) state.groups.delete(vertices);
     }
-    const planes = sceneObjectBatchFrustum(bundle, camera, width, height);
+    const planes = sceneObjectBatchFrustum(bundle, sceneObjectBatchCamera(camera, hierarchyState), width, height);
     const entries = [];
     for (const group of active) {
       if (group.live) sceneObjectBatchEntries(bundle, materialLookup, group, planes, entries);
@@ -6647,9 +6677,11 @@
     sceneObjectBatchFill(group.inView, inView);
     const visible = record(group.id, group.inView, inView.length);
     visible.viewCulled = inView.length === 0;
-    visible.shadowCulled = inView.length === 0;
+    // A batch that neither casts nor receives stays out of the shadow fit.
+    visible.shadowCulled = inView.length === 0 || !(shared.castShadow || shared.receiveShadow);
     entries.push(visible);
     if (!outOfView.length) return;
+    bundle.objectBatchesCulled = true;
     sceneObjectBatchFill(group.outOfView, outOfView);
     // The main pass skips this record, and the shadow pass does too unless its
     // members cast. It keeps their count because a mirror draws them.
@@ -6744,6 +6776,9 @@
           entry.transforms = composed;
           // Both renderers read _cachedTransforms before transforms.
           entry._cachedTransforms = composed;
+          // A transform ring writes the source, in the node's space.
+          entry._gosxLocalTransforms = mesh.transforms;
+          entry._gosxParentWorld = world;
         }
       }
       bundle.instancedMeshes.push(entry);

@@ -26,7 +26,7 @@ func visMeshScene(t *testing.T, feature map[string]any) map[string]any {
 	sheet.DoubleSided = scene.Bool(true)
 	props := scene.Props{
 		Width: 320, Height: 240, Background: "#000000", AutoRotate: &no, PreferWebGPU: &yes,
-		Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 10}, FOV: 50, Near: 0.1, Far: 40},
+		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 10}, FOV: 50, Near: 0.1, Far: 40},
 		Environment: scene.Environment{AmbientColor: "#9a9a9a", AmbientIntensity: 0.5},
 		Graph: scene.NewGraph(
 			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.4, Direction: scene.Vector3{X: -0.4, Y: -0.5, Z: -1}},
@@ -87,28 +87,30 @@ func TestScene3DVisBufferMeshPixels(t *testing.T) {
 	}
 }
 
-// surfacePixels counts the pixels of got whose color appears nowhere within one
-// pixel of the same place in want, so that antialiased edges, which the
-// visibility buffer does not have, are not counted.
+// surfacePixels counts the pixels of got with a channel outside the range that
+// channel takes within one pixel of the same place in want. An antialiased edge
+// of want, which the visibility buffer draws hard, lies inside that range.
 func surfacePixels(want, got image.Image, tolerance int) (count int) {
-	near := func(x, y int) bool {
-		r1, g1, b1, _ := got.At(x, y).RGBA()
-		for dy := -1; dy <= 1; dy++ {
-			for dx := -1; dx <= 1; dx++ {
-				r0, g0, b0, _ := want.At(x+dx, y+dy).RGBA()
-				r, g, b := int(r0>>8)-int(r1>>8), int(g0>>8)-int(g1>>8), int(b0>>8)-int(b1>>8)
-				if max(r, -r, g, -g, b, -b) <= tolerance {
-					return true
-				}
-			}
-		}
-		return false
+	channels := func(img image.Image, x, y int) [3]int {
+		r, g, b, _ := img.At(x, y).RGBA()
+		return [3]int{int(r >> 8), int(g >> 8), int(b >> 8)}
 	}
 	bounds := want.Bounds()
 	for y := bounds.Min.Y + 1; y < bounds.Max.Y-1; y++ {
 		for x := bounds.Min.X + 1; x < bounds.Max.X-1; x++ {
-			if !near(x, y) {
-				count++
+			low, high := [3]int{255, 255, 255}, [3]int{}
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					for i, v := range channels(want, x+dx, y+dy) {
+						low[i], high[i] = min(low[i], v), max(high[i], v)
+					}
+				}
+			}
+			for i, v := range channels(got, x, y) {
+				if v < low[i]-tolerance || v > high[i]+tolerance {
+					count++
+					break
+				}
 			}
 		}
 	}

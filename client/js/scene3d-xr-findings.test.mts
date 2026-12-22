@@ -32,7 +32,7 @@ test('the water object pass puts the eye back, not the culling camera', () => {
   new Function('restoredFrame', 'uploadFrameUniforms', 'uploadLights', 'wgpuBundlePhysicalLights', 'waterState', 'device', 'bundle', 'width', 'height', 'toneMap', 'stats',
     block.slice(0, block.indexOf('    return stats;')))(
     true, (...args: any[]) => uploads.push(args), () => {}, () => null, { view }, {}, { camera: {} }, 64, 64, false, {});
-  assert.equal(uploads[0]![8], view);
+  assert.equal(uploads[0]![7].view, view);
   assert.match(require("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgpu"), /waterState\.view = s\.viewTarget\?\.view;\n\s*var wots = renderWaterObjectSceneTexturePasses/);
 });
 

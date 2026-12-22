@@ -11,18 +11,17 @@ import (
 )
 
 // ShapeDocumentScripts picks the smallest framework scripts a finished document
-// can run with. head is the rendered <head> content; page is the rest of the
-// document, in pieces so that no request pays to join them; a tag must not be
-// split between two pieces. Both rewrites only
-// ever take scripts away from a page that proves it does not use them. When in
-// doubt, the page keeps the full set.
+// can run with. head is the rendered <head> content, htmlAttrs and bodyAttrs
+// are the attributes of the two outer tags, and body is the rest. Both rewrites
+// only ever take scripts away from a page that proves it does not use them.
+// When in doubt, the page keeps the full set.
 //
 // A page whose islands are all compiled ahead of time, with no other runtime
 // feature, gets the island-only core in place of the selective bootstrap and
 // the patch script. A page with no bootstrap but that core, and nothing that
 // calls or needs the navigation runtime before the visitor navigates, gets the
 // loader that fetches the runtime on demand.
-func ShapeDocumentScripts(head string, page ...string) string {
+func ShapeDocumentScripts(head, htmlAttrs, bodyAttrs, body string) string {
 	bootstrap := strings.Contains(head, `data-gosx-script="bootstrap"`)
 	// PageRuntime.EnableBootstrap asks for the full runtime by name, and a VM
 	// island or an engine needs it. Neither is worth parsing the page to learn.
@@ -35,12 +34,12 @@ func ShapeDocumentScripts(head string, page ...string) string {
 	}
 	var use documentUse
 	use.scan(head, true)
-	for _, part := range page {
-		if (!core || use.needsRuntime) && (!navigation || use.needsNavigation) {
-			return head
-		}
-		use.scan(part, false)
+	use.tagAttributes(htmlAttrs)
+	use.tagAttributes(bodyAttrs)
+	if (!core || use.needsRuntime) && (!navigation || use.needsNavigation) {
+		return head
 	}
+	use.scan(body, false)
 	swapped := false
 	if core && !use.needsRuntime && use.aotManifest {
 		shaped := useIslandCore(head)
@@ -160,6 +159,19 @@ func (use *documentUse) scan(markup string, head bool) {
 			use.script(script, markup[i:i+end], head)
 		}
 		i += end
+	}
+}
+
+// tagAttributes reads the attributes of one start tag, given without the tag.
+func (use *documentUse) tagAttributes(attributes string) {
+	for i := 0; i < len(attributes); {
+		name, value, next, ok := nextAttribute(attributes, i)
+		if !ok || name == "" {
+			use.everything()
+			return
+		}
+		use.attribute(name, value, false)
+		i = next
 	}
 }
 

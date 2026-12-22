@@ -7731,7 +7731,7 @@ test("upgrading from lite leaves no more observers than starting full", async ()
 for (const start of ["lite", "full"] as const) {
   test("sound and motion survive the move from a " + start + " page to an island page", async () => {
     const hover = new FakeElement("div", null);
-    hover.setAttribute("data-gosx-motion-program", JSON.stringify({ id: "card", signals: [{ id: "over", source: { type: "hover", selector: "#card" } }] }));
+    hover.setAttribute("data-gosx-motion-program", JSON.stringify({ version: 1, id: "card", signals: [{ id: "over", source: { kind: "hover", selector: "#card" } }] }));
     const card = new FakeElement("button", null);
     card.id = "card";
     hover.appendChild(card);

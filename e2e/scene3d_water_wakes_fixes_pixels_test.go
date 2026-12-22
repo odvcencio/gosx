@@ -27,12 +27,36 @@ const wakeProbeInit = `
 	{
 		const raf = window.requestAnimationFrame.bind(window);
 		let clock = 1000, last = -1;
-		window.requestAnimationFrame = (callback) => raf((real) => { if (real !== last) { last = real; clock += 1000 / 60; } callback(clock); });
+		window.requestAnimationFrame = (callback) => raf((real) => {
+			if (real !== last) { last = real; clock += 1000 / 60; }
+			const drawn = window.__frames.length;
+			callback(clock);
+			// Read the canvas in the task that drew it.
+			if (window.__grab && window.__frames.length > drawn) window.__compare();
+		});
 	}
 	window.__errors = []; window.__gone = []; window.__frames = []; window.__grab = false; window.__rev = 0; window.__caustics = null;
 	window.__send = (commands) => document.getElementById("wake-probe").dispatchEvent(new CustomEvent("gosx:scene3d:commands", { detail: { revision: ++window.__rev, commands } }));
 	window.__frame = () => new Promise((done) => window.requestAnimationFrame(done));
 	window.__wait = async (frames) => { for (let i = 0; i < frames; i++) await window.__frame(); return true; };
+	let previous = null, older = null, pen = null;
+	const differ = (a, b) => {
+		if (!a || !b) return -1;
+		let n = 0;
+		for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 2 || Math.abs(a[i + 1] - b[i + 1]) > 2 || Math.abs(a[i + 2] - b[i + 2]) > 2) n++;
+		return n;
+	};
+	// Compares the frame just drawn with the two before it.
+	window.__compare = () => {
+		const canvas = document.querySelector("canvas");
+		pen = pen || new OffscreenCanvas(canvas.width, canvas.height).getContext("2d", { willReadFrequently: true });
+		pen.globalCompositeOperation = "copy"; // an empty read must not look unchanged
+		pen.drawImage(canvas, 0, 0);
+		const pixels = pen.getImageData(0, 0, canvas.width, canvas.height).data.slice(), frame = window.__frames[window.__frames.length - 1];
+		if (frame) { frame.changed = differ(pixels, previous); frame.back = differ(pixels, older); frame.empty = !pixels.some((v) => v !== 0); }
+		older = previous;
+		previous = pixels;
+	};
 	window.__step = async (template, from, dx, frames) => {
 		for (let i = 1; i <= frames; i++) { window.__send(JSON.parse(template.replaceAll("98765.25", String(from + dx * i)))); await window.__frame(); }
 		return from + dx * frames;
@@ -42,32 +66,11 @@ const wakeProbeInit = `
 		return JSON.stringify({ backend: mount.getAttribute("data-gosx-scene3d-backend") || "", errors: [...new Set(window.__errors)].slice(0, 3), gone: [...new Set(window.__gone)] });
 	};
 	if (typeof GPUQueue !== "undefined") {
-		let previous = null, older = null, pen = null;
-		const differ = (a, b) => {
-			if (!a || !b) return -1;
-			let n = 0;
-			for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 6 || Math.abs(a[i + 1] - b[i + 1]) > 6 || Math.abs(a[i + 2] - b[i + 2]) > 6) n++;
-			return n;
-		};
 		const write = GPUQueue.prototype.writeBuffer;
 		GPUQueue.prototype.writeBuffer = function (buffer, offset, data) {
 			if (buffer && buffer.label === "water-wakes-simulation-uniforms" && offset === 0) {
 				const f = new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4);
-				const frame = { sim: true, count: f[2], shift: Math.abs(f[12]) + Math.abs(f[13]) };
-				// Read the canvas once the whole frame has been drawn and submitted.
-				queueMicrotask(() => {
-					if (window.__grab) {
-						const canvas = document.querySelector("canvas");
-						pen = pen || new OffscreenCanvas(canvas.width, canvas.height).getContext("2d", { willReadFrequently: true });
-						pen.drawImage(canvas, 0, 0);
-						const pixels = pen.getImageData(0, 0, canvas.width, canvas.height).data.slice();
-						frame.changed = differ(pixels, previous);
-						frame.back = differ(pixels, older);
-						older = previous;
-						previous = pixels;
-					}
-					window.__frames.push(frame);
-				});
+				window.__frames.push({ count: f[2], shift: Math.abs(f[12]) + Math.abs(f[13]) });
 			}
 			return write.apply(this, arguments);
 		};
@@ -210,6 +213,7 @@ type wakeFrame struct {
 	Shift   float64 `json:"shift"`
 	Changed int     `json:"changed"`
 	Back    int     `json:"back"` // against the frame before the previous one
+	Empty   bool    `json:"empty"`
 }
 
 func wakeFrames(t *testing.T, browser *browserPage) (frames []wakeFrame) {
@@ -268,6 +272,9 @@ func TestScene3DWaterWakesWindowMove(t *testing.T) {
 			frames := wakeFrames(t, browser)
 			var changes []int
 			for _, f := range frames {
+				if f.Empty {
+					t.Fatal("the canvas was read empty")
+				}
 				changes = append(changes, f.Changed)
 			}
 			slices.Sort(changes)
@@ -279,8 +286,13 @@ func TestScene3DWaterWakesWindowMove(t *testing.T) {
 				moves++
 				back := frames[i+1].Back
 				t.Logf("frame %d moved the square %v cells: %d pixels changed (median %d); the next frame differs from the one before the move by %d", i, f.Shift, f.Changed, median, back)
-				// Wake drawn at the old place is a jump that the next frame undoes.
-				if f.Changed > 3*median/2+600 && back < f.Changed/2 {
+				if median == 0 {
+					t.Fatal("the canvas did not change from frame to frame")
+				}
+				// Wake drawn at the old place is a jump that the next frame undoes. The
+				// ocean's wake lies well inside its square, so its move may not jump at all;
+				// a pool's wake can leave the square for good.
+				if f.Changed > 3*median/2+600 && (w.ocean != nil || back < f.Changed/2) {
 					t.Errorf("frame %d, where the square moved, jumped by %d pixels and back to within %d; a usual frame changes %d", i, f.Changed, back, median)
 				}
 			}

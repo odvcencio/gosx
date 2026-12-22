@@ -94,6 +94,140 @@ interface VisBufferFrameInput {
   swRaster?: any; hybridSW?: any;
 }
 
+const VB_MAX_LIGHTS = 256; // the forward renderer's limit, which reports "light-cap" above it
+const VB_LIGHT_FLOATS = 28;
+
+// The forward renderer's lights, environment and fog, without maps: same light
+// types, BRDF, hemisphere ambient and fog, so a surface matches either path.
+const WGSL_VISBUFFER_LIGHTING = `
+struct VBLight { position: vec4f, direction: vec4f, color: vec4f, params: vec4f, groundPenumbra: vec4f, areaHalfWidth: vec4f, areaHalfHeight: vec4f };
+struct VBLights { counts: vec4u, items: array<VBLight, ${VB_MAX_LIGHTS}> };
+struct VBEnv { ambientColor: vec3f, ambientIntensity: f32, skyColor: vec3f, skyIntensity: f32, groundColor: vec3f, groundIntensity: f32, envIntensity: f32, envRotation: f32, hasIBL: u32, radianceMipLevels: u32, hasEnvMap: u32, envMapMaxLod: f32, lightModel: u32, probeCount: u32 };
+struct VBFog { color: vec3f, density: f32, enabled: u32, pad0: u32, pad1: u32, pad2: u32 };
+@group(0) @binding(12) var<uniform> vbLights: VBLights;
+@group(0) @binding(13) var<uniform> vbEnv: VBEnv;
+@group(0) @binding(14) var<uniform> vbFog: VBFog;
+@group(0) @binding(15) var cascadeMaskTex: texture_2d<f32>;
+
+// A half resolution mask takes the texel whose depth is closest to this pixel.
+fn vbMaskTexel(px: vec2i, uvScreen: vec2f, dim: vec2u) -> vec2i {
+    let maskDim = textureDimensions(cascadeMaskTex);
+    if (all(maskDim == dim)) { return px; }
+    let base = vec2i(floor(uvScreen * vec2f(maskDim) - vec2f(0.5)));
+    let depthCenter = textureLoad(depthTex, px, 0);
+    let depthDim = textureDimensions(depthTex);
+    var best = 1.0;
+    var texel = clamp(base, vec2i(0), vec2i(maskDim) - vec2i(1));
+    for (var i = 0; i < 4; i++) {
+        let candidate = clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(maskDim) - vec2i(1));
+        let candidateUV = (vec2f(candidate) + vec2f(0.5)) / vec2f(maskDim);
+        let delta = abs(textureLoad(depthTex, clamp(vec2i(candidateUV * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1)), 0) - depthCenter);
+        if (delta < best) { best = delta; texel = candidate; }
+    }
+    return texel;
+}
+fn vbGGXVis(N: vec3f, H: vec3f, NoV: f32, NoL: f32, roughness: f32) -> f32 {
+    let a = max(roughness * roughness, 0.0016); let a2 = a * a;
+    let NoH = clamp(dot(N, H), 0.0, 1.0);
+    let d = (1.0 - NoH * NoH) + NoH * NoH * a2;
+    let s = roughness * roughness; let s2 = s * s;
+    let lv = NoL * sqrt(NoV * NoV * (1.0 - s2) + s2);
+    let ll = NoV * sqrt(NoL * NoL * (1.0 - s2) + s2);
+    return a2 / (VB_PI * d * d) * 0.5 / max(lv + ll, 0.00001);
+}
+fn vbFresnel(cosTheta: f32, F0: vec3f, F90: f32) -> vec3f {
+    return F0 + (vec3f(F90) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+fn vbDFG(NoV: f32, roughness: f32) -> vec2f {
+    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
+    let a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
+    return vec2f(-1.04, 1.04) * a004 + r.zw;
+}
+fn vbShade(worldPos: vec3f, N: vec3f, albedo: vec3f, metalness: f32, roughness: f32, ior: f32, coat: f32, coatRoughness: f32, emission: vec3f, receives: bool, px: vec2i, uvScreen: vec2f, dim: vec2u) -> vec3f {
+    let t = (ior - 1.0) / (ior + 1.0);
+    let specF0 = vec3f(t * t);
+    let F0 = mix(specF0, albedo, metalness);
+    let V = normalize(view.eyeAndMaxDist.xyz - worldPos);
+    let NoV = max(dot(N, V), 0.0);
+    let dfg = vbDFG(NoV, roughness);
+    let energy = vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
+    let cascade = textureLoad(cascadeMaskTex, vbMaskTexel(px, uvScreen, dim), 0);
+    let virtualDim = textureDimensions(shadowMaskTex);
+    var virtualShadow = 1.0;
+    if (all(virtualDim == textureDimensions(cascadeMaskTex))) { virtualShadow = textureLoad(shadowMaskTex, vbMaskTexel(px, uvScreen, dim), 0).r; }
+    var Lo = vec3f(0.0);
+    var indirect = vec3f(0.0);
+    for (var i = 0u; i < min(vbLights.counts.x, ${VB_MAX_LIGHTS}u); i++) {
+        let light = vbLights.items[i];
+        let kind = u32(light.position.w);
+        let color = light.color.rgb;
+        let intensity = light.direction.w;
+        if (kind == 0u || kind == 4u) {
+            if (kind == 0u && light.areaHalfWidth.w != 0.0) { continue; }
+            var fill = color;
+            if (kind == 4u) { fill = mix(light.groundPenumbra.rgb, color, N.y * 0.5 + 0.5); }
+            if (vbEnv.lightModel == 1u) { indirect += fill * intensity; } else { Lo += albedo * fill * intensity; }
+            continue;
+        }
+        if (kind == 5u) { continue; }
+        var L = vec3f(0.0); var attenuation = 1.0;
+        if (kind == 1u) {
+            L = normalize(-light.direction.xyz);
+        } else {
+            let toLight = light.position.xyz - worldPos; let dist = length(toLight);
+            L = toLight / max(dist, 0.0001);
+            if (light.color.a > 0.0) { let ratio = clamp(1.0 - pow(dist / light.color.a, 4.0), 0.0, 1.0); attenuation = ratio * ratio / max(dist * dist, 0.0001); }
+            else { attenuation = 1.0 / max(pow(dist, light.params.x), 0.0001); }
+            if (kind == 3u) {
+                let outerCos = cos(light.params.w); let innerCos = cos(light.params.w * (1.0 - light.groundPenumbra.a));
+                attenuation *= clamp((dot(L, -normalize(light.direction.xyz)) - outerCos) / max(innerCos - outerCos, 0.001), 0.0, 1.0);
+            }
+        }
+        let NoL = max(dot(N, L), 0.0);
+        if (attenuation == 0.0 || NoL <= 0.0) { continue; }
+        var shadowValue = 1.0;
+        if (receives) {
+            if (i == vbLights.counts.y) { shadowValue = virtualShadow; }
+            else if (i32(cascade.b) == i32(i)) { shadowValue = cascade.r; }
+            else if (i32(cascade.a) == i32(i)) { shadowValue = cascade.g; }
+        }
+        let H = vbHalfVector(N, V, L);
+        let VdotH = clamp(dot(V, H), 0.0, 1.0);
+        let specular = vbGGXVis(N, H, NoV, NoL, roughness) * vbFresnel(VdotH, F0, 1.0) * energy;
+        let Fd = vbFresnel(VdotH, specF0, 1.0);
+        var brdf = (1.0 - max(Fd.x, max(Fd.y, Fd.z))) * (1.0 - metalness) * albedo / VB_PI + specular;
+        if (coat > 0.0) {
+            let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * coat;
+            let lobe = vbGGXVis(N, H, NoV, NoL, max(coatRoughness, 0.06)) * Fc;
+            brdf = brdf * (1.0 - Fc) + min(vec3f(lobe), vec3f(64.0));
+        }
+        Lo += brdf * color * intensity * attenuation * NoL * shadowValue;
+    }
+    let eA = vbEnv.ambientColor * vbEnv.ambientIntensity;
+    let eS = vbEnv.skyColor * vbEnv.skyIntensity;
+    let eG = vbEnv.groundColor * vbEnv.groundIntensity;
+    let envDiffuse = eA + mix(eG, eS, N.y * 0.5 + 0.5);
+    var envSpecular = vec3f(0.0);
+    if (vbEnv.lightModel == 1u) {
+        let fresnel = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(1.0 - NoV, 5.0);
+        envSpecular = (eA + mix(eG, eS, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0))) * fresnel * (1.0 - roughness * 0.65);
+    }
+    var ambient = envDiffuse * albedo * select(1.0, 1.0 - metalness, vbEnv.lightModel == 1u) + envSpecular;
+    if (coat > 0.0) {
+        let coatDFG = vbDFG(NoV, clamp(coatRoughness, 0.04, 1.0));
+        let Ec = (0.04 * coatDFG.x + coatDFG.y) * coat;
+        ambient = ambient * (1.0 - Ec) + envDiffuse * Ec;
+    }
+    if (vbEnv.lightModel == 1u) { ambient += indirect * albedo * (1.0 - metalness); }
+    var color = ambient + Lo + emission;
+    if (vbFog.enabled != 0u) {
+        let distance = length(worldPos - view.eyeAndMaxDist.xyz);
+        color = mix(vbFog.color, color, clamp(exp(-vbFog.density * vbFog.density * distance * distance), 0.0, 1.0));
+    }
+    return color;
+}
+`;
+
 interface VisBufferController {
   negotiate: () => VisBufferNegotiation;
   isSupported: () => boolean;
@@ -836,140 +970,6 @@ function visBufferVSMEvalCS(vsmTranslateSnippet: string): string {
   ].join("\n");
 }
 
-const VB_MAX_LIGHTS = 256; // the forward renderer's limit, which reports "light-cap" above it
-const VB_LIGHT_FLOATS = 28;
-
-// The forward renderer's lights, environment and fog, without maps: same light
-// types, BRDF, hemisphere ambient and fog, so a surface matches either path.
-const WGSL_VISBUFFER_LIGHTING = `
-struct VBLight { position: vec4f, direction: vec4f, color: vec4f, params: vec4f, groundPenumbra: vec4f, areaHalfWidth: vec4f, areaHalfHeight: vec4f };
-struct VBLights { counts: vec4u, items: array<VBLight, ${VB_MAX_LIGHTS}> };
-struct VBEnv { ambientColor: vec3f, ambientIntensity: f32, skyColor: vec3f, skyIntensity: f32, groundColor: vec3f, groundIntensity: f32, envIntensity: f32, envRotation: f32, hasIBL: u32, radianceMipLevels: u32, hasEnvMap: u32, envMapMaxLod: f32, lightModel: u32, probeCount: u32 };
-struct VBFog { color: vec3f, density: f32, enabled: u32, pad0: u32, pad1: u32, pad2: u32 };
-@group(0) @binding(12) var<uniform> vbLights: VBLights;
-@group(0) @binding(13) var<uniform> vbEnv: VBEnv;
-@group(0) @binding(14) var<uniform> vbFog: VBFog;
-@group(0) @binding(15) var cascadeMaskTex: texture_2d<f32>;
-
-// A half resolution mask takes the texel whose depth is closest to this pixel.
-fn vbMaskTexel(px: vec2i, uvScreen: vec2f, dim: vec2u) -> vec2i {
-    let maskDim = textureDimensions(cascadeMaskTex);
-    if (all(maskDim == dim)) { return px; }
-    let base = vec2i(floor(uvScreen * vec2f(maskDim) - vec2f(0.5)));
-    let depthCenter = textureLoad(depthTex, px, 0);
-    let depthDim = textureDimensions(depthTex);
-    var best = 1.0;
-    var texel = clamp(base, vec2i(0), vec2i(maskDim) - vec2i(1));
-    for (var i = 0; i < 4; i++) {
-        let candidate = clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(maskDim) - vec2i(1));
-        let candidateUV = (vec2f(candidate) + vec2f(0.5)) / vec2f(maskDim);
-        let delta = abs(textureLoad(depthTex, clamp(vec2i(candidateUV * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1)), 0) - depthCenter);
-        if (delta < best) { best = delta; texel = candidate; }
-    }
-    return texel;
-}
-fn vbGGXVis(N: vec3f, H: vec3f, NoV: f32, NoL: f32, roughness: f32) -> f32 {
-    let a = max(roughness * roughness, 0.0016); let a2 = a * a;
-    let NoH = clamp(dot(N, H), 0.0, 1.0);
-    let d = (1.0 - NoH * NoH) + NoH * NoH * a2;
-    let s = roughness * roughness; let s2 = s * s;
-    let lv = NoL * sqrt(NoV * NoV * (1.0 - s2) + s2);
-    let ll = NoV * sqrt(NoL * NoL * (1.0 - s2) + s2);
-    return a2 / (VB_PI * d * d) * 0.5 / max(lv + ll, 0.00001);
-}
-fn vbFresnel(cosTheta: f32, F0: vec3f, F90: f32) -> vec3f {
-    return F0 + (vec3f(F90) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
-}
-fn vbDFG(NoV: f32, roughness: f32) -> vec2f {
-    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
-    let a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
-    return vec2f(-1.04, 1.04) * a004 + r.zw;
-}
-fn vbShade(worldPos: vec3f, N: vec3f, albedo: vec3f, metalness: f32, roughness: f32, ior: f32, coat: f32, coatRoughness: f32, emission: vec3f, receives: bool, px: vec2i, uvScreen: vec2f, dim: vec2u) -> vec3f {
-    let t = (ior - 1.0) / (ior + 1.0);
-    let specF0 = vec3f(t * t);
-    let F0 = mix(specF0, albedo, metalness);
-    let V = normalize(view.eyeAndMaxDist.xyz - worldPos);
-    let NoV = max(dot(N, V), 0.0);
-    let dfg = vbDFG(NoV, roughness);
-    let energy = vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
-    let cascade = textureLoad(cascadeMaskTex, vbMaskTexel(px, uvScreen, dim), 0);
-    let virtualDim = textureDimensions(shadowMaskTex);
-    var virtualShadow = 1.0;
-    if (all(virtualDim == textureDimensions(cascadeMaskTex))) { virtualShadow = textureLoad(shadowMaskTex, vbMaskTexel(px, uvScreen, dim), 0).r; }
-    var Lo = vec3f(0.0);
-    var indirect = vec3f(0.0);
-    for (var i = 0u; i < min(vbLights.counts.x, ${VB_MAX_LIGHTS}u); i++) {
-        let light = vbLights.items[i];
-        let kind = u32(light.position.w);
-        let color = light.color.rgb;
-        let intensity = light.direction.w;
-        if (kind == 0u || kind == 4u) {
-            if (kind == 0u && light.areaHalfWidth.w != 0.0) { continue; }
-            var fill = color;
-            if (kind == 4u) { fill = mix(light.groundPenumbra.rgb, color, N.y * 0.5 + 0.5); }
-            if (vbEnv.lightModel == 1u) { indirect += fill * intensity; } else { Lo += albedo * fill * intensity; }
-            continue;
-        }
-        if (kind == 5u) { continue; }
-        var L = vec3f(0.0); var attenuation = 1.0;
-        if (kind == 1u) {
-            L = normalize(-light.direction.xyz);
-        } else {
-            let toLight = light.position.xyz - worldPos; let dist = length(toLight);
-            L = toLight / max(dist, 0.0001);
-            if (light.color.a > 0.0) { let ratio = clamp(1.0 - pow(dist / light.color.a, 4.0), 0.0, 1.0); attenuation = ratio * ratio / max(dist * dist, 0.0001); }
-            else { attenuation = 1.0 / max(pow(dist, light.params.x), 0.0001); }
-            if (kind == 3u) {
-                let outerCos = cos(light.params.w); let innerCos = cos(light.params.w * (1.0 - light.groundPenumbra.a));
-                attenuation *= clamp((dot(L, -normalize(light.direction.xyz)) - outerCos) / max(innerCos - outerCos, 0.001), 0.0, 1.0);
-            }
-        }
-        let NoL = max(dot(N, L), 0.0);
-        if (attenuation == 0.0 || NoL <= 0.0) { continue; }
-        var shadowValue = 1.0;
-        if (receives) {
-            if (i == vbLights.counts.y) { shadowValue = virtualShadow; }
-            else if (i32(cascade.b) == i32(i)) { shadowValue = cascade.r; }
-            else if (i32(cascade.a) == i32(i)) { shadowValue = cascade.g; }
-        }
-        let H = vbHalfVector(N, V, L);
-        let VdotH = clamp(dot(V, H), 0.0, 1.0);
-        let specular = vbGGXVis(N, H, NoV, NoL, roughness) * vbFresnel(VdotH, F0, 1.0) * energy;
-        let Fd = vbFresnel(VdotH, specF0, 1.0);
-        var brdf = (1.0 - max(Fd.x, max(Fd.y, Fd.z))) * (1.0 - metalness) * albedo / VB_PI + specular;
-        if (coat > 0.0) {
-            let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * coat;
-            let lobe = vbGGXVis(N, H, NoV, NoL, max(coatRoughness, 0.06)) * Fc;
-            brdf = brdf * (1.0 - Fc) + min(vec3f(lobe), vec3f(64.0));
-        }
-        Lo += brdf * color * intensity * attenuation * NoL * shadowValue;
-    }
-    let eA = vbEnv.ambientColor * vbEnv.ambientIntensity;
-    let eS = vbEnv.skyColor * vbEnv.skyIntensity;
-    let eG = vbEnv.groundColor * vbEnv.groundIntensity;
-    let envDiffuse = eA + mix(eG, eS, N.y * 0.5 + 0.5);
-    var envSpecular = vec3f(0.0);
-    if (vbEnv.lightModel == 1u) {
-        let fresnel = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(1.0 - NoV, 5.0);
-        envSpecular = (eA + mix(eG, eS, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0))) * fresnel * (1.0 - roughness * 0.65);
-    }
-    var ambient = envDiffuse * albedo * select(1.0, 1.0 - metalness, vbEnv.lightModel == 1u) + envSpecular;
-    if (coat > 0.0) {
-        let coatDFG = vbDFG(NoV, clamp(coatRoughness, 0.04, 1.0));
-        let Ec = (0.04 * coatDFG.x + coatDFG.y) * coat;
-        ambient = ambient * (1.0 - Ec) + envDiffuse * Ec;
-    }
-    if (vbEnv.lightModel == 1u) { ambient += indirect * albedo * (1.0 - metalness); }
-    var color = ambient + Lo + emission;
-    if (vbFog.enabled != 0u) {
-        let distance = length(worldPos - view.eyeAndMaxDist.xyz);
-        color = mix(vbFog.color, color, clamp(exp(-vbFog.density * vbFog.density * distance * distance), 0.0, 1.0));
-    }
-    return color;
-}
-`;
-
 function visBufferLightingLayoutEntries(): any[] {
   const uniform = (binding: number) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } });
   return [uniform(12), uniform(13), uniform(14), { binding: 15, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } }];
@@ -1603,74 +1603,17 @@ function visBufferEncodeShadePass(opts: {
   api: any;
 }): void {
   const { st, device, encoder, bufs, activeShadowView, frame, textureTableMode, api } = opts;
-  const explicitTexView = frame.textureTableView ?? st.opts?.textureTableView ?? null;
-  const activeTable = textureTableMode === "none" ? null : visBufferBuildResidentMaterialTextureTable(st, device, frame, textureTableMode, encoder);
-  const activeTexView = explicitTexView ?? activeTable?.view ?? null;
-  const activeTexSampler = frame.textureTableSampler ?? st.opts?.textureTableSampler ?? activeTable?.sampler ?? null;
-  const useTexTable = Boolean(
-    textureTableMode !== "none" &&
-    activeTexView &&
-    visBufferEnsureShadeTexPipeline(
-      st,
-      device,
-      api,
-      textureTableMode,
-      activeTable?.size || st.opts?.textureTableSize || 64
-    )
-  );
+  const entries = () => visBufferShadeEntries(st, bufs, activeShadowView);
+  const table = visBufferShadeTextureTable(st, device, encoder, frame, textureTableMode, api);
   let shadePipeline = st.shadePipeline;
   let shadeBG: any;
-  if (useTexTable) {
-    const resolvedSampler = activeTexSampler || st.materialTexSampler;
+  if (table) {
     shadePipeline = st.shadeTexPipeline;
-    shadeBG = st.cachedShadeTexBG;
-    if (!shadeBG || st.cachedShadeTexLayout !== st.shadeTexLayout || st.cachedShadeTexViewU !== bufs.viewUniforms || st.cachedShadeTexVP !== bufs.vertexPool || st.cachedShadeTexIP !== bufs.indexPool || st.cachedShadeTexM !== bufs.meshlets || st.cachedShadeTexIM !== bufs.instancesMaterials || st.cachedShadeTexVis !== st.visViewObj || st.cachedShadeTexDepth !== st.depthViewObj || st.cachedShadeTexColor !== st.colorViewObj || st.cachedShadeTexNR !== st.normalRoughViewObj || st.cachedShadeTexShadow !== activeShadowView || st.cachedShadeTexTable !== activeTexView || st.cachedShadeTexSampler !== resolvedSampler || st.cachedShadeTexLighting !== st.lightingRevision) {
-      shadeBG = device.createBindGroup({
-        label: st.labelPrefix + "shade-tex-bg",
-        layout: st.shadeTexLayout,
-        entries: [
-          { binding: 0, resource: { buffer: bufs.viewUniforms } },
-          { binding: 1, resource: { buffer: bufs.vertexPool } },
-          { binding: 2, resource: { buffer: bufs.indexPool } },
-          { binding: 3, resource: { buffer: bufs.meshlets } },
-          { binding: 4, resource: { buffer: bufs.instancesMaterials } },
-          { binding: 5, resource: st.visViewObj },
-          { binding: 6, resource: st.depthViewObj },
-          { binding: 7, resource: st.colorViewObj },
-          { binding: 8, resource: st.normalRoughViewObj },
-          { binding: 9, resource: activeShadowView },
-          { binding: 10, resource: activeTexView },
-          { binding: 11, resource: resolvedSampler },
-          ...st.lightingBindings,
-        ],
-      });
-      st.cachedShadeTexLighting = st.lightingRevision; st.cachedShadeTexBG = shadeBG; st.cachedShadeTexLayout = st.shadeTexLayout; st.cachedShadeTexViewU = bufs.viewUniforms; st.cachedShadeTexVP = bufs.vertexPool; st.cachedShadeTexIP = bufs.indexPool; st.cachedShadeTexM = bufs.meshlets; st.cachedShadeTexIM = bufs.instancesMaterials; st.cachedShadeTexVis = st.visViewObj; st.cachedShadeTexDepth = st.depthViewObj; st.cachedShadeTexColor = st.colorViewObj; st.cachedShadeTexNR = st.normalRoughViewObj; st.cachedShadeTexShadow = activeShadowView; st.cachedShadeTexTable = activeTexView; st.cachedShadeTexSampler = resolvedSampler;
-    }
+    shadeBG = visBufferTexturedShadeBindGroup(st, device, bufs, activeShadowView, table, entries);
     st.textureTableActive = true;
     st.textureTableMode = textureTableMode;
   } else {
-    shadeBG = st.cachedShadeBG;
-    if (!shadeBG || st.cachedShadeLayout !== st.shadeLayout || st.cachedShadeViewU !== bufs.viewUniforms || st.cachedShadeVP !== bufs.vertexPool || st.cachedShadeIP !== bufs.indexPool || st.cachedShadeM !== bufs.meshlets || st.cachedShadeIM !== bufs.instancesMaterials || st.cachedShadeVis !== st.visViewObj || st.cachedShadeDepth !== st.depthViewObj || st.cachedShadeColor !== st.colorViewObj || st.cachedShadeNR !== st.normalRoughViewObj || st.cachedShadeShadow !== activeShadowView || st.cachedShadeLighting !== st.lightingRevision) {
-      shadeBG = device.createBindGroup({
-        label: st.labelPrefix + "shade-bg",
-        layout: st.shadeLayout,
-        entries: [
-          { binding: 0, resource: { buffer: bufs.viewUniforms } },
-          { binding: 1, resource: { buffer: bufs.vertexPool } },
-          { binding: 2, resource: { buffer: bufs.indexPool } },
-          { binding: 3, resource: { buffer: bufs.meshlets } },
-          { binding: 4, resource: { buffer: bufs.instancesMaterials } },
-          { binding: 5, resource: st.visViewObj },
-          { binding: 6, resource: st.depthViewObj },
-          { binding: 7, resource: st.colorViewObj },
-          { binding: 8, resource: st.normalRoughViewObj },
-          { binding: 9, resource: activeShadowView },
-          ...st.lightingBindings,
-        ],
-      });
-      st.cachedShadeLighting = st.lightingRevision;
-      st.cachedShadeBG = shadeBG; st.cachedShadeLayout = st.shadeLayout; st.cachedShadeViewU = bufs.viewUniforms; st.cachedShadeVP = bufs.vertexPool; st.cachedShadeIP = bufs.indexPool; st.cachedShadeM = bufs.meshlets; st.cachedShadeIM = bufs.instancesMaterials; st.cachedShadeVis = st.visViewObj; st.cachedShadeDepth = st.depthViewObj; st.cachedShadeColor = st.colorViewObj; st.cachedShadeNR = st.normalRoughViewObj; st.cachedShadeShadow = activeShadowView;
-    }
+    shadeBG = visBufferPlainShadeBindGroup(st, device, bufs, activeShadowView, entries);
     st.textureTableActive = false;
     st.textureTableMode = "none";
     if (textureTableMode !== "none") st.textureTableFallbackFrames++;
@@ -1679,34 +1622,74 @@ function visBufferEncodeShadePass(opts: {
   if (frame.timestampWrites && !frame.inlineTiming) shadeDesc.timestampWrites = frame.timestampWrites;
   const shadePass = encoder.beginComputePass(shadeDesc);
   st.classifiedMaterials = st.classifiedTiles = st.indirectMaterialPasses = 0;
-  const tiled = !useTexTable && visBufferTiledShading(st, frame);
+  const tiled = table ? null : visBufferTileShading(st, device, frame, entries);
   shadePass.setPipeline(tiled ? tiled.background : shadePipeline);
   shadePass.setBindGroup(0, tiled ? tiled.bindGroup() : shadeBG);
   shadePass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
   shadePass.end();
   if (tiled) tiled.shade(encoder, bufs);
+}
 
-  function visBufferTiledShading(st: any, frame: any) {
-    return visBufferTileShading(st, device, frame, [
-      { binding: 0, resource: { buffer: bufs.viewUniforms } },
-      { binding: 1, resource: { buffer: bufs.vertexPool } },
-      { binding: 2, resource: { buffer: bufs.indexPool } },
-      { binding: 3, resource: { buffer: bufs.meshlets } },
-      { binding: 4, resource: { buffer: bufs.instancesMaterials } },
-      { binding: 5, resource: st.visViewObj },
-      { binding: 6, resource: st.depthViewObj },
-      { binding: 7, resource: st.colorViewObj },
-      { binding: 8, resource: st.normalRoughViewObj },
-      { binding: 9, resource: activeShadowView },
-      ...st.lightingBindings,
-    ]);
-  }
+// The resident material textures for this frame, or null to shade without them.
+function visBufferShadeTextureTable(st: any, device: any, encoder: any, frame: VisBufferFrameInput, mode: VisBufferTextureTableMode, api: any) {
+  if (mode === "none") return null;
+  const built = visBufferBuildResidentMaterialTextureTable(st, device, frame, mode, encoder);
+  const view = frame.textureTableView ?? st.opts?.textureTableView ?? built?.view ?? null;
+  const sampler = frame.textureTableSampler ?? st.opts?.textureTableSampler ?? built?.sampler ?? null;
+  if (!view || !visBufferEnsureShadeTexPipeline(st, device, api, mode, built?.size || st.opts?.textureTableSize || 64)) return null;
+  return { view, sampler: sampler || st.materialTexSampler };
+}
+
+// Bindings 0..9 and the lighting, which every shading pipeline shares.
+function visBufferShadeEntries(st: any, bufs: any, activeShadowView: any): any[] {
+  return [
+    { binding: 0, resource: { buffer: bufs.viewUniforms } },
+    { binding: 1, resource: { buffer: bufs.vertexPool } },
+    { binding: 2, resource: { buffer: bufs.indexPool } },
+    { binding: 3, resource: { buffer: bufs.meshlets } },
+    { binding: 4, resource: { buffer: bufs.instancesMaterials } },
+    { binding: 5, resource: st.visViewObj },
+    { binding: 6, resource: st.depthViewObj },
+    { binding: 7, resource: st.colorViewObj },
+    { binding: 8, resource: st.normalRoughViewObj },
+    { binding: 9, resource: activeShadowView },
+    ...st.lightingBindings,
+  ];
+}
+
+// The resources a shading bind group was made from. It is made again when one changes.
+function visBufferShadeResources(st: any, bufs: any, activeShadowView: any): unknown[] {
+  return [bufs.viewUniforms, bufs.vertexPool, bufs.indexPool, bufs.meshlets, bufs.instancesMaterials,
+    st.visViewObj, st.depthViewObj, st.colorViewObj, st.normalRoughViewObj, activeShadowView, st.lightingRevision];
+}
+
+function visBufferCachedBindGroup(cached: { resources: unknown[]; group: any } | null, resources: unknown[], create: () => any) {
+  if (cached && cached.resources.length === resources.length && resources.every((value, i) => value === cached.resources[i])) return cached;
+  return { resources, group: create() };
+}
+
+function visBufferPlainShadeBindGroup(st: any, device: any, bufs: any, activeShadowView: any, entries: () => any[]): any {
+  st.cachedShadeBG = visBufferCachedBindGroup(st.cachedShadeBG,
+    [st.shadeLayout, ...visBufferShadeResources(st, bufs, activeShadowView)],
+    () => device.createBindGroup({ label: st.labelPrefix + "shade-bg", layout: st.shadeLayout, entries: entries() }));
+  return st.cachedShadeBG.group;
+}
+
+function visBufferTexturedShadeBindGroup(st: any, device: any, bufs: any, activeShadowView: any, table: { view: any; sampler: any }, entries: () => any[]): any {
+  st.cachedShadeTexBG = visBufferCachedBindGroup(st.cachedShadeTexBG,
+    [st.shadeTexLayout, table.view, table.sampler, ...visBufferShadeResources(st, bufs, activeShadowView)],
+    () => {
+      const list = entries();
+      list.splice(10, 0, { binding: 10, resource: table.view }, { binding: 11, resource: table.sampler });
+      return device.createBindGroup({ label: st.labelPrefix + "shade-tex-bg", layout: st.shadeTexLayout, entries: list });
+    });
+  return st.cachedShadeTexBG.group;
 }
 
 // TileClassify shades in 8x8 tiles sorted by material: a full-screen pass clears
 // the background, then each material shades only the tiles that hold it. A tile
 // lists eight materials, so a scene with more is shaded in one full pass.
-function visBufferTileShading(st: any, device: any, frame: any, shadeEntries: any[]) {
+function visBufferTileShading(st: any, device: any, frame: any, shadeEntries: () => any[]) {
   const tileApi = (window as any).__gosx_scene3d_visbuffer_tile_classify_api;
   const sceneApi = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
   const materialCount = st.gpuScene.counts().materialCount;
@@ -1730,7 +1713,7 @@ function visBufferTileShading(st: any, device: any, frame: any, shadeEntries: an
     });
     pipelines = st.tilePipelines = { layout, tileLayout, background: pipeline("shadeBackground", [layout]), tiles: pipeline("shadeTiles", [layout, tileLayout]), params: [] as any[] };
   }
-  const bindGroup = () => device.createBindGroup({ label: st.labelPrefix + "tile-shade-bg", layout: pipelines.layout, entries: shadeEntries });
+  const bindGroup = () => device.createBindGroup({ label: st.labelPrefix + "tile-shade-bg", layout: pipelines.layout, entries: shadeEntries() });
   const shade = (encoder: any, bufs: any) => {
     const registry = new tileApi.SelenaVisBufferShaderRegistry();
     for (let materialId = 0; materialId < materialCount; materialId++) {

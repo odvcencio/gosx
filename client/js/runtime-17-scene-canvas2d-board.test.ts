@@ -386,7 +386,7 @@ test("uploadFrameUniforms never runs a 2D camera through the 3D normalizer, with
   const camera = { mode: "ortho2d", x: 7, y: -3, z: 2 };
   const view = { viewMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1]), projectionMatrix: new Float32Array(16) };
   for (const eye of [undefined, view]) {
-    assert.equal(upload(state, {}, device, camera, 200, 100, 0, undefined, eye).mode, "ortho2d");
+    assert.equal(upload(state, {}, device, camera, 200, 100, 0, { view: eye }).mode, "ortho2d");
   }
   assert.equal(normalized.length, 0);
 });

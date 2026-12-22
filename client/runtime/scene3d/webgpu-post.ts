@@ -125,11 +125,6 @@
 
 
 
-
-
-
-
-
       }
       return selenaPostBGL;
     }
@@ -265,6 +260,11 @@
       const texture = device.createTexture({ label: "gosx-post-color", size: [width, height, 1], format: targetFormat,
         usage: texUsage });
       return { texture, view: texture.createView() };
+    }
+
+    // Where pass i draws: the screen, the render graph's target, or a spare one.
+    function passOutput(directPresent: boolean, rgActive: any, i: number, current: any, finalView: any, width: number, height: number) {
+      return directPresent ? finalView : rgActive ? postRG.outputViewForPass(i, current, finalView, directPresent) : nextColorTarget(current, width, height);
     }
 
     function nextColorTarget(source: any, width: number, height: number) {
@@ -471,7 +471,7 @@
         for (var i = 0; i < effects.length; i++) {
           var effect = effects[i], beforeTexView = currentTexView;
           var directPresent = wgpuPostCanPresent(effect.kind, scaledW, scaledH, canvasW, canvasH, presentationFormat, i === effects.length - 1, device.__gosxPipelineGuard.disabled.has("directOutput"));
-          var outputView = directPresent ? finalView : (rgActive ? postRG.outputViewForPass(i, currentTexView, finalView, directPresent) : nextColorTarget(currentTexView, scaledW, scaledH));
+          var outputView = passOutput(directPresent, rgActive, i, currentTexView, finalView, scaledW, scaledH);
           var outputFormat = wgpuPostOutput(directPresent, presentationFormat, targetFormat);
           var passW = scaledW, passH = scaledH;
           activePostIndex = i;

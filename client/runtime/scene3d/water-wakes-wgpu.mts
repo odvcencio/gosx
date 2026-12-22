@@ -248,8 +248,8 @@ fn simulateWaterWakes(@builtin(global_invocation_id) id: vec3<u32>) {
   let foamCell = clampCell(vec2<i32>(round(backtrace)), dimensions);
   let advectedFoam = previousState(foamCell, dimensions).z;
   let foamDecay = uniforms.dynamics.x;
-  // At the default decay the foam settles below 1, so that the waves in it still show.
-  var foam = advectedFoam * exp(-foamDecay * dt) + foamSource * dt * 1.2;
+  // At the default decay the foam settles below 1 a few widths behind the body, so that the waves in it still show.
+  var foam = advectedFoam * exp(-foamDecay * dt) + foamSource * dt * 2.0;
 
   let edge = min(min(f32(id.x), f32(id.y)), min(f32(resolution.x - 1u - id.x), f32(resolution.y - 1u - id.y)));
   let spongeWidth = max(f32(min(resolution.x, resolution.y)) * 0.08, 1.0);

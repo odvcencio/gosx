@@ -7,7 +7,7 @@
   const {
     sceneBool, sceneBoundsSize, sceneBundlePointerTarget, sceneClamp, sceneDragViewportMetrics,
     sceneEventSignalNamespace, sceneLocalPointerPoint, scenePickSignalNamespace,
-    scenePickTargetAtEvent, sceneRaycastPickGroup, sceneScreenToRay, sceneTargetInt, sceneNumber,
+    scenePickTargetAtEvent, sceneRaycastPickBatches, sceneRaycastPickGroup, sceneScreenToRay, sceneTargetInt, sceneNumber,
     publishPointerSignals, queueInputSignal,
   } = window.__gosx_scene3d_api;
   const {

@@ -232,7 +232,7 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
   }
 
   async function load() {
-    const retries = ["webgpu-water", "webgpu-crowd", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
+    const retries = ["webgpu-water", "webgpu-post", "webgpu-crowd", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
     for (let n = 0; ; n++) {
       try { return await attempt(); }
       catch (error) {

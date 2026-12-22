@@ -270,8 +270,8 @@ function sceneWebGLAnyInstanced(meshes: any[], materials: any[], renderPass: any
 }
 
 // Sky, then clouds, drawn with one camera. Publishes the sky's state.
-function sceneWebGLDrawSky(gl: any, skyResources: any, canvas: any, textureCache: any, placeholder: any, environment: any, frameMeta: any,
-  view: any, target: any, camera: any, aspect: number, linear: boolean) {
+function sceneWebGLDrawSky(gl: any, skyResources: any, sky: any) {
+  const { canvas, textureCache, placeholder, environment, meta: frameMeta, view, target, camera, aspect, linear } = sky;
   const lens = target.eye || { camera, aspect };
   let skyState = "none";
   if (environment && environment.sky && (frameMeta?.compositeOverWater !== true)) {

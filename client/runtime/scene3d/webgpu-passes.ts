@@ -647,8 +647,9 @@
       vertexCount: vertexCount,
     };
   }
-  function uploadFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, targetWidth: number, targetHeight: number, toneMapMode: any, viewport?: { width: number; height: number }, view?: any) {
+  function uploadFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, targetWidth: number, targetHeight: number, toneMapMode: any, output?: { viewport?: { width: number; height: number }; view?: any }) {
     var cam, camPosZ;
+    const viewport = output?.viewport, view = output?.view; // one eye's rectangle and matrices
     // sceneRenderCamera drops the 2D mode and applies 3D defaults, so a 2D camera never goes through it.
     var ortho2d = !!camera && camera.mode === "ortho2d";
     if (view) {

@@ -3231,7 +3231,30 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     sceneCloudWebGPUPrepare(s.skyResources, s.device, opts);
     wgpuOceanPrepare(s.oceanResources, s.device, opts);
   }
-  // render draws one frame. With prepareOnly it stops once every pipeline of the
+  // Reports what water shader source the bundle carried, then fills each water
+  // entry's shaders from it.
+  function wgpuAdoptWaterShaders(telemetryState: any, pNode: any, bundle: any, incomingWaterShaderSourcesByID: any, sceneHydrateWaterEntriesFromSources: any): void {
+    if (pNode?.setAttribute) {
+      var wMax = 0, wEnt = Array.isArray(bundle?.waterSystems) ? bundle.waterSystems : [];
+      for (var iwe = 0; iwe < wEnt.length; iwe++) wMax = Math.max(wMax, typeof wEnt[iwe]?.causticsWGSL === "string" ? wEnt[iwe].causticsWGSL.trim().length : 0);
+      queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-incoming-entry-caustic-source-bytes", String(wMax));
+      queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-incoming-shader-systems", String(incomingWaterShaderSourcesByID && typeof incomingWaterShaderSourcesByID === "object" ? Object.keys(incomingWaterShaderSourcesByID).length : 0));
+    }
+    if (bundle && Array.isArray(bundle.waterSystems)) {
+      bundle.waterSystems = sceneHydrateWaterEntriesFromSources(bundle.waterSystems, incomingWaterShaderSourcesByID);
+      if (incomingWaterShaderSourcesByID && Object.keys(incomingWaterShaderSourcesByID).length > 0) bundle.waterShaderSourcesByID = incomingWaterShaderSourcesByID;
+    }
+  }
+  // The frame's wall time and adaptive-quality settings, read from frameMeta.
+  function wgpuFrameClock(frameMeta: any) {
+    var frameNowMS = Number.isFinite(frameMeta?.nowMS) ? frameMeta.nowMS : performance.now();
+    var frameActive = frameMeta?.active !== false, frameQualityEnabled = frameMeta?.qualityEnabled === true;
+    var frameQualityProfile = frameQualityEnabled && frameMeta.qualityProfile ? frameMeta.qualityProfile : null;
+    var frameQualityRevision = frameQualityEnabled ? (Number.isFinite(frameMeta.qualityRevision) ? frameMeta.qualityRevision : (Number.isFinite(frameQualityProfile?.revision) ? frameQualityProfile.revision : (Number.isFinite(frameMeta.revision) ? frameMeta.revision : 0))) : 0;
+    var frameTimeSeconds = frameNowMS / 1000;
+    return { frameNowMS, frameActive, frameQualityProfile, frameQualityRevision, frameTimeSeconds };
+  }
+  // render draws one frame. With s.prepareOnly it stops once every pipeline of the
   // bundle is requested, which a mount does before its first frame.
   // TAA and motion blur keep one history, so two eyes would smear into each other.
   function wgpuViewEffects(s: any, effects: any[], env: any): any[] {
@@ -3331,7 +3354,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     s.device.queue.submit([encoder.finish()]);
   }
 
-  function render(s: any, bundle: any, viewport: any, frameMeta?: any, prepareOnly?: boolean) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, pipelineGuard = s.pipelineGuard;
+  function render(s: any, bundle: any, viewport: any, frameMeta?: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, pipelineGuard = s.pipelineGuard;
     if (typeof inflateSceneShaderLib === "function") {
       inflateSceneShaderLib(bundle);
     }
@@ -3369,16 +3392,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       sceneWaterShaderSourcesFromEntries, sceneHydrateWaterEntriesFromSources } = sceneWebGPUWaterAPI() || sceneIdleWater;
     var incomingWaterShaderSourcesByID = bundle?.waterShaderSourcesByID && typeof bundle.waterShaderSourcesByID === "object" && Object.keys(bundle.waterShaderSourcesByID).length > 0 ? bundle.waterShaderSourcesByID : sceneWaterShaderSourcesFromEntries(bundle?.waterSystems);
     var pNode = s.canvas?.parentNode;
-    if (pNode?.setAttribute) {
-      var wMax = 0, wEnt = Array.isArray(bundle?.waterSystems) ? bundle.waterSystems : [];
-      for (var iwe = 0; iwe < wEnt.length; iwe++) wMax = Math.max(wMax, typeof wEnt[iwe]?.causticsWGSL === "string" ? wEnt[iwe].causticsWGSL.trim().length : 0);
-      queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-incoming-entry-caustic-source-bytes", String(wMax));
-      queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-webgpu-water-incoming-shader-systems", String(incomingWaterShaderSourcesByID && typeof incomingWaterShaderSourcesByID === "object" ? Object.keys(incomingWaterShaderSourcesByID).length : 0));
-    }
-    if (bundle && Array.isArray(bundle.waterSystems)) {
-      bundle.waterSystems = sceneHydrateWaterEntriesFromSources(bundle.waterSystems, incomingWaterShaderSourcesByID);
-      if (incomingWaterShaderSourcesByID && Object.keys(incomingWaterShaderSourcesByID).length > 0) bundle.waterShaderSourcesByID = incomingWaterShaderSourcesByID;
-    }
+    wgpuAdoptWaterShaders(telemetryState, pNode, bundle, incomingWaterShaderSourcesByID, sceneHydrateWaterEntriesFromSources);
     var preparedScene = typeof prepareScene === "function" ? prepareScene(bundle, bundle.camera, viewport, s.lastPreparedScene, { mount: pNode || null, sentinels: pNode?.__gosxScene3DSentinels || null }) : null;
     if (preparedScene) {
       s.lastPreparedScene = preparedScene;
@@ -3436,6 +3450,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     postEffects = wgpuViewEffects(s, postEffects, bundle.environment);
     var scaleRes = wgpuComputeFrameScaling(s, bundle, postEffects, width, height);
     var usePostProcessing = scaleRes.usePostProcessing, scaledW = scaleRes.scaledW, scaledH = scaleRes.scaledH, temporalUpscale = scaleRes.temporalUpscale;
+    // Nothing is submitted without the pass the scene needs.
+    if (usePostProcessing && !s.postProcessor && !wgpuPostChainReady()) return sceneWebGPURequestLeaf(s, "webgpu-post");
     pipeState.targetFormat = usePostProcessing ? "rgba16float" : s.presentationFormat;
     pipeState.selectiveBloom = usePostProcessing && sceneSpecularBloomRequested(postEffects);
     var sampleCount = resolveWebGPUSampleCount(drawState, bundle);
@@ -3453,7 +3469,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     wgpuMarkOnce(s, "first-pipeline-request", pipelineGuard.created > 0);
     if (pipelineGuard.pending > pipelineGuard.deferredCount) return "pending";
     wgpuMarkOnce(s, "required-pipelines-ready", true);
-    if (prepareOnly) return "prepared";
+    if (s.prepareOnly) return "prepared";
     // Optional passes whose pipelines are still compiling sit this frame out.
     if (pipelineGuard.deferredCount) postEffects = postEffects.filter(function(effect: any) { return !wgpuEffectDeferred(pipelineGuard, effect); });
     // Rigs drawn for the first time upload in budgeted batches over a few frames, not in one stall.
@@ -3471,8 +3487,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       bundle.camera,
       scaledW, scaledH,
       wgpuToneMapMode(bundle.environment, usePostProcessing),
-      viewport
-    , s.viewTarget?.view);
+      { viewport, view: s.viewTarget?.view });
     uploadLights(uniformState, gpuRes, s.device, bundle.lights, wgpuPhysicalLights(bundle.environment));
     uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment);
 
@@ -3505,11 +3520,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // Reuse uniforms when color or detail controls change; retire buffers and
     // atlases that no longer belong to the active draw set.
 
-    var frameNowMS = Number.isFinite(frameMeta?.nowMS) ? frameMeta.nowMS : performance.now();
-    var frameActive = frameMeta?.active !== false, frameQualityEnabled = frameMeta?.qualityEnabled === true;
-    var frameQualityProfile = frameQualityEnabled && frameMeta.qualityProfile ? frameMeta.qualityProfile : null;
-    var frameQualityRevision = frameQualityEnabled ? (Number.isFinite(frameMeta.qualityRevision) ? frameMeta.qualityRevision : (Number.isFinite(frameQualityProfile?.revision) ? frameQualityProfile.revision : (Number.isFinite(frameMeta.revision) ? frameMeta.revision : 0))) : 0;
-    var frameTimeSeconds = frameNowMS / 1000;
+    const { frameNowMS, frameActive, frameQualityProfile, frameQualityRevision, frameTimeSeconds } = wgpuFrameClock(frameMeta);
     // Shader time is seekable; telemetry and compute retain wall time.
     selenaState.frame.time = frameMeta?.sceneTime ?? frameTimeSeconds; selenaState.frame.cameraProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0))); wgpuSyncSelenaFrameState(selenaState, s.autoExposure, bundle, null, null, null);
     var computeParticleRecords = updateComputeParticleSystems(drawState, s.device, bundle.computeParticles, encoder, frameTimeSeconds);
@@ -3611,7 +3622,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     waterUpdateStats.waterObjectTextureCandidateProfile = wots.waterObjectTextureCandidateProfile || waterUpdateStats.waterObjectTextureCandidateProfile;
     var mainColorView: any, mainResolveView: any = null, mainDepthTargetView: any, postTarget: any = null;
     if (usePostProcessing && !s.postProcessor) {
-      s.postProcessor = wgpuCreatePostProcessor(s.device, s.presentationFormat, (msg: any) => reportWebGPUFrameError(telemetryState, msg), wgpuCreateSelenaPostBridge(selenaState));
+      s.postProcessor = wgpuCreatePostChain(s.device, s.presentationFormat, (msg: any) => reportWebGPUFrameError(telemetryState, msg), wgpuCreateSelenaPostBridge(selenaState));
     }
     var tw = usePostProcessing ? scaledW : width, th = usePostProcessing ? scaledH : height;
     var baseColor = usePostProcessing ? (postTarget = s.postProcessor.getSceneTarget(scaledW, scaledH), wgpuSyncSelenaFrameState(selenaState, null, null, postTarget, null, null), postTarget.colorView) : wgpuDeferredCanvasView(pipelineGuard, s.viewTarget || s.gpuCtx);
@@ -4396,7 +4407,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       render: wgpuViewRenderer(s, pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { wgpuFinishWrappedFrame(s); })),
       // Request the first frame's pipelines before that frame. A mount calls this
       // right after it creates the renderer, with the bundle it will draw.
-      prepareFirstFrame: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta, true); }, function() { wgpuFinishWrappedFrame(s); }),
+      prepareFirstFrame: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { s.prepareOnly = true; try { return render(s, bundle, viewport, frameMeta); } finally { s.prepareOnly = false; } }, function() { wgpuFinishWrappedFrame(s); }),
       getFailureReason: function() { return sceneWebGPUFailureReason(s); },
       dispose: function() { return dispose(s); },
       disablePostProcessing: function() { return disablePostProcessing(s); },

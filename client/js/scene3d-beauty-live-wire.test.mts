@@ -113,9 +113,10 @@ test("beauty W46 hooks match the live lazy feature dispatch", () => {
   const dispatch = loadDispatch(window);
   const bundle = { environment: { gpuDriven: true, foliage: true, waterWakes: true } };
   const hdr = { id: "hdr" };
+  dispatch.wgpuLazyWaterWakes({ device: {} }, {}, bundle, 0, 0, null); // runs before the preframe
   dispatch.wgpuLazyPreFrame({ device: {} }, {}, bundle, { bundle });
   dispatch.wgpuLazyPostFrame({ device: {} }, {}, { bundle, postTarget: { colorView: hdr } });
-  assert.deepEqual(calls, ["gpu-driven", "foliage", "water-wakes"]);
+  assert.deepEqual(calls, ["water-wakes", "gpu-driven", "foliage"]);
   dispatch.wgpuLazyDispose({ device: {} });
-  assert.deepEqual(calls, ["gpu-driven", "foliage", "water-wakes", "gpu-driven:dispose", "foliage:dispose", "water-wakes:dispose"]);
+  assert.deepEqual(calls, ["water-wakes", "gpu-driven", "foliage", "gpu-driven:dispose", "foliage:dispose", "water-wakes:dispose"]);
 });

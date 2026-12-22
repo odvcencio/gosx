@@ -40,7 +40,7 @@
     prepareBundlePointPipelines(s, device, bundle);
     if (bundle.waterSystems && bundle.waterSystems.length) sceneWebGPUWaterAPI()?.ensureWaterPipelines(s.waterState, s.pipeState, device);
     if (post) {
-      if (!s.postProcessor) s.postProcessor = wgpuCreatePostProcessor(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
+      if (!s.postProcessor) s.postProcessor = wgpuCreatePostChain(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
         return sceneSelenaUniformData(material, owner, context, s.selenaState.frame);
       });
       s.postProcessor.preparePipelines(effects, s.pipeState.activeSampleCount);

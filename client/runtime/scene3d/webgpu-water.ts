@@ -3334,7 +3334,7 @@ function createSceneWebGPUWater(...args: any[]) {
       }
     }
   }
-
+  function renderPoolCaustics(encoder: any, system: any, waterState: any, device: any): any { var result: any = renderWaterCausticsPass(encoder, system, waterState, device); system.wake?.focus(encoder, result && result.passes || 0); return result; }
   function drawWaterSystemEntries(renderPass: any, records: any, frameBindGroup: any, camera: any, waterState: any, device: any) {
     var stats = {
       waterDrawCalls: 0,
@@ -3788,7 +3788,7 @@ function createSceneWebGPUWater(...args: any[]) {
       selenaFallback: selenaFallback,
     };
   }
-
+  function sampledStateStale(system: any, wakeChanged: boolean): boolean { return system.stateTextureSyncSeq === 0 || wakeChanged; } // the textures the pool draws from are out of date
   function renderWaterObjectSceneTexturePasses(records: any, encoder: any, bundle: any, materials: any, frameBindGroup: any, pbrBuffers: any, width: any, height: any, toneMap: any, waterState: any, device: any) {
     var stats = sceneEmptyRenderWaterObjectSceneTexturePassesStats();
     if (!encoder || !Array.isArray(records) || records.length === 0) return stats;
@@ -3927,12 +3927,12 @@ function createSceneWebGPUWater(...args: any[]) {
     }
     if (restoredFrame) {
       // waterState.view is the eye being drawn: the main pass binds this buffer next.
-      uploadFrameUniforms(waterState.uniformState, waterState.gpuRes, device, bundle && bundle.camera, width, height, toneMap, undefined, waterState.view);
+      uploadFrameUniforms(waterState.uniformState, waterState.gpuRes, device, bundle && bundle.camera, width, height, toneMap, { view: waterState.view });
       uploadLights(waterState.uniformState, waterState.gpuRes, device, bundle && bundle.lights, wgpuBundlePhysicalLights(bundle));
     }
     return stats;
   }
-
+  function updatePoolWake(device: any, encoder: any, system: any, bundle: any, waterState: any): boolean { var had = system.wake; system.wake = (window as any).__gosx_scene3d_water_wakes_api?.composePool(wakeHost, device, encoder, system, bundle, waterState) || null; return !!system.wake || !!had; } // moving-body wakes over a pool; true while the drawn state changes
   function updateWaterSystems(entries: any, encoder: any, nowMS: any, lifecycleActive: any, qualityProfile: any, qualityRevision: any, bundle: any, pbrBuffers: any, width: any, height: any, waterState: any, device: any) {
     ensureWaterLayouts(waterState, device);
     waterState.activeWaterShaderSourcesByID = null;
@@ -4233,8 +4233,8 @@ function createSceneWebGPUWater(...args: any[]) {
       } else {
         var runWaterSim = false;
       }
-      if (system.waterAtRest) stats.waterAtRestSystems += 1; var hadWake = system.wake, wakeChanged = !!(system.wake = (window as any).__gosx_scene3d_water_wakes_api?.composePool(wakeHost, device, encoder, system, bundle, waterState) || null) || !!hadWake; // moving-body wakes over this pool, or null
-      if ((hasSimulationTick && runWaterSim) || system.stateTextureSyncSeq === 0 || wakeChanged) {
+      if (system.waterAtRest) stats.waterAtRestSystems += 1; var wakeChanged = updatePoolWake(device, encoder, system, bundle, waterState);
+      if ((hasSimulationTick && runWaterSim) || sampledStateStale(system, wakeChanged)) {
         stats.waterSampledStateCopies += syncWaterSampledState(encoder, system);
       }
       stats.waterSampledStateSyncSeq += Math.max(0, Math.floor(sceneNumber(system.stateTextureSyncSeq, 0)));
@@ -4287,8 +4287,8 @@ function createSceneWebGPUWater(...args: any[]) {
         }
       }
       if (optics.caustics && refreshExpensivePasses) {
-        var causticResult = renderWaterCausticsPass(encoder, system, waterState, device);
-        var causticPasses = causticResult && causticResult.passes || 0; if (causticPasses > 0) system.wake?.focus(encoder);
+        var causticResult = renderPoolCaustics(encoder, system, waterState, device);
+        var causticPasses = causticResult && causticResult.passes || 0;
         stats.waterAuthoredCausticSourceBytes = Math.max(stats.waterAuthoredCausticSourceBytes, causticResult && causticResult.sourceBytes || 0);
         stats.waterCausticPasses += causticPasses;
         if (causticResult && causticResult.authored) {

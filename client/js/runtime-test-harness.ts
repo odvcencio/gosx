@@ -2243,7 +2243,7 @@ function createContext(options) {
   if (options.scene3DLazyChunks) {
     const tag = document.createElement("script");
     tag.setAttribute("data-gosx-script", "feature-scene3d");
-    for (const key of ["webgpu-water", "webgpu-crowd", "model-hydration", "control-forms", "overlay-dom", "dom-regions"]) {
+    for (const key of ["webgpu-water", "webgpu-crowd", "webgpu-post", "model-hydration", "control-forms", "overlay-dom", "dom-regions"]) {
       const file = "bootstrap-feature-scene3d-" + key + ".js";
       tag.setAttribute("data-gosx-scene3d-" + key + "-url", "/gosx/" + file);
       routes.set("/gosx/" + file, { text: readBuilt(file) });
@@ -4536,6 +4536,7 @@ function readSceneMountSrc(options = {}) {
     "../runtime/scene3d/mount-viewport.ts",
     "../runtime/scene3d/overlay-dom.ts",
     "../runtime/scene3d/mount-controls.ts",
+    "../runtime/scene3d/controls-runtime.ts",
     "../runtime/scene3d/mount-telemetry.ts",
     "../runtime/scene3d/hydrate-input.ts",
     "../runtime/scene3d/mount-lifecycle.ts",
@@ -4662,7 +4663,7 @@ async function createBoardWebGPUHarness(options) {
   runScript(scene3DWebGPUSource, env.context, "bootstrap-feature-scene3d-webgpu.js");
   runScript(opts.fresh ? freshFeatureBundleSource("scene3d-postfx-webgpu") : bootstrapFeatureScene3DPostFXWebGPUSource, env.context, "bootstrap-feature-scene3d-postfx-webgpu.js");
   // Renderer unit tests supply their leaves up front. Loader tests opt into an empty set.
-  for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd"]) {
+  for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd", "webgpu-post"]) {
     const name = "scene3d-" + leaf;
     const file = "bootstrap-feature-" + name + ".js";
     runScript(opts.fresh ? freshFeatureBundleSource(name) : readBuilt(file), env.context, file);

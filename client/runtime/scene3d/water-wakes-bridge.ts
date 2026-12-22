@@ -385,7 +385,8 @@ function createPoolWake(host: any, device: any, system: any, waterState: any, su
       if (!held || held.views.some((view: any, i: number) => view !== views[i])) held = cache[kind] = { views, group: create() };
       return held.group;
     },
-    focus(encoder: any): void {
+    focus(encoder: any, causticPasses: number): void {
+      if (!(causticPasses > 0)) return; // the pool drew no caustics to scale
       const pipeline = readyPipeline(host, kit.gain);
       if (!pipeline) return;
       gainGroup = gainGroup || device.createBindGroup({ label: "gosx-water-wake-caustic-gain-bg", layout: kit.gainLayout, entries: [

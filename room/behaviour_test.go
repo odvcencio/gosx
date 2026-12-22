@@ -185,3 +185,56 @@ func tokenOf(r *Room) string {
 	}
 	return ""
 }
+
+// renewStore answers lease renewals its own way. It is not the in-memory store,
+// so the server renews in the background.
+type renewStore struct {
+	*InMemoryOwnershipStore
+	renew func(OwnershipLease) (OwnershipLease, bool)
+}
+
+func (s renewStore) Renew(l OwnershipLease, _ time.Time, _ time.Duration) (OwnershipLease, bool) {
+	return s.renew(l)
+}
+
+// openRoomWithLease opens a room on a node whose renewals go to renew.
+func openRoomWithLease(t *testing.T, ttl time.Duration, renew func(OwnershipLease) (OwnershipLease, bool)) *Room {
+	t.Helper()
+	n := routedNode(t, renewStore{NewInMemoryOwnershipStore(), renew}, func(c *Config) { c.OwnershipLeaseTTL = ttl })
+	welcome, code, _ := enter(t, n, JoinRequest{Private: true}, nil)
+	if code != 0 {
+		t.Fatalf("join closed with %d", code)
+	}
+	r, ok := n.srv.Room(welcome.Code)
+	if !ok {
+		t.Fatal("no room")
+	}
+	return r
+}
+
+// The lease is long, so only the refused renewal can end the room this early.
+func TestRefusedRenewalEndsTheRoomBeforeTheLeaseExpires(t *testing.T) {
+	r := openRoomWithLease(t, 9*time.Second, func(OwnershipLease) (OwnershipLease, bool) {
+		return OwnershipLease{}, false
+	})
+	select {
+	case <-r.Done():
+	case <-time.After(6 * time.Second):
+		t.Error("the room outlived a refused renewal")
+	}
+}
+
+// Renew never returns, so only the lease's own expiry can end the room.
+func TestExpiredLeaseEndsTheRoomWhileRenewalHangs(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	r := openRoomWithLease(t, time.Second, func(OwnershipLease) (OwnershipLease, bool) {
+		<-release
+		return OwnershipLease{}, false
+	})
+	select {
+	case <-r.Done():
+	case <-time.After(4 * time.Second):
+		t.Error("the room outlived its lease")
+	}
+}

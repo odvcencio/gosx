@@ -256,7 +256,9 @@ every PBR material. Presets: `studio` (default), `sunset`, `dawn`, `midnight`,
 map (`IBL`, `EnvironmentMap` or a neural sky) wins: the studio is then ignored,
 the console warns once, and the mount reports
 `data-gosx-scene3d-studio-ibl="ignored-authored-environment"`. The maps light
-the materials only; they are not drawn as a background.
+the materials only; they are not drawn as a background. With `Probes`, the
+studio lights everything outside the probe boxes, and its maps are generated at
+the probes' size.
 
 `PlanarReflector` renders the scene a second time from the mirrored camera and
 draws it on one flat mesh.

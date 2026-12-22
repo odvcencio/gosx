@@ -116,3 +116,18 @@ test("panning a GPU-driven scene uploads no instances again", async () => {
   assert.equal(records, 0, "record uploads while panning");
   assert.ok(most <= 8192, "largest upload in a panning frame: " + most + " bytes");
 });
+
+test("a device that refuses the host culls ordinary batches on the CPU", async () => {
+  const m = await harness({ limits: { maxStorageBuffersInVertexStage: 0 } }), api = m.api;
+  const objects = Array.from({ length: 200 }, (_, i) => ({ id: "o" + i, kind: "box", size: 0.4, x: (i % 40) - 20, y: 0, z: -20 - (i % 5), color: "#909090", wireframe: false, castShadow: false }));
+  const state = api.createSceneState({ scene: { objects, gpuDriven: { shadowCulling: true } } }, null);
+  let out = 0;
+  for (let i = 0; i < 20; i++) {
+    const b = m.bundle(api.sceneStateObjects(state), state, m.camera({ y: 0, z: 6, rotationY: 0.5 }));
+    b.gpuDriven = state.gpuDriven;
+    out = b.instancedMeshes.filter((x: any) => x.viewCulled).reduce((n: number, x: any) => n + x.count, 0);
+    assert.deepEqual(rejected(await m.show(b)), []);
+  }
+  assert.equal(m.attr("reason"), "unsupported");
+  assert.ok(out > 0, "boxes outside the view are left out of the draw");
+});

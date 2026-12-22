@@ -10,6 +10,7 @@ import (
 
 	"m31labs.dev/gosx/hydrate"
 	"m31labs.dev/gosx/internal/sceneprobe"
+	"m31labs.dev/gosx/internal/urlpath"
 )
 
 func scenePreloadTextureDestination(src string) string {
@@ -111,15 +112,23 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 				if chunks.ComputeChunk {
 					add(r.bootstrapFeatureScene3dComputePath, "script")
 				}
-				if chunks.NeedsSceneControls() {
-					add(r.requiredFeaturePath("scene3d-controls"), "script")
-				}
-				if chunks.NeedsSceneInput() {
-					add(r.requiredFeaturePath("scene3d-input"), "script")
-				}
 				if chunks.DecompressChunk {
 					add(r.bootstrapFeatureScene3dDecompressPath, "script")
 				}
+			}
+		}
+		// Every page with a split scene chunk loads these parts from it, so
+		// they are hinted whatever the runtime bootstrap is.
+		if r.bootstrapFeatureScene3dPath != "" {
+			if props.WebGPU && props.NeedsWebGPUPost() {
+				add(r.requiredFeaturePath("scene3d-webgpu-post"), "script")
+			}
+			input := props.NeedsSceneInput()
+			if input || props.NeedsSceneControls() {
+				add(urlpath.URL(r.basePath, r.requiredFeaturePath("scene3d-controls")), "script")
+			}
+			if input {
+				add(urlpath.URL(r.basePath, r.requiredFeaturePath("scene3d-input")), "script")
 			}
 		}
 		s := props

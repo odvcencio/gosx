@@ -77,6 +77,7 @@
     scenePickSignalNamespace: typeof scenePickSignalNamespace === "undefined" ? undefined : scenePickSignalNamespace,
     scenePickTargetAtEvent: typeof scenePickTargetAtEvent === "undefined" ? undefined : scenePickTargetAtEvent,
     sceneRaycastPickGroup: typeof sceneRaycastPickGroup === "undefined" ? undefined : sceneRaycastPickGroup,
+    sceneRaycastPickBatches: typeof sceneRaycastPickBatches === "undefined" ? undefined : sceneRaycastPickBatches,
     sceneRenderCamera: typeof sceneRenderCamera === "undefined" ? undefined : sceneRenderCamera,
     sceneScreenToRay: typeof sceneScreenToRay === "undefined" ? undefined : sceneScreenToRay,
     sceneTargetInt: typeof sceneTargetInt === "undefined" ? undefined : sceneTargetInt,

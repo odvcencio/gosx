@@ -1408,6 +1408,7 @@ var glslPackedChunks = map[string]bool{
 var wgslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-webgpu.js":           true,
 	"bootstrap-feature-scene3d-webgpu-water.js":     true,
+	"bootstrap-feature-scene3d-webgpu-post.js":      true,
 	"bootstrap-feature-scene3d-compute.js":          true,
 	"bootstrap-feature-scene3d-postfx-webgpu.js":    true,
 	"bootstrap-feature-scene3d-visbuffer.js":        true,

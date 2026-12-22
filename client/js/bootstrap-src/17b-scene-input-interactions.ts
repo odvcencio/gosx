@@ -339,9 +339,12 @@
   function sceneBundlePointerDragTarget(bundle, point, width, height) {
     // Solid meshes have triangle positions in worldMeshPositions. The
     // projected-segment fallback only sees the separate line-list stream.
-    if (bundle && bundle.camera && bundle.meshObjects && bundle.meshObjects.length) {
+    if (bundle && bundle.camera && (bundle.meshObjects && bundle.meshObjects.length || bundle.instancedMeshes && bundle.instancedMeshes.length)) {
       const ray = sceneScreenToRay(point.x, point.y, width, height, bundle.camera);
-      const hit = sceneRaycastPickGroup(ray, bundle.meshObjects, bundle.worldMeshPositions, 0, bundle.worldMeshUVs, sceneObjectAllowsPointerDrag);
+      const hit = sceneRaycastPickGroup(ray, bundle.meshObjects || [], bundle.worldMeshPositions, 0, bundle.worldMeshUVs, sceneObjectAllowsPointerDrag);
+      // Meshes drawn in a batch are grabbed like any other.
+      const batched = sceneRaycastPickBatches(ray, bundle, sceneObjectAllowsPointerDrag);
+      if (batched && (!hit || batched.distance < hit.distance)) return batched;
       if (hit) return hit;
     }
     return sceneBundlePointerTarget(bundle, point, width, height, sceneObjectAllowsPointerDrag);
@@ -556,7 +559,8 @@
       return false;
     }
     const targetID = target.object && typeof target.object.id === "string" ? target.object.id : "";
-    return target.index === index && targetID === id;
+    // A mesh changes index when it joins or leaves a batch; its id stays.
+    return id ? targetID === id : target.index === index && targetID === id;
   }
 
   function scenePointerID(event) {
@@ -648,7 +652,7 @@
     if (!left || !right) {
       return left === right;
     }
-    return sceneTargetIndex(left) === sceneTargetIndex(right) &&
+    return (sceneTargetID(left) !== "" || sceneTargetIndex(left) === sceneTargetIndex(right)) &&
       sceneTargetID(left) === sceneTargetID(right) &&
       sceneTargetKind(left) === sceneTargetKind(right);
   }
