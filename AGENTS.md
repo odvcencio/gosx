@@ -38,12 +38,13 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | Go unit tests | `make test-unit` | Every pull request. |
 | Contract tests | `make test-telemetry test-island-aot test-wasmgen test-editor` | Every pull request. |
 | Scene3D v1 contract | `go test ./scene/harness -run '^TestV1CorpusContract' -count=1` | Every pull request. |
-| Exported API | `make test-api` | Every pull request: compares the exported Go API with the last release. |
-| Static analysis | `make test-static` | Every pull request. |
-| Dependencies | `make test-deps` | Every pull request: checks dependencies, including known vulnerabilities. |
-| Proof of a fix | `make prove-fix BASE=origin/main` | Pull requests whose title starts with `fix`: the new test must fail on the base commit and pass with the fix. |
-| Every commit builds | `bash scripts/check-commits-build.sh origin/main HEAD` | Every pull request. |
-| Pull request text | `go run ./scripts/prtext -body <file with your text>` | Every pull request: each template section and box is filled in. |
+| Exported API | `make test-api` | Every pull request (job `api-gate`): compares the exported Go API with the last release. |
+| Static analysis | `make test-static` | Every pull request (job `static-analysis`). After fixing an old finding, run `make test-static-update`. |
+| Dependencies | `make test-deps` | Every pull request (job `dependencies`): checks dependencies, including known vulnerabilities. |
+| Proof of a fix | `make prove-fix BASE=origin/main` | Ready for review (job `prove-fix`), when the title starts with `fix`: the new test must fail on the base commit and pass with the fix. |
+| Every commit builds | `make check-commits-build BASE=origin/main` | Ready for review (job `commits-build`). |
+| Pull request gate tests | `make test-pr-gates` | Changes to `scripts/provefix`, `scripts/prtext` or `scripts/check-commits-build.sh`. |
+| Pull request text | `make check-pr-text BODY=<file with your text>` | Every pull request (check `description`): each template section and box is filled in. |
 | Race tests | `make test-race-pr` | Ready for review. |
 | `gosx` command tests | `make test-cli CLI_SHARD=0`, then `1` and `2` | Ready for review. Needs TinyGo. |
 | Documentation examples | `go test ./examples/gosx-docs/...` | Ready for review. |

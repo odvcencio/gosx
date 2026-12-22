@@ -6337,7 +6337,8 @@
         object.skin || object._crowdSkin || object.computedMorph || object._morphAnim || object._nodeAnimLive ||
         object.cutaway || object.overlay || object.staticShadow || object.wind || object.outlineWidth > 0 ||
         object.depthWrite === false ||
-        (bundle.rigidImportedBatchesEnabled && object.parentMatrix) ||
+        // Repeated imported parts belong to the rigid batch path and its capability.
+        (object.parentMatrix && (bundle.rigidImportedBatchesEnabled || object._rigidSharedAppearance)) ||
         vertices.colors || vertices.uvs1 || vertices.joints || vertices.customAttributes) return null;
     const material = sceneObjectMaterialProfile(object);
     if (!material || !sceneObjectBatchMaterial(material) || sceneMeshObjectEffectivelyInvisible(object, material)) return null;

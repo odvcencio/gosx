@@ -300,22 +300,10 @@ function sceneWebGLMotionCollectInstanced(st: any, bundle: any, helpers: any, tr
   for (var i = 0; i < meshes.length; i++) {
     var info = helpers && helpers.instanced ? sceneWebGLInstancedMotionInfo(helpers.instanced, st.gl, bundle, meshes[i], i) : null, id = meshes[i] && meshes[i].id || "index:" + i;
     if (!info) continue;
-    var seen = st.frame;
-    var record = st.instanced.get(id), count = info.count, current = info.matrices;
-    // An automatic batch stands for ordinary meshes: always tracked, by object
-    // id, since its slots move as objects enter and leave the view.
-    var ids = meshes[i]._gosxObjectBatch ? meshes[i].sourceObjectIds : null;
+    var seen = st.frame, record = st.instanced.get(id), count = info.count, current = info.matrices, ids = meshes[i]._gosxObjectBatch ? meshes[i].sourceObjectIds : null;
     if (!record) { st.instanced.set(id, { data: new Float32Array(current.subarray(0, count * 16)), count, seen, ids: ids && ids.slice() }); continue; }
     record.seen = seen;
-    if (ids) {
-      var held = new Map<string, number>(record.ids?.map((held: string, at: number) => [held, at]));
-      var aligned = new Float32Array(current.subarray(0, count * 16));
-      for (var j = 0; j < count; j++) {
-        var from = held.get(ids[j]);
-        if (from !== undefined) aligned.set(record.data.subarray(from * 16, from * 16 + 16), j * 16);
-      }
-      record.data = aligned; record.count = count; record.ids = ids.slice(); record.spare = null;
-    }
+    if (ids) { record.data = taaAlignHistory(record.data, record.ids, current.subarray(0, count * 16), ids); record.count = count; record.ids = ids.slice(); record.spare = null; }
     var changed = record.count !== count;
     for (var k = 0, n = Math.min(record.count, count) * 16; !changed && k < n; k++) changed = record.data[k] !== current[k];
     if (!changed) { if (ids) record.data.set(current.subarray(0, count * 16)); continue; }

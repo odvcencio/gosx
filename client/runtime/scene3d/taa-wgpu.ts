@@ -653,15 +653,7 @@ function taaDrawInstancedMovers(st: any, r: any, pass: any, frame: any, ms: bool
       }
       let prior = record.data;
       if (ids) {
-        const held = new Map<string, number>(record.ids?.map((id: string, i: number) => [id, i]));
-        const aligned = current.slice();
-        for (let i = 0; i < ids.length; i++) {
-          const from = held.get(ids[i]);
-          if (from !== undefined) aligned.set(prior.subarray(from * 16, from * 16 + 16), i * 16);
-        }
-        prior = aligned;
-        record.data = current.slice();
-        record.ids = ids.slice();
+        prior = taaAlignHistory(prior, record.ids, current, ids); record.data = current.slice(); record.ids = ids.slice();
       }
       let changed = prior.length !== current.length;
       for (let i = 0; !changed && i < current.length; i++) changed = prior[i] !== current[i];

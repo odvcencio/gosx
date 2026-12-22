@@ -3310,6 +3310,8 @@
           retainedGeometry: renderer?.supportsRetainedGeometry === true,
           worldBakedAttributeViews: renderer?.supportsWorldBakedAttributeViews === true,
           rigidImportedBatches: renderer?.supportsRigidImportedBatches === true,
+          // A WebGL renderer that cannot instance keeps a draw per object.
+          objectBatches: renderer?.kind !== "webgl" || renderer.supportsRigidImportedBatches === true,
           // Only the PBR WebGL renderer can draw a crowd batch record.
           crowdBatches: Boolean(renderer && typeof renderer.prepareCrowdMotionShaders === "function"),
           meshWireframeFallback: renderer?.kind === "canvas",

@@ -3,8 +3,8 @@
 What each check proves, how to run it on your machine, and where it runs. A
 pull request needs the hosted `test` check, which waits for the jobs below.
 
-A draft pull request runs only the fast jobs (`release-gate`, `go-tests`, `go-desktop-fuzz` and the
-four `js-tests*` jobs). The `test` check fails on purpose for a draft, so it
+A draft pull request runs only the fast jobs (`release-gate`, `static-analysis`, `dependencies`,
+`api-gate`, `go-tests`, `go-desktop-fuzz`, the four `js-tests*` jobs and `shader-validation`). The `test` check fails on purpose for a draft, so it
 reads as red until you mark the pull request ready for review.
 
 ## Hosted jobs and their Make targets
@@ -22,6 +22,11 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | Job (`.github/workflows/ci.yml`) | Make targets | What it proves |
 |---|---|---|
 | `release-gate` | `release-gate` | Release metadata, tag ancestry, the perf-budget wrapper and the module-zip smoke test are consistent. |
+| `static-analysis` | `test-static` | No new staticcheck finding (SA, S1, U1000) in any module beyond `scripts/staticgate/baseline.txt`, and the baseline does not grow. |
+| `dependencies` | `test-deps` | Every module is tidy and verified, each direct dependency has a written reason, and the change adds no known vulnerability. |
+| `api-gate` | `test-api` | Every break of the exported Go API since the last release is written down as its package tier requires. See [STABILITY.md](STABILITY.md). |
+| `commits-build` | `test-pr-gates`, `check-commits-build` | Each commit of a pull request builds, and passes `go vet` on the packages it changes. Over 20 commits it warns and passes. |
+| `prove-fix` | `prove-fix` (the job runs `scripts/provefix` with the pull request's title and labels) | For a title that starts with `fix`, a new or edited test fails on the base commit and passes with the change. |
 | `go-tests` | `fmt-check`, `lint-deterministic`, `verify-danmuji`, `test-ci-partitions`, `test-unit`, `test-telemetry`, `test-island-aot`, `test-wasmgen`, `test-editor` | Formatting; deterministic packages use no non-deterministic APIs; generated Danmuji tests are fresh; every package is in a test partition; the unit tests, including the package map freshness test; telemetry; AOT islands; wasm generation; the `editor` module. |
 | `go-desktop-fuzz` | `test-fuzz-smoke`, `test-desktop` | Short fuzz runs; Windows desktop tests and cross-compile; the Azure Artifact Signing fake-tool test. |
 | `go-nested-modules` | `test-nested-modules` | Every nested Go module (each `go.mod` below the root, found from the tree) passes `go vet` and `go test`. A module with no packages is skipped. |
@@ -43,6 +48,8 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 
 | Workflow | When it runs | What it proves |
 |---|---|---|
+| `pull-request.yml` | Every pull request, and when its title, text or labels change | The template is filled in and no unwanted files are tracked. |
+| `nightly.yml` | Daily on `main`, or by hand | Browser, race, fuzz, benchmark and vulnerability runs that are too slow for a pull request. A failure opens one issue. |
 | `corpus.yml` | Pull requests | The public consumer games still build and pass against this checkout. See `scripts/corpus/README.md`. |
 | `determinism-arm64.yml` | When a deterministic package changes | The deterministic packages give the same results on arm64. |
 | `release-governed.yml` | Manual (`ferrous-wheel run scripts/release.fw`) | Builds and publishes a release tag and release assets. A new tag needs a passing `ci` run on its commit and a passing newest `determinism-arm64` run on `main` (`scripts/check-release-ci.sh`). Fresh docs performance receipt verification is opt-in (`require_fresh_receipt`). |

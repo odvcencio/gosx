@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
-	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/internal/pagecaps"
+	"m31labs.dev/gosx/internal/starttag"
 )
 
 type htmlSourceToken struct {
@@ -59,7 +59,7 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 		}
 		item := htmlSourceToken{kind: kind, start: offset, end: offset + len(raw)}
 		if kind == html.StartTagToken || kind == html.SelfClosingTagToken || kind == html.EndTagToken {
-			if htmlattr.Repeated(raw) {
+			if starttag.Repeated(raw) {
 				return result, measureFailure("wrong-fixture", "/html/attributes")
 			}
 			item.token = tokenizer.Token()
@@ -83,7 +83,7 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 			break
 		}
 		if kind == html.StartTagToken || kind == html.SelfClosingTagToken {
-			repeated := htmlattr.Repeated(raw)
+			repeated := starttag.Repeated(raw)
 			token := tokenizer.Token()
 			if htmlNormalizedElement(token.DataAtom) {
 				starts[offset] = htmlSourceToken{kind, token, offset, offset + len(raw), repeated}

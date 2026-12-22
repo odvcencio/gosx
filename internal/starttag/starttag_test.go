@@ -1,4 +1,4 @@
-package htmlattr
+package starttag
 
 import (
 	"math/rand/v2"

@@ -14,8 +14,8 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"golang.org/x/net/html"
 	"m31labs.dev/gosx/hydrate"
-	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/internal/pagecaps"
+	"m31labs.dev/gosx/internal/starttag"
 )
 
 // Reference is a private dependency hint. Potential references advertise a
@@ -270,7 +270,7 @@ func scanDocumentBody(body []byte, out *referenceScanner) error {
 func scanDocumentReferences(doc *pagecaps.Document, out *referenceScanner) error {
 	// The parsed tree keeps one of two like attributes, so it cannot prove which
 	// URL a document names.
-	if htmlattr.DocumentRepeats(doc.Body) {
+	if starttag.DocumentRepeats(doc.Body) {
 		out.drop(dropUnresolved)
 	}
 	previous, blocked := out.document, out.scriptsBlocked

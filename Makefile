@@ -279,6 +279,50 @@ test-counters:
 test-nightly-report:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p '*_test.py'
 
+# test-api fails on an exported Go API break since the last release that is not
+# written down, so importers are not surprised.
+.PHONY: test-api
+test-api:
+	GOWORK=off $(GO) run ./scripts/apigate
+
+# test-static keeps new staticcheck findings and dead code out. STATIC_BASE is
+# the base commit: the baseline may not grow past it.
+STATIC_BASE ?=
+.PHONY: test-static test-static-update
+test-static:
+	GOWORK=off $(GO) test -count=1 ./scripts/staticgate
+	GOWORK=off $(GO) run ./scripts/staticgate -base "$(STATIC_BASE)"
+
+test-static-update:
+	GOWORK=off $(GO) run ./scripts/staticgate -update
+
+# test-deps keeps untidy modules, unexplained dependencies and new known
+# vulnerabilities out.
+DEPGATE_BASE ?= origin/main
+.PHONY: test-deps
+test-deps:
+	GOWORK=off $(GO) run ./scripts/depgate -base $(DEPGATE_BASE) $(DEPGATE_FLAGS)
+
+# prove-fix protects against a fix without a test that fails on BASE.
+# check-commits-build protects git bisect: every commit must build.
+# check-pr-text protects the pull request record; BODY is your text in a file.
+# test-pr-gates tests those gates.
+BASE ?= origin/main
+HEAD ?= HEAD
+.PHONY: prove-fix check-commits-build check-pr-text test-pr-gates
+prove-fix:
+	GOWORK=off $(GO) run ./scripts/provefix -base $(BASE)
+
+check-commits-build:
+	bash scripts/check-commits-build.sh $(BASE) $(HEAD)
+
+check-pr-text:
+	GOWORK=off $(GO) run ./scripts/prtext -body $(BODY)
+
+test-pr-gates:
+	GOWORK=off $(GO) test -count=1 ./scripts/provefix ./scripts/prtext
+	bash scripts/check-commits-build-test.sh
+
 .PHONY: test-telemetry-fuzz
 test-telemetry-fuzz:
 	GOWORK=off GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./server -run '^$$' -fuzz FuzzTrustedProxyResolution -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
@@ -794,7 +838,7 @@ release-gate:
 	@git archive --format=zip -o /dev/null HEAD
 	@echo "release-gate: all gates passed"
 
-ci: release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-nested-modules test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity wasm-size-budget wasm-heap-gate test-shaders test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
+ci: test-api test-static test-deps test-pr-gates release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-nested-modules test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity wasm-size-budget wasm-heap-gate test-shaders test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
 
 .PHONY: test-assetmeasure
 test-assetmeasure:

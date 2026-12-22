@@ -1,9 +1,10 @@
-// Package htmlattr reads the attribute names that a start tag spells out.
+// Package starttag reads the attribute names that a start tag spells out.
 //
 // golang.org/x/net/html drops a repeated attribute, as a browser does, so its
 // tokens and trees cannot show that a document had one. Checks that must refuse
-// such a document read the tag's bytes here.
-package htmlattr
+// such a document read the tag's bytes here. The package links an HTML parser,
+// so nothing that ships to a browser may import it.
+package starttag
 
 import (
 	"bytes"

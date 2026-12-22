@@ -75,14 +75,16 @@ The workflow is `.github/workflows/ci.yml`. [docs/ci-gates.md](docs/ci-gates.md)
 
 | Pull request | What runs |
 |---|---|
-| Draft | Release gate, Go unit tests and linters. Also, when your paths need them: fuzz and desktop tests, Node tests and shader checks. |
-| Ready for review | The draft jobs, plus the `gosx` command tests and race tests. Also, when your paths need them: WebAssembly, network budgets, browser tests, 3D renderer checks, macOS desktop and nested modules. |
+| Draft | Release gate, Go unit tests and linters, static analysis (`static-analysis`), the dependency check (`dependencies`) and the exported API check (`api-gate`). Also, when your paths need them: fuzz and desktop tests, Node tests and shader checks. |
+| Ready for review | The draft jobs, plus a build of every commit (`commits-build`), the proof for a `fix` (`prove-fix`), the `gosx` command tests and race tests. Also, when your paths need them: WebAssembly, network budgets, browser tests, 3D renderer checks, macOS desktop and nested modules. |
+
+`prove-fix` needs a test that fails on the base commit and passes with your change. If you rename a pull request to `fix: ...` or add the `no-regression-test` label after the run, re-run that job; it reads the title and labels as they are now.
 
 The required check is `test`. It fails on every draft on purpose. On a ready pull request it passes when every job that applies has passed. A change to a workflow, `Makefile`, `go.mod` or `go.sum` makes every domain apply.
 
 Other workflows:
 
-- `pull-request.yml` runs on every pull request, drafts and documentation included. It checks that the template is filled in, that no unwanted files are tracked, and that every commit builds. For a title that starts with `fix`, it also checks that the new test fails on the base commit.
+- `pull-request.yml` runs on every pull request, drafts and documentation included. Its `description` check reads the filled-in template, and `repository hygiene` checks that no unwanted files are tracked.
 - `corpus.yml` builds public projects that use GoSX against your change.
 - `nightly.yml` runs the slow checks on `main` once a day. It does not block your pull request.
 

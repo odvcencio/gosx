@@ -1,7 +1,8 @@
 name: pull-request
 
-# Checks that every pull request needs, documentation-only ones included, so do
-# not add a paths filter. They run again when the title, text or labels change.
+# Checks of the pull request itself, which every pull request needs,
+# documentation-only ones included, so do not add a paths filter. They run again
+# when the title, text or labels change, which ci.yml does not.
 #
 # The title and text are untrusted input. The programs read them from the event
 # file; never write them into a `run:` line.
@@ -49,51 +50,3 @@ jobs:
           cache: false
       - name: Check tracked files
         run: sh scripts/check-repo-hygiene.sh --root .
-
-  commits-build:
-    name: every commit builds
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-      - name: Build and vet every commit
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash scripts/check-commits-build.sh "$BASE_SHA" "$HEAD_SHA"
-
-  prove-fix:
-    name: a fix has a test that proves it
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      # The job always reports, so it can be a required check. For other titles
-      # its steps are skipped.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: startsWith(github.event.pull_request.title, 'fix')
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: startsWith(github.event.pull_request.title, 'fix')
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: startsWith(github.event.pull_request.title, 'fix')
-        with:
-          node-version: '22.23.4'
-      - name: Install the Node test tools
-        if: startsWith(github.event.pull_request.title, 'fix')
-        run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: client/runtime
-      - name: Run the new tests on the base and on the change
-        if: startsWith(github.event.pull_request.title, 'fix')
-        run: go run ./scripts/provefix -event "$GITHUB_EVENT_PATH"

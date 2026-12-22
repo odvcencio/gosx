@@ -17,3 +17,4 @@
 - ./scene.GPUDrivenConfig: old is comparable, new is not	pending	GPUDrivenConfig now holds a slice (Batches), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.
 - ./scene.SelenaPostChainConfig: old is comparable, new is not	pending	SelenaPostChainConfig now holds a slice (Passes), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.
 - ./scene.WaterWakesConfig: old is comparable, new is not	pending	WaterWakesConfig now holds a slice (Emitters), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.
+- MinGoVersion: value changed from "1.26" to "1.26.0"	pending	gosx.MinGoVersion now reads 1.26.0, the go directive the module needs. Update a string comparison with "1.26".
