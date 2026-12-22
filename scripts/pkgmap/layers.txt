@@ -45,6 +45,7 @@ session/...                    web          stable
 action/...                     web          stable
 auth/...                       web          stable
 hub/...                        web          stable
+hub/redis                      web          experimental
 island/...                     web          stable
 hydrate/...                    web          internal-use
 buildmanifest/...              web          internal-use
