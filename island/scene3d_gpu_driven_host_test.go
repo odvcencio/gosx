@@ -22,9 +22,9 @@ func TestScene3DGPUDrivenHostChunkIsContentGated(t *testing.T) {
 		r := NewRenderer("page")
 		r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: []byte(tc.props)}, gosx.Text(""))
 		page := gosx.RenderHTML(r.BootstrapScript())
-		// A command may turn the setting on, so every page lists the URL.
-		if !strings.Contains(page, `data-gosx-scene3d-gpu-driven-host-url="`) {
-			t.Errorf("%s: host URL is not advertised\n%s", name, page)
+		// A command may turn the setting on later; the chunk index covers that.
+		if got := strings.Contains(page, `data-gosx-scene3d-gpu-driven-host-url="`); got != tc.want || !strings.Contains(page, sceneChunkIndexAttr) {
+			t.Errorf("%s: host URL listed = %v, want %v\n%s", name, got, tc.want, page)
 		}
 		hints := gosx.RenderHTML(r.PreloadHints())
 		if got := strings.Contains(hints, chunk); got != tc.want {
