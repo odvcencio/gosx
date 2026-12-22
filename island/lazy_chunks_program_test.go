@@ -8,16 +8,16 @@ import (
 	"m31labs.dev/gosx/engine"
 )
 
-// A Go program can switch the Selena settings on after the page is served, so a
-// program-driven scene lists their chunk even when its first scene has none.
-func TestProgramDrivenSceneListsTheSelenaChunk(t *testing.T) {
+// A Go program can switch the Selena settings on after the page is served. A
+// scene that does not use them at first finds their chunk in the index.
+func TestProgramDrivenSceneLeavesTheSelenaChunkToTheIndex(t *testing.T) {
 	for _, scene := range []struct {
 		name    string
 		runtime engine.Runtime
 		program string
 		want    bool
 	}{
-		{"program-driven", engine.RuntimeShared, "/gosx/programs/scene.bin", true},
+		{"program-driven", engine.RuntimeShared, "/gosx/programs/scene.bin", false},
 		{"static", "", "", false},
 	} {
 		r := NewRenderer("main")

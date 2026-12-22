@@ -15,6 +15,33 @@ function resolveSceneSubFeatureURL(datasetKey: string, fallback: string) {
   return fallback;
 }
 
+// The page lists the chunks its scene uses. One switched on later is looked up
+// in the index the scene script names; concurrent callers share one fetch, and
+// a failed fetch may be tried again. A caller that asks before it knows the
+// scene needs the chunk passes listedOnly and never fetches the index.
+const sceneChunkIndexLoads: Record<string, Promise<any> | null> = {};
+
+function sceneChunkAddress(key: string): Promise<{ url: string; integrity: string } | null> {
+  const index = resolveSceneSubFeatureURL("gosxScene3dChunksUrl", "");
+  if (!index) return Promise.resolve(null);
+  const integrity = resolveSceneSubFeatureURL("gosxScene3dChunksIntegrity", "");
+  const load = sceneChunkIndexLoads[index] || (sceneChunkIndexLoads[index] = fetch(index, integrity ? { integrity } : {})
+    .then(function(response: any) {
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return response.json();
+    })
+    .catch(function(error: any) {
+      sceneChunkIndexLoads[index] = null;
+      throw new Error("failed to load the chunk index for scene3d-" + key + ": " + (error?.message || error));
+    }));
+  return load.then(function(entries: any) {
+    const entry = entries[key];
+    if (!entry) return null;
+    const url = entry[0].includes("/") ? entry[0] : index.slice(0, index.lastIndexOf("/") + 1) + entry[0];
+    return { url, integrity: entry[1] };
+  });
+}
+
 function sceneGatedFeatureAPI(kind: string) {
   if (kind === "experience") return window.__gosx_runtime_api.scene3DExperience;
   if (kind === "command") return window.__gosx_scene3d_command_bridge;
@@ -38,15 +65,30 @@ function sceneGatedFeatureFailed(name: string, url: string, error: any) {
   return Promise.reject(error);
 }
 
-function ensureSceneGatedFeatureLoaded(kind: string, datasetKey: string, fallback: string, required?: boolean) {
+function ensureSceneGatedFeatureLoaded(kind: string, datasetKey: string, fallback: string, required?: boolean, listedOnly?: boolean) {
   const api = sceneGatedFeatureAPI(kind);
   if (api) return Promise.resolve(api);
   if (sceneGatedFeaturePromises[kind]) return sceneGatedFeaturePromises[kind];
-  const name = "scene3d-" + kind, url = resolveSceneSubFeatureURL(datasetKey, fallback || "");
+  const name = "scene3d-" + kind, listed = resolveSceneSubFeatureURL(datasetKey, "");
+  // Each renderer asks for the lighting chunk as it loads, needed or not.
+  if (!listed && !listedOnly && kind !== "selena-lighting" && resolveSceneSubFeatureURL("gosxScene3dChunksUrl", "")) {
+    return sceneGatedFeaturePromises[kind] = sceneChunkAddress(kind).then(function(found) {
+      delete sceneGatedFeaturePromises[kind];
+      return loadSceneGatedFeature(kind, found ? found.url : fallback, found ? found.integrity : "", required);
+    }, function(error: any) {
+      delete sceneGatedFeaturePromises[kind];
+      return sceneGatedFeatureFailed(name, "", error);
+    });
+  }
+  return loadSceneGatedFeature(kind, listed || fallback, resolveSceneSubFeatureURL(datasetKey.replace(/Url$/, "Integrity"), ""), required);
+}
+
+function loadSceneGatedFeature(kind: string, url: string, integrity: string, required?: boolean) {
+  const name = "scene3d-" + kind;
   if (!url) { const missing = new Error(name + " chunk URL was not advertised"); return required ? sceneGatedFeatureFailed(name, "", missing) : Promise.reject(missing); }
   const promise = window.__gosx.host.scripts.load({
     src: url, role: "feature-" + name, async: false, parent: document.head, removeOnError: false,
-    integrity: resolveSceneSubFeatureURL(datasetKey.replace(/Url$/, "Integrity"), ""),
+    integrity,
     nonce: typeof gosxApplyCurrentScriptNonce === "function" ? gosxApplyCurrentScriptNonce : undefined,
     ready() {
       const loaded = sceneGatedFeatureAPI(kind);
