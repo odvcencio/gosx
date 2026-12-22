@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,6 +36,16 @@ func writeHeaderOnlySourcePNG(t *testing.T, path string, width, height int) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// isolateImageCache gives a test an empty variant cache. The default one is
+// the user's own: an image staged by an earlier run is not encoded again, and
+// the bytes of a stub encoder would stay there.
+func isolateImageCache(t *testing.T) {
+	t.Helper()
+	dir, previous := t.TempDir(), userCacheDir
+	userCacheDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { userCacheDir = previous })
 }
 
 // every pixel a pure function of its own coordinates, so repeat calls
@@ -135,6 +147,7 @@ func TestImageAssetBaseName(t *testing.T) {
 // TestStageImageVariantsNeverProducesWebPByDefault for the same claim
 // stated directly).
 func TestStageImageVariantsWritesHashedVariantsAndPopulatesManifest(t *testing.T) {
+	isolateImageCache(t)
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
 	writeTestSourcePNG(t, filepath.Join(projectDir, "public", "hero.png"), 1200, 800)
@@ -204,6 +217,7 @@ func TestStageImageVariantsWritesHashedVariantsAndPopulatesManifest(t *testing.T
 // in either -- gosx ships no WebP encoder, and stageImageVariants
 // registers none of its own (see imagePipeExtraFormats).
 func TestStageImageVariantsNeverProducesWebPByDefault(t *testing.T) {
+	isolateImageCache(t)
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
 	writeTestSourceJPEG(t, filepath.Join(projectDir, "public", "photo.jpg"), 600, 400)
@@ -239,6 +253,7 @@ func TestStageImageVariantsNeverProducesWebPByDefault(t *testing.T) {
 // stageImageVariants includes a WebP ladder alongside the native one, with
 // no change to this file's own code.
 func TestStageImageVariantsAddsWebPWhenAnEncoderIsRegistered(t *testing.T) {
+	isolateImageCache(t)
 	stub := imagepipe.EncoderFunc(func(image.Image, imagepipe.EncodeOptions) ([]byte, error) {
 		return []byte("stub-webp-bytes"), nil
 	})
@@ -277,6 +292,7 @@ func TestStageImageVariantsAddsWebPWhenAnEncoderIsRegistered(t *testing.T) {
 }
 
 func TestStageImageVariantsSkipsOversizedImages(t *testing.T) {
+	isolateImageCache(t)
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
 	writeHeaderOnlySourcePNG(t, filepath.Join(projectDir, "public", "too-wide.png"), imagepipe.MaxImageDimension+1, 1)
@@ -293,15 +309,32 @@ func TestStageImageVariantsSkipsOversizedImages(t *testing.T) {
 }
 
 func TestStageImageVariantsBoundsTotalEncoderConcurrency(t *testing.T) {
-	previousProcs := runtime.GOMAXPROCS(2)
+	isolateImageCache(t)
+	previousProcs := runtime.GOMAXPROCS(3)
 	t.Cleanup(func() { runtime.GOMAXPROCS(previousProcs) })
 	t.Cleanup(func() { imagepipe.UnregisterEncoder(imagepipe.FormatWebP) })
 	var active, maxActive atomic.Int32
+	// Every encoder waits until two have run at once, so a slow machine cannot
+	// miss the overlap. Three slots and two widths per image make sure that two
+	// can: one image that holds every slot encodes both its widths at once, and
+	// otherwise a second image has a slot. Encoders that never overlap give up
+	// after the deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	overlapped := make(chan struct{})
+	var once sync.Once
 	encoder := imagepipe.EncoderFunc(func(image.Image, imagepipe.EncodeOptions) ([]byte, error) {
 		current := active.Add(1)
 		for old := maxActive.Load(); current > old && !maxActive.CompareAndSwap(old, current); old = maxActive.Load() {
 		}
-		time.Sleep(10 * time.Millisecond)
+		if current >= 2 {
+			once.Do(func() { close(overlapped) })
+		}
+		select {
+		case <-overlapped:
+			time.Sleep(10 * time.Millisecond) // time for more encoders to break the limit
+		case <-ctx.Done():
+		}
 		active.Add(-1)
 		return []byte("stub-webp-bytes"), nil
 	})
@@ -312,13 +345,14 @@ func TestStageImageVariantsBoundsTotalEncoderConcurrency(t *testing.T) {
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
 	for i := range 6 {
-		writeTestSourcePNG(t, filepath.Join(projectDir, "public", fmt.Sprintf("image-%d.png", i)), 32, 32)
+		// Equal images share one cache entry, so give each its own size.
+		writeTestSourcePNG(t, filepath.Join(projectDir, "public", fmt.Sprintf("image-%d.png", i)), 400+i, 8)
 	}
 	if _, err := stageImageVariants(projectDir, distDir); err != nil {
 		t.Fatalf("stageImageVariants: %v", err)
 	}
-	if got := maxActive.Load(); got > 2 {
-		t.Fatalf("maximum concurrent variant encoders = %d, configured jobs limit = 2", got)
+	if got := maxActive.Load(); got > 3 {
+		t.Fatalf("maximum concurrent variant encoders = %d, configured jobs limit = 3", got)
 	}
 	if got := maxActive.Load(); got < 2 {
 		t.Fatalf("maximum concurrent variant encoders = %d, want the configured workers to run concurrently", got)
@@ -326,6 +360,7 @@ func TestStageImageVariantsBoundsTotalEncoderConcurrency(t *testing.T) {
 }
 
 func TestStageImageVariantsNoPublicDirReturnsNilWithoutError(t *testing.T) {
+	isolateImageCache(t)
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
 	assets, err := stageImageVariants(projectDir, distDir)
@@ -338,6 +373,7 @@ func TestStageImageVariantsNoPublicDirReturnsNilWithoutError(t *testing.T) {
 }
 
 func TestStageImageVariantsSkipsUnusableSourceWithoutFailingBuild(t *testing.T) {
+	isolateImageCache(t)
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
 	mustWriteFile(t, filepath.Join(projectDir, "public", "broken.png"), "this is not a png")
@@ -353,6 +389,7 @@ func TestStageImageVariantsSkipsUnusableSourceWithoutFailingBuild(t *testing.T) 
 }
 
 func TestStageImageVariantsIgnoresNonImageFiles(t *testing.T) {
+	isolateImageCache(t)
 	projectDir := t.TempDir()
 	distDir := filepath.Join(t.TempDir(), "dist")
 	mustWriteFile(t, filepath.Join(projectDir, "public", "styles.css"), "body {}\n")

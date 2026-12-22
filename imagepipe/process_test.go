@@ -1,6 +1,7 @@
 package imagepipe
 
 import (
+	"context"
 	"encoding/binary"
 	"hash/crc32"
 	"image"
@@ -65,11 +66,24 @@ func TestProcessEachWithBudgetBoundsConcurrentWorkers(t *testing.T) {
 	t.Cleanup(func() { UnregisterEncoder(FormatWebP) })
 	budget := NewWorkerBudget(2)
 	var active, maxActive atomic.Int32
+	// Every encoder waits until two have run at once, so a slow machine cannot
+	// miss the overlap. Workers that never overlap give up after the deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	overlapped := make(chan struct{})
+	var once sync.Once
 	encoder := EncoderFunc(func(image.Image, EncodeOptions) ([]byte, error) {
 		current := active.Add(1)
 		for old := maxActive.Load(); current > old && !maxActive.CompareAndSwap(old, current); old = maxActive.Load() {
 		}
-		time.Sleep(10 * time.Millisecond)
+		if current >= 2 {
+			once.Do(func() { close(overlapped) })
+		}
+		select {
+		case <-overlapped:
+			time.Sleep(10 * time.Millisecond) // time for a third encoder to break the limit
+		case <-ctx.Done():
+		}
 		active.Add(-1)
 		return []byte("webp"), nil
 	})
@@ -96,6 +110,32 @@ func TestProcessEachWithBudgetBoundsConcurrentWorkers(t *testing.T) {
 	}
 	if got := maxActive.Load(); got < 2 {
 		t.Fatalf("maximum concurrent encoders = %d, want concurrent use of both budget slots", got)
+	}
+}
+
+// The caller encodes the first format, so a call with one format has no work
+// for a second worker and must leave its slot to another image.
+func TestProcessEachReservesOnlyTheSlotsItUses(t *testing.T) {
+	t.Cleanup(func() { UnregisterEncoder(FormatWebP) })
+	budget := NewWorkerBudget(2)
+	encoded, blocked := 0, 0
+	if err := RegisterEncoder(FormatWebP, EncoderFunc(func(image.Image, EncodeOptions) ([]byte, error) {
+		encoded++
+		if release, ok := budget.tryAcquire(); ok {
+			release()
+		} else {
+			blocked++
+		}
+		return []byte("webp"), nil
+	})); err != nil {
+		t.Fatalf("RegisterEncoder: %v", err)
+	}
+	path := writeTestPNG(t, t.TempDir(), "one-format-source", 32, 32)
+	if _, err := ProcessEachWithBudget(path, []int{16, 32}, []Format{FormatWebP}, EncodeOptions{}, budget, func(Variant) error { return nil }); err != nil {
+		t.Fatalf("ProcessEachWithBudget: %v", err)
+	}
+	if encoded != 2 || blocked != 0 {
+		t.Fatalf("%d of %d encodes had no free slot beside them, want 0 of 2", blocked, encoded)
 	}
 }
 

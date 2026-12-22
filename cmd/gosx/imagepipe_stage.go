@@ -291,7 +291,7 @@ type imagePipeVariantCacheEntry struct {
 }
 
 func imagePipeVariantCacheRoot() string {
-	base, err := os.UserCacheDir()
+	base, err := userCacheDir()
 	if err != nil || strings.TrimSpace(base) == "" {
 		return ""
 	}
