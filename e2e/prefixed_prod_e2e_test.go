@@ -20,6 +20,8 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"golang.org/x/net/html"
+
+	"m31labs.dev/gosx"
 )
 
 // TestPrefixedProductionBuild checks the real production export and runtime,
@@ -30,7 +32,7 @@ func TestPrefixedProductionBuild(t *testing.T) {
 	root := e2eRepoRoot(t)
 	fixture := filepath.Join(t.TempDir(), "prefixed-app")
 	copyFixtureTree(t, filepath.Join(root, "e2e", "testdata", "prefixed-app"), fixture)
-	module := fmt.Sprintf("module example.com/prefixed-app\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\n\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(root))
+	module := fmt.Sprintf("module example.com/prefixed-app\n\ngo %s\n\nrequire m31labs.dev/gosx v0.0.0\n\nreplace m31labs.dev/gosx => %s\n", gosx.MinGoVersion, filepath.ToSlash(root))
 	if err := os.WriteFile(filepath.Join(fixture, "go.mod"), []byte(module), 0644); err != nil {
 		t.Fatal(err)
 	}
