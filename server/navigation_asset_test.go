@@ -136,7 +136,7 @@ func TestNavigationScriptDefersExternalRuntimeBeforeBootstrap(t *testing.T) {
 	w := httptest.NewRecorder()
 	app.Build().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
 	body := w.Body.String()
-	tag := `<script data-gosx-navigation="true" nonce="page-nonce" defer crossorigin="anonymous" referrerpolicy="no-referrer" src="` + runtimehost.ManagedNavigationAsset.Path + `"`
+	tag := `<script data-gosx-navigation="true" nonce="page-nonce" defer crossorigin="anonymous" referrerpolicy="no-referrer" src="` + runtimehost.NavigationLoaderAsset.Path + `"`
 	nav := strings.Index(body, tag)
 	boot := strings.Index(body, `data-gosx-script="bootstrap"`)
 	if nav < 0 || boot <= nav || !strings.Contains(body, `<script defer data-gosx-script="bootstrap"`) || strings.Contains(body, string(runtimetest.ReadFile(t, "navigation-runtime.min.js"))) {

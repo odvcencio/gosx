@@ -15,7 +15,7 @@ func RuntimeScriptSources() map[string]string {
 		"kit-events":                "game/kitui/events.js",
 		"gameboy-runtime":           "gameboy/assets/runtime.js",
 	}
-	for _, name := range []string{"host-compat", "navigation-managed", "navigation-cues", "navigation-countdown", "navigation-reorder", "navigation-transfer", "patch-managed", "relay-managed"} {
+	for _, name := range []string{"host-compat", "navigation-managed", "navigation-cues", "navigation-countdown", "navigation-reorder", "navigation-transfer", "patch-managed", "relay-managed", "navigation-loader", "islands-managed"} {
 		scripts[name] = "client/runtime/host/" + name + ".js"
 	}
 	return scripts

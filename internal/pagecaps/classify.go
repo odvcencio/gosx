@@ -33,7 +33,7 @@ func Classify(c Capabilities, declaredGame bool) ([]string, error) {
 		mode = "none"
 	}
 	switch mode {
-	case "none", "lite", "full", "preview":
+	case "none", "lite", "full", "preview", "islands":
 	default:
 		return nil, errors.New("invalid bootstrap mode")
 	}
