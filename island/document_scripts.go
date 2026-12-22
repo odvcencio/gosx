@@ -12,86 +12,54 @@ import (
 
 // ShapeDocumentScripts picks the smallest framework scripts a finished document
 // can run with. head is the rendered <head> content; page is the rest of the
-// document, in pieces so that no request pays to join them unless the islands
-// check needs one string. Both rewrites only ever take scripts away from a page
-// that proves it does not use them, so a document assembled some other way
-// keeps the full set.
+// document, in pieces so that no request pays to join them; a tag must not be
+// split between two pieces. Both rewrites only
+// ever take scripts away from a page that proves it does not use them. When in
+// doubt, the page keeps the full set.
 //
 // A page whose islands are all compiled ahead of time, with no other runtime
 // feature, gets the island-only core in place of the selective bootstrap and
-// the patch script. A page with no live navigation feature gets the loader
-// that fetches the navigation runtime on demand.
+// the patch script. A page with no bootstrap but that core, and nothing that
+// calls or needs the navigation runtime before the visitor navigates, gets the
+// loader that fetches the runtime on demand.
 func ShapeDocumentScripts(head string, page ...string) string {
-	core := strings.Contains(head, `data-gosx-bootstrap-mode="full"`) && strings.Contains(head, `id="gosx-manifest"`)
-	navigation := strings.Contains(head, `data-gosx-navigation="true"`)
-	if core {
-		headUse := scanDocumentUse(head)
-		if !headUse.needsRuntime && headUse.aotManifest {
-			bodyUse := scanDocumentUse(strings.Join(page, ""))
-			if !bodyUse.needsRuntime && !bodyUse.hasManifest {
-				head = useIslandCore(head)
-			}
-		}
+	bootstrap := strings.Contains(head, `data-gosx-script="bootstrap"`)
+	// PageRuntime.EnableBootstrap asks for the full runtime by name, and a VM
+	// island or an engine needs it. Neither is worth parsing the page to learn.
+	core := bootstrap && strings.Contains(head, `data-gosx-bootstrap-mode="full"`) &&
+		strings.Contains(head, `id="gosx-manifest"`) && !strings.Contains(head, "data-gosx-full-runtime") &&
+		!strings.Contains(head, `.gxi"`) && !strings.Contains(head, `"engines":[{`)
+	navigation := strings.Contains(head, `data-gosx-navigation="true"`) && (core || !bootstrap)
+	if !core && !navigation {
+		return head
 	}
-	if navigation && !usesLiveNavigation(head) {
-		for _, part := range page {
-			if usesLiveNavigation(part) {
-				return head
-			}
+	var use documentUse
+	use.scan(head, true)
+	for _, part := range page {
+		if (!core || use.needsRuntime) && (!navigation || use.needsNavigation) {
+			return head
 		}
+		use.scan(part, false)
+	}
+	swapped := false
+	if core && !use.needsRuntime && use.aotManifest {
+		shaped := useIslandCore(head)
+		swapped = shaped != head
+		head = shaped
+	}
+	if navigation && !use.needsNavigation && (swapped || !bootstrap) {
 		head = useNavigationLoader(head)
 	}
 	return head
 }
 
-// usesLiveNavigation reports whether markup holds something the navigation
-// runtime has to run before the visitor does anything. It runs on every
-// navigation page, so it searches the text instead of parsing it. A page that
-// only mentions one of these names keeps the full runtime.
-func usesLiveNavigation(markup string) bool {
-	for _, name := range eagerNavigationAttributes {
-		if strings.Contains(markup, name) {
-			return true
-		}
-	}
-	if strings.Contains(markup, `data-gosx-prefetch="render"`) || strings.Contains(markup, `data-gosx-prefetch="force"`) {
-		return true
-	}
-	// An inline script that calls the runtime needs it at load.
-	for {
-		start := strings.Index(markup, "<script")
-		if start < 0 {
-			return false
-		}
-		markup = markup[start:]
-		open := strings.IndexByte(markup, '>')
-		if open < 0 {
-			return false
-		}
-		tag, rest := markup[:open], markup[open+1:]
-		end := strings.Index(rest, "</script")
-		if end < 0 {
-			end = len(rest)
-		}
-		if !strings.Contains(tag, " src=") && !strings.Contains(tag, "json") && inlineCallsRuntime(rest[:end]) {
-			return true
-		}
-		markup = rest[end:]
-	}
-}
-
-// inlineCallsRuntime reports whether inline script text uses the runtime. The
-// telemetry consent script only sets the configuration the core reads.
-func inlineCallsRuntime(text string) bool {
-	text = strings.ReplaceAll(text, "__gosx_telemetry_config", "")
-	return strings.Contains(text, "__gosx") || strings.Contains(text, "gosx:")
-}
-
 type documentUse struct {
 	// needsRuntime is set by anything only the full bootstrap serves.
 	needsRuntime bool
-	hasManifest  bool
-	aotManifest  bool
+	// needsNavigation is set by anything that may call or need the navigation
+	// runtime before the visitor navigates.
+	needsNavigation bool
+	aotManifest     bool
 }
 
 // Body attributes an island page may carry without any full-runtime feature:
@@ -106,85 +74,247 @@ var islandCoreAttributes = []string{
 	"data-gosx-revalidate", "data-gosx-countdown", "data-gosx-document", "data-gosx-css",
 }
 
-// Attributes whose feature starts when the page loads.
+// Attributes the navigation runtime has to act on before the visitor navigates:
+// features that start on load, controls that answer a click or a gesture, and
+// places where markup with such a feature can arrive later.
 var eagerNavigationAttributes = []string{
 	"data-gosx-watch", "data-gosx-live", "data-gosx-filter", "data-gosx-heartbeat",
 	"data-gosx-revalidate", "data-gosx-countdown", "data-gosx-navigation-beacon",
-	"data-gosx-cue", "data-gosx-reorder", "data-gosx-transfer", "data-gosx-toast",
+	"data-gosx-navigation-companion", "data-gosx-cue", "data-gosx-reorder",
+	"data-gosx-transfer", "data-gosx-toast", "data-gosx-disclosure", "data-gosx-action",
+	"data-gosx-region", "data-gosx-deferred",
 }
 
+// attributeMatches reports whether key is one of names or belongs to its
+// family. HTML attribute names are not case-sensitive.
 func attributeMatches(key string, names []string) bool {
 	for _, name := range names {
-		if key == name || strings.HasPrefix(key, name) && (strings.HasSuffix(name, "-") || key[len(name)] == '-') {
+		if len(key) < len(name) || !strings.EqualFold(key[:len(name)], name) {
+			continue
+		}
+		if len(key) == len(name) || strings.HasSuffix(name, "-") || key[len(name)] == '-' {
 			return true
 		}
 	}
 	return false
 }
 
-func scanDocumentUse(markup string) documentUse {
-	var use documentUse
-	tokens := xhtml.NewTokenizer(strings.NewReader(markup))
-	for kind := tokens.Next(); kind != xhtml.ErrorToken; kind = tokens.Next() {
-		if kind != xhtml.StartTagToken && kind != xhtml.SelfClosingTagToken {
-			continue
-		}
-		token := tokens.Token()
-		attrs := make(map[string]string, len(token.Attr))
-		for _, attr := range token.Attr {
-			attrs[attr.Key] = attr.Val
-		}
-		if token.Data == "script" {
-			text := ""
-			if kind == xhtml.StartTagToken && tokens.Next() == xhtml.TextToken {
-				text = string(tokens.Raw())
-			}
-			use.script(attrs, text)
-			continue
-		}
-		for key := range attrs {
-			if !strings.HasPrefix(key, "data-gosx-") {
-				continue
-			}
-			if key == "data-gosx-enhance" {
-				if value := attrs[key]; value != "island" && value != "navigation" && value != "form" {
-					use.needsRuntime = true
-				}
-			} else if key == "data-gosx-live-signal" || !attributeMatches(key, islandCoreAttributes) {
-				use.needsRuntime = true
-			}
-		}
-	}
-	return use
+func (use *documentUse) everything() {
+	use.needsRuntime, use.needsNavigation = true, true
 }
 
-func (use *documentUse) script(attrs map[string]string, text string) {
-	if attrs["id"] == "gosx-manifest" {
-		use.hasManifest = true
-		use.aotManifest = aotOnlyManifest(text)
-		return
-	}
-	switch strings.ToLower(strings.TrimSpace(attrs["type"])) {
-	case "", "text/javascript", "application/javascript", "module":
-	default:
-		return
-	}
-	if attrs["src"] != "" {
-		switch attrs["data-gosx-script"] {
-		case "host-compat", "patch", "bootstrap":
+// scan reads rendered markup once, without allocating: it runs on every page
+// that could take a smaller script. Text and comments are skipped. Markup it
+// cannot follow counts as using everything.
+func (use *documentUse) scan(markup string, head bool) {
+	for i := 0; ; {
+		open := strings.IndexByte(markup[i:], '<')
+		if open < 0 {
 			return
-		case "":
-			if attrs["data-gosx-navigation"] != "" || attrs["data-gosx-navigation-companion"] != "" {
+		}
+		i += open + 1
+		if strings.HasPrefix(markup[i:], "!--") {
+			end := strings.Index(markup[i+1:], "-->")
+			if end < 0 {
+				use.everything()
 				return
 			}
+			i += 1 + end + 3
+			continue
 		}
-		// An application or lifecycle script may call any runtime API.
-		use.needsRuntime = true
+		if i >= len(markup) || !isASCIILetter(markup[i]) {
+			continue // an end tag, a doctype, or a bare "<" in text
+		}
+		start := i
+		for i < len(markup) && !isTagBreak(markup[i]) {
+			i++
+		}
+		tag := markup[start:i]
+		var script scriptTag
+		isScript := strings.EqualFold(tag, "script")
+		for {
+			name, value, next, ok := nextAttribute(markup, i)
+			if !ok {
+				use.everything()
+				return
+			}
+			i = next
+			if name == "" {
+				break
+			}
+			if isScript {
+				script.attribute(name, value)
+			}
+			use.attribute(name, value, isScript)
+		}
+		raw := isScript || strings.EqualFold(tag, "style") || strings.EqualFold(tag, "textarea") || strings.EqualFold(tag, "title")
+		if !raw {
+			continue
+		}
+		end := indexEndTag(markup[i:], tag)
+		if end < 0 {
+			use.everything()
+			return
+		}
+		if isScript {
+			use.script(script, markup[i:i+end], head)
+		}
+		i += end
+	}
+}
+
+func isASCIILetter(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' }
+
+func isSpace(c byte) bool { return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\f' }
+
+func isTagBreak(c byte) bool { return isSpace(c) || c == '/' || c == '>' }
+
+// nextAttribute reads one attribute of the start tag at i. An empty name means
+// the tag ended, and next is past it. ok is false when the markup ends first.
+func nextAttribute(markup string, i int) (name, value string, next int, ok bool) {
+	for i < len(markup) && (isSpace(markup[i]) || markup[i] == '/') {
+		i++
+	}
+	if i >= len(markup) {
+		return "", "", i, false
+	}
+	if markup[i] == '>' {
+		return "", "", i + 1, true
+	}
+	start := i
+	for i++; i < len(markup) && !isTagBreak(markup[i]) && markup[i] != '='; i++ {
+	}
+	name = markup[start:i]
+	for i < len(markup) && isSpace(markup[i]) {
+		i++
+	}
+	if i >= len(markup) || markup[i] != '=' {
+		return name, "", i, true
+	}
+	for i++; i < len(markup) && isSpace(markup[i]); i++ {
+	}
+	if i >= len(markup) {
+		return "", "", i, false
+	}
+	if quote := markup[i]; quote == '"' || quote == '\'' {
+		end := strings.IndexByte(markup[i+1:], quote)
+		if end < 0 {
+			return "", "", i, false
+		}
+		return name, markup[i+1 : i+1+end], i + end + 2, true
+	}
+	start = i
+	for i < len(markup) && !isSpace(markup[i]) && markup[i] != '>' {
+		i++
+	}
+	return name, markup[start:i], i, true
+}
+
+// indexEndTag finds "</tag" in s, ignoring case.
+func indexEndTag(s, tag string) int {
+	for from := 0; ; {
+		at := strings.Index(s[from:], "</")
+		if at < 0 {
+			return -1
+		}
+		from += at
+		if rest := s[from+2:]; len(rest) >= len(tag) && strings.EqualFold(rest[:len(tag)], tag) {
+			return from
+		}
+		from += 2
+	}
+}
+
+func (use *documentUse) attribute(name, value string, onScript bool) {
+	// An inline handler or a script URL may call any runtime API.
+	if len(name) > 2 && strings.EqualFold(name[:2], "on") {
+		use.everything()
 		return
 	}
-	if inlineCallsRuntime(text) {
+	const scheme = "javascript:"
+	if url := strings.TrimSpace(value); len(url) >= len(scheme) && strings.EqualFold(url[:len(scheme)], scheme) {
+		use.everything()
+		return
+	}
+	const prefix = "data-gosx-"
+	if onScript || len(name) < len(prefix) || !strings.EqualFold(name[:len(prefix)], prefix) {
+		return
+	}
+	if attributeMatches(name, eagerNavigationAttributes) ||
+		strings.EqualFold(name, "data-gosx-prefetch") && (strings.EqualFold(value, "render") || strings.EqualFold(value, "force")) {
+		use.needsNavigation = true
+	}
+	switch {
+	case strings.EqualFold(name, "data-gosx-enhance"):
+		if value != "island" && value != "navigation" && value != "form" {
+			use.needsRuntime = true
+		}
+	case strings.EqualFold(name, "data-gosx-live-signal") || !attributeMatches(name, islandCoreAttributes):
 		use.needsRuntime = true
 	}
+}
+
+// scriptTag is what the choice reads from a <script> start tag.
+type scriptTag struct {
+	id, kind, role             string
+	src, navigation, companion bool
+	beacon                     bool
+}
+
+func (tag *scriptTag) attribute(name, value string) {
+	switch {
+	case strings.EqualFold(name, "id"):
+		tag.id = value
+	case strings.EqualFold(name, "type"):
+		tag.kind = value
+	case strings.EqualFold(name, "src"):
+		tag.src = true
+	case strings.EqualFold(name, "data-gosx-script"):
+		tag.role = value
+	case strings.EqualFold(name, "data-gosx-navigation"):
+		tag.navigation = true
+	case strings.EqualFold(name, "data-gosx-navigation-companion"):
+		tag.companion = true
+	case strings.EqualFold(name, "data-gosx-navigation-beacon"):
+		tag.beacon = true
+	}
+}
+
+func (use *documentUse) script(tag scriptTag, text string, head bool) {
+	if tag.beacon {
+		use.needsNavigation = true
+	}
+	if tag.id == "gosx-manifest" {
+		if head {
+			use.aotManifest = aotOnlyManifest(text)
+		} else {
+			use.needsRuntime = true
+		}
+		return
+	}
+	switch kind := strings.TrimSpace(tag.kind); {
+	case kind == "", strings.EqualFold(kind, "text/javascript"), strings.EqualFold(kind, "application/javascript"), strings.EqualFold(kind, "module"):
+	default:
+		return // data, not code
+	}
+	switch {
+	case tag.src && (tag.role == "host-compat" || tag.navigation):
+	case tag.src && tag.companion:
+		// A companion is written only for a feature the runtime has to run.
+		use.needsNavigation = true
+	case tag.src && head && (tag.role == "patch" || tag.role == "bootstrap"):
+	case !tag.src && setsOnlyTelemetryConfig(text):
+	default:
+		// An application or lifecycle script may call any runtime API.
+		use.everything()
+	}
+}
+
+// setsOnlyTelemetryConfig recognises the telemetry consent script, which only
+// sets the configuration the core reads.
+func setsOnlyTelemetryConfig(text string) bool {
+	const prefix = "window.__gosx_telemetry_config=Object.assign({},window.__gosx_telemetry_config||{},"
+	return strings.HasPrefix(text, prefix) && strings.HasSuffix(text, ");") && strings.Count(text, "__gosx") == 2
 }
 
 // aotOnlyManifest reports whether a page manifest declares nothing but islands

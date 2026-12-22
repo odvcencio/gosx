@@ -47,13 +47,13 @@ func TestShapeDocumentScriptsKeepsWhatAPageUses(t *testing.T) {
 		head, body string
 		full, live bool
 	}{
-		"VM island":           {head: vm, body: shapeBody, full: true},
-		"engine":              {head: engine, body: shapeBody, full: true},
-		"EnableBootstrap":     {head: asked, body: shapeBody, full: true},
-		"region":              {head: shapeHead, body: `<div data-gosx-region="r"></div>`, full: true},
-		"action":              {head: shapeHead, body: `<div data-gosx-action="/x"></div>`, full: true},
-		"deferred slot":       {head: shapeHead, body: `<div id="d" data-gosx-deferred></div>`, full: true},
-		"application script":  {head: shapeHead, body: `<script src="/app.js"></script>`, full: true},
+		"VM island":           {head: vm, body: shapeBody, full: true, live: true},
+		"engine":              {head: engine, body: shapeBody, full: true, live: true},
+		"EnableBootstrap":     {head: asked, body: shapeBody, full: true, live: true},
+		"region":              {head: shapeHead, body: `<div data-gosx-region="r"></div>`, full: true, live: true},
+		"action":              {head: shapeHead, body: `<div data-gosx-action="/x"></div>`, full: true, live: true},
+		"deferred slot":       {head: shapeHead, body: `<div id="d" data-gosx-deferred></div>`, full: true, live: true},
+		"application script":  {head: shapeHead, body: `<script src="/app.js"></script>`, full: true, live: true},
 		"inline runtime call": {head: shapeHead, body: `<script>window.__gosx.navigation</script>`, full: true, live: true},
 		"watch":               {head: shapeHead, body: `<form data-gosx-watch="x"></form>`, full: true, live: true},
 		"live":                {head: shapeHead, body: `<div data-gosx-live-src="/x"></div>`, full: true, live: true},
@@ -69,6 +69,76 @@ func TestShapeDocumentScriptsKeepsWhatAPageUses(t *testing.T) {
 		}
 		if live := !strings.Contains(got, runtimehost.NavigationLoaderAsset.Path); live != test.live {
 			t.Errorf("%s: eager navigation = %v, want %v", name, live, test.live)
+		}
+	}
+}
+
+const navHead = `<script defer data-gosx-script="host-compat" src="/gosx/host.js"></script>` +
+	`<script data-gosx-navigation="true" defer src="/gosx/nav.js"></script>`
+
+// The loader is only for a page that certainly has nothing to run before the
+// visitor navigates. Anything else keeps the runtime.
+func TestShapeDocumentScriptsKeepsTheRuntimeWhenInDoubt(t *testing.T) {
+	bootstrap := func(mode string) string {
+		return navHead + `<script defer data-gosx-script="bootstrap" data-gosx-bootstrap-mode="` + mode + `" src="/gosx/b.js"></script>`
+	}
+	for name, test := range map[string]struct {
+		head, body string
+		eager      bool
+	}{
+		"plain links":        {navHead, `<body data-gosx-navigation-state="idle"><a href="/x" data-gosx-link>x</a></body>`, false},
+		"a form":             {navHead, `<form action="/x" data-gosx-form><input name="on"></form>`, false},
+		"names in text":      {navHead, `<p>data-gosx-countdown onclick="x" &lt;script src=x&gt;</p>`, false},
+		"names in a comment": {navHead, `<!-- <div data-gosx-live-src="/x" onclick="y"> --><p>x</p>`, false},
+		"names in CSS":       {navHead + `<style>[data-gosx-countdown]{color:red}/* <script> */</style>`, `<p>x</p>`, false},
+		"data script":        {navHead, `<script type="application/ld+json">{"a":"onclick="}</script>`, false},
+		"telemetry consent":  {navHead + `<script>window.__gosx_telemetry_config=Object.assign({},window.__gosx_telemetry_config||{},{"enabled":false});</script>`, `<p>x</p>`, false},
+
+		"disclosure":              {navHead, `<button data-gosx-disclosure-target="#m">M</button><div id="m" data-gosx-disclosure hidden></div>`, true},
+		"deferred slot":           {navHead, `<div id="d" data-gosx-deferred>loading</div>`, true},
+		"region":                  {navHead, `<div data-gosx-region="r">x</div>`, true},
+		"full bootstrap":          {bootstrap("full"), `<p>x</p>`, true},
+		"lite bootstrap":          {bootstrap("lite"), `<p>x</p>`, true},
+		"external script":         {navHead + `<script defer src="/app.js"></script>`, `<p>x</p>`, true},
+		"managed script":          {navHead + `<script data-gosx-script="managed" src="/app.js"></script>`, `<p>x</p>`, true},
+		"inline script":           {navHead, `<script>fetch("/x").then(show)</script>`, true},
+		"inline handler":          {navHead, `<button onclick="window.__gosx.cues.toggle()">m</button>`, true},
+		"inline handler, caps":    {navHead, `<img src=x ONERROR = 'f()'>`, true},
+		"script URL":              {navHead, `<a href="javascript:window.__gosx.cues.toggle()">m</a>`, true},
+		"upper-case attribute":    {navHead, `<time DATA-GOSX-COUNTDOWN="2027-01-01T00:00:00Z">x</time>`, true},
+		"upper-case prefetch":     {navHead, `<a href="/x" Data-Gosx-Prefetch="Render">x</a>`, true},
+		"companion":               {navHead + `<script defer data-gosx-navigation-companion="countdown" src="/c.js"></script>`, `<p>x</p>`, true},
+		"unterminated markup":     {navHead, `<div title="`, true},
+		"feature after a raw tag": {navHead, `<textarea></p></textarea><i data-gosx-toast-host></i>`, true},
+	} {
+		got := ShapeDocumentScripts(test.head, test.body)
+		if eager := !strings.Contains(got, runtimehost.NavigationLoaderAsset.Path); eager != test.eager {
+			t.Errorf("%s: eager navigation = %v, want %v", name, eager, test.eager)
+		}
+	}
+	// A heartbeat page keeps the runtime but still runs its islands on the core,
+	// unless an inline handler could call an API the core does not have.
+	handler := strings.Replace(shapeBody, `<a href="/"`, `<a onclick="window.__gosx.cues.toggle()" href="/"`, 1)
+	if got := ShapeDocumentScripts(shapeHead, handler); strings.Contains(got, runtimehost.IslandCoreAsset.Path) {
+		t.Errorf("an inline handler kept the core:\n%s", got)
+	}
+}
+
+// Every request makes this choice, so reading a large page must not allocate in
+// proportion to it.
+func TestShapeDocumentScriptsDoesNotAllocateWithPageSize(t *testing.T) {
+	rows := strings.Repeat(`<li class="row"><a href="/x" data-gosx-link>row</a></li>`, 400)
+	vm := strings.Replace(shapeHead, `"programRef":"/a.wasm","programFormat":"aot"`, `"programRef":"/a.gxi","programFormat":"json"`, 1)
+	for name, test := range map[string]struct {
+		head string
+		want float64
+	}{
+		"loader page":         {navHead, 1},
+		"VM island page":      {vm, 0},
+		"full bootstrap page": {strings.Replace(shapeHead, `data-gosx-bootstrap-mode="full"`, `data-gosx-bootstrap-mode="full" data-gosx-full-runtime`, 1), 0},
+	} {
+		if got := testing.AllocsPerRun(20, func() { ShapeDocumentScripts(test.head, "<body>", rows) }); got > test.want {
+			t.Errorf("%s: %v allocations, want at most %v", name, got, test.want)
 		}
 	}
 }

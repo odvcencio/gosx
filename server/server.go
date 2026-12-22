@@ -933,7 +933,7 @@ func renderDocumentHTML(doc *DocumentContext) string {
 		headHTML += navigationCompanionScripts("<body"+bodyAttrs+">"+bodyHTML, doc.Nonce)
 	}
 
-	headHTML = island.ShapeDocumentScripts(headHTML, "<html", htmlAttrs, "><body", bodyAttrs, ">", bodyHTML)
+	headHTML = island.ShapeDocumentScripts(headHTML, "<html"+htmlAttrs+">", "<body"+bodyAttrs+">", bodyHTML)
 
 	// Pre-size the builder to roughly the static template size plus
 	// the dynamic chunks. Avoids 2-3 grow doublings on a typical page.
