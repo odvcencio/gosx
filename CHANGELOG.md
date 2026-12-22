@@ -37,6 +37,8 @@
   - `Props.OffscreenWorker` draws a scene in a worker. Scenes with splats, text atlases, water, deformables, HTML textures or DOM-region effects stay on the main thread.
 - **External frame loops (`client/runtime/scene3d`):**
   - `handle.setFrameDriver` lets a host drive the frames of a mounted scene. See `docs/engine-frame-loop.md`.
+- **Benchmarks (`perf/bench`, `Makefile`):**
+  - `make bench` measures server rendering, realtime, the editor, page size and Scene3D, and compares two runs. `make test-counters` fails when allocations or bytes sent grow more than 2% over the recorded counts.
 
 ### Changed
 

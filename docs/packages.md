@@ -266,12 +266,15 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `islandtest` | internal-use | yes | A test harness that runs island programs without a browser. |
 | `lsp` | experimental | yes | The language server for .gsx files. |
 | `perf` | internal-use | yes | Performance budgets, Chrome measurement and comparison helpers. |
+| `perf/bench` | internal-use | yes | Runs GoSX's own benchmarks and compares two runs. |
+| `perf/bench/cmd/gosxbench` | internal-use | yes | Benchmarks GoSX itself and compares two runs. |
 | `perf/budget` | internal-use | yes | Loads the versioned inputs for performance allocations. |
 | `perf/ouroboros` | internal-use | yes | Browser and build-size evidence tooling for performance gates. |
 | `perf/perftest` | internal-use | yes | Provides testing.T-integrated browser profiling helpers for use in .dmj test blocks and Go test functions. |
 | `perf/scene3d_bench` | internal-use | yes | Provides a head-to-head benchmark harness comparing GoSX Scene3D against a Three.js reference harness across five canonical 3D workloads: |
 | `perf/wire` | internal-use | yes | Measures what a page costs over the network before any script runs: the document, every resource the HTML asks the browser to load, and every runtime asset the GoSX manifest tells the bootstrap to fetch. |
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
+| `perf/wire/cmd/wirepages` | internal-use | yes | Counts the bytes and requests of a set of pages, and of the first in-page navigation from one page to another. |
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
 | `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
 | `scripts` | internal-use | yes | Verifies that no client bundle listed in client/js/bootstrap-src/chunks.json is committed. |
