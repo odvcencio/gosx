@@ -140,6 +140,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `content` | stable | yes | Loads Markdown, MDX and Markdown++ collections with typed metadata and sanitized rendering. |
 | `hub` | stable | yes | Provides long-lived server-side stateful coordinators for realtime features: chat, presence, multiplayer, subscriptions, fanout. |
 | `hub/presence` | stable | yes | Coordinates race-free collaborator presence and document revision watermarks on top of a GoSX realtime Hub. |
+| `hub/redis` | experimental | yes | Redis backplane that connects hubs of one name on several servers. |
 | `hub/scene3d` | stable | yes | Replicates one Scene3D scene across peers through a single CRDT document, and keeps the server authoritative over every write. |
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
@@ -215,6 +216,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `room/advance` | experimental | yes | Runs scheduled, per-group jobs for long-running online leagues: "advance the round when every human match is finished, or when the deadline passes". |
 | `room/group` | experimental | yes | Keeps named persistent groups (a league, a clan, a season) and their members in a room/store. |
 | `room/identity` | experimental | yes | Gives players a lightweight identity without accounts. |
+| `room/redis` | experimental | yes | Redis room ownership leases and listings, so servers find each other's rooms. |
 | `room/mode` | experimental | yes | Describes a playable game mode for package room (server) and package game/netsync (client): how many seats it has, how to build its simulation, and how a bot plays a seat. |
 | `room/roomtest` | experimental | yes | A tiny generic game for testing and demonstrating package room and package game/netsync: every seat steers one body around a bounded arena, and optional props drift and bounce. |
 | `room/store` | experimental | yes | A small durable key-value and append-log store built on the Go standard library. |
@@ -264,6 +266,8 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `islandtest` | internal-use | yes | A test harness that runs island programs without a browser. |
 | `lsp` | experimental | yes | The language server for .gsx files. |
 | `perf` | internal-use | yes | Performance budgets, Chrome measurement and comparison helpers. |
+| `perf/bench` | internal-use | yes | Runs GoSX's own benchmarks and compares two runs. |
+| `perf/bench/cmd/gosxbench` | internal-use | yes | Benchmarks GoSX itself and compares two runs. |
 | `perf/budget` | internal-use | yes | Loads the versioned inputs for performance allocations. |
 | `perf/ouroboros` | internal-use | yes | Browser and build-size evidence tooling for performance gates. |
 | `perf/perftest` | internal-use | yes | Provides testing.T-integrated browser profiling helpers for use in .dmj test blocks and Go test functions. |

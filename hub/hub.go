@@ -105,6 +105,17 @@ type Hub struct {
 	// other hub-level mutex — release it before taking other locks.
 	latchedMu sync.RWMutex
 
+	// Backplane state. cluster is nil for a single-process hub. latchVersions
+	// is guarded by latchedMu, stateShared by stateMu, presenceHooks and
+	// stateHooks by mu.
+	cluster       atomic.Pointer[cluster]
+	latchVersions map[string]Version
+	stateShared   map[string]sharedValue
+	presenceHooks []func()
+	stateHooks    []func(key string)
+	filterMu      sync.RWMutex
+	filters       map[string]Filter
+
 	// textDropped and binaryDropped total the messages every client, present
 	// or departed, lost to a full send buffer. They only grow.
 	textDropped      atomic.Uint64
@@ -494,10 +505,12 @@ func (h *Hub) invokeHandler(handler HandlerFunc, ctx *Context) {
 	handler(ctx)
 }
 
-// Presence tracks connected clients.
+// Presence tracks connected clients: this node's, and with a backplane the
+// other nodes'.
 type Presence struct {
 	mu      sync.RWMutex
 	members map[string]*ClientInfo
+	remote  map[string]remotePresence
 }
 
 // ClientInfo describes a connected client.
@@ -505,6 +518,13 @@ type ClientInfo struct {
 	ID       string            `json:"id"`
 	JoinedAt time.Time         `json:"joinedAt"`
 	Meta     map[string]string `json:"meta,omitempty"`
+	Node     string            `json:"node,omitempty"` // set for clients of other nodes
+}
+
+// sharedValue is the encoded form of a state value that has a backplane.
+type sharedValue struct {
+	raw     []byte
+	version Version
 }
 
 // Message is the WebSocket wire format.
@@ -572,6 +592,9 @@ func New(name string) *Hub {
 		syncDocs:    make(map[byte]*syncedDoc),
 		syncDocName: make(map[string]byte),
 		latched:     make(map[string][]byte),
+
+		latchVersions: make(map[string]Version),
+		stateShared:   make(map[string]sharedValue),
 	}
 }
 
@@ -580,8 +603,8 @@ func New(name string) *Hub {
 // after the broadcast. Idempotent. Latch has no effect until the first
 // Broadcast on the topic fires.
 //
-// Latched payloads are in-memory only. They do not persist across
-// server restart. Latching an unbounded set of topic names grows
+// Without a backplane, latched payloads are in-memory only and do not persist
+// across server restart. With one, its store keeps them. Latching an unbounded set of topic names grows
 // memory without bound — use Latch for fixed, known topics only.
 func (h *Hub) Latch(topic string) {
 	h.latchedMu.Lock()
@@ -598,7 +621,9 @@ func (h *Hub) On(event string, handler HandlerFunc) {
 	h.handlers[event] = handler
 }
 
-// State gets a shared state value.
+// GetState gets a shared state value. A value set on another node arrives
+// decoded from JSON, so numbers are float64 and structs are
+// map[string]any; GetStateInto reads either form into a typed value.
 func (h *Hub) GetState(key string) (any, bool) {
 	h.stateMu.RLock()
 	defer h.stateMu.RUnlock()
@@ -606,14 +631,42 @@ func (h *Hub) GetState(key string) (any, bool) {
 	return v, ok
 }
 
-// SetState sets a shared state value.
-func (h *Hub) SetState(key string, value any) {
-	h.stateMu.Lock()
-	defer h.stateMu.Unlock()
-	h.state[key] = value
+// GetStateInto decodes the state value of key into out through JSON.
+func (h *Hub) GetStateInto(key string, out any) bool {
+	value, ok := h.GetState(key)
+	if !ok {
+		return false
+	}
+	raw, err := json.Marshal(value)
+	return err == nil && json.Unmarshal(raw, out) == nil
 }
 
-// Broadcast sends a message to all connected clients.
+// SetState sets a shared state value. With a backplane the value must encode
+// as JSON to reach other nodes, and the last write wins.
+func (h *Hub) SetState(key string, value any) {
+	c := h.cluster.Load()
+	if c == nil {
+		h.stateMu.Lock()
+		defer h.stateMu.Unlock()
+		h.state[key] = value
+		return
+	}
+	raw, err := json.Marshal(value)
+	h.stateMu.Lock()
+	h.state[key] = value
+	if err == nil {
+		h.stateShared[key] = sharedValue{raw: raw, version: c.version()}
+	}
+	h.stateMu.Unlock()
+	if err != nil {
+		log.Printf("[hub/%s] state %q stays on this node: %v", h.name, key, err)
+		return
+	}
+	c.markState(key)
+}
+
+// Broadcast sends a message to all connected clients, on every node when the
+// hub has a backplane. It never waits for the network.
 func (h *Hub) Broadcast(event string, data any) {
 	h.latchedMu.RLock()
 	_, latched := h.latched[event]
@@ -622,7 +675,8 @@ func (h *Hub) Broadcast(event string, data any) {
 	h.mu.RLock()
 	hasClients := len(h.clients) > 0
 	h.mu.RUnlock()
-	if !hasClients && !latched {
+	backplane := h.cluster.Load()
+	if !hasClients && !latched && backplane == nil {
 		return
 	}
 
@@ -634,21 +688,39 @@ func (h *Hub) Broadcast(event string, data any) {
 	// Snapshot the message for latched topics so late joiners can
 	// replay it. Capture before fanout so zero-client broadcasts
 	// still populate the latch.
+	var entry *Entry
 	h.latchedMu.Lock()
 	if _, ok := h.latched[event]; ok {
 		clone := make([]byte, len(msg))
 		copy(clone, msg)
 		h.latched[event] = clone
+		if backplane != nil {
+			version := backplane.version()
+			h.latchVersions[event] = version
+			entry = &Entry{Kind: EntryLatch, Key: event, Value: clone, Version: version}
+		}
 	}
 	h.latchedMu.Unlock()
 
 	sent, dropped := h.fanout(msg, false, nil)
 	h.observeConcurrent(func(o Observer) { o.Broadcast(h, sent, dropped) })
+	if backplane != nil {
+		env := Envelope{Kind: EnvelopeBroadcast, Key: event, Data: msg}
+		if entry != nil {
+			env.Latched, env.Version = true, entry.Version
+		}
+		backplane.publish(env, entry)
+	}
 }
 
 // BroadcastWhere sends an event only to connections accepted by predicate.
 // The predicate sees immutable server-side connection metadata and must not
-// block. Filtered events are intentionally not latched: a latch is global and
+// block.
+//
+// BroadcastWhere reaches this node's clients only: a Go function cannot cross
+// servers. Use RegisterFilter and BroadcastFilter to filter on every node.
+//
+// Filtered events are intentionally not latched: a latch is global and
 // replaying one scoped payload to a later unauthorized client would cross the
 // authorization boundary.
 func (h *Hub) BroadcastWhere(event string, data any, predicate func(*Client) bool) {
@@ -663,8 +735,9 @@ func (h *Hub) BroadcastWhere(event string, data any, predicate func(*Client) boo
 	h.observeConcurrent(func(o Observer) { o.Broadcast(h, sent, dropped) })
 }
 
-// BroadcastBinary sends one binary WebSocket frame to every connected client
-// and returns the number of clients that accepted it. A client with a full
+// BroadcastBinary sends one binary WebSocket frame to every connected client,
+// on every node when the hub has a backplane, and returns the number of this
+// node's clients that accepted it. A client with a full
 // buffer or byte budget loses the frame and raises the binary drop counters.
 //
 // The frame shares the binary channel with CRDT sync, which routes on the first
@@ -682,6 +755,9 @@ func (h *Hub) BroadcastBinary(payload []byte) int {
 	}
 	sent, dropped := h.fanout(payload, true, nil)
 	h.observeConcurrent(func(o Observer) { o.Broadcast(h, sent, dropped) })
+	if c := h.cluster.Load(); c != nil {
+		c.publish(Envelope{Kind: EnvelopeBinary, Data: payload}, nil)
+	}
 	return sent
 }
 
@@ -703,17 +779,32 @@ func (h *Hub) SendBinary(clientID string, payload []byte) bool {
 	return client.enqueueBinaryCopy(payload)
 }
 
-// Send sends a message to a specific client.
+// Send sends a message to a specific client, which may be on another node.
 func (h *Hub) Send(clientID string, event string, data any) {
 	h.mu.RLock()
-	client, ok := h.clients[clientID]
+	_, ok := h.clients[clientID]
 	h.mu.RUnlock()
-	if !ok {
+	backplane := h.cluster.Load()
+	if !ok && backplane == nil {
 		return
 	}
 
 	msg, err := encodeMessage(event, data)
 	if err != nil {
+		return
+	}
+	if !ok {
+		backplane.publish(Envelope{Kind: EnvelopeSend, Key: clientID, Data: msg}, nil)
+		return
+	}
+	h.sendLocal(clientID, msg)
+}
+
+func (h *Hub) sendLocal(clientID string, msg []byte) {
+	h.mu.RLock()
+	client, ok := h.clients[clientID]
+	h.mu.RUnlock()
+	if !ok {
 		return
 	}
 
@@ -1110,6 +1201,9 @@ func (h *Hub) ServeHTTPWithMetadata(w http.ResponseWriter, r *http.Request, meta
 
 	// Track presence
 	h.presence.add(clientID)
+	if c := h.cluster.Load(); c != nil {
+		c.markPresence()
+	}
 	h.observe(func(o Observer) { o.ClientConnected(h, client, r) })
 
 	h.initClientSync(client)
@@ -1385,6 +1479,9 @@ func (h *Hub) removeClient(c *Client) {
 	h.mu.Unlock()
 
 	h.presence.remove(c.ID)
+	if backplane := h.cluster.Load(); backplane != nil {
+		backplane.markPresence()
+	}
 
 	// Fire leave handler
 	if ok {
@@ -1416,11 +1513,18 @@ func (p *Presence) remove(clientID string) {
 	delete(p.members, clientID)
 }
 
-// Count returns the number of present members.
+// Count returns the number of present members on all nodes.
 func (p *Presence) Count() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return len(p.members)
+	count := len(p.members)
+	now := time.Now()
+	for _, r := range p.remote {
+		if now.Before(r.expires) {
+			count += len(r.members)
+		}
+	}
+	return count
 }
 
 // List returns all present members.
@@ -1430,6 +1534,14 @@ func (p *Presence) List() []*ClientInfo {
 	result := make([]*ClientInfo, 0, len(p.members))
 	for _, m := range p.members {
 		result = append(result, m)
+	}
+	now := time.Now()
+	for _, r := range p.remote {
+		if now.Before(r.expires) {
+			for _, m := range r.members {
+				result = append(result, &m)
+			}
+		}
 	}
 	return result
 }

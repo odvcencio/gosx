@@ -289,6 +289,50 @@ A person who drops keeps their seat for `ReconnectGrace`; a bot plays it
 meanwhile. After the grace, the seat stays a bot for the rest of the match
 (in the lobby it empties) and the token stops working.
 
+## Several servers
+
+A room runs on one server. Give every server the same `OwnershipStore` so that
+each can find rooms on the others:
+
+```go
+import roomredis "m31labs.dev/gosx/room/redis"
+
+srv, err := room.NewServer(room.Config{
+    Modes:          []mode.Mode{duel},
+    OwnershipStore: roomredis.NewOwnershipStore(redisClient, roomredis.Options{Prefix: "app:prod"}),
+    NodeURL:        "http://10.0.0.7:8080/play", // how the other servers reach this one
+    NodeSecret:     os.Getenv("ROOM_NODE_SECRET"),
+})
+```
+
+- Quick match picks the best public room on any server, and `GET /play/rooms`
+  lists them all.
+- A player can join or resume on any server. The server reverse-proxies the
+  WebSocket to the room's owner, so clients need no change. The load balancer
+  needs no stickiness.
+- `Server.Locate(code)` returns the owner, if you would rather route yourself.
+  `ConnectLocal` cannot proxy and returns a `*room.RemoteRoomError`.
+- `NodeURL` needs `NodeSecret`, the same on every server, or `NewServer`
+  fails. Servers sign their listings and proxied joins with it, and ignore
+  listings that do not verify. A server without it does not proxy to others.
+- Joins are sent to `NodeURL` + `/ws`, as a WebSocket upgrade and nothing else.
+  Keep `NodeURL` private. The request keeps the player's headers, including
+  cookies, and travels unencrypted unless `NodeURL` is `https`.
+- Let only your own servers reach the Redis that holds the room store. Anyone
+  who can write to it can take room leases away.
+- If an owner stops, its rooms end. Another server does not take over the match.
+  Its listings expire within 5 s, and quick match makes a new room meanwhile.
+- A shared store renews leases in the background. A room that cannot renew runs
+  until the lease it holds expires (`OwnershipLeaseTTL`, default 30 s).
+  [What a Redis outage looks like](hub-backplane.md#what-a-redis-outage-looks-like)
+  shows what players see meanwhile.
+- `MaxRooms` and the create rate limit stay per server.
+- With `Manual` set, call `Server.Announce` to advertise rooms.
+- No store call holds up other players. A server waits at most 200 ms for a new
+  room's advertisement or for other servers' listings, then carries on; while
+  the store is slow it matches from what it already knows. Creating a room still
+  waits for its lease.
+
 ## 6. Wire protocol
 
 Frames are binary WebSocket messages starting with `0x00` (the hub routes

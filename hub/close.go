@@ -90,6 +90,9 @@ func (h *Hub) finishCloseLocked() bool {
 }
 
 func (h *Hub) finishClose() {
+	if c := h.cluster.Load(); c != nil {
+		c.stop()
+	}
 	h.mu.Lock()
 	list := h.observers.Swap(nil)
 	h.telemetryObserver = nil
