@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -101,6 +102,10 @@ func sanitizeMarkdownNode(node *html.Node) []*html.Node {
 }
 
 func safeMarkdownURL(value string, link bool) bool {
+	// The HTML parser turns a NUL byte into U+FFFD before the URL gets here.
+	if strings.ContainsRune(value, utf8.RuneError) {
+		return false
+	}
 	trimmed := strings.TrimSpace(value)
 	for i := 0; i < len(trimmed); i++ {
 		if trimmed[i] < 0x20 || trimmed[i] == 0x7f {

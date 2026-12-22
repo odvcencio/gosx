@@ -1,0 +1,19 @@
+# Accepted incompatible changes to stable packages since the release below.
+#
+# `make test-api` fails on every incompatible change that this file does not
+# list, and on every entry that matches no change. Tiers are in
+# scripts/pkgmap/layers.txt; see docs/STABILITY.md. An entry is three fields
+# separated by single tab characters:
+#
+#   <exact apidiff line><TAB><#pull request or pending><TAB><upgrade note>
+#
+# The gate prints the first field for you. Mention the symbol in backticks in
+# the Unreleased part of CHANGELOG.md too. After a release, delete the entries
+# and set the baseline to the new tag.
+#
+# Baseline: v0.69.1
+- ./scene.FoliageField: old is comparable, new is not	pending	FoliageField now holds a slice (TrampleNodes), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.
+- ./scene.GPUDriven: old is comparable, new is not	pending	GPUDriven now holds a slice (Batches), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.
+- ./scene.GPUDrivenConfig: old is comparable, new is not	pending	GPUDrivenConfig now holds a slice (Batches), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.
+- ./scene.SelenaPostChainConfig: old is comparable, new is not	pending	SelenaPostChainConfig now holds a slice (Passes), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.
+- ./scene.WaterWakesConfig: old is comparable, new is not	pending	WaterWakesConfig now holds a slice (Emitters), so == and map keys no longer compile. Compare with reflect.DeepEqual, or key on a field you choose.

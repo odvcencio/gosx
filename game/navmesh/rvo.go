@@ -1090,11 +1090,6 @@ func linearProgram2(lines []orcaLine, radius float64, optVelocity vec2, directio
 	return len(lines)
 }
 
-func linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
-	var scratch []orcaLine
-	linearProgram3Scratch(lines, numObstLines, beginLine, radius, result, &scratch)
-}
-
 func linearProgram3Scratch(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2, projLines *[]orcaLine) {
 	distance := 0.0
 	*projLines = (*projLines)[:0]

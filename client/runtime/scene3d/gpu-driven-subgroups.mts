@@ -111,6 +111,12 @@ function subgroupEnabled(requested: boolean, features?: ReadonlySet<string>): bo
   return requested && (features === undefined || features.has("subgroups"));
 }
 
+/**
+ * The culling and level-of-detail kernel. Each surviving instance is appended
+ * to its level's list as instanceBase + its index. With sortEnabled the kernel
+ * visits instances in the order binding 4 names (front to back). Subgroup
+ * built-ins must run in uniform control flow, so nothing returns early.
+ */
 export function generateCullLODIndirectWGSL(options: CullLODIndirectWGSLOptions): string {
   const useSubgroups = subgroupEnabled(options.subgroups, options.features);
   const lodCount = normalizeLODCount(options.lodCount);
@@ -120,7 +126,7 @@ export function generateCullLODIndirectWGSL(options: CullLODIndirectWGSLOptions)
     : "";
   const hiZTest = options.useHiZ ? `
   let uv = clip.xy / clip.w * vec2f(0.5, -0.5) + vec2f(0.5);
-  if (all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) {
+  if (keep && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))) {
     let mip = i32(min(params.hizMipCount - 1u, u32(max(0.0, floor(log2(max(1.0, projectedRadius)))))));
     let dimensions = textureDimensions(hizDepth, mip);
     let pixel = clamp(vec2i(uv * vec2f(dimensions)), vec2i(0), vec2i(dimensions) - vec2i(1));
@@ -129,37 +135,35 @@ export function generateCullLODIndirectWGSL(options: CullLODIndirectWGSLOptions)
     if (nearestDepth > occluderDepth + 0.0001) { keep = false; }
   }
 ` : "";
+  // Draw arguments are five words per level. A non-indexed drawIndirect reads
+  // the first four: vertex count, instance count, first vertex, first instance.
+  const append = (lod: string, slot: string) => `
+      let argsBase = ${lod} * 5u;
+      visibleIndices[${lod} * params.instanceCount + ${slot}] = params.instanceBase + instanceIndex;
+      atomicStore(&drawArgs[argsBase], params.indexCounts[${lod}]);
+      atomicStore(&drawArgs[argsBase + 2u], params.firstIndices[${lod}]);
+      atomicStore(&drawArgs[argsBase + 3u], 0u);
+      atomicStore(&drawArgs[argsBase + 4u], 0u);`;
   const compact = useSubgroups ? `
   for (var lod = 0u; lod < min(params.lodCount, ${lodCount}u); lod = lod + 1u) {
-    let ballot = subgroupBallot(keep && selectedLOD == lod);
-    let waveCount = subgroupBallotBitCount(ballot);
+    let mine = keep && selectedLOD == lod;
+    let one = select(0u, 1u, mine);
+    let waveCount = subgroupAdd(one);
+    let laneRank = subgroupExclusiveAdd(one);
+    let first = subgroupExclusiveAdd(1u) == 0u;
     var waveBase = 0u;
-    if (subgroupLane == 0u && waveCount > 0u) {
+    if (first && waveCount > 0u) {
       waveBase = atomicAdd(&drawArgs[lod * 5u + 1u], waveCount);
     }
     waveBase = subgroupBroadcastFirst(waveBase);
-    let laneRank = subgroupBallotExclusiveBitCount(ballot);
-    if (keep && selectedLOD == lod) {
-      let argsBase = lod * 5u;
-      visibleIndices[lod * params.instanceCount + waveBase + laneRank] = instanceIndex;
-      atomicStore(&drawArgs[argsBase], params.indexCounts[lod]);
-      atomicStore(&drawArgs[argsBase + 2u], 0u);
-      atomicStore(&drawArgs[argsBase + 3u], 0u);
-      atomicStore(&drawArgs[argsBase + 4u], lod * params.instanceCount);
+    if (mine) {${append("lod", "waveBase + laneRank")}
     }
   }
 ` : `
   if (keep) {
-    let argsBase = selectedLOD * 5u;
-    let outputIndex = atomicAdd(&drawArgs[argsBase + 1u], 1u);
-    visibleIndices[selectedLOD * params.instanceCount + outputIndex] = instanceIndex;
-    atomicStore(&drawArgs[argsBase], params.indexCounts[selectedLOD]);
-    atomicStore(&drawArgs[argsBase + 2u], 0u);
-    atomicStore(&drawArgs[argsBase + 3u], 0u);
-    atomicStore(&drawArgs[argsBase + 4u], selectedLOD * params.instanceCount);
+    let outputIndex = atomicAdd(&drawArgs[selectedLOD * 5u + 1u], 1u);${append("selectedLOD", "outputIndex")}
   }
 `;
-  const subgroupParam = useSubgroups ? ", @builtin(subgroup_invocation_id) subgroupLane: u32" : "";
 
   return `${enable}struct CullParams {
   viewProj: mat4x4f,
@@ -168,14 +172,18 @@ export function generateCullLODIndirectWGSL(options: CullLODIndirectWGSLOptions)
   instanceCount: u32,
   lodCount: u32,
   hizMipCount: u32,
+  instanceBase: u32,
+  sortEnabled: u32,
   lodThresholds: vec4f,
   indexCounts: vec4u,
+  firstIndices: vec4u,
 };
 struct CullInstance { sphere: vec4f, };
 @group(0) @binding(0) var<uniform> params: CullParams;
 @group(0) @binding(1) var<storage, read> instances: array<CullInstance>;
 @group(0) @binding(2) var<storage, read_write> visibleIndices: array<u32>;
 @group(0) @binding(3) var<storage, read_write> drawArgs: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read> order: array<u32>;
 ${hizBinding}
 fn chooseLOD(projectedRadius: f32) -> u32 {
   var lod = min(params.lodCount, ${lodCount}u) - 1u;
@@ -185,20 +193,43 @@ fn chooseLOD(projectedRadius: f32) -> u32 {
   return lod;
 }
 @compute @workgroup_size(64)
-fn cullInstances(@builtin(global_invocation_id) gid: vec3u${subgroupParam}) {
-  let instanceIndex = gid.x;
-  if (instanceIndex >= params.instanceCount) { return; }
-  let sphere = instances[instanceIndex].sphere;
-  var keep = true;
+fn cullInstances(@builtin(global_invocation_id) gid: vec3u) {
+  let position = gid.x;
+  var keep = position < params.instanceCount;
+  var instanceIndex = position;
+  if (keep && params.sortEnabled != 0u) { instanceIndex = order[position]; }
+  var sphere = vec4f(0.0);
+  if (keep) { sphere = instances[instanceIndex].sphere; }
   for (var planeIndex = 0u; planeIndex < 6u; planeIndex = planeIndex + 1u) {
     let plane = params.planes[planeIndex];
     if (dot(plane.xyz, sphere.xyz) + plane.w < -sphere.w) { keep = false; }
   }
   let clip = params.viewProj * vec4f(sphere.xyz, 1.0);
-  let projectedRadius = abs(sphere.w * params.viewProj[1][1] / max(abs(clip.w), 0.00001)) * f32(params.viewport.y) * 0.5;
+  // The vertical scale of the projection, whichever way the camera is turned.
+  let scaleY = length(vec3f(params.viewProj[0][1], params.viewProj[1][1], params.viewProj[2][1]));
+  let projectedRadius = sphere.w * scaleY / max(abs(clip.w), 0.00001) * f32(params.viewport.y) * 0.5;
   let selectedLOD = chooseLOD(projectedRadius);
   ${hiZTest}
   ${compact}
+}
+`;
+}
+
+/** Writes each instance's view depth as a sortable key, and its index. */
+export function generateDepthKeyWGSL(): string {
+  return `struct KeyParams { viewProj: mat4x4f, count: u32, };
+@group(0) @binding(0) var<uniform> params: KeyParams;
+@group(0) @binding(1) var<storage, read> spheres: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> keys: array<u32>;
+@group(0) @binding(3) var<storage, read_write> values: array<u32>;
+@compute @workgroup_size(64)
+fn depthKeys(@builtin(global_invocation_id) gid: vec3u) {
+  let index = gid.x;
+  if (index >= params.count) { return; }
+  let clip = params.viewProj * vec4f(spheres[index].xyz, 1.0);
+  // The bits of a non-negative float sort in the same order as the float.
+  keys[index] = bitcast<u32>(max(clip.z, 0.0));
+  values[index] = index;
 }
 `;
 }
@@ -213,9 +244,9 @@ export function generateRadixSortWGSL(options: RadixSortWGSLOptions): string {
   const enable = useSubgroups ? "enable subgroups;\n" : "";
   const subgroupHistogram = useSubgroups ? `
   for (var bin = 0u; bin < 16u; bin = bin + 1u) {
-    let ballot = subgroupBallot(valid && ((key >> params.shift) & 15u) == bin);
-    let binCount = subgroupBallotBitCount(ballot);
-    if (subgroupLane == 0u && binCount > 0u) {
+    let binCount = subgroupAdd(select(0u, 1u, valid && ((key >> params.shift) & 15u) == bin));
+    let first = subgroupExclusiveAdd(1u) == 0u;
+    if (first && binCount > 0u) {
       atomicAdd(&histogram[workgroup.x * 16u + bin], binCount);
     }
   }
@@ -225,18 +256,25 @@ export function generateRadixSortWGSL(options: RadixSortWGSLOptions): string {
   const subgroupParameters = useSubgroups
     ? "@builtin(workgroup_id) workgroup: vec3u, @builtin(subgroup_invocation_id) subgroupLane: u32"
     : "@builtin(workgroup_id) workgroup: vec3u";
+  // WGSL does not promise that a subgroup holds consecutive invocations. When
+  // it does, its lanes are ranked together; otherwise each lane counts alone.
   const subgroupRank = useSubgroups ? `
-  let ballot = subgroupBallot(bucket == ((keys[index] >> params.shift) & 15u));
-  var localRank = subgroupBallotExclusiveBitCount(ballot);
-  let subgroupBase = index - subgroupLane;
-  for (var prior = groupBase; prior < subgroupBase; prior = prior + 1u) {
-    if (((keys[prior] >> params.shift) & 15u) == bucket) { localRank = localRank + 1u; }
+  let firstIndex = subgroupBroadcastFirst(index);
+  let consecutive = subgroupAll(index == firstIndex + subgroupLane);
+  var waveRank = 0u;
+  for (var bin = 0u; bin < 16u; bin = bin + 1u) {
+    let rank = subgroupExclusiveAdd(select(0u, 1u, valid && bucket == bin));
+    if (bucket == bin) { waveRank = rank; }
+  }
+  var localRank = 0u;
+  var priorEnd = index;
+  if (consecutive) {
+    localRank = waveRank;
+    priorEnd = firstIndex;
   }
 ` : `
   var localRank = 0u;
-  for (var prior = groupBase; prior < index; prior = prior + 1u) {
-    if (((keys[prior] >> params.shift) & 15u) == bucket) { localRank = localRank + 1u; }
-  }
+  let priorEnd = index;
 `;
 
   return `${enable}struct RadixParams { count: u32, shift: u32, groupCount: u32, _padding: u32, };
@@ -274,13 +312,20 @@ fn radixPrefix(@builtin(local_invocation_index) bin: u32) {
 @compute @workgroup_size(256)
 fn radixScatter(@builtin(global_invocation_id) gid: vec3u${useSubgroups ? ", @builtin(subgroup_invocation_id) subgroupLane: u32" : ""}) {
   let index = gid.x;
-  if (index >= params.count) { return; }
-  let bucket = (keys[index] >> params.shift) & 15u;
+  let valid = index < params.count;
+  var key = 0u;
+  if (valid) { key = keys[index]; }
+  let bucket = (key >> params.shift) & 15u;
   let groupBase = (index / 256u) * 256u;
   ${subgroupRank}
-  let destination = prefixes[(index / 256u) * 16u + bucket] + localRank;
-  sortedKeys[destination] = keys[index];
-  sortedValues[destination] = values[index];
+  if (valid) {
+    for (var prior = groupBase; prior < priorEnd; prior = prior + 1u) {
+      if (((keys[prior] >> params.shift) & 15u) == bucket) { localRank = localRank + 1u; }
+    }
+    let destination = prefixes[(index / 256u) * 16u + bucket] + localRank;
+    sortedKeys[destination] = key;
+    sortedValues[destination] = values[index];
+  }
 }
 `;
 }
@@ -293,10 +338,10 @@ export interface ClusterLightTileWGSLOptions {
 export function generateClusterLightTileWGSL(options: ClusterLightTileWGSLOptions): string {
   const useSubgroups = subgroupEnabled(options.subgroups, options.features);
   const enable = useSubgroups ? "enable subgroups;\n" : "";
-  const subgroupParam = useSubgroups ? ", @builtin(subgroup_invocation_id) subgroupLane: u32" : "";
   const reduction = useSubgroups ? `
     let tileMask = subgroupOr(bitMask);
-    if (subgroupLane == 0u && word < params.maskWords) {
+    let first = subgroupExclusiveAdd(1u) == 0u;
+    if (first && word < params.maskWords) {
       atomicOr(&tileMasks[tileIndex * params.maskWords + word], tileMask);
     }
 ` : `
@@ -310,7 +355,7 @@ struct ClusterLight { tileBounds: vec4u, };
 @group(0) @binding(1) var<storage, read> lights: array<ClusterLight>;
 @group(0) @binding(2) var<storage, read_write> tileMasks: array<atomic<u32>>;
 @compute @workgroup_size(32)
-fn cullClusterLights(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_index) localIndex: u32${subgroupParam}) {
+fn cullClusterLights(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_index) localIndex: u32) {
   let tileIndex = workgroup.x;
   let word = workgroup.y;
   if (params.tiles.x == 0u || tileIndex >= params.tiles.x * params.tiles.y || word >= params.maskWords) { return; }
@@ -349,6 +394,10 @@ export interface GPUDrivenSubgroupOptions {
   tileCount?: number;
   lodCount?: number;
   useHiZ?: boolean;
+  /** False forces the scalar kernels on a device that has subgroups. */
+  subgroups?: boolean;
+  /** Reuse another controller's pipelines; only the buffers are new. */
+  shared?: GPUDrivenSubgroupController;
 }
 
 export interface GPUDrivenFrameInputs {
@@ -387,6 +436,7 @@ export interface GPUDrivenSubgroupController {
   dispose(): void;
 }
 
+const BUFFER_VERTEX = 0x0020;
 const BUFFER_STORAGE = 0x0080;
 const BUFFER_INDIRECT = 0x0100;
 const BUFFER_COPY_DST = 0x0008;
@@ -408,7 +458,8 @@ export function createGPUDrivenSubgroupController(
   device: GPUDrivenSubgroupDevice,
   opts: GPUDrivenSubgroupOptions = {},
 ): GPUDrivenSubgroupController {
-  const subgroups = device.features?.has("subgroups") === true;
+  const shared = opts.shared;
+  const subgroups = shared ? shared.subgroups : opts.subgroups !== false && device.features?.has("subgroups") === true;
   const maxInstances = safeCapacity(opts.maxInstances, 100_000);
   const maxLights = safeCapacity(opts.maxLights, 1024);
   const tileCount = safeCapacity(opts.tileCount, 1);
@@ -425,26 +476,30 @@ export function createGPUDrivenSubgroupController(
     return buffer;
   };
 
-  const shaders = {
-    cull: generateCullLODIndirectWGSL({ subgroups, lodCount, useHiZ }),
-    radix: generateRadixSortWGSL({ subgroups }),
-    cluster: generateClusterLightTileWGSL({ subgroups }),
+  const compile = () => {
+    const shaders = {
+      cull: generateCullLODIndirectWGSL({ subgroups, lodCount, useHiZ }),
+      radix: generateRadixSortWGSL({ subgroups }),
+      cluster: generateClusterLightTileWGSL({ subgroups }),
+    };
+    const modules = {
+      cull: device.createShaderModule({ label: "gpu-driven-cull-lod", code: shaders.cull }),
+      radix: device.createShaderModule({ label: "gpu-driven-radix-sort", code: shaders.radix }),
+      cluster: device.createShaderModule({ label: "gpu-driven-cluster-lights", code: shaders.cluster }),
+    };
+    const pipelines = {
+      cull: device.createComputePipeline({ label: "gpu-driven-cull-lod", layout: "auto", compute: { module: modules.cull, entryPoint: "cullInstances" } }),
+      radixHistogram: device.createComputePipeline({ label: "gpu-driven-radix-histogram", layout: "auto", compute: { module: modules.radix, entryPoint: "radixHistogram" } }),
+      radixPrefix: device.createComputePipeline({ label: "gpu-driven-radix-prefix", layout: "auto", compute: { module: modules.radix, entryPoint: "radixPrefix" } }),
+      radixScatter: device.createComputePipeline({ label: "gpu-driven-radix-scatter", layout: "auto", compute: { module: modules.radix, entryPoint: "radixScatter" } }),
+      cluster: device.createComputePipeline({ label: "gpu-driven-cluster-lights", layout: "auto", compute: { module: modules.cluster, entryPoint: "cullClusterLights" } }),
+    };
+    return { shaders, pipelines };
   };
-  const modules = {
-    cull: device.createShaderModule({ label: "gpu-driven-cull-lod", code: shaders.cull }),
-    radix: device.createShaderModule({ label: "gpu-driven-radix-sort", code: shaders.radix }),
-    cluster: device.createShaderModule({ label: "gpu-driven-cluster-lights", code: shaders.cluster }),
-  };
-  const pipelines = {
-    cull: device.createComputePipeline({ label: "gpu-driven-cull-lod", layout: "auto", compute: { module: modules.cull, entryPoint: "cullInstances" } }),
-    radixHistogram: device.createComputePipeline({ label: "gpu-driven-radix-histogram", layout: "auto", compute: { module: modules.radix, entryPoint: "radixHistogram" } }),
-    radixPrefix: device.createComputePipeline({ label: "gpu-driven-radix-prefix", layout: "auto", compute: { module: modules.radix, entryPoint: "radixPrefix" } }),
-    radixScatter: device.createComputePipeline({ label: "gpu-driven-radix-scatter", layout: "auto", compute: { module: modules.radix, entryPoint: "radixScatter" } }),
-    cluster: device.createComputePipeline({ label: "gpu-driven-cluster-lights", layout: "auto", compute: { module: modules.cluster, entryPoint: "cullClusterLights" } }),
-  };
+  const { shaders, pipelines } = shared ?? compile();
   const buffers = {
     indirectArgs: createBuffer("gpu-driven-draw-indexed-indirect-args", lodCount * DRAW_INDEXED_INDIRECT_ARGS_BYTES, storageAndCopy | BUFFER_INDIRECT),
-    visibleIndices: createBuffer("gpu-driven-visible-indices", maxInstances * lodCount * 4, storageAndCopy),
+    visibleIndices: createBuffer("gpu-driven-visible-indices", maxInstances * lodCount * 4, storageAndCopy | BUFFER_VERTEX),
     radixKeys: createBuffer("gpu-driven-radix-keys-a", maxInstances * 4, storageAndCopy),
     radixValues: createBuffer("gpu-driven-radix-values-a", maxInstances * 4, storageAndCopy),
     radixKeysScratch: createBuffer("gpu-driven-radix-keys-b", maxInstances * 4, storageAndCopy),
@@ -473,25 +528,30 @@ export function createGPUDrivenSubgroupController(
     pipelines,
     buffers,
     indirectArgsLayout: DRAW_INDEXED_INDIRECT_ARGS_LAYOUT,
+    // A stage without its bind group is left out: a dispatch with nothing bound
+    // would invalidate the whole command buffer. The sort runs first, because
+    // culling reads the order it produces.
     recordFrame(encoder: GPUDrivenCommandEncoder, inputs: GPUDrivenFrameInputs = {}): void {
       if (disposed) return;
       const instanceCount = frameCount(inputs.instanceCount, maxInstances, maxInstances);
       const lightCount = frameCount(inputs.lightCount, maxLights, maxLights);
       const tiles = frameCount(inputs.tileCount, tileCount, tileCount);
-      clear(encoder, buffers.indirectArgs, lodCount * DRAW_INDEXED_INDIRECT_ARGS_BYTES);
-      beginPass(encoder, "gpu-driven-cull-lod", pipelines.cull, inputs.cullBindGroup, Math.ceil(instanceCount / 64));
-      if (inputs.skipRadixSort !== true) {
-        const radixPasses = inputs.radixPassBindGroups;
+      const sortGroups = Array.from({ length: 24 }, (_, i) => inputs.radixPassBindGroups?.[i] ?? inputs.radixBindGroup);
+      if (inputs.skipRadixSort !== true && instanceCount > 0 && sortGroups.every(Boolean)) {
         for (let digit = 0; digit < 8; digit += 1) {
           clear(encoder, buffers.radixHistogram, radixGroups * 16 * 4);
-          beginPass(encoder, `gpu-driven-radix-histogram-${digit}`, pipelines.radixHistogram, radixPasses?.[digit * 3] ?? inputs.radixBindGroup, Math.ceil(instanceCount / RADIX_WORKGROUP_SIZE));
-          beginPass(encoder, `gpu-driven-radix-prefix-${digit}`, pipelines.radixPrefix, radixPasses?.[digit * 3 + 1] ?? inputs.radixBindGroup, 1);
-          beginPass(encoder, `gpu-driven-radix-scatter-${digit}`, pipelines.radixScatter, radixPasses?.[digit * 3 + 2] ?? inputs.radixBindGroup, Math.ceil(instanceCount / RADIX_WORKGROUP_SIZE));
+          beginPass(encoder, `gpu-driven-radix-histogram-${digit}`, pipelines.radixHistogram, sortGroups[digit * 3], Math.ceil(instanceCount / RADIX_WORKGROUP_SIZE));
+          beginPass(encoder, `gpu-driven-radix-prefix-${digit}`, pipelines.radixPrefix, sortGroups[digit * 3 + 1], 1);
+          beginPass(encoder, `gpu-driven-radix-scatter-${digit}`, pipelines.radixScatter, sortGroups[digit * 3 + 2], Math.ceil(instanceCount / RADIX_WORKGROUP_SIZE));
         }
       }
-      if (inputs.skipClusterLights !== true) {
+      if (inputs.cullBindGroup && instanceCount > 0) {
+        clear(encoder, buffers.indirectArgs, lodCount * DRAW_INDEXED_INDIRECT_ARGS_BYTES);
+        beginPass(encoder, "gpu-driven-cull-lod", pipelines.cull, inputs.cullBindGroup, Math.ceil(instanceCount / 64));
+      }
+      if (inputs.clusterBindGroup && inputs.skipClusterLights !== true && lightCount > 0 && tiles > 0) {
         clear(encoder, buffers.clusterMasks, tileCount * Math.ceil(maxLights / 32) * 4);
-        beginPass(encoder, "gpu-driven-cluster-light-tiles", pipelines.cluster, inputs.clusterBindGroup, tiles, Math.max(1, Math.ceil(lightCount / 32)));
+        beginPass(encoder, "gpu-driven-cluster-light-tiles", pipelines.cluster, inputs.clusterBindGroup, tiles, Math.ceil(lightCount / 32));
       }
     },
     dispose(): void {

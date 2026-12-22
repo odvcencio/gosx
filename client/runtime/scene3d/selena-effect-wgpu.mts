@@ -2,6 +2,7 @@
  * Standalone Selena curl-particle and cinematic post-processing effects for WebGPU.
  * The controllers deliberately own only the GPU resources they allocate.
  */
+import { WebGPUFrameGraph } from "./webgpu-frame-graph.mts";
 
 export const SELENA_CURL_PARTICLES_COMPUTE_WGSL = /* wgsl */ `
 struct Particle {
@@ -153,6 +154,7 @@ struct PostUniforms {
   grainStrength: f32,
   exposure: f32,
   depthFade: f32,
+  linearOutput: f32,
 };
 @group(0) @binding(0) var sceneColor: texture_2d<f32>;
 @group(0) @binding(1) var sceneDepth: texture_2d<f32>;
@@ -231,7 +233,7 @@ fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0)
     + brightAt(pixel + vec2i(-streakDistance * 2, 0), colorSize) * 0.5
     + brightAt(pixel + vec2i(streakDistance * 2, 0), colorSize) * 0.5;
   let streakEnergy = dot(streakGlow, vec3f(0.2126, 0.7152, 0.0722));
-  let anamorphicStreak = vec3f(0.17, 0.19, 0.22) * streakEnergy * smoothstep(0.04, 0.5, streakEnergy) * 0.12;
+  let anamorphicStreak = vec3f(0.17, 0.19, 0.22) * streakEnergy * smoothstep(0.04, 0.5, streakEnergy) * 0.12 * post.bloomStrength;
   let lit = center + bloom * post.bloomStrength + warmHalation * post.bloomStrength + anamorphicStreak;
   let centered = fragmentPosition.xy / max(post.resolution, vec2f(1.0)) - vec2f(0.5);
   let radial = centered / max(length(centered), 0.0001);
@@ -239,14 +241,22 @@ fn cinematicFragment(@builtin(position) fragmentPosition: vec4f) -> @location(0)
   let shift = vec2i(round(radial * post.chromaticAberration * depthScale));
   let redPixel = clamp(pixel + shift, vec2i(0), colorSize - vec2i(1));
   let bluePixel = clamp(pixel - shift, vec2i(0), colorSize - vec2i(1));
-  let separated = vec3f(textureLoad(sceneColor, redPixel, 0).r, lit.g, textureLoad(sceneColor, bluePixel, 0).b);
+  let fringe = vec3f(textureLoad(sceneColor, redPixel, 0).r - center.r, 0.0, textureLoad(sceneColor, bluePixel, 0).b - center.b);
+  let separated = lit + fringe;
   let distanceFromCenter = length(centered);
   let vignette = 1.0 - post.vignetteStrength * smoothstep(0.25, 0.72, distanceFromCenter);
   let noise = (interleavedGradientNoise(fragmentPosition.xy, post.time) - 0.5) * post.grainStrength;
-  let mapped = agxCurve(max(separated * post.exposure * vignette + vec3f(noise), vec3f(0.0)));
-  return vec4f(mapped, 1.0);
+  let graded = max(separated * post.exposure * vignette + vec3f(noise), vec3f(0.0));
+  // A pass inside the renderer stays linear HDR, so that the image is tone mapped once.
+  if (post.linearOutput > 0.5) { return vec4f(graded, textureLoad(sceneColor, pixel, 0).a); }
+  return vec4f(agxCurve(graded), 1.0);
 }
 `;
+
+// The renderer's scene depth is a depth texture, which a float binding cannot read.
+export const SELENA_POST_CHAIN_WGSL = SELENA_POST_CINEMATIC_WGSL
+  .replace("var sceneDepth: texture_2d<f32>;", "var sceneDepth: texture_depth_2d;")
+  .replace("textureLoad(sceneDepth, depthPixel, 0).r;", "textureLoad(sceneDepth, depthPixel, 0);");
 
 export type SelenaUniformValue = number | readonly number[] | Float32Array;
 export type SelenaUniformParams = Readonly<Record<string, SelenaUniformValue>>;
@@ -257,6 +267,16 @@ export interface EffectRuntimeDescriptor {
   label?: string;
   params?: SelenaUniformParams;
   initialParams?: SelenaUniformParams;
+  /** Centre and radius of the sphere the particles start in and are held near. */
+  center?: readonly [number, number, number];
+  radius?: number;
+}
+
+/** The formats of the render pass that particles are drawn into. */
+export interface SelenaPassTarget {
+  colorFormats: readonly string[];
+  depthFormat?: string;
+  sampleCount?: number;
 }
 
 export interface SelenaPostPassDescriptor {
@@ -273,6 +293,15 @@ export interface PostChainDescriptor {
   label?: string;
   sceneColor?: SelenaTextureInput;
   sceneDepth?: SelenaTextureInput;
+  /** Plan the targets with a frame graph, which reuses the scene image as one of them. */
+  aliasScene?: boolean;
+}
+
+export interface SelenaPostChainStats {
+  readonly passCount: number;
+  readonly textureCount: number;
+  readonly textureCountWithoutGraph: number;
+  readonly textureBytes: number;
 }
 
 export type SelenaTextureInput = SelenaTextureView | SelenaTexture;
@@ -284,13 +313,17 @@ export interface SelenaEffectController {
   readonly computePipeline: SelenaPipeline;
   readonly renderPipeline: SelenaPipeline;
   setParam(name: string, value: SelenaUniformValue): void;
+  setShape(center: readonly number[], radius: number, particleSize: number): void;
+  setView(viewProjection: Float32Array, right: readonly number[], up: readonly number[], color: readonly number[]): void;
   step(encoder: SelenaCommandEncoder, dt: number): void;
   draw(renderPass: SelenaRenderPass): void;
+  drawInPass(renderPass: SelenaRenderPass, target: SelenaPassTarget): void;
   dispose(): void;
 }
 
 export interface SelenaPostChainController {
   readonly passCount: number;
+  readonly stats: SelenaPostChainStats;
   readonly outputIndex: number;
   readonly outputView: SelenaTextureView | undefined;
   setPassParam(passIndex: number, name: string, value: SelenaUniformValue): void;
@@ -345,7 +378,7 @@ const BUFFER_COPY_DST = 0x0008;
 const TEXTURE_BINDING = 0x0004;
 const RENDER_ATTACHMENT = 0x0010;
 const EFFECT_UNIFORM_FLOATS = 40;
-const POST_UNIFORM_FLOATS = 9;
+const POST_UNIFORM_FLOATS = 10;
 const POST_UNIFORM_BUFFER_BYTES = 48;
 const EFFECT_COMPUTE_WORKGROUP_SIZE = 64;
 
@@ -378,6 +411,7 @@ const POST_UNIFORM_SLOTS: Readonly<Record<string, UniformSlot>> = {
   grainStrength: { offset: 6, count: 1 },
   exposure: { offset: 7, count: 1 },
   depthFade: { offset: 8, count: 1 },
+  linearOutput: { offset: 9, count: 1 },
 };
 
 function asDevice(device: object): SelenaDevice {
@@ -436,11 +470,38 @@ function validatePositiveInteger(value: number, name: string): number {
   return value;
 }
 
+// Deterministic start positions, spread evenly through the sphere. Without them
+// every particle would start at one point and follow one path.
+function seedParticles(count: number, center: readonly [number, number, number], radius: number): Float32Array {
+  const data = new Float32Array(count * 8);
+  let state = 0x9e3779b9;
+  const random = (): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let index = 0; index < count; index++) {
+    const z = random() * 2 - 1;
+    const angle = random() * Math.PI * 2;
+    const reach = radius * Math.cbrt(random());
+    const ring = Math.sqrt(1 - z * z) * reach;
+    data.set([center[0] + ring * Math.cos(angle), center[1] + ring * Math.sin(angle), center[2] + z * reach, 1, 0, 0, 0, random() * 2 - 1], index * 8);
+  }
+  return data;
+}
+
 export function createSelenaEffectController(device: object, desc: EffectRuntimeDescriptor = {}): SelenaEffectController {
   const gpu = asDevice(device);
   const particleCount = validatePositiveInteger(desc.particleCount ?? 1024, "particleCount");
   const label = desc.label ?? "selena-curl-particles";
   const uniforms = effectUniformDefaults(particleCount);
+  const center = desc.center ?? [0, 0, 0];
+  const radius = Math.max(0.05, desc.radius ?? 1.5);
+  // The pull toward the centre scales with the radius, so the cloud keeps about that size.
+  uniforms.set([center[0], center[1], center[2], 0], 4);
+  uniforms[8] = 3 / radius;
+  uniforms[10] = 1.2 / radius;
   const initialParams = { ...desc.params, ...desc.initialParams };
   for (const [name, value] of Object.entries(initialParams)) setUniformValue(uniforms, EFFECT_UNIFORM_SLOTS, name, value, "effect");
   const usage = BUFFER_STORAGE | BUFFER_COPY_DST;
@@ -455,26 +516,13 @@ export function createSelenaEffectController(device: object, desc: EffectRuntime
     usage: BUFFER_UNIFORM | BUFFER_COPY_DST,
   });
   gpu.queue.writeBuffer(uniformBuffer, 0, uniforms);
+  gpu.queue.writeBuffer(particleBuffers[0]!, 0, seedParticles(particleCount, center, radius));
   const computeModule = gpu.createShaderModule({ label: `${label}-compute-shader`, code: SELENA_CURL_PARTICLES_COMPUTE_WGSL });
   const renderModule = gpu.createShaderModule({ label: `${label}-render-shader`, code: SELENA_CURL_PARTICLES_RENDER_WGSL });
   const computePipeline = gpu.createComputePipeline({
     label: `${label}-compute-pipeline`,
     layout: "auto",
     compute: { module: computeModule, entryPoint: "updateParticles" },
-  });
-  const renderPipeline = gpu.createRenderPipeline({
-    label: `${label}-render-pipeline`,
-    layout: "auto",
-    vertex: { module: renderModule, entryPoint: "particleVertex" },
-    fragment: {
-      module: renderModule,
-      entryPoint: "particleFragment",
-      targets: [{ format: desc.format ?? "rgba16float", blend: {
-        color: { srcFactor: "one", dstFactor: "one", operation: "add" },
-        alpha: { srcFactor: "one", dstFactor: "one", operation: "add" },
-      } }],
-    },
-    primitive: { topology: "triangle-list" },
   });
   const computeGroups = [0, 1].map((sourceIndex) => gpu.createBindGroup({
     label: `${label}-compute-bind-group-${sourceIndex}`,
@@ -485,14 +533,42 @@ export function createSelenaEffectController(device: object, desc: EffectRuntime
       { binding: 2, resource: { buffer: uniformBuffer } },
     ],
   }));
-  const renderGroups = particleBuffers.map((buffer, index) => gpu.createBindGroup({
-    label: `${label}-render-bind-group-${index}`,
-    layout: renderPipeline.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer } },
-      { binding: 1, resource: { buffer: uniformBuffer } },
-    ],
-  }));
+  type DrawState = { pipeline: SelenaPipeline; groups: unknown[] };
+  const drawStates = new Map<string, DrawState>();
+  const additive = { srcFactor: "one", dstFactor: "one", operation: "add" };
+  const drawState = (target?: SelenaPassTarget): DrawState => {
+    const formats = target?.colorFormats ?? [desc.format ?? "rgba16float"];
+    const key = `${formats.join(",")}|${target?.depthFormat ?? ""}|${target?.sampleCount ?? 1}`;
+    let state = drawStates.get(key);
+    if (state) return state;
+    const pipeline = gpu.createRenderPipeline({
+      label: `${label}-render-pipeline`,
+      layout: "auto",
+      vertex: { module: renderModule, entryPoint: "particleVertex" },
+      fragment: {
+        module: renderModule,
+        entryPoint: "particleFragment",
+        // Attachments after the first are left as they are.
+        targets: formats.map((format, index) => index === 0
+          ? { format, blend: { color: additive, alpha: additive } }
+          : { format, writeMask: 0 }),
+      },
+      primitive: { topology: "triangle-list" },
+      ...(target?.depthFormat ? { depthStencil: { format: target.depthFormat, depthWriteEnabled: false, depthCompare: "less-equal" } } : {}),
+      multisample: { count: target?.sampleCount ?? 1 },
+    });
+    const groups = particleBuffers.map((buffer, index) => gpu.createBindGroup({
+      label: `${label}-render-bind-group-${index}`,
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer } },
+        { binding: 1, resource: { buffer: uniformBuffer } },
+      ],
+    }));
+    state = { pipeline, groups };
+    drawStates.set(key, state);
+    return state;
+  };
   let currentBufferIndex = 0;
   let elapsed = uniforms[1] ?? 0;
   let disposed = false;
@@ -502,7 +578,22 @@ export function createSelenaEffectController(device: object, desc: EffectRuntime
     get currentBufferIndex(): number { return currentBufferIndex; },
     uniformBuffer,
     computePipeline,
-    renderPipeline,
+    get renderPipeline(): SelenaPipeline { return drawState().pipeline; },
+    // Moves the cloud without restarting it: the particles drift to the new sphere.
+    setShape(center: readonly number[], radius: number, particleSize: number): void {
+      assertAlive();
+      const next = new Float32Array([center[0]!, center[1]!, center[2]!, 0, 3 / radius, uniforms[9]!, 1.2 / radius, particleSize]);
+      if (next.every((value, index) => value === uniforms[4 + index])) return;
+      uniforms.set(next, 4);
+      gpu.queue.writeBuffer(uniformBuffer, 16, uniforms.subarray(4, 12));
+    },
+    setView(viewProjection: Float32Array, right: readonly number[], up: readonly number[], color: readonly number[]): void {
+      assertAlive();
+      uniforms.set(viewProjection, 12);
+      uniforms.set([right[0]!, right[1]!, right[2]!, 0, up[0]!, up[1]!, up[2]!, 0], 28);
+      uniforms.set(color, 36);
+      gpu.queue.writeBuffer(uniformBuffer, 48, uniforms.subarray(12, 40));
+    },
     setParam(name: string, value: SelenaUniformValue): void {
       assertAlive();
       if (name === "particleCount") throw new RangeError("particleCount is fixed when the controller is created");
@@ -515,21 +606,33 @@ export function createSelenaEffectController(device: object, desc: EffectRuntime
     step(encoder: SelenaCommandEncoder, dt: number): void {
       assertAlive();
       if (!Number.isFinite(dt) || dt < 0) throw new RangeError("dt must be a finite non-negative number");
-      uniforms[0] = Math.min(dt, 0.05);
-      elapsed += uniforms[0];
+      // The kernel integrates at most 0.05 s, so a longer step is split into equal parts.
+      const parts = Math.max(1, Math.ceil(dt / 0.05 - 1e-6));
+      uniforms[0] = dt / parts;
+      elapsed += dt;
       uniforms[1] = elapsed;
       gpu.queue.writeBuffer(uniformBuffer, 0, uniforms);
       const pass = encoder.beginComputePass({ label: `${label}-compute-pass` });
       pass.setPipeline(computePipeline);
-      pass.setBindGroup(0, computeGroups[currentBufferIndex]);
-      pass.dispatchWorkgroups(Math.ceil(particleCount / EFFECT_COMPUTE_WORKGROUP_SIZE), 1, 1);
+      for (let part = 0; part < parts; part++) {
+        pass.setBindGroup(0, computeGroups[currentBufferIndex]);
+        pass.dispatchWorkgroups(Math.ceil(particleCount / EFFECT_COMPUTE_WORKGROUP_SIZE), 1, 1);
+        currentBufferIndex = 1 - currentBufferIndex;
+      }
       pass.end();
-      currentBufferIndex = 1 - currentBufferIndex;
     },
     draw(renderPass: SelenaRenderPass): void {
       assertAlive();
-      renderPass.setPipeline(renderPipeline);
-      renderPass.setBindGroup(0, renderGroups[currentBufferIndex]);
+      const state = drawState();
+      renderPass.setPipeline(state.pipeline);
+      renderPass.setBindGroup(0, state.groups[currentBufferIndex]);
+      renderPass.draw(6, particleCount);
+    },
+    drawInPass(renderPass: SelenaRenderPass, target: SelenaPassTarget): void {
+      assertAlive();
+      const state = drawState(target);
+      renderPass.setPipeline(state.pipeline);
+      renderPass.setBindGroup(0, state.groups[currentBufferIndex]);
       renderPass.draw(6, particleCount);
     },
     dispose(): void {
@@ -555,10 +658,32 @@ function postUniformDefaults(width: number, height: number): Float32Array {
   data[3] = 0.55;
   data[4] = 0.8;
   data[5] = 0.32;
-  data[6] = 0.035;
+  data[6] = 0.01;
   data[7] = 1.0;
   data[8] = 0.0;
   return data;
+}
+
+const SCENE_TARGET = -1;
+
+// planSelenaPostTargets lets the frame graph place each pass's output. The
+// scene image is free again once the first pass has read it.
+function planSelenaPostTargets(passCount: number, byteSize: number): number[] {
+  if (passCount === 0) return [];
+  const graph = new WebGPUFrameGraph();
+  const names = Array.from({ length: passCount }, (_, index) => `pass-${index}`);
+  for (const name of ["scene", ...names]) graph.registerResource({ name, kind: "texture", byteSize });
+  graph.registerPass({ name: "scene", writes: ["scene"] });
+  names.forEach((name, index) => graph.registerPass({ name, reads: [index ? names[index - 1]! : "scene"], writes: [name] }));
+  const { allocations } = graph.compile({ outputs: [names[passCount - 1]!] });
+  const sceneSlot = allocations.get("scene")!.slot;
+  const textureSlots: number[] = [];
+  return names.map((name) => {
+    const slot = allocations.get(name)!.slot;
+    if (slot === sceneSlot) return SCENE_TARGET;
+    if (!textureSlots.includes(slot)) textureSlots.push(slot);
+    return textureSlots.indexOf(slot);
+  });
 }
 
 export function createSelenaPostChainController(device: object, desc: PostChainDescriptor): SelenaPostChainController {
@@ -573,7 +698,10 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
   );
   const label = desc.label ?? "selena-cinematic-post";
   const format = desc.format ?? "rgba16float";
-  const textures = [0, 1].map((index) => gpu.createTexture({
+  // targets[i] is the texture that pass i writes; SCENE means the scene image.
+  const targets = desc.aliasScene ? planSelenaPostTargets(passes.length, width * height * 8) : passes.map((_, index) => index % 2);
+  const textureCount = Math.max(0, ...targets.map((target) => target + 1));
+  const textures = Array.from({ length: textureCount }, (_, index) => gpu.createTexture({
     label: `${label}-ping-${index}`,
     size: { width, height, depthOrArrayLayers: 1 },
     format,
@@ -583,11 +711,11 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
   const depthTexture = gpu.createTexture({
     label: `${label}-fallback-depth`,
     size: { width: 1, height: 1, depthOrArrayLayers: 1 },
-    format: "r32float",
+    format: "depth32float",
     usage: TEXTURE_BINDING,
   });
   const depthView = desc.sceneDepth ? textureView(desc.sceneDepth) : depthTexture.createView();
-  const module = gpu.createShaderModule({ label: `${label}-shader`, code: SELENA_POST_CINEMATIC_WGSL });
+  const module = gpu.createShaderModule({ label: `${label}-shader`, code: SELENA_POST_CHAIN_WGSL });
   const pipeline = gpu.createRenderPipeline({
     label: `${label}-pipeline`,
     layout: "auto",
@@ -597,6 +725,7 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
   });
   const passRuntimes: PostPassRuntime[] = passes.map((pass, index) => {
     const uniforms = postUniformDefaults(width, height);
+    uniforms[9] = 1;
     for (const [name, value] of Object.entries(pass.params ?? {})) setUniformValue(uniforms, POST_UNIFORM_SLOTS, name, value, "post");
     const uniformBuffer = gpu.createBuffer({
       label: `${label}-pass-${index}-uniforms`,
@@ -606,6 +735,8 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
     gpu.queue.writeBuffer(uniformBuffer, 0, uniforms);
     return { label: pass.label ?? `${label}-pass-${index}`, uniforms, uniformBuffer };
   });
+  // Bind groups are kept for as long as the views they read stay the same.
+  const groups = passRuntimes.map(() => ({ source: null as unknown, depth: null as unknown, group: null as unknown }));
   let outputIndex = -1;
   let outputView: SelenaTextureView | undefined;
   let disposed = false;
@@ -618,23 +749,30 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
     const chosenDepth = depthInput ? textureView(depthInput) : depthView;
     outputIndex = -1;
     outputView = sourceView;
+    const sceneView = sourceView;
     for (let index = 0; index < passRuntimes.length; index++) {
       const passRuntime = passRuntimes[index]!;
-      const destinationIndex = index % 2;
-      gpu.queue.writeBuffer(passRuntime.uniformBuffer, 0, passRuntime.uniforms);
-      const bindGroup = gpu.createBindGroup({
-        label: `${passRuntime.label}-bind-group`,
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: sourceView },
-          { binding: 1, resource: chosenDepth },
-          { binding: 2, resource: { buffer: passRuntime.uniformBuffer } },
-        ],
-      });
+      const destinationIndex = targets[index]!;
+      const destination = destinationIndex === SCENE_TARGET ? sceneView : views[destinationIndex]!;
+      const cached = groups[index]!;
+      if (!cached.group || cached.source !== sourceView || cached.depth !== chosenDepth) {
+        cached.group = gpu.createBindGroup({
+          label: `${passRuntime.label}-bind-group`,
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: sourceView },
+            { binding: 1, resource: chosenDepth },
+            { binding: 2, resource: { buffer: passRuntime.uniformBuffer } },
+          ],
+        });
+        cached.source = sourceView;
+        cached.depth = chosenDepth;
+      }
+      const bindGroup = cached.group;
       const renderPass = encoder.beginRenderPass({
         label: passRuntime.label,
         colorAttachments: [{
-          view: views[destinationIndex]!,
+          view: destination,
           loadOp: "clear",
           storeOp: "store",
           clearValue: { r: 0, g: 0, b: 0, a: 1 },
@@ -644,7 +782,7 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
       renderPass.setBindGroup(0, bindGroup);
       renderPass.draw(3, 1);
       renderPass.end();
-      sourceView = views[destinationIndex]!;
+      sourceView = destination;
       outputIndex = destinationIndex;
       outputView = sourceView;
     }
@@ -652,6 +790,12 @@ export function createSelenaPostChainController(device: object, desc: PostChainD
   };
   return {
     passCount: passRuntimes.length,
+    stats: {
+      passCount: passRuntimes.length,
+      textureCount,
+      textureCountWithoutGraph: Math.min(2, passRuntimes.length),
+      textureBytes: textureCount * width * height * 8,
+    },
     get outputIndex(): number { return outputIndex; },
     get outputView(): SelenaTextureView | undefined { return outputView; },
     setPassParam(passIndex: number, name: string, value: SelenaUniformValue): void {

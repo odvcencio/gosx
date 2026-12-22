@@ -222,4 +222,45 @@ printf '%s\n' "!/gosx-docs.exe" >>"$repo/.gitignore"
 git -C "$repo" add .gitignore
 expect_fail ignore-negation "$repo" "gosx-docs.exe"
 
+# Plans, reports, evidence and large files.
+add_file() {
+	repo="$1"
+	path="$2"
+	mkdir -p "$repo/$(dirname "$path")"
+	printf '%s\n' "text" >"$repo/$path"
+	git -C "$repo" add -f "$path"
+}
+for path in \
+	docs/evidence/run.md \
+	docs/specs/thing.md \
+	STATUS.md \
+	docs/scene3d-roadmap.md \
+	docs/bench-2026-01-02.json \
+	docs/trace.log
+do
+	name="$(printf '%s' "$path" | tr '/' '-')"
+	repo="$(make_fixture "rejected-$name")"
+	add_file "$repo" "$path"
+	expect_fail "rejected-$name" "$repo" "$path"
+done
+
+repo="$(make_fixture allowed-names)"
+add_file "$repo" docs/statusbar.md
+add_file "$repo" perf/report.go
+add_file "$repo" assets/testdata/report.txt
+add_file "$repo" examples/blog/2026-01-02-hello.md
+expect_pass "$repo"
+
+repo="$(make_fixture large-file)"
+head -c 1000001 /dev/zero >"$repo/big.bin"
+git -C "$repo" add big.bin
+expect_fail large-file "$repo" "big.bin: 1000001 bytes is over"
+mkdir -p "$repo/scripts"
+printf '%s\n' "big.bin  # test fixture" >"$repo/scripts/repo-hygiene-allowlist.txt"
+expect_pass "$repo"
+printf '%s\n' "big.bin" >"$repo/scripts/repo-hygiene-allowlist.txt"
+expect_fail allowlist-without-reason "$repo" "give a reason"
+printf '%s\n' "big.bin  # test fixture" "gone.bin  # old" >"$repo/scripts/repo-hygiene-allowlist.txt"
+expect_fail stale-allowlist "$repo" "no tracked file gone.bin"
+
 echo "check-repo-hygiene-test: all checks passed"

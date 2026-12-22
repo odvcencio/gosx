@@ -13,7 +13,7 @@ const read = (name: string) => fs.readFileSync(path.join(hostDir, name), "utf8")
 const hostCompat = transpileRuntimeSource("../runtime/host/compatibility.ts");
 const coreSource = transpileRuntimeSource("island-core.bundle.ts",
   ["../../js/bootstrap-src/26a-island-core-prefix.ts", "../../js/bootstrap-src/04-telemetry.ts", "events.ts", "disposal.ts", "hydration.ts",
-    "island-core.ts", "../../js/bootstrap-src/26a-island-core-suffix.ts"].map(read).join("\n"));
+    "request.ts", "island-core.ts", "../../js/bootstrap-src/26a-island-core-suffix.ts"].map(read).join("\n"));
 const patchSource = transpileRuntimeSource("../runtime/host/patch.ts");
 
 // Compiled modules need a real WASM toolchain, so this stands in for one: it
@@ -90,6 +90,7 @@ test("event delegation, the four patch kinds and disposal", async () => {
   assert.equal(env.context.__gosx.islands.size, 1);
 
   const press = () => root.dispatchEvent({ type: "click", target: button, button: 0, preventDefault() {} });
+  input.disabled = false;
   env.document.activeElement = input;
   input.value = "hello";
   input.selectionStart = input.selectionEnd = 4;
@@ -104,7 +105,7 @@ test("event delegation, the four patch kinds and disposal", async () => {
   patches = [{ kind: 1, binding: 2, attribute: 1, text: "false" }, { kind: 1, binding: 2, attribute: 2, text: "t" }];
   press();
   assert.equal(input.getAttribute("disabled"), "", "a boolean attribute is present, not a string");
-  assert.equal(input.disabled, input.disabled === undefined ? undefined : true);
+  assert.equal(input.disabled, true, "the property follows the attribute");
   assert.equal(input.getAttribute("title"), "t");
 
   patches = [{ kind: 2, binding: 2, attribute: 1 }, { kind: 2, binding: 2, attribute: 2 }];
@@ -237,4 +238,31 @@ test("an AOT island still patches under the full runtime that replaced the core"
   await settle();
   assert.equal(button.textContent, "2", JSON.stringify(env.consoleLogs));
   assert.equal(root.listenerCount("click"), 1);
+});
+
+// actions rely on <meta name="csrf-token">: the request transport adds the
+// header. A page on the core has to send it like a page on the full bootstrap.
+test("a managed POST from a core page carries the csrf-token meta value", async () => {
+  const harness = require("./runtime-test-harness.ts");
+  const meta = new FakeElement("meta", null);
+  meta.setAttribute("name", "csrf-token");
+  meta.setAttribute("content", "tok-1");
+  const form = new FakeElement("form", null);
+  form.setAttribute("action", "/save");
+  form.setAttribute("method", "post");
+  form.setAttribute("data-gosx-form", "");
+  const env = createContext({
+    fetchRoutes: { "http://localhost:3000/save": { text: '{"ok":true}', headers: { "Content-Type": "application/json" } } },
+  });
+  env.document.head.appendChild(meta);
+  env.document.body.appendChild(form);
+  runScript(hostCompat, env.context, "host-compat.js");
+  runScript(coreSource, env.context, "islands.js");
+  await flushAsyncWork();
+  runScript(harness.navigationSource, env.context, "navigation_runtime.js");
+  env.document.dispatchEvent({ type: "submit", target: form, defaultPrevented: false, preventDefault() {} });
+  for (let i = 0; i < 4; i++) await flushAsyncWork();
+  const post = env.fetchCalls.find((call: any) => String(call.url).endsWith("/save"));
+  assert.ok(post, "the form was submitted");
+  assert.equal(post.init.headers["X-CSRF-Token"], "tok-1");
 });

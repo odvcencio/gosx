@@ -107,6 +107,7 @@ func TestOmittedAlphaCutoffRequiresFieldOmission(t *testing.T) {
 		Cutoff AlphaCutoff `json:"cutoff,omitzero"`
 	}
 	type similarTag struct {
+		//lint:ignore SA5008 the unknown option is the case under test
 		Cutoff AlphaCutoff `json:"cutoff,omitzeroExtra"`
 	}
 	checkCutoffRecord(t, plain{c})

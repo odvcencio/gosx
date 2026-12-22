@@ -167,10 +167,6 @@ func isIdentStart(ch byte) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
 }
 
-func isIdentPart(ch byte) bool {
-	return isIdentStart(ch) || (ch >= '0' && ch <= '9')
-}
-
 func isHexDigit(ch byte) bool {
 	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
 }

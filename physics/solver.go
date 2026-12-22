@@ -364,17 +364,3 @@ func inverseMass(body *RigidBody) float64 {
 	}
 	return body.InvMass
 }
-
-func velocityAt(body *RigidBody, point Vec3) Vec3 {
-	if body == nil || body.IsSleeping() {
-		return Vec3{}
-	}
-	return bodyPointVelocity(body, point.Sub(body.Position))
-}
-
-func applyLinearImpulse(body *RigidBody, impulse Vec3) {
-	if body == nil || !body.IsDynamic() {
-		return
-	}
-	body.Velocity = body.Velocity.Add(impulse.Mul(body.InvMass))
-}

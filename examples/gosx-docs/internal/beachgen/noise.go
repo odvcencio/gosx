@@ -58,13 +58,6 @@ func (r *randomSource) float64() float64 {
 	return float64(r.uint64()>>11) / float64(uint64(1)<<53)
 }
 
-func (r *randomSource) intn(n int) int {
-	if n <= 0 {
-		return 0
-	}
-	return int(r.uint64() % uint64(n))
-}
-
 func fade(t float64) float64 { return t * t * (3 - 2*t) }
 func smoothstep(a, b, x float64) float64 {
 	if a == b {

@@ -5,7 +5,7 @@ export const RING_SLOT_COUNT = 3;
 const HEADER_BYTES = 128;
 const HEADER_WORDS = HEADER_BYTES / Int32Array.BYTES_PER_ELEMENT;
 const MAGIC = 0x54524e47;
-const VERSION = 1;
+const VERSION = 2;
 
 const H = {
   MAGIC: 0,
@@ -24,6 +24,9 @@ const H = {
   BYTES_SKIPPED_HIGH: 19,
   LAST_UPLOADED_SEQUENCE: 20,
   SLOT_SEQUENCE: 21,
+  // What a slot misses because it was written while other slots were published.
+  STALE_MIN: 24,
+  STALE_MAX: 27,
 } as const;
 
 const SLOT_FREE = 0;
@@ -64,6 +67,18 @@ export interface SABTransformRing {
   readonly shared: boolean;
   acquireWriteSlot(): SABTransformWriteSlot;
   acquireReadSlot(): SABTransformReadSlot;
+  /**
+   * Hand the latest published matrices to apply and mark them consumed. The
+   * range covers every change published since the last consume. apply is not
+   * called when nothing is new, unless full asks for the whole current state.
+   * The floats are only valid inside apply.
+   */
+  consume(apply: (floats: Float32Array, start: number, count: number) => void, full?: boolean): {
+    consumed: boolean;
+    start: number;
+    count: number;
+    sequence: number;
+  };
   uploadDirtyToGPU(queue: TransformQueue, gpuBuffer: any): {
     uploaded: boolean;
     byteOffset: number;
@@ -159,6 +174,20 @@ function createRingView(buffer: RingBuffer, capacity: number): SABTransformRing 
       }
 
       writerCursor = slot;
+      // A writer changes only some matrices, but a reader uploads ranges. Every
+      // published slot therefore has to hold the whole current state, so copy
+      // in what was published since this slot was last written.
+      const staleMin = load(H.STALE_MIN + slot);
+      const staleMax = load(H.STALE_MAX + slot);
+      if (staleMax >= staleMin) {
+        const latest = load(H.ACTIVE_SLOT);
+        views[slot]!.set(
+          views[latest]!.subarray(staleMin * TRANSFORM_STRIDE_FLOATS, (staleMax + 1) * TRANSFORM_STRIDE_FLOATS),
+          staleMin * TRANSFORM_STRIDE_FLOATS,
+        );
+        store(H.STALE_MIN + slot, capacity);
+        store(H.STALE_MAX + slot, -1);
+      }
       store(dirtyMinIndex(slot), capacity);
       store(dirtyMaxIndex(slot), -1);
       let published = false;
@@ -205,6 +234,26 @@ function createRingView(buffer: RingBuffer, capacity: number): SABTransformRing 
           ensureWritable();
           const previous = load(H.PUBLISHED_SEQUENCE) >>> 0;
           const sequence = ((previous + 1) >>> 0) || 1;
+          const writtenMin = load(dirtyMinIndex(slot));
+          const writtenMax = load(dirtyMaxIndex(slot));
+          if (writtenMax >= writtenMin) {
+            for (let other = 0; other < RING_SLOT_COUNT; other++) {
+              if (other === slot) continue;
+              if (writtenMin < load(H.STALE_MIN + other)) store(H.STALE_MIN + other, writtenMin);
+              if (writtenMax > load(H.STALE_MAX + other)) store(H.STALE_MAX + other, writtenMax);
+            }
+          }
+          // A publish nothing consumed is about to be replaced: keep its range.
+          const active = load(H.ACTIVE_SLOT);
+          const activeSequence = load(slotSequenceIndex(active)) >>> 0;
+          if (activeSequence !== 0 && activeSequence !== (load(H.LAST_UPLOADED_SEQUENCE) >>> 0)) {
+            const pendingMin = load(dirtyMinIndex(active));
+            const pendingMax = load(dirtyMaxIndex(active));
+            if (pendingMax >= pendingMin) {
+              if (pendingMin < writtenMin) store(dirtyMinIndex(slot), pendingMin);
+              if (pendingMax > writtenMax) store(dirtyMaxIndex(slot), pendingMax);
+            }
+          }
           store(slotSequenceIndex(slot), sequence | 0);
           store(stateAt, SLOT_READY);
           store(H.PUBLISHED_SEQUENCE, sequence | 0);
@@ -256,40 +305,45 @@ function createRingView(buffer: RingBuffer, capacity: number): SABTransformRing 
     throw new Error("could not acquire a stable transform read slot");
   };
 
+  const consume: SABTransformRing["consume"] = (apply, full = false) => {
+    const read = acquireReadSlot();
+    try {
+      const fresh = read.sequence !== (load(H.LAST_UPLOADED_SEQUENCE) >>> 0);
+      const start = full ? 0 : read.isDirty ? read.dirtyMin : 0;
+      const count = full ? capacity : fresh ? read.dirtyCount : 0;
+      if (count > 0) apply(read.floats, start, count);
+      store(H.LAST_UPLOADED_SEQUENCE, read.sequence | 0);
+      return { consumed: count > 0, start: count > 0 ? start : 0, count, sequence: read.sequence };
+    } finally {
+      releaseReadSlot();
+    }
+  };
+
   return {
     buffer,
     capacity,
     shared,
     acquireWriteSlot,
     acquireReadSlot,
+    consume,
     uploadDirtyToGPU(queue, gpuBuffer) {
-      const read = acquireReadSlot();
-      try {
-        const lastUploaded = load(H.LAST_UPLOADED_SEQUENCE) >>> 0;
-        const totalBytes = capacity * TRANSFORM_STRIDE_BYTES;
-        if (read.sequence === lastUploaded) {
-          return { uploaded: false, byteOffset: 0, byteLength: 0, instanceCount: 0, sequence: read.sequence };
-        }
-        if (!read.isDirty) {
-          store(H.LAST_UPLOADED_SEQUENCE, read.sequence | 0);
-          addByteCounter(H.BYTES_SKIPPED_LOW, H.BYTES_SKIPPED_HIGH, totalBytes);
-          return { uploaded: false, byteOffset: 0, byteLength: 0, instanceCount: 0, sequence: read.sequence };
-        }
-
-        queue.writeBuffer(gpuBuffer, read.byteOffset, read.floats, read.byteOffset, read.byteLength);
-        store(H.LAST_UPLOADED_SEQUENCE, read.sequence | 0);
-        addByteCounter(H.BYTES_UPLOADED_LOW, H.BYTES_UPLOADED_HIGH, read.byteLength);
-        addByteCounter(H.BYTES_SKIPPED_LOW, H.BYTES_SKIPPED_HIGH, totalBytes - read.byteLength);
-        return {
-          uploaded: true,
-          byteOffset: read.byteOffset,
-          byteLength: read.byteLength,
-          instanceCount: read.dirtyCount,
-          sequence: read.sequence,
-        };
-      } finally {
-        releaseReadSlot();
-      }
+      const totalBytes = capacity * TRANSFORM_STRIDE_BYTES;
+      const fresh = (load(H.PUBLISHED_SEQUENCE) >>> 0) !== (load(H.LAST_UPLOADED_SEQUENCE) >>> 0);
+      const done = consume((floats, start, count) => {
+        // Typed array data: WebGPU counts its offset and size in elements.
+        queue.writeBuffer(gpuBuffer, start * TRANSFORM_STRIDE_BYTES, floats,
+          start * TRANSFORM_STRIDE_FLOATS, count * TRANSFORM_STRIDE_FLOATS);
+      });
+      const byteLength = done.count * TRANSFORM_STRIDE_BYTES;
+      if (done.consumed) addByteCounter(H.BYTES_UPLOADED_LOW, H.BYTES_UPLOADED_HIGH, byteLength);
+      if (fresh) addByteCounter(H.BYTES_SKIPPED_LOW, H.BYTES_SKIPPED_HIGH, totalBytes - byteLength);
+      return {
+        uploaded: done.consumed,
+        byteOffset: done.start * TRANSFORM_STRIDE_BYTES,
+        byteLength,
+        instanceCount: done.count,
+        sequence: done.sequence,
+      };
     },
     stats() {
       return {
@@ -339,6 +393,8 @@ export function createSABTransformRing(capacity: number, opts: { shared?: boolea
     header[H.DIRTY_MIN + slot] = capacity;
     header[H.DIRTY_MAX + slot] = -1;
     header[H.SLOT_SEQUENCE + slot] = 0;
+    header[H.STALE_MIN + slot] = capacity;
+    header[H.STALE_MAX + slot] = -1;
   }
   return createRingView(buffer, capacity);
 }

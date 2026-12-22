@@ -9,12 +9,14 @@
 // and the drift test, never a silent half-patch.
 (function () {
   // Binding slots of the spectral group, shared with ocean-fft.ts.
-  const SLOT = { uniform: 0, sampler: 1, disp: 2, slope: 6, foam: 10, wake: 11 };
+  const SLOT = { uniform: 0, sampler: 1, disp: 2, slope: 6, foam: 10, wake: 11, body: 12 };
   // Surface-side wake tuning (not simulation): the window edge fades over this many cells, the wake's shoaling wavenumber (rad/m, like a
   // cascade's band centre), and how strongly wake turbulence reads as foam.
   const WAKE = { edgeCells: 8, k: 0.2, slope: 3, slickLo: 0.04, slickHi: 0.4, slickFine: 0.85, slickMid: 0.4, glow: 0.3,
     // Foam opacity: thin foam 0.12 to 0.42 (lace strands lift it), the dense core 0.45 to 0.75; see the GLSL variant.
     thinBase: 0.12, thinLace: 0.30, bodyBase: 0.32, bodyLace: 0.3, fadeNear: 120, fadeFar: 700 };
+
+  const BODY_FOAM = 0.75; // the densest foam of a moving body's wake
 
   function between(src: string, from: string, to: string, replacement: string): string {
     const a = src.indexOf(from);
@@ -30,13 +32,21 @@
 
   function declarations(group: number): string {
     let s = "const WAKE_EDGE_CELLS: f32 = " + WAKE.edgeCells.toFixed(1) + ";\n";
-    s += "struct OceanSpec { c: array<vec4f, 4>, f: vec4f, m: vec4f, w: array<vec4f, 4>, k: array<vec4f, 2> };\n";
+    s += "struct OceanSpec { c: array<vec4f, 4>, f: vec4f, m: vec4f, w: array<vec4f, 4>, k: array<vec4f, 2>, b: vec4f };\n";
     s += "@group(" + group + ") @binding(" + SLOT.uniform + ") var<uniform> sp: OceanSpec;\n";
     s += "@group(" + group + ") @binding(" + SLOT.sampler + ") var spSampler: sampler;\n";
     for (let i = 0; i < 4; i++) s += "@group(" + group + ") @binding(" + (SLOT.disp + i) + ") var spDisp" + i + ": texture_2d<f32>;\n";
     for (let i = 0; i < 4; i++) s += "@group(" + group + ") @binding(" + (SLOT.slope + i) + ") var spSlope" + i + ": texture_2d<f32>;\n";
     s += "@group(" + group + ") @binding(" + SLOT.foam + ") var spFoam: texture_2d<f32>;\n";
     s += "@group(" + group + ") @binding(" + SLOT.wake + ") var spWakeTex: texture_2d<f32>;\n";
+    // The wakes of moving bodies (environment.waterWakes): b = (window min corner x, z, window size m, on); the texture holds
+    // height, slope x, slope z and foam. spBody returns (u, v, mask); the mask fades at the window's edge and is zero outside it.
+    s += "@group(" + group + ") @binding(" + SLOT.body + ") var spBodyTex: texture_2d<f32>;\n";
+    s += "fn spBody(rest: vec2f) -> vec3f {\n";
+    s += "  let uv = (rest - sp.b.xy) / max(sp.b.z, 1e-3);\n";
+    s += "  let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));\n";
+    s += "  return vec3f(uv, smoothstep(0.0, 0.05, edge) * sp.b.w);\n";
+    s += "}\n";
     // c[i] = (tile size m, band centre rad/m, texels, enabled); f = (foam uv scale, foam lambda / authored lambda, J threshold, gain);
     // m = (crest amplitude m, foam water offset x, foam water offset z, persistent radius m); w[i].xy = the water offset wrapped by cascade
     // i's tile (the graph's waterMod<c> parameters), so a cascade is sampled at (position - w[i].xy) / tile.
@@ -70,6 +80,12 @@
     s += "    let sws = swv.z * smoothstep(0.0, 1.2, depth0 * " + WAKE.k.toFixed(2) + ");\n";
     s += "    p.y += swk.x * sws; dx.y += swk.y * sws; dz.y += swk.z * sws;\n";
     s += "  }\n";
+    s += "  let sbv = spBody(xz);\n";
+    s += "  if (sbv.z > 0.0 && sp.k[1].w <= 0.0) {\n";
+    s += "    let sbk = textureSampleLevel(spBodyTex, spSampler, sbv.xy, 0.0);\n";
+    s += "    let sbs = sbv.z * smoothstep(0.0, 1.2, depth0 * " + WAKE.k.toFixed(2) + ");\n";
+    s += "    p.y += sbk.x * sbs; dx.y += sbk.y * sbs; dz.y += sbk.z * sbs;\n";
+    s += "  }\n";
     return s;
   }
 
@@ -98,6 +114,10 @@
     }
     s += "  let swm = swv.z * smoothstep(0.0, 1.2, in.depth0 * " + WAKE.k.toFixed(2) + ");\n";
     s += "  sGx += swf.y * swm * " + WAKE.slope.toFixed(2) + "; sGz += swf.z * swm * " + WAKE.slope.toFixed(2) + ";\n";
+    s += "  let sbv = spBody(in.rest);\n";
+    s += "  let sbf = textureSampleLevel(spBodyTex, spSampler, sbv.xy, 0.0);\n";
+    s += "  let sbm = sbv.z * smoothstep(0.0, 1.2, in.depth0 * " + WAKE.k.toFixed(2) + ");\n";
+    s += "  sGx += sbf.y * sbm; sGz += sbf.z * sbm;\n";
     s += "  let sJ = (1.0 + sXX) * (1.0 + sZZ) - sXZ * sXZ;\n";
     s += "  let sFoamTex = textureSample(spFoam, spSampler, wxz * sp.f.x);\n";
     s += "  let sPersist = sFoamTex.r;\n";
@@ -162,6 +182,8 @@
     // Aerated water: a turquoise glow where the wake is freshly churned (T from the wake texture), under the foam.
     s = swap(s, "  color = mix(color, fl, foam); alpha = mix(alpha, 1.0, foam);", "  let sAer = swv.z * smoothstep(0.45, 1.0, swf.w);\n  let sTurq = vec3f(0.05, 0.42, 0.44) * (ambient * 0.9 + sunCol * 0.05);\n  color = mix(color, sTurq, sAer * " + WAKE.glow.toFixed(2) + " * (1.0 - foam)); alpha = mix(alpha, 1.0, sAer * 0.5);\n  color = mix(color, fl, foam); alpha = mix(alpha, 1.0, foam);\n" +
       // Wake foam: lit white where the sun reaches it, blue-grey where it faces away or is shadowed; the sun glint still shows through thin foam.
+      // A moving body's foam is broken into strands by the same lace as the vessel's wake.
+      "  let sBf = smoothstep(0.02, 0.9, sbf.w) * sbm;\n  if (sBf > 0.0) { sOp = max(sOp, sBf * (0.12 + 0.88 * smoothstep(0.1, 0.8, spLace(wxz, t, sFw))) * " + BODY_FOAM.toFixed(2) + "); }\n" +
       "  let sSun = smoothstep(0.0, 0.55, dot(N, L));\n  let sWfl = fl * mix(vec3f(0.66, 0.76, 0.9), vec3f(1.0), sSun) * sAlb + ocean.p[4].xyz * sunCol * 0.2 * max(dot(N, L), 0.0) * sAlb;\n  color = mix(color, sWfl, sOp) + spec * sOp * 0.25; alpha = mix(alpha, 1.0, sOp);");
     // Foam is lit like the base shader lights it, with the sky term lifted so it reads as white foam under a bright sky.
     s = swap(s, "(ambient * 0.55 + sunCol * 0.04 * max(dot(N, L), 0.0))", "(ambient * 1.4 + sunCol * 0.2 * max(dot(N, L), 0.0) + vec3f(0.05))");

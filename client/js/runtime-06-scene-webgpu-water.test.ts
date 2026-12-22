@@ -1939,7 +1939,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
     return mount.slice(start, end);
   }
   const sharedFrame = frameSeam("renderMountedFrame", "renderFrame");
-  assert.match(sharedFrame, /const frameMeta = createSceneRenderFrameMeta\(now\);\s*const frameOutcome = sceneRenderWithTiming\(renderer, bundle, viewport, frameMeta, renderTiming\);/,
+  assert.match(sharedFrame, /const frameMeta = createSceneRenderFrameMeta\(now\);\s*(?:if \(!readySent\) renderer\.prepareFirstFrame\?\.\(bundle, viewport, frameMeta\);[^\n]*\s*)?const frameOutcome = sceneRenderWithTiming\(renderer, bundle, viewport, frameMeta, renderTiming\);/,
     "shared completion captures current owning metadata for the exact bundle renderer attempt");
   assert.match(sharedFrame, /finishSceneSubmission\(frameOutcome, frameMeta\)/,
     "submission admission uses the same renderer outcome and captured metadata");
@@ -1949,7 +1949,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
   assert.match(normalFrame, /renderMountedFrame\(latestBundle, now, frameStart, true\);/,
     "ordinary frames pass their latest bundle and retain the native empty-frame diagnostic");
   const restoredFrame = frameSeam("renderLatestSceneBundle", "emitRendererWarmup");
-  assert.match(restoredFrame, /const frameMeta = createSceneRenderFrameMeta\(null\);\s*const frameOutcome = sceneRenderWithTiming\(renderer, latestBundle, viewport, frameMeta, renderTiming\);\s*finishSceneSubmission\(frameOutcome, frameMeta\);/,
+  assert.match(restoredFrame, /const frameMeta = createSceneRenderFrameMeta\(null\);\s*(?:if \(!readySent\) renderer\.prepareFirstFrame\?\.\(latestBundle, viewport, frameMeta\);[^\n]*\s*)?const frameOutcome = sceneRenderWithTiming\(renderer, latestBundle, viewport, frameMeta, renderTiming\);\s*finishSceneSubmission\(frameOutcome, frameMeta\);/,
     "restore captures independent owning metadata before rendering and admitting its retained bundle");
   assert.match(fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount-telemetry.ts"), "utf8"), /renderer\.render\(bundle, viewport, meta\)/);
   assert.match(mount, /renderer\.setLifecycle\(\{\s*nowMS:[\s\S]*active:[\s\S]*paused:[\s\S]*disposed:[\s\S]*reason:/);

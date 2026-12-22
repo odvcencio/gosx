@@ -1,0 +1,257 @@
+name: nightly
+
+# The checks that are too slow for a pull request. A failure opens one issue,
+# or adds to the open one, and a night that passes closes it. Run it by hand
+# with `gh workflow run nightly.yml`; add `-f report=true` to touch the issue.
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: 'Fuzzing time per target (a Go duration)'
+        required: false
+        default: '5m'
+      report:
+        description: 'Open, update or close the nightly issue for this run on main'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  # Every browser test, on a hosted runner without a GPU, so Chrome renders in
+  # software. The three shares are the ones ci uses.
+  browser-pictures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - id: chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+      - name: Browser tests
+        env:
+          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
+          GOSX_REQUIRE_CHROME: '1'
+        run: make test-e2e E2E_SHARD=${{ matrix.shard }}
+      - name: Set up Node.js
+        if: matrix.shard == 0 && !cancelled()
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.4'
+      - name: Perf driver browser tests
+        if: matrix.shard == 0 && !cancelled()
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_CHROME_NO_SANDBOX: '1'
+        run: make test-perf-browser
+      - name: WebGPU post-effect pixels
+        if: matrix.shard == 0 && !cancelled()
+        env:
+          GOSX_VERIFY_POST_PIXELS: software
+          GOSX_POST_PIXEL_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
+          GOSX_BUILT_RUNTIME_ROOT="$(go run ./runtimetest/cmd/root)" \
+            node --test client/js/scene3d-webgpu-post-pixels.test.ts
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browser-proof-${{ matrix.shard }}
+          path: ${{ runner.temp }}/gosx-e2e-proof
+          if-no-files-found: ignore
+          retention-days: 14
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+      - name: Every root package except cmd/gosx
+        run: make test-race
+      - name: Nested modules
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          modules=$(go run ./scripts/ciscope modules)
+          failed=
+          for m in $modules; do
+            echo "== $m"
+            packages=$(cd "$m" && go list ./...)
+            if [ -z "$packages" ]; then echo "no packages, skipped"; continue; fi
+            (cd "$m" && go test -race -count=1 ./...) || failed="$failed $m"
+          done
+          if [ -n "$failed" ]; then echo "race tests failed in:$failed" >&2; exit 1; fi
+
+  race-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+      - run: make test-race-cli CLI_SHARD=${{ matrix.shard }}
+
+  # The list of targets comes from the test binaries, so a new fuzz target is
+  # picked up without a list to keep.
+  fuzz-targets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - id: list
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -json ./... -list '^Fuzz' -run '^$' > "$RUNNER_TEMP/fuzz-list.jsonl"
+          json=$(jq -sc '[.[] | select(.Action == "output" and ((.Output // "") | test("^Fuzz[A-Za-z0-9_]+\n$"))) | {package: .Package, target: (.Output | rtrimstr("\n"))}] | unique' "$RUNNER_TEMP/fuzz-list.jsonl")
+          test "$json" != '[]' || { echo "::error::no fuzz targets found"; exit 1; }
+          echo "targets=$json" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    needs: fuzz-targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.fuzz-targets.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Fuzz ${{ matrix.package }} ${{ matrix.target }}
+        env:
+          FUZZ_PACKAGE: ${{ matrix.package }}
+          FUZZ_TARGET: ${{ matrix.target }}
+          FUZZ_TIME: ${{ inputs.fuzztime || '5m' }}
+        run: go test "$FUZZ_PACKAGE" -run '^$' -fuzz "^${FUZZ_TARGET}\$" -fuzztime "$FUZZ_TIME"
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crasher-${{ matrix.target }}-${{ strategy.job-index }}
+          path: '**/testdata/fuzz/${{ matrix.target }}'
+          if-no-files-found: ignore
+          retention-days: 90
+
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.4'
+      - id: chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+      - name: Install the production WASM optimizer
+        run: scripts/install-ci-binaryen.sh
+      - name: Install the browser harness
+        working-directory: perf/scene3d_bench/browser
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Full benchmarks
+        env:
+          GOSX_CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: make bench BENCH_FULL=1
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bench-report
+          path: build/bench/report.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # Scheduled mode fails for every reachable vulnerability that has a fix,
+  # including ones published since the last change.
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go run ./scripts/depgate -scheduled
+
+  # The only job that may write issues. A manual run reports only when asked,
+  # and only for main.
+  report:
+    needs: [browser-pictures, race, race-cli, fuzz-targets, fuzz, bench, dependencies]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.report) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: make test-nightly-report
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 .github/scripts/ci_nightly_issue.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --needs-json "$NEEDS"

@@ -576,20 +576,3 @@ func runningProcessesForPath(target string) ([]uint32, error) {
 	}
 	return matches, nil
 }
-
-func expandWindowsEnv(value string) (string, error) {
-	wide, err := syscall.UTF16PtrFromString(value)
-	if err != nil {
-		return "", err
-	}
-	needed, _, callErr := procExpandEnvironmentStringsW.Call(uintptr(unsafe.Pointer(wide)), 0, 0)
-	if needed == 0 {
-		return "", callErr
-	}
-	buffer := make([]uint16, needed)
-	result, _, callErr := procExpandEnvironmentStringsW.Call(uintptr(unsafe.Pointer(wide)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(needed))
-	if result == 0 {
-		return "", callErr
-	}
-	return syscall.UTF16ToString(buffer), nil
-}

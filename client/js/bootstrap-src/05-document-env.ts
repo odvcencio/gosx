@@ -764,12 +764,13 @@
     }
   }
 
-  window.__gosx.motion = {
+  // Keep the object: the motion core and its scheduler live on it too.
+  window.__gosx.motion = Object.assign(window.__gosx.motion || {}, {
     mountAll: mountManagedMotion,
     observe: observeManagedMotion,
     dispose: disposeManagedMotionElement,
     disposeAll: disposeManagedMotion,
-  };
+  });
 
   function gosxMediaQueryList(query) {
     if (!query || typeof window.matchMedia !== "function") {
@@ -800,12 +801,14 @@
     return Number.isFinite(number) ? number : fallback;
   }
 
-  const gosxAudioState = {
+  // A fuller bootstrap that replaces the lite one runs this file again; it takes
+  // over the sound state, so clips keep playing under the visitor's settings.
+  const gosxAudioState = (window.__gosx || (window.__gosx = {})).audioState || (window.__gosx.audioState = {
     clips: new Map(),
     buses: new Map([["master", { id: "master", volume: 1, muted: false }]]),
     handles: new Map(),
     nextHandle: 0,
-  };
+  });
 
   function gosxAudioClamp01(value, fallback) {
     return Math.max(0, Math.min(1, gosxNumber(value, fallback)));

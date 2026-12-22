@@ -293,8 +293,7 @@ func (s *IndexedDBStore) hydrateFromDB(db js.Value) (entries map[string]string, 
 	done := make(chan error, 1)
 	var once sync.Once
 
-	var onSuccess js.Func
-	onSuccess = js.FuncOf(func(_ js.Value, args []js.Value) any {
+	onSuccess := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		cursor := req.Get("result")
 		if len(args) > 0 && !args[0].IsUndefined() {
 			t := args[0].Get("target")

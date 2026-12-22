@@ -120,6 +120,29 @@
     return method === "GET" || /\/__actions\/[^/]+\/?$/.test(action.pathname);
   }
 
+  // Mirrors serializeForm in navigation.ts.
+  function readForm(form: any, submitter: any) {
+    const data: any = submitter ? new (FormData as any)(form, submitter) : new FormData(form);
+    const name = submitter && (submitter.name || submitter.getAttribute?.("name"));
+    if (name && !data.has(name)) data.append(name, submitter.value || submitter.getAttribute?.("value") || "");
+    return data;
+  }
+
+  // Mirrors nativeSubmitForm in navigation.ts: requestSubmit keeps the button's
+  // name, value and formaction. The opt-out stops a second interception.
+  function nativeSubmit(form: any, submitter: any) {
+    const had = form.getAttribute("data-gosx-native");
+    form.setAttribute("data-gosx-native", "");
+    try {
+      // A button that left the form meanwhile cannot be named to requestSubmit.
+      if (submitter && form.contains(submitter)) form.requestSubmit(submitter);
+      else form.requestSubmit();
+    } finally {
+      if (had === null) form.removeAttribute("data-gosx-native");
+      else form.setAttribute("data-gosx-native", had);
+    }
+  }
+
   function onSubmit(event: any) {
     const form = event.target;
     const submitter = event.submitter || null;
@@ -127,9 +150,11 @@
     event.preventDefault();
     if (pendingForms.has(form)) return;
     pendingForms.add(form);
+    // The runtime arrives later; send what the form holds now.
+    const data = readForm(form, submitter);
     load().then(
-      function (runtime: any) { pendingForms.delete(form); runtime.followForm(form, submitter); },
-      function (error: any) { pendingForms.delete(form); report(error); form.submit(); },
+      function (runtime: any) { pendingForms.delete(form); runtime.followForm(form, submitter, data); },
+      function (error: any) { pendingForms.delete(form); report(error); nativeSubmit(form, submitter); },
     );
   }
 
@@ -197,19 +222,77 @@
   host.compatibility.install("__gosx_submit_action", stub.submitAction);
   host.navigationLoader = { load };
 
-  const path = url(w.location.href)?.pathname || "/";
+  // A link to this page, or to a section above it, carries a current marker.
+  // The loader writes it by the runtime's rule (managedAutoCurrentRelation in
+  // navigation.ts), so such a page does not fetch the runtime to get it.
+  function route(pathname: string) {
+    const path = String(pathname || "/");
+    return path.length > 1 ? path.replace(/\/+$/, "") || "/" : path;
+  }
+  function parse(value: any): URL | null {
+    if (!value) return null;
+    try {
+      return new URL(String(value), w.location.href);
+    } catch (_) {
+      return null;
+    }
+  }
+  function managedLink(node: any) {
+    if (node.hasAttribute("data-gosx-native")) return false;
+    if (node.hasAttribute("data-gosx-link")) return true;
+    const href = String(node.getAttribute("href") || "");
+    if (String(node.tagName).toUpperCase() !== "A" || node.getAttribute("target") || node.hasAttribute("download")) return false;
+    return !!href && href[0] !== "#" && !!url(href);
+  }
+  function relationName(value: any, auto: boolean) {
+    const relation = String(value || "").trim().toLowerCase();
+    if (!relation) return "";
+    if (auto && relation === "auto") return "auto";
+    return relation === "page" || relation === "ancestor" || relation === "none" ? relation : "none";
+  }
+  function computedRelation(anchor: any) {
+    const target = parse(anchor.getAttribute("href"));
+    const current = parse(w.location.href);
+    if (!target || !current || target.origin !== current.origin) return "none";
+    const to = route(target.pathname);
+    const at = route(current.pathname);
+    if (to === at && (target.search === "" || target.search === current.search)) return "page";
+    return to !== "/" && !target.search && (at === to || at.startsWith(to + "/")) ? "ancestor" : "none";
+  }
+  function markLink(anchor: any) {
+    const computed = computedRelation(anchor);
+    let policy: string;
+    if (anchor.hasAttribute("data-gosx-link-current-policy")) {
+      policy = relationName(anchor.getAttribute("data-gosx-link-current-policy"), true) || "auto";
+    } else {
+      const authored = relationName(anchor.getAttribute("data-gosx-link-current"), false);
+      policy = !authored || authored === computed ? "auto" : authored;
+    }
+    const relation = policy === "auto" ? computed : policy;
+    anchor.setAttribute("data-gosx-link-current-policy", policy);
+    anchor.setAttribute("data-gosx-link-current", relation);
+    if (relation === "page") {
+      if (!anchor.hasAttribute("aria-current")) {
+        anchor.setAttribute("aria-current", "page");
+        anchor.setAttribute("data-gosx-aria-current-managed", "true");
+      }
+    } else if (anchor.getAttribute("data-gosx-aria-current-managed") === "true") {
+      anchor.removeAttribute("aria-current");
+      anchor.removeAttribute("data-gosx-aria-current-managed");
+    }
+    anchor.setAttribute("data-gosx-link-state", "idle");
+    if (!anchor.hasAttribute("data-gosx-prefetch-state")) anchor.setAttribute("data-gosx-prefetch-state", "idle");
+  }
+
+  const path = route(url(w.location.href)?.pathname || "/");
   const root = d.documentElement;
   for (const node of [root, d.body]) {
     node?.setAttribute("data-gosx-navigation-state", "idle");
     node?.setAttribute("data-gosx-navigation-current-path", path);
   }
-  // A link to this page, or to a section above it, carries a current marker
-  // that only the runtime writes.
-  for (const anchor of Array.from(d.querySelectorAll?.("a[href]") || []) as any[]) {
-    const target = link(anchor) && url(anchor.getAttribute("href"));
-    if (target && (target.pathname === path || (target.pathname !== "/" && path.startsWith(target.pathname.replace(/\/$/, "") + "/")))) {
-      load().catch(report);
-      break;
-    }
-  }
+  (function mark(node: any) {
+    if (!node) return;
+    if (node !== d.body && node.hasAttribute && managedLink(node)) markLink(node);
+    for (const child of Array.from(node.childNodes || [])) mark(child);
+  })(d.body);
 })();

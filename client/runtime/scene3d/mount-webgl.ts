@@ -256,6 +256,7 @@
         });
       },
       iblStatus: function() { return worldRenderer?.iblStatus?.() || null; },
+      prepareFirstFrame: function(bundle: any, viewport: any, frameMeta: any) { worldRenderer?.prepareFirstFrame?.(bundle, viewport, frameMeta); waterRenderer.prepareFirstFrame?.(bundle, viewport, frameMeta); },
       resize: function(viewport: any) {
         worldRenderer?.resize?.(viewport);
         waterRenderer.resize?.(viewport);
@@ -839,11 +840,59 @@
       && typeof navigator.gpu.requestAdapter === "function";
   }
 
+  // Startup marks (performance.mark) read by the startup benchmark. The chunk
+  // marks are recorded once per page and backend, at the first request.
+  const sceneStartupChunkMarks: Record<string, boolean> = Object.create(null);
+  function sceneMarkStartup(name: string, detail?: any) {
+    try { performance.mark("scene3d-" + name, detail ? { detail } : undefined); } catch (_e) {}
+  }
+  function sceneMarkRendererChunk(phase: "requested" | "ready", backend: string) {
+    if (sceneStartupChunkMarks[phase + backend]) return;
+    sceneStartupChunkMarks[phase + backend] = true;
+    sceneMarkStartup("renderer-chunk-" + phase, { backend });
+  }
+
   function ensureWebGPUFeatureLoaded() {
     if (!sceneHasNavigatorWebGPU()) {
       return Promise.resolve(null);
     }
-    return sceneWithPostFXChunk(ensureSceneGatedFeatureLoaded("webgpu", "gosxScene3dWebgpuUrl", "/gosx/bootstrap-feature-scene3d-webgpu.js"), "postfx-webgpu", "gosxScene3dPostfxWebgpuUrl");
+    sceneMarkRendererChunk("requested", "webgpu");
+    return sceneWithPostFXChunk(ensureSceneGatedFeatureLoaded("webgpu", "gosxScene3dWebgpuUrl", "/gosx/bootstrap-feature-scene3d-webgpu.js"), "postfx-webgpu", "gosxScene3dPostfxWebgpuUrl")
+      .then(function(api: any) { sceneMarkRendererChunk("ready", "webgpu"); return api; });
+  }
+
+  // preloadSceneWebGPUBackend starts the WebGPU chunk downloads while the
+  // adapter probe runs, so the two overlap. It only fetches: a preload link
+  // runs nothing, so a failed probe leaves WebGL free to load and execute
+  // without waiting for this download.
+  function preloadSceneWebGPUBackend(props: any, capability: any) {
+    if (!sceneHasNavigatorWebGPU() || window.__gosx_scene3d_webgpu_api ||
+        sceneCapabilityWebGPUPreference(props, capability) !== "prefer" ||
+        sceneNeedsWebGLForWebGPUCoverage(props)) return;
+    const probe = typeof window.__gosx_scene3d_webgpu_probe === "function" ? window.__gosx_scene3d_webgpu_probe() : null;
+    if (probe && (probe.adapter === false || probe.device === false)) return;
+    for (const [key, fallback] of [
+      ["gosxScene3dWebgpu", "/gosx/bootstrap-feature-scene3d-webgpu.js"],
+      ["gosxScene3dPostfxWebgpu", ""],
+    ]) {
+      const url = resolveSceneSubFeatureURL(key + "Url", fallback);
+      if (!url || !document.head) continue;
+      sceneMarkRendererChunk("requested", "webgpu");
+      // The server's preload hint, or an earlier mount, may have asked already.
+      const links: any = typeof document.querySelectorAll === "function" ? document.querySelectorAll('link[rel="preload"]') : [];
+      if (Array.from(links as any[]).some((link: any) => link.getAttribute("href") === url)) continue;
+      const link: any = document.createElement("link");
+      link.setAttribute("rel", "preload");
+      link.setAttribute("as", "script");
+      // Match the script element's request mode, or the browser fetches twice.
+      link.setAttribute("crossorigin", "anonymous");
+      link.setAttribute("referrerpolicy", "no-referrer");
+      const integrity = resolveSceneSubFeatureURL(key + "Integrity", "");
+      if (integrity) link.setAttribute("integrity", integrity);
+      if (typeof gosxApplyCurrentScriptNonce === "function") gosxApplyCurrentScriptNonce(link);
+      link.setAttribute("href", url);
+      document.head.appendChild(link);
+    }
   }
 
   // TAA, depth of field and auto exposure ship per backend in a chunk the page
@@ -861,8 +910,10 @@
       return false;
     }
     try {
-      // The probe is in the scene core, so failed adapter/device/context
-      // checks can fall back without fetching the unused renderer chunk.
+      // The mount has already started the download beside the probe
+      // (preloadSceneWebGPUBackend). The chunk executes only after the probe
+      // passes, so a failed adapter, device or context check falls back
+      // without waiting for it.
       if (typeof window.__gosx_scene3d_webgpu_probe_ready === "function"
         && !(await window.__gosx_scene3d_webgpu_probe_ready())) {
         return false;
@@ -893,8 +944,9 @@
       return window.__gosx_scene3d_webgl_feature_promise;
     }
     const promise = sceneWithPostFXChunk(ready ? Promise.resolve(ready) : ensureSceneGatedFeatureLoaded("webgl", "gosxScene3dWebglUrl", "/gosx/bootstrap-feature-scene3d-webgl.js"), "postfx-webgl", "gosxScene3dPostfxWebglUrl");
-    if (!ready) window.__gosx_scene3d_webgl_feature_promise = promise;
-    return promise;
+    if (ready) return promise;
+    sceneMarkRendererChunk("requested", "webgl");
+    return window.__gosx_scene3d_webgl_feature_promise = promise.then(function(api: any) { sceneMarkRendererChunk("ready", "webgl"); return api; });
   }
 
   // sceneWebGLBackendRequest builds the same registry request
@@ -1878,6 +1930,7 @@
         continue;
       }
       skin.jointMatrices = record.animationApi.computeJointMatrices(skin, nodeTransforms);
+      skin.rootTransform = record.rootTransform; // where the model is, for a node that follows it
     }
   }
 

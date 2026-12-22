@@ -11,7 +11,7 @@ func TestMessageBoxFlagMapping(t *testing.T) {
 		buttons MessageButtons
 		want    uint32
 	}{
-		{MessageInfo, MessageOK, 0x00000040 | 0x00000000 | 0x00010000},
+		{MessageInfo, MessageOK, 0x00000040 | 0x00010000},
 		{MessageWarning, MessageOKCancel, 0x00000030 | 0x00000001 | 0x00010000},
 		{MessageError, MessageYesNo, 0x00000010 | 0x00000004 | 0x00010000},
 		{MessageQuestion, MessageRetryCancel, 0x00000020 | 0x00000005 | 0x00010000},

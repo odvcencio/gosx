@@ -48,7 +48,7 @@ func toLinePointsWire(pts []Vector3) []linePointWire {
 	}
 	out := make([]linePointWire, len(pts))
 	for i, p := range pts {
-		out[i] = linePointWire{X: p.X, Y: p.Y, Z: p.Z}
+		out[i] = linePointWire(p)
 	}
 	return out
 }

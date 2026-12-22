@@ -46,6 +46,7 @@
   // other shared modules install once per document and stay.
   function retireLiteBootstrap() {
     disposeGosxStateObservers();
+    window.__gosx.motion.disposeAll();
     liteRuntimeDOM = gosxHostCompatibility.read("__gosx_runtime_dom");
     gosxHostCompatibility.clear("__gosx_runtime_dom");
     window.__gosx.partialBootstrap = undefined;

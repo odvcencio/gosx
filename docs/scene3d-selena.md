@@ -637,9 +637,10 @@ drawing while its program links. A lit Selena material held the scene for
 backends.
 
 `Props.ShaderWarmup` moves that work to boot. List the materials and draw
-variants the scene uses after its first frame; the first frame then waits
-until all of them are compiled, and later first uses find their programs
-ready:
+variants the scene uses after its first frame; they compile at boot, and later
+first uses find their programs ready. On WebGL2 the first frame waits until all
+of them are compiled. WebGPU draws while they compile, so keep a loading screen
+up until the progress reports `ready` if nothing may stall:
 
 ```go
 props := scene.Props{

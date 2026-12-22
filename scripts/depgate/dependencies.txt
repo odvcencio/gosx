@@ -1,0 +1,36 @@
+# Every direct dependency of every module here, with the reason it is needed.
+# `make test-deps` fails when a go.mod requires a module that is not listed.
+# Prefer the standard library or a few lines of our own over a new line here.
+github.com/alicebob/miniredis/v2     in-memory Redis server for store tests
+github.com/andybalholm/brotli        Brotli compression for assets and responses
+github.com/chromedp/cdproto          Chrome DevTools Protocol types for browser tests and measurement
+github.com/chromedp/chromedp         drives Chrome for browser tests and measurement
+github.com/evanw/esbuild             builds the browser TypeScript
+github.com/foobaz/go-zopfli          smallest gzip output for released assets
+github.com/fsnotify/fsnotify         watches files in the dev server
+github.com/gogpu/gputypes            GPU types for the native WebGPU example
+github.com/gogpu/naga                shader translation for the native WebGPU example
+github.com/gogpu/wgpu                WebGPU bindings for the native WebGPU example
+github.com/gorilla/websocket         server WebSocket connections
+github.com/klauspost/compress        fast gzip used to check released assets
+github.com/odvcencio/gotreesitter    parses .gsx and highlights source
+github.com/odvcencio/mdpp            renders Markdown content
+github.com/orisano/pixelmatch        compares screenshots in pixel tests
+github.com/pion/ice/v4               ICE networking for the WebRTC transport
+github.com/pion/webrtc/v4            WebRTC transport
+github.com/quic-go/quic-go           HTTP/3 for the WebTransport module
+github.com/quic-go/webtransport-go   WebTransport server
+github.com/redis/go-redis/v9         Redis-backed stores
+github.com/rivo/uniseg               Unicode text segmentation for text layout
+github.com/tdewolff/minify/v2        minifies built assets
+github.com/tdewolff/parse/v2         parses JavaScript and CSS for minification and size checks
+golang.org/x/image                   image resizing, WebP decoding and fonts
+golang.org/x/mod                     reads and edits go.mod files
+golang.org/x/net                     HTML parsing and HTTP helpers
+golang.org/x/sys                     file locks and operating system calls on Linux and Windows
+golang.org/x/tools                   analysis framework for the determinism and code checks
+gopkg.in/yaml.v3                     reads workflow files in CI checks
+m31labs.dev/arbiter                  rule engine for the optional teamai adapter
+m31labs.dev/elio                     compiles compute shaders
+m31labs.dev/selena                   compiles material shaders
+m31labs.dev/turboquant               vector quantization for compact 3D data

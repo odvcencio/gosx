@@ -376,14 +376,6 @@ func appendSceneGrid(bundle *rootengine.RenderBundle, width, height int) {
 	}
 }
 
-// appendSceneObject is a thin wrapper for callers that do not have a bake store
-// (e.g. tests). It delegates to appendSceneObjectCached with a nil store.
-func appendSceneObject(bundle *rootengine.RenderBundle, camera sceneCamera, width, height int, object sceneObject, objIndex int, material rootengine.RenderMaterial, lights []sceneLight, environment sceneEnvironment, animations []rootengine.RenderAnimation, timeSeconds float64, camTrig rotTrig, litCtx lightingContext, spinSc *spinScratch) sceneAppendResult {
-	frame := prepareSceneCameraFrame(camera, width, height)
-	frame.rotation = camTrig
-	return appendSceneObjectCached(bundle, &frame, width, height, &object, objIndex, material, lights, environment, animations, timeSeconds, litCtx, nil, -1, 0, spinSc)
-}
-
 // appendSceneObjectCached bakes (or reuses a cached bake of) the object's WORLD
 // geometry, then emits the camera-dependent clip/project for the current frame.
 // The bake is camera-INDEPENDENT; when the object is cache-eligible and unchanged
@@ -847,11 +839,6 @@ func sceneSpriteOffset(sprite sceneSprite, timeSeconds float64) point3 {
 		Y: math.Sin(angle*0.82+sprite.DriftPhase*0.35) * sprite.ShiftY,
 		Z: math.Sin(angle) * sprite.ShiftZ,
 	}
-}
-
-func projectedSceneSpriteSize(camera sceneCamera, width, height int, sprite sceneSprite, depth float64) (float64, float64) {
-	frame := prepareSceneCameraFrame(camera, width, height)
-	return frame.projectedSpriteSize(sprite, depth)
 }
 
 func (camera *sceneCameraFrame) projectedSpriteSize(sprite sceneSprite, depth float64) (float64, float64) {
@@ -1550,65 +1537,6 @@ func mixRGBA(left, right [4]float64) [4]float64 {
 		(left[1] + right[1]) / 2,
 		(left[2] + right[2]) / 2,
 		(left[3] + right[3]) / 2,
-	}
-}
-
-func sceneLitColorRGBA(material rootengine.RenderMaterial, worldPoint, normal point3, lights []sceneLight, environment sceneEnvironment) [4]float64 {
-	base := sceneColorRGBA(material.Color, [4]float64{0.55, 0.88, 1, 1})
-	if !sceneLightingActive(lights, environment) {
-		return base
-	}
-
-	normal = normalizePoint3(normal)
-	if normal == (point3{}) {
-		normal = point3{Y: 1}
-	}
-	baseColor := point3{X: base[0], Y: base[1], Z: base[2]}
-	emissive := clamp(material.Emissive, 0, 1)
-	lighting := point3{}
-	if environment.AmbientIntensity > 0 {
-		lighting = addPoint3(lighting, multiplyPoint3(baseColor, scalePoint3(sceneColorPoint(environment.AmbientColor, point3{X: 1, Y: 1, Z: 1}), environment.AmbientIntensity)))
-	}
-	if environment.SkyIntensity > 0 || environment.GroundIntensity > 0 {
-		hemi := clamp((normal.Y*0.5)+0.5, 0, 1)
-		sky := scalePoint3(sceneColorPoint(environment.SkyColor, point3{X: 0.88, Y: 0.94, Z: 1}), environment.SkyIntensity*hemi)
-		ground := scalePoint3(sceneColorPoint(environment.GroundColor, point3{X: 0.12, Y: 0.16, Z: 0.22}), environment.GroundIntensity*(1-hemi))
-		lighting = addPoint3(lighting, multiplyPoint3(baseColor, addPoint3(sky, ground)))
-	}
-	for _, light := range lights {
-		switch light.Kind {
-		case "ambient":
-			lighting = addPoint3(lighting, multiplyPoint3(baseColor, scalePoint3(sceneColorPoint(light.Color, point3{X: 1, Y: 1, Z: 1}), light.Intensity)))
-		case "directional":
-			direction := normalizePoint3(point3{X: -light.DirectionX, Y: -light.DirectionY, Z: -light.DirectionZ})
-			diffuse := clamp(dotPoint3(normal, direction), 0, 1)
-			if diffuse > 0 {
-				lighting = addPoint3(lighting, multiplyPoint3(baseColor, scalePoint3(sceneColorPoint(light.Color, point3{X: 1, Y: 1, Z: 1}), light.Intensity*diffuse)))
-			}
-		case "point":
-			offset := point3{X: light.X - worldPoint.X, Y: light.Y - worldPoint.Y, Z: light.Z - worldPoint.Z}
-			distance := point3Length(offset)
-			if distance == 0 {
-				distance = 0.0001
-			}
-			diffuse := clamp(dotPoint3(normal, scalePoint3(offset, 1/distance)), 0, 1)
-			if diffuse <= 0 {
-				continue
-			}
-			attenuation := scenePointLightAttenuation(light, distance)
-			if attenuation <= 0 {
-				continue
-			}
-			lighting = addPoint3(lighting, multiplyPoint3(baseColor, scalePoint3(sceneColorPoint(light.Color, point3{X: 1, Y: 1, Z: 1}), light.Intensity*diffuse*attenuation)))
-		}
-	}
-	lit := addPoint3(scalePoint3(baseColor, emissive), scalePoint3(lighting, environment.Exposure))
-	lit = addPoint3(lit, scalePoint3(baseColor, 0.06))
-	return [4]float64{
-		clamp(lit.X, 0, 1),
-		clamp(lit.Y, 0, 1),
-		clamp(lit.Z, 0, 1),
-		base[3],
 	}
 }
 
@@ -2425,11 +2353,6 @@ func (frame *sceneCameraFrame) localPoint(point point3) point3 {
 	return cameraLocalPointTrig(point, frame.camera, frame.rotation)
 }
 
-func projectPoint(point point3, camera sceneCamera, width, height int) *rootengine.RenderPoint {
-	frame := prepareSceneCameraFrame(camera, width, height)
-	return frame.projectLocalPoint(frame.localPoint(point))
-}
-
 func (frame *sceneCameraFrame) projectLocalPoint(local point3) *rootengine.RenderPoint {
 	depth := local.Z
 	if depth <= frame.camera.Near || depth >= frame.camera.Far {
@@ -2508,11 +2431,6 @@ func renderObjectBounds(worldPositions []float64, vertexOffset, vertexCount int)
 	return bounds
 }
 
-func renderBoundsOutsideFrustum(bounds rootengine.RenderBounds, camera sceneCamera, width, height int) bool {
-	frame := prepareSceneCameraFrame(camera, width, height)
-	return frame.boundsOutsideFrustum(bounds)
-}
-
 func (frame *sceneCameraFrame) boundsOutsideFrustum(bounds rootengine.RenderBounds) bool {
 	corners := renderBoundsCorners(bounds)
 	allLeft, allRight, allBottom, allTop := true, true, true, true
@@ -2531,11 +2449,6 @@ func (frame *sceneCameraFrame) boundsOutsideFrustum(bounds rootengine.RenderBoun
 		return true
 	}
 	return allLeft || allRight || allBottom || allTop
-}
-
-func renderBoundsDepthMetrics(bounds rootengine.RenderBounds, camera sceneCamera) (near, far, center float64) {
-	frame := prepareSceneCameraFrame(camera, 1, 1)
-	return frame.boundsDepthMetrics(bounds)
 }
 
 func (frame *sceneCameraFrame) boundsDepthMetrics(bounds rootengine.RenderBounds) (near, far, center float64) {
@@ -2586,23 +2499,11 @@ func renderBoundsCorners(bounds rootengine.RenderBounds) [8]point3 {
 	}
 }
 
-func projectWorldClipPoint(point point3, camera sceneCamera, aspect float64) (float64, float64) {
-	frame := prepareSceneCameraFrame(camera, 1, 1)
-	frame.aspect = math.Max(aspect, 0.0001)
-	return frame.clipLocalPoint(frame.localPoint(point))
-}
-
 func (frame *sceneCameraFrame) clipLocalPoint(local point3) (float64, float64) {
 	depth := local.Z
 	x := (local.X * frame.clipFocal / math.Max(depth, 0.0001)) / frame.aspect
 	y := local.Y * frame.clipFocal / math.Max(depth, 0.0001)
 	return x, y
-}
-
-func worldSegmentOutsideFrustum(from point3, depthFrom float64, to point3, depthTo float64, camera sceneCamera, aspect float64) bool {
-	frame := prepareSceneCameraFrame(camera, 1, 1)
-	frame.aspect = math.Max(aspect, 0.0001)
-	return frame.segmentOutsideFrustum(frame.localPoint(from), depthFrom, frame.localPoint(to), depthTo)
 }
 
 func (frame *sceneCameraFrame) segmentOutsideFrustum(from point3, depthFrom float64, to point3, depthTo float64) bool {

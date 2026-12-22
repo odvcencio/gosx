@@ -135,7 +135,7 @@ func TestSnapshotRejectsInvalidOffersWithoutDisconnect(t *testing.T) {
 
 func TestSnapshotAlternatesWithReliableQueuesAndTimer(t *testing.T) {
 	h := New("fair")
-	c := snapshotFixture(h, "client")
+	var c *Client
 	for _, binary := range []bool{false, true} {
 		c = snapshotFixture(h, "client")
 		queue := c.send
@@ -174,9 +174,11 @@ type snapshotObserver struct {
 
 func (o *snapshotObserver) Message(h *Hub, c *Client, event TrafficEvent) {
 	h.mu.Lock()
+	//lint:ignore SA2001 taking the lock proves the caller does not hold it
 	h.mu.Unlock()
 	if c != nil {
 		c.mu.Lock()
+		//lint:ignore SA2001 taking the lock proves the caller does not hold it
 		c.mu.Unlock()
 	}
 	o.mu.Lock()

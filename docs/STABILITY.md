@@ -16,6 +16,20 @@ Each package matches a row in [`scripts/pkgmap/layers.txt`](../scripts/pkgmap/la
 
 > **Scope of `scene`:** `scene` is marked `stable` in [`scripts/pkgmap/layers.txt`](../scripts/pkgmap/layers.txt) for the enforced rows in the [Scene3D v1 contract](scene3d-v1-support.md) (`scene/harness/testdata/v1-corpus.json`). Experimental rendering features outside those rows still require explicit opt-in capabilities.
 
+## The exported API gate
+
+`make test-api` compares the exported Go API with the newest release tag in the history of your branch. It needs full history and tags, and the first run downloads a pinned version of [`apidiff`](https://pkg.go.dev/golang.org/x/exp/cmd/apidiff).
+
+| Tier | What the gate does |
+|---|---|
+| `stable` | Fails on an incompatible change unless [`.github/api-breaks.txt`](../.github/api-breaks.txt) lists it and `CHANGELOG.md` names the symbol in backticks above the last release heading. Fails on a new exported function, method, type, constant or variable with no doc comment. |
+| `experimental` | Prints the incompatible changes as a list to paste into the pull request. It does not fail. |
+| `internal-use` | Ignores the package. |
+
+To accept a break, copy the line the gate prints into `.github/api-breaks.txt` and add the pull request (`#123` or `pending`) and an upgrade note, separated by tabs. The gate fails on an entry that matches no change and on an empty note. After a release, delete the entries and set `# Baseline:` to the new tag.
+
+The gate checks Linux/amd64 and js/wasm builds, so it does not see declarations built only for other platforms. It does not report a change to the root `Version` constant.
+
 ## Versioned binary ABI contracts
 
 GoSX uses little-endian, magic-prefixed binary wire formats at hot engine, physics, animation, and signal boundaries so steady-state frame loops avoid JSON marshaling and heap allocations. Unknown versions, trailing bytes, or truncated headers fail closed.

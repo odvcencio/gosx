@@ -271,3 +271,34 @@ timer. `Adapter` is the GPU as the browser names it, `Tier` the quality tier
 the governor chose. The GPU time is sampled only while the mount has a quality
 governor (`AdaptiveBudget` or a quality ladder), because the governor polls the
 timer and the meter keeps what it read.
+
+## Hand the frame loop to another driver
+
+`handle.setFrameDriver(driver)` lets an external loop, such as a WebXR session,
+own the mount's frames. It returns a function that hands them back, and
+`setFrameDriver(null)` does the same.
+
+```ts
+const release = handle.setFrameDriver({
+  requestFrame: (callback) => session.requestAnimationFrame((time, frame) =>
+    callback(time, { views: viewsFor(frame) })),
+  cancelFrame: (id) => session.cancelAnimationFrame(id),
+  onEnd: (ended) => {
+    session.addEventListener("end", ended);
+    return () => session.removeEventListener("end", ended);
+  },
+  released: (reason) => {},
+});
+```
+
+Each frame may also carry `camera`, one scene camera that covers every view.
+Without it the mount derives one from the views. Either way it applies to that
+frame only: `handle.getCamera()` and the camera output signal keep the page's
+camera.
+
+While a driver is installed, every frame it delivers is drawn. The frame cap,
+frame pacing and page visibility do not apply, and scene changes wait for the
+next driver frame. A paused scene still draws each frame with its clock frozen.
+The mount releases the driver when it ends, when `requestFrame` throws, when
+the renderer is replaced and when the mount is disposed; `released` receives
+the reason.

@@ -238,7 +238,7 @@ func TestSharedParityAppliesToBothEndpointsOfASubset(t *testing.T) {
 
 	// 6 stored bits plus one parity bit is 7 effective bits.
 	want0 := unquantize(20<<1|1, 7)
-	want1 := unquantize(20<<1|0, 7)
+	want1 := unquantize(20<<1, 7)
 	if want0 == want1 {
 		t.Fatal("the test premise is broken: both parities widen to the same value")
 	}

@@ -2263,6 +2263,10 @@ function createContext(options) {
   // route through options.fetchRoutes, or drop it to prove the chunk is absent.
   routes.set("/gosx/bootstrap-feature-scene3d-webgl.js", { text: bootstrapFeatureScene3DWebGLSource });
   routes.set("/gosx/bootstrap-feature-scene3d-postfx-webgl.js", { text: bootstrapFeatureScene3DPostFXWebGLSource });
+  // Controls and canvas interactions load for the scenes that use them.
+  for (const part of ["controls", "input"]) {
+    routes.set("/gosx/bootstrap-feature-scene3d-" + part + ".js", { text: readBuilt("bootstrap-feature-scene3d-" + part + ".js") });
+  }
   for (const [url, response] of Object.entries(options.fetchRoutes || {})) {
     routes.set(url, response);
   }

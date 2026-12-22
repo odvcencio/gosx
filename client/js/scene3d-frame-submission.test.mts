@@ -20,7 +20,7 @@ function harness() {
   const context = vm.createContext({ Set: CountingSet, state, sceneState: state, renderer, mount, disposed: false,
     ctx:{emit(type,detail){lifecycleEvents.push({type,detail});}},viewport:{cssWidth:320,cssHeight:200},props:{},sceneWorkerRoute:{ownsCanvas:false},
     readyAttr:'ready',mountedAttr:'mounted',revealedAttr:'revealed',revealClass:'',
-    capability:{softwareWebGL:false},
+    capability:{softwareWebGL:false},sceneMarkStartup(){},
     setAttrValue(_mount,name,value){attributes[name]=value;},
     sceneStateObjects:s=>Array.from(s.objects.values()),sceneStateLabels:()=>[],sceneStateSprites:()=>[],
     sceneStateHTML:()=>[],sceneStateLights:()=>[],sceneModels:()=>[],

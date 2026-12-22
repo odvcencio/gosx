@@ -14,6 +14,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"golang.org/x/net/html"
 	"m31labs.dev/gosx/hydrate"
+	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/internal/pagecaps"
 )
 
@@ -267,6 +268,11 @@ func scanDocumentBody(body []byte, out *referenceScanner) error {
 }
 
 func scanDocumentReferences(doc *pagecaps.Document, out *referenceScanner) error {
+	// The parsed tree keeps one of two like attributes, so it cannot prove which
+	// URL a document names.
+	if htmlattr.DocumentRepeats(doc.Body) {
+		out.drop(dropUnresolved)
+	}
 	previous, blocked := out.document, out.scriptsBlocked
 	out.document, out.scriptsBlocked = doc, !doc.ScriptsAllowed
 	defer func() { out.document, out.scriptsBlocked = previous, blocked }()
@@ -304,14 +310,12 @@ func scanDocumentTree(root *html.Node, out *referenceScanner) error {
 			if n.Namespace != "" || !htmlReferenceElements[n.Data] {
 				out.drop(dropUnresolved)
 			}
-			seen := map[string]bool{}
 			for _, a := range n.Attr {
-				if seen[a.Key] || a.Key != "srcdoc" && strings.Contains(a.Val, "&#") {
-					// Duplicate fields and retained entity text cannot prove coverage.
+				if a.Key != "srcdoc" && strings.Contains(a.Val, "&#") {
+					// Retained entity text cannot prove coverage.
 					// Srcdoc retains inner entities for its next bounded HTML parse.
 					out.drop(dropUnresolved)
 				}
-				seen[a.Key] = true
 				if err := scanHTMLReferenceAttribute(n, a, out); err != nil {
 					out.drop(dropUnresolved)
 					return err

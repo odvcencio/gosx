@@ -171,11 +171,6 @@ func ApplyDeltaChecked(reference *Field, q *Quantized) (*Field, error) {
 	return out, nil
 }
 
-// perComponentRange returns the min and max for each component across the field.
-func perComponentRange(f *Field) (mins, maxs []float32) {
-	return perComponentRangeAgainst(f, nil)
-}
-
 func perComponentRangeAgainst(f, reference *Field) (mins, maxs []float32) {
 	mins = make([]float32, f.Components)
 	maxs = make([]float32, f.Components)
@@ -240,38 +235,6 @@ func quantizePacked(f, reference *Field, mins, maxs []float32, bitWidth int) []b
 	return out
 }
 
-// quantizeIndices maps each value to its bin index. Output is deinterleaved:
-// all component-0 indices, then all component-1 indices, etc.
-func quantizeIndices(f *Field, mins, maxs []float32, bitWidth int) []int {
-	levels := (1 << uint(bitWidth)) - 1
-	totalVoxels := f.Resolution[0] * f.Resolution[1] * f.Resolution[2]
-	out := make([]int, totalVoxels*f.Components)
-	for c := 0; c < f.Components; c++ {
-		// Span in float64: float32 subtraction overflows to +Inf for
-		// [-MaxFloat32, +MaxFloat32], and a fixed minimum span would
-		// collapse channels narrower than it. A constant channel
-		// (span 0) maps everything to bin 0.
-		span := float64(maxs[c]) - float64(mins[c])
-		scale := 0.0
-		if span > 0 {
-			scale = float64(levels) / span
-		}
-		base := c * totalVoxels
-		for v := 0; v < totalVoxels; v++ {
-			val := float64(f.Data[v*f.Components+c])
-			idx := int((val-float64(mins[c]))*scale + 0.5)
-			if idx < 0 {
-				idx = 0
-			}
-			if idx > levels {
-				idx = levels
-			}
-			out[base+v] = idx
-		}
-	}
-	return out
-}
-
 // dequantize reverses quantizeIndices, writing reinterleaved values to dst.
 func dequantize(indices []int, mins, maxs []float32, bitWidth, components int, dst []float32) {
 	levels := (1 << uint(bitWidth)) - 1
@@ -286,24 +249,6 @@ func dequantize(indices []int, mins, maxs []float32, bitWidth, components int, d
 			dst[v*components+c] = float32(float64(mins[c]) + float64(indices[base+v])*step)
 		}
 	}
-}
-
-// packBits packs indices into a byte slice at bitWidth bits per index.
-func packBits(indices []int, bitWidth int) []byte {
-	totalBits := len(indices) * bitWidth
-	out := make([]byte, (totalBits+7)/8)
-	bitPos := 0
-	for _, idx := range indices {
-		for b := 0; b < bitWidth; b++ {
-			if idx&(1<<uint(b)) != 0 {
-				bytePos := bitPos / 8
-				bitInByte := bitPos % 8
-				out[bytePos] |= 1 << uint(bitInByte)
-			}
-			bitPos++
-		}
-	}
-	return out
 }
 
 // unpackBits reverses packBits.
@@ -321,15 +266,6 @@ func unpackBits(packed []byte, count, bitWidth int) []int {
 			bitPos++
 		}
 		out[i] = v
-	}
-	return out
-}
-
-// subtractFields returns a new field equal to a - b (used for delta encoding).
-func subtractFields(a, b *Field) *Field {
-	out := New(a.Resolution, a.Components, a.Bounds)
-	for i := range out.Data {
-		out.Data[i] = a.Data[i] - b.Data[i]
 	}
 	return out
 }

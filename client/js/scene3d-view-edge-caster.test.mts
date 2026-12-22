@@ -40,7 +40,7 @@ function scene(api, kind, places, lights) {
   const meshes = kind === "mesh" ? places.map((at, i) => meshCaster("m" + i, at)) : [];
   const instanced = kind === "instanced" ? places.map((at, i) => instancedCaster("i" + i, at)) : [];
   const state = api.createSceneState({ scene: { materials: [{ id: "m", color: "#8de1ff" }], objects: meshes } }, { tier: "full" });
-  const bundle = api.createSceneRenderBundle(320, 180, "#000", CAMERA, api.sceneStateObjectsWithMaterials(state), [], [], [], lights, {}, 0, [], instanced, [], [], [], 0, false, { retainedGeometry: true });
+  const bundle = api.createSceneRenderBundle(320, 180, "#000", CAMERA, api.sceneStateObjectsWithMaterials(state), [], [], [], lights, {}, 0, [], instanced, [], [], [], 0, false, { retainedGeometry: true, objectBatches: false });
   return bundle;
 }
 

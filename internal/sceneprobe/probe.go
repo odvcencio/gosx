@@ -222,6 +222,9 @@ type Probe struct {
 
 	Controls string
 
+	DragToRotate                                                                                          bool
+	PickSignalNamespace, EventSignalNamespace, CursorOutputSignal, SelectionInputSignal, GizmoInputSignal string
+
 	Scene                                                                                                                                            *Probe
 	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                         bool
 	PostEffects, PostFX                                                                                                                              json.RawMessage
@@ -230,11 +233,13 @@ type Probe struct {
 	Scene3DBindings                                                                                                                                  json.RawMessage `json:"scene3dBindings"`
 	CSSUniforms                                                                                                                                      json.RawMessage `json:"cssUniforms"`
 	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                           bool
+	OffscreenWorker                                                                                                                                  bool
 	PreferWebGL                                                                                                                                      *bool
 	BackendCaps                                                                                                                                      *struct{ Capable []string }
 	Compression                                                                                                                                      Presence
 	ShaderWarmup                                                                                                                                     WarmupProbe // gate the opt-in warm-up and text atlas chunks
 	TextAtlases                                                                                                                                      Presence
+	XR                                                                                                                                               Presence // Props.XR gates the WebXR chunk
 	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes []Record
 	ComputeGraphs                                                                                                                                    []struct{ Enabled *bool }
 	Deformables                                                                                                                                      []struct{ Enabled *bool }
@@ -430,6 +435,12 @@ func (p *Probe) NeedsTextAtlases() bool {
 	return p != nil && (p.TextAtlases.Truthy || p.Scene.NeedsTextAtlases())
 }
 
+// NeedsXR reports whether the scene sets Props.XR, which
+// bootstrap-feature-scene3d-xr.js serves.
+func (p *Probe) NeedsXR() bool {
+	return p != nil && (p.XR.Truthy || p.Scene.NeedsXR())
+}
+
 // NeedsDepthFX reports whether the scene declares a decals or motionBlur post
 // effect in either accepted props shape. Those passes live in
 // bootstrap-feature-scene3d-depthfx.js. An effect entry that cannot be read as
@@ -535,6 +546,11 @@ func (p *Probe) NeedsWebGPUCrowd() bool {
 // bootstrap-feature-scene3d-control-forms.js.
 func (p *Probe) NeedsWaterSystems() bool {
 	return p != nil && (len(p.WaterSystems) > 0 || p.Scene.NeedsWaterSystems())
+}
+
+// NeedsOffscreenWorker reports whether the scene asks to render in a worker.
+func (p *Probe) NeedsOffscreenWorker() bool {
+	return p != nil && (p.OffscreenWorker || p.Scene.NeedsOffscreenWorker())
 }
 
 // NeedsRibbons reports whether the scene declares at least one ribbon, in
@@ -1090,4 +1106,24 @@ func (i *Items) UnmarshalJSON(raw []byte) error {
 	raw = bytes.TrimSpace(raw)
 	i.Any = len(raw) > 2 && raw[0] == '[' && len(bytes.TrimSpace(raw[1:len(raw)-1])) > 0
 	return nil
+}
+
+// NeedsSceneControls reports whether the scene mounts a camera controller. It
+// matches sceneUsesControls in client/runtime/scene3d/mount-parts.ts.
+func (p *Probe) NeedsSceneControls() bool {
+	if p == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Controls)) {
+	case "orbit", "first-person", "firstperson", "fps", "fly", "free", "free-camera":
+		return true
+	}
+	return p.ControlZoom || p.HasOptics() || p.Vessel != nil && p.Vessel.NodeID != ""
+}
+
+// NeedsSceneInput reports whether the props ask for picking, object drag or a
+// gizmo. A scene whose nodes alone are focusable loads the chunk from the mount.
+func (p *Probe) NeedsSceneInput() bool {
+	return p != nil && (p.DragToRotate || p.PickSignalNamespace != "" || p.EventSignalNamespace != "" ||
+		p.CursorOutputSignal != "" || p.SelectionInputSignal != "" || p.GizmoInputSignal != "")
 }

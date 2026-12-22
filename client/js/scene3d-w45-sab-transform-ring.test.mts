@@ -71,8 +71,9 @@ test("dirty writes coalesce to one GPU range and clean frames never call writeBu
   });
   assert.equal(writes.length, 1);
   assert.equal(writes[0]!.dstOffset, 4 * TRANSFORM_STRIDE_BYTES);
-  assert.equal(writes[0]!.dataOffset, 4 * TRANSFORM_STRIDE_BYTES);
-  assert.equal(writes[0]!.size, 11 * TRANSFORM_STRIDE_BYTES);
+  // A typed array's offset and size are counted in elements, not bytes.
+  assert.equal(writes[0]!.dataOffset, 4 * TRANSFORM_STRIDE_FLOATS);
+  assert.equal(writes[0]!.size, 11 * TRANSFORM_STRIDE_FLOATS);
   assert.ok(ArrayBuffer.isView(writes[0]!.data));
   assert.equal(writes[0]!.data.buffer, ring.buffer);
 
@@ -144,7 +145,7 @@ test("100,000 compact transforms pack and upload with exact dirty byte ranges", 
     sequence,
   });
   assert.equal(queueWrites.length, 1);
-  assert.equal(queueWrites[0]!.size, capacity * TRANSFORM_STRIDE_BYTES);
+  assert.equal(queueWrites[0]!.size, capacity * TRANSFORM_STRIDE_FLOATS);
   assert.equal(queueWrites[0]!.data.buffer, ring.buffer);
   const uploadedFloats = queueWrites[0]!.data as Float32Array;
   assert.equal(uploadedFloats[0], 0);
@@ -168,8 +169,8 @@ test("100,000 compact transforms pack and upload with exact dirty byte ranges", 
   });
   assert.equal(queueWrites.length, 2);
   assert.equal(queueWrites[1]!.dstOffset, dirtyStart * TRANSFORM_STRIDE_BYTES);
-  assert.equal(queueWrites[1]!.dataOffset, dirtyStart * TRANSFORM_STRIDE_BYTES);
-  assert.equal(queueWrites[1]!.size, dirtyCount * TRANSFORM_STRIDE_BYTES);
+  assert.equal(queueWrites[1]!.dataOffset, dirtyStart * TRANSFORM_STRIDE_FLOATS);
+  assert.equal(queueWrites[1]!.size, dirtyCount * TRANSFORM_STRIDE_FLOATS);
   assert.equal(ring.stats().bytesUploaded, (capacity + dirtyCount) * TRANSFORM_STRIDE_BYTES);
 });
 

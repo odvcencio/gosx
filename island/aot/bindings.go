@@ -64,9 +64,7 @@ func BuildBindings(u Unit) (BindingSet, error) {
 		}
 		if source.Kind == program.NodeElement {
 			binding.TagID = tagIDs[source.Tag]
-			for _, name := range source.Attributes {
-				binding.Attributes = append(binding.Attributes, name)
-			}
+			binding.Attributes = append(binding.Attributes, source.Attributes...)
 			for _, attr := range u.Program.Nodes[source.Nodes[0]].Attrs {
 				if attr.Kind == program.AttrEvent {
 					binding.Events = append(binding.Events, BindingEvent{Type: bindingEventType(attr.Name), Handler: handlerIDs[attr.Event]})

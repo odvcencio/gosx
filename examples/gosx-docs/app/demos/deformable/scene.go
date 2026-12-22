@@ -228,19 +228,6 @@ func MaterialButtonsForPreset(activeMaterial string) []MaterialPresetButton {
 	return buttons
 }
 
-func materialLabelForSlug(slug string) string {
-	switch slug {
-	case MaterialBacklitSilk:
-		return "Backlit Silk"
-	case MaterialHeavyWool:
-		return "Heavy Wool"
-	case MaterialBrushedAlloy:
-		return "Brushed Alloy"
-	default:
-		return "Velvet Sheen"
-	}
-}
-
 // LightingMoodIDs returns all canonical studio lighting mood slugs.
 func LightingMoodIDs() []string {
 	return []string{
@@ -291,24 +278,6 @@ func LightingButtonsForMood(activeMood string) []LightingMoodButton {
 		buttons[i].Active = buttons[i].Slug == active
 	}
 	return buttons
-}
-
-func lightingLabelForSlug(slug string) string {
-	switch slug {
-	case LightingChiaroscuro:
-		return "Chiaroscuro Golden"
-	case LightingCyberSilk:
-		return "Cyber-Silk Rim"
-	default:
-		return "Atelier Daylight"
-	}
-}
-
-func solverABLabelForMode(solverMode string) string {
-	if solverMode == "gd" {
-		return "Raw GD (stretchy baseline)"
-	}
-	return "Trained NeDO 100K (5.5e-5)"
 }
 
 func floatPtr(v float64) *float64 {
@@ -964,26 +933,6 @@ func solverLabel(model string) string {
 		return "classical GD"
 	default:
 		return modelFileName(model)
-	}
-}
-
-func modelSizeLabel(model string) string {
-	lower := modelFileName(model)
-	switch {
-	case lower == DefaultOptimizerModel:
-		return "677 KB · Q8"
-	case lower == LiteOptimizerModel:
-		return "93 KB · Q8"
-	case lower == "classical-gd":
-		return "0 KB (analytical)"
-	case strings.Contains(lower, "q8"):
-		return "123 KB · 100K A100 · 40× > PCG"
-	case strings.Contains(lower, "32"):
-		return "30 KB · 100K A100 · 32× > PCG"
-	case strings.Contains(lower, "96"):
-		return "~211 KB FP16"
-	default:
-		return "custom .mll"
 	}
 }
 

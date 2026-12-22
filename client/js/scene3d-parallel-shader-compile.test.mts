@@ -781,7 +781,7 @@ function pointsHarness(h) {
   });
   runSource(sourceBetween(webglSource, "function sceneSelenaUploadScalar", "// Degraded resolver used only"), h.context);
   runSource(sourceBetween(webglSource, "function scenePointsProgramInfo", "// Compile the instanced PBR vertex shader"), h.context);
-  runSource(sourceBetween(webglSource, "function failPointsAuthoredGLProgram", "function disposeComputeParticleSystemRecord"), h.context);
+  runSource(sourceBetween(webglSource, "function failPointsAuthoredGLProgram", "function drawPointsEntries("), h.context);
   runSource(sourceBetween(webglSource, "function drawPointsEntries(", "// Ensure the instanced PBR program"), h.context);
   runSource(sourceBetween(webglSource, "function sceneWebGLCachedUniformLocation", "function sceneWebGLSyncElioGraphs"), h.context);
   return {

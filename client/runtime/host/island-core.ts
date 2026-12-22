@@ -1,6 +1,7 @@
 // @ts-check
 // GoSX browser host: island-only core patching and lifecycle.
 declare function gosxBasePathURL(path: string): string;
+  declare function gosxRequest(input: any, init?: any): Promise<any>;
 
 // The four patch kinds an ahead-of-time island emits. The focus, caret,
 // boolean-attribute and URL rules are those of patch.ts. Kinds follow vm.PatchKind.
@@ -180,6 +181,10 @@ declare function gosxBasePathURL(path: string): string;
     }
     corePage.ready = false;
   }
+
+  // Forms and actions rely on this transport to send the csrf-token meta value.
+  // A full bootstrap that replaces the core keeps it.
+  corePage.request ||= gosxRequest;
 
   function coreActivate() {
     corePage.partialBootstrap = "islands";

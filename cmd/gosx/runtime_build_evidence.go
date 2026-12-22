@@ -272,10 +272,8 @@ func measuredRuntimeVariant(target runtimeBuildTarget, metrics ouroboros.AssetMe
 		shimMetrics.File = "wasm_exec.js"
 		shimMetrics.SourcePath = canonicalRuntimeBundleRoot + "/wasm_exec.js"
 	}
-	sourcePath := target.file
-	if !canonical {
-		sourcePath = metrics.SourcePath
-	} else {
+	sourcePath := metrics.SourcePath
+	if canonical {
 		sourcePath = canonicalRuntimeBundleRoot + "/" + target.file
 	}
 	return ouroboros.RuntimeArtifactVariant{

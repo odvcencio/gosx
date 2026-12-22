@@ -24,7 +24,7 @@ func checkFixtureInRealModule(t *testing.T, moduleName, fileName, source string)
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/" + moduleName + "\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/" + moduleName + "\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ component C(props: RowProps) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/promotedhopzero\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/promotedhopzero\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ component C(props: Props) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/promotedpropshopzero\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/promotedpropshopzero\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ component C(props: Props) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/unexportedpropshopzero\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/unexportedpropshopzero\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ component C(props: RowProps) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/promotedeachsourcehopzero\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/promotedeachsourcehopzero\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ component C(props: RowProps) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/unexportedeachsourcehopzero\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/unexportedeachsourcehopzero\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ component Matchup(props: MatchupProps) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/promotedspreadforwardhopzero\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/promotedspreadforwardhopzero\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +582,7 @@ component Matchup(props: MatchupProps) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	goMod := "module example.test/unexportedspreadforwardhopzero\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
+	goMod := "module example.test/unexportedspreadforwardhopzero\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}

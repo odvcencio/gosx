@@ -76,7 +76,7 @@ func runtimeMailboxFunc(this js.Value, args []js.Value) any {
 	if err != nil {
 		return jsError(err)
 	}
-	responsePayload := []byte{}
+	var responsePayload []byte
 	status := runtimewasm.MailboxStatusOK
 	switch header.Opcode {
 	case runtimewasm.MailboxOpcodeHandshake:

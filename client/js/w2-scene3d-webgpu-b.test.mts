@@ -368,7 +368,7 @@ test("F10: repeated built-in tone-mapping uploads use distinct parameter buffers
   assert.notEqual(used[0], used[1], "each occurrence binds its own parameter buffer");
   assert.equal(writes.find((w) => w.buf === used[0])!.data[0], 1);
   assert.equal(writes.find((w) => w.buf === used[1])!.data[0], 2);
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgpu");
   assert.match(webgpu, /"vignette:"\s*\+\s*i/);
   assert.match(webgpu, /"colorGrade:"\s*\+\s*i/);
   assert.match(webgpu, /"bloomComposite:"\s*\+\s*i/);

@@ -14,7 +14,14 @@ type FlagshipFrameGraphAPI = {
 };
 
 function runAliasedFrame(ctx: any): any {
-  return runAliasedFlagshipFrame(ctx);
+  const execution = runAliasedFlagshipFrame(ctx);
+  // The graph above only plans. The Selena post chain is what it places for
+  // real (selena-effect-wgpu.mts), so report what that chain allocated.
+  const chain = window.__gosx_scene3d_selena_effect_api?.selenaPostChainStats?.(ctx.owner);
+  if (chain && execution?.telemetry) {
+    Object.assign(execution.telemetry, { selenaPostChain: chain });
+  }
+  return execution;
 }
 
 if (typeof window !== "undefined") {

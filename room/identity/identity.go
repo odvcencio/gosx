@@ -291,8 +291,6 @@ func NormalizeCode(code string) string {
 	return b.String()
 }
 
-func displayCode(norm string) string { return norm[:codeLength/2] + "-" + norm[codeLength/2:] }
-
 // CreateInvite makes an invite for a group.
 func (s *Service) CreateInvite(spec InviteSpec) (Invite, error) {
 	if !validName(spec.Group) || (spec.Seat != "" && !validName(spec.Seat)) {

@@ -152,12 +152,7 @@ func (w *World) StateSnapshot() WorldState {
 				pts := make([]ContactPointState, cm.Count)
 				for i := 0; i < cm.Count; i++ {
 					p := cm.Points[i]
-					pts[i] = ContactPointState{
-						LocalA:         p.LocalA,
-						LocalB:         p.LocalB,
-						NormalImpulse:  p.NormalImpulse,
-						TangentImpulse: p.TangentImpulse,
-					}
+					pts[i] = ContactPointState(p)
 				}
 				state.Contacts = append(state.Contacts, ContactCacheState{A: k.a, B: k.b, Points: pts})
 			}
@@ -294,12 +289,7 @@ func (w *World) restoreContactCache(contacts []ContactCacheState) {
 		cm.Count = n
 		for i := 0; i < n; i++ {
 			p := entry.Points[i]
-			cm.Points[i] = cachedContactPoint{
-				LocalA:         p.LocalA,
-				LocalB:         p.LocalB,
-				NormalImpulse:  p.NormalImpulse,
-				TangentImpulse: p.TangentImpulse,
-			}
+			cm.Points[i] = cachedContactPoint(p)
 		}
 		cm.touchedStep = w.steps
 		w.contactCache[contactCacheKey{a: a, b: b}] = cm

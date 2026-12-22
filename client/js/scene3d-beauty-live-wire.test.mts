@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const stripTypeScriptTypes = (require("node:module") as any).stripTypeScriptTypes;
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -24,7 +25,7 @@ function loadDetector(): (bundle: any) => string[] {
 
 function loadDispatch(window: any): any {
   const context = vm.createContext({ window });
-  runSource(context, "client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts");
+  vm.runInContext(stripTypeScriptTypes(readWebGPULazyDispatchSource(), { mode: "strip" }), context);
   return context;
 }
 

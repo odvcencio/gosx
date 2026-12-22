@@ -353,6 +353,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
 				{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration")},
+				{"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")},
 			} {
 				if gates[entry.name] {
 					if err := mark(public(entry.path), "startup", "always", base); err != nil {

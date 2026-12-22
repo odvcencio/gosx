@@ -119,6 +119,7 @@ func TestDocumentContextRequiresRuntime(t *testing.T) {
 	if _, _, err := DocumentContext(context.Background()); err == nil {
 		t.Fatal("missing bootstrap accepted")
 	}
+	//lint:ignore SA1012 a nil context must be rejected
 	if _, _, err := DocumentContext(nil); err == nil {
 		t.Fatal("nil parent accepted")
 	}

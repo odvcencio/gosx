@@ -122,6 +122,57 @@ assert_tracked_mode "editor/intelligenceassets/assets/gotreesitter.wasm" 100644
 assert_tracked_mode "editor/intelligenceassets/assets/go.bin" 100644
 assert_tracked_mode "editor/intelligenceassets/assets/wasm_exec.js" 100644
 
+# Plans, specs, status reports and evidence stay out of the repository, and so
+# do files over 1 MB. A path on the allowlist, with its reason, is exempt.
+allowlist="$repo_root/scripts/repo-hygiene-allowlist.txt"
+allowed=""
+if [ -f "$allowlist" ]; then
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in ''|'#'*) continue ;; esac
+		path="${line%%[[:space:]]*}"
+		reason="${line#"$path"}"
+		case "$reason" in
+			*'#'*[a-zA-Z]*) ;;
+			*) fail "scripts/repo-hygiene-allowlist.txt: give a reason: $path  # why it must be tracked" ;;
+		esac
+		if [ -z "$(git -C "$repo_root" ls-files -- ":(top,literal)$path")" ]; then
+			fail "scripts/repo-hygiene-allowlist.txt: no tracked file $path; remove the line"
+		fi
+		allowed="$allowed$path
+"
+	done <"$allowlist"
+fi
+
+findings="$(git -C "$repo_root" -c core.quotePath=false ls-files --format='%(objectsize)%x09%(path)' -- ':(top)' |
+	ALLOWED="$allowed" awk -F '\t' '
+	BEGIN { n = split(ENVIRON["ALLOWED"], list, "\n"); for (i = 1; i <= n; i++) ok[list[i]] = 1 }
+	{
+		path = $2; lower = tolower(path)
+		if (path in ok) next
+		if ($1 + 0 > 1000000)
+			print path ": " $1 " bytes is over the 1000000-byte limit. Attach it to a release, or add it to scripts/repo-hygiene-allowlist.txt with a reason."
+		if (lower ~ /(^|\/)testdata\//) next
+		name = lower; sub(/.*\//, "", name)
+		why = ""
+		if (lower ~ /(^|\/)(evidence|plans|specs|reports|research|handoffs|roadmaps|superpowers|status-reports)\//)
+			why = "is in a folder for plans, reports or evidence"
+		else if (name ~ /\.(md|mdx|txt|pdf|docx)$/ && name ~ /(^|[-_.])(plan|spec|roadmap|status|report|handoff|research|evidence|receipt|postmortem)s?[-_.]/)
+			why = "is named like a plan, spec or status report"
+		else if (lower ~ /^(docs\/.*|[^\/]*)$/ && name ~ /20[0-9][0-9]-?[01][0-9]-?[0-3][0-9].*\.(md|json|txt|pdf)$/)
+			why = "is a dated report"
+		else if (lower ~ /^docs\/.*\.(log|csv|jsonl|pprof|patch|tar|gz|tgz|zip|zst)$/)
+			why = "is raw evidence, not a user guide"
+		if (why != "")
+			print path ": " why ". Put it in the pull request text or a release, not in the repository."
+	}')"
+if [ -n "$findings" ]; then
+	while IFS= read -r finding; do
+		fail "$finding"
+	done <<EOF
+$findings
+EOF
+fi
+
 if ! "${GO:-go}" run "$script_dir/check-repo-hygiene-manifest.go" --root "$repo_root"; then
 	fail "generated bootstrap manifest/artifact check failed"
 fi

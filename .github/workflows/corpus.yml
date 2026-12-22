@@ -29,11 +29,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out GoSX
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: false
@@ -44,11 +44,13 @@ jobs:
           TMPDIR: ${{ runner.temp }}
           CORPUS_BUDGET: '3000'
           CORPUS_REQUIRE_COMPLETE: '1'
+          # setup-go sets local; a consumer may require a newer Go than this repository.
+          GOTOOLCHAIN: auto
         run: scripts/corpus/run.sh -g "$GITHUB_WORKSPACE" -c gridiron-2000,cicada -b
 
       - name: Upload matrix and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: corpus-matrix
           path: ${{ runner.temp }}/gosx-corpus/*/

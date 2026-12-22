@@ -2744,13 +2744,14 @@
     return { response: response, result: result, redirected: redirected };
   }
 
-  async function submitForm(form: any, submitter?: any) {
+  // captured is the form as the on-demand loader read it at submit time.
+  async function submitForm(form: any, submitter?: any, captured?: any) {
     if (!form) return;
     const queue = window.__gosx && window.__gosx.editQueue;
     const queued = queue && form.hasAttribute(FORM_QUEUE_ATTR);
     if (!queued && pendingManagedForms.has(form)) return;
     // Serialize at enqueue: the queue sends this snapshot, not later edits.
-    const snapshot = serializeForm(form, submitter);
+    const snapshot = captured || serializeForm(form, submitter);
     // Hold the form from enqueue until this submission settles, so refresh
     // ticks and live regions cannot swap it while a queued edit waits. Holds
     // are counted per form: one settling submission must not release another.
@@ -4417,8 +4418,8 @@
     followForm(form, event.submitter || null);
   }
 
-  function followForm(form: any, submitter: any) {
-    submitForm(form, submitter).catch(function(err: any) {
+  function followForm(form: any, submitter: any, captured?: any) {
+    submitForm(form, submitter, captured).catch(function(err: any) {
       console.error("[gosx] form submit failed:", err);
       if (err && err.__gosxActionDispatched) {
         reportNavigationFailure("form action", err, {

@@ -162,7 +162,7 @@ func TestReportGPUBytes(t *testing.T) {
 				break
 			}
 		}
-		t.Log(fmt.Sprintf("%6d %12d %11d %7.3f", size, raw, bc, float64(raw)/float64(bc)))
+		t.Logf("%6d %12d %11d %7.3f", size, raw, bc, float64(raw)/float64(bc))
 	}
 }
 
@@ -201,8 +201,8 @@ func TestReportThroughput(t *testing.T) {
 			if workers == 1 {
 				label = "single"
 			}
-			t.Log(fmt.Sprintf("%-12s %-8s %8.3f %10.2f",
-				q, label, elapsed/float64(passes), pixels*float64(passes)/1e6/elapsed))
+			t.Logf("%-12s %-8s %8.3f %10.2f",
+				q, label, elapsed/float64(passes), pixels*float64(passes)/1e6/elapsed)
 		}
 	}
 }

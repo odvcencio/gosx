@@ -1429,13 +1429,6 @@ func intersectAABB(ray Ray, min, max Vector3) (RayHit, bool) {
 	return RayHit{Distance: t, Point: point, Normal: normalizeVector(normal)}, true
 }
 
-func rayHitIsCloser(candidate, current RayHit, currentOK bool, opts RaycastOptions) bool {
-	if opts.MaxDistance > 0 && candidate.Distance > opts.MaxDistance {
-		return false
-	}
-	return !currentOK || candidate.Distance < current.Distance
-}
-
 func boxBounds(width, height, depth float64) (Vector3, Vector3) {
 	width = positiveOr(width, 1)
 	height = positiveOr(height, 1)
@@ -1546,8 +1539,4 @@ func eulerAt(values []Euler, index int, fallback Euler) Euler {
 
 func multiplyVector(left, right Vector3) Vector3 {
 	return Vector3{X: float64(left.X * right.X), Y: float64(left.Y * right.Y), Z: float64(left.Z * right.Z)}
-}
-
-func divideVector(left, right Vector3) Vector3 {
-	return Vector3{X: left.X / right.X, Y: left.Y / right.Y, Z: left.Z / right.Z}
 }

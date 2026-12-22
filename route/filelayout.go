@@ -648,6 +648,8 @@ func scopeHTMLFragmentRoots(fragment, scopeID string) string {
 type htmlWalk struct {
 	attr  string // escaped scope ID, or "" to only measure
 	depth int
+	// low is the least depth since a caller last set it.
+	low int
 	// split: a tag or comment ran past the end of its piece.
 	split bool
 	// underflow: an end tag had no element to close.
@@ -747,6 +749,7 @@ func (w *htmlWalk) open(name string, selfClosing bool) {
 func (w *htmlWalk) close() {
 	if w.depth > 0 {
 		w.depth--
+		w.low = min(w.low, w.depth)
 	} else {
 		w.underflow = true
 	}

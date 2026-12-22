@@ -83,7 +83,7 @@ func parseBearerAuthorization(value string) (string, bool) {
 	}
 	scheme := value[:separator]
 	credential := trimOWS(value[separator:])
-	if credential == "" || strings.IndexAny(credential, " \t") >= 0 || !strings.EqualFold(scheme, "Bearer") {
+	if credential == "" || strings.ContainsAny(credential, " \t") || !strings.EqualFold(scheme, "Bearer") {
 		return "", false
 	}
 	if !validBearerToken(credential) {

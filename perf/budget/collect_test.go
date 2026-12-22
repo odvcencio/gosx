@@ -193,6 +193,7 @@ func TestCollectBaseSnapshotAndCancellation(t *testing.T) {
 	if _, err := testCollect(ctx, opts); err == nil {
 		t.Fatal("cancelled collection started")
 	}
+	//lint:ignore SA1012 a nil context must be rejected
 	if _, err := testCollect(nil, opts); err == nil {
 		t.Fatal("nil context accepted")
 	}

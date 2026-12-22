@@ -56,8 +56,9 @@ func TestSizeReportCountsColdStartRuntimeAssets(t *testing.T) {
 	if report.TotalBytes != int64(len("wasm")+len("islands")+len("exec")+len("standard-exec")+len("runtime")+len("feature-islands")+len("feature-engines")+len("scene")+len(runtimetest.ReadFile(t, "navigation-runtime.min.js")))+hostBytes {
 		t.Fatalf("unexpected total bytes: %#v", report)
 	}
-	if len(report.Assets) != 17 {
-		t.Fatalf("expected 17 assets, got %d", len(report.Assets))
+	// The eight files of build.json, the navigation runtime, and the scripts the host serves itself.
+	if want := 8 + 1 + len(runtimehost.ManagedRuntimeAssets()); len(report.Assets) != want {
+		t.Fatalf("expected %d assets, got %d", want, len(report.Assets))
 	}
 	profiles := map[string]sizeProfile{}
 	for _, profile := range report.Profiles {

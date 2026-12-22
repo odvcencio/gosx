@@ -1,0 +1,2 @@
+# Tracked files that check-repo-hygiene.sh would reject: path, then "# reason".
+editor/intelligenceassets/assets/gotreesitter.wasm  # embedded by the editor package, so go build needs it

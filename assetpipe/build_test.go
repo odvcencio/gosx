@@ -103,10 +103,8 @@ func writeSphere(t *testing.T, dir, name string, f sphereFixture) string {
 	nodes := []map[string]any{{"mesh": 0, "scale": []float64{4, 4, 4}, "name": "sphere"}}
 	roots := []int{0}
 	if f.joints > 0 {
-		var joints []int
 		for i := 0; i < f.joints; i++ {
 			nodes = append(nodes, map[string]any{"name": "bone"})
-			joints = append(joints, len(nodes)-1)
 			roots = append(roots, len(nodes)-1)
 		}
 		nodes[0]["skin"] = 0

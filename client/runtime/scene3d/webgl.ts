@@ -1977,13 +1977,19 @@
     if (!bundle || !resources || !Array.isArray(bundle.surfaces) || bundle.surfaces.length === 0) return;
     target = target || sceneWebGLRenderTarget(canvas, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-    gl.viewport(0, 0, target.width, target.height);
+    // A view target projects from its own camera into its own rectangle.
+    const eye = target.eye;
+    if (eye) {
+      bundle = Object.assign({}, bundle, { camera: eye.camera });
+      gl.viewport(eye.viewport.x, eye.viewport.y, eye.viewport.width, eye.viewport.height);
+    } else gl.viewport(0, 0, target.width, target.height);
     resources.stateCache.blendMode = "";
     resources.stateCache.depthMode = "";
     var surfaceBundle = Object.assign({}, bundle, { outputLinear: target.linear });
-    renderSceneWebGLSurfaces(gl, surfaceBundle, target, resources, "opaque");
-    renderSceneWebGLSurfaces(gl, surfaceBundle, target, resources, "alpha");
-    renderSceneWebGLSurfaces(gl, surfaceBundle, target, resources, "additive");
+    const surfaceSize = eye ? eye.viewport : target;
+    renderSceneWebGLSurfaces(gl, surfaceBundle, surfaceSize, resources, "opaque");
+    renderSceneWebGLSurfaces(gl, surfaceBundle, surfaceSize, resources, "alpha");
+    renderSceneWebGLSurfaces(gl, surfaceBundle, surfaceSize, resources, "additive");
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     resources.stateCache.blendMode = "";
@@ -3540,6 +3546,7 @@
     function drawFrame(frameMeta: any) {
       if (scenePBRWaterDrawUnavailable(gl, disposed, poolProgram, surfaceProgram)) return "pending";
       var target = sceneWebGLRenderTarget(canvas, frameMeta);
+      if (target.eye) gl.disable(gl.SCISSOR_TEST);
       var width = target.width, height = target.height;
       var aspect = canvas.width / Math.max(1, canvas.height);
       var liveEntry = (lastBundle && Array.isArray(lastBundle.waterSystems) && lastBundle.waterSystems[0]) || entry;
@@ -3549,7 +3556,7 @@
         : (sceneWebGLNow());
       var active = lifecycleActive && (frameMeta?.active !== false);
       var paused = lifecyclePaused || sceneBool(liveEntry.paused, false);
-      var clockFrame = sceneWaterAdvanceRendererClock(waterClock, nowMS, active, paused, waterClockOptions);
+      var clockFrame = sceneViewsWaterClock(target, waterClock, nowMS, active, paused, waterClockOptions);
 
       // Capture event payloads on every submitted display frame, but never
       // mutate the simulation unless the fixed clock produced a real tick.
@@ -3563,10 +3570,8 @@
       var stateTex = sim.currentStateTexture();
       if (!stateTex) return;
 
-      var camera = (lastBundle as any) && (lastBundle as any).camera;
+      var { camera, view, proj } = sceneViewsWaterCamera(frameMeta, target, lastBundle, aspect);
       var cam = sceneRenderCamera(camera);
-      var view = scenePBRViewMatrix(camera);
-      var proj = scenePBRProjectionMatrixForCamera(camera, aspect);
       var mvp = sceneMat4Multiply(proj, view);
       var cameraPos = [cam.x, cam.y, cam.z];
       var timeSec = ((sceneWebGLNow()) - causticsStart) / 1000;
@@ -3745,8 +3750,9 @@
         meshTextureReady = objectTextureSlotsReady[0] && objectTextureSlotsReady[1] && objectTextureSlotsReady[2];
       }
 
+      // The offscreen water passes above ran unclipped; a view's rectangle clips from here.
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-      gl.viewport(0, 0, width, height);
+      sceneViewsSetRect(gl, target, width, height);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.depthMask(true);
@@ -3861,10 +3867,25 @@
 
       var timerRecord = frameTimer.begin();
       try {
+        const views = !frameMeta?.renderTarget && sceneViewsFromMeta(frameMeta);
+        if (views) return drawViews(bundle, frameMeta, views);
         return drawFrame(frameMeta);
       } finally {
         frameTimer.end(timerRecord);
       }
+    }
+
+    // Water drawn on its own (no world renderer above it) walks the views itself.
+    function drawViews(bundle: any, frameMeta: any, views: any[]) {
+      const cull = sceneViewsCullCamera(views, bundle?.camera || lastBundle?.camera);
+      return sceneViewsKeepTarget(gl, () => {
+        let outcome: any = "submitted";
+        sceneViewsEach(views, (viewIndex) => {
+          const view = views[viewIndex];
+          outcome = drawFrame(Object.assign({}, frameMeta, { views, renderTarget: sceneViewsTarget(view, sceneViewsEye(view, cull.near, cull.far), viewIndex) }));
+        });
+        return outcome;
+      });
     }
 
     function setLifecycle(next: any) {
@@ -7202,8 +7223,7 @@
     const activeStaticPointEntries = new Set();
     const staticPointKeyedVBOs = new Map();
     const activeStaticPointKeys = new Set();
-    var computeParticleSystems = new Map();
-    var lastComputeParticleTimeSeconds: any = null;
+    const computeParticles = createSceneWebGLComputePoints(releaseStaticPointEntryBuffers);
     var softParticles = createSceneWebGLSoftParticles(gl), exposureGL = sceneWebGLPostfxAutoExposure(gl), motionHelpers = { attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer, instanced: { geometry: getInstancedGeometry, owner: instancedStreamOwner, prepare: scenePrepareInstancedTransforms, capacity: sceneInstancedAttributeCapacity, renderPass: scenePBRObjectRenderPass, bindPositions: bindInstancedVertexAttribute, upload: uploadInstancedStream, bindMatrices: bindInstanceMatrixAttributes, finish: finishRigidBatchMatrices } };
     var lastPreparedScene: any = null;
     var webglComputeParticleDrawStats = {
@@ -7422,9 +7442,10 @@
         pointsEntryBuffers.add(stream.buffer);
       }
       stream.epoch = instancedStreamEpoch;
-      const change = slot === "transforms" ? mesh?._gosxTransformChange : slot === "colors" ? mesh?._gosxColorChange : null;
+      // A change names instance rows of the stream it describes, not of a culled scratch copy of it.
+      const change = data?.buffer === (slot === "colors" ? mesh?._cpuCullScratchColors : mesh?._cpuCullScratchTransforms)?.buffer ? null : slot === "transforms" ? mesh?._gosxTransformChange : slot === "colors" ? mesh?._gosxColorChange : null;
       const sourceIdentity = slot === "transforms" ? mesh?.transforms : slot === "colors" ? mesh?.colors : data;
-      return webglUploadInstancedStream(gl, stream, data, activeLength, dirtyRanges, webglInstancedOwnedRevision(mesh, slot, data), uploadChangedInstancedStream, { sourceChange: change, sourceIdentity });
+      return webglUploadInstancedStream(gl, stream, data, activeLength, dirtyRanges, webglInstancedOwnedRevision(mesh, slot, data), uploadChangedInstancedStream, { sourceChange: change, sourceIdentity, stride: slot === "colors" ? 4 : 16 });
     }
     function webglInstancedOwnedRevision(mesh: any, slot: any, data: any): string | null {
       if (!mesh || !data || (slot !== "transforms" && slot !== "colors")) return null;
@@ -7635,8 +7656,11 @@
 
     // Dynamic path: used by compute particle systems whose backing
     // Float32Array is stable in identity but whose contents change every
-    // frame. buildComputePointsEntries attaches a stable per-record entry
+    // frame. sceneWebGLComputePointsEntries attaches a stable per-record entry
     // shell so entry[slot] persists across calls.
+    var pointsViewRepeat = false;
+    var viewsPageFov = 0; // the page camera's fov while drawing views
+
     function ensureDynamicPointsVBO(entry: any, slot: any, typedArray: any) {
       return sceneCachedBuffer(entry, typedArray, function() {
         var buf = gl.createBuffer();
@@ -7888,6 +7912,12 @@
         return "empty";
       }
 
+      // Several views (a headset's eyes) share one frame: everything that is
+      // chosen by camera is chosen by a camera that covers all of them.
+      const views = sceneViewsFromMeta(frameMeta);
+      viewsPageFov = views ? (views[0] as any).pageFov || sceneRenderCamera(bundle.camera).fov : 0;
+      if (views) bundle = Object.assign({}, bundle, { camera: sceneViewsCullCamera(views, bundle.camera) });
+
       const preparedScene = typeof prepareScene === "function"
         ? prepareScene(bundle, bundle.camera, viewport, lastPreparedScene as any, {
           mount: canvas && canvas.parentNode || null,
@@ -7910,7 +7940,9 @@
       postProcessor = programPreparation.postProcessor;
       if (!scenePBRFrameProgramsReady(gl, program)) return "pending";
 
-      return renderFrame(bundle, viewport, frameMeta, preparedScene);
+      if (views) return sceneViewsKeepTarget(gl, () => renderFrame(bundle, viewport, frameMeta, preparedScene, views));
+      sceneViewsPublishDropped(canvas, []);
+      return renderFrame(bundle, viewport, frameMeta, preparedScene, null);
     }
 
     // renderStaticShadowLayer fits and draws a directional light's static shadow layer, and says whether it drew one. The layer
@@ -7932,7 +7964,7 @@
       return slot.staticReady && layer._lastPassHash !== before ? 1 : 0;
     }
 
-    function renderFrame(bundle: any, viewport: any, frameMeta: any, preparedScene: any) {
+    function renderFrame(bundle: any, viewport: any, frameMeta: any, preparedScene: any, views: any[] | null) {
       // Optional browser-bench instrumentation brackets complete frame draws.
       resetWebGLRenderTruthStats();
       var perfEnabled = typeof window !== "undefined" && window.__gosx_scene3d_perf === true;
@@ -7968,7 +8000,7 @@
       // corners per cascade.
       sceneRenderCamera(bundle.camera, _frameCam);
       const cam = _frameCam;
-      const aspect = Math.max(0.0001, canvas.width / Math.max(1, canvas.height));
+      const aspect = views ? bundle.camera.aspect : Math.max(0.0001, canvas.width / Math.max(1, canvas.height));
       const viewMatrix = scenePBRViewMatrix(cam, scratchViewMatrix);
       const projMatrix = scenePBRProjectionMatrixForCamera(cam, aspect, scratchProjMatrix);
       sceneMat4MultiplyInto(scratchSelenaViewProjection, projMatrix, viewMatrix);
@@ -8098,14 +8130,15 @@
 
       var postEffects = Array.isArray(bundle.postEffects) ? bundle.postEffects : [];
       postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || hasPointsData || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
+      var hasTransmission = sceneTransmissionPresent(bundle);
+      var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
+      if (views) postEffects = sceneViewsKeepPost(canvas, bundle, postEffects, hasTransmission && transmissionSettings.screen);
       lastPostEffects = postEffects; selectiveBloom = sceneSpecularBloomRequested(postEffects);
       var authoredPostEffects = postEffects.length > 0;
       var postFXMaxPixels = typeof bundle.postFXMaxPixels === "number" ? bundle.postFXMaxPixels : 0;
-      var hasTransmission = sceneTransmissionPresent(bundle);
-      var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
-      transmissionSettings.screen = transmissionSettings.screen && hasTransmission;
+      transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !views;
       postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects);
-      const canvasFXAAFallback = scenePBRPostCanvasAntialiasFallback.has(gl) && postEffects.length === 0;
+      const canvasFXAAFallback = !views && scenePBRPostCanvasAntialiasFallback.has(gl) && postEffects.length === 0;
       if (canvasFXAAFallback) {
         postEffects = scenePBRCanvasFXAAEffects;
         postFXMaxPixels = canvas.width * canvas.height;
@@ -8141,11 +8174,41 @@
         postProcessor.resetTemporal();
       }
 
-      sceneWebGLSyncElioGraphs(gl, oceanResources, bundle, cam, textureCache, sceneSelenaFrameTime, false); sceneWebGLInitEngineTextures(textureCache); renderTarget = sceneReflectWebGLBegin(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, target: renderTarget, width: renderW, height: renderH });
+      sceneWebGLSyncElioGraphs(gl, oceanResources, bundle, cam, textureCache, sceneSelenaFrameTime, false); sceneWebGLInitEngineTextures(textureCache); 
+      // Planar and screen reflections copy a full-canvas capture, and soft particles sample its depth; views have neither.
+      if (!views) renderTarget = sceneReflectWebGLBegin(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, target: renderTarget, width: renderW, height: renderH });
       transmissionSettings.screen = transmissionResources.prepare(renderW, renderH, Boolean(renderTarget.hdrSupported), transmissionSettings);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer);
+      // Compute the lights+environment content hash ONCE per frame and
+      // reuse it across every scenePBRUploadLights call (main program,
+      // skinned program on switch, instanced program). The hash is ~13µs
+      // per call on typical fixtures; computing it 3× per frame was
+      // burning ~26µs of overhead relative to a single-shot hoist.
+      // Per-program dirty tracking is still preserved via the uniforms
+      // stamp — the shared hash just tells each call site whether the
+      // content changed since the last time THAT program was uploaded.
+      //
+      // Lives outside the `if (hasPBRData)` block below because
+      // drawInstancedMeshes also uses _frameLightsHash and must see a
+      // correct value even on scenes that have no PBR mesh data.
+      _frameLightsHash = scenePBRLightsHash(bundle.lights, bundle.environment);
+
+      const drawList = hasPBRData ? (preparedScene && preparedScene.pbrPasses
+        ? preparedScene.pbrPasses : buildPBRDrawList(bundle)) : null;
+      const materials = Array.isArray(bundle.materials) ? bundle.materials : [];
+      // Particle simulation steps once per frame; each view draws the same result.
+      var frameTimeSeconds = performance.now() / 1000;
+      const computePoints = sceneWebGLComputePointsEntries(computeParticles, bundle.computeParticles, frameTimeSeconds);
+      // The camera the frame was planned with; a view replaces it while it draws.
+      const near = cam.near, far = cam.far;
+      sceneViewsEach(views, (viewIndex) => {
+        pointsViewRepeat = viewIndex > 0;
+      if (views) {
+        renderTarget = sceneViewsBeginEye(views[viewIndex], viewIndex, near, far, viewMatrix, projMatrix, cam);
+        renderW = renderTarget.width; renderH = renderTarget.height;
+      }
+      const eye: any = renderTarget.eye;
       // Resize viewport to the render target (scaled when postfx caps are active).
-      gl.viewport(0, 0, renderW, renderH);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer); sceneViewsSetRect(gl, renderTarget, renderW, renderH);
 
       // Clear — "transparent" clears to fully transparent for alpha compositing.
       var implicitOutput = frameLinear && !authoredPostEffects;
@@ -8168,41 +8231,14 @@
         if (selectiveBloom) gl.clearBufferfv(gl.COLOR, 1, sceneZeroClear4);
       }
 
-      var skyState = "none";
-      if (bundle.environment && bundle.environment.sky && (frameMeta?.compositeOverWater !== true)) {
-        if (!skyResources.renderer) skyResources.renderer = createSceneSkyWebGLRenderer(gl, textureCache, selenaPlaceholderTexture);
-        skyState = skyResources.renderer ? skyResources.renderer.draw({ environment: bundle.environment, view: viewMatrix,
-          camera: cam, aspect: aspect, linear: frameLinear }) : "unavailable";
-      }
-      sceneCloudWebGLDraw(skyResources, gl, { environment: bundle.environment, meta: frameMeta, view: viewMatrix, camera: cam, aspect, linear: frameLinear, timeSeconds: performance.now()/1000 });
-      if (canvas.parentNode && canvas.parentNode.getAttribute("data-gosx-scene3d-sky") !== skyState) canvas.parentNode.setAttribute("data-gosx-scene3d-sky", skyState);
-
-      // Camera matrices were already computed above the shadow pass so CSM
-      // could build per-cascade frusta; `cam`, `viewMatrix`, `projMatrix`,
-      // and `aspect` are still in scope here.
-
-      // Compute the lights+environment content hash ONCE per frame and
-      // reuse it across every scenePBRUploadLights call (main program,
-      // skinned program on switch, instanced program). The hash is ~13µs
-      // per call on typical fixtures; computing it 3× per frame was
-      // burning ~26µs of overhead relative to a single-shot hoist.
-      // Per-program dirty tracking is still preserved via the uniforms
-      // stamp — the shared hash just tells each call site whether the
-      // content changed since the last time THAT program was uploaded.
-      //
-      // Lives outside the `if (hasPBRData)` block below because
-      // drawInstancedMeshes also uses _frameLightsHash and must see a
-      // correct value even on scenes that have no PBR mesh data.
-      _frameLightsHash = scenePBRLightsHash(bundle.lights, bundle.environment);
+      sceneViewsSymmetric(gl, renderTarget, renderW, renderH, () => sceneWebGLDrawSky(gl, skyResources, canvas, textureCache, selenaPlaceholderTexture,
+        bundle.environment, frameMeta, viewMatrix, renderTarget, cam, aspect, frameLinear));
 
       // Refresh the Selena context-injection state (cameraPos/sunDir/
       // sunColor/ambient) — also outside `if (hasPBRData)`, so scenes whose
       // meshes are ALL Selena-dressed still get live context.
       sceneSelenaFrameContextUpdate(cam, bundle, viewMatrix);
 
-      const drawList = hasPBRData ? (preparedScene && preparedScene.pbrPasses
-        ? preparedScene.pbrPasses : buildPBRDrawList(bundle)) : null;
-      const materials = Array.isArray(bundle.materials) ? bundle.materials : [];
       const viewProjMatrix = sceneMat4Multiply(projMatrix, viewMatrix, scratchSelenaViewProjection);
       // UBO synchronization also serves instanced, terrain, and crowd-only frames.
       bundle._gosxUBOFrameMeta = Object.assign({ exposure: uniforms._lastExposure, toneMapMode: uniforms._lastToneMapMode }, uniforms._uboEnv);
@@ -8221,10 +8257,10 @@
       } // end if (hasPBRData)
       const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
-      const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
+      const oceanReflection = views ? null : sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLDraw(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
-        meta: frameMeta, aspect, linear: frameLinear, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
+        meta: frameMeta, aspect, linear: frameLinear, reuseSimulation: viewIndex > 0, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
       // Shared water must be present in the opaque capture sampled by glass.
       scenePBRCompositePass(gl, frameMeta, renderTarget);
       // Crowds and translucent meshes select their own programs. Water and
@@ -8253,25 +8289,29 @@
         // PBR passes changed GL state without updating the legacy cache.
         lineResources.stateCache.blendMode = "";
         lineResources.stateCache.depthMode = "";
-        renderSceneWebGLWorldBundle(gl, scenePBRLineBundle(bundle, renderTarget, frameMeta), renderTarget, lineResources, { meshObjects: false });
+        // The legacy line and surface programs project from a camera too.
+        const lineBundle = scenePBRLineBundle(bundle, renderTarget, frameMeta);
+        sceneViewsDrawLines(gl, renderTarget, renderW, renderH, lineBundle, lineResources);
       }
 
       // Draw points entries (after meshes, before post-processing).
-      drawOverlayPass(gl, drawList, bundle, viewMatrix, projMatrix, materials, frameMeta); var frameTimeSeconds = performance.now() / 1000;
+      drawOverlayPass(gl, drawList, bundle, viewMatrix, projMatrix, materials, frameMeta); 
       activeStaticPointEntries.clear();
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
-      softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: canvas.clientHeight || renderH, program }); (window as any).__gosx_scene3d_splat_api?.drawWebGL?.(gl, { owner: gl, canvas, bundle, camera: cam, view: viewMatrix, proj: projMatrix, width: renderW, height: renderH, program, frameMeta }); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's; it skips an empty list and rebinds program
+      softParticles.beginFrame(views ? null : renderTarget, renderW, renderH); drawPointsEntries(gl, computePoints, bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: canvas.clientHeight && !eye ? canvas.clientHeight : sceneViewsRibbonFallback(canvas, eye, renderH, viewsPageFov, projMatrix), program }); (window as any).__gosx_scene3d_splat_api?.drawWebGL?.(gl, { owner: gl, canvas, bundle, camera: cam, view: viewMatrix, proj: projMatrix, width: renderW, height: renderH, program, frameMeta: sceneViewsRepeatMeta(frameMeta, viewIndex) }); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's; it skips an empty list and rebinds program
+      }); // every view
+
       publishWebGLComputeParticleDrawStats();
 
-      sceneReflectWebGLEnd(oceanResources, renderW, renderH);
+      if (!views) sceneReflectWebGLEnd(oceanResources, renderW, renderH);
 
       // Apply post-processing chain if active.
       if (usePostProcessing && postProcessor) {
         var velocityView = postProcessor.temporalMotion(bundle, motionHelpers);
         exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam);
-        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, meta: frameMeta, velocityView });
+        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {
@@ -8801,7 +8841,7 @@
             objectIsSkinned(obj) ||
             !obj.modelMatrix || !(sceneAffineDeterminant(obj.modelMatrix, 0) > 0.000001) ||
             scenePBRObjectRenderPass(obj, mat) !== "opaque" ||
-            sceneSelenaIsMaterial(mat) || scenePBRHasCustomHooks(mat) || sceneWebGLSelenaSurfaceHook(mat)) continue;
+            sceneSelenaIsMaterial(mat) || scenePBRHasCustomHooks(mat) || sceneWebGLSelenaSurfaceHook(mat) || window.__gosx_scene3d_rigid_batches === false) continue;
         let groups = rigidBatchRecords.get(obj.vertices);
         if (!groups) {
           groups = new Map();
@@ -9398,130 +9438,6 @@
       if (timeLoc != null && typeof frameTimeSeconds === "number") gl.uniform1f(timeLoc, frameTimeSeconds);
     }
 
-    function disposeComputeParticleSystemRecord(record: any) {
-      record?.system?.dispose?.();
-      if (record?.pointsEntry) { releaseStaticPointEntryBuffers(record.pointsEntry); record.pointsEntry = null; }
-    }
-
-    function syncComputeParticleSystems(entries: any) {
-      var activeIds = new Set();
-      var records = [];
-      var sourceEntries = Array.isArray(entries) ? entries : [];
-      for (var i = 0; i < sourceEntries.length; i++) {
-        var entry = sourceEntries[i];
-        if (!entry || typeof entry !== "object") continue;
-        var id = typeof entry.id === "string" && entry.id ? entry.id : ("scene-particles-" + i);
-        var signature = sceneComputeSystemSignature(entry);
-        activeIds.add(id);
-        var record = computeParticleSystems.get(id);
-        if (!record || record.signature !== signature) {
-          disposeComputeParticleSystemRecord(record);
-          record = {
-            signature: signature,
-            system: createSceneParticleSystem(null, entry),
-            sourceEntry: entry,
-            colorBuffer: null,
-          };
-          computeParticleSystems.set(id, record);
-        } else if (record.system) {
-          record.system.entry = entry;
-          record.sourceEntry = entry;
-        }
-        if (record && record.system) {
-          records.push(record);
-        }
-      }
-      for (const [id, record] of computeParticleSystems.entries()) {
-        if (!activeIds.has(id)) {
-          disposeComputeParticleSystemRecord(record);
-          computeParticleSystems.delete(id);
-        }
-      }
-      return records;
-    }
-
-    function buildComputePointsEntries(entries: any, timeSeconds: any) {
-      var currentTime = Number.isFinite(timeSeconds) ? timeSeconds : 0;
-      var deltaTime = (lastComputeParticleTimeSeconds as any) == null
-        ? 0
-        : Math.max(0, Math.min(0.1, currentTime - (lastComputeParticleTimeSeconds as any)));
-      lastComputeParticleTimeSeconds = currentTime;
-      var records = syncComputeParticleSystems(entries);
-      var pointsEntries = [];
-      for (var i = 0; i < records.length; i++) {
-        var record = records[i];
-        var system = record.system;
-        if (!system) continue;
-        system.update(deltaTime, currentTime);
-        if (!record.colorBuffer || record.colorBuffer.length !== system.count * 4) {
-          record.colorBuffer = new Float32Array(system.count * 4);
-        }
-        for (var pi = 0; pi < system.count; pi++) {
-          var rgbBase = pi * 3;
-          var rgbaBase = pi * 4;
-          record.colorBuffer[rgbaBase] = system.colors[rgbBase];
-          record.colorBuffer[rgbaBase + 1] = system.colors[rgbBase + 1];
-          record.colorBuffer[rgbaBase + 2] = system.colors[rgbBase + 2];
-          record.colorBuffer[rgbaBase + 3] = system.opacities[pi];
-        }
-        var material = system.entry && system.entry.material && typeof system.entry.material === "object"
-          ? system.entry.material
-          : {};
-        var emitter = system.entry && system.entry.emitter && typeof system.entry.emitter === "object"
-          ? system.entry.emitter
-          : {};
-        // Reuse the same synthetic entry object across frames. The
-        // dynamic VBO helper keys its persistent GL buffers off entry
-        // identity (_vboPos / _vboSizes / _vboColors on this object),
-        // so rebuilding a fresh object each frame would allocate a new
-        // buffer every tick and leak GPU memory. The record persists
-        // in computeParticleSystems for the lifetime of the system;
-        // stashing the entry on it gives us a stable handle.
-        if (!record.pointsEntry) {
-          record.pointsEntry = { _dynamic: true };
-        }
-        var computeEntry = record.pointsEntry;
-        var sourceEntry = record.sourceEntry && typeof record.sourceEntry === "object"
-          ? record.sourceEntry
-          : (system.entry && typeof system.entry === "object" ? system.entry : {});
-        computeEntry.id = sourceEntry.id ? sourceEntry.id : ("scene-compute-points-" + i);
-        computeEntry.count = system.count;
-        computeEntry.color = typeof material.color === "string" ? material.color : "#ffffff";
-        computeEntry.style = material.style;
-        computeEntry.size = sceneNumber(material.size, 1);
-        computeEntry.opacity = 1;
-        computeEntry.blendMode = material.blendMode;
-        computeEntry.attenuation = !!material.attenuation;
-        // Screen-space floor/cap for the synthetic points entry. Attenuation
-        // sweeps a sprite's projected size as particles move, and a sprite
-        // that dips under a pixel winks frame to frame; the floor is what
-        // stops that scintillation without giving up the depth cue.
-        computeEntry.minPixelSize = sceneNumber(material.minPixelSize, 0);
-        computeEntry.maxPixelSize = sceneNumber(material.maxPixelSize, 0);
-        computeEntry.softDistance = sceneNumber(material.softDistance, 0);
-        computeEntry.customVertex = typeof sourceEntry.renderVertex === "string" ? sourceEntry.renderVertex : "";
-        computeEntry.customFragment = typeof sourceEntry.renderFragment === "string" ? sourceEntry.renderFragment : "";
-        computeEntry.customUniforms = sourceEntry.renderUniforms && typeof sourceEntry.renderUniforms === "object"
-          ? sourceEntry.renderUniforms
-          : null;
-        computeEntry.renderShaderLayout = sourceEntry.renderShaderLayout && typeof sourceEntry.renderShaderLayout === "object"
-          ? sourceEntry.renderShaderLayout
-          : null;
-        Object.assign(computeEntry, {_computeParticlesSynthetic: true, parentMatrix: sourceEntry.parentMatrix || null});
-        // Model-matrix transform from the emitter: position, rotation, spin.
-        // Particles are stored in LOCAL space so the renderer's model matrix
-        // applies position + rotation + time-based spin uniformly.
-        for (const k of ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "spinX", "spinY", "spinZ"]) {
-          computeEntry[k] = sceneNumber(emitter[k], 0);
-        }
-        computeEntry._cachedPos = system.positions;
-        computeEntry._cachedSizes = system.sizes;
-        computeEntry._cachedColors = record.colorBuffer;
-        pointsEntries.push(computeEntry);
-      }
-      return pointsEntries;
-    }
-
     // Draw all points entries from the render bundle.
     function drawPointsEntries(gl: any, pointsArray: any, environment: any, viewMatrix: any, projMatrix: any, timeSeconds: any, renderH: any) {
 
@@ -9613,7 +9529,9 @@
         sceneWebGLCachePointArrays(entry, count);
         if (!entry._cachedPos) continue;
         const bindPtAttr = (slot: string, srcKey: string, loc: number, sz: number, data: any) => {
-          var b = entry._dynamic ? ensureDynamicPointsVBO(entry, slot, data) : ensureStaticPointVBO(entry, slot, srcKey, data);
+          // A later view of the same frame draws what the first one uploaded.
+          const uploaded = entry._gosxViewVBO || (entry._gosxViewVBO = {});
+          var b = entry._dynamic ? (pointsViewRepeat && uploaded[slot]) || (uploaded[slot] = ensureDynamicPointsVBO(entry, slot, data)) : ensureStaticPointVBO(entry, slot, srcKey, data);
           gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
         };
         const setPtOpt = (has: boolean, uName: string, slot: string, srcKey: string, loc: number, sz: number, data: any, defVal: () => void) => {
@@ -9698,7 +9616,7 @@
 
     function drawInstancedMeshes(gl: any, bundle: any, viewMatrix: any, projMatrix: any, renderPass: any) {
       var meshes = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
-      if (meshes.length === 0) {
+      if (!sceneWebGLAnyInstanced(meshes, bundle.materials || [], renderPass, overlayOnly)) {
         if (renderPass === "additive") retireInstancedStreams();
         return;
       }
@@ -9721,7 +9639,7 @@
 
       for (var i = 0; i < meshes.length; i++) {
         var mesh = meshes[i];
-        if (!mesh.transforms) continue;
+        if (!mesh.transforms || mesh.viewCulled) continue;
         var instanceCount = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0));
         if (instanceCount <= 0) continue;
         var geom = getInstancedGeometry(mesh);
@@ -9831,9 +9749,7 @@
       sceneWebGLSafeDisposeTurbo(gl); disposeCrowdResources(); sceneDisposeJointPalette(gl);
       const safeDispose = (fn: any) => { if (typeof fn === "function") { try { fn(); } catch (_e) {} } };
       for (const k of ["uv1", "color0"]) safeDispose(() => window.__gosx_scene3d_asset_ext[k]?.dispose?.(gl));
-      for (const record of computeParticleSystems.values()) disposeComputeParticleSystemRecord(record);
-      computeParticleSystems.clear();
-      lastComputeParticleTimeSeconds = null;
+      computeParticles.dispose();
       textureCache._gosxGeneration.disposed = true; textureCache._gosxGeneration.onResourceReady();
       for (const record of textureCache.values()) {
         if (record) { record.disposed = true; if (typeof scenePBRRevokeBasisFallbackURL === "function") scenePBRRevokeBasisFallbackURL(record); if (record.image) record.image.onload = record.image.onerror = null; if (record.texture) gl.deleteTexture(record.texture); }
@@ -9990,6 +9906,8 @@
         antialias,
         depth: true,
         powerPreference: caps.lowPower || caps.tier === "constrained" ? "low-power" : "high-performance",
+        // Made for the headset's GPU from the start, so entering XR never has to lose the context.
+        ...(props?.xr ? { xrCompatible: true } : null),
       });
       if (gl && scenePBRCanvasAntialias(props, caps, true)) (antialias ? scenePBRMultisampleCanvas : scenePBRPostCanvasAntialiasFallback).add(gl);
       return gl;
@@ -10288,7 +10206,7 @@
     if (match && !sc.full && stream.changeRevision === sc.revision) return stream.buffer;
     if (match && !sc.full && stream.changeRevision === sc.baseRevision) {
       gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer);
-      for (let i = 0; i + 1 < sc.ranges.length; i += 2) { const s = clamp(Math.floor(sc.ranges[i])), e = Math.max(s, Math.min(len, Math.floor(sc.ranges[i + 1]))); if (e > s) sceneWebGLStreamSubData(gl, s * data.BYTES_PER_ELEMENT, data, s, e - s); }
+      for (let i = 0, w = sourceOpt?.stride || 16; i + 1 < sc.ranges.length; i += 2) { const s = clamp(Math.floor(sc.ranges[i]) * w), e = Math.max(s, Math.min(len, Math.floor(sc.ranges[i + 1]) * w)); if (e > s) sceneWebGLStreamSubData(gl, s * data.BYTES_PER_ELEMENT, data, s, e - s); }
       stream.changeRevision = sc.revision; stream.ownedRev = null; stream.snapshot = null; return stream.buffer;
     }
     if (ownedRev && !dirtyRanges && !resized && stream.ownedRev === ownedRev && stream.ownedData === data && stream.ownedLen === len) return stream.buffer;

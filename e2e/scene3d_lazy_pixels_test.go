@@ -426,10 +426,11 @@ SelenaSurface selenaSurface(SelenaSurfaceGeo selenaGeo) {
 // TestScene3DLazyFeaturesOnWebGPU runs each optional feature on its own. A fault
 // in one makes the renderer fall back to WebGL2, and another feature in the same
 // scene can hide it. Each must also change the picture: a pass that runs can
-// still draw nothing.
+// still draw nothing. The visibility buffer is the exception: it replaces how
+// surfaces are drawn and must look like forward drawing.
 func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 	root := e2eRepoRoot(t)
-	shoot := func(t *testing.T, key, pass string, config any) image.Image {
+	shoot := func(t *testing.T, key, pass string, config any, init ...string) image.Image {
 		props := baseLazySceneProps(t, "webgpu")
 		sceneIR, environment := lazySceneEnvironment(t, props)
 		for _, other := range []string{"volumetricFog", "elioVFX", "hairSSS", "areaLights"} {
@@ -441,7 +442,7 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 		if key != "" {
 			environment[key] = config
 		}
-		browser := renderUpgradeBrowser(t, "webgpu", 320, 240, recordPassLabels)
+		browser := renderUpgradeBrowser(t, "webgpu", 320, 240, recordPassLabels+strings.Join(init, ""))
 		browser.navigate(t, renderUpgradeServer(t, root, renderUpgradePage(t, "lazy-feature", 320, 240, props))+"/")
 		if pass != "" {
 			requirePass(t, browser, pass)
@@ -475,7 +476,6 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 		{"area-light-facing-away", "areaLights", "gosx-hair-sss-ltc-area-lights", areaLight(scene.Vector3{X: -0.75, Y: 1.55, Z: 2.5}), true},
 		{"particles", "elioVFX", "gosx-elio-vfx-render-pass", map[string]any{"enabled": true, "maxParticles": 512, "emitCount": 48}, false},
 		{"temporal-upscaling", "taau", "gosx-taau-rcas", map[string]any{"enabled": true, "renderScale": 0.67}, false},
-		{"visibility-buffer", "visBuffer", "gosx-visbuffer-deferred-pbr", enabled, false},
 		// Nothing in this scene receives a cast shadow, so only the pass is checked.
 		{"virtual-shadow-maps", "vsm", "gosx-vsm-dirty-pages-raster", enabled, true},
 	} {
@@ -488,4 +488,34 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 			}
 		})
 	}
+	// Matching the forward image proves nothing by itself: forward drawing
+	// left on screen matches too. So paint the visibility buffer's shading
+	// output magenta and require the picture to show it.
+	t.Run("visibility-buffer", func(t *testing.T) {
+		const pass = "gosx-visbuffer-deferred-pbr"
+		total := plain.Bounds().Dx() * plain.Bounds().Dy()
+		differs := differingPixels(plain, shoot(t, "visBuffer", pass, enabled), 14)
+		painted := differingPixels(plain, shoot(t, "visBuffer", pass, enabled, paintVisBufferShading), 14)
+		t.Logf("%d pixels differ; %d come from the visibility buffer", differs, painted)
+		if differs > total/100 {
+			t.Errorf("%d of %d pixels differ from forward drawing", differs, total)
+		}
+		// The only opaque mesh is a sphere with a radius near 30 pixels, about
+		// 2800 pixels; the glass panel and the background stay forward.
+		if painted < 2300 || painted > 3400 {
+			t.Errorf("the visibility buffer draws %d of %d pixels, want the opaque sphere", painted, total)
+		}
+	})
 }
+
+const paintVisBufferShading = `
+	{
+		const create = GPUDevice.prototype.createShaderModule;
+		GPUDevice.prototype.createShaderModule = function(descriptor) {
+			if (descriptor.code.includes("fn vbShade(")) {
+				descriptor = Object.assign({}, descriptor, { code: descriptor.code.replace("vec4f(hdr, 1.0)", "vec4f(1.0, 0.0, 1.0, 1.0)") });
+			}
+			return create.call(this, descriptor);
+		};
+	}
+`

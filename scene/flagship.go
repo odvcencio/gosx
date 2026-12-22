@@ -139,7 +139,7 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 		props.Environment.VSM = nil
 	}
 	if config.EnablePlanarMirror {
-		props.Environment.PlanarReflector = &PlanarReflectorConfig{Enabled: true, BlurPasses: 2, Roughness: 0.08}
+		props.Environment.PlanarReflector = &PlanarReflectorConfig{Enabled: true, MirrorNode: "__gosx_flagship_mirror_floor", BlurPasses: 2, Roughness: 0.08}
 	} else {
 		props.Environment.PlanarReflector = nil
 	}
@@ -200,8 +200,8 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 		props.Graph.Nodes = removeFlagshipMirror(props.Graph.Nodes)
 		props.Graph.Nodes = append(props.Graph.Nodes, Mesh{
 			ID: "__gosx_flagship_mirror_floor", Geometry: PlaneGeometry{Width: 8, Height: 8},
-			Material: StandardMaterial{Color: "#AEB8C5", Roughness: 0.08, Metalness: 0.78, Clearcoat: 0.9, ClearcoatRoughness: 0.04},
-			Position: Vec3(0, 0.003, 0), Rotation: Rotate(-math.Pi/2, 0, 0),
+			Material:      StandardMaterial{Color: "#AEB8C5", Roughness: 0.08, Metalness: 0.78, Clearcoat: 0.9, ClearcoatRoughness: 0.04},
+			Position:      Vec3(0, 0.003, 0),
 			ReceiveShadow: true, PlanarReflection: Bool(true),
 		})
 	} else {

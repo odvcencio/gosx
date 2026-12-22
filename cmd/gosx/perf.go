@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/perf"
+	"m31labs.dev/gosx/perf/bench"
 )
 
 func cmdPerf() {
@@ -224,6 +225,13 @@ func cmdPerfCompare() {
 		fatal("usage: gosx perf compare <baseline.json> <candidate.json> [--threshold N] [--json]")
 	}
 
+	// Reports of GoSX's own benchmarks (make bench) have their own table. A
+	// timing in them never fails a command, so --threshold does not apply.
+	if bench.IsReportFile(fs.Arg(0)) {
+		compareBenchReports(fs.Arg(0), fs.Arg(1), *jsonOut)
+		return
+	}
+
 	baseline, err := perf.LoadReport(fs.Arg(0))
 	if err != nil {
 		fatal("gosx perf compare: load baseline: %v", err)
@@ -248,6 +256,27 @@ func cmdPerfCompare() {
 	if perf.AnyRegression(cmp, *threshold) {
 		os.Exit(1)
 	}
+}
+
+// compareBenchReports prints before, after and change for two benchmark reports.
+func compareBenchReports(beforePath, afterPath string, jsonOut bool) {
+	before, err := bench.Load(beforePath)
+	if err != nil {
+		fatal("gosx perf compare: load baseline: %v", err)
+	}
+	after, err := bench.Load(afterPath)
+	if err != nil {
+		fatal("gosx perf compare: load candidate: %v", err)
+	}
+	if !jsonOut {
+		bench.WriteComparison(os.Stdout, before, after)
+		return
+	}
+	data, err := json.MarshalIndent(bench.Compare(before, after), "", "  ")
+	if err != nil {
+		fatal("gosx perf compare: json: %v", err)
+	}
+	fmt.Println(string(data))
 }
 
 // cmdPerfBudget implements `gosx perf budget report.json budget.json`.
