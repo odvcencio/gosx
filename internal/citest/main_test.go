@@ -300,20 +300,17 @@ func TestBrowserShardsCoverRepositoryE2ETests(t *testing.T) {
 	if len(names) < 20 {
 		t.Fatalf("found only %d e2e tests; discovery is broken", len(names))
 	}
-	shards, err := splitBrowserTests(names)
+	shards, night, err := e2eSuite.split(names)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(shards) != 3 {
-		t.Fatalf("got %d browser shards, want 3", len(shards))
+	if len(shards) != 3 || len(night) != 2 {
+		t.Fatalf("got %d pull request and %d nightly browser shards, want 3 and 2", len(shards), len(night))
 	}
 	seen := make(map[string]int)
-	for index, shard := range shards {
+	for _, shard := range append(shards, night...) {
 		for _, name := range shard {
 			seen[name]++
-			if seen[name] > 1 {
-				t.Fatalf("%s runs in more than one browser shard (again in %d)", name, index)
-			}
 		}
 	}
 	for _, name := range names {
@@ -342,7 +339,7 @@ func TestCLIShardPinsNameCurrentTests(t *testing.T) {
 }
 
 func TestPinnedShardsSpreadHeavyTests(t *testing.T) {
-	for _, layout := range []shardLayout{cliLayout, browserLayout} {
+	for _, layout := range []shardLayout{cliLayout, browserLayout, browserNightlyLayout} {
 		used := make(map[int]int)
 		for _, shard := range layout.pins {
 			used[shard]++
