@@ -29,7 +29,7 @@ const {
   flushSceneInitialFrameBoundary,
 } = require("./runtime-test-harness.ts");
 
-function staticManifest(props = {}) {
+function staticManifest(props: object = {}) {
   return {
     engines: [
       {
@@ -51,7 +51,7 @@ function staticManifest(props = {}) {
   };
 }
 
-async function mountStaticScene(options = {}, props = {}) {
+async function mountStaticScene(options: object = {}, props: object = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-frame-hook-root";
   const env = createContext({ elements: [mount], manifest: staticManifest(props), ...options });
@@ -114,13 +114,13 @@ test("a slow software frame pauses drawing, not the engine's frame hook", async 
     requireWebGL: true,
     scene: { objects: [{ id: "still", kind: "box", width: 1, height: 1, depth: 1, color: "#8de1ff" }] },
   });
-  const deltas = [];
-  handle.setFrameHook(function(now, delta) {
+  const deltas: number[] = [];
+  handle.setFrameHook(function(_now: number, delta: number) {
     deltas.push(delta);
     return 0;
   });
   const drawn = () => handle.getFrameStats().completeFrames;
-  const frame = async (ms) => {
+  const frame = async (ms: number) => {
     clock = ms;
     raf.flush(ms);
     await flushAsyncWork();
