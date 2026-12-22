@@ -2,6 +2,7 @@ package lsp
 
 import (
 	goparser "go/parser"
+	"go/scanner"
 	"go/token"
 	"sort"
 	"strconv"
@@ -22,7 +23,9 @@ type shadow struct {
 	attrs []shadowAttr
 	// builtins are <Each> and <If> tag names, which emit no identifier.
 	builtins []shadowAttr
-	broken   bool // the .gsx source has a syntax error
+	// eachNames are the offsets of <Each as="..."> bindings.
+	eachNames []int
+	broken    bool // the .gsx source has a syntax error
 }
 
 type shadowSegment struct{ gen, src, n int }
@@ -309,6 +312,7 @@ func (w *shadowWriter) builtin(name *gotreesitter.Node, tag string) {
 // each gives <Each as="item" index="i"> real loop variables.
 func (w *shadowWriter) each(n *gotreesitter.Node, attrs []*gotreesitter.Node) bool {
 	var of, as, index *gotreesitter.Node
+	var rest []*gotreesitter.Node // such as fallback
 	for _, attr := range attrs {
 		if name := w.field(attr, "name"); name != nil {
 			switch w.text(name) {
@@ -318,6 +322,8 @@ func (w *shadowWriter) each(n *gotreesitter.Node, attrs []*gotreesitter.Node) bo
 				as = w.field(attr, "value")
 			case "index":
 				index = w.field(attr, "value")
+			default:
+				rest = append(rest, w.field(attr, "value"))
 			}
 		}
 	}
@@ -331,7 +337,15 @@ func (w *shadowWriter) each(n *gotreesitter.Node, attrs []*gotreesitter.Node) bo
 		w.copy(int(value.StartByte())+1, int(value.EndByte())-1)
 		return true
 	}
-	w.raw(shadowCall + "(func() { for ")
+	w.raw(shadowCall + "(func() { ")
+	if len(rest) > 0 {
+		w.raw(shadowCall + "(")
+		for _, value := range rest {
+			w.attrValue(value)
+		}
+		w.raw("); ")
+	}
+	w.raw("for ")
 	if !binding(index) {
 		w.raw("_")
 	}
@@ -346,7 +360,16 @@ func (w *shadowWriter) each(n *gotreesitter.Node, attrs []*gotreesitter.Node) bo
 		w.out.Reset()
 		w.out.WriteString(code[:len(code)-2])
 	}
-	w.raw(") { " + shadowCall + "(")
+	w.raw(") { ")
+	if as.EndByte()-as.StartByte() >= 3 {
+		// The renderer also binds <as>Key, for maps.
+		key := string(w.src[as.StartByte()+1:as.EndByte()-1]) + "Key"
+		if token.IsIdentifier(key) {
+			w.raw("var " + key + " any; _ = " + key + "; ")
+			w.sh.eachNames = append(w.sh.eachNames, w.base+int(as.StartByte())+1)
+		}
+	}
+	w.raw(shadowCall + "(")
 	w.children(n)
 	w.raw(") } })")
 	return true
@@ -375,6 +398,12 @@ func (w *shadowWriter) rawExpression(start, end int) {
 	}
 	start, end = start+1, end-1
 	if start >= end || strings.TrimSpace(string(w.src[start:end])) == "" {
+		return
+	}
+	// Copy only the expression. A line break or comment after it would end the
+	// statement the Go form puts it in.
+	start, end = trimExpression(w.src, start, end)
+	if start >= end {
 		return
 	}
 	inner := string(w.src[start:end])
@@ -423,6 +452,37 @@ func (w *shadowWriter) rawExpression(start, end int) {
 	}
 	w.out.WriteString(sub.out.String())
 	w.raw(", ")
+}
+
+// trimExpression narrows src[start:end] to its first through last Go token.
+func trimExpression(src []byte, start, end int) (int, int) {
+	fset := token.NewFileSet()
+	file := fset.AddFile("", -1, end-start)
+	var s scanner.Scanner
+	s.Init(file, src[start:end], nil, 0)
+	first, last := -1, 0
+	for {
+		pos, tok, literal := s.Scan()
+		if tok == token.EOF {
+			break
+		}
+		if tok == token.SEMICOLON && literal == "\n" {
+			continue
+		}
+		offset := file.Offset(pos)
+		if first < 0 {
+			first = offset
+		}
+		n := len(literal)
+		if n == 0 {
+			n = len(tok.String())
+		}
+		last = offset + n
+	}
+	if first < 0 {
+		return start, start
+	}
+	return start + first, min(start+last, end)
 }
 
 func isComponentTag(tag string) bool {

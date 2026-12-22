@@ -57,6 +57,10 @@ func (s *server) initializeWorkspace(raw json.RawMessage) {
 	if len(roots) == 0 {
 		add(params.RootPath)
 	}
+	// A rename has to see the whole module, also when a subfolder is open.
+	for i, root := range roots {
+		roots[i] = findModuleDir(filepath.Join(root, "x"))
+	}
 	s.watchFiles = params.Capabilities.Workspace.DidChangeWatchedFiles.DynamicRegistration
 	s.workDoneProgress = params.Capabilities.Window.WorkDoneProgress
 	s.progressDelay = 500 * time.Millisecond
@@ -167,7 +171,7 @@ func (s *server) runIndexed(req request, path string, force bool, run func(*wsIn
 			cancel()
 			if edit, ok := result.(*workspaceEdit); ok && edit != nil {
 				for uri := range edit.Changes {
-					if s.docVersions[uri] != versions[uri] {
+					if documentChanged(s.docVersions, versions, uri) {
 						return s.respondError(req.ID, codeContentModified, "cannot rename: a document changed, try again")
 					}
 				}
@@ -183,6 +187,20 @@ func (s *server) runIndexed(req request, path string, force bool, run func(*wsIn
 		}
 	}()
 	return nil
+}
+
+// documentChanged reports whether the document that uri names changed between
+// two version maps. Clients escape paths differently, so compare paths.
+func documentChanged(now, was map[string]int, uri string) bool {
+	path := filepath.Clean(URIToPath(uri))
+	for _, versions := range []map[string]int{now, was} {
+		for other := range versions {
+			if filepath.Clean(URIToPath(other)) == path && now[other] != was[other] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // cancelRequest answers a cancelled request at once; its goroutine stops at
