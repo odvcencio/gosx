@@ -131,6 +131,7 @@ func (b *MemoryBackplane) Publish(ctx context.Context, channel string, env Envel
 	return nil
 }
 
+// Subscribe delivers the channel's messages to sink until the subscription closes.
 func (b *MemoryBackplane) Subscribe(ctx context.Context, channel string, sink Sink) (Subscription, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -144,6 +145,7 @@ func (b *MemoryBackplane) Subscribe(ctx context.Context, channel string, sink Si
 	return s, nil
 }
 
+// Put stores entry unless the stored version of the same key is as new or newer.
 func (b *MemoryBackplane) Put(ctx context.Context, channel string, entry Entry) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -162,6 +164,7 @@ func (b *MemoryBackplane) Put(ctx context.Context, channel string, entry Entry) 
 	return nil
 }
 
+// Entries returns the values stored for channel, in no fixed order.
 func (b *MemoryBackplane) Entries(ctx context.Context, channel string) ([]Entry, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -175,6 +178,7 @@ func (b *MemoryBackplane) Entries(ctx context.Context, channel string) ([]Entry,
 	return out, nil
 }
 
+// PutPresence replaces the members that node has on channel until ttl passes.
 func (b *MemoryBackplane) PutPresence(ctx context.Context, channel, node string, members []ClientInfo, ttl time.Duration) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -188,6 +192,7 @@ func (b *MemoryBackplane) PutPresence(ctx context.Context, channel, node string,
 	return nil
 }
 
+// DeletePresence removes the members that node has on channel.
 func (b *MemoryBackplane) DeletePresence(ctx context.Context, channel, node string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -198,6 +203,7 @@ func (b *MemoryBackplane) DeletePresence(ctx context.Context, channel, node stri
 	return nil
 }
 
+// Presence returns the members of channel, node by node.
 func (b *MemoryBackplane) Presence(ctx context.Context, channel string) ([]NodePresence, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

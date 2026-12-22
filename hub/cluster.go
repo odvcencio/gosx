@@ -19,8 +19,11 @@ import (
 var ErrBackplaneInstalled = errors.New("hub: backplane already installed")
 
 const (
-	clusterQueue    = 1024
-	clusterMaxHops  = 4
+	clusterQueue = 1024
+	// A sync exchange asks for one more missing change per two hops when the
+	// Bloom filter wrongly claims a run of them. The limit ends exchanges about
+	// history that no node can supply any more.
+	clusterMaxHops  = 32
 	defaultPresence = 15 * time.Second
 	defaultTimeout  = 2 * time.Second
 
@@ -42,7 +45,8 @@ type BackplaneOptions struct {
 	// reconciles CRDT documents and retries a failed backplane every third of
 	// it.
 	PresenceTTL time.Duration
-	// Timeout bounds each backplane call. Default 2 s.
+	// Timeout is the deadline of each backplane call, which the implementation
+	// must honour; hub/redis does for a *redis.Client. Default 2 s.
 	Timeout time.Duration
 }
 
@@ -162,6 +166,11 @@ func (h *Hub) UseBackplane(b Backplane, opts BackplaneOptions) error {
 		return ErrBackplaneInstalled
 	}
 	c.adoptLocal()
+	for _, name := range c.documents() {
+		if binding := h.syncBinding(name); binding != nil {
+			c.ownActor(name, binding.doc)
+		}
+	}
 	c.subscribe()
 	c.reconcile()
 	c.flush()
@@ -188,30 +197,46 @@ func (h *Hub) NodeID() string {
 	return ""
 }
 
-// adoptLocal queues values set before the backplane was installed. Their stamp
-// is the oldest possible, so an existing cluster value replaces them.
+// adoptLocal notes the values set before the backplane was installed. They are
+// defaults: their version is zero, so any value in the cluster replaces them.
+// promoteDefaults publishes the ones the cluster turns out to lack.
 func (c *cluster) adoptLocal() {
-	old := Version{Stamp: 1, Node: c.node}
+	c.h.stateMu.Lock()
+	defer c.h.stateMu.Unlock()
+	for key, value := range c.h.state {
+		if raw, err := json.Marshal(value); err == nil {
+			c.h.stateShared[key] = sharedValue{raw: raw}
+		}
+	}
+}
+
+// promoteDefaults runs after the store was read: a default it has no value for
+// gets the oldest real version, so this node writes it.
+func (c *cluster) promoteDefaults(stored map[entryID]Version) {
+	oldest := Version{Stamp: 1, Node: c.node}
 	c.h.latchedMu.Lock()
 	for topic, payload := range c.h.latched {
-		if payload != nil {
-			c.h.latchVersions[topic] = old
-			c.mu.Lock()
-			c.dirty[entryID{EntryLatch, topic}] = true
-			c.mu.Unlock()
+		if _, ok := stored[entryID{EntryLatch, topic}]; !ok && payload != nil && c.h.latchVersions[topic] == (Version{}) {
+			c.h.latchVersions[topic] = oldest
 		}
 	}
 	c.h.latchedMu.Unlock()
 	c.h.stateMu.Lock()
-	for key, value := range c.h.state {
-		if raw, err := json.Marshal(value); err == nil {
-			c.h.stateShared[key] = sharedValue{raw: raw, version: old}
-			c.mu.Lock()
-			c.dirty[entryID{EntryState, key}] = true
-			c.mu.Unlock()
+	defer c.h.stateMu.Unlock()
+	for key, shared := range c.h.stateShared {
+		if _, ok := stored[entryID{EntryState, key}]; !ok && shared.version == (Version{}) {
+			shared.version = oldest
+			c.h.stateShared[key] = shared
 		}
 	}
-	c.h.stateMu.Unlock()
+}
+
+// ownActor gives a shared document this node's own actor. Servers that load
+// the same saved bytes would otherwise write as one actor and diverge.
+func (c *cluster) ownActor(name string, doc *crdt.Doc) {
+	if err := doc.RenewActor(); err != nil {
+		log.Printf("[hub/%s] doc %q: commit before sharing: %v", c.h.name, name, err)
+	}
 }
 
 // version returns a stamp newer than every one this node has issued or seen.
@@ -580,6 +605,7 @@ func (c *cluster) reconcile() {
 		stored[entryID{e.Kind, e.Key}] = e.Version
 		c.apply(e)
 	}
+	c.promoteDefaults(stored)
 	c.h.latchedMu.RLock()
 	var missing []entryID
 	for topic, v := range c.h.latchVersions {
@@ -674,6 +700,12 @@ func (c *cluster) deliver(payload []byte, binary bool, predicate func(*Client) b
 	h := c.h
 	sent, dropped := h.fanout(payload, binary, predicate)
 	h.observeConcurrent(func(o Observer) { o.Broadcast(h, sent, dropped) })
+}
+
+// Wants reports whether this node handles env's payload. A backplane that
+// keeps large payloads apart need not fetch the others.
+func (c *cluster) Wants(env Envelope) bool {
+	return env.Node != c.node && (env.To == "" || env.To == c.node)
 }
 
 // Deliver implements Sink.

@@ -5,6 +5,7 @@ package presence
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"sync"
 
@@ -182,11 +183,18 @@ func (t *Tracker) share(clientID string) {
 	t.mu.Lock()
 	peer, ok := t.peers[clientID]
 	t.mu.Unlock()
-	if ok {
-		t.hub.SetPresenceMeta(clientID, map[string]string{
-			"name": peer.Name, "user_id": peer.UserID, "role": peer.Role, t.cfg.FocusMetaKey: peer.Focus,
-		})
+	if !ok {
+		return
 	}
+	// Keep what the application put there with SetPresenceMeta.
+	meta := map[string]string{}
+	for _, info := range t.hub.Presence().List() {
+		if info.ID == clientID {
+			maps.Copy(meta, info.Meta)
+		}
+	}
+	meta["name"], meta["user_id"], meta["role"], meta[t.cfg.FocusMetaKey] = peer.Name, peer.UserID, peer.Role, peer.Focus
+	t.hub.SetPresenceMeta(clientID, meta)
 }
 
 // Hub returns the underlying GoSX Hub.

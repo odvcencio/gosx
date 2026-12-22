@@ -189,11 +189,13 @@ func TestRedisOwnershipStore(t *testing.T) {
 	if _, ok := store.Acquire("ABCDE", "b", now, time.Second); ok {
 		t.Fatal("overlapping lease granted")
 	}
-	if owner, ok := store.Owner("ABCDE", now); !ok || owner.OwnerID != "a" || owner.Epoch != 1 {
+	if owner, ok, err := store.Owner("ABCDE", now); err != nil || !ok || owner.OwnerID != "a" || owner.Epoch != 1 {
 		t.Fatalf("owner = %+v %v", owner, ok)
 	}
 	server.advance(2 * time.Second)
-	if _, ok := store.Renew(first, now, time.Second); ok {
+	// The holder's clock moves with the server's: a lease is restored only
+	// while its holder still counts it as live.
+	if _, ok := store.Renew(first, now.Add(2*time.Second), time.Second); ok {
 		t.Fatal("expired lease renewed")
 	}
 	second, ok := store.Acquire("ABCDE", "b", now, time.Second)
@@ -234,7 +236,7 @@ func TestLeaseSurvivesLostData(t *testing.T) {
 	if _, ok := store.Renew(held, now, time.Minute); !ok {
 		t.Fatal("lease lost with the data was not restored")
 	}
-	if owner, ok := store.Owner("AAAAA", now); !ok || owner.OwnerID != "a" || owner.Epoch != held.Epoch {
+	if owner, ok, err := store.Owner("AAAAA", now); err != nil || !ok || owner.OwnerID != "a" || owner.Epoch != held.Epoch {
 		t.Fatalf("restored owner = %+v %v", owner, ok)
 	}
 	if _, ok := store.Acquire("AAAAA", "b", now, time.Minute); ok {

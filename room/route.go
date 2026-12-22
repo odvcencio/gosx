@@ -63,26 +63,38 @@ func (e *RemoteRoomError) Unwrap() error { return ErrNotFound }
 
 // Locate finds the node that owns a room code.
 func (s *Server) Locate(code string) (Location, bool) {
+	loc, ok, err := s.locate(code)
+	if err != nil {
+		s.cfg.Logf("room: look up %s: %v", NormalizeCode(code), err)
+	}
+	return loc, ok && err == nil
+}
+
+// locate is Locate that tells an unreadable store from an unknown code.
+func (s *Server) locate(code string) (Location, bool, error) {
 	code = NormalizeCode(code)
 	s.mu.Lock()
 	_, local := s.rooms[code]
 	s.mu.Unlock()
 	if local {
-		return Location{Code: code, OwnerID: s.ownerID, NodeURL: s.cfg.NodeURL, Local: true}, true
+		return Location{Code: code, OwnerID: s.ownerID, NodeURL: s.cfg.NodeURL, Local: true}, true, nil
 	}
 	if s.directory == nil {
-		return Location{}, false
+		return Location{}, false, nil
 	}
-	lease, ok := s.directory.Owner(code, time.Now())
-	if !ok || lease.OwnerID == s.ownerID {
-		return Location{}, false
+	lease, ok, err := s.directory.Owner(code, time.Now())
+	if err != nil || !ok || lease.OwnerID == s.ownerID {
+		return Location{}, false, err
 	}
 	loc := Location{Code: code, OwnerID: lease.OwnerID}
-	if l, ok, err := s.directory.Listing(code); err == nil && ok && l.OwnerID == lease.OwnerID &&
-		l.Info.Code == code && s.verified(l) {
+	l, ok, err := s.directory.Listing(code)
+	if err != nil {
+		return loc, true, err
+	}
+	if ok && l.OwnerID == lease.OwnerID && l.Info.Code == code && s.verified(l) {
 		loc.NodeURL = l.NodeURL
 	}
-	return loc, true
+	return loc, true, nil
 }
 
 // remoteListings returns the routable rooms of other nodes.
