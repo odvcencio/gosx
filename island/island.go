@@ -2656,6 +2656,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"warmup", r.bootstrapFeatureScene3dWarmupPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShaderWarmup)},
 		{"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTextAtlases)},
 		{"xr", r.requiredFeaturePath("scene3d-xr"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR)},
+		{"xr-session", r.requiredFeaturePath("scene3d-xr-session"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR)},
 		{"particle-burst", r.bootstrapFeatureScene3dParticleBurstPath, r.scene3DNeedsParticleBurstChunk()},
 		{"depthfx", r.bootstrapFeatureScene3dDepthFXPath, r.scene3DNeedsDepthFXChunk()},
 		{"postfx-webgpu", r.bootstrapFeatureScene3dPostFXWebGPUPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPostFX) || r.scene3DNeedsWBOITChunk()},
@@ -2688,6 +2689,9 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post"), true}, // a command or hub update may switch post effects on
 		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
 		{"webgpu-crowd", r.requiredFeaturePath("scene3d-webgpu-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd)},
+		// A command may turn GPU-driven drawing on, so every page lists the
+		// host; only a scene that turns it on downloads it.
+		{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host"), true},
 		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), true},
 		// A scene may get focusable nodes or controls from a command, so every
 		// page lists these; only a scene that uses one downloads it.
@@ -3696,6 +3700,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"input":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneInput),
 		"text-atlas":         r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTextAtlases),
 		"xr":                 r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR),
+		"xr-session":         r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR),
 		"particle-burst":     r.scene3DNeedsParticleBurstChunk(),
 		"depthfx":            r.scene3DNeedsDepthFXChunk(),
 		"postfx-webgpu":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPostFX),
@@ -3712,6 +3717,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"webgpu-post":        r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPost),
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-crowd":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd),
+		"gpu-driven-host":    r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost),
 		"control-forms":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"splat":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats),
 		"ribbon":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons),

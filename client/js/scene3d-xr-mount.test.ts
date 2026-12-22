@@ -11,7 +11,10 @@ const {
   bootstrapSource, FakeElement, FakeWebGLContext, createContext, runScript,
   flushAsyncWork, installManualRAF, flushSceneInitialFrameBoundary,
 } = require("./runtime-test-harness.ts");
-const xrChunk: string = fs.readFileSync(path.join(process.env.GOSX_BUILT_RUNTIME_ROOT!, "static", "gosx", "bootstrap-feature-scene3d-xr.js"), "utf8");
+const chunk = (name: string): string => fs.readFileSync(path.join(process.env.GOSX_BUILT_RUNTIME_ROOT!, "static", "gosx", name), "utf8");
+const xrChunk = chunk("bootstrap-feature-scene3d-xr.js");
+const sessionChunk = chunk("bootstrap-feature-scene3d-xr-session.js");
+const sessionURL = "/gosx/bootstrap-feature-scene3d-xr-session.js";
 
 const identityAt = (x: number, y: number, z: number): number[] => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 
@@ -63,12 +66,16 @@ function fakeDevice() {
   };
 }
 
-async function mountXR(device: any, extraProps: Record<string, unknown> = {}) {
+async function mountXR(device: any, extraProps: Record<string, unknown> = {}, route: any = { text: sessionChunk }) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-xr-root";
   const log = { viewports: [] as string[], framebuffers: [] as any[] };
+  const tag = new FakeElement("script", null);
+  tag.setAttribute("data-gosx-script", "bootstrap");
+  tag.setAttribute("data-gosx-scene3d-xr-session-url", sessionURL);
   const env = createContext({
-    elements: [mount],
+    elements: [mount, tag],
+    fetchRoutes: { [sessionURL]: route },
     createWebGL2Context: () => {
       const gl = new FakeWebGLContext({});
       gl.checkFramebufferStatus = () => (gl.FRAMEBUFFER_COMPLETE = 0x8cd5);
@@ -117,8 +124,18 @@ async function mountXR(device: any, extraProps: Record<string, unknown> = {}) {
   raf.flush(48);
   for (let i = 0; i < 6; i++) await flushAsyncWork();
   FakeElement.prototype.getContext = getContext;
-  const button = mount.children.find((child: any) => child.getAttribute?.("data-gosx-scene3d-xr-enter") != null);
-  return { env, mount, raf, log, events, cameras, contextOptions, button, handle: mount.__gosxScene3DHandle };
+  await settle();
+  const find = () => mount.children.find((child: any) => child.getAttribute?.("data-gosx-scene3d-xr-enter") != null);
+  const requested = () => env.fetchCalls.filter((call: any) => String(call.url).includes("xr-session")).length;
+  return { env, mount, raf, log, events, cameras, contextOptions, button: find(), find, requested, handle: mount.__gosxScene3DHandle };
+}
+
+// Script loads land on a timer.
+async function settle() {
+  for (let i = 0; i < 4; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await flushAsyncWork();
+  }
 }
 
 async function enter(button: any) {
@@ -278,7 +295,7 @@ test("the WebGL2 context is made for XR, and a renderer swapped while entering e
 });
 
 test("a WebGPU mount without the XR binding moves to WebGL2, or shows no button", async () => {
-  const { attachSceneXR } = await import("../runtime/scene3d/xr-session.ts");
+  const { attachSceneXR } = await import("../runtime/scene3d/xr-attach.ts");
   for (const [canMove, binding] of [[true, false], [false, false], [false, true]] as const) {
     const children: any[] = [], attributes: Record<string, string> = { "data-gosx-scene3d-renderer": "webgpu" };
     let moves = 0;
@@ -290,9 +307,70 @@ test("a WebGPU mount without the XR binding moves to WebGL2, or shows no button"
       removeAttribute: (name: string) => { delete attributes[name]; },
       __gosxScene3DHandle: { useWebGL: async () => { moves++; return canMove; } },
     };
-    attachSceneXR(mount, { xr: {} }, { xr: fakeDevice().xr, session: binding ? { gpuBindingFactory: () => ({}) } : {} });
+    attachSceneXR(mount, { xr: {} }, { xr: fakeDevice().xr, load: async () => ({}), session: binding ? { gpuBindingFactory: () => ({}) } : {} });
     for (let i = 0; i < 4; i++) await flushAsyncWork();
     assert.equal(moves, binding ? 0 : 1);
     assert.equal(children.length, canMove || binding ? 1 : 0, `canMove ${canMove}, binding ${binding}`);
   }
+});
+
+test("a device without XR support never requests the session chunk", async () => {
+  for (const unsupported of [async () => false, async () => { throw new Error("blocked"); }]) {
+    const device = fakeDevice();
+    device.xr.isSessionSupported = unsupported;
+    const { button, requested } = await mountXR(device);
+    assert.equal(button, undefined);
+    assert.equal(requested(), 0);
+  }
+});
+
+test("the session chunk is in before the button, and the click requests the session at once", async () => {
+  const device = fakeDevice();
+  const route = { text: sessionChunk, delayMs: 400 };
+  const { find, requested } = await mountXR(device, {}, route);
+  assert.equal(requested(), 1, "a supported device loads the chunk");
+  assert.equal(find(), undefined, "no button while it loads");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await flushAsyncWork();
+  const button = find();
+  assert.ok(button);
+  assert.equal(device.requests.length, 0);
+  button.dispatchEvent({ type: "click" });
+  assert.equal(device.requests.length, 1, "requested in the click's own task");
+  await flushAsyncWork();
+  assert.equal(requested(), 1);
+});
+
+test("a session chunk that fails to load leaves no button, and devicechange tries again", async () => {
+  const device = fakeDevice();
+  let changed: Function = () => {};
+  (device.xr as any).addEventListener = (_type: string, fn: Function) => { changed = fn; };
+  const route: any = { text: sessionChunk, status: 404 };
+  const { env, mount, find, requested } = await mountXR(device, {}, route);
+  const reports = () => env.consoleLogs.error.filter((line: string) => line.includes("xr-session")).length;
+  assert.equal(reports(), 1);
+  assert.equal(find(), undefined);
+  assert.match(mount.getAttribute("data-gosx-scene3d-xr-error") || "", /xr-session/);
+  changed();
+  await settle();
+  assert.equal(requested(), 2);
+  assert.equal(reports(), 1, "one report");
+  route.status = 200;
+  changed();
+  await settle();
+  assert.ok(find(), "the button appears");
+  assert.equal(mount.getAttribute("data-gosx-scene3d-xr-error"), null);
+});
+
+test("enter and startSession before the session chunk load it, then run", async () => {
+  const device = fakeDevice();
+  device.xr.isSessionSupported = async () => false; // nothing preloads it
+  const { env, mount, requested } = await mountXR(device);
+  const api = env.context.__gosx_scene3d_xr_api;
+  assert.equal(requested(), 0);
+  const entered = await api.enter(mount, { mode: "immersive-vr" }, { xr: device.xr });
+  assert.equal(requested(), 1);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-xr"), "presenting");
+  await entered.end();
+  await assert.rejects(() => api.startSession({ xr: device.xr }), /requires device/);
 });

@@ -128,6 +128,9 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			if props.WebGPU && props.NeedsWebGPUPost() {
 				add(r.requiredFeaturePath("scene3d-webgpu-post"), "script")
 			}
+			if props.WebGPU && props.NeedsGPUDrivenHost() {
+				add(r.requiredFeaturePath("scene3d-gpu-driven-host"), "script")
+			}
 			input := props.NeedsSceneInput()
 			if input || props.NeedsSceneControls() {
 				add(r.requiredFeaturePath("scene3d-controls"), "script")

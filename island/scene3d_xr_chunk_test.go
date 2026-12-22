@@ -23,5 +23,14 @@ func TestScene3DXRChunkIsAdvertisedOnlyForXRScenes(t *testing.T) {
 		if got := strings.Contains(b.String(), "data-gosx-scene3d-xr-url="); got != tc.want {
 			t.Errorf("props %s: XR chunk advertised = %v, want %v (%s)", tc.props, got, tc.want, b.String())
 		}
+		// The session chunk's URL goes with it, but nothing preloads it: a
+		// visitor without a headset must not download it.
+		if got := strings.Contains(b.String(), "data-gosx-scene3d-xr-session-url="); got != tc.want {
+			t.Errorf("props %s: XR session chunk advertised = %v, want %v (%s)", tc.props, got, tc.want, b.String())
+		}
+		head := gosx.RenderHTML(r.PreloadHints())
+		if strings.Contains(head, "xr-session") {
+			t.Errorf("props %s: the XR session chunk is preloaded: %s", tc.props, head)
+		}
 	}
 }
