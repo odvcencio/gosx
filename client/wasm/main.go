@@ -3,6 +3,11 @@
 package main
 
 import (
+	// TinyGo evaluates package initializers at build time, in import order, and
+	// drops tables nothing reads. When bytes comes after syscall/js it keeps
+	// every table of the unicode package instead: 81 KiB more in the core
+	// runtime. scripts/check-wasm-size.sh fails if the tables come back.
+	_ "bytes"
 	"errors"
 	"fmt"
 	"syscall/js"

@@ -1,6 +1,7 @@
 GO ?= go
 GOFMT ?= gofmt
-GO_WASM_EXEC ?= $(shell $(GO) env GOROOT)/lib/wasm/go_js_wasm_exec
+# Go's js/wasm runtime has one thread and aborts when GOMAXPROCS is above 1.
+GO_WASM_EXEC ?= env GOMAXPROCS=1 $(shell $(GO) env GOROOT)/lib/wasm/go_js_wasm_exec
 NODE ?= node
 GZIP ?= gzip
 PERL ?= perl
