@@ -2,13 +2,15 @@
 // the presentation view changes. Temporal history and pass inputs stay intact.
 function wgpuInspectorShader(kind: string) {
   const depth = kind.startsWith("texture_depth");
+  const ids = kind.endsWith("<u32>"); // the visibility buffer: meshlet in r and g, triangle in b
   const inspect = depth ? `
     if (cfg.z == 0.0) { return vec4f(vec3f(v), 1); }
     let d = cfg.x / max(cfg.y - v * (cfg.y - cfg.x), 1e-7);
     let z = select(1.0 + log2(max(d, 1e-7)) / log2(cfg.y / cfg.x), v, cfg.z == 2.0);
-    return vec4f(vec3f(1.0 - z), 1);` : kind === "texture_2d<u32>" ? `
-    if (v.x == 0xffffffffu) { return vec4f(0,0,0,1); }
-    let hash = (v.x + 1u) * 2654435769u ^ select(0u, v.y * 2246822519u, cfg.z == 6.0);
+    return vec4f(vec3f(1.0 - z), 1);` : ids ? `
+    let cluster = v.x | (v.y << 16u);
+    if (cluster == 0xffffffffu) { return vec4f(0,0,0,1); }
+    let hash = (cluster + 1u) * 2654435769u ^ select(0u, v.z * 2246822519u, cfg.z == 6.0);
     return vec4f(vec3f(vec3u(hash, hash >> 8u, hash >> 16u) & vec3u(255u)) / 255.0, 1);` : `
     if (cfg.z == 3.0) { return vec4f(vec3f(v.a), 1); }
     if (cfg.z == 4.0) { return vec4f(vec3f(v.r), 1); }
@@ -48,7 +50,7 @@ function wgpuInspectBuffer(s: any, encoder: any, f: any, target: any) {
   const control = f.meta.inspectBuffer, key = control.view;
   const source = wgpuInspectorSource(s, f, key);
   if (!source) return control.report("Buffer unavailable this frame. Showing final color.");
-  const kind = key === "meshlets" || key === "triangles" ? "texture_2d<u32>" :
+  const kind = key === "meshlets" || key === "triangles" ? (f.samples > 1 ? "texture_multisampled_2d<u32>" : "texture_2d<u32>") :
     key === "depth" && f.samples > 1 ? "texture_depth_multisampled_2d" :
     key === "depth" || key === "atlas" || key === "vsm" || key[0] === "c" ? "texture_depth_2d" : "texture_2d<f32>";
   const device = s.device, label = "gosx-inspector";

@@ -199,11 +199,22 @@ other setting, such as a texture or a map. `MeshletMaxVertices` and
 `MeshletMaxTriangles` (at most 64) size its meshlets. `TileClassify` shades in
 screen tiles by material, for scenes with at most eight materials.
 
+Its edges are antialiased like ordinary drawing: with `MSAASamples` or
+`Antialias` giving four samples, the visibility targets have four samples too,
+and each triangle in a pixel is shaded once. That costs about 64 more bytes of
+GPU memory per pixel than one sample (about 130 MB at 1920x1080). The samples are
+resolved before tone mapping, so an edge against a very bright background looks
+harder than one against a darker background.
+
 `SWRaster`, or `VisBufferConfig.HybridSW`, rasterizes meshlets whose triangles
 are only a few pixels wide in a compute pass. `SWRaster` turns the visibility
 buffer on. It uses 4 KiB of GPU memory per visible meshlet and 8 bytes per
-pixel. A device with fewer than six storage buffers per shader stage keeps
-every triangle in hardware.
+sample, so 32 bytes per pixel with four samples. It covers samples by the
+hardware's rules, so meshlets drawn by both meet without gaps; a meshlet more
+than 90 pixels across stays in hardware. Every triangle stays in hardware on a
+device with fewer than six storage buffers per shader stage, and in a picture
+whose samples do not fit in one storage buffer: with four samples, above 8.4
+million pixels at the usual limit of 128 MiB.
 
 `RadianceCascades` adds screen-space bounce light from the bright parts of the
 image to the scene color, with or without `GI`.

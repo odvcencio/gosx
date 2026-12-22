@@ -608,7 +608,8 @@ interface GPUSceneHostController {
     "    let wNear = clip.w - radius * length(vec3f(vp[0].w, vp[1].w, vp[2].w));",
     "    if (wNear <= 0.0001 || clip.z - radius * length(vec3f(vp[0].z, vp[1].z, vp[2].z)) <= 0.0) { return false; }",
     "    let diameter = radius * max(length(vec3f(vp[0].x, vp[1].x, vp[2].x)) * view.viewportAndLod.x, length(vec3f(vp[0].y, vp[1].y, vp[2].y)) * view.viewportAndLod.y) / wNear;",
-    "    return diameter <= view.shadowParams.x * sqrt(f32(triCount));",
+    // The cap keeps the software raster's integer edge tests from overflowing.
+    "    return diameter <= min(view.shadowParams.x * sqrt(f32(triCount)), 90.0);",
     "}",
     "",
     "@compute @workgroup_size(64, 1, 1)",

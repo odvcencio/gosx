@@ -73,6 +73,25 @@ test("software raster adds one compute and one merge pass and holds its buffers"
   assert.equal(liveBufferBytes(), hardwareOnly, "software raster buffers outlived the setting");
 });
 
+test("a picture too large for the software raster's buffers stays in hardware", () => {
+  const { render, calls, device, liveBufferBytes } = loadVisBuffer();
+  const software = { swRaster: true }, large = { swRaster: true, samples: 4 };
+  const swPasses = () => calls.passes.filter((label) => label.includes("-sw-")).length;
+  render(gridBundle(8), {}, { samples: 4 });
+  const hardwareOnly = liveBufferBytes();
+
+  // Depth and IDs each take one word per sample of the 320 x 180 picture.
+  device.limits.maxStorageBufferBindingSize = 320 * 180 * 4 * 4;
+  render(gridBundle(8), {}, large);
+  assert.equal(swPasses(), 2);
+  device.limits.maxStorageBufferBindingSize -= 4;
+  render(gridBundle(8), {}, large);
+  assert.equal(swPasses(), 0);
+  assert.equal(liveBufferBytes(), hardwareOnly, "the software raster's buffers were kept");
+  render(gridBundle(8), {}, software);
+  assert.equal(swPasses(), 2, "one sample fits");
+});
+
 // The browser hands each mesh its own vertices and no shared world-space pool.
 test("every mesh with its own vertices is drawn, not only the first", () => {
   const { gpuScene } = loadVisBuffer();

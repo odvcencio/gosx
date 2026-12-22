@@ -92,7 +92,7 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
   if (!wantVis || frame.usePostProcessing === false) return null;
   s.visActive = true;
   const vb = wgpuLazyGlobal("visbuffer_wgpu_api")?.renderVisBufferFrame?.({ ...base, options: env.visBuffer, vsm: vsmBindings, lighting: wgpuLazyLighting(s),
-    swRaster: wantSW ? env.swRaster || true : null,
+    swRaster: wantSW ? env.swRaster || true : null, samples: frame.samples,
     onDAGReady: s.gpuRes?.textureCache?._gosxGeneration?.onResourceReady });
   return vb && vb.rendered !== false && (vb.outputView || vb.colorView) && vb.depthView ? vb : null;
 }
@@ -146,7 +146,7 @@ function wgpuLazyVisBufferTileShade(s: any, encoder: any, bundle: any, env: any,
       cacheOwner: s, registry: context.registry || s.visBufferTileRegistry,
       viewUniforms: context.viewUniforms, visTexture: context.visTexture || vis.visTexture,
       meshlets: context.meshlets, instancesMaterials: context.instancesMaterials,
-      width: context.width, height: context.height, materialCount: context.materialCount,
+      width: context.width, height: context.height, materialCount: context.materialCount, samples: vis.samples,
     });
   } catch (_error) {}
   return vis;

@@ -45,6 +45,7 @@
 - **3D settings that did nothing (`scene`, `client/js/bootstrap-src`):**
   - The browser dropped eleven scene settings without a message: `Foliage`, `WaterWakes`, `GPUDriven`, `SWRaster`, `RadianceCascades`, `Optics`, `StudioIBL`, `PlanarReflector`, `SelenaEffect`, `SelenaPostChain` and `FrameGraph`. They now take effect, on WebGPU only; a page that falls back to WebGL2 draws the scene without them. A scene that already sets one of them can look different.
   - `GPUDriven.Batches` now sets level of detail, occlusion and moving transforms per batch. An invalid batch is logged and left out. A device that cannot draw this way keeps the ordinary path.
+  - The visibility buffer (`VisBuffer`, `SWRaster`) smooths edges like ordinary drawing, and small triangles leave no holes. With four samples it takes about 64 more bytes of GPU memory per pixel, about 130 MB at 1920x1080.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.

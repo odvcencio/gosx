@@ -337,7 +337,7 @@ test("VisBuffer-only frames use HDR and seed color and depth before the forward 
 
   const visible = {}, nonIndexed = {}, selena = {}, otherForward = {};
   const colorView = {}, depthView = {};
-  const vis = { colorView, depthView, fallbackDraws: {
+  const vis = { colorView, sampleDepthView: depthView, fallbackDraws: {
     coveredDraws: [visible, selena], all: [nonIndexed, selena],
   } };
   const inputs = [];
@@ -356,7 +356,9 @@ test("VisBuffer-only frames use HDR and seed color and depth before the forward 
       assert.equal(pipe.multisample.count, 4);
       assert.equal(pipe.fragment.targets[0].format, "rgba16float");
       assert.equal(pipe.depthStencil.depthWriteEnabled, true);
-      assert.match(pipe.fragment.module.code, /textureLoad\(depth, px, 0\)/);
+      // Each sample of the pass takes its own sample of the visibility targets.
+      assert.match(pipe.fragment.module.code, /texture_depth_multisampled_2d/);
+      assert.match(pipe.fragment.module.code, /textureLoad\(depth, px, s\)/);
     },
     setBindGroup(_index, group) { inputs.push(...group.entries.map(entry => entry.resource)); },
     draw(count) { assert.equal(count, 3); },

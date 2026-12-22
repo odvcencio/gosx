@@ -3597,7 +3597,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
 
     var cameraData = uniformState._frameUniformF;
     var lazyFrame: any = { cameraPos: [cameraData[32], cameraData[33], cameraData[34]], viewProj: uniformState.scratchSelenaViewProjection, ...lazyCamera,
-      bundle, cam, width: scaledW, height: scaledH, time: selenaState.frame.time, dt: deltaSeconds, deltaSeconds, usePostProcessing,
+      bundle, cam, width: scaledW, height: scaledH, samples: sampleCount, time: selenaState.frame.time, dt: deltaSeconds, deltaSeconds, usePostProcessing,
       pbrBuffers: pbrSceneBuffers, pipelineManifest: bundle.pipelineWarmupManifest,
       swRaster: bundle.swRaster, visBufferTile: bundle.visBufferTile, frameGraph: bundle.frameGraph || s.frameGraphTelemetry,
       directionalShadow: wgpuDirectionalShadow(drawState.shadowSlots, shadowLightIndices, lightArray),

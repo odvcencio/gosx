@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -83,8 +84,17 @@ func shootWebGPUScene(t *testing.T, root, name string, props map[string]any, pas
 // openWebGPUScene is shootWebGPUScene that also returns the live page.
 func openWebGPUScene(t *testing.T, root, name string, props map[string]any, passes ...string) (image.Image, *browserPage) {
 	t.Helper()
-	browser := renderUpgradeBrowser(t, "webgpu", 320, 240, recordWGPUErrors)
-	browser.navigate(t, renderUpgradeServer(t, root, renderUpgradePage(t, "feature-shot", 320, 240, props))+"/")
+	width, height := 320, 240
+	if w, ok := props["width"].(float64); ok {
+		width, height = int(w), int(props["height"].(float64))
+	}
+	browser := renderUpgradeBrowser(t, "webgpu", width, height, recordWGPUErrors)
+	if width > 320 { // the whole canvas must be on screen to be shot
+		if err := chromedp.Run(browser.ctx, chromedp.EmulateViewport(int64(width+40), int64(height+40))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	browser.navigate(t, renderUpgradeServer(t, root, renderUpgradePage(t, "feature-shot", width, height, props))+"/")
 	for _, pass := range passes {
 		requirePass(t, browser, pass)
 	}
@@ -145,5 +155,58 @@ func TestScene3DVisBufferShadowPixels(t *testing.T) {
 				t.Errorf("%d of %d pixels differ from the normal renderer; want under 3%%", differs, total)
 			}
 		})
+	}
+}
+
+// Where a surface's edge lies over another surface's shadow, the pixels on the
+// edge stay shaded: no light fringe around the block.
+func TestScene3DVisBufferShadowedEdgePixels(t *testing.T) {
+	root := e2eRepoRoot(t)
+	edge := func(feature map[string]any) map[string]any {
+		yes, no := true, false
+		raw, err := json.Marshal(scene.Props{
+			Width: 320, Height: 240, Background: "#000000", AutoRotate: &no, PreferWebGPU: &yes,
+			Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Y: 8, Z: 0.001}, Rotation: scene.Euler{X: -math.Pi / 2}, FOV: 55, Near: 0.1, Far: 30},
+			Environment: scene.Environment{AmbientColor: "#8a8a8a", AmbientIntensity: 0.3},
+			PostFX:      scene.PostFX{Effects: []scene.PostEffect{scene.Tonemap{}}},
+			Graph: scene.NewGraph(
+				scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 1, Y: -1},
+					CastShadow: true, ShadowSize: 2048, ShadowCascades: 3, ShadowBias: 0.004},
+				scene.Mesh{ID: "ground", Position: scene.Vector3{Y: -0.25}, ReceiveShadow: true,
+					Geometry: scene.BoxGeometry{Width: 8, Height: 0.5, Depth: 6},
+					Material: scene.StandardMaterial{Color: "#d8d2c4", Roughness: 0.8}},
+				// Low enough that its shadow begins under its right edge.
+				scene.Mesh{ID: "block", Position: scene.Vector3{X: -0.8, Y: 0.8}, Rotation: scene.Euler{Y: 0.2}, CastShadow: true,
+					Geometry: scene.BoxGeometry{Width: 2.4, Height: 0.2, Depth: 3},
+					Material: scene.StandardMaterial{Color: "#506070", Roughness: 0.9}},
+			),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		_, environment := lazySceneEnvironment(t, m)
+		for key, value := range feature {
+			environment[key] = value
+		}
+		return m
+	}
+	normal := shootWebGPUScene(t, root, "shadowed-edge-normal", edge(nil))
+	got := shootWebGPUScene(t, root, "shadowed-edge-visbuffer", edge(map[string]any{"visBuffer": map[string]any{"enabled": true}}), "gosx-visbuffer-cascade-shadow")
+	// The block's right edge and the shadow beside it.
+	fringe := 0
+	for y := 70; y < 170; y++ {
+		for x := 140; x < 200; x++ {
+			if pixel8(got, x, y)[1] > pixel8(normal, x, y)[1]+20 {
+				fringe++
+			}
+		}
+	}
+	t.Logf("%d pixels along the edge are lighter than ordinary drawing", fringe)
+	if fringe > 4 {
+		t.Errorf("%d pixels along the edge are lighter than ordinary drawing", fringe)
 	}
 }

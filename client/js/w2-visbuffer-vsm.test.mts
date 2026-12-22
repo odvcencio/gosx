@@ -477,7 +477,7 @@ test("VisBuffer WebGPU feature negotiation triggers clean zero-allocation forwar
     for (const arg of [true, false]) {
       const wgsl = vb.wgpuVisBufferRasterWGSL(arg);
       assert.match(wgsl, /@builtin\(primitive_index\) primId/);
-      assert.match(wgsl, /vec4u\(in\.clusterSlot, primId, 0u, 1u\)/);
+      assert.match(wgsl, /vec4u\(in\.clusterSlot & 0xffffu, in\.clusterSlot >> 16u, primId, 1u\)/);
       assert.match(wgsl, /vertexPool\[vid\]/, "vid only indexes the vertex pool");
       assert.doesNotMatch(wgsl, /triHint|= vid;|primId = in\./);
     }

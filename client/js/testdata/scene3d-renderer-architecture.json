@@ -1214,7 +1214,7 @@
     },
     {
       "source": "../runtime/scene3d/visbuffer-wgpu.ts",
-      "name": "anonymous@247:2",
+      "name": "anonymous@268:2",
       "lines": 628,
       "cyclomatic": 65,
       "cognitive": 68,
