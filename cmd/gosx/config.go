@@ -29,6 +29,14 @@ type projectBuildConfig struct {
 	Selena selenabuild.Options `json:"selena"`
 	// Assets configures build-time assetpipe.Execute execution during `gosx build`.
 	Assets projectBuildAssets `json:"assets"`
+	// Pages configures how production builds serve file-routed pages.
+	Pages projectBuildPages `json:"pages"`
+}
+
+// projectBuildPages is build.pages. Compile generates Go for file-routed .gsx
+// pages and links it into the production server binary. It is off by default.
+type projectBuildPages struct {
+	Compile bool `json:"compile"`
 }
 
 type projectBuildAssets struct {
@@ -63,6 +71,8 @@ func validateAssetsConfig(a projectBuildAssets) error {
 
 type projectBuildServer struct {
 	Strip bool `json:"strip"`
+	// overlay is the go build overlay a build step adds, not a config key.
+	overlay string
 }
 
 // projectBuildPrerender controls production-build snapshots. An absent setting

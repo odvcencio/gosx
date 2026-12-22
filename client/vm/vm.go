@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"m31labs.dev/gosx/internal/exprmethod"
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/island/program"
@@ -1105,6 +1106,9 @@ func (vm *VM) indexValue(e *program.Expr) Value {
 			}
 			return ZeroValue(e.Type)
 		}
+		if e.Value == program.IndexFloat {
+			return floatValue(target.IndexVal(key))
+		}
 		if e.Value == program.IndexTypedSlice {
 			items := target.list()
 			if index, ok := exprsem.Index(key.ExprScalar(), len(items)); ok {
@@ -1148,40 +1152,14 @@ func (vm *VM) findValue(e *program.Expr) Value {
 	if found, ok := vm.findItem(coll.list(), e.Operands[1]); ok {
 		return found
 	}
-	return ZeroValue(program.TypeAny)
-}
-
-// safeBoundInt converts a slice/substring bound's float64 field to
-// an int. It never lets NaN or +/-Inf produce a huge or negative
-// int.
-//
-// Go's float-to-int conversion is implementation-defined once the
-// value is outside the target range. In practice, NaN and Inf both
-// land on math.MinInt64 on amd64. So a literal like 9e999 (which
-// parses as +Inf) would otherwise reach SliceVal / SubstringVal as
-// MinInt64.
-//
-// SliceVal and SubstringVal both clamp into [0, n] on their own now.
-// Clamping the cast here too keeps any future caller of this
-// conversion safe by construction, not just by convention.
-func safeBoundInt(f float64) int {
-	if math.IsNaN(f) {
-		return 0
-	}
-	if f > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	if f < math.MinInt32 {
-		return math.MinInt32
-	}
-	return int(f)
+	return missingValue()
 }
 
 func (vm *VM) sliceValue(e *program.Expr) Value {
 	if vm.requireOperands(e, 3) {
 		coll := vm.Eval(e.Operands[0])
-		start := safeBoundInt(vm.Eval(e.Operands[1]).Number())
-		end := safeBoundInt(vm.Eval(e.Operands[2]).Number())
+		start := boundValue(vm.Eval(e.Operands[1]))
+		end := boundValue(vm.Eval(e.Operands[2]))
 		// Slice Y.E.3: OpSlice now dispatches on the runtime collection
 		// kind so the lowerer's *ast.SliceExpr handler can emit a single
 		// opcode without knowing whether the source operand is a slice
@@ -1189,7 +1167,8 @@ func (vm *VM) sliceValue(e *program.Expr) Value {
 		// rune-array operands (produced by Y.E's `[]rune(s)` cast)
 		// route through the existing SliceVal path because they carry
 		// Items, not Str.
-		if !coll.isList() && coll.text() != "" {
+		// Anything but a list is text; an empty or missing one slices to "".
+		if !coll.isList() {
 			return coll.SubstringVal(start, end)
 		}
 		return coll.SliceVal(start, end)
@@ -1243,8 +1222,8 @@ func (vm *VM) replaceValue(e *program.Expr) Value {
 func (vm *VM) substringValue(e *program.Expr) Value {
 	if vm.requireOperands(e, 3) {
 		coll := vm.Eval(e.Operands[0])
-		start := safeBoundInt(vm.Eval(e.Operands[1]).Number())
-		end := safeBoundInt(vm.Eval(e.Operands[2]).Number())
+		start := boundValue(vm.Eval(e.Operands[1]))
+		end := boundValue(vm.Eval(e.Operands[2]))
 		return coll.SubstringVal(start, end)
 	}
 	return StringVal("")
@@ -1889,4 +1868,32 @@ func fallbackExpr(attrs []program.Attr) (program.ExprID, bool) {
 		}
 	}
 	return 0, false
+}
+
+// boundValue reads a slice or substring bound. Text holding a number counts, as
+// it does on a page.
+func boundValue(value Value) int {
+	return exprmethod.Bound(exprsem.Number(value.ExprScalar()))
+}
+
+// floatValue gives whole numbers decoded from JSON their declared float type.
+func floatValue(value Value) Value {
+	switch {
+	case value.isList():
+		items := value.list()
+		out := make([]Value, len(items))
+		for i := range items {
+			out[i] = floatValue(items[i])
+		}
+		return ArrayVal(out)
+	case value.isMap():
+		out := make(map[string]Value, len(value.dict()))
+		for key, item := range value.dict() {
+			out[key] = floatValue(item)
+		}
+		return ObjectVal(out)
+	case value.Type == program.TypeInt:
+		return FloatVal(float64(value.integer()))
+	}
+	return value
 }

@@ -51,7 +51,7 @@ func assertSiblingMapParity(t *testing.T, c Case, source []byte, declarations, w
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"go.mod":       fmt.Sprintf("module example.test/sibling-map\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(gosxModuleRoot())),
+		"go.mod":       fmt.Sprintf("module example.test/sibling-map\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(gosxModuleRoot())),
 		"page.gsx":     string(source),
 		"types.go":     "package app\n" + declarations + "\n",
 		"page_test.go": "package app\nimport (\"testing\"; gosx \"m31labs.dev/gosx\")\nfunc TestNative(t *testing.T) { if got := gosx.RenderHTML(" + componentName(c) + "(" + propsTypeName(c) + "{" + c.PropsLiteral + "})); got != " + fmt.Sprintf("%q", "<div>"+want+"</div>") + " { t.Fatalf(\"native: %q\", got) } }\n",

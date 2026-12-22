@@ -63,6 +63,7 @@ func lowerIslandWithEvidence(prog *Program, compIdx int, evidence islandExprEvid
 	l.evidence = evidence
 	if comp.PropsName == "props" {
 		l.propsFields = comp.PropsFields
+		l.propsPaths = comp.PropsPaths
 	}
 
 	if err := l.lowerComponent(comp); err != nil {
@@ -205,6 +206,7 @@ type islandLowerer struct {
 	srcIDs              []NodeID // tracks source node ID for each dst node
 	scope               *ExprScope
 	propsFields         map[string]string
+	propsPaths          map[string]string
 	mapTypes            map[string]program.ExprType
 	mapTypesResolved    bool
 	signalTypes         map[string]types.Type
@@ -1647,6 +1649,7 @@ func (l *islandLowerer) addIslandExpr(source string, context *islandInlineContex
 	}
 	if context == nil || context.component == "" {
 		annotateSliceIndexTypes(exprs, l.propsFields, l.src.aotScalarShadows)
+		annotateFloatProps(exprs, l.propsFields, l.propsPaths, l.src.aotScalarShadows)
 		if l.src.Dir != "" && hasDirectPropIndex(exprs) {
 			if !l.mapTypesResolved {
 				l.mapTypes, err = islandPackageMapTypes(l.src, l.dst.Name)

@@ -1033,6 +1033,24 @@ is `false`, preserving the normal Go debug information. This setting applies
 to the native server produced by `gosx build`, not the shared runtime or
 configured `build.goWASM` browser modules.
 
+Set `build.pages.compile` to `true` to have `gosx build` turn file-routed `.gsx`
+pages and layouts into Go functions that write HTML directly:
+
+```json
+{"build":{"pages":{"compile":true}}}
+```
+
+The default is `false`. The output is the same HTML, byte for byte. The build
+prints how many files compiled, which parts of them are still interpreted
+(builtins such as `<Scene3D>` and `<Image>`, bound Go components, components
+from other files, islands), and which files stay interpreted and why. A
+generated function runs only while its source file is unchanged; an edited file
+is interpreted again. The server logs each such page once when the router is
+built, with the reason, and `gosx build` prints a warning if the program it built
+would not use a page it compiled. `gosx build --dev`, `gosx dev` and a plain `go build`
+always interpret. At run time, `GOSX_COMPILED_PAGES=off` turns the functions off
+and `GOSX_COMPILED_PAGES=log` logs each page they serve.
+
 Install the CLI at the version required by your project's `go.mod`, using
 `go install m31labs.dev/gosx/cmd/gosx@<version>`. The version guard reads the
 binary's compiled module version, so matching pseudo-versions work as well as
