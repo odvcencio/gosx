@@ -2,14 +2,12 @@
 // the presentation view changes. Temporal history and pass inputs stay intact.
 function wgpuInspectorShader(kind: string) {
   const depth = kind.startsWith("texture_depth");
-  const ids = kind.endsWith("<u32>"); // the visibility buffer: meshlet in r and g, triangle in b
   const inspect = depth ? `
     if (cfg.z == 0.0) { return vec4f(vec3f(v), 1); }
     let d = cfg.x / max(cfg.y - v * (cfg.y - cfg.x), 1e-7);
     let z = select(1.0 + log2(max(d, 1e-7)) / log2(cfg.y / cfg.x), v, cfg.z == 2.0);
-    return vec4f(vec3f(1.0 - z), 1);` : ids ? `
-    let cluster = v.x | (v.y << 16u);
-    if (cluster == 0xffffffffu) { return vec4f(0,0,0,1); }
+    return vec4f(vec3f(1.0 - z), 1);` : kind.endsWith("<u32>") /* visibility buffer: meshlet in r and g, triangle in b */ ? `
+    let cluster = v.x | (v.y << 16u); if (cluster == 0xffffffffu) { return vec4f(0,0,0,1); }
     let hash = (cluster + 1u) * 2654435769u ^ select(0u, v.z * 2246822519u, cfg.z == 6.0);
     return vec4f(vec3f(vec3u(hash, hash >> 8u, hash >> 16u) & vec3u(255u)) / 255.0, 1);` : `
     if (cfg.z == 3.0) { return vec4f(vec3f(v.a), 1); }

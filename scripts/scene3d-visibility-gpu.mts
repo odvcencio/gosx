@@ -31,12 +31,14 @@ export async function verifyVisibility() {
       module: device.createShaderModule({ code: `
         @group(0) @binding(0) var visibility: texture_2d<u32>;
         @group(0) @binding(1) var<storage, read_write> ids: array<vec2u>;
-        @group(0) @binding(2) var color: texture_2d<f32>;
+        @group(0) @binding(2) var color: texture_2d_array<f32>; // one layer for each sample
+        // The meshlet is in two halves, then comes the triangle.
+        fn idsAt(px: vec2i) -> vec2u { let v = textureLoad(visibility, px, 0); return vec2u(v.x | (v.y << 16u), v.z); }
         @compute @workgroup_size(1) fn sampleIDs() {
-          ids[0] = textureLoad(visibility, vec2i(46, 46), 0).xy;
-          ids[1] = textureLoad(visibility, vec2i(18, 18), 0).xy;
-          ids[2] = textureLoad(visibility, vec2i(1, 1), 0).xy;
-          let rgb = textureLoad(color, vec2i(46, 46), 0).rgb;
+          ids[0] = idsAt(vec2i(46, 46));
+          ids[1] = idsAt(vec2i(18, 18));
+          ids[2] = idsAt(vec2i(1, 1));
+          let rgb = textureLoad(color, vec2i(46, 46), 0, 0).rgb;
           ids[3] = vec2u(select(0u, 1u, all(rgb >= vec3f(0)) && all(rgb < vec3f(65000)) && any(rgb > vec3f(0.001))), 0u);
         }` }) } });
     const scratch = device.createBuffer({ size: 32, usage: usage.STORAGE | usage.COPY_SRC });
@@ -131,7 +133,7 @@ export async function verifyVisibility() {
     const levels: number[] = [];
     for (let i = 0; i < 6; ++i) {
       const at = i * 8, m = i === 2 ? 1 : 0;
-      const expected = [m, 0, m, 1, 0xffffffff, 0xffffffff, 1, 0];
+      const expected = [m, 0, m, 1, 0xffffffff, 0, 1, 0]; // the third pixel holds no meshlet
       if (expected.some((value, j) => value !== pixels[at + j]))
         throw new Error("Unexpected triangle identity, LOD or lighting in frame " + i + " " + pixels);
       levels.push(m);
