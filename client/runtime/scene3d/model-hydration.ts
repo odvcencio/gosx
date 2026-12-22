@@ -1545,12 +1545,15 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
     const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
     const previousAnimated = state._hydratedModelRecords && state._hydratedModelRecords.animatedModels;
+    sceneRefilePatchedModels(state, previousAnimated);
     const rigidKeys = models.map(function(model: any) { return sceneRigidInstanceHydrationKey(state, model); });
     const staticKeys = models.map(function(model: any, modelIndex: any) {
       return sceneStaticModelHydrationKey(state, model, modelIndex);
     });
+    // Only a stage tells whether a model has skins. A character whose clips the app drives declares no
+    // animation, so its declaration passes for a rigid one: it gets both keys, and its stage is filed here.
     const animatedKeys = models.map(function(model: any, modelIndex: any) {
-      return rigidKeys[modelIndex] || staticKeys[modelIndex] ? "" : sceneAnimatedModelHydrationKey(state, model, modelIndex);
+      return sceneAnimatedModelHydrationKey(state, model, modelIndex);
     });
     const results = await Promise.all(models.map(function(model: any, modelIndex: any) {
       const animated = animatedKeys[modelIndex] && previousAnimated && previousAnimated.get(animatedKeys[modelIndex]);
@@ -1735,6 +1738,23 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       stale: false,
     }, counts));
     return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
+  }
+
+  // A patch (applyScenePatchModelsCommand) changes a mounted model in place and its declaration with it.
+  // This files each such model under the declaration it shows now, because under the old one the next
+  // generation misses it and builds it again: a crowd in new shirts paid for every patched character.
+  function sceneRefilePatchedModels(state: any, animatedModels: any) {
+    if (!animatedModels) return;
+    for (const [key, staged] of Array.from(animatedModels as Map<string, any>)) {
+      const record = staged.modelSkins.find(function(entry: any) { return entry && entry.declared; });
+      if (!record) continue;
+      staged.model = record.declared;
+      record.declared = null;
+      const next = sceneAnimatedModelHydrationKey(state, staged.model, -1);
+      if (!next || next === key) continue;
+      animatedModels.delete(key);
+      animatedModels.set(next, staged);
+    }
   }
   return { loadSceneModelAsset, instantiateObject: sceneInstantiateModelObject, stage: sceneStageModelHydration, hydrateGeneration, withAssetFit: sceneModelWithAssetFit };
 }

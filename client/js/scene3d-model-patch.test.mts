@@ -106,6 +106,73 @@ test('a model declared without weights loads again to keep its targets', () => {
   assert.deepEqual({ ...run('state.models[2].morphWeights') }, { mass: 1 }, 'the reload reads the patched declaration');
 });
 
+// generations runs the real hydrateGeneration and the real keys over the fixture's
+// models, with a loader that counts what it builds. None of them declares an
+// animation: the app drives their clips, so their declarations pass for rigid ones
+// and only their stages, which have skins, tell them apart.
+function generations() {
+  const run = fixture();
+  const at = hydrationRaw.indexOf('  async function hydrateGeneration(');
+  const end = hydrationRaw.indexOf('  return { loadSceneModelAsset', at);
+  assert.ok(at >= 0 && end > at, 'hydrateGeneration');
+  run('var built = [];');
+  run(hydrationFunctions('sceneAnimatedModelHydrationKey', 'sceneReusableAnimatedModelHydration'));
+  const reuse = hydrationRaw.indexOf('  function sceneReusableAnimatedModelHydration(');
+  run(hydrationTranspile(hydrationRaw.slice(reuse, at)));
+  run(hydrationTranspile(hydrationRaw.slice(at, end)));
+  run(functions('sceneStaticModelHydrationKey', 'scenePrepareRigidInstancePatch'));
+  run([
+    "var sceneModelHydrationIsCurrent = () => true, gosxSceneEmit = () => {}, publishSceneModelHydrationStatus = () => {},",
+    "  sceneDestroyModelWasmMixers = () => {}, sceneDestroyStagedModelHydrations = () => {}, modelGenerationSignal = () => {}, sceneModelHydrationOutcome = () => 'done',",
+    "  sceneClearHydratedModelRecords = () => { state.objects.clear(); };",
+    "function sceneStageModelHydration(_state, model, modelIndex) {",
+    "  built.push(model.id);",
+    "  const object = { id: model.id + '/body', customUniforms: Object.assign({}, model.materialOverride && model.materialOverride.customUniforms) };",
+    "  const record = { id: model.id, model: Object.assign({}, model), morphTargets: model.morphWeights ? [{ skinned: true }] : undefined, objectIDs: [object.id] };",
+    "  return Promise.resolve({ ok: true, staged: { model, modelIndex, objects: [object], points: [], labels: [], sprites: [], html: [], lights: [], modelAnimations: [], modelSkins: [record] } });",
+    "}",
+    "for (const model of state.models) Object.assign(model, { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, materialOverride: { customUniforms: { shirt: 'teal' } } });",
+    "async function generation() { built.length = 0; await hydrateGeneration(state, 1, state.models, {}); return built.slice(); }",
+  ].join('\n'));
+  assert.ok(run('state.models.every(model => sceneRigidInstanceHydrationKey(state, model))'), 'their declarations pass for rigid ones');
+  return run;
+}
+
+test('a skinned model the app animates is kept by the next generation', async () => {
+  const run = generations();
+  assert.deepEqual([...await run('generation()')], ['home-00', 'home-01', 'home-02'], 'the first generation builds every model');
+  assert.deepEqual([...await run('generation()')], [], 'an unchanged model is not built again');
+});
+
+test('a model patched in place is kept by the next generation', async () => {
+  const run = generations();
+  assert.deepEqual([...await run('generation()')], ['home-00', 'home-01', 'home-02'], 'the first generation builds every model');
+  run("var body = state.objects.get('home-00/body')");
+  run("applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', uniforms: { shirt: 'red' }, visible: false }, { id: 'home-01', morphWeights: { mass: .8 } }] } }])");
+  assert.deepEqual([...await run('generation()')], [], 'a new crowd batch builds no player again');
+  assert.equal(run("state.objects.get('home-00/body') === body"), true, 'the mounted object stays');
+  assert.equal(run('body.customUniforms.shirt'), 'red', 'and shows the patch');
+  run("applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', uniforms: { shirt: 'gold' } }] } }])");
+  assert.deepEqual([...await run('generation()')], [], 'a second patch is kept too');
+  assert.deepEqual([...await run('generation()')], [], 'and so is the generation after it');
+});
+
+test('a patch that needs a reload builds its own model again, and only that one', async () => {
+  const run = generations();
+  await run('generation()');
+  run("applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', uniforms: { shirt: 'red' } }, { id: 'home-02', morphWeights: { mass: 1 } }] } }])");
+  assert.equal(run('reloads'), 1);
+  assert.deepEqual([...await run('generation()')], ['home-02']);
+});
+
+test('a declaration that changes without a patch is built again', async () => {
+  const run = generations();
+  await run('generation()');
+  run("applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', uniforms: { shirt: 'red' } }] } }])");
+  run("state.models[0] = Object.assign({}, state.models[0], { src: '/b.glb' })");
+  assert.deepEqual([...await run('generation()')], ['home-00']);
+});
+
 test('scale and visibility patch the record and its root transform', () => {
   const run = fixture();
   run("applySceneCommands(state, [{ kind: 16, data: { models: [{ id: 'home-00', scaleX: 1.05, scaleY: 1.05, scaleZ: 1.05, visible: false }, { id: 'nobody', visible: false }] } }])");

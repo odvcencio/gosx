@@ -23,10 +23,12 @@
         const record = records[r];
         if (!record || record.id !== patch.id || !record.model) continue;
         let repose = false;
+        let inPlace = true;
         let retainedModelWeights: any = null;
         if (sceneOwns(patch, "morphWeights")) {
           const retained = scenePatchModelMorphs(record, declared.morphWeights);
-          reload = (!retained && Boolean(declared.morphWeights)) || reload;
+          inPlace = retained || !declared.morphWeights;
+          reload = !inPlace || reload;
           repose = retained;
           if (retained && declared.morphWeights != null) retainedModelWeights = declared.morphWeights;
         }
@@ -34,6 +36,9 @@
         if (sceneOwns(patch, "attachments")) scenePatchModelAttachments(state, record, declared.attachments, retainedModelWeights);
         if (sceneIsPlainObject(patch.uniforms)) scenePatchModelUniforms(state, record, patch.uniforms);
         sceneApplyModelLivePatch(state, record, patch);
+        // The mounted model shows this declaration now: the next generation
+        // keeps it under the new one (sceneRefilePatchedModels).
+        if (inPlace) record.declared = declared;
         // Every field first, then one pose at the record's new placement.
         if (repose) sceneReposeModel(state, record);
       }

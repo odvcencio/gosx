@@ -613,7 +613,7 @@ test('generation reuse syncs _crowdSkin.tint and marks the batch dirty when stag
   const { c, run } = fixture();
   const touched: unknown[] = [];
   const leaf = fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-hydration.ts'), 'utf8');
-  vm.runInContext(ts.transpileModule(leaf.slice(leaf.indexOf('  async function hydrateGeneration('), leaf.indexOf('  return { loadSceneModelAsset')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, c);
+  vm.runInContext(ts.transpileModule(leaf.slice(leaf.indexOf('  function sceneAnimatedModelHydrationKey('), leaf.indexOf('  return { loadSceneModelAsset')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, c);
   run(`
     var teal = new Float32Array([0, .5, .5, 1]), gold = new Float32Array([.9, .7, .1, 1]);
     var newModel = { id: model.id, _instancedGLB: true, scaleX: .1, scaleY: .1, scaleZ: .1, x: 7, _crowdPose: { animation: 'Walk', animationTime: .2 } };

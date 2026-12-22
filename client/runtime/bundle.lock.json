@@ -523,8 +523,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-model-hydration.js",
-      "sha256": "119c494908d8e05a9679c241c98a348e7eb06ef599b9de3eaec1d9280f944099",
-      "size": 37504,
+      "sha256": "a8c4fe3672e80b920b3363d3f437ca67ce74a24ffc9e342a6304306ffd38a13b",
+      "size": 37731,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -835,8 +835,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "c356fcae1416391881b3581957c0bcc9476e59667a3db35b8f1a8ba74ffd09a7",
-      "size": 684150,
+      "sha256": "3bc29a4a44d3e39da3fd99789bad595cd1d022d778941117ba0715cec6eb50c4",
+      "size": 684176,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -914,8 +914,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "ef4f4994110a44c3a505c71006932851c33f54022a2f1d7c45954e29c5813220",
-      "size": 2614227,
+      "sha256": "635415150694dcd01de65e0cf8aad5c2f80b540266c707996131ad93adeffe40",
+      "size": 2614480,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1295,8 +1295,8 @@
     "client/runtime/scene3d/instanced-cull-kernel.ts": "4209e1aa56f0f317f2c990d92c468a2ec71fbbb9c837ff5e2984d4cff22e6de7",
     "client/runtime/scene3d/instanced-data.ts": "aa6e447ca1594daf23dbdf5c1fd9132e3b7587232de1991cb4cc19128a020995",
     "client/runtime/scene3d/ml-shader-wgpu.ts": "87d498068f4b9b33994b24ee81096cb16dd93d171f4ac60d6079a808f7a9b752",
-    "client/runtime/scene3d/model-hydration.ts": "468f9d014035388460c8eaaa1793ea5703f7dd1e124320021600d05fab31e19f",
-    "client/runtime/scene3d/model-looks.ts": "edff5e8a3922a300cf3edfabfe8cbd76a26a164c13bdcce0816ea77a6d4a835f",
+    "client/runtime/scene3d/model-hydration.ts": "315d30afd9697ac2965a6c44ccb493d5d81cc11abfdd4b8b953b2bf8a54a6568",
+    "client/runtime/scene3d/model-looks.ts": "ec02775ad52b8ee5cd54fb31e64ee918ffe639e8ebb384bbdc43a6b902adf814",
     "client/runtime/scene3d/model-pose-data.ts": "93e2a53c6acfd2ab052c63e73911ec8a9f282da529e38e077af5bc596e86eac4",
     "client/runtime/scene3d/model-preparation.ts": "1bde014a37d5900a0d1802728c34d07bf7f3f5a0dbf2b62aa9092c37fe8569c1",
     "client/runtime/scene3d/motion-blur-gl.ts": "a1e17d382bade85ef86e04b9ebeff027bb77e7ae4d009244fc9c5901d986d5e4",
