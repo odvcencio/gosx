@@ -39,7 +39,7 @@ async function mounted(batches: any[]) {
   const write = fake.device.queue.writeBuffer;
   fake.device.queue.writeBuffer = function (buffer: any, ...rest: any[]) { uploads.push(buffer.label); return write.call(this, buffer, ...rest); };
   const chunks: any = {};
-  for (const name of ["engines", "scene3d-webgpu", "scene3d-postfx-webgpu", "scene3d-compute", "scene3d-webgl", "scene3d-postfx-webgl", "scene3d-gpu-driven"]) {
+  for (const name of ["engines", "scene3d-webgpu", "scene3d-postfx-webgpu", "scene3d-compute", "scene3d-webgl", "scene3d-postfx-webgl", "scene3d-gpu-driven", "scene3d-gpu-driven-host"]) {
     chunks[`/gosx/bootstrap-feature-${name}.js`] = { text: readBuilt(`bootstrap-feature-${name}.js`) };
   }
   const transforms: number[] = [];
@@ -60,6 +60,7 @@ async function mounted(batches: any[]) {
   H.runScript(H.bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
   H.runScript(readBuilt("bootstrap-feature-scene3d-compute.js"), env.context, "compute.js");
   H.runScript(readBuilt("bootstrap-feature-scene3d-gpu-driven.js"), env.context, "gpu-driven.js");
+  H.runScript(readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js"), env.context, "gpu-driven-host.js");
   await H.flushAsyncWork(); await H.flushSceneInitialFrameBoundary(raf); await H.flushAsyncWork();
   let now = 0;
   const spin = async (n: number) => { for (let i = 0; i < n; i++) { raf.flush(now += 16); await H.flushAsyncWork(); } };

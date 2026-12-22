@@ -40,4 +40,5 @@ const SCENE_LAZY_CHUNK_SPECS: readonly SceneLazyChunkSpec[] = [
   sceneChunkSpec("foliage"),
   sceneChunkSpec("water-wakes"),
   sceneChunkSpec("webgpu-post"),
+  sceneChunkSpec("xr-session"),
 ];

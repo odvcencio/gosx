@@ -39,6 +39,7 @@ XR: &scene.XR{
 ## What happens in the headset
 
 - A WebGPU page in a browser that cannot run a WebGPU session (no `XRGPUBinding`) moves to WebGL2 before the button appears. The button stays hidden only when neither renderer can present.
+- A page with `XR` downloads a small script that checks for headset support. The session code is a second script, downloaded only where the device supports the session, before the button appears.
 - The headset starts at the scene camera, facing the way the camera faces. Looking up, down and around is up to the user. One scene unit is one meter.
 - The session drives the scene's frames. Simulation, particles, animation and shadows run once per frame, and each eye draws the result. The page's frame loop returns when the session ends.
 - A controller trigger or a hand pinch is a select. It runs the same pick handlers and publishes the same signals as a click. A tracked controller also hovers.

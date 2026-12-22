@@ -613,7 +613,6 @@
         "bootstrap-src/26k-feature-scene3d-compute-prefix.ts",
         "../runtime/scene3d/instanced-cull-kernel.ts",
         "../runtime/scene3d/compute.ts",
-        "../runtime/scene3d/indirect-instancing.ts",
         "bootstrap-src/26k-feature-scene3d-compute-suffix.ts"
       ]
     },
@@ -1037,6 +1036,13 @@
       "name": "bootstrap-feature-scene3d-xr.js",
       "sourceMap": "debug-only",
       "sources": [
+        "../runtime/scene3d/xr-attach.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-xr-session.js",
+      "sourceMap": "debug-only",
+      "sources": [
         "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/xr-session.ts"
       ]
@@ -1140,6 +1146,15 @@
         "../runtime/scene3d/sab-transform-ring.mts",
         "../runtime/scene3d/gpu-driven-bridge.ts",
         "../runtime/scene3d/gpu-driven-entry.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-gpu-driven-host.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26s-feature-scene3d-gpu-driven-host-prefix.ts",
+        "../runtime/scene3d/indirect-instancing.ts",
+        "bootstrap-src/26s-feature-scene3d-gpu-driven-host-suffix.ts"
       ]
     },
     {

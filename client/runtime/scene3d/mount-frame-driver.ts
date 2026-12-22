@@ -118,7 +118,7 @@ function createSceneFrameDriverHost(mountHooks: {
 }
 
 // One camera that sees what every view sees, for a driver that sends none. The
-// math ships with the WebGL and XR chunks. null means it is loading, and
+// math ships with the WebGL and XR session chunks. null means it is loading, and
 // undefined means draw with the page camera.
 function sceneViewsCoveringCamera(pageCamera: () => any) {
   let failed = false;
@@ -128,7 +128,7 @@ function sceneViewsCoveringCamera(pageCamera: () => any) {
       try { return api.cullCamera(views, pageCamera()); } catch (_e) { return undefined; }
     }
     if (failed) return undefined;
-    void Promise.resolve(ensureSceneGatedFeatureLoaded("xr", "gosxScene3dXrUrl", ""))
+    void Promise.resolve(ensureSceneGatedFeatureLoaded("xr-session", "gosxScene3dXrSessionUrl", ""))
       .then(() => { if (!(window as any).__gosx_scene3d_views) failed = true; }, () => { failed = true; });
     return null;
   };
