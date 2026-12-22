@@ -32,6 +32,21 @@ still real: inspect `dist/build.json`, `gosx size`, and route measurements for
 the assets actually selected rather than assuming every page loads the same
 runtime.
 
+A page with managed navigation gets a loader of about 2 KB. The loader fetches
+the navigation runtime, about 26 KB, when the visitor first follows a managed
+link or submits a managed form. A page gets the full runtime at once when
+something on it may need it earlier: an island that runs in the VM, an engine,
+a live region or a toast, an inline event handler, or an application script.
+If a script calls no GoSX API and listens for no GoSX event, mark it with
+`data-gosx-standalone` and the page keeps the loader:
+
+```html
+<script data-gosx-standalone async src="https://example.com/analytics.js"></script>
+```
+
+GoSX trusts the attribute and does not check the script. A marked script that
+calls a GoSX API can run before that API exists.
+
 Framework maintainers change the authored sources in `client/runtime/host`,
 `client/runtime/wasm`, `client/runtime/scene3d`, and `client/js/bootstrap-src`.
 `make build-bootstrap` generates the runtime ABI source and the bundle lock.

@@ -318,8 +318,9 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 			}
 		}
 	}
-	// As ShapeDocumentScripts does: a page with a bootstrap keeps the runtime.
-	opts.NavigationOnDemand = opts.Navigation && !r.Summary().Bootstrap
+	// As ShapeDocumentScripts does: a page with no bootstrap or the lite one can
+	// wait for the runtime. No page here runs only ahead-of-time islands.
+	opts.NavigationOnDemand = opts.Navigation && (!r.Summary().Bootstrap || r.Summary().BootstrapMode == "lite")
 	uses, err := r.PerfAssetUses(opts)
 	if err != nil {
 		t.Fatalf("%s/%s/%v: %v", variant, base, features, err)

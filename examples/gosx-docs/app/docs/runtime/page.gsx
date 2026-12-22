@@ -55,12 +55,18 @@ func Page() Node {
 				mode fails the build when the committed file drifts from that source.
 			</p>
 			<p>
-				Navigation loads as a deferred external script before bootstrap. Each page makes one more request. Proxies, CDNs and auth middleware must allow
+				Navigation loads as a deferred external script before bootstrap. A page that needs nothing from it yet gets a loader of about 2 KB, which fetches the runtime, about 26 KB, when the visitor first follows a managed link or submits a managed form. Proxies, CDNs and auth middleware must allow
 				<span class="inline-code">
 					{data.navigationAssetPattern}
 				</span>
 				.
 			</p>
+			<p id="navigation-standalone">
+				A page gets the full runtime at once when something on it may need it earlier: an island that runs in the browser VM, an engine, a live region or a toast, an inline event handler, or a script of yours. If your script calls no GoSX API and listens for no GoSX event, mark it with
+				<span class="inline-code">data-gosx-standalone</span>
+				and the page keeps the small loader. GoSX takes your word for it and does not check the script.
+			</p>
+			{CodeBlock("html", `<script data-gosx-standalone async src="https://example.com/analytics.js"></script>`)}
 			<p id="navigation-migration">
 				Code that runs while HTML is parsed, including inline body scripts and
 				<span class="inline-code">ctx.ManagedScript</span>
