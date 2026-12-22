@@ -18,9 +18,9 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 
 | Backend | Agrees | Diverges | Unsupported | Total |
 |---|---|---|---|---|
-| transpile | 90 | 0 | 39 | 129 |
-| route | 107 | 21 | 1 | 129 |
-| client-vm | 128 | 0 | 1 | 129 |
+| transpile | 94 | 2 | 48 | 144 |
+| route | 142 | 0 | 2 | 144 |
+| client-vm | 142 | 0 | 2 | 144 |
 
 ## numeric
 
@@ -68,6 +68,8 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 | `equality_reversed_exact_string` | `props.S == props.A` | unsupported | agrees: `true` | agrees: `true` |
 | `equality_fractional_integer_string` | `props.A == props.S` | unsupported | agrees: `false` | agrees: `false` |
 | `numeric_zero_divisor` | `props.A / props.B` | agrees: `0` | agrees: `0` | agrees: `0` |
+| `float_prop_whole_division` | `props.F / 2` | agrees: `3.5` | agrees: `3.5` | agrees: `3.5` |
+| `float_list_whole` | `props.Items.map(_item / 2).Join(",")` | unsupported | agrees: `3.5,1.25` | agrees: `3.5,1.25` |
 
 Notes:
 
@@ -120,6 +122,9 @@ Notes:
 - `equality_fractional_integer_string`: integer/string equality does not round a fractional string into an integer
   - transpile unsupported: generated Go requires compatible operand types
 - `numeric_zero_divisor`: a runtime zero divisor returns zero in every evaluator
+- `float_prop_whole_division`: a whole float64 prop divides as a float
+- `float_list_whole`: whole numbers in a float64 list stay floats
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
 
 ## signals
 
@@ -147,16 +152,17 @@ Notes:
 | `string_empty_concat` | `"" + "x"` | agrees: `x` | agrees: `x` | agrees: `x` |
 | `string_len_builtin` | `len(props.S)` | agrees: `5` | agrees: `5` | agrees: `5` |
 | `string_concat_three_literals` | `"a" + "b" + "c"` | agrees: `abc` | agrees: `abc` | agrees: `abc` |
-| `string_to_upper` | `props.S.ToUpper()` | unsupported | diverges: `(empty)` | agrees: `GOSX` |
-| `string_to_lower` | `props.S.ToLower()` | unsupported | diverges: `(empty)` | agrees: `gosx` |
-| `string_trim` | `props.S.Trim()` | unsupported | diverges: `(empty)` | agrees: `GoSX` |
-| `string_replace` | `props.S.Replace("an", "X")` | unsupported | diverges: `(empty)` | agrees: `bXXa` |
-| `string_substring` | `props.S.Substring(1, 4)` | unsupported | diverges: `(empty)` | agrees: `sla` |
-| `string_starts_with` | `props.S.StartsWith("Go")` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `string_ends_with` | `props.S.EndsWith("SX")` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `string_contains` | `props.S.Contains("oS")` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `string_split` | `props.S.Split(",")[1]` | unsupported | diverges: `(empty)` | agrees: `b` |
-| `string_split_join` | `props.S.Split(",").Join(":")` | unsupported | diverges: `(empty)` | agrees: `a:b:c` |
+| `string_to_upper` | `props.S.ToUpper()` | unsupported | agrees: `GOSX` | agrees: `GOSX` |
+| `string_to_lower` | `props.S.ToLower()` | unsupported | agrees: `gosx` | agrees: `gosx` |
+| `string_trim` | `props.S.Trim()` | unsupported | agrees: `GoSX` | agrees: `GoSX` |
+| `string_replace` | `props.S.Replace("an", "X")` | unsupported | agrees: `bXXa` | agrees: `bXXa` |
+| `string_substring` | `props.S.Substring(1, 4)` | unsupported | agrees: `sla` | agrees: `sla` |
+| `string_starts_with` | `props.S.StartsWith("Go")` | unsupported | agrees: `true` | agrees: `true` |
+| `string_ends_with` | `props.S.EndsWith("SX")` | unsupported | agrees: `true` | agrees: `true` |
+| `string_contains` | `props.S.Contains("oS")` | unsupported | agrees: `true` | agrees: `true` |
+| `string_split` | `props.S.Split(",")[1]` | unsupported | agrees: `b` | agrees: `b` |
+| `string_split_join` | `props.S.Split(",").Join(":")` | unsupported | agrees: `a:b:c` | agrees: `a:b:c` |
+| `slice_empty_string` | `props.S.Slice(0, 80)` | unsupported | agrees: `(empty)` | agrees: `(empty)` |
 
 Notes:
 
@@ -171,34 +177,26 @@ Notes:
 - `string_concat_three_literals`: chained + associates left to right the same way everywhere
 - `string_to_upper`: island uppercase method
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_to_lower`: island lowercase method
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_trim`: trim removes leading and trailing whitespace
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_replace`: replace changes every occurrence
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_substring`: substring uses start-inclusive, end-exclusive bounds
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_starts_with`: prefix match
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_ends_with`: suffix match
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_contains`: substring membership
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_split`: split yields indexable fields
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `string_split_join`: split and join compose with different literal separators
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+- `slice_empty_string`: slicing empty text stays empty
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
 
 ## comparison
 
@@ -236,6 +234,11 @@ Notes:
 | `ternary_jsx_both_branches` | `props.Flag ? <span>yes</span> : <b>no</b>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` |
 | `and_jsx_conditional_true` | `props.Flag && <span>yes</span>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` | agrees: `<span>yes</span>` |
 | `and_jsx_conditional_false` | `props.Flag && <span>yes</span>` | agrees: `(empty)` | agrees: `(empty)` | agrees: `(empty)` |
+| `conditional_in_closure_body` | `props.Items.map(func(i){ return i > 10 ? "a" : "b" }).Join(",")` | unsupported | agrees: `b,a,a` | agrees: `b,a,a` |
+| `conditional_as_argument` | `props.S.Replace(props.N > 1 ? "a" : "d", "o")` | unsupported | agrees: `odo` | agrees: `odo` |
+| `conditional_as_index` | `props.Items[props.N > 1 ? 0 : 1]` | agrees: `10` | agrees: `10` | agrees: `10` |
+| `conditional_chained` | `"x " + (props.N > 9 ? "1" : props.N > 3 ? "2" : "3")` | agrees: `x 2` | agrees: `x 2` | agrees: `x 2` |
+| `ternary_grouped` | `"row" + (props.N > 0 ? " on" : "")` | agrees: `row on` | agrees: `row on` | agrees: `row on` |
 
 Notes:
 
@@ -243,6 +246,13 @@ Notes:
 - `ternary_jsx_both_branches`: ternary with a JSX element on both branches lowers to two <If> subtrees (ir/lower.go's lowerConditionalExprContainer); all three backends agree
 - `and_jsx_conditional_true`: GSX's `cond && <jsx>` sugar (not real Go's &&) mounts the element when true; all three backends agree
 - `and_jsx_conditional_false`: same sugar, false case renders nothing
+- `conditional_in_closure_body`: a conditional returned by a closure
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
+- `conditional_as_argument`: a conditional as one of several arguments
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
+- `conditional_as_index`: a conditional inside index brackets
+- `conditional_chained`: a conditional as the else branch of another
+- `ternary_grouped`: a parenthesized conditional inside a larger expression
 
 ## indexing
 
@@ -368,13 +378,20 @@ Notes:
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
-| `collection_join` | `props.Items.Join(":")` | unsupported | diverges: `(empty)` | agrees: `a:b:c` |
-| `collection_slice` | `props.Items.Slice(1, 3)[0]` | unsupported | diverges: `(empty)` | agrees: `20` |
-| `collection_contains` | `props.Items.Contains(20)` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `collection_map` | `props.Items.map(_item * 2)[1]` | unsupported | diverges: `(empty)` | agrees: `40` |
-| `collection_filter` | `props.Items.filter(_item > 15)[0]` | unsupported | diverges: `(empty)` | agrees: `20` |
-| `collection_find` | `props.Items.find(_item > 15)` | unsupported | diverges: `(empty)` | agrees: `20` |
-| `collection_find_missing` | `props.Items.find(_item > 30)` | unsupported | diverges: `(empty)` | agrees: `0` |
+| `collection_join` | `props.Items.Join(":")` | unsupported | agrees: `a:b:c` | agrees: `a:b:c` |
+| `collection_slice` | `props.Items.Slice(1, 3)[0]` | unsupported | agrees: `20` | agrees: `20` |
+| `collection_contains` | `props.Items.Contains(20)` | unsupported | agrees: `true` | agrees: `true` |
+| `collection_map` | `props.Items.map(_item * 2)[1]` | unsupported | agrees: `40` | agrees: `40` |
+| `collection_filter` | `props.Items.filter(_item > 15)[0]` | unsupported | agrees: `20` | agrees: `20` |
+| `collection_find` | `props.Items.find(_item > 15)` | unsupported | agrees: `20` | agrees: `20` |
+| `collection_find_missing` | `props.Items.find(_item > 30)` | unsupported | agrees: `(empty)` | agrees: `(empty)` |
+| `find_missing_equals_nil` | `props.Items.find(_item > 30) == nil` | unsupported | agrees: `true` | agrees: `true` |
+| `find_missing_not_nil` | `props.Items.find(_item > 30) != nil` | unsupported | agrees: `false` | agrees: `false` |
+| `slice_text_bound` | `props.Items.Slice(0, props.N).Join(",")` | unsupported | agrees: `a,b` | agrees: `a,b` |
+| `list_empty_bare` | `props.Items` | diverges: `[]` | agrees: `(empty)` | agrees: `(empty)` |
+| `closure_nested_outer_param` | `props.Rows.map(func(r){ return r.Cells.filter(func(c){ return c > r.Min }).len() }).Join(",")` | unsupported | unsupported | unsupported |
+| `collection_find_missing_field` | `props.Items.find(_item.ID > 30).Name` | unsupported | agrees: `(empty)` | agrees: `(empty)` |
+| `collection_list_bare` | `props.Items` | diverges: `[a b]` | agrees: `[a, b]` | agrees: `[a, b]` |
 | `collection_append` | `append(props.Items, 40, 50)[4]` | agrees: `50` | agrees: `50` | agrees: `50` |
 | `collection_append_empty` | `len(append(props.Items, 7))` | agrees: `1` | agrees: `1` | agrees: `1` |
 | `collection_composite_slice` | `len([]int{2, 4, 6})` | agrees: `3` | agrees: `3` | agrees: `3` |
@@ -383,25 +400,34 @@ Notes:
 
 - `collection_join`: join inserts a separator between string elements
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `collection_slice`: slice retains the requested interval
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `collection_contains`: slice membership compares element values
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `collection_map`: map binds _item and evaluates its transform for each element
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `collection_filter`: filter binds _item and retains matching elements
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `collection_find`: find returns the first matching element
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
-- `collection_find_missing`: find returns the VM zero when no element matches
+- `collection_find_missing`: find returns nil when no element matches
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+- `find_missing_equals_nil`: a missed find equals nil
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
+- `find_missing_not_nil`: a missed find is not a value
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
+- `slice_text_bound`: a bound given as text
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
+- `list_empty_bare`: an empty list prints nothing
+  - transpile diverges: gosx.Expr formats a Go slice with fmt.Sprint.
+- `closure_nested_outer_param`: an inner closure reads the outer parameter
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
+  - route unsupported: The harness compiles the case as an island. Pages run it: route/expr_review_test.go.
+  - client-vm unsupported: Lowering rejects it: an island would read the inner element.
+- `collection_find_missing_field`: a field of a missed find is missing data and renders nothing
+  - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
+- `collection_list_bare`: a list printed on its own reads the same on pages and islands
+  - transpile diverges: gosx.Expr formats a Go slice with fmt.Sprint.
 - `collection_append`: Go append lowers to OpAppend and preserves appended elements
 - `collection_append_empty`: append grows an empty slice
 - `collection_composite_slice`: typed slice literal materializes all elements
@@ -410,22 +436,18 @@ Notes:
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
-| `conversion_to_string` | `props.N.ToString()` | unsupported | diverges: `(empty)` | agrees: `42` |
-| `conversion_string_to_int` | `props.S.ToInt()` | unsupported | diverges: `(empty)` | agrees: `-12` |
-| `conversion_float_to_int` | `props.N.ToInt()` | unsupported | diverges: `(empty)` | agrees: `-3` |
-| `conversion_to_float` | `props.S.ToFloat()` | unsupported | diverges: `(empty)` | agrees: `3.25` |
+| `conversion_to_string` | `props.N.ToString()` | unsupported | agrees: `42` | agrees: `42` |
+| `conversion_string_to_int` | `props.S.ToInt()` | unsupported | agrees: `-12` | agrees: `-12` |
+| `conversion_float_to_int` | `props.N.ToInt()` | unsupported | agrees: `-3` | agrees: `-3` |
+| `conversion_to_float` | `props.S.ToFloat()` | unsupported | agrees: `3.25` | agrees: `3.25` |
 
 Notes:
 
 - `conversion_to_string`: integer-to-decimal-string conversion
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `conversion_string_to_int`: parse a signed decimal integer
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `conversion_float_to_int`: float-to-int truncates toward zero
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
 - `conversion_to_float`: parse a decimal floating-point value
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.

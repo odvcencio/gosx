@@ -609,19 +609,16 @@ func (p *exprParser) parseClosureExpr() (program.ExprID, error) {
 
 	// Alias the parameter name to the iteration magic prop `_item` so the
 	// body lowers identically to the bare-expression form `xs.map(_item * 2)`.
-	prev, hadPrev := "", false
-	if p.closureAlias == nil {
-		p.closureAlias = map[string]string{}
-	} else if v, ok := p.closureAlias[paramTok.text]; ok {
-		prev, hadPrev = v, true
+	// Every level iterates through the one "_item", so an outer parameter
+	// would read the inner element. It is mapped to "" and reported on use.
+	outer := p.closureAlias
+	p.closureAlias = make(map[string]string, len(outer)+1)
+	for name := range outer {
+		p.closureAlias[name] = ""
 	}
 	p.closureAlias[paramTok.text] = "_item"
 	bodyID, err := p.parseConditional()
-	if hadPrev {
-		p.closureAlias[paramTok.text] = prev
-	} else {
-		delete(p.closureAlias, paramTok.text)
-	}
+	p.closureAlias = outer
 	if err != nil {
 		return 0, fmt.Errorf("closure body: %w", err)
 	}
@@ -921,6 +918,9 @@ func (p *exprParser) resolveIdent(name string) (program.ExprID, error) {
 	// PropGet on the underlying iteration magic (`_item`) regardless of the
 	// parameter name the author chose.
 	if aliased, ok := p.closureAlias[name]; ok {
+		if aliased == "" {
+			return 0, fmt.Errorf("an inner closure cannot read %q, the parameter of an outer closure; an island would read the inner element instead", name)
+		}
 		return p.addExpr(program.Expr{
 			Op:    program.OpPropGet,
 			Value: aliased,

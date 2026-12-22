@@ -172,6 +172,9 @@ func runBuiltinChecks(ctx context.Context, pkg *transpile.ParsedPackage, opts Op
 	if err := validateStrictRenderEntries(files); err != nil {
 		return err
 	}
+	if err := validatePageExpressions(files); err != nil {
+		return err
+	}
 	// validateImageContract runs beside validateStrictRenderEntries, before
 	// the packageHasStrict early return below, and for the same reason
 	// (gosx#201): the real consumer surface (gridiron-2000) compiles as
