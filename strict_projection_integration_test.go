@@ -17,7 +17,7 @@ func TestStrictProjectionLoaderModelsCheckBuildAndRender(t *testing.T) {
 	}
 	dir := t.TempDir()
 	files := map[string]string{
-		"go.mod": "module example.test/projection\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n",
+		"go.mod": "module example.test/projection\n\ngo 1.26.0\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => " + filepath.ToSlash(root) + "\n",
 		"page.gsx": `package app
 type Author struct { Name string }
 type NoteItem struct { Title string; Author Author }

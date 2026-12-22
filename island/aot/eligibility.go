@@ -481,6 +481,7 @@ func parserTopology(p *program.Program, c ScalarContract) bool {
 	var source strings.Builder
 	expected := []string{}
 	var emit func(program.NodeID)
+	selects, strayInSelect := 0, false
 	emit = func(id program.NodeID) {
 		n := p.Nodes[id]
 		if n.Kind != program.NodeElement {
@@ -491,6 +492,13 @@ func parserTopology(p *program.Program, c ScalarContract) bool {
 			}
 			source.WriteString(html.EscapeString(text))
 			return
+		}
+		// Newer HTML parsers keep other elements inside <select> and older
+		// browsers drop them, so the two would not agree on the tree.
+		strayInSelect = strayInSelect || selects > 0 && n.Tag != "option" && n.Tag != "optgroup"
+		if n.Tag == "select" {
+			selects++
+			defer func() { selects-- }()
 		}
 		marker := strconv.Itoa(int(id))
 		expected = append(expected, n.Tag+":"+marker)
@@ -513,6 +521,9 @@ func parserTopology(p *program.Program, c ScalarContract) bool {
 		expected = append(expected, "/"+n.Tag+":"+marker)
 	}
 	emit(p.Root)
+	if strayInSelect {
+		return false
+	}
 	nodes, err := htmltree.ParseFragment(strings.NewReader(source.String()), &htmltree.Node{Type: htmltree.ElementNode, Data: "div", DataAtom: atom.Div})
 	if err != nil {
 		return false

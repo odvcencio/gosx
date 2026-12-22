@@ -18,4 +18,4 @@ const Number = "0.69.2"
 // emitting 1.25.1.
 //
 // TestMinGoMatchesGoModDirective reads go.mod and fails if they part company.
-const MinGo = "1.26"
+const MinGo = "1.26.0"
