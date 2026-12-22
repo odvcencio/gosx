@@ -77,7 +77,7 @@ fn gosxLocalImageLight(base: GosxLit, P: vec3f, N: vec3f, V: vec3f, NoV: f32, al
       // Both public cube handles belong to the same environment. The lazy
       // probe chunk compares their identities to detect a sky rebake.
       uniformState.localProbes = api.sync(uniformState.localProbes, device, source, gpuRes.textureCache, gpuRes.envUniformBuffer,
-        ibl.active ? ibl : null, wgpuProbeInputs, encoder);
+        ibl.active ? ibl : uniformState.studioGlobal || null, wgpuProbeInputs, encoder);
       return uniformState.localProbes.diagnostics.active;
     }
     if (!uniformState.localProbeLoad) {

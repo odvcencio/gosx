@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const stripTypeScriptTypes = (require("node:module") as any).stripTypeScriptTypes;
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -25,7 +26,8 @@ function loadLazyChunks(window: any): any {
 
 function loadDispatch(window: any): { context: any; source: string } {
   const context = vm.createContext({ window });
-  const source = runSource(context, "client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts");
+  const source = readWebGPULazyDispatchSource();
+  vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context);
   return { context, source };
 }
 
@@ -65,19 +67,22 @@ test("W46 WebGPU dispatch honors flags and disposes live APIs", () => {
     __gosx_scene3d_water_wakes_api: api("water-wakes", "renderWaterWakesFrame", "disposeWaterWakes"),
   };
   const { context, source } = loadDispatch(window);
-  assert.ok(source.trimEnd().split(/\r?\n/).length <= 314, "lazy feature dispatcher must stay at or below 314 lines");
+  const dispatcher = fs.readFileSync(new URL("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts", import.meta.url), "utf8");
+  assert.ok(dispatcher.trimEnd().split(/\r?\n/).length <= 314, "lazy feature dispatcher must stay at or below 314 lines");
 
   const owner = { device: {} };
   const hdr = { id: "hdr" };
   const disabledBundle = { environment: { gpuDriven: false, foliage: false, waterWakes: false } };
+  context.wgpuLazyWaterWakes(owner, {}, disabledBundle, 0, 0, null);
   context.wgpuLazyPreFrame(owner, {}, disabledBundle, { bundle: disabledBundle });
   context.wgpuLazyPostFrame(owner, {}, { bundle: disabledBundle, postTarget: { colorView: hdr } });
   assert.deepEqual(renders, []);
 
   const enabledBundle = { environment: { gpuDriven: true, foliage: true, waterWakes: true } };
+  context.wgpuLazyWaterWakes(owner, {}, enabledBundle, 0, 0, null); // before the preframe: oceans and pools read it
   context.wgpuLazyPreFrame(owner, {}, enabledBundle, { bundle: enabledBundle });
   context.wgpuLazyPostFrame(owner, {}, { bundle: enabledBundle, postTarget: { colorView: hdr } });
-  assert.deepEqual(renders, ["gpu-driven", "foliage", "water-wakes"]);
+  assert.deepEqual(renders, ["water-wakes", "gpu-driven", "foliage"]);
   context.wgpuLazyDispose(owner);
   assert.deepEqual(disposals, ["gpu-driven", "foliage", "water-wakes"]);
 });

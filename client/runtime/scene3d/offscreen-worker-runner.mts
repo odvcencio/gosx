@@ -91,16 +91,18 @@ export function createOffscreenWorkerRunner<TRenderer = unknown>(
           canvas = message.canvas as OffscreenCanvasLike;
           renderer = options.createRenderer ? await options.createRenderer(canvas, message.options) : null;
           initialized = true;
-          post({ type: "ready" });
+          const info = (renderer as any)?.readyInfo;
+          post(info ? { type: "ready", info } : { type: "ready" });
           return;
         }
         case "frame": {
           if (!initialized || !canvas) throw new Error("frame received before init");
           if (!Number.isFinite(message.sequence)) throw new TypeError("frame sequence must be a finite number");
           const frame = { sequence: message.sequence, timestamp: Number(message.timestamp) || 0, payload: message.payload };
-          if (options.renderFrame) await options.renderFrame(renderer, canvas, frame);
+          let result: unknown;
+          if (options.renderFrame) result = await options.renderFrame(renderer, canvas, frame);
           else if (renderer && typeof (renderer as any).render === "function") await (renderer as any).render(frame.payload, frame.timestamp);
-          post({ type: "frame-ack", sequence: frame.sequence });
+          post(result === undefined ? { type: "frame-ack", sequence: frame.sequence } : { type: "frame-ack", sequence: frame.sequence, result });
           return;
         }
         case "resize": {
@@ -156,11 +158,4 @@ export function installOffscreenWorkerSelf<TRenderer = unknown>(
   options: OffscreenWorkerRunnerOptions<TRenderer> = {},
 ): OffscreenWorkerRunner {
   return createOffscreenWorkerRunner(workerSelf, options);
-}
-
-// This module can also be used directly as a module-worker entry point. It only
-// self-installs in worker realms, never when imported by the main window.
-const workerGlobal = globalThis as unknown as { WorkerGlobalScope?: unknown; self?: unknown; postMessage?: unknown; addEventListener?: unknown };
-if (typeof workerGlobal.WorkerGlobalScope === "function" && workerGlobal.self instanceof (workerGlobal.WorkerGlobalScope as any)) {
-  installOffscreenWorkerSelf(workerGlobal as unknown as OffscreenWorkerRunnerPort);
 }

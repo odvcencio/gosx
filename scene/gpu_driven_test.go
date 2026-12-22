@@ -2,6 +2,9 @@ package scene
 
 import (
 	"encoding/json"
+	"log"
+	"math"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -165,5 +168,64 @@ func TestGPUDrivenWithoutBatchesLoadsNoController(t *testing.T) {
 	}
 	if DetectLazyFeatures(data).GPUDriven {
 		t.Fatalf("instancing alone asks for the controller chunk: %s", data)
+	}
+}
+
+// wireWithBatches lowers a scene with the given batches and returns the wire
+// form and what was logged meanwhile.
+func wireWithBatches(t *testing.T, batches ...GPUDrivenBatch) (string, string) {
+	t.Helper()
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	data, err := json.Marshal(gpuDrivenTestProps(&GPUDriven{Batches: batches}).SceneIR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data), logged.String()
+}
+
+func TestGPUDrivenInvalidBatchIsReportedAndNotSent(t *testing.T) {
+	levels := func(radii ...float32) []GPUDrivenLODLevel {
+		out := make([]GPUDrivenLODLevel, len(radii))
+		for i, radius := range radii {
+			out[i] = GPUDrivenLODLevel{MeshID: "crates", MinScreenRadius: radius}
+		}
+		return out
+	}
+	for name, bad := range map[string]GPUDrivenBatch{
+		"five levels":       {Name: "bad", LODs: levels(80, 40, 20, 10, 1)},
+		"NaN threshold":     {Name: "bad", LODs: levels(float32(math.NaN()), 1)},
+		"wrong order":       {Name: "bad", LODs: levels(2, 50)},
+		"negative capacity": {Name: "bad", MaxInstances: -5},
+		"empty name":        {Name: " "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wire, logged := wireWithBatches(t, bad, GPUDrivenBatch{Name: "good", SortByDepth: true})
+			if !strings.Contains(wire, `"name":"good"`) {
+				t.Fatalf("the valid batch was not sent: %s", wire)
+			}
+			if strings.Contains(wire, `"name":"bad"`) || strings.Contains(wire, `"name":" "`) {
+				t.Fatalf("the invalid batch was sent: %s", wire)
+			}
+			if !strings.Contains(logged, "GPU-driven batch") {
+				t.Fatalf("nothing was reported: %q", logged)
+			}
+		})
+	}
+}
+
+func TestGPUDrivenBatchMayLeaveDefaultsOut(t *testing.T) {
+	for name, batch := range map[string]GPUDrivenBatch{
+		"no levels":      NewGPUDrivenBatch("crates", WithDepthRadixSort(true)),
+		"no index count": NewGPUDrivenBatch("crates", WithLODThresholds([]GPUDrivenLODLevel{{MeshID: "crates", MinScreenRadius: 8}, {MeshID: "far"}})),
+		"own mesh":       {Name: "crates", LODs: []GPUDrivenLODLevel{{MinScreenRadius: 8}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wire, logged := wireWithBatches(t, batch)
+			if !strings.Contains(wire, `"name":"crates"`) || logged != "" {
+				t.Fatalf("batch not sent as it is: wire %s, log %q", wire, logged)
+			}
+		})
 	}
 }

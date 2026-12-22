@@ -1094,7 +1094,7 @@
       interactiveOrder: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "interactiveOrder", 0))),
       pickable: sceneBoolFallback(item, current, "interactive", false)
         ? true
-        : (sceneHasOwn(item, "pickable") ? sceneBool(item.pickable, false) : current.pickable),
+        : (item.pickable !== undefined && item.pickable !== null ? sceneBool(item.pickable, false) : current.pickable),
       visible: sceneHasOwn(item, "visible")
         ? sceneBool(item.visible, true)
         : (sceneHasOwn(current, "visible") ? sceneBool(current.visible, true) : true),
@@ -1154,7 +1154,7 @@
       // planarReflection: false keeps this mesh out of the ocean's planar mirror (scene.Mesh.PlanarReflection). Every other mesh reflects.
       planarReflection: sceneBoolFallback(item, current, "planarReflection", true),
       doubleSided: sceneBoolFallback(item, current, "doubleSided", false),
-      depthWrite: sceneHasOwn(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      depthWrite: item.depthWrite !== undefined && item.depthWrite !== null ? sceneBool(item.depthWrite, true) : current.depthWrite,
       overlay: sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lodGroup: typeof item.lodGroup === "string" && item.lodGroup ? item.lodGroup : (typeof current.lodGroup === "string" ? current.lodGroup : ""),
@@ -3408,7 +3408,10 @@
     return typeof source[key] === "string" ? source[key] : "";
   }
 
-  const LAZY_ENV_KEYS = "visBuffer,vsm,gi,pathTracer,taau,hairSSS,gpuBVH,elioVFX,elioSynth,floatingOrigin,worldStream,pipelineIDBCache,areaLights,wboit".split(",");
+  // Environment settings copied through unchanged. A Go EnvironmentIR field
+  // missing here is silently lost; scene3d-environment-fields.test.mts checks
+  // every one.
+  const LAZY_ENV_KEYS = "visBuffer,vsm,gi,pathTracer,taau,hairSSS,gpuBVH,elioVFX,elioSynth,floatingOrigin,worldStream,pipelineIDBCache,areaLights,wboit,gpuDriven,swRaster,radianceCascades,foliage,waterWakes,optics,studioIBL,planarReflector,selenaEffect,selenaPostChain,frameGraph".split(",");
   function sceneStampEnvHash(env) {
     if (typeof hashEnvironmentContent !== "function") return;
     let h = hashEnvironmentContent(env);
@@ -3438,11 +3441,12 @@
       fogColor: text("fogColor"), fogDensity: scalar("fogDensity", 0, Infinity),
       crowds: sceneEnvironmentCrowds(pick("crowds")), ...sceneNormalizeLifecycle(src, base), specified: false,
     };
-    let hm = 0;
     for (const k of LAZY_ENV_KEYS) {
       const v = pick(k);
-      if (v !== undefined) { env[k] = v; if (v === true || (Array.isArray(v) ? v.length : v && v.enabled !== false)) hm = 1; }
+      if (v !== undefined) env[k] = v;
     }
+    // Of these settings only area lights are lights. The others must not remove the default light.
+    const hm = Array.isArray(env.areaLights) && env.areaLights.length > 0;
     env.specified = Boolean((raw || base.specified) && (env.ambientColor || env.ambientIntensity || env.skyColor || env.skyIntensity ||
       env.groundColor || env.groundIntensity || env.envMap || env.ibl || (Array.isArray(env.probes) && env.probes.length) ||
       env.volumetricFog || hm || env.envIntensity !== 1 || env.envRotation || env.fogColor || env.fogDensity || env.toneMapping ||
@@ -4219,6 +4223,8 @@
   }
 
   function sceneTransitionLeafValue(from, to, t, keyName) {
+    // A new particle count means new buffers, so it must not step through the values between.
+    if (keyName === "particleCount") return to;
     if (typeof from === "number" && typeof to === "number" && Number.isFinite(from) && Number.isFinite(to)) {
       const value = from + (to - from) * t;
       return Number.isInteger(from) && Number.isInteger(to) ? Math.round(value) : value;
@@ -4765,7 +4771,7 @@
         applySceneAnimationsCommand(state, command.data);
         return;
       case SCENE_CMD_SET_ENVIRONMENT:
-        applySceneEnvironmentCommand(state, command.data);
+        return applySceneEnvironmentCommand(state, command.data);
         return;
       case SCENE_CMD_SET_POST_UNIFORMS:
         applyScenePostUniformsCommand(state, command.data);
@@ -4801,8 +4807,15 @@
   function applySceneEnvironmentCommand(state, data) {
     if (!state) return;
     const payload = sceneIsPlainObject(data) ? data : {};
-    const rawEnvironment = sceneIsPlainObject(payload.environment) ? payload.environment : payload;
+    let rawEnvironment = sceneIsPlainObject(payload.environment) ? payload.environment : payload;
+    if (payload.shape === "sceneIR") {
+      // Go drops a setting that is off. It has no wboit field, so that one is kept.
+      rawEnvironment = Object.assign({}, rawEnvironment);
+      for (const k of LAZY_ENV_KEYS) if (k !== "wboit" && !(k in rawEnvironment)) rawEnvironment[k] = null;
+    }
     state.environment = normalizeSceneEnvironment(rawEnvironment, state.environment);
+    const added = { environment: state.environment };
+    if (typeof sceneDetectLazyChunks === "function" && sceneDetectLazyChunks(added).length) return sceneLoadLazyChunks(added);
   }
 
   function applySceneParticlesCommand(state, data) {
@@ -5477,7 +5490,6 @@
             ...current,
             ...sceneNormalizeLifecycle(current, current),
             color: colorOnly,
-            depthWrite: sceneBool(current.depthWrite, true),
             points: [],
             lineSegments: [],
             specularColor: current.specularColor.slice(),
@@ -6060,7 +6072,8 @@
   // or projected overlays. A new content frame owns a fresh bundle.
   const scenePanBundles = new WeakSet();
   function sceneTryRetainedCamera(bundle, camera) {
-    if (!scenePanBundles.has(bundle) || bundle.ribbons?.length || bundle.deformables?.length) return false;
+    // A batch with objects out of view was split for one camera.
+    if (!scenePanBundles.has(bundle) || bundle.objectBatchesCulled || bundle.ribbons?.length || bundle.deformables?.length) return false;
     const prev = bundle.camera, next = sceneRenderCamera(camera);
     if (prev.kind !== next.kind || prev.near !== next.near || prev.far !== next.far ||
         prev.rotationX !== next.rotationX || prev.rotationY !== next.rotationY || prev.rotationZ !== next.rotationZ ||
@@ -6158,6 +6171,16 @@
       // share one primitive) from one record plus per-agent pose streams.
       // Other backends keep receiving one record per agent.
       crowdBatchesEnabled: Boolean(rendererCapabilities && rendererCapabilities.crowdBatches === true),
+      // Retained renderers draw ordinary objects in instanced batches; a
+      // caller that needs one record per object sets objectBatches to false.
+      // window.__gosx_scene3d_object_batches = false turns batching off for a page.
+      objectBatchesEnabled: (!rendererCapabilities || rendererCapabilities.objectBatches !== false) &&
+        !(typeof window !== "undefined" && window.__gosx_scene3d_object_batches === false),
+      // A frame with several views culls for none of them.
+      // A GPU-driven scene on WebGPU culls on the GPU. Splitting its batches by
+      // view here would move and upload every instance again as the camera turns.
+      objectBatchViewCullingEnabled: !rendererCapabilities || rendererCapabilities.batchViewCulling !== false &&
+        !(hierarchyState && hierarchyState.gpuDriven && hierarchyState.gpuDriven.hostCulls === true && rendererCapabilities.retainedGeometry === true && rendererCapabilities.worldBakedAttributeViews !== true),
       // Canvas2D's final fallback draws projected edges, not PBR triangles.
       // Preserve recognizable imported assets when no GPU backend is usable.
       meshWireframeFallback: Boolean(rendererCapabilities && rendererCapabilities.meshWireframeFallback === true),
@@ -6194,11 +6217,15 @@
     // per batch after the ordinary objects.
     const sceneObjects = bundle.crowdBatchesEnabled ? sceneCrowdBatchPartition(bundle, objects, timeSeconds, hierarchy, hierarchyState && hierarchyState.objects) : objects;
     const selectedObjects = sceneSelectLODObjects(sceneObjects, renderCamera);
+    // Ordinary opaque meshes that share geometry and material leave the
+    // per-object walk here and return as instanced records below.
+    const objectBatches = sceneObjectBatchPartition(bundle, materialLookup, selectedObjects, hierarchyState, retention, resolvedEnvironment, timeSeconds, camera, width, height);
+    const drawObjects = objectBatches ? objectBatches.rest : selectedObjects;
     // Retained-only frames never need world-space vertex arrays. Delay the
     // sizing pass until a mesh actually needs to write those attributes.
-    bundle.worldMeshPositions.pendingObjects = selectedObjects;
+    bundle.worldMeshPositions.pendingObjects = drawObjects;
     appendSceneObjectsToBundle(bundle, materialLookup, renderCamera, width, height,
-      selectedObjects, bundle.lights, resolvedEnvironment, timeSeconds);
+      drawObjects, bundle.lights, resolvedEnvironment, timeSeconds);
     bundle.worldMeshPositions.pendingObjects = null;
     if (bundle.crowdBatchesEnabled) {
       sceneAppendCrowdBatchRecords(bundle, materialLookup, renderCamera, width, height,
@@ -6214,6 +6241,9 @@
       appendSceneHTMLToBundle(bundle, materialLookup, camera, width, height, entry, timeSeconds);
     }
     appendSceneInstancedMeshesToBundle(bundle, materialLookup, (window.__gosx_scene3d_terrain_api?.bands(instancedMeshes, renderCamera) || instancedMeshes), objects, timeSeconds, hierarchy);
+    if (objectBatches) {
+      for (const entry of objectBatches.entries) bundle.instancedMeshes.push(entry);
+    }
     bundle.positions = sceneRetainTypedArray(retention, "positions", bundle.positions, Float32Array);
     bundle.colors = sceneRetainTypedArray(retention, "colors", bundle.colors, Float32Array);
     bundle.vertexCount = bundle.positions.length / 2;
@@ -6230,13 +6260,13 @@
     bundle.worldMeshVertexCount = bundle.worldMeshPositions.length / 3;
     bundle.objectCount = bundle.objects.length;
     if (bundle.retainedMeshObjectCount && bundle.retainedMeshObjectCount === objects.length &&
-        bundle.meshObjects.length === objects.length && !hierarchy && selectedObjects === objects &&
+        bundle.meshObjects.length === drawObjects.length && !hierarchy && selectedObjects === objects &&
         !showDebugGrid && !labels?.length && !sprites?.length && !html?.length &&
         !points?.length && !instancedMeshes?.length && !computeParticles?.length &&
         !waterSystems?.length && !splats?.length && !bundle.computeGraphs.length &&
         !bundle.objects.length && !bundle.lines.length && !bundle.surfaces.length &&
         !hierarchyState?.animations?.length && !hierarchyState?._gosxMotionRuntimeBindings?.size &&
-        bundle.meshObjects.every((row, i) => sceneStaticMeshRow(row) && !sceneObjectAnimated(objects[i]))) {
+        bundle.meshObjects.every((row) => sceneStaticMeshRow(row)) && !objects.some(sceneObjectAnimated)) {
       scenePanBundles.add(bundle);
     }
     bundle.bundleBuildCPUms = Math.max(0, (
@@ -6244,6 +6274,422 @@
       bundleBuildStartedAt
     ));
     return bundle;
+  }
+
+  // ---- Ordinary object batches -------------------------------------------
+  //
+  // Opaque meshes that share one geometry, material and shadow setup draw as
+  // bundle.instancedMeshes records. The instance stream holds only the objects
+  // in view, with no gaps. An object keeps its slot while it can, so a move
+  // rewrites only its own 64 bytes. sourceObjects, sourceObjectIds and
+  // sourceObjectIndices map a slot back to its object. Objects out of view go
+  // in a second record: it casts their shadows, or holds only their ids.
+  const sceneObjectBatchStates = new WeakMap();
+  const sceneObjectBatchMaterials = new WeakMap();
+  let sceneObjectBatchSequence = 0;
+
+  // These read per-object mesh records (or ray structures built from them), so
+  // a scene using one keeps a draw per object.
+  const sceneObjectBatchBlockers = ["gi", "pathTracer", "gpuBVH", "vsm", "visBuffer", "swRaster", "ocean"];
+
+  function sceneObjectBatchingAllowed(bundle, hierarchyState, environment) {
+    if (!bundle.retainedGeometryEnabled || !bundle.objectBatchesEnabled || bundle.meshWireframeFallback || bundle.waterSystems.length) return false;
+    if (hierarchyState && hierarchyState.deformables && hierarchyState.deformables.length) return false;
+    return !sceneObjectBatchBlockers.some(function(key) {
+      const setting = environment && environment[key];
+      return Boolean(setting) && setting.enabled !== false;
+    });
+  }
+
+  // Motion bindings write onto the mesh record with the bound id.
+  function sceneObjectBatchBoundIDs(hierarchyState) {
+    const ids = new Set();
+    const layers = hierarchyState && hierarchyState._gosxMotionRuntimeBindings;
+    if (layers && layers.values) {
+      for (const layer of layers.values()) {
+        for (const item of layer.values()) {
+          if (item.binding && item.binding.target === "sceneNode") ids.add(item.binding.node);
+        }
+      }
+    }
+    return ids;
+  }
+
+  function sceneObjectBatchMaterial(material) {
+    let held = sceneObjectBatchMaterials.get(material);
+    if (held === undefined) {
+      const usesVar = Object.values(material).some(function(value) {
+        return typeof value === "string" && value.indexOf("var(") >= 0;
+      });
+      held = !usesVar && !material.wireframe && !sceneMaterialUsesAuthoredMeshShader(material) &&
+        String(material.shaderBackend || "").toLowerCase() !== "selena" &&
+        !(sceneNumber(material.transmission, 0) > 0) &&
+        sceneWorldObjectRenderPass({}, material) === "opaque";
+      sceneObjectBatchMaterials.set(material, held);
+    }
+    return held;
+  }
+
+  function sceneObjectBatchCandidate(bundle, object, boundIDs, timeSeconds) {
+    const vertices = object && object.vertices;
+    if (!sceneObjectHasTriangleMesh(object) || typeof object.id !== "string" || !object.id || boundIDs.has(object.id)) return null;
+    if (object.visible === false || object.viewCulled || object.selected || object.interactive || object._modelHidden ||
+        object.skin || object._crowdSkin || object.computedMorph || object._morphAnim || object._nodeAnimLive ||
+        object.cutaway || object.overlay || object.staticShadow || object.wind || object.outlineWidth > 0 ||
+        object.depthWrite === false ||
+        // Repeated imported parts belong to the rigid batch path and its capability.
+        (object.parentMatrix && (bundle.rigidImportedBatchesEnabled || object._rigidSharedAppearance)) ||
+        vertices.colors || vertices.uvs1 || vertices.joints || vertices.customAttributes) return null;
+    const material = sceneObjectMaterialProfile(object);
+    if (!material || !sceneObjectBatchMaterial(material) || sceneMeshObjectEffectivelyInvisible(object, material)) return null;
+    // The instanced shadow pass draws whole triangles: a cut-out that casts
+    // keeps its own draw, which discards the holes.
+    if (object.castShadow && sceneMaterialMaskActive(material.alphaCutoff)) return null;
+    if (!sceneMeshCanRetainLocalGeometry(bundle, object, material, vertices, false, timeSeconds)) return null;
+    const matrix = sceneObjectModelMatrix(object, timeSeconds);
+    // A mirrored object needs the opposite winding.
+    if (!(sceneAffineDeterminant(matrix, 0) > 0.000001)) return null;
+    return { object, material, vertices, matrix, revision: sceneMeshGeometryRevision(object, vertices) };
+  }
+
+  // Properties that make one mesh look different from another with its material.
+  const sceneObjectBatchStyleProperties = ["--mesh-color", "--mesh-roughness", "--mesh-metalness", "--mesh-opacity", "--material-opacity"];
+
+  function sceneObjectBatchStyleValues(element) {
+    const style = window.getComputedStyle(element);
+    return sceneObjectBatchStyleProperties.map(function(name) {
+      return String(style && style.getPropertyValue && style.getPropertyValue(name) || "").trim();
+    });
+  }
+
+  // sceneObjectBatchStyled drops the candidates that a stylesheet rule targets
+  // on their own, so they keep their own draw. It returns false when a rule
+  // makes every mesh translucent. Answers are kept until the styles can differ.
+  function sceneObjectBatchStyled(state, hierarchyState, candidates) {
+    const mount = hierarchyState && hierarchyState._modelStatusMount;
+    if (!mount || typeof window === "undefined" || typeof window.getComputedStyle !== "function") return true;
+    const shared = sceneObjectBatchStyleValues(mount);
+    if (shared[3] || shared[4]) return false;
+    const sentinels = mount.__gosxScene3DSentinels;
+    const animating = sceneNumber(mount.__gosxScene3DCSSAnimationUntil, 0) > Date.now();
+    const base = sceneNumber(mount.__gosxScene3DCSSRevision, 0) + "|" + shared.join("|") + "|";
+    const pending = [];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (!candidate) continue;
+      const element = sentinels && sentinels.get(candidate.object.id) || null;
+      const stamp = base + (element ? element.getAttribute("class") + "|" + element.getAttribute("style") : "probe");
+      const held = state.styles.get(candidate.object.id);
+      if (!animating && held && held.stamp === stamp) candidate.style = held;
+      else pending.push({ candidate, element, stamp });
+    }
+    // An object that has no element yet gets a temporary one, so that the
+    // first frame already answers. All are added before any is read.
+    const probes = [];
+    if (typeof document !== "undefined" && document.createElement) {
+      const layer = mount.querySelector && mount.querySelector("[data-gosx-scene-node-layer]") || mount;
+      for (const item of pending) {
+        if (item.element) continue;
+        item.element = document.createElement("div");
+        item.element.setAttribute("data-gosx-scene-node", item.candidate.object.id);
+        layer.appendChild(item.element);
+        probes.push(item.element);
+      }
+    }
+    for (const item of pending) {
+      const values = item.element ? sceneObjectBatchStyleValues(item.element) : shared;
+      const own = values.some(function(value, i) { return value !== shared[i]; });
+      item.candidate.style = { stamp: item.stamp, own, opacity: own && (values[3] !== "" || values[4] !== "") };
+      state.styles.set(item.candidate.object.id, item.candidate.style);
+    }
+    for (const probe of probes) if (probe.parentNode) probe.parentNode.removeChild(probe);
+    // A rule that changes the opacity of one object changes the draw pass of
+    // its material, so that material is not batched at all.
+    const translucent = new Set();
+    for (const candidate of candidates) {
+      if (candidate && candidate.style && candidate.style.opacity) translucent.add(candidate.materialKey);
+    }
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (candidate && (candidate.style && candidate.style.own || translucent.has(candidate.materialKey))) candidates[index] = undefined;
+    }
+    return true;
+  }
+
+  // The camera that will draw the frame: a motion program writes its camera
+  // values onto the finished bundle (mount-controls.ts), after the split here.
+  function sceneObjectBatchCamera(camera, state) {
+    const layers = state && state._gosxMotionRuntimeBindings;
+    if (!layers || !layers.values) return camera;
+    let driven = camera;
+    for (const layer of layers.values()) {
+      for (const item of layer.values()) {
+        if (item.binding.target !== "camera") continue;
+        const parts = String(item.binding.property || "").split(".");
+        const last = parts[parts.length - 1];
+        const field = parts.length > 1 && parts[0] === "rotation" ? "rotation" + last.toUpperCase() : last;
+        if (driven === camera) driven = Object.assign({}, camera);
+        driven[field] = item.value;
+      }
+    }
+    return driven;
+  }
+
+  function sceneObjectBatchFrustum(bundle, camera, width, height) {
+    if (!bundle.objectBatchViewCullingEnabled || typeof scenePBRViewMatrix !== "function" ||
+        typeof scenePBRProjectionMatrixForCamera !== "function" || typeof extractFrustumPlanesJS !== "function") return null;
+    const view = scenePBRViewMatrix(camera);
+    // A camera that covers a headset's views has its own aspect, not the canvas's.
+    const aspect = camera && camera.aspect > 0 ? camera.aspect : Math.max(1, width) / Math.max(1, height);
+    const projection = scenePBRProjectionMatrixForCamera(camera, aspect);
+    const product = new Float32Array(16);
+    for (let column = 0; column < 4; column += 1) {
+      for (let row = 0; row < 4; row += 1) {
+        let sum = 0;
+        for (let k = 0; k < 4; k += 1) sum += projection[k * 4 + row] * view[column * 4 + k];
+        product[column * 4 + row] = sum;
+      }
+    }
+    return extractFrustumPlanesJS(product, true);
+  }
+
+  function sceneObjectBatchInView(planes, bounds) {
+    if (!planes) return true;
+    for (let i = 0; i < 6; i += 1) {
+      const p = planes[i];
+      if (p[0] * (p[0] > 0 ? bounds.maxX : bounds.minX) + p[1] * (p[1] > 0 ? bounds.maxY : bounds.minY) +
+          p[2] * (p[2] > 0 ? bounds.maxZ : bounds.minZ) + p[3] < 0) return false;
+    }
+    return true;
+  }
+
+  function sceneObjectBatchPartition(bundle, materialLookup, objects, hierarchyState, retention, environment, timeSeconds, camera, width, height) {
+    const owner = hierarchyState || retention || objects;
+    if (!sceneObjectBatchingAllowed(bundle, hierarchyState, environment)) {
+      sceneObjectBatchStates.delete(owner);
+      return null;
+    }
+    let state = sceneObjectBatchStates.get(owner);
+    if (!state) sceneObjectBatchStates.set(owner, state = { groups: new Map(), styles: new Map(), bounds: new Map(), epoch: 0 });
+    state.epoch += 1;
+    const boundIDs = sceneObjectBatchBoundIDs(hierarchyState);
+    const active = [];
+    const candidates = new Array(objects.length);
+    const seen = new Set();
+    // A batch shares one mesh. Only a mesh used twice, or one that already has
+    // a batch, is worth the material and matrix work below.
+    const uses = new Map();
+    for (const object of objects) {
+      if (object && object.vertices) uses.set(object.vertices, (uses.get(object.vertices) || 0) + 1);
+    }
+    for (let index = 0; index < objects.length; index += 1) {
+      const vertices = objects[index] && objects[index].vertices;
+      if (!vertices || (uses.get(vertices) < 2 && !state.groups.has(vertices))) continue;
+      const candidate = sceneObjectBatchCandidate(bundle, objects[index], boundIDs, timeSeconds);
+      if (!candidate) continue;
+      candidate.index = index;
+      candidate.materialKey = candidate.material.key || sceneMaterialProfileKey(candidate.material);
+      // A repeated id takes its own slot.
+      const id = candidate.object.id;
+      candidate.key = seen.has(id) ? id + "\u0000" + index : id;
+      seen.add(id);
+      candidates[index] = candidate;
+    }
+    if (!sceneObjectBatchStyled(state, hierarchyState, candidates)) {
+      sceneObjectBatchStates.delete(owner);
+      return null;
+    }
+    const bounds = new Map();
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (!candidate) continue;
+      const object = candidate.object;
+      // World bounds, kept while the object stays put.
+      const matrix = candidate.matrix;
+      let held = state.bounds.get(candidate.key);
+      let same = Boolean(held) && held.vertices === candidate.vertices && held.revision === candidate.revision;
+      for (let i = 0; same && i < 16; i += 1) same = held.matrix[i] === matrix[i];
+      if (!same) {
+        held = { vertices: candidate.vertices, revision: candidate.revision, matrix: Array.from(matrix),
+          bounds: sceneTransformMeshBounds(sceneMeshLocalBounds(candidate.vertices, candidate.revision), matrix) };
+      }
+      bounds.set(candidate.key, held);
+      candidate.bounds = held.bounds;
+      // What a click may take, by the rule for an object drawn alone (planes and
+      // very small objects let it through). One batch holds one answer.
+      // The rule lives with scene input, which a build may leave out.
+      candidate.pickable = typeof sceneObjectAllowsPointerPick === "function" ?
+        sceneObjectAllowsPointerPick({ kind: object.kind, pickable: object.pickable, bounds: held.bounds }) : object.pickable !== false;
+      let byKey = state.groups.get(candidate.vertices);
+      if (!byKey) state.groups.set(candidate.vertices, byKey = new Map());
+      const key = candidate.revision + ":" + (object.castShadow ? 1 : 0) + (object.receiveShadow ? 1 : 0) +
+        (object.doubleSided ? 1 : 0) + (object.planarReflection === false ? 0 : 1) + (candidate.pickable ? 1 : 0) + ":" + candidate.materialKey;
+      let group = byKey.get(key);
+      if (!group) {
+        byKey.set(key, group = { id: "gosx-object-batch-" + (++sceneObjectBatchSequence), epoch: 0, live: false,
+          members: [], inView: sceneObjectBatchStream(), outOfView: sceneObjectBatchStream() });
+      }
+      if (group.epoch !== state.epoch) {
+        group.epoch = state.epoch;
+        group.members.length = 0;
+        active.push(group);
+      }
+      candidate.group = group;
+      group.members.push(candidate);
+    }
+    state.bounds = bounds;
+    // One object is not worth a batch, but a batch that shrinks to one stays.
+    for (const [vertices, byKey] of state.groups) {
+      for (const [key, group] of byKey) {
+        if (group.epoch !== state.epoch) byKey.delete(key);
+        else group.live = group.live || group.members.length > 1;
+      }
+      if (!byKey.size) state.groups.delete(vertices);
+    }
+    const planes = sceneObjectBatchFrustum(bundle, sceneObjectBatchCamera(camera, hierarchyState), width, height);
+    const entries = [];
+    for (const group of active) {
+      if (group.live) sceneObjectBatchEntries(bundle, materialLookup, group, planes, entries);
+    }
+    if (!entries.length) return null;
+    return { rest: objects.filter(function(_object, index) { return !candidates[index] || !candidates[index].group.live; }), entries };
+  }
+
+  function sceneObjectBatchStream() {
+    return { slots: new Map(), keys: [], sources: [], ids: [], indices: new Uint32Array(0),
+      transforms: new Float32Array(0), bounds: null, change: { baseRevision: 0, revision: 0, full: true, ranges: [] } };
+  }
+
+  // sceneObjectBatchFill gives every member a slot below members.length. A
+  // member keeps its slot when it can; only changed slots are marked for upload.
+  function sceneObjectBatchFill(stream, members) {
+    const count = members.length;
+    const taken = new Uint8Array(count);
+    const arrivals = [];
+    for (const member of members) {
+      const slot = stream.slots.get(member.key);
+      if (slot === undefined || slot >= count || taken[slot]) arrivals.push(member);
+      else {
+        taken[slot] = 1;
+        member.slot = slot;
+      }
+    }
+    let free = 0;
+    for (const member of arrivals) {
+      while (taken[free]) free += 1;
+      taken[free] = 1;
+      member.slot = free;
+    }
+    const resized = stream.transforms.length !== count * 16;
+    if (resized) {
+      const transforms = new Float32Array(count * 16);
+      transforms.set(stream.transforms.subarray(0, Math.min(stream.transforms.length, count * 16)));
+      stream.transforms = transforms;
+      stream.keys.length = stream.sources.length = stream.ids.length = count;
+    }
+    const transforms = stream.transforms;
+    const dirty = new Uint8Array(count);
+    for (const member of members) {
+      const slot = member.slot, matrix = member.matrix, base = slot * 16;
+      stream.sources[slot] = member.object;
+      stream.ids[slot] = member.object.id;
+      let same = stream.keys[slot] === member.key;
+      stream.keys[slot] = member.key;
+      for (let i = 0; same && i < 16; i += 1) same = transforms[base + i] === Math.fround(matrix[i]);
+      if (same) continue;
+      for (let i = 0; i < 16; i += 1) transforms[base + i] = matrix[i];
+      dirty[slot] = 1;
+    }
+    const ranges = [];
+    let changed = resized;
+    for (let slot = 0; slot < count; slot += 1) {
+      if (!dirty[slot]) continue;
+      changed = true;
+      if (ranges.length && ranges[ranges.length - 1] === slot) ranges[ranges.length - 1] = slot + 1;
+      else ranges.push(slot, slot + 1);
+    }
+    if (changed) {
+      const revision = stream.change.revision;
+      // Many separate spans cost more than one upload of the whole stream.
+      const full = resized || ranges.length > 64;
+      stream.change = { baseRevision: revision, revision: revision + 1, full, ranges: full ? [] : ranges };
+      stream.slots = new Map();
+      stream.bounds = null;
+      for (const member of members) {
+        stream.slots.set(member.key, member.slot);
+        stream.bounds = sceneRigidImportedBatchExpandBounds(stream.bounds, member.bounds);
+      }
+      stream.indices = new Uint32Array(count);
+    } else if (stream.change.full) {
+      // WebGL2 uploads a full change again for as long as it says full.
+      const revision = stream.change.revision;
+      stream.change = { baseRevision: revision, revision, full: false, ranges: [] };
+    }
+    for (const member of members) stream.indices[member.slot] = member.index;
+  }
+
+  function sceneObjectBatchEntries(bundle, materialLookup, group, planes, entries) {
+    const first = group.members[0];
+    const object = first.object;
+    const localBounds = sceneMeshLocalBounds(first.vertices, first.revision);
+    const inView = [], outOfView = [];
+    for (const member of group.members) {
+      (sceneObjectBatchInView(planes, member.bounds) ? inView : outOfView).push(member);
+    }
+    bundle.retainedMeshObjectCount += group.members.length;
+    bundle.retainedMeshVertexCount += group.members.length * Math.floor(sceneNumber(first.vertices.count, 0));
+    bundle.retainedGeometryTelemetry.eligible += group.members.length;
+    bundle.retainedGeometryTelemetry.retained += group.members.length;
+
+    const shared = {
+      kind: object.kind,
+      vertices: first.vertices,
+      materialIndex: sceneBundleMaterialIndex(bundle, materialLookup, first.material),
+      materialKind: first.material.kind,
+      renderPass: "opaque",
+      _renderPassDerived: true,
+      castShadow: Boolean(object.castShadow),
+      receiveShadow: Boolean(object.receiveShadow),
+      doubleSided: Boolean(object.doubleSided),
+      planarReflection: object.planarReflection !== false,
+      localRadius: Math.hypot(
+        Math.max(Math.abs(localBounds.minX), Math.abs(localBounds.maxX)),
+        Math.max(Math.abs(localBounds.minY), Math.abs(localBounds.maxY)),
+        Math.max(Math.abs(localBounds.minZ), Math.abs(localBounds.maxZ))),
+      _gosxObjectBatch: true,
+    };
+    function record(id, stream, count) {
+      return Object.assign({
+        id,
+        count,
+        instanceCount: count,
+        bounds: stream.bounds,
+        pickable: first.pickable,
+        transforms: stream.transforms,
+        _cachedTransforms: stream.transforms,
+        _instanceStreamBuffer: stream.transforms,
+        _instanceStreamRevision: stream.change.revision,
+        _gosxTransformChange: stream.change,
+        sourceObjects: stream.sources,
+        sourceObjectIds: stream.ids,
+        sourceObjectIndices: stream.indices,
+      }, shared);
+    }
+    sceneObjectBatchFill(group.inView, inView);
+    const visible = record(group.id, group.inView, inView.length);
+    visible.viewCulled = inView.length === 0;
+    // A batch that neither casts nor receives stays out of the shadow fit.
+    visible.shadowCulled = inView.length === 0 || !(shared.castShadow || shared.receiveShadow);
+    entries.push(visible);
+    if (!outOfView.length) return;
+    bundle.objectBatchesCulled = true;
+    sceneObjectBatchFill(group.outOfView, outOfView);
+    // The main pass skips this record, and the shadow pass does too unless its
+    // members cast. It keeps their count because a mirror draws them.
+    const hidden = record(group.id + "-hidden", group.outOfView, outOfView.length);
+    hidden.viewCulled = true;
+    hidden.shadowCulled = !shared.castShadow;
+    entries.push(hidden);
   }
 
   // ---- Instanced mesh parent ---------------------------------------------
@@ -6331,6 +6777,9 @@
           entry.transforms = composed;
           // Both renderers read _cachedTransforms before transforms.
           entry._cachedTransforms = composed;
+          // A transform ring writes the source, in the node's space.
+          entry._gosxLocalTransforms = mesh.transforms;
+          entry._gosxParentWorld = world;
         }
       }
       bundle.instancedMeshes.push(entry);

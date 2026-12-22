@@ -276,3 +276,28 @@ func TestGLSLPackingPreservesLocalsReadByExternalFragments(t *testing.T) {
 		t.Fatalf("only module-level includes allow local renaming: %s", packed)
 	}
 }
+
+// A one-character argument of some JavaScript replace, such as a RegExp flag,
+// is no shader patch target: comment lines that contain it still go.
+func TestPackedGLSLDropsCommentsDespiteShortReplaceArguments(t *testing.T) {
+	source := "const flags = name.replace(pattern, \"g\");\n" +
+		"const patched = GLSL_OTHER.replace(\"// keep this line\", \"\");\n" +
+		"const GLSL_A = `\n// integrate the edges\n// keep this line\nuniform float amount;\n`;\n"
+	packed := packBuiltinGLSL(source)
+	if strings.Contains(packed, "integrate the edges") {
+		t.Errorf("comment kept: %s", packed)
+	}
+	if !strings.Contains(packed, "\n// keep this line\n") {
+		t.Errorf("a patch target was removed: %s", packed)
+	}
+}
+
+// Generated kernel sets hold their shaders in properties, not in named
+// constants. Their names stay as generated; only the indentation goes.
+func TestPackedKernelPropertiesLoseOnlyIndentation(t *testing.T) {
+	source := "const set = { step: { wgsl: `fn main() {\n    let value = 1.0;\n\n\tif (value > 0.0) {\n      return;\n    }\n}`, glsl: `#version 300 es\n  void main() {}` }, note: `  keep\n    this`, wgslPatch: `a\n  ${b}` };\n"
+	want := "const set = { step: { wgsl: `fn main() {\nlet value = 1.0;\n\nif (value > 0.0) {\nreturn;\n}\n}`, glsl: `#version 300 es\nvoid main() {}` }, note: `  keep\n    this`, wgslPatch: `a\n  ${b}` };\n"
+	if got := packBuiltinWGSL(source); got != want {
+		t.Fatalf("packed kernel set:\n%s\nwant:\n%s", got, want)
+	}
+}

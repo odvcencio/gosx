@@ -2,11 +2,13 @@ package island
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
 	"strings"
 
+	"m31labs.dev/gosx/hydrate"
 	"m31labs.dev/gosx/internal/sceneprobe"
 )
 
@@ -48,12 +50,11 @@ func preloadNonceAttr(nonce string) string {
 //go:embed scene_backend_preload.ts
 var sceneBackendPreload string
 
-// EnableScene3DBackendPreload opts a page into an inline resource hint for
-// eager Scene3D mounts supporting both WebGPU and WebGL. The renderer probe
-// still chooses the backend and adapter options during mount.
-func (r *Renderer) EnableScene3DBackendPreload() {
-	r.preloadScene3DBackend = true
-}
+// EnableScene3DBackendPreload has no effect: a page with a scene for both
+// backends always hints the renderer chunk that its browser needs.
+//
+// Deprecated: remove the call.
+func (r *Renderer) EnableScene3DBackendPreload() {}
 
 func scene3DPreloadPath(path string) string {
 	path = strings.TrimSpace(path)
@@ -84,7 +85,6 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 		}
 		b.WriteString(">\n")
 	}
-	dualBackend := false
 	for i := range r.manifest.Engines {
 		entry := &r.manifest.Engines[i]
 		if r.usesSelectiveRuntimeBootstrap() && entry.DeferUntilOpen {
@@ -112,7 +112,6 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			if gl && !gpu {
 				add(r.bootstrapFeatureScene3dWebGLPath, "script")
 			}
-			dualBackend = dualBackend || (gpu && gl && entry.DeferUntil == "")
 			chunks := props
 			if chunks.ChunkErr == nil {
 				if chunks.ComputeChunk {
@@ -121,6 +120,20 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 				if chunks.DecompressChunk {
 					add(r.bootstrapFeatureScene3dDecompressPath, "script")
 				}
+			}
+		}
+		// Every page with a split scene chunk loads these parts from it, so
+		// they are hinted whatever the runtime bootstrap is.
+		if r.bootstrapFeatureScene3dPath != "" {
+			if props.WebGPU && props.NeedsWebGPUPost() {
+				add(r.requiredFeaturePath("scene3d-webgpu-post"), "script")
+			}
+			input := props.NeedsSceneInput()
+			if input || props.NeedsSceneControls() {
+				add(r.requiredFeaturePath("scene3d-controls"), "script")
+			}
+			if input {
+				add(r.requiredFeaturePath("scene3d-input"), "script")
 			}
 		}
 		s := props
@@ -227,46 +240,48 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			}
 		}
 	}
-	if !r.preloadScene3DBackend || !dualBackend {
-		return
+}
+
+// sceneEntryPrefersWebGPU mirrors scenePrefersWebGPU in mount-backend.ts.
+func sceneEntryPrefersWebGPU(entry *hydrate.EngineEntry, probe *sceneprobe.Probe) bool {
+	var props struct {
+		PreferWebGPU *bool `json:"preferWebGPU"`
 	}
-	gpuPath := scene3DPreloadPath(r.bootstrapFeatureScene3dWebGPUPath)
-	glPath := scene3DPreloadPath(r.bootstrapFeatureScene3dWebGLPath)
-	if gpuPath == "" || glPath == "" {
-		return
+	if json.Unmarshal(entry.Props, &props) == nil && props.PreferWebGPU != nil {
+		return *props.PreferWebGPU
 	}
-	if seen["script:"+gpuPath] {
-		gpuPath = ""
-	}
-	if seen["script:"+glPath] {
-		glPath = ""
-	}
-	if gpuPath == "" && glPath == "" {
-		return
-	}
-	gpuIntegrity := ""
-	if gpuPath != "" {
-		gpuIntegrity = r.compatRuntimeIntegrity(gpuPath)
-		if gpuIntegrity == "" {
-			gpuIntegrity = sriIntegrity(r.compatRuntimeHash(gpuPath))
+	for _, deformable := range probe.Deformables {
+		if deformable.Enabled == nil || *deformable.Enabled {
+			return true
 		}
 	}
-	glIntegrity := ""
-	if glPath != "" {
-		glIntegrity = r.compatRuntimeIntegrity(glPath)
-		if glIntegrity == "" {
-			glIntegrity = sriIntegrity(r.compatRuntimeHash(glPath))
+	return false
+}
+
+// scene3DBackendPreloadScript returns the inline hint that fetches the one
+// renderer chunk this browser can use, when the scene allows both backends. It
+// must follow the script tag that carries the chunk URLs, which it reads.
+func (r *Renderer) scene3DBackendPreloadScript(nonce string) string {
+	if !r.usesSelectiveRuntimeBootstrap() ||
+		scene3DPreloadPath(r.bootstrapFeatureScene3dWebGPUPath) == "" || scene3DPreloadPath(r.bootstrapFeatureScene3dWebGLPath) == "" {
+		return ""
+	}
+	for i := range r.manifest.Engines {
+		entry := &r.manifest.Engines[i]
+		if entry.DeferUntilOpen || entry.DeferUntil != "" || !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") {
+			continue
+		}
+		// A worker scene loads its renderer in the worker, not the page.
+		props := sceneProbe(entry)
+		if props.PreloadErr == nil && props.WebGPU && props.WebGL && !props.NeedsOffscreenWorker() {
+			// The hint skips WebGPU where the mount would not choose it: saved
+			// data and low-end touch devices, unless the scene asks for WebGPU.
+			attr := preloadNonceAttr(nonce)
+			if sceneEntryPrefersWebGPU(entry, props) {
+				attr += ` data-webgpu="prefer"`
+			}
+			return "\n<script data-gosx-script=\"scene3d-backend-preload\"" + attr + ">" + sceneBackendPreload + "</script>"
 		}
 	}
-	integrityAttrs := ""
-	if gpuIntegrity != "" {
-		integrityAttrs += ` data-gosx-scene3d-webgpu-integrity="` + html.EscapeString(gpuIntegrity) + `"`
-	}
-	if glIntegrity != "" {
-		integrityAttrs += ` data-gosx-scene3d-webgl-integrity="` + html.EscapeString(glIntegrity) + `"`
-	}
-	fmt.Fprintf(b, `<script data-gosx-script="scene3d-backend-preload" data-gosx-scene3d-webgpu-url="%s" data-gosx-scene3d-webgl-url="%s"%s%s>`,
-		html.EscapeString(gpuPath), html.EscapeString(glPath), integrityAttrs, preloadNonceAttr(nonce))
-	b.WriteString(sceneBackendPreload)
-	b.WriteString("</script>\n")
+	return ""
 }

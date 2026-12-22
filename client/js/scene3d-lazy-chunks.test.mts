@@ -44,7 +44,7 @@ func main() {
 		),
 	}
 	disabledProps := baseProps
-	disabledProps.Environment.VisBuffer = &scene.VisBufferConfig{Enabled: false, HiZOcclusion: true}
+	disabledProps.Environment.VisBuffer = &scene.VisBufferConfig{Enabled: false}
 	disabledProps.Environment.VSM = &scene.VSMConfig{Enabled: false}
 	disabledProps.Environment.GI = &scene.GIConfig{Enabled: false}
 	disabledProps.Environment.PathTracer = &scene.PathTracerConfig{Enabled: false}
@@ -59,7 +59,7 @@ func main() {
 	lazyFeatureProps := scene.Props{
 		Width: 1280, Height: 720,
 		Environment: scene.Environment{
-			VisBuffer:        &scene.VisBufferConfig{Enabled: true, HiZOcclusion: true},
+			VisBuffer:        &scene.VisBufferConfig{Enabled: true},
 			VSM:              &scene.VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128},
 			GI:               &scene.GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4},
 			PathTracer:       &scene.PathTracerConfig{Enabled: true, MaxBounces: 4, SVGF: true},
