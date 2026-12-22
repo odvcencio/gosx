@@ -5,7 +5,7 @@ package e2e
 import (
 	"fmt"
 	"image"
-	"image/draw"
+	imagedraw "image/draw"
 	"math"
 	"testing"
 	"time"
@@ -91,7 +91,7 @@ func TestScene3DObjectBatchPixels(t *testing.T) {
 				rgba := func() *image.RGBA {
 					img := stableStageShot(t, browser)
 					out := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
-					draw.Draw(out, out.Bounds(), img, img.Bounds().Min, draw.Src)
+					imagedraw.Draw(out, out.Bounds(), img, img.Bounds().Min, imagedraw.Src)
 					saveStageShot(t, fmt.Sprintf("object-batch-%s-%t", backend, unbatched), out)
 					return out
 				}
@@ -168,7 +168,7 @@ func TestScene3DObjectBatchLivePixels(t *testing.T) {
 					browser.eval(t, `(() => { const handle = document.getElementById("stage").__gosxScene3DHandle; `+step.script+`; return true; })()`, &ran)
 					img := stableStageShot(t, browser)
 					shots[i][variant] = image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
-					draw.Draw(shots[i][variant], shots[i][variant].Bounds(), img, img.Bounds().Min, draw.Src)
+					imagedraw.Draw(shots[i][variant], shots[i][variant].Bounds(), img, img.Bounds().Min, imagedraw.Src)
 					saveStageShot(t, fmt.Sprintf("object-batch-live-%s-%d-%t", backend, i, unbatched), shots[i][variant])
 					if i > 0 && differingPixels(shots[i-1][variant], shots[i][variant], 24) < 100 {
 						t.Fatalf("%s did not change the picture (unbatched=%t)", step.name, unbatched)
@@ -181,6 +181,145 @@ func TestScene3DObjectBatchLivePixels(t *testing.T) {
 			for i, step := range steps {
 				t.Log(step.name)
 				nativeGPUCompare(t, shots[i][0], shots[i][1])
+			}
+		})
+	}
+}
+
+// Boxes and sheets floating just over a floor, drawn one of three ways: as
+// ordinary meshes, as one instanced mesh, or as a GPU-driven instanced mesh.
+// The gap is about the size of the shadow bias, so the picture shows which face
+// of a caster the shadow map holds. mirror draws each instance mirrored, which
+// leaves a box looking the same and turns its winding over.
+func shadowFaceStage(backend, draw string, mirror, casting bool) scene.Props {
+	yes, no := true, false
+	nodes := []scene.Node{
+		scene.Mesh{ID: "ground", Geometry: scene.BoxGeometry{Width: 20, Height: 0.1, Depth: 20}, Position: scene.Vector3{Y: -0.05},
+			Material: scene.StandardMaterial{Color: "#d0d0d0", Roughness: 1}, ReceiveShadow: true},
+		scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: -0.5, Y: -0.8, Z: -0.35}, CastShadow: casting, ShadowSize: 1024, ShadowBias: 0.004},
+	}
+	box := scene.BoxGeometry{Width: 0.6, Height: 0.6, Depth: 0.6}
+	// Height 1 is the depth an instanced plane has, so both kinds draw one size.
+	sheet := scene.PlaneGeometry{Width: 0.6, Height: 1}
+	material := scene.StandardMaterial{Color: "#e6855c", Roughness: 0.5}
+	var boxes, sheets []scene.Vector3
+	for i := 0; i < 20; i++ {
+		p := scene.Vector3{X: float64(i%5-2) * 1.3, Y: 0.33, Z: float64(i/5)*1.3 - 2}
+		if i >= 15 {
+			p.Y = 0.25
+			sheets = append(sheets, p)
+		} else {
+			boxes = append(boxes, p)
+		}
+	}
+	for _, group := range []struct {
+		id       string
+		geometry scene.Geometry
+		at       []scene.Vector3
+	}{{"box", box, boxes}, {"sheet", sheet, sheets}} {
+		if draw == "ordinary" {
+			for i, p := range group.at {
+				nodes = append(nodes, scene.Mesh{ID: fmt.Sprintf("%s%d", group.id, i), Geometry: group.geometry, Position: p, Material: material, CastShadow: true, ReceiveShadow: true})
+			}
+			continue
+		}
+		var scales []scene.Vector3
+		for range group.at {
+			x := 1.0
+			if mirror {
+				x = -1
+			}
+			scales = append(scales, scene.Vector3{X: x, Y: 1, Z: 1})
+		}
+		nodes = append(nodes, scene.InstancedMesh{ID: group.id, Count: len(group.at), Geometry: group.geometry, Material: material, Positions: group.at, Scales: scales, CastShadow: true, ReceiveShadow: true})
+	}
+	props := scene.Props{
+		Width: 320, Height: 240, Background: "#101018", AutoRotate: &no,
+		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Y: 6, Z: 4}, Rotation: scene.Euler{X: -0.98}, FOV: 45, Near: 0.1, Far: 30},
+		Environment: scene.Environment{ToneMapping: "linear", AmbientColor: "#ffffff", AmbientIntensity: 0.3},
+		Graph:       scene.NewGraph(nodes...),
+	}
+	if draw == "gpu-driven" {
+		props.GPUDriven = &scene.GPUDriven{}
+	}
+	if backend == "webgl" {
+		props.ForceWebGL, props.RequireWebGL = &yes, &yes
+	} else {
+		props.PreferWebGPU = &yes
+	}
+	return props
+}
+
+// floorDifference counts the pixels that are bare floor in both pictures, lit or
+// shadowed, and differ. The casters are orange and the floor grey, so this
+// reads the shadows alone: not the edges of a caster, which the two backends
+// smooth differently, nor how a mirrored instance is lit.
+func floorDifference(a, b *image.RGBA) int {
+	grey := func(p []uint8) bool { return max(p[0], p[1], p[2])-min(p[0], p[1], p[2]) < 8 }
+	count := 0
+	for i := 0; i < len(a.Pix); i += 4 {
+		if p, q := a.Pix[i:i+3], b.Pix[i:i+3]; grey(p) && grey(q) && math.Abs(float64(p[0])-float64(q[0])) > 24 {
+			count++
+		}
+	}
+	return count
+}
+
+// However a caster is drawn, and on both backends, its shadow map holds the face
+// turned away from the light, as for a single mesh. So the pictures match.
+func TestScene3DInstancedShadowFacePixels(t *testing.T) {
+	root := e2eRepoRoot(t)
+	shot := func(t *testing.T, name, backend, draw string, mirror, casting, batched bool) *image.RGBA {
+		init := objectBatchProbe + gpuDrivenPageHooks
+		if !batched {
+			init += "\nwindow.__gosx_scene3d_object_batches = false;"
+		}
+		url := renderUpgradeServer(t, root, renderUpgradePage(t, "stage", 320, 240, shadowFaceStage(backend, draw, mirror, casting)))
+		browser := renderUpgradeBrowser(t, backend, 320, 240, init)
+		browser.navigate(t, url+"/")
+		assertCanvasPixelsRendered(t, browser, backend, "casters")
+		time.Sleep(time.Second)
+		img := stableStageShot(t, browser)
+		out := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
+		imagedraw.Draw(out, out.Bounds(), img, img.Bounds().Min, imagedraw.Src)
+		saveStageShot(t, "shadow-face-"+name, out)
+		var instances, indirect int
+		browser.eval(t, `window.__instances`, &instances)
+		browser.eval(t, `window.__indirect`, &indirect)
+		if batched && instances < 9 {
+			t.Fatalf("%s: the boxes were not batched: largest instanced draw %d", name, instances)
+		}
+		if draw == "gpu-driven" && indirect == 0 {
+			t.Fatalf("%s: nothing was drawn indirectly", name)
+		}
+		if errs := browser.PageErrors(); len(errs) > 0 {
+			t.Fatalf("page errors: %v", errs)
+		}
+		return out
+	}
+	single := shot(t, "webgpu-ordinary", "webgpu", "ordinary", false, true, false)
+	area := single.Bounds().Dx() * single.Bounds().Dy()
+	if diff := floorDifference(single, shot(t, "webgpu-unshadowed", "webgpu", "ordinary", false, false, false)); diff < area/100 {
+		t.Fatalf("shadows change only %d of %d pixels, so the stage shows none", diff, area)
+	}
+	for _, c := range []struct {
+		name, backend, draw string
+		mirror, batched     bool
+	}{
+		{"webgpu-batched", "webgpu", "ordinary", false, true},
+		{"webgpu-instanced", "webgpu", "instanced", false, false},
+		{"webgpu-mirrored", "webgpu", "instanced", true, false},
+		{"webgpu-gpu-driven", "webgpu", "gpu-driven", false, false},
+		{"webgl-ordinary", "webgl", "ordinary", false, false},
+		{"webgl-instanced", "webgl", "instanced", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// The room is for the filtered rim of a shadow. A shadow taken from
+			// the other face of a box changes several times this.
+			if diff := floorDifference(single, shot(t, c.name, c.backend, c.draw, c.mirror, true, c.batched)); diff > area/1000 {
+				t.Errorf("%d floor pixels differ from WebGPU drawing the same casters one at a time", diff)
+			} else {
+				t.Logf("%d floor pixels differ", diff)
 			}
 		})
 	}
