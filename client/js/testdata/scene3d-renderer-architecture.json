@@ -4,8 +4,8 @@
   "canopyVersion": "v0.18.0-19-g01a5f95-dirty",
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
-    "revisedGovernanceLineBudget": 3630,
-    "actualGovernanceLinesAtReview": 3630,
+    "revisedGovernanceLineBudget": 3631,
+    "actualGovernanceLinesAtReview": 3631,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 58 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -122,6 +122,7 @@
     {"file": "client/js/scene3d-crowd-partial.bench.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-fitted-model-updates.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "mount-webgl.ts", "count": 2},
+    {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "webgl-textures.ts", "count": 1},
     {"file": "client/js/scene3d-group-scale-affine.test.mts", "source": "mount-webgl.ts", "count": 2},
     {"file": "client/js/scene3d-instanced-playback-residency.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-material-override-fixture.ts", "source": "mount-webgl.ts", "count": 1},
@@ -130,7 +131,7 @@
     {"file": "client/js/scene3d-model-patch.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-model-texture-profile.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-motion-frame.test.mts", "source": "mount-webgl.ts", "count": 2},
-    {"file": "client/js/scene3d-pose-frame.test.mts", "source": "mount-webgl.ts", "count": 1},
+    {"file": "client/js/scene3d-pose-frame.test.mts", "source": "mount-webgl.ts", "count": 2},
     {"file": "client/js/scene3d-render-truth.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-smaa.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-texture-hash.test.ts", "source": "mount-webgl.ts", "count": 1},
@@ -636,13 +637,13 @@
     }
   },
   "files": {
-    "../runtime/scene3d/webgl-vao-ubo.ts": 749,
+    "../runtime/scene3d/webgl-vao-ubo.ts": 767,
     "../runtime/scene3d/webgl.ts": 10343,
     "../runtime/scene3d/webgpu.ts": 5014,
     "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts": 207,
     "../runtime/scene3d/hydrate-input.ts": 89,
     "../runtime/scene3d/mount-webgl.ts": 4436,
-    "../runtime/scene3d/mount.ts": 4079,
+    "../runtime/scene3d/mount.ts": 4117,
     "../runtime/scene3d/webgl-ocean.ts": 248,
     "../runtime/scene3d/webgpu-ocean.ts": 243,
     "../runtime/scene3d/webgl-bloom.ts": 114,
@@ -720,7 +721,7 @@
     "../runtime/scene3d/clustered-lights-kernel.ts": 250,
     "../runtime/scene3d/clustered-lights-elio.ts": 112,
     "../runtime/scene3d/webgl-material.ts": 523,
-    "../runtime/scene3d/webgl-textures.ts": 441,
+    "../runtime/scene3d/webgl-textures.ts": 448,
     "../runtime/scene3d/webgpu-material.ts": 371,
     "../runtime/scene3d/webgpu-timing.ts": 449,
     "../runtime/scene3d/webgpu-textures.ts": 730,
@@ -1371,8 +1372,8 @@
       "source": "../runtime/scene3d/mount.ts",
       "name": "renderFrame",
       "lines": 213,
-      "cyclomatic": 65,
-      "cognitive": 75,
+      "cyclomatic": 68,
+      "cognitive": 76,
       "maxNesting": 3,
       "parameters": 2
     }

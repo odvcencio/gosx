@@ -2558,6 +2558,7 @@ function createContext(options) {
     setInterval,
     setTimeout,
     WebAssembly: {
+      compile: async () => ({}),
       instantiate: async () => ({ instance: {} }),
       instantiateStreaming: async () => ({ instance: {} }),
     },
