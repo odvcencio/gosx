@@ -13,12 +13,15 @@ interface SSSConfig {
   timestampWrites?: Record<string, unknown>;
 }
 
+type AreaLightVector = ArrayLike<number> | { x?: number; y?: number; z?: number };
+
 interface AreaLightInput {
   kind?: string; // "rect" | "rect-area" | "disk" | "tube"
-  position?: [number, number, number];
-  direction?: [number, number, number];
-  normal?: [number, number, number];
-  tangent?: [number, number, number];
+  shape?: string; // the name Go uses for kind
+  position?: AreaLightVector;
+  direction?: AreaLightVector;
+  normal?: AreaLightVector;
+  tangent?: AreaLightVector;
   width?: number;
   height?: number;
   radius?: number;
@@ -610,7 +613,8 @@ interface HairSSSIntegrationDescriptor {
     "    );",
     "    let dir = p0 - P;",
     "    let lightNormal = cross(p1 - p0, p3 - p0);",
-    "    let behind = dot(dir, lightNormal) < 0.0;",
+    // The callers order the corners so that this normal is the light's facing direction.
+    "    let behind = dot(dir, lightNormal) > 0.0;",
     "    if (behind && !twoSided) { return 0.0; }",
     "    let n = ltcClipQuadToHorizon(&L);",
     "    if (n == 0) { return 0.0; }",
@@ -630,7 +634,7 @@ interface HairSSSIntegrationDescriptor {
     "            vsum += ltcIntegrateEdgeVec(L[3], L[4]) + ltcIntegrateEdgeVec(L[4], L[0]);",
     "        }",
     "    }",
-    "    var res = select(max(vsum.z, 0.0), abs(vsum.z), twoSided);",
+    "    var res = select(max(-vsum.z, 0.0), abs(vsum.z), twoSided);",
     "    if (behind && twoSided) { res = res * 0.5; }",
     "    return res;",
     "}",
@@ -1012,7 +1016,7 @@ interface HairSSSIntegrationDescriptor {
     "        let l = areaLights[i];",
     "        let center = l.posWidth.xyz;",
     "        let ln = normalize(l.normalHeight.xyz);",
-    "        var lt = l.tangentKind.xyz;",
+    "        var lt = l.tangentKind.xyz - ln * dot(l.tangentKind.xyz, ln);",
     "        if (dot(lt, lt) < 1e-6) {",
     "            let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(ln.y) < 0.99);",
     "            lt = cross(up, ln);",
@@ -1069,6 +1073,12 @@ interface HairSSSIntegrationDescriptor {
     return [1, 1, 1];
   }
 
+  // Go leaves out zero components, so a missing one is 0 and only a missing vector gets the fallback.
+  function areaLightVector(v: AreaLightVector | undefined, fallback: ArrayLike<number>): ArrayLike<number> {
+    if (!v) return fallback;
+    return "length" in v ? v : [v.x ?? 0, v.y ?? 0, v.z ?? 0];
+  }
+
   function packAreaLights(lights?: AreaLightInput[]): { buffer: Float32Array; count: number } {
     const list = Array.isArray(lights) ? lights.slice(0, MAX_AREA_LIGHTS) : [];
     const buf = new Float32Array(Math.max(1, list.length) * 16);
@@ -1076,9 +1086,9 @@ interface HairSSSIntegrationDescriptor {
     for (let i = 0; i < list.length; i++) {
       const l = list[i] || {};
       const o = i * 16;
-      const pos = l.position || [0, 2, 0];
-      const norm = l.normal || l.direction || [0, -1, 0];
-      const tan = l.tangent || [1, 0, 0];
+      const pos = areaLightVector(l.position, [0, 2, 0]);
+      const norm = areaLightVector(l.normal || l.direction, [0, -1, 0]);
+      const tan = areaLightVector(l.tangent, [1, 0, 0]);
       const col = parseAreaLightColor(l.color);
       const intensity = l.intensity != null ? Math.max(0, l.intensity) : 1.0;
       const radius = l.radius != null ? Math.max(0.02, l.radius) : 0.25;
@@ -1087,7 +1097,7 @@ interface HairSSSIntegrationDescriptor {
       buf[o + 4] = norm[0] ?? 0; buf[o + 5] = norm[1] ?? -1; buf[o + 6] = norm[2] ?? 0;
       buf[o + 7] = l.height != null ? Math.max(0.02, l.height) : radius * 2;
       buf[o + 8] = tan[0] ?? 1; buf[o + 9] = tan[1] ?? 0; buf[o + 10] = tan[2] ?? 0;
-      u32[o + 11] = areaLightKindCode(l.kind) >>> 0;
+      u32[o + 11] = areaLightKindCode(l.kind || l.shape) >>> 0;
       buf[o + 12] = col[0] * intensity; buf[o + 13] = col[1] * intensity; buf[o + 14] = col[2] * intensity;
       buf[o + 15] = l.twoSided ? 1.0 : 0.0;
     }

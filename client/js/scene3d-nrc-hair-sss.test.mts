@@ -113,3 +113,17 @@ test("Hair Marschner WGSL includes dual-scatter terms and SSS includes thickness
   assert.match(sssWGSL, /thicknessMap/);
   assert.match(sssWGSL, /thicknessDelta \/ thicknessMap/);
 });
+
+test("area lights take arrays and the vectors and shapes that Go sends", () => {
+  const api = loadClassic("client/runtime/scene3d/hair-sss-wgpu.ts").__gosx_scene3d_hair_sss_wgpu_api;
+  const pack = (light: Record<string, unknown>) => {
+    const { buffer, count } = api.packAreaLights([{ width: 2, height: 1, ...light }]);
+    assert.equal(count, 1);
+    return { vectors: Array.from(buffer.slice(0, 11)), kind: new Uint32Array(buffer.buffer)[11] };
+  };
+  // Go leaves out zero components.
+  const fromGo = pack({ shape: "tube", position: { x: 1, z: 3 }, direction: { x: -1 }, tangent: { y: 1 } });
+  assert.deepEqual(fromGo, { vectors: [1, 0, 3, 2, -1, 0, 0, 1, 0, 1, 0], kind: 2 });
+  assert.deepEqual(pack({ kind: "tube", position: [1, 0, 3], direction: new Float32Array([-1, 0, 0]), tangent: [0, 1, 0] }), fromGo);
+  assert.deepEqual(pack({}), { vectors: [0, 2, 0, 2, 0, -1, 0, 1, 1, 0, 0], kind: 0 }, "the default hangs overhead and faces down");
+});

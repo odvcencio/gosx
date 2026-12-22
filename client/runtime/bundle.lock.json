@@ -475,8 +475,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-hair-sss.js",
-      "sha256": "31f2b9a14dfb7a2ec4d768c8e77515d7cd4af4338cdd89ed6b9ee553bc9477e3",
-      "size": 105905,
+      "sha256": "20d42f110b744c858ac165ac56504590e358b8a3c9be3c04d38de895c735d5ef",
+      "size": 106019,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1314,7 +1314,7 @@
     "client/runtime/scene3d/gpu-driven-subgroups.mts": "6c48261487ffb59f765ebec88e596f5a896d3a79614eb1e2de8a98d5fa2dc17e",
     "client/runtime/scene3d/gpu-scene-wgpu.ts": "d0054759acff877bb5f15dbf67e27d3923c1d3192bc58378166506bbfd15935a",
     "client/runtime/scene3d/gtao-wgpu.ts": "0cfe2b64396b19c405b5f39f9d9edf5dc82a3d2ba6f6369893425c331d049781",
-    "client/runtime/scene3d/hair-sss-wgpu.ts": "ae23a6cb424425fb8beeeef3bd25efbc19f47837f480fa9a09fcfa2289ad90d1",
+    "client/runtime/scene3d/hair-sss-wgpu.ts": "3f15040cd95c571d362f73531134b4a3021254e7e3eb879632ac97003d8bcbb9",
     "client/runtime/scene3d/hierarchy.ts": "2c4b5b18067833064ae32a2b3226365450ebd7edfba4c2ca00aed2424c2888de",
     "client/runtime/scene3d/html-surface.ts": "92164bda56d3a16c5cc3f738955ab86649498be2abe625aee3feaf7741551547",
     "client/runtime/scene3d/hydrate-input.ts": "5c965de16f5d42affef8ce0db833d455f60a4d48ff81f9b8a284205482f2bd91",
