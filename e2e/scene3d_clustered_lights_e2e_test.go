@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -135,7 +136,12 @@ func TestScene3DClusteredLightPixels(t *testing.T) {
 				t.Fatalf("unexpected Elio grid: %+v, want per-cell overflow %v", grid, overflow)
 			}
 		}
-		browser.eval(t, `window.sampleDisplayWedge(1, '#cluster-test canvas')`, &rgb)
+		// As text: Chromium 158 refuses to return this many values as an object.
+		var samples string
+		browser.eval(t, `window.sampleDisplayWedge(1, '#cluster-test canvas').then(JSON.stringify)`, &samples)
+		if err := json.Unmarshal([]byte(samples), &rgb); err != nil {
+			t.Fatal(err)
+		}
 		if len(rgb) != width*height {
 			t.Fatalf("sample count = %d", len(rgb))
 		}

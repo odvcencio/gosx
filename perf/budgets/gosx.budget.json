@@ -10,7 +10,7 @@
   },
   "toolchain": {
     "file": "perf/toolchain/v1.json",
-    "sha256": "64f5f8af8d10c18a1e92b41d21d8d9fd4801aa8017cad0b351b9e82435c0dc27"
+    "sha256": "3a1dc7276d67ebd60cbea5b46f711ec0fa9b98c5da3ff0eb017ef523934ed48c"
   },
   "fixtures": {
     "file": "perf/fixtures/catalog.v1.json",
@@ -51,7 +51,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "9b86155a58af89041e96a337d4408eb809876e59ea2510af115fc7ae26cadf7c",
+        "inputSHA256": "81f67808a78293c431493d102ea631071ff2984717b8d66a49090acb8bb57fe7",
         "totalBytes": 771072,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 360448,
@@ -147,7 +147,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "55f5f9afbdda7a925f86d5ceca97b377ca5a297169e0790ce4fede052783d8a1",
+        "inputSHA256": "27d1e9a55920f55efd177ef9edb1698e815155456dd080d99df207bc7d622731",
         "totalBytes": 140288,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 70656,
@@ -252,7 +252,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "f02c6c4efbaf17a84e90be05a1e906deee67b1ac8718f42c1016503889c44d15",
+        "inputSHA256": "4bc74013aea0b91987a98430ed043bcde4fedca2389d9fcd724b86b1ec0391e3",
         "totalBytes": 1241088,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 594944,
@@ -348,7 +348,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "e95310cda3d741a1b9be278a2da015b9bab2386234ecd3dd6032ceeb7314fab8",
+        "inputSHA256": "a6946d6e5e1da48159be6c9e8b7b597f555a439f5597a9e35affffea76499a69",
         "totalBytes": 226304,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 113664,
@@ -453,7 +453,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "31956f4635cc5fbaf09d96a0780385b9a38e4670686995357d71160d1390d1e1",
+        "inputSHA256": "79e13771b50a4be2e50243251ae2127ab068c2415f669afbf574e1afdd579b02",
         "totalBytes": 148480,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 49152,
@@ -549,7 +549,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "5c39f99de2ec011739a816dbdea42534bb31c5f7d3b3021bdb8b1a36ee215354",
+        "inputSHA256": "b1ef8193095bdf024e0eddec0cb4095cf58de827d88dc15e94721210ff4a0651",
         "totalBytes": 74752,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 37888,
@@ -654,7 +654,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "925236f90709e4e659da4b4cabc9556e013b7928ed03c12a828d8c5b139dc237",
+        "inputSHA256": "e9a8c58b432fa9ab5f76635329898c3b90c9907ca4c87aedc640f9a3841da15a",
         "totalBytes": 563200,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 256000,
@@ -750,7 +750,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "2a70a5a2b1f2537e03911f55f00cc2807ecd55fadba27487eb5936f886842755",
+        "inputSHA256": "dfee478ce3dfbf679c6c113cf6f470220df39ef0c25221a206ef9d98d977bd0d",
         "totalBytes": 125952,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 63488,
@@ -855,7 +855,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "feca94058103496fa5a152ccd787168c940163d0243f8cda0a013dd059fdb4c5",
+        "inputSHA256": "a0aa687045543fd4fecdea116cb61ab3950cc7b8535a8a1f6c4e996a57d1dae1",
         "totalBytes": 563200,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 256000,
@@ -951,7 +951,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "dd2ada27146f1690277569af4ee890c64d3c63e562a5bf8e528d18133fb74869",
+        "inputSHA256": "7ff6f1efb2987fdbcd50d62ee4b742562f5fa3479805956bf2945e530eb45d83",
         "totalBytes": 125952,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 63488,
@@ -1056,7 +1056,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "51457a1471ffbd11aac224157bc4a0b0e9918a547cbce804df92ba365f739027",
+        "inputSHA256": "86c4ddfb6d966d64d48c86602c2889646a86c8564393fbcb4a69f68f612c94b0",
         "totalBytes": 860160,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 404480,
@@ -1152,7 +1152,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "7ff84afd3caf3dab111a8df6d5f2e3c1b659e57ac709394d15cc2815cacae5b5",
+        "inputSHA256": "74f5a875e6ca9c426458b4fc4d8cc64e7a3b8944cf9651e798a6e112e93d4d4a",
         "totalBytes": 192512,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 96256,
@@ -1257,7 +1257,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "9ffe249b977dd6be578dab6e886edb4531d59b3e19f722a3cefe5332af78059b",
+        "inputSHA256": "c1f25633744a59d3b78ee21d22768c51bb29796e177474f05a4170015ea3edbf",
         "totalBytes": 860160,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 404480,
@@ -1353,7 +1353,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "dc82795977c45581cfe405a00c4dce17d8c71e71e25eb29446c7708e99935b71",
+        "inputSHA256": "e103aa049a2cdc09919032d018c05b6bab5208c0e8562b0fb6068958d49323a3",
         "totalBytes": 192512,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 96256,
@@ -1458,7 +1458,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "f3ab31dc09f573f56bf53a3d9ad8091298d9cc7017d5db840a0edb120e2ee424",
+        "inputSHA256": "22f3bac2412d8edbb88dddefb5d18ccff2da32e6de6dbd534dbe440afa25ee1a",
         "totalBytes": 1872896,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 911360,
@@ -1554,7 +1554,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "8362ca2ad7d243489808dec60739ddda3c5a63b19c4d6fff664533d66357731e",
+        "inputSHA256": "d81e14e2d3ad4de64a29beef0b5068c2a9c95c2623c1829ae30037c78ea78f70",
         "totalBytes": 287744,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 144384,
@@ -1659,7 +1659,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "bfb076a6f0055c8da76e19aa1eee740ba141b1d89c1606e3d6c552b7a0856832",
+        "inputSHA256": "78d2301f051eda00ef001ba5f22b7d4c40778810fa464ebd668be8139a0c12e7",
         "totalBytes": 438272,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 193536,
@@ -1755,7 +1755,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "44e6362af95c30d6fa1f08c2b8e1ef6b1f1f9dd16714dcead699b3412634d857",
+        "inputSHA256": "72e73edcbce6e73158ff19784ff081f5f97b94ed4922b43cf62b5abf7555f889",
         "totalBytes": 94208,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 47104,
@@ -1860,7 +1860,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "aa62a1baab5121197ba96ddcaadf05e044d058c84ad961e8519cb2778f6417a0",
+        "inputSHA256": "d8706207b9c8629f640a5fd1b6db704f60163a0912d65312f9455b0b30dd3357",
         "totalBytes": 1042432,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 495616,
@@ -1956,7 +1956,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "74ef6dae7630a6a882fe2e64a07259ef34ddb8c7e4898541fd99b95d2ab13180",
+        "inputSHA256": "957b622a588f473aa186f7c853b2679989cf551c3ea08bff46bba75a5ddd79fb",
         "totalBytes": 159744,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 79872,
@@ -2061,7 +2061,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "4cd0cd2101ca579a7df738ace47700deae7443090914071e810ddec41f52574e",
+        "inputSHA256": "8c9a85db6e592540ab05a3b7f2ecefd3fcc0e31e49e9ae64116d51e48d3c80b3",
         "totalBytes": 563200,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 256000,
@@ -2157,7 +2157,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "88495b3ef80e7e2965b250394ea410a1f28b186c6cb4228d1e90537e9f6df6b5",
+        "inputSHA256": "e37d0f65203820a421404735cfef63c6643eaffb73b897e23ffb961821218784",
         "totalBytes": 125952,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 63488,
@@ -2262,7 +2262,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "85f24f4d4bd0e8b2577302772837bdca30263be87418b93ca5c438216a6d9d94",
+        "inputSHA256": "332a1c28417b89e9840df001c9c83f1432ac836d4a5685489029f541d54d4395",
         "totalBytes": 563200,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 256000,
@@ -2358,7 +2358,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "970efd47666c9c884741fc65f2d1ad52a36325a612335a8c2d3a2b8cd3137496",
+        "inputSHA256": "79d3ca630e4598a12b69385a063ac0cfd154edf4591726c84c7834458fff167d",
         "totalBytes": 125952,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 63488,
@@ -2463,7 +2463,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "3a9ed089bb3472052dece03a0a37520ff65ddf84cabebfda04fd445ea18222cd",
+        "inputSHA256": "6cc169ff30262f885c6753f0abac79f7371c181e49e9362ee3f1e0d722012735",
         "totalBytes": 860160,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 404480,
@@ -2559,7 +2559,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "8ac1d8221349c39c4779722fe3266c112dcd833cd3b42669635ff95ba577e2cb",
+        "inputSHA256": "9796c158ee5657591e831f323d40cb6ab1de768ba34d93c3c5634e9773cd16f9",
         "totalBytes": 192512,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 96256,
@@ -2664,7 +2664,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "61bd8c1b016f1da57f4c2fcde287d787b4cb0f5e2a9fe7fb2eeb0df777c864b7",
+        "inputSHA256": "c4c51773ef8a0187a299baebd59ee1db3c56d1878802a2b18836170e4d372fbf",
         "totalBytes": 860160,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 404480,
@@ -2760,7 +2760,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "621ba72b7106163f40140a9af5abd6d36a266c6a0c0e748c97b613a45fcb4d81",
+        "inputSHA256": "39b7ab8c40475a34770fec26c90bb22d88606c99043b498cef847964900c8723",
         "totalBytes": 192512,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 96256,
@@ -2865,7 +2865,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "d3c843e53ea8608c84571a130e03d7a8cd80b9b0a69b11023d02ce83effd6155",
+        "inputSHA256": "d1a4c13252a4db9e4c4e77d08a769123f1d48c7e160bb110c8b5e96c0b27980d",
         "totalBytes": 124928,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 124928,
@@ -2961,7 +2961,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "ae6877b1b6c90fa7b8850b98b9cb0974bb8825f525268c7ac4952ee1e17c05aa",
+        "inputSHA256": "1a89b4ef1772c160ede9daa70bb0aa1d5d7aa39d586b4c7768d6dd8be0cb78d8",
         "totalBytes": 114688,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 114688,
@@ -3066,7 +3066,7 @@
       "allocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "a19726d42c244292e2048bd56b7be8e4dc63a4ff61ec7db15dae307974a8b7ed",
+        "inputSHA256": "6068d0e50c593e065388330b63cc4a72976bc464792f28bdc10e677d40b9847c",
         "totalBytes": 1470464,
         "appCriticalReserveBytes": 51200,
         "minAppBytes": 709632,
@@ -3162,7 +3162,7 @@
       "afterReadyAllocation": {
         "kind": "transfer-cpu",
         "status": "illustrative",
-        "inputSHA256": "b7e45338af21dcff00280066d91aa462e5085674c890154754c0b0c6dcc174bf",
+        "inputSHA256": "c897da66ec39756b510e8d8cf0bbae3439d2299c9a62e22e6e0ac34db3249b7f",
         "totalBytes": 328704,
         "appCriticalReserveBytes": 0,
         "minAppBytes": 164864,

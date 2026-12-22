@@ -2,6 +2,8 @@ module m31labs.dev/gosx/game/teamai/arbiterrules
 
 go 1.26.11
 
+toolchain go1.26.12
+
 require (
 	m31labs.dev/arbiter v1.15.1
 	m31labs.dev/gosx v0.25.2

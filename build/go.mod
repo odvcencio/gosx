@@ -3,3 +3,5 @@
 module m31labs.dev/gosx-build-artifacts
 
 go 1.26
+
+toolchain go1.26.12
