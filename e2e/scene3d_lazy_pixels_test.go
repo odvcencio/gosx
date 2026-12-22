@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -193,34 +195,59 @@ func baseLazySceneProps(t *testing.T, backend string, extraNodes ...scene.Node) 
 	return m
 }
 
+// lazySceneEnvironment returns the environment inside marshaled props, where the
+// engine reads it.
+func lazySceneEnvironment(t *testing.T, props map[string]any) (sceneIR, environment map[string]any) {
+	t.Helper()
+	sceneIR, _ = props["scene"].(map[string]any)
+	environment, ok := sceneIR["environment"].(map[string]any)
+	if !ok {
+		t.Fatalf("the props hold no scene environment: %v", props)
+	}
+	return sceneIR, environment
+}
+
+// recordPassLabels collects the labels of all encoded WebGPU passes, so that a
+// test can tell a feature that drew from one that never ran.
+const recordPassLabels = `
+	window.__passLabels = new Set();
+	if (typeof GPUCommandEncoder !== "undefined") for (const name of ["beginRenderPass", "beginComputePass"]) {
+		const begin = GPUCommandEncoder.prototype[name];
+		GPUCommandEncoder.prototype[name] = function(desc) {
+			if (desc && desc.label) window.__passLabels.add(desc.label);
+			return begin.apply(this, arguments);
+		};
+	}
+`
+
+// requirePass waits until the page has encoded the pass and then drawn 30 frames.
+func requirePass(t *testing.T, browser *browserPage, label string) {
+	t.Helper()
+	var seen []string
+	browser.eval(t, fmt.Sprintf(`(async () => {
+		const until = performance.now() + 60000;
+		while (!window.__passLabels.has(%q) && performance.now() < until) await new Promise((r) => setTimeout(r, 50));
+		for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r));
+		return Array.from(window.__passLabels);
+	})()`, label), &seen)
+	if !slices.Contains(seen, label) {
+		t.Fatalf("no %s pass was encoded; passes=%v pageErrors=%v console=%s", label, seen, browser.PageErrors(), browser.Console())
+	}
+}
+
 func TestScene3DLazyPixels(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 
 	t.Run("webgpu_volumetrics_vfx_wboit_hairsss_remount_3x", func(t *testing.T) {
 		props := baseLazySceneProps(t, "webgpu")
-		props["postEffects"] = []map[string]any{
+		sceneIR, environment := lazySceneEnvironment(t, props)
+		sceneIR["postEffects"] = []map[string]any{
 			{"kind": "wboit"},
 			{"kind": "volumetrics", "density": 0.04, "absorption": 0.01, "anisotropy": 0.35},
 		}
-		if env, ok := props["environment"].(map[string]any); ok {
-			env["wboit"] = true
-			env["volumetrics"] = map[string]any{"enabled": true, "density": 0.04, "absorption": 0.01, "anisotropy": 0.35}
-			if vfx, ok := env["elioVFX"].(map[string]any); ok {
-				vfx["emitCount"] = 96
-			}
-		}
-		if vfx, ok := props["elioVFX"].(map[string]any); ok {
-			vfx["emitCount"] = 96
-		}
-		if mats, ok := props["materials"].([]any); ok && len(mats) > 0 {
-			if m0, ok := mats[0].(map[string]any); ok {
-				m0["hairSSS"] = true
-				m0["sssRadius"] = 0.75
-			}
-		}
+		environment["elioVFX"].(map[string]any)["emitCount"] = 96
 
-		initScript := `
+		initScript := recordPassLabels + `
 			window.__gosx_scene3d_render_truth = true;
 			window.__wgpuErrors = [];
 			if (typeof GPUDevice !== "undefined" && GPUDevice.prototype && GPUDevice.prototype.createShaderModule) {
@@ -278,6 +305,9 @@ func TestScene3DLazyPixels(t *testing.T) {
 		browser := renderUpgradeBrowser(t, "webgpu", 320, 240, initScript)
 		browser.navigate(t, url+"/")
 
+		for _, pass := range []string{"gosx-wboit-resolve", "gosx-volumetrics-composite", "gosx-elio-vfx-render-pass", "gosx-hair-sss-ltc-area-lights"} {
+			requirePass(t, browser, pass)
+		}
 		assertCanvasPixelsRendered(t, browser, "webgpu", "initial")
 		for cycle := 1; cycle <= 3; cycle++ {
 			remountScene3DCycle(t, browser, mountID, props, cycle)
@@ -391,4 +421,70 @@ SelenaSurface selenaSurface(SelenaSurfaceGeo selenaGeo) {
 			}
 		}
 	})
+}
+
+// TestScene3DLazyFeaturesOnWebGPU runs each optional feature on its own. A fault
+// in one makes the renderer fall back to WebGL2, and another feature in the same
+// scene can hide it. Each must also change the picture: a pass that runs can
+// still draw nothing.
+func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
+	root := e2eRepoRoot(t)
+	shoot := func(t *testing.T, key, pass string, config any) image.Image {
+		props := baseLazySceneProps(t, "webgpu")
+		sceneIR, environment := lazySceneEnvironment(t, props)
+		for _, other := range []string{"volumetricFog", "elioVFX", "hairSSS", "areaLights"} {
+			delete(environment, other)
+		}
+		sceneIR["objects"].([]any)[0].(map[string]any)["subsurface"] = 1
+		// Dim the other lights, so an area light shows.
+		environment["ambientIntensity"], environment["skyIntensity"] = 0.1, 0.1
+		if key != "" {
+			environment[key] = config
+		}
+		browser := renderUpgradeBrowser(t, "webgpu", 320, 240, recordPassLabels)
+		browser.navigate(t, renderUpgradeServer(t, root, renderUpgradePage(t, "lazy-feature", 320, 240, props))+"/")
+		if pass != "" {
+			requirePass(t, browser, pass)
+		}
+		assertCanvasPixelsRendered(t, browser, "webgpu", "feature "+key)
+		img, err := png.Decode(bytes.NewReader(browser.screenshotElement(t, "canvas")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	plain := shoot(t, "", "", nil)
+	// The comparisons below need two loads of one scene to give the same picture.
+	if changed := differingPixels(plain, shoot(t, "", "", nil), 1); changed != 0 {
+		t.Fatalf("%d pixels differ between two loads of the same scene", changed)
+	}
+
+	enabled := map[string]any{"enabled": true}
+	areaLight := func(direction scene.Vector3) []scene.AreaLight {
+		return []scene.AreaLight{{ID: "key", Position: scene.Vector3{X: -1.5, Y: 1.8, Z: 2.5}, Direction: direction, Color: "#ffd9b3", Intensity: 6, Width: 1.4, Height: 1.4}}
+	}
+	for _, feature := range []struct {
+		name, key, pass string
+		config          any
+		same            bool
+	}{
+		{"gi", "gi", "gosx-gi-gi-composite-hdr", enabled, false},
+		{"path-tracer", "pathTracer", "gosx-pt-pt-accumulate", enabled, false},
+		{"subsurface", "hairSSS", "gosx-hair-sss-sss-vert", map[string]any{"enabled": true, "subsurface": true, "scatterRadius": 40}, false},
+		{"area-light", "areaLights", "gosx-hair-sss-ltc-area-lights", areaLight(scene.Vector3{X: 0.75, Y: -1.55, Z: -2.5}), false},
+		{"area-light-facing-away", "areaLights", "gosx-hair-sss-ltc-area-lights", areaLight(scene.Vector3{X: -0.75, Y: 1.55, Z: 2.5}), true},
+		{"particles", "elioVFX", "gosx-elio-vfx-render-pass", map[string]any{"enabled": true, "maxParticles": 512, "emitCount": 48}, false},
+		{"temporal-upscaling", "taau", "gosx-taau-rcas", map[string]any{"enabled": true, "renderScale": 0.67}, false},
+		{"visibility-buffer", "visBuffer", "gosx-visbuffer-deferred-pbr", enabled, false},
+		// Nothing in this scene receives a cast shadow, so only the pass is checked.
+		{"virtual-shadow-maps", "vsm", "gosx-vsm-dirty-pages-raster", enabled, true},
+	} {
+		t.Run(feature.name, func(t *testing.T) {
+			changed := differingPixels(plain, shoot(t, feature.key, feature.pass, feature.config), 1)
+			t.Logf("%d pixels changed", changed)
+			if feature.same && changed > 50 || !feature.same && changed < 50 {
+				t.Errorf("%d pixels differ from the scene without the feature; want same=%v", changed, feature.same)
+			}
+		})
+	}
 }

@@ -319,6 +319,17 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 	if !matched {
 		t.Fatalf("twin never matched the hero pose: hero %+v twin %+v", feedback[heroIn], feedback[twinIn])
 	}
+	// Models pose before the renderer can draw them: on a GPU the first WebGL
+	// programs take seconds to link, and until then the canvas is empty.
+	var complete bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(async () => {
+  const until = performance.now() + 60000;
+  const frames = () => document.getElementById("anim-root").__gosxScene3DHandle?.getFrameStats().completeFrames || 0;
+  while (!frames() && performance.now() < until) await new Promise(r => setTimeout(r, 50));
+  return frames() > 0;
+})()`, &complete, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil || !complete {
+		t.Fatalf("the renderer drew no complete frame: %v", err)
+	}
 
 	var evalHero, evalTwin []float64
 	footsteps := map[string]int{}

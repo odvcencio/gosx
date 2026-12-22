@@ -664,6 +664,26 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 		t.Fatalf("expected visible cloth/shell wind gust reaction, got only %d differing pixels", diffGust)
 	}
 
+	// The three deformables share one compute pass per simulation step. Count
+	// passes by label: a slow frame runs several steps, a frozen one runs none.
+	var passes struct{ Shared, Own int }
+	browser.eval(t, `(async () => {
+		const proto = GPUCommandEncoder.prototype, begin = proto.beginComputePass, seen = { shared: 0, own: 0 };
+		proto.beginComputePass = function (desc) {
+			const label = String(desc?.label || "");
+			if (label.startsWith("gosx-deformable-shared-step-")) seen.shared++;
+			else if (label.startsWith("gosx-deformable-")) seen.own++;
+			return begin.call(this, desc);
+		};
+		const end = performance.now() + 10000;
+		while (seen.shared < 10 && performance.now() < end) await new Promise((r) => setTimeout(r, 50));
+		proto.beginComputePass = begin;
+		return seen;
+	})()`, &passes)
+	if passes.Shared < 10 || passes.Own != 0 {
+		t.Fatalf("simulation passes = %+v, want at least 10 shared and none for a single deformable", passes)
+	}
+
 	browser.eval(t, `(() => { window.stageHandle.setDeformableTimeScale(0); return true; })()`, nil)
 	time.Sleep(250 * time.Millisecond)
 	frozenA := decodeAndSavePNG(t, browser.screenshotElement(t, "#s canvas"), "03b-frozen-a.png")
@@ -687,9 +707,6 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 	}
 	if st.WeightsFailed != 0 {
 		t.Fatalf("expected weightsFailed == 0, got %d\nconsole=%s", st.WeightsFailed, browser.Console())
-	}
-	if st.LastPassesEncoded != 1 {
-		t.Fatalf("expected single shared compute pass (lastPassesEncoded == 1), got %v", st.LastPassesEncoded)
 	}
 	if st.PipelineCacheHits <= 0 {
 		t.Fatalf("expected pipelineCacheHits > 0 across 3 deformables, got %+v", st)

@@ -50,8 +50,23 @@ func renderUpgradeBackends() []string {
 // CI browser shards run headless Chrome on a software rasterizer.
 func requireRenderGPU(t *testing.T) {
 	t.Helper()
-	if !e2eWindowsRelay() && os.Getenv("GOSX_WATER_E2E_REQUIRE_WEBGPU") != "1" && os.Getenv("GPU_CHROME_ENDPOINT") == "" {
+	if !hasRenderGPU() {
 		t.Skip("needs a GPU-capable Chrome")
+	}
+}
+
+func hasRenderGPU() bool {
+	return e2eWindowsRelay() || os.Getenv("GOSX_WATER_E2E_REQUIRE_WEBGPU") == "1" || os.Getenv("GPU_CHROME_ENDPOINT") != ""
+}
+
+// softwareWebGPUFlags runs WebGPU on Chrome's software adapter, so hosts without
+// a GPU can check that WebGPU features draw. Dawn and the compositor share one
+// Vulkan backing; without that, canvas screenshots stay empty.
+func softwareWebGPUFlags() map[string]any {
+	return map[string]any{
+		"enable-unsafe-webgpu": true, "use-webgpu-adapter": "swiftshader", "enable-unsafe-swiftshader": true,
+		"use-gl": "angle", "use-angle": "swiftshader", "ignore-gpu-blocklist": true, "use-gpu-in-tests": true,
+		"enable-features": "Vulkan,UseSkiaRenderer", "use-vulkan": "swiftshader",
 	}
 }
 
@@ -122,11 +137,11 @@ func renderUpgradeChunkAttrs(t *testing.T) string {
 }
 
 func renderUpgradeBrowser(t *testing.T, backend string, width, height int, init string) *browserPage {
-	flags := map[string]any{}
+	flags := map[string]any{"enable-unsafe-webgpu": true}
 	if backend == "webgl" {
-		flags["disable-features"] = "WebGPU"
-	} else {
-		flags["enable-unsafe-webgpu"] = true
+		flags = map[string]any{"disable-features": "WebGPU"}
+	} else if !hasRenderGPU() {
+		flags = softwareWebGPUFlags()
 	}
 	return newBrowserPage(t, e2eChromePath(t), flags, width+80, height+80, init, 180*time.Second)
 }
