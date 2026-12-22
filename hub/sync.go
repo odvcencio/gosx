@@ -202,8 +202,15 @@ func (h *Hub) SyncDoc(name string, doc *crdt.Doc) {
 		oldBinding.unsubscribe()
 	}
 
+	if c := h.cluster.Load(); c != nil && (oldBinding == nil || oldBinding.doc != doc) {
+		c.ownActor(name, doc)
+	}
+
 	unsubscribe := doc.OnChangeCancel(func(_ []crdt.Patch) {
 		h.broadcastSyncDoc(binding)
+		if c := h.cluster.Load(); c != nil {
+			c.markDoc(name)
+		}
 	})
 	h.syncMu.Lock()
 	installed := h.syncDocs[prefix] == binding
@@ -214,6 +221,19 @@ func (h *Hub) SyncDoc(name string, doc *crdt.Doc) {
 	if !installed {
 		unsubscribe()
 	}
+	if c := h.cluster.Load(); c != nil {
+		c.markDoc(name)
+	}
+}
+
+func (h *Hub) syncBinding(name string) *syncedDoc {
+	h.syncMu.RLock()
+	defer h.syncMu.RUnlock()
+	prefix, ok := h.syncDocName[name]
+	if !ok {
+		return nil
+	}
+	return h.syncDocs[prefix]
 }
 
 func (h *Hub) nextFreeSyncPrefixLocked() (byte, bool) {
@@ -246,6 +266,9 @@ func (h *Hub) UnsyncDoc(name string) bool {
 	h.syncMu.Unlock()
 	if !ok {
 		return false
+	}
+	if c := h.cluster.Load(); c != nil {
+		defer c.forgetDoc(name)
 	}
 	if binding != nil && binding.unsubscribe != nil {
 		binding.unsubscribe()

@@ -135,6 +135,15 @@ type Config struct {
 	// OwnershipLeaseTTL bounds how long a room can go without renewing ownership.
 	// Defaults to 30 seconds.
 	OwnershipLeaseTTL time.Duration
+	// NodeURL is the base URL other nodes use to reach this server's handler,
+	// such as "http://10.0.0.7:8080/play". With a shared RoomDirectory, it
+	// lets their quick match choose rooms here and lets them proxy joins here.
+	// Use a private address. Joins are sent to NodeURL + "/ws". It needs
+	// NodeSecret.
+	NodeURL string
+	// NodeSecret, the same on every node, signs room listings and proxied
+	// joins. A node without it neither advertises nor proxies to others.
+	NodeSecret string
 }
 
 // Panic describes a panic recovered from a room's game code: the
@@ -216,7 +225,7 @@ func (c Config) normalized() (Config, error) {
 		c.OwnerID = newToken()
 	}
 	defDur(&c.OwnershipLeaseTTL, 30*time.Second)
-	return c, nil
+	return c, checkNodeConfig(c)
 }
 
 // Error is a refused join. Code is the WebSocket close code a browser client
@@ -237,6 +246,9 @@ var (
 	ErrUnknownMode = &Error{wire.CloseBadRequest, "unknown mode"}
 	ErrRateLimited = &Error{wire.CloseRateLimited, "too many connections"}
 	ErrShutdown    = &Error{wire.CloseShutdown, "server shutting down"}
+	// ErrUnavailable: the store could not be read or written. The client
+	// retries.
+	ErrUnavailable = &Error{wire.CloseUnavailable, "try again later"}
 )
 
 // Server is a registry of rooms and the HTTP handler clients connect through.
@@ -247,20 +259,30 @@ type Server struct {
 	limiter   *ratelimit.Keyed
 	ownership OwnershipStore
 	ownerID   string
+	directory RoomDirectory // nil when the store cannot locate rooms
+	stop      chan struct{} // ends announceLoop
+	cache     listingCache
+	drawCode  func() string // draws a room code; tests replace it
 	reject    websocket.Upgrader
 	wg        sync.WaitGroup
 	localIDs  atomic.Uint64
 
 	groups *group.Registry
 
-	mu     sync.Mutex
-	rooms  map[string]*Room
-	tokens map[string]*Room
-	closed bool
+	mu    sync.Mutex
+	rooms map[string]*Room
+	// reserved holds codes whose leases are being acquired; matching holds,
+	// per mode, the public room being created for quick match.
+	reserved map[string]struct{}
+	matching map[string]chan struct{}
+	tokens   map[string]*Room
+	closed   bool
 }
 
 // NewServer validates cfg and returns a server with no rooms.
 func NewServer(cfg Config) (*Server, error) {
+	// The default store is private to this server: nothing to route by.
+	shared := cfg.OwnershipStore != nil
 	cfg, err := cfg.normalized()
 	if err != nil {
 		return nil, err
@@ -276,6 +298,9 @@ func NewServer(cfg Config) (*Server, error) {
 		ownerID:   cfg.OwnerID,
 		rooms:     make(map[string]*Room),
 		tokens:    make(map[string]*Room),
+		reserved:  make(map[string]struct{}),
+		matching:  make(map[string]chan struct{}),
+		drawCode:  randomCode,
 	}
 	for _, m := range cfg.Modes {
 		s.modes[m.Name] = m
@@ -284,6 +309,14 @@ func NewServer(cfg Config) (*Server, error) {
 		s.groups = group.New(cfg.Store, group.Options{})
 	}
 	s.reject.CheckOrigin = s.checkOrigin
+	if shared {
+		s.directory, _ = cfg.OwnershipStore.(RoomDirectory)
+	}
+	s.stop = make(chan struct{})
+	if s.advertises() && !cfg.Manual {
+		s.wg.Add(1)
+		go s.announceLoop()
+	}
 	return s, nil
 }
 
@@ -297,6 +330,9 @@ func (s *Server) now() time.Duration { return s.cfg.Now() }
 // checkOrigin is the Origin policy for every upgrade: the server's own origin,
 // an allowlisted origin, or (unless RequireOrigin) none.
 func (s *Server) checkOrigin(r *http.Request) bool {
+	if s.trusted(r) {
+		return true // the proxying node already applied this policy
+	}
 	if r.Header.Get("Origin") == "" {
 		return !s.cfg.RequireOrigin
 	}
@@ -347,51 +383,167 @@ func (req JoinRequest) Query() url.Values {
 
 // join admits req and reserves its seat. key identifies the client for rate
 // limits (an address); empty skips them. HandleSocket and ConnectLocal call it.
-func (s *Server) join(req JoinRequest, key string) (*Room, ticket, error) {
+// forwarded marks a join another node proxied here, which is never sent on.
+func (s *Server) join(req JoinRequest, key string, forwarded bool) (*Room, ticket, error) {
 	req.Name = sanitizeName(req.Name)
+	now := s.now()
+	if !forwarded {
+		loc, ok, err := s.elsewhere(req)
+		if err != nil {
+			s.cfg.Logf("room: look up %s: %v", loc.Code, err)
+			return nil, ticket{}, ErrUnavailable
+		}
+		if ok {
+			return nil, ticket{}, &RemoteRoomError{Location: loc, resume: req.Code == ""}
+		}
+	}
+	// Read other nodes' rooms before locking: it can reach the network.
+	var remote []Listing
+	if !forwarded && key != "" && req.Code == "" && !req.Private && !req.Spectate {
+		remote = s.remoteListings()
+	}
+	m, known := s.mode(req.Mode)
+	quick := req.Code == "" && !req.Private && !req.Spectate
+	s.mu.Lock()
+	for {
+		if s.closed {
+			s.mu.Unlock()
+			return nil, ticket{}, ErrShutdown
+		}
+		if req.Resume != "" {
+			if r, t, ok := s.resumeLocked(req.Resume, now); ok {
+				s.mu.Unlock()
+				return r, t, nil
+			}
+		}
+		if req.Code != "" {
+			defer s.mu.Unlock()
+			r := s.rooms[NormalizeCode(req.Code)]
+			if r == nil {
+				return nil, ticket{}, ErrNotFound
+			}
+			return s.claimLocked(r, req, now)
+		}
+		if !known {
+			s.mu.Unlock()
+			return nil, ticket{}, ErrUnknownMode
+		}
+		if !quick {
+			break
+		}
+		r, score := s.quickMatchLocked(m.Name, now)
+		var other *Listing
+		for i := range remote {
+			if l := &remote[i]; l.Info.Public && l.Info.Mode == m.Name && l.Score > score {
+				other, score = l, l.Score
+			}
+		}
+		if other != nil {
+			s.mu.Unlock()
+			loc := Location{Code: other.Info.Code, OwnerID: other.OwnerID, NodeURL: other.NodeURL}
+			return nil, ticket{}, &RemoteRoomError{Location: loc, quick: true}
+		}
+		if r != nil {
+			if room, t, err := s.claimLocked(r, req, now); err == nil {
+				s.mu.Unlock()
+				return room, t, nil
+			}
+		}
+		// Quick matches that arrive while a public room is being created wait
+		// for it, so they share it instead of each making one.
+		pending := s.matching[m.Name]
+		if pending == nil {
+			break
+		}
+		s.mu.Unlock()
+		<-pending
+		s.mu.Lock()
+	}
+	if key != "" && !s.limiter.Allow("create:"+key, s.cfg.CreatesPerMinute, time.Minute) {
+		s.mu.Unlock()
+		return nil, ticket{}, ErrRateLimited
+	}
+	var done chan struct{}
+	if quick && s.matching[m.Name] == nil {
+		done = make(chan struct{})
+		s.matching[m.Name] = done
+	}
+	s.mu.Unlock()
+	// Release the waiters even if the game's code panics during creation.
+	finish := func() {
+		if done != nil {
+			delete(s.matching, m.Name)
+			close(done)
+			done = nil
+		}
+	}
+	defer func() {
+		if done != nil {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			finish()
+		}
+	}()
+
+	spectate := req.Spectate
+	req.Spectate = false
+	var t ticket
+	var claimErr error
+	r, err := s.create(m, !req.Private, now, func(r *Room) {
+		// Claim before anyone else can see the room.
+		_, t, claimErr = s.claimLocked(r, req, now)
+		finish()
+	})
+	req.Spectate = spectate
+	if err == nil {
+		err = claimErr
+	}
+	if err != nil {
+		return nil, ticket{}, err
+	}
+	s.announceAndWait(r)
+	return r, t, nil
+}
+
+func (s *Server) resumeSeat(token string) (*Room, ticket, bool) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, ticket{}, ErrShutdown
+		return nil, ticket{}, false
 	}
-	if req.Resume != "" {
-		if r := s.tokens[req.Resume]; r != nil {
-			if t, ok := r.resume(req.Resume, now); ok {
-				return r, t, nil
-			}
+	return s.resumeLocked(token, now)
+}
+
+func (s *Server) resumeLocked(token string, now time.Duration) (*Room, ticket, bool) {
+	if r := s.tokens[token]; r != nil {
+		if t, ok := r.resume(token, now); ok {
+			return r, t, true
 		}
 	}
-	if req.Code != "" {
-		r := s.rooms[NormalizeCode(req.Code)]
-		if r == nil {
-			return nil, ticket{}, ErrNotFound
-		}
-		return s.claimLocked(r, req, now)
+	return nil, ticket{}, false
+}
+
+// elsewhere finds the other node that owns the room req names, by code or by
+// a resume token, which starts with its room's code.
+func (s *Server) elsewhere(req JoinRequest) (Location, bool, error) {
+	if s.directory == nil {
+		return Location{}, false, nil
 	}
-	m, ok := s.mode(req.Mode)
-	if !ok {
-		return nil, ticket{}, ErrUnknownMode
-	}
-	if !req.Private && !req.Spectate {
-		if r := s.quickMatchLocked(m.Name, now); r != nil {
-			if room, t, err := s.claimLocked(r, req, now); err == nil {
-				return room, t, nil
-			}
+	code := req.Code
+	if code == "" {
+		if prefix, _, ok := strings.Cut(req.Resume, "."); ok {
+			code = prefix
 		}
 	}
-	if key != "" && !s.limiter.Allow("create:"+key, s.cfg.CreatesPerMinute, time.Minute) {
-		return nil, ticket{}, ErrRateLimited
+	if code == "" {
+		return Location{}, false, nil
 	}
-	if len(s.rooms) >= s.cfg.MaxRooms {
-		return nil, ticket{}, ErrServerFull
-	}
-	req.Spectate = false
-	r, err := s.createLocked(m, !req.Private, now)
+	loc, ok, err := s.locate(code)
 	if err != nil {
-		return nil, ticket{}, err
+		return Location{Code: NormalizeCode(code)}, false, err
 	}
-	return s.claimLocked(r, req, now)
+	return loc, ok && !loc.Local && loc.NodeURL != "", nil
 }
 
 func (s *Server) claimLocked(r *Room, req JoinRequest, now time.Duration) (*Room, ticket, error) {
@@ -416,8 +568,9 @@ func (s *Server) mode(name string) (mode.Mode, bool) {
 
 // quickMatchLocked picks the public room of mode a quick-matching person
 // should join: a room still gathering players (most people first), else a
-// running room where a bot holds a seat they can take over.
-func (s *Server) quickMatchLocked(modeName string, now time.Duration) *Room {
+// running room where a bot holds a seat they can take over. It also returns
+// the room's score, -1 when there is none.
+func (s *Server) quickMatchLocked(modeName string, now time.Duration) (*Room, int) {
 	var best *Room
 	bestScore := -1
 	for _, r := range s.rooms {
@@ -425,53 +578,118 @@ func (s *Server) quickMatchLocked(modeName string, now time.Duration) *Room {
 			continue
 		}
 		r.mu.Lock()
-		score := -1
-		if !r.closed && r.freeSeatLocked() >= 0 {
-			score = r.connectedHumansLocked()
-			if r.phase == PhaseLobby || r.phase == PhaseCountdown {
-				score += 1000
-			}
-		}
+		score := r.scoreLocked()
 		r.mu.Unlock()
 		if score > bestScore || (score == bestScore && score >= 0 && (best == nil || r.code < best.code)) {
 			best, bestScore = r, score
 		}
 	}
-	return best
+	return best, bestScore
+}
+
+// scoreLocked ranks a room for quick match; -1 means it takes no player.
+func (r *Room) scoreLocked() int {
+	if r.closed || r.freeSeatLocked() < 0 {
+		return -1
+	}
+	score := r.connectedHumansLocked()
+	if r.phase == PhaseLobby || r.phase == PhaseCountdown {
+		score += 1000
+	}
+	return score
 }
 
 // Create makes an empty room of the named mode. Most rooms are created by
 // joins; Create serves admin tools and tests.
 func (s *Server) Create(modeName string, public bool) (*Room, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil, ErrShutdown
-	}
 	m, ok := s.mode(modeName)
 	if !ok {
 		return nil, ErrUnknownMode
 	}
-	if len(s.rooms) >= s.cfg.MaxRooms {
-		return nil, ErrServerFull
+	r, err := s.create(m, public, s.now(), nil)
+	if err == nil {
+		s.announceAndWait(r)
 	}
-	return s.createLocked(m, public, s.now())
+	return r, err
 }
 
-func (s *Server) createLocked(m mode.Mode, public bool, now time.Duration) (*Room, error) {
-	code := s.newCodeLocked()
-	r := newRoom(s, m, code, public, s.cfg.NewSeed(), now)
-	lease, ok := s.ownership.Acquire(code, s.ownerID, time.Now(), s.cfg.OwnershipLeaseTTL)
-	if !ok {
-		return nil, ErrOwnershipUnavailable
-	}
-	r.ownerLease = lease
-	s.rooms[code] = r
-	if !s.cfg.Manual {
+// create reserves a code under s.mu, takes its lease with no lock held, then
+// commits the room, or drops the reservation. commit, if not nil, runs under
+// s.mu as the room becomes visible. A server that closes meanwhile releases
+// the lease, and Close waits for that.
+func (s *Server) create(m mode.Mode, public bool, now time.Duration, commit func(*Room)) (*Room, error) {
+	for tries := 0; ; tries++ {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return nil, ErrShutdown
+		}
+		if len(s.rooms)+len(s.reserved) >= s.cfg.MaxRooms {
+			s.mu.Unlock()
+			return nil, ErrServerFull
+		}
+		code := s.newCodeLocked()
+		s.reserved[code] = struct{}{}
 		s.wg.Add(1)
-		go r.run()
+		s.mu.Unlock()
+
+		r, retry, err := s.commitRoom(m, code, public, now, commit)
+		if !retry || tries >= 8 {
+			return r, err
+		}
 	}
-	return r, nil
+}
+
+// commitRoom finishes one reservation. retry means another node holds code.
+func (s *Server) commitRoom(m mode.Mode, code string, public bool, now time.Duration, commit func(*Room)) (_ *Room, retry bool, _ error) {
+	defer s.wg.Done()
+	reserved := true
+	defer func() {
+		if reserved { // the store panicked
+			s.mu.Lock()
+			delete(s.reserved, code)
+			s.mu.Unlock()
+		}
+	}()
+	lease, ok := s.ownership.Acquire(code, s.ownerID, time.Now(), s.cfg.OwnershipLeaseTTL)
+	// A refused lease is either another node's, or a store that failed.
+	taken, failed := false, false
+	if !ok && s.directory != nil {
+		_, held, err := s.directory.Owner(code, time.Now())
+		taken, failed = held && err == nil, !held || err != nil
+		if failed {
+			s.cfg.Logf("room: acquire %s: the store refused or could not be reached: %v", code, err)
+		}
+	}
+	r, err := func() (*Room, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		reserved = false
+		delete(s.reserved, code)
+		switch {
+		case s.closed:
+			return nil, ErrShutdown
+		case failed:
+			return nil, ErrUnavailable
+		case !ok:
+			return nil, ErrOwnershipUnavailable
+		}
+		r := newRoom(s, m, code, public, s.cfg.NewSeed(), now)
+		r.ownerLease = lease
+		s.rooms[code] = r
+		if !s.cfg.Manual {
+			s.wg.Add(1)
+			go r.run()
+		}
+		if commit != nil {
+			commit(r)
+		}
+		return r, nil
+	}()
+	if err != nil && ok {
+		s.ownership.Release(lease)
+	}
+	return r, taken && errors.Is(err, ErrOwnershipUnavailable), err
 }
 
 // Room returns the live room with code.
@@ -561,6 +779,9 @@ func (s *Server) forgetRoom(r *Room, tokens []string) {
 // waits for room goroutines until ctx ends.
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
+	if !s.closed {
+		close(s.stop)
+	}
 	s.closed = true
 	rooms := make([]*Room, 0, len(s.rooms))
 	for _, r := range s.rooms {
@@ -583,10 +804,11 @@ func (s *Server) Close(ctx context.Context) error {
 // ConnectLocal joins a room in-process, with the same rules as a WebSocket
 // join but without rate limits or an Origin. See LocalConn.
 func (s *Server) ConnectLocal(req JoinRequest) (*LocalConn, error) {
-	r, t, err := s.join(req, "")
+	r, t, err := s.join(req, "", false)
 	if err != nil {
 		return nil, err
 	}
+	defer s.announceLater(r) // after attach, which changes the score
 	c := &LocalConn{room: r, clientID: "local-" + strconv.FormatUint(s.localIDs.Add(1), 10)}
 	r.attach(c, t.seat, t.token)
 	r.releaseSpectatorReservation(t.token)
@@ -611,20 +833,80 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // refusal's code, because a browser cannot read the HTTP status of a failed
 // upgrade. Origin and rate-limit refusals stay plain HTTP errors (403, 429).
 func (s *Server) HandleSocket(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	if !s.checkOrigin(r) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
-	key := s.clientKey(r)
+	key, forwarded := s.clientKey(r), s.directory != nil && r.Header.Get(headerForwarded) != ""
+	if forwarded && s.trusted(r) {
+		key = r.Header.Get(headerClient)
+	}
 	if !s.limiter.Allow("connect:"+key, s.cfg.ConnectsPerMinute, time.Minute) {
 		http.Error(w, "too many connections", http.StatusTooManyRequests)
 		return
 	}
-	room, t, err := s.join(ParseJoin(r.URL.Query()), key)
+	req := ParseJoin(r.URL.Query())
+	// Another node proxied a bare resume token here: resume that seat or
+	// refuse, so that node can drop the token. Joining anything else would let
+	// a dead token back into its old, possibly private, room.
+	resumeOnly := forwarded && r.Header.Get(headerResume) != "" && req.Code == ""
+	var room *Room
+	var t ticket
+	var err error
+	if resumeOnly {
+		var ok bool
+		if room, t, ok = s.resumeSeat(req.Resume); !ok {
+			w.WriteHeader(http.StatusNotFound) // no upgrade
+			return
+		}
+	} else {
+		room, t, err = s.join(req, key, forwarded)
+	}
+	var remote *RemoteRoomError
+	if errors.As(err, &remote) {
+		handled, status := s.forward(w, r, remote)
+		switch {
+		case handled:
+			return
+		case remote.quick: // stale listing, or the owner refused: match here
+			room, t, err = s.join(req, key, true)
+		case remote.resume && status == http.StatusNotFound:
+			// The token is dead. Join as if the client had not sent it.
+			req.Resume = ""
+			room, t, err = s.join(req, key, false)
+			if errors.As(err, &remote) {
+				if handled, _ := s.forward(w, withoutResume(r), remote); handled {
+					return
+				}
+				room, t, err = s.join(req, key, true)
+			}
+		case status != 0: // pass the status on, without the owner's response
+			w.WriteHeader(status)
+			return
+		default:
+			err = ErrNotFound
+		}
+	} else if forwarded && r.Header.Get(headerQuick) != "" &&
+		(errors.Is(err, ErrNotFound) || errors.Is(err, ErrRoomFull) || errors.Is(err, ErrRoomOver)) {
+		req.Code = "" // the room another node picked from a listing filled up
+		room, t, err = s.join(req, key, true)
+	}
+	// Another node's quick match may have picked a room that filled meanwhile.
+	// Its player asked to play, so give a seat elsewhere, not a place to watch.
+	if err == nil && forwarded && r.Header.Get(headerQuick) != "" && !req.Spectate && t.seat < 0 {
+		room.releaseSpectatorReservation(t.token)
+		req.Code = ""
+		room, t, err = s.join(req, key, true)
+	}
 	if err != nil {
 		s.refuse(w, r, err)
 		return
 	}
+	defer s.announceLater(room)
 	room.hub.ServeHTTPWithMetadata(w, r, hub.ConnectionMetadata{"seat": strconv.Itoa(t.seat), "token": t.token})
 	// The hub's join handler (attach) runs synchronously inside
 	// ServeHTTPWithMetadata, so a reservation still present here belonged
@@ -632,10 +914,19 @@ func (s *Server) HandleSocket(w http.ResponseWriter, r *http.Request) {
 	room.releaseSpectatorReservation(t.token)
 }
 
+func withoutResume(r *http.Request) *http.Request {
+	out := r.Clone(r.Context())
+	q := out.URL.Query()
+	q.Del("resume")
+	out.URL.RawQuery = q.Encode()
+	return out
+}
+
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	var re *Error
 	if !errors.As(err, &re) {
 		re = &Error{Code: 1011, Reason: "internal error"}
+		s.cfg.Logf("room: join failed: %v", err)
 	}
 	conn, uerr := s.reject.Upgrade(w, r, nil)
 	if uerr != nil {
@@ -668,6 +959,11 @@ func (s *Server) HandleLobby(w http.ResponseWriter, r *http.Request) {
 	}
 	modeName := r.URL.Query().Get("mode")
 	rooms := s.Rooms(true)
+	for _, l := range s.remoteListings() {
+		if l.Info.Public {
+			rooms = append(rooms, l.Info)
+		}
+	}
 	list := rooms[:0]
 	for _, info := range rooms {
 		if modeName == "" || info.Mode == modeName {
@@ -726,15 +1022,21 @@ func NormalizeCode(code string) string {
 	return b.String()
 }
 
+func randomCode() string {
+	var b [codeLength]byte
+	_, _ = rand.Read(b[:])
+	for i := range b {
+		b[i] = codeAlphabet[b[i]&31]
+	}
+	return string(b[:])
+}
+
 func (s *Server) newCodeLocked() string {
 	for {
-		var b [codeLength]byte
-		_, _ = rand.Read(b[:])
-		for i := range b {
-			b[i] = codeAlphabet[b[i]&31]
-		}
-		if _, taken := s.rooms[string(b[:])]; !taken {
-			return string(b[:])
+		code := s.drawCode()
+		_, taken := s.rooms[code]
+		if _, held := s.reserved[code]; !taken && !held {
+			return code
 		}
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"m31labs.dev/gosx/room/wire"
 )
 
 // ErrOwnershipUnavailable indicates that another live owner holds the room lease.
@@ -35,8 +37,9 @@ type ownershipRecord struct {
 // InMemoryOwnershipStore is a process-local lease store. It is the default for
 // Server instances, preserving the traditional single-node room behavior.
 type InMemoryOwnershipStore struct {
-	mu      sync.Mutex
-	records map[string]ownershipRecord
+	mu       sync.Mutex
+	records  map[string]ownershipRecord
+	listings map[string]listed
 }
 
 // NewInMemoryOwnershipStore returns an empty in-memory ownership store.
@@ -177,13 +180,79 @@ func (r *Room) HandoffSnapshot() (HandoffSnapshot, bool) {
 
 // RenewOwnership renews the current lease or permanently fences this room from
 // further simulation advancement if another owner has acquired a newer epoch.
+// With a shared store it waits for the store, without holding the room.
 func (r *Room) RenewOwnership(now time.Time) bool {
 	if r == nil || r.srv == nil || r.srv.ownership == nil {
 		return false
 	}
 	r.mu.Lock()
+	if !r.srv.renewsInBackground() {
+		defer r.mu.Unlock()
+		return r.renewOwnershipLocked(now)
+	}
+	held, lost := r.ownerLease, r.ownershipLost
+	r.mu.Unlock()
+	if held.Epoch == 0 || lost {
+		return false
+	}
+	lease, ok := r.srv.ownership.Renew(held, now, r.srv.cfg.OwnershipLeaseTTL)
+	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.renewOwnershipLocked(now)
+	if r.ownerLease.Epoch != held.Epoch {
+		return false // closed meanwhile
+	}
+	if !ok {
+		r.ownershipLost = true
+		return false
+	}
+	r.ownerLease = lease
+	return true
+}
+
+// renewsInBackground reports a store that servers share over a network: a
+// RoomDirectory other than the in-memory one. Any other OwnershipStore is
+// called where it always was, on the caller's goroutine.
+func (s *Server) renewsInBackground() bool {
+	_, local := s.ownership.(*InMemoryOwnershipStore)
+	return s.directory != nil && !local
+}
+
+// keepOwnershipLocked runs on every advance. A store that is not shared over a
+// network renews at once. A shared store is renewed in the background when a third of the lease
+// has passed, so the room never waits for the network; the room stops when the
+// lease it holds expires.
+func (r *Room) keepOwnershipLocked(now time.Time) bool {
+	if !r.srv.renewsInBackground() {
+		return r.renewOwnershipLocked(now)
+	}
+	if r.ownerLease.Epoch == 0 || r.ownershipLost {
+		return false
+	}
+	if !now.Before(r.ownerLease.ExpiresAt) {
+		r.ownershipLost = true
+		return false
+	}
+	ttl := r.srv.cfg.OwnershipLeaseTTL
+	if !r.renewing && r.ownerLease.ExpiresAt.Sub(now) <= ttl*2/3 {
+		r.renewing = true
+		go r.renewRemote(r.ownerLease, ttl)
+	}
+	return true
+}
+
+func (r *Room) renewRemote(held OwnershipLease, ttl time.Duration) {
+	lease, ok := r.srv.ownership.Renew(held, time.Now(), ttl)
+	r.mu.Lock()
+	defer r.unlock()
+	r.renewing = false
+	switch {
+	case r.closed || r.ownerLease.Epoch != held.Epoch:
+	case ok:
+		r.ownerLease = lease
+	default:
+		r.ownershipLost = true
+		r.closeLocked(wire.CloseInternalError, "room ownership lease lost")
+	}
 }
 
 func (r *Room) renewOwnershipLocked(now time.Time) bool {

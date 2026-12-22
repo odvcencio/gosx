@@ -47,6 +47,7 @@ type Room struct {
 	seed          uint64
 	ownerLease    OwnershipLease
 	ownershipLost bool
+	renewing      bool // a background lease renewal is running
 	hub           *hub.Hub
 	// keyEvery is the snapshots per keyframe.
 	keyEvery int
@@ -401,7 +402,7 @@ func (r *Room) advanceLocked(now time.Duration) {
 	if r.closed || r.ownershipLost {
 		return
 	}
-	if !r.renewOwnershipLocked(time.Now()) {
+	if !r.keepOwnershipLocked(time.Now()) {
 		r.closeLocked(wire.CloseInternalError, "room ownership lease lost")
 		return
 	}
@@ -813,6 +814,9 @@ func (r *Room) claim(req JoinRequest, now time.Duration) (ticket, error) {
 				s.name = "Player " + strconv.Itoa(i+1)
 			}
 			s.token = newToken()
+			if r.srv.directory != nil {
+				s.token = r.code + "." + s.token // says which node to ask
+			}
 			s.expires = now + r.srv.cfg.ConnectGrace
 			r.dirty = true
 			return ticket{seat: i, token: s.token}, nil
@@ -1065,7 +1069,12 @@ func (r *Room) closeLocked(code int, reason string) {
 	srvOwnership := r.srv.ownership
 	if lease.Epoch != 0 {
 		r.ownerLease = OwnershipLease{}
-		r.after = append(r.after, func() { srvOwnership.Release(lease) })
+		// A process-local store releases at once; a shared one below, off the
+		// caller's goroutine.
+		if !r.srv.renewsInBackground() {
+			r.after = append(r.after, func() { srvOwnership.Release(lease) })
+			lease = OwnershipLease{}
+		}
 	}
 	h := r.hub
 	srv := r.srv
@@ -1084,6 +1093,12 @@ func (r *Room) closeLocked(code int, reason string) {
 		}
 		go func() {
 			defer srv.wg.Done()
+			if lease.Epoch != 0 {
+				srvOwnership.Release(lease)
+			}
+			if srv.advertises() {
+				srv.withdraw(r.code)
+			}
 			for _, l := range remote {
 				l.close(code, reason)
 			}

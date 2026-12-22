@@ -13,11 +13,22 @@
 - **Go 1.26.0 (`go.mod`, `gosx`):**
   - The fixed dependencies need Go 1.26.0. Run `go mod tidy` after the upgrade; it sets the `go` line of your module.
   - `gosx.MinGoVersion` now reads `1.26.0` instead of `1.26`. Update any string comparison with the old value.
+- **Hubs and rooms on several servers (`hub`, `room`):**
+  - `hub.ClientInfo` and `room.Config` have new fields, so unkeyed literals no longer compile.
+  - Room resume tokens now have the form `CODE.hex`. A token from an older server is refused, and the player joins as new.
+  - A room renews its lease in the background, also with a custom `OwnershipStore`. With a shared store, `Room.Close` can return before the lease is released.
 
 ### Added
 
+- **Realtime across servers (`hub`, `hub/redis`, `room`, `room/redis`):**
+  - Broadcasts, latched messages, shared state, presence and shared documents reach clients on every server that uses the same backplane. Players find, join and resume a room from any server. See `docs/hub-backplane.md` and `docs/rooms.md`.
 - **Editor (`lsp`, `editor/vscode`):**
   - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
+
+### Fixed
+
+- **Lost edits in shared documents (`client/bridge`):**
+  - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
 
 ## v0.69.2
 

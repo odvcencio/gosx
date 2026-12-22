@@ -140,6 +140,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `content` | stable | yes | Loads Markdown, MDX and Markdown++ collections with typed metadata and sanitized rendering. |
 | `hub` | stable | yes | Provides long-lived server-side stateful coordinators for realtime features: chat, presence, multiplayer, subscriptions, fanout. |
 | `hub/presence` | stable | yes | Coordinates race-free collaborator presence and document revision watermarks on top of a GoSX realtime Hub. |
+| `hub/redis` | experimental | yes | Connects GoSX hubs on several servers through Redis. |
 | `hub/scene3d` | stable | yes | Replicates one Scene3D scene across peers through a single CRDT document, and keeps the server authoritative over every write. |
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
@@ -216,6 +217,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `room/group` | experimental | yes | Keeps named persistent groups (a league, a clan, a season) and their members in a room/store. |
 | `room/identity` | experimental | yes | Gives players a lightweight identity without accounts. |
 | `room/mode` | experimental | yes | Describes a playable game mode for package room (server) and package game/netsync (client): how many seats it has, how to build its simulation, and how a bot plays a seat. |
+| `room/redis` | experimental | yes | Keeps room ownership leases and listings in Redis, so several servers agree on which of them runs each room. |
 | `room/roomtest` | experimental | yes | A tiny generic game for testing and demonstrating package room and package game/netsync: every seat steers one body around a bounded arena, and optional props drift and bounce. |
 | `room/store` | experimental | yes | A small durable key-value and append-log store built on the Go standard library. |
 | `room/transport` | experimental | yes | Provides the room-facing WebTransport link contract without depending on any particular network transport implementation. |

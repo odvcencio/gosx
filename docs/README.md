@@ -26,7 +26,7 @@ The hosted docs site is gosx.m31labs.dev.
 - [GoSX in the browser](browser-runtime.md), [Browser controllers](controllers.md), [Island events](island-events.md), [Page commands](commands.md)
 - [Browser services for Go/WASM engines](browser-services.md), [Engine workers](engine-worker.md), [Loops in a Go WASM engine](engine-frame-loop.md)
 - [Embed GoSX apps in iframes](embedded-apps.md), [Cross-frame shared signals](cross-frame-signals.md)
-- [Hub observers](hub-observers.md), [Hub snapshots](hub-snapshots.md), [Coordinated shutdown](shutdown-hooks.md)
+- [Hub observers](hub-observers.md), [Hub snapshots](hub-snapshots.md), [Hubs across servers](hub-backplane.md), [Coordinated shutdown](shutdown-hooks.md)
 - [Expression language](expressions.md), [Expression support matrix](expression-support-matrix.md)
 - [Source-owned UI recipes](ui-recipes.md), [Workbench controls](workbench.md), [Immutable asset caching](immutable-asset-caching.md)
 
