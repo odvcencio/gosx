@@ -106,6 +106,20 @@ test("a crowd of N agents becomes one bundle record when the renderer accepts cr
   assert.equal(batchRecords(legacy).length, 0);
 });
 
+test("crowd appearance arrays compare without allocation and keep sparse-array semantics", async () => {
+  const api = await makeSceneApiEnv();
+  const objects = makeCrowd(api, 4);
+  objects[0].color = [1, , 3];
+  objects[1].color = [1, 99, 3];
+  objects[2].color = [1, 99, 4];
+  objects[3].color = "#c8b27a";
+
+  const bundle = build(api, objects);
+  const [record] = batchRecords(bundle);
+  assert.equal(record.instanceCount, 2, "equal array entries batch even across distinct arrays and holes");
+  assert.equal(bundle.meshObjects.length, 3, "a differing array value and an array/non-array pair stay separate");
+});
+
 test("a camera move keeps the record and revision, and the planner reuses its plan", async () => {
   const api = await makeSceneApiEnv();
   const objects = makeCrowd(api, 200, { motion: true });

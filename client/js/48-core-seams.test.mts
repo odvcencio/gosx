@@ -43,10 +43,10 @@ test("navigation.ts keeps the queue dispatcher ahead of the pending guard", () =
 
 test("30b clears the boot token after go.run and picks the toolchain constructor", () => {
   const token = mountingSrc.indexOf("window.__gosx.goWASMBootToken = record.token");
-  const run = mountingSrc.indexOf("runResult = go.run(result.instance);");
+  const run = mountingSrc.indexOf("runResult = go.run(result);");
   const clear = mountingSrc.indexOf('window.__gosx.goWASMBootToken = ""');
   assert.ok(token >= 0 && token < run, "token is set before go.run");
-  assert.ok(clear > mountingSrc.indexOf("runResult = go.run(result.instance);"), "token is cleared after go.run returns");
+  assert.ok(clear > mountingSrc.indexOf("runResult = go.run(result);"), "token is cleared after go.run returns");
   assert.ok(mountingSrc.includes('record.toolchain === "tinygo"'));
   assert.ok(mountingSrc.includes("tinyGo ? window.__gosx.tinyGoWASMCtor : window.__gosx_standard_go_wasm_ctor"));
 });
@@ -351,6 +351,8 @@ test("a synchronous go.run throw clears the boot token", async () => {
     manifest: { features: ["browser-services"], engines: [{ id: "a", component: "A", kind: "surface", runtime: "go-wasm", programRef: "/engines/a.wasm", mountId: "a-root" }] },
   });
   const ctx = env.context;
+  // The engine loader resolves programRef against the document, as browsers do.
+  env.document.baseURI = "http://localhost/";
   let servicesReadyAtRun = false;
   ctx.__gosx_standard_go_wasm_ctor = function FakeGo() {
     this.env = {};

@@ -171,7 +171,7 @@ test('packed actor poses leave a thousand props, effects and ordinary models une
   const untouched=run("Array.from(records.rigidInstances.values()).filter(s=>!s.model.id.startsWith('actors/')).map(s=>({staged:s,model:s.model,matrix:s.objects[0].parentMatrix,revision:s._poseRevision}))");
   for(let frame=0;frame<30;frame++)assert.equal(run('submit([poseBatch()]).applied'),true);
   assert.equal(fullExpansions(),0);
-  assert.equal(expanded.length,30);
+  assert.equal(expanded.length,1,'one normalized declaration across 30 changing poses');
   assert.ok(expanded.every(b=>b.id==='actors'&&b.instances===1));
   for(const prior of untouched) {
     assert.equal(prior.staged.model,prior.model);
@@ -640,4 +640,55 @@ test('generation reuse syncs _crowdSkin.tint and marks the batch dirty when stag
   assert.equal(run('object._crowdSkin.tint[0]'), run('gold[0]'));
   assert.equal(touched.length, 1);
   assert.equal(touched[0], run('object'));
+});
+
+test('packed pose workspaces stay private to one actor and never alias live rows', () => {
+  const {run}=packedFixture();
+  addGenericSkinPrimitives(run);
+  run('submit([poseBatch()])');
+  const entries=run('state._retainedBinaryPoseCache.batches.get(actors)');
+  const rows=entries[0].patch.crowdRows, sample=rows[0].rows;
+  assert.notEqual(sample,rows[1].rows);
+  assert.notEqual(sample,entries[1].patch.crowdRows[0].rows);
+  assert.notEqual(sample,rows[0].object._crowdSkin.rows);
+  run('submit([poseBatch()])');
+  assert.equal(entries[0].patch.crowdRows,rows);
+  assert.equal(rows[0].rows,sample);
+  // A primitive that loses its skin must not be committed again.
+  run("delete records.rigidInstancesByID.get('actors/a').staged.objects[1]._crowdSkin");
+  assert.equal(run('submit([poseBatch()]).applied'),true);
+  assert.equal(rows.length,1);
+});
+
+test('a moving crowd keeps its matrix identity and rejects later invalid actors atomically', () => {
+  const {run} = packedFixture();
+  run(`for (const id of ['actors/a','actors/b']) {
+    const part = records.rigidInstancesByID.get(id).staged.objects[0];
+    part._crowdSkin = {atlas:{}, rows:new Float32Array(3), rev:0, poseRows:(_a,_p,out)=>out};
+  }
+  const agent = records.rigidInstancesByID.get('actors/a').staged.objects[0];
+  submit([poseBatch()]);`);
+  const live = run('agent.parentMatrix');
+  const x = live[12];
+  run('submit([poseBatch()])');
+  assert.equal(run('agent.parentMatrix'),live);
+  assert.equal(live[12],x+10);
+  assert.equal(run('agent._crowdSkin.rev'),2);
+  run("records.rigidInstancesByID.get('actors/b').staged.objects[0]._crowdSkin.poseRows=()=>null");
+  assert.throws(()=>run('submit([poseBatch()])'),/retained-pose-unavailable/);
+  assert.equal(live[12],x+10);
+  assert.equal(run('agent._crowdSkin.rev'),2);
+});
+
+test("equivalent replacement declarations keep a single pair of actor pose wrappers", () => {
+  const {run} = packedFixture();
+  const wrappers = new Set();
+  for (let i = 0; i < 12; i++) {
+    run("state.instancedGLBMeshes = [{...actors},scenery,effects]");
+    assert.equal(run("submit([poseBatch()]).applied"),true);
+    wrappers.add(run("records.rigidInstancesByID.get('actors/a').staged.model"));
+  }
+  assert.equal(wrappers.size,2);
+  run("state.instancedGLBMeshes[0].src='changed.glb'");
+  assert.throws(()=>run("submit([poseBatch()])"),/retained-pose-unavailable/);
 });

@@ -28,6 +28,8 @@ interface SceneWebGLVAOBufferMeta {
   id: number;
   generation: number;
   byteLength: number;
+  attributeKeys?: { generation: number; bytes: number; size: number; type: number;
+    normalized: boolean; stride: number; offset: number; divisor: number; integer: boolean; key: string }[];
 }
 
 interface SceneWebGLVAORecord {
@@ -206,7 +208,23 @@ function sceneWebGLBuildVAOKey(cache: SceneWebGLVAOCache, sortedAttrs: SceneWebG
   };
   for (const a of sortedAttrs) {
     const m = pushBuf(a.buffer as object, a.byteLength);
-    parts.push([a.location, m.id, m.generation, m.byteLength, a.size, a.type ?? 5126, +!!a.normalized, a.stride || 0, a.offset || 0, a.divisor || 0, +!!a.integer].join(":"));
+    // Instancing repeats the same interleaved buffer at several locations.
+    // Snapshot values per location. Callers may mutate a layout in place.
+    const loc = a.location, type = a.type ?? 5126, normalized = !!a.normalized;
+    const stride = a.stride || 0, offset = a.offset || 0, divisor = a.divisor || 0, integer = !!a.integer;
+    const prev = m.attributeKeys?.[loc];
+    if (prev && prev.generation === m.generation && prev.bytes === m.byteLength &&
+        prev.size === a.size && prev.type === type && prev.normalized === normalized &&
+        prev.stride === stride && prev.offset === offset && prev.divisor === divisor && prev.integer === integer) {
+      parts.push(prev.key);
+      continue;
+    }
+    const key = [loc, m.id, m.generation, m.byteLength, a.size, type, +normalized, stride, offset, divisor, +integer].join(":");
+    if (Number.isInteger(loc) && loc >= 0 && loc < 32) {
+      (m.attributeKeys ??= [])[loc] = { generation: m.generation, bytes: m.byteLength, size: a.size,
+        type, normalized, stride, offset, divisor, integer, key };
+    }
+    parts.push(key);
   }
   const im = indexBuffer ? pushBuf(indexBuffer, indexByteLength) : null;
   parts.push(im ? `I:${im.id}:${im.generation}:${im.byteLength}` : "I:0");

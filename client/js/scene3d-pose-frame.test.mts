@@ -26,12 +26,12 @@ function frame(count: number = 1, options: any = {}): Uint8Array {
   const u16 = (value: number) => bytes.push(value & 255, value >> 8);
   const f32 = (value: number) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
   bytes.push(71, 83, 80, 50); // GSP2
-  u16(1); id("run"); // clip dictionary
+  u16(1); id(options.clip ?? "run"); // clip dictionary
   u16(options.duplicateBatch ? 2 : 1);
   for (let batch = 0; batch < (options.duplicateBatch ? 2 : 1); batch++) {
-    id("heroes"); u16(count);
+    id(options.batchID ?? "heroes"); u16(count);
     for (let index = 0; index < count; index++) {
-      id(index === 0 || options.duplicateInstance ? "hero" : `actor-${index}`);
+      id(index === 0 || options.duplicateInstance ? options.instanceID ?? "hero" : `actor-${index}`);
       for (const value of [1.5, 2, 3, 0, 0.5, 0, 1, 1, 1, 0.25]) f32(value);
       u16(1); bytes.push(1);
     }
@@ -49,6 +49,28 @@ test("GSP2 decoder carries transform and animation and rejects truncated frames"
   assert.equal(decoded[0].instances[0].animationLoop, true);
   assert.throws(() => bridge.decodePoseFrame(frame().subarray(0, -1)), /truncated/);
 });
+
+test("decoder reuses only exact short IDs and safely rejects invalid UTF-8", () => {
+  const { bridge } = runtime();
+  const first = bridge.decodePoseFrame(frame());
+  assert.equal(first[0].instances[0].id, "hero");
+  const changed = bridge.decodePoseFrame(frame(1, { clip: "walk", batchID: "villain", instanceID: "zero" }));
+  assert.equal(changed[0].id, "villain");
+  assert.equal(changed[0].instances[0].id, "zero");
+  assert.equal(changed[0].instances[0].animation, "walk");
+
+  const owned = Buffer.from(frame());
+  bridge.decodePoseFrame(owned);
+  owned[25] = "b".charCodeAt(0); // hero -> bero; the cache must own its bytes.
+  const mutated = bridge.decodePoseFrame(Buffer.from(frame(1, { instanceID: "bero" })));
+  assert.equal(mutated[0].instances[0].id, "bero");
+
+  const invalid = frame();
+  invalid[8] = 0xff;
+  assert.throws(() => bridge.decodePoseFrame(invalid), /encoded data/);
+  assert.equal(bridge.decodePoseFrame(frame())[0].instances[0].id, "hero");
+});
+
 
 test("duplicate packed batch and instance IDs are rejected before retained application", () => {
   const { bridge } = runtime();
@@ -232,6 +254,78 @@ test("legacy retained pose application reaches the existing crowd animation rows
   assert.deepEqual(Array.from(rows.slice(0, 2)), [2, 1]);
 });
 
+
+test("retained poses reuse only unchanged scalar declarations", () => {
+  const { bridge } = runtime();
+  const instance = { id: "unit", x: 0 };
+  const batch: any = { id: "crowd", src: "a.glb", color: "red", instances: [instance] };
+  const state = { instancedGLBMeshes: [batch] };
+  const templates = new WeakMap();
+  const original = {};
+  const staged = { rigidInstanceModel: original, objects: [] };
+  const key = "crowd/unit";
+  const membership = { key, template: "a.glb:red", staged, scope: "" };
+  templates.set(original, membership.template);
+  const records = { rigidInstancesByID: new Map([[key, membership]]), rigidInstances: new Map([[key, staged]]) };
+  let expansions = 0, commits = 0;
+  const apply = () => bridge.tryRetainedBinaryInstancePoses(state, [batch], records, {
+    scopeKey: () => "", templates, local: () => true, eligible: () => true,
+    expand: (b: any) => {
+      expansions++;
+      const model = {};
+      templates.set(model, b.src + ":" + (b.color.rgb || b.color) + (b.unlit ? ":flat" : ""));
+      return [model];
+    },
+    clone: () => ({}), number: (v: any, d: number) => v ?? d,
+    matrix: (model: any) => [model.x], prepare: () => ({ staged, poseRevision: commits }), commit: () => commits++,
+  });
+  assert.equal(apply(), true);
+  instance.x = 4;
+  assert.equal(apply(), true);
+  assert.equal(expansions, 1);
+  batch.unlit = true;
+  assert.equal(apply(), false);
+  delete batch.unlit;
+  batch.src = "b.glb";
+  assert.equal(apply(), false);
+  batch.src = "a.glb";
+  batch.color = { rgb: "red" };
+  assert.equal(apply(), true);
+  batch.color.rgb = "blue";
+  assert.equal(apply(), false);
+  assert.equal(commits, 3);
+});
+
+test("rigid pose staging samples shared atlas rows once without sharing committed storage", () => {
+  const { context } = runtime();
+  const src = fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
+  context.sceneInstancedGLBTints = new WeakMap();
+  context.sceneInstancedGLBHydrationTemplates = new WeakMap();
+  context.sceneReusableRigidInstance = () => true;
+  vm.runInContext(transpile(src.slice(src.indexOf("function scenePrepareRigidInstancePatch("), src.indexOf("function sceneCommitRigidInstancePatch("))), context);
+  const core = fs.readFileSync(path.join(directory, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
+  vm.runInContext(transpile(core.slice(core.indexOf("  function sceneCommitCrowdPoseUpdates("), core.indexOf("  // ---- Batch parent"))), context);
+  let calls = 0;
+  const sample = (atlas: any, pose: any, out: Float32Array) => {
+    calls++;
+    out[0] = atlas.row + pose.time;
+    return out;
+  };
+  const atlas = { row: 2 };
+  const make = (a: any, poseRows = sample) => ({ _crowdSkin: { atlas: a, poseRows, rows: new Float32Array(3), rev: 0 } });
+  const objects = [make(atlas), make(atlas), make({ row: 8 }), make(atlas, (a, p, out) => sample(a, p, out).fill(7))];
+  const prepare = (time: number) => context.scenePrepareRigidInstancePatch({}, { objects }, { _crowdPose: { time } }, []);
+  const patch = prepare(1);
+  assert.equal(calls, 3);
+  assert.deepEqual(objects.map(o => o._crowdSkin.rows[0]), [0, 0, 0, 0]);
+  context.sceneCommitCrowdPoseUpdates(patch.crowdRows);
+  assert.deepEqual(objects.map(o => o._crowdSkin.rows[0]), [3, 3, 9, 7]);
+  objects[0]._crowdSkin.rows[0] = 10;
+  assert.equal(objects[1]._crowdSkin.rows[0], 3);
+  objects[1]._crowdSkin.rows = new Float32Array(2);
+  assert.equal(prepare(5), null);
+  assert.equal(objects[0]._crowdSkin.rows[0], 10);
+});
 
 test("pending hydration advances compatible poses without replaying an older queued frame", async () => {
   let release: any;

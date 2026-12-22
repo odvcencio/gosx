@@ -181,6 +181,31 @@ function createMockWebGL2(options = {}) {
   return gl;
 }
 
+test("interleaved VAO attribute keys track mutations, first size and generation", () => {
+  const ctx = createTurboContext();
+  const cache = ctx.sceneWebGLCreateVAOCache(4);
+  const buffer = {};
+  const a: any = { location: 1, buffer, size: 3, offset: 16, stride: 64 };
+  const b = { ...a, location: 2, offset: 32 };
+  const key = () => ctx.sceneWebGLBuildVAOKey(cache, [a, b], null).key;
+  const first = key();
+  assert.equal(key(), first);
+  for (const [field, value] of Object.entries({location: 3, size: 2, type: 5121, integer: true,
+    normalized: true, stride: 72, offset: 44, divisor: 1})) {
+    const old = b[field];
+    b[field] = value;
+    assert.notEqual(key(), first, field);
+    b[field] = old;
+    assert.equal(key(), first);
+  }
+  a.byteLength = 256;
+  const sized = key();
+  assert.notEqual(sized, first);
+  assert.equal(key(), sized);
+  ctx.sceneWebGLInvalidateVAOBuffer(null, cache, buffer, 256);
+  assert.notEqual(key(), sized);
+});
+
 test("VAO cache hits on identical geometry/layout/divisor, misses on divisor/layout changes, and auto-invalidates on resize, replace, context loss, and disposal", () => {
   const ctx = createTurboContext();
   const gl = createMockWebGL2();
