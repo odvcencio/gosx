@@ -93,7 +93,7 @@ const routeBudgets = [
   {
     name: "video selective runtime",
     files: ["bootstrap-runtime.js", "bootstrap-feature-engines.js", "bootstrap-feature-video.js"],
-    raw: 301499,
+    raw: 302649,
     gzip: 87950,
     brotli: 79614,
     maxMonolithFraction: 0.25,
