@@ -6,7 +6,7 @@ Every importable package carries one of three tiers:
 
 | Tier | What it means |
 |---|---|
-| `stable` | A breaking API change requires a `CHANGELOG` entry with a migration path and a clean run of the consumer corpus (`scripts/corpus/run.sh`) first. |
+| `stable` | A breaking API change requires a `CHANGELOG` entry with a migration path and a line in [`.github/api-breaks.txt`](../.github/api-breaks.txt). |
 | `experimental` | Active development surface. APIs may change across minor releases; pin an exact GoSX tag and run the consumer corpus before changing versions. |
 | `internal-use` | Supporting package for the compiler, runtime, or CLI. Do not import directly from application code; it may move under `internal/`. |
 

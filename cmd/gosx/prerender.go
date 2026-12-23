@@ -614,7 +614,10 @@ func fetchExportPageResponse(client *http.Client, url string) (string, int, http
 	if resp.StatusCode == http.StatusNoContent && resp.Header.Get("X-GoSX-Prerender") == "skip" {
 		return "", resp.StatusCode, resp.Header, errDynamicExportPage
 	}
-	if len(resp.Header.Values("Set-Cookie")) > 0 || exportResponseIsPrivate(resp.Header) {
+	// A failed page also says no-store. Leaving it out as private would publish
+	// a site without it, so the caller sees its status instead.
+	failed := resp.StatusCode >= http.StatusInternalServerError
+	if !failed && (len(resp.Header.Values("Set-Cookie")) > 0 || exportResponseIsPrivate(resp.Header)) {
 		return "", resp.StatusCode, resp.Header, errPrivateExportPage
 	}
 
