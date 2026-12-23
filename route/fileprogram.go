@@ -97,6 +97,9 @@ func renderFileProgram(prog *ir.Program, component string, opts fileRenderOption
 	if !ok {
 		return gosx.Node{}, false, fmt.Errorf("component %q not found", component)
 	}
+	if err := componentUnexecutedBodyError(comp, opts.SourceFile); err != nil {
+		return gosx.Node{}, false, err
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			var err error
@@ -1520,8 +1523,27 @@ func (r *fileProgramRenderer) renderCallSlots(slots map[string]ir.NodeID, env fi
 // named-plural counterpart, keyed by slot name ("Title", not "slotTitle"):
 // each entry is one opaque gosx.Node the caller already rendered, bound the
 // same way and proved nothing about, the same way.
+func componentUnexecutedBodyError(comp *ir.Component, sourceFile string) error {
+	if comp == nil || len(comp.UnexecutedBody) == 0 {
+		return nil
+	}
+	diag := comp.UnexecutedBody[0]
+	msg := diag.Message
+	if diag.Hint != "" {
+		msg += " (" + diag.Hint + ")"
+	}
+	err := locateRenderError(fmt.Errorf("%s", msg), diag.Span, comp.Name)
+	if sourceFile != "" {
+		err = renderErrorFile(err, sourceFile)
+	}
+	return err
+}
 
 func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder, comp *ir.Component, node *ir.Node, env fileRenderEnv, childrenNode gosx.Node, slotNodes map[string]gosx.Node) {
+	if err := componentUnexecutedBodyError(comp, r.opts.SourceFile); err != nil {
+		r.renderError(err)
+		return
+	}
 	env.renderer = r
 	env = env.withSpreadFrame()
 	props, rawSource, err := localComponentProps(comp, node.Attrs, env, childrenNode)
@@ -1595,6 +1617,11 @@ func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder
 }
 
 func (r *fileProgramRenderer) renderLocalIsland(name string, node *ir.Node, env fileRenderEnv) string {
+	if comp := r.components[name]; comp != nil {
+		if err := componentUnexecutedBodyError(comp, r.opts.SourceFile); err != nil {
+			return r.renderError(err)
+		}
+	}
 	if env.renderIsland == nil {
 		return defaultRenderedComponent(node.Tag, r.componentHTMLAttrs(node.Attrs, env), r.renderChildren(node.Children, env))
 	}
@@ -3987,6 +4014,9 @@ func (r *fileProgramRenderer) textContentNode(nodeID ir.NodeID, env fileRenderEn
 		comp, ok := r.components[node.Tag]
 		if !ok || comp.IsIsland || comp.IsEngine {
 			return ""
+		}
+		if err := componentUnexecutedBodyError(comp, r.opts.SourceFile); err != nil {
+			return r.renderError(err)
 		}
 		childrenHTML := r.renderChildren(node.Children, env)
 		childrenNode := gosx.RawHTML(childrenHTML)

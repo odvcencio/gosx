@@ -93,6 +93,9 @@ func islandComponent(prog *Program, compIdx int) (Component, error) {
 	if !comp.IsIsland {
 		return Component{}, fmt.Errorf("component %q is not an island", comp.Name)
 	}
+	if comp.HasUnexecutedReturn {
+		return Component{}, NewDiagnosticsError("island", comp.UnexecutedBody)
+	}
 	for name, typ := range comp.PropsFields {
 		if islandCallbackType(typ) {
 			return Component{}, callbackError("root island %s cannot receive callback prop %s from server data; declare its handler inside the island", comp.Name, name)

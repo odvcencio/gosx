@@ -301,7 +301,7 @@ func CompiledProgramDigest(prog *ir.Program) string {
 	fmt.Fprintf(h, "%q %q\n", prog.Package, prog.Imports)
 	for i := range prog.Components {
 		c := &prog.Components[i]
-		fmt.Fprintf(h, "C %q %d %t %t %t %q %d", c.Name, c.Syntax, c.IsIsland, c.IsEngine, c.AcceptsChildren, c.PropsType, c.Root)
+		fmt.Fprintf(h, "C %q %d %t %t %t %q %d %d %t", c.Name, c.Syntax, c.IsIsland, c.IsEngine, c.AcceptsChildren, c.PropsType, c.Root, len(c.UnexecutedBody), c.HasUnexecutedReturn)
 		writeSortedDigest(h, c.PropsFields)
 	}
 	for i := range prog.Nodes {
@@ -391,7 +391,7 @@ func renderGSXProgram(path string, prog *ir.Program, component string, opts file
 	}
 	renderer := newFileProgramRenderer(prog, opts)
 	comp, ok := renderer.components[component]
-	if !ok {
+	if !ok || len(comp.UnexecutedBody) > 0 {
 		return renderFileProgram(prog, component, opts)
 	}
 	// The entry checks below mirror renderFileProgram. Whenever that function
@@ -674,6 +674,11 @@ func (w *PageWriter) Call(id ir.NodeID, body, children func(*PageWriter)) {
 	node := w.at(id)
 	comp := w.r.components[node.Tag]
 	childrenNode := w.childNode(children)
+	if err := componentUnexecutedBodyError(comp, w.r.opts.SourceFile); err != nil {
+		w.r.renderError(err)
+		w.check()
+		return
+	}
 	env := w.env
 	env.renderer = w.r
 	env = env.withSpreadFrame()

@@ -131,7 +131,7 @@ run_case budget_failure 7 7
 
 if ! grep -q "Upload perf budget failure diagnostics" "$repo_root/.github/workflows/ci.yml" ||
 	! grep -q "if: failure()" "$repo_root/.github/workflows/ci.yml" ||
-	! grep -q "actions/upload-artifact@v4" "$repo_root/.github/workflows/ci.yml" ||
+	! grep -q "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" "$repo_root/.github/workflows/ci.yml" ||
 	! grep -q "retention-days: 7" "$repo_root/.github/workflows/ci.yml"; then
 	echo "perf-budget-ci-test: CI workflow no longer uploads bounded failure diagnostics" >&2
 	exit 1

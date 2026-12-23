@@ -56,6 +56,7 @@ func oracleFieldPolicies() map[string]string {
 		{"Attr.Kind Attr.Name Attr.IsEvent", "attribute discriminant/name and handler classification"},
 		{"Attr.InlineHandler", "typed inline handler payload; AOT evidence validates InlineHandler.Statements via HandlerInfo.Statements and rejects VM-only captures"},
 		{"Component.Span Node.Span Attr.Span Span.File Span.StartLine Span.StartCol Span.EndLine Span.EndCol", "diagnostic source coordinates"},
+		{"Component.UnexecutedBody Component.HasUnexecutedReturn Diagnostic.Span Diagnostic.Message Diagnostic.Hint Diagnostic.Code Diagnostic.Severity", "diagnostics for unexecuted legacy component body statements, not expression sources"},
 	}
 	policies := map[string]string{}
 	for _, group := range groups {

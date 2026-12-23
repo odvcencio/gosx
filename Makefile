@@ -274,6 +274,71 @@ COUNTER_BASE ?= origin/main
 test-counters:
 	GOWORK=off $(GO) run ./perf/bench/cmd/gosxbench ledger -base $(COUNTER_BASE) $(COUNTER_FLAGS)
 
+# test-nightly-report tests the script that keeps the nightly run's issue.
+.PHONY: test-nightly-report
+test-nightly-report:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p '*_test.py'
+
+# test-api fails on an exported Go API break since the last release that is not
+# written down, so importers are not surprised.
+.PHONY: test-api
+test-api:
+	GOWORK=off $(GO) run ./scripts/apigate
+
+# test-static keeps new staticcheck findings and dead code out. STATIC_BASE is
+# the base commit: the baseline may not grow past it. Without origin/main the
+# gate says so instead of skipping that check.
+STATIC_BASE ?= $(shell git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
+.PHONY: test-static test-static-update
+test-static:
+	GOWORK=off $(GO) test -count=1 ./scripts/staticgate
+	GOWORK=off $(GO) run ./scripts/staticgate -base "$(STATIC_BASE)"
+
+test-static-update:
+	GOWORK=off $(GO) run ./scripts/staticgate -update -base "$(STATIC_BASE)"
+
+# vet-wasm-tests type-checks every package of every module for js/wasm, test
+# files included: build-wasm-all compiles no test files.
+.PHONY: vet-wasm-tests
+vet-wasm-tests:
+	@set -eu; modules=$$(GOWORK=off $(GO) run ./scripts/ciscope modules); \
+	for m in . $$modules; do \
+		echo "== $$m"; \
+		packages=$$(cd "$$m" && GOWORK=off GOOS=js GOARCH=wasm $(GO) list ./...); \
+		if [ -z "$$packages" ]; then echo "no packages, skipped"; continue; fi; \
+		(cd "$$m" && GOWORK=off GOOS=js GOARCH=wasm $(GO) vet -buildtags ./...); \
+	done
+
+test-static: vet-wasm-tests
+
+# test-deps keeps untidy modules, unexplained dependencies and new known
+# vulnerabilities out.
+DEPGATE_BASE ?= origin/main
+.PHONY: test-deps
+test-deps:
+	GOWORK=off $(GO) run ./scripts/depgate -base $(DEPGATE_BASE) $(DEPGATE_FLAGS)
+
+# prove-fix protects against a fix without a test that fails on BASE.
+# check-commits-build protects git bisect: every commit must build.
+# check-pr-text protects the pull request record; BODY is your text in a file.
+# test-pr-gates tests those gates.
+BASE ?= origin/main
+HEAD ?= HEAD
+.PHONY: prove-fix check-commits-build check-pr-text test-pr-gates
+prove-fix:
+	GOWORK=off $(GO) run ./scripts/provefix -base "$(BASE)"
+
+check-commits-build:
+	bash scripts/check-commits-build.sh "$(BASE)" "$(HEAD)"
+
+check-pr-text:
+	@[ -n "$(BODY)" ] || { echo "BODY is missing: make check-pr-text BODY=<file with your text>"; exit 2; }
+	GOWORK=off $(GO) run ./scripts/prtext -body "$(BODY)"
+
+test-pr-gates: test-nightly-report
+	GOWORK=off $(GO) test -count=1 ./scripts/provefix ./scripts/prtext
+	bash scripts/check-commits-build-test.sh
+
 .PHONY: test-telemetry-fuzz
 test-telemetry-fuzz:
 	GOWORK=off GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./server -run '^$$' -fuzz FuzzTrustedProxyResolution -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
@@ -408,6 +473,12 @@ test-shaders:
 	glslangValidator --version
 	GOSX_REQUIRE_NAGA=1 GOSX_REQUIRE_NAGA_HLSL=1 $(JS_TEST_NODE) --test $(SHADER_NODE_TESTS)
 	GOWORK=off $(GO) test -count=1 -v -run Naga $(addprefix ./,$(SHADER_GO_PACKAGES))
+
+# test-temporal-metrics tests the image metrics of the temporal reference tool.
+# It needs numpy.
+.PHONY: test-temporal-metrics
+test-temporal-metrics:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/scene3d-temporal-reference -p 'test_*.py'
 
 # test-editor builds, vets and tests the nested editor module.
 #
@@ -587,10 +658,12 @@ wasm-heap-gate:
 	./scripts/check-wasm-heap.sh
 
 test-e2e:
-ifdef E2E_SHARD
+ifdef E2E_NIGHTLY
+	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest browser-nightly $(E2E_NIGHTLY)
+else ifdef E2E_SHARD
 	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest browser $(E2E_SHARD)
 else
-	$(GO) test -tags e2e -timeout 30m ./e2e
+	$(GO) test -tags e2e -timeout 90m ./e2e
 endif
 
 # test-perf-browser runs the perf driver's own browser tests.
@@ -737,6 +810,8 @@ test-docs-deploy:
 test-release-workflow:
 	sh scripts/check-release-workflow-topology.sh
 	sh scripts/check-release-ci-test.sh
+	sh scripts/check-release-source-truth-test.sh
+	sh scripts/corpus/consumed_test.sh
 	sh scripts/corpus/waived_test.sh
 	sh scripts/corpus/run_test.sh
 	bash scripts/corpus/receipt_test.sh
@@ -789,7 +864,7 @@ release-gate:
 	@git archive --format=zip -o /dev/null HEAD
 	@echo "release-gate: all gates passed"
 
-ci: release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-nested-modules test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity wasm-size-budget wasm-heap-gate test-shaders test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
+ci: test-api test-static test-deps test-pr-gates test-counters release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-nested-modules test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity test-temporal-metrics wasm-size-budget wasm-heap-gate test-shaders test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
 
 .PHONY: test-assetmeasure
 test-assetmeasure:

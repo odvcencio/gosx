@@ -172,6 +172,9 @@ func runBuiltinChecks(ctx context.Context, pkg *transpile.ParsedPackage, opts Op
 	if err := validateStrictRenderEntries(files); err != nil {
 		return err
 	}
+	if err := validateLegacyComponentBodies(files); err != nil {
+		return err
+	}
 	if err := validatePageExpressions(files); err != nil {
 		return err
 	}

@@ -6,17 +6,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-// entry identifies a finding without its line number, so that edits elsewhere
-// in a file do not change it. Identical findings appear once each.
-type entry struct{ file, check, message string }
+// entry identifies a finding by folder, not by file or line, so that moving code
+// inside a package is not a new finding. Identical findings appear once each.
+type entry struct{ dir, check, message string }
 
 type finding struct {
 	entry
+	file         string
 	line, column int
 }
 
@@ -28,7 +30,7 @@ type baseline struct {
 	notes   map[entry]string
 }
 
-const header = "# Accepted staticcheck findings: file, check, message and an optional note, tab separated.\n" +
+const header = "# Accepted staticcheck findings: folder, check, message and an optional note, tab separated.\n" +
 	"# Do not add lines. `make test-static-update` removes the ones you fix.\n" +
 	"# staticcheck "
 
@@ -54,8 +56,9 @@ func parseFindings(root, dir string, data []byte) ([]finding, error) {
 		if file != "" && !filepath.IsAbs(file) {
 			file = filepath.Join(dir, file)
 		}
-		e := entry{relative(root, file), d.Code, strings.Join(strings.Fields(d.Message), " ")}
-		found = append(found, finding{e, d.Location.Line, d.Location.Column})
+		file = relative(root, file)
+		e := entry{path.Dir(file), d.Code, strings.Join(strings.Fields(d.Message), " ")}
+		found = append(found, finding{e, file, d.Location.Line, d.Location.Column})
 	}
 }
 
@@ -70,7 +73,7 @@ func parseBaseline(data []byte) (baseline, error) {
 		}
 		fields := strings.Split(line, "\t")
 		if len(fields) != 3 && len(fields) != 4 {
-			return b, fmt.Errorf("baseline line %d: want file, check, message and an optional note", i+1)
+			return b, fmt.Errorf("baseline line %d: want folder, check, message and an optional note", i+1)
 		}
 		e := entry{fields[0], fields[1], fields[2]}
 		b.entries = append(b.entries, e)
@@ -86,7 +89,7 @@ func formatBaseline(entries []entry, notes map[entry]string) []byte {
 	slices.SortFunc(sorted, order)
 	out := []byte(header + version + "\n")
 	for _, e := range sorted {
-		out = fmt.Appendf(out, "%s\t%s\t%s", e.file, e.check, e.message)
+		out = fmt.Appendf(out, "%s\t%s\t%s", e.dir, e.check, e.message)
 		if note := notes[e]; note != "" {
 			out = fmt.Appendf(out, "\t%s", note)
 		}
@@ -96,7 +99,7 @@ func formatBaseline(entries []entry, notes map[entry]string) []byte {
 }
 
 func order(a, b entry) int {
-	return cmp.Or(strings.Compare(a.file, b.file), strings.Compare(a.check, b.check), strings.Compare(a.message, b.message))
+	return cmp.Or(strings.Compare(a.dir, b.dir), strings.Compare(a.check, b.check), strings.Compare(a.message, b.message))
 }
 
 func counts(entries []entry) map[entry]int {
@@ -134,27 +137,82 @@ func compare(found []finding, known []entry) (added []finding, stale, kept []ent
 			stale = append(stale, e)
 		}
 	}
-	slices.SortFunc(added, func(a, b finding) int { return cmp.Or(order(a.entry, b.entry), a.line-b.line) })
+	slices.SortFunc(added, func(a, b finding) int {
+		return cmp.Or(strings.Compare(a.file, b.file), a.line-b.line, order(a.entry, b.entry))
+	})
 	return added, stale, kept
 }
 
-// grew returns the entries that the base baseline does not contain, following
-// renamed files.
-func grew(current, before []entry, renamed map[string]string) []entry {
-	left := map[entry]int{}
-	for _, e := range before {
-		if to, ok := renamed[e.file]; ok {
-			e.file = to
+// folderMoves returns the pairs of folders that git saw a Go file move between.
+func folderMoves(renamed map[string]string) map[[2]string]bool {
+	moves := map[[2]string]bool{}
+	for from, to := range renamed {
+		if strings.HasSuffix(to, ".go") && path.Dir(from) != path.Dir(to) {
+			moves[[2]string{path.Dir(from), path.Dir(to)}] = true
 		}
-		left[e]++
 	}
-	var out []entry
+	return moves
+}
+
+type move struct{ from, to entry }
+
+// follow pairs each entry of gone with one of came that is the same finding in a
+// folder that files moved to. rest is what of came has no partner.
+func follow(gone, came []entry, moves map[[2]string]bool) (moved []move, rest []entry) {
+	used := make([]bool, len(gone))
+next:
+	for _, to := range came {
+		for i, from := range gone {
+			if !used[i] && from.check == to.check && from.message == to.message && moves[[2]string{from.dir, to.dir}] {
+				used[i] = true
+				moved = append(moved, move{from, to})
+				continue next
+			}
+		}
+		rest = append(rest, to)
+	}
+	return moved, rest
+}
+
+// grew returns the entries that the base baseline does not contain, following
+// moved files.
+func grew(current, before []entry, moves map[[2]string]bool) []entry {
+	left := counts(before)
+	var came []entry
 	for _, e := range current {
 		if left[e] > 0 {
 			left[e]--
 			continue
 		}
-		out = append(out, e)
+		came = append(came, e)
+	}
+	var gone []entry
+	for _, e := range before {
+		if left[e] > 0 {
+			left[e]--
+			gone = append(gone, e)
+		}
+	}
+	_, rest := follow(gone, came, moves)
+	return rest
+}
+
+// fromEdits drops from grown what a tool upgrade may add: an entry stays in the
+// result when the findings in untouched files do not account for all of it.
+func fromEdits(grown, current, before []entry, found []finding, edited map[string]bool) []entry {
+	untouched := map[entry]int{}
+	for _, f := range found {
+		if !edited[f.file] {
+			untouched[f.entry]++
+		}
+	}
+	now, old := counts(current), counts(before)
+	var out []entry
+	for _, e := range grown {
+		if now[e] > max(old[e], untouched[e]) {
+			now[e]--
+			out = append(out, e)
+		}
 	}
 	return out
 }

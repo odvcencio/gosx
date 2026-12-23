@@ -7,7 +7,7 @@ import "m31labs.dev/gosx/route"
 func init() {
 	route.RegisterCompiledPage(route.CompiledPage{
 		SourceHash: "3de20404242191157f6c4b85a68edf685cde666a02bccb1dcb21c8b48fd6e48c",
-		IRDigest:   "7a761cd726464607f4dc4cf66397c7361729df3aac2caf2add61eb28c7c1bde8",
+		IRDigest:   "5f548d7e42ce4326b6af2f7a646e1643d27eeeb4c5726c4c9c831be35b43da1f",
 		Component:  "Page",
 		Source:     "exprblank/page.gsx",
 		Render:     page8Component0,

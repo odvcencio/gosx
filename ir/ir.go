@@ -252,6 +252,24 @@ type Component struct {
 	// component's function body. Populated by the body analyzer when
 	// the source is a .gsx file with a full component body.
 	Scope *ComponentScope
+
+	// UnexecutedBody records diagnostics for Go statements or control flow in a
+	// legacy `func` component body that the IR renderer and island lowerer do
+	// not execute (for example an `if` early return, multiple GSX returns, or a
+	// pre-return statement mutating props/locals).
+	//
+	// Transpiled Go (`transpile.Transpile` / `gosx compile`) emits legacy
+	// function bodies directly from the CST and executes these statements;
+	// the IR renderer (`route`), `strictcheck` / `gosx check`, `ir.LowerIsland`,
+	// and the LSP consult this field so guarded markup or pre-return defaults
+	// are never silently dropped.
+	//
+	// Zero value (nil) keeps older serialized programs backward compatible.
+	UnexecutedBody []Diagnostic `json:",omitempty"`
+
+	// HasUnexecutedReturn is true when UnexecutedBody includes a conditional,
+	// early, multiple, or non-GSX return statement.
+	HasUnexecutedReturn bool `json:",omitempty"`
 }
 
 // AcceptsSlot reports whether this component's body declares a named slot
