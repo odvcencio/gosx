@@ -168,10 +168,13 @@ func (d *Device) CreateSampler(desc gpu.SamplerDesc) (gpu.Sampler, error) {
 		Label: desc.Label, AddressModeU: addressModes[desc.AddressU], AddressModeV: addressModes[desc.AddressV],
 		AddressModeW: addressModes[desc.AddressW], MagFilter: filterModes[desc.MagFilter],
 		MinFilter: filterModes[desc.MinFilter], MipmapFilter: filterModes[desc.MipmapFilter],
+		Anisotropy: uint16(desc.MaxAnisotropy),
 	}
 	if desc.Compare != gpu.CompareAlways {
 		nativeDesc.Compare = compareFunctions[desc.Compare]
 	}
+	// GoGPU's Direct3D 12 backend does not select the anisotropic filter up to
+	// v0.35.15, so textures stay softer there.
 	native, err := d.device.CreateSampler(&nativeDesc)
 	if err != nil {
 		return nil, err
