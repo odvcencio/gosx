@@ -217,6 +217,34 @@ test('mount bridge syncs splat nodes and disposes its controller exactly once', 
   bridge.dispose(); bridge.dispose();
   assert.equal(active, -1);
 });
+test('a scene asks for a frame when a splat is built, and for no more after that', async () => {
+  let builds = 0, frames = 0, drawn = 0;
+  const gl = {};
+  const controller = new Scene3DSplatController({
+    gl, fetchFn: async () => response(),
+    createWebGL2Renderer: () => { builds++; return mockPass(() => { drawn++; }); },
+  });
+  createSplatMountBridge({ sceneId: 'still', gl, controller });
+  // The mount draws a frame, syncs, and draws again only when it is asked to.
+  const settle = async (splats: any[]) => {
+    let asked = true;
+    const before = frames;
+    while (asked && frames - before < 20) {
+      asked = false; frames++;
+      gosxScene3DSplatAPI.drawWebGL(gl, { owner: gl, canvas: { id: 'still' }, bundle: { splats }, view: identity, proj: identity, width: 64, height: 64 });
+      gosxScene3DSplatAPI.syncMount({ id: 'still' }, null, { gl }, { splats }, () => { asked = true; });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return frames - before;
+  };
+  const cloud = { kind: 'splat', id: 'a', src: '/a.ply' };
+  assert.ok(await settle([cloud]) < 5, 'the first cloud');
+  assert.deepEqual([builds, drawn > 0], [1, true]);
+  assert.equal(await settle([cloud]), 1, 'nothing changed');
+  assert.ok(await settle([{ ...cloud, tint: '#00ff00' }]) < 5, 'a changed cloud');
+  assert.equal(builds, 2);
+  gosxScene3DSplatAPI.dispose('still');
+});
 test('dispose aborts requests, releases passes, and is safe when repeated', async () => {
   let signal: AbortSignal | undefined, disposed = 0;
   const controller = new Scene3DSplatController({ gl: {}, fetchFn: async (_input, init) => { signal = init?.signal as AbortSignal; return response(); }, createWebGL2Renderer: () => ({ render() {}, dispose() { disposed++; } }) });

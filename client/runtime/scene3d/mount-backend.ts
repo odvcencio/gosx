@@ -1019,7 +1019,7 @@ function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {
     return { backend: null, fallbackReason: exclusionReason || "no-capable-backend", degraded: [] };
   }
 
-// A frame drawn before one of these files is there lacks the ribbons or crowds,
+// A frame drawn before one of these files is there lacks the ribbons, crowds or splats,
 // and a still scene draws no other frame. Ask for one when the file arrives.
 // The mount calls the result every frame; each file is looked at once.
 function sceneLateContentRedraw(sceneState: any, redraw: (reason: string) => void) {
@@ -1032,6 +1032,7 @@ function sceneLateContentRedraw(sceneState: any, redraw: (reason: string) => voi
   return function() {
     if (sceneState.ribbons?.size > 0 && !settled.has("ribbon")) need("ribbon", "gosxScene3dRibbonUrl");
     if (sceneState.environment?.crowds?.length > 0 && !settled.has("crowd")) need("crowd", "gosxScene3dCrowdUrl");
+    if (sceneState.splats?.length > 0 && !settled.has("splat")) need("splat", "gosxScene3dSplatUrl");
   };
 }
 

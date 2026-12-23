@@ -726,7 +726,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      if (bundle?.splats) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else if (bundle.splats.length) (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
+      if (bundle?.splats) (window as any).__gosx_scene3d_splat_api?.syncMount?.(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready"));
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }

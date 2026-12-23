@@ -259,6 +259,18 @@ func TestScene3DSplatLiveSettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var frames int
+			studio.browser.eval(t, `(async () => {
+				const drawn = () => document.getElementById("setting").__gosxScene3DHandle.getFrameStats().completeFrames;
+				const wait = () => new Promise((r) => setTimeout(r, 1000));
+				await wait(); // the last picture may have asked for a frame
+				const before = drawn();
+				await wait();
+				return drawn() - before;
+			})()`, &frames)
+			if frames != 0 {
+				t.Errorf("a still scene with splats draws %d frames in a second, want 0", frames)
+			}
 			current := scene.SplatIR{ID: "cloud", Src: splatRow}
 			step := func(name string, commands []scene.Command, check func(without, with image.Image) error) {
 				raw, err := json.Marshal(commands)

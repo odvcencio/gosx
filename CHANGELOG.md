@@ -160,8 +160,9 @@
   - A ribbon whose shader was still compiling made the whole scene fall back to WebGL. The scene now draws without it until the shader is ready.
 
 ## v0.69.2
-- **Ribbons and crowds in a still scene (`client/runtime/scene3d`):**
-  - A ribbon or a crowd whose file arrives after the last frame is drawn now. Before, it stayed invisible in a scene that does not move, is paused or respects reduced motion.
+- **Ribbons, crowds and splats in a still scene (`client/runtime/scene3d`):**
+  - A ribbon, crowd or splat whose file arrives after the last frame is drawn now. Before, it stayed invisible in a scene that does not move, is paused or respects reduced motion.
+  - A still scene with splats stops drawing once they are loaded. Before, it drew every frame for as long as the page was open.
 
 ### Changed
 

@@ -244,6 +244,10 @@ export class Scene3DSplatController {
     return false;
   }
 
+  private prepared({ pass, node, source }: ActiveSplat): boolean { return Boolean(pass || node.stream) && source === node.src; }
+  /** Whether every visible splat is loaded and built. */
+  get ready(): boolean { return this.getVisibleEntries().every((entry) => this.prepared(entry)); }
+
   preloadVisible(onReady?: () => void): void {
     if (onReady) this.onReady = onReady;
     if (this.disposed || this.backend === 'none' || this.backend === 'microcosm-http') return;
@@ -428,7 +432,7 @@ export class Scene3DSplatController {
   private async prepareEntry(entry: ActiveSplat): Promise<void> {
     const node = entry.node;
     if (node.visible === false || this.backend === 'none' || this.backend === 'microcosm-http') return;
-    if ((entry.pass || node.stream) && entry.source === node.src) return;
+    if (this.prepared(entry)) return;
     if (node.stream) return this.prepareStream(entry, node.stream);
     const bytes = await this.loadBuffer(node.src);
     if (this.disposed || !this.nodes.has(node.id) || this.nodes.get(node.id) !== entry) return;

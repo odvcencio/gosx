@@ -326,7 +326,8 @@ const api = {
     if (sig !== mount.lastSyncSignature) {
       mount.lastSyncSignature = sig;
       mount.controller.syncFromSceneIR(sourced(mount, splats), done);
-    } else {
+    } else if (!mount.controller.ready) {
+      // Once every splat is built, a frame needs no other frame after it.
       mount.controller.preloadVisible(done);
     }
     if (mount.controller.backendKind === 'none') {

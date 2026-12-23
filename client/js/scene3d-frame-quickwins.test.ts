@@ -361,12 +361,13 @@ test("the WebGL texture key cache checks every sampler, image and Basis field", 
   assert.ok(vm.runInContext("scenePBRTextureKeyTables.get(textureCache).size",ctx)<=256);
 });
 
-test("a still scene draws once more when its ribbon or crowd file arrives", async () => {
+test("a still scene draws once more when its ribbon, crowd or splat file arrives", async () => {
   const cases = [
     { name: "ribbon", state: { ribbons: new Map([["trail", {}]]) }, want: ["ribbon-ready"] },
     { name: "crowd", state: { ribbons: new Map(), environment: { crowds: [{}] } }, want: ["crowd-ready"] },
     { name: "both", state: { ribbons: new Map([["trail", {}]]), environment: { crowds: [{}] } }, want: ["ribbon-ready", "crowd-ready"] },
-    { name: "neither", state: { ribbons: new Map(), environment: {} }, want: [] },
+    { name: "splat", state: { splats: [{ id: "cloud" }] }, want: ["splat-ready"] },
+    { name: "none", state: { ribbons: new Map(), environment: {}, splats: [] }, want: [] },
     { name: "file already there", state: { ribbons: new Map([["trail", {}]]) }, loaded: true, want: [] },
     { name: "file that cannot be fetched", state: { ribbons: new Map([["trail", {}]]) }, fails: true, want: [] },
   ];
