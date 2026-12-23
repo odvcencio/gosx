@@ -115,6 +115,10 @@ func (e *commandEncoder) BeginRenderPass(desc gpu.RenderPassDesc) gpu.RenderPass
 	pass.native, err = e.native.BeginRenderPass(&native)
 	if err != nil {
 		e.owner.record(fmt.Errorf("render pass %q: %w", desc.Label, err))
+		return pass
+	}
+	if view := clearedDepthOnly(desc); view != nil && e.owner.fillsDepth {
+		e.owner.record(e.owner.fillDepth(pass.native, view, float32(desc.DepthStencilAttachment.DepthClearValue)))
 	}
 	return pass
 }
