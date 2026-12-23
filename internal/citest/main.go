@@ -707,6 +707,7 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestScene3DFoliagePixelsOnWebGPU":                    1, // 144s
 	"TestDocsRendererBenchControlsRemainVisible":          1, // 121s
 	"TestScene3DEffectSettings":                           1, // 111s
+	"TestGameStressSmoke":                                 1, // 81s; moved out of shard 0, where it ran first on a cold machine and was too slow
 	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 1, // 87s
 	"TestDocsSiteServes":                                  1, // 71s
 	"TestScene3DXRSkyPixels":                              1, // 21s
