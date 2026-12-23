@@ -118,8 +118,16 @@ func renderGPUDrivenShot(t *testing.T, root string, mode *scene.GPUDriven, shado
 		t.Fatal(err)
 	}
 	assertCanvasPixelsRendered(t, browser, "webgpu", "gpu-driven pixel scene")
-	// The culling readback trails the frames it counts.
+	// The culling readback trails the frames it counts, by more than this on a
+	// slow machine. The caller checks what the wall hides in the end.
 	time.Sleep(3 * time.Second)
+	if mode != nil {
+		browser.eval(t, `(async () => {
+			const root = document.getElementById("scene3d-root"), count = (name) => Number(root.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name));
+			for (const end = performance.now() + 20000; performance.now() < end && count("camera-visible") + count("late-visible") >= count("instances");) await new Promise((r) => setTimeout(r, 100));
+			return true;
+		})()`, nil)
+	}
 
 	var shot gpuDrivenShot
 	var raw []byte

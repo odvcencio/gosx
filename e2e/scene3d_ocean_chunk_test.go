@@ -48,6 +48,22 @@ func openOceanPage(t *testing.T, backend string) *settingStudio {
 	return s
 }
 
+// lightOverASwell is the mean light of each part over about one swell of the
+// test's sea, because a single picture depends on where the waves are.
+func (s *settingStudio) lightOverASwell(t *testing.T, parts map[string]image.Rectangle) map[string]float64 {
+	t.Helper()
+	const shots = 12
+	light := map[string]float64{}
+	for range shots {
+		img := s.shoot(t)
+		for name, part := range parts {
+			light[name] += meanLight(img, part) / shots
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return light
+}
+
 // An ocean ships in a file of its own. A scene without one must not fetch it,
 // and a scene that gains an ocean must look like one that always had it.
 func TestScene3DOceanFileLoadsWithTheOcean(t *testing.T) {
@@ -55,6 +71,7 @@ func TestScene3DOceanFileLoadsWithTheOcean(t *testing.T) {
 	sea := oceanBay(&scene.Ocean{WaveHeight: 0.3, WaveLength: 20, DeepColor: "#03141f", ShallowColor: "#1f6f78"})
 	sky := image.Rect(0, 0, settingWidth, settingHeight/4)
 	water := image.Rect(0, settingHeight*3/4, settingWidth, settingHeight)
+	parts := map[string]image.Rectangle{"sky": sky, "water": water}
 	for _, backend := range []string{"webgl", "webgpu"} {
 		t.Run(backend, func(t *testing.T) {
 			s := openOceanPage(t, backend)
@@ -89,6 +106,7 @@ func TestScene3DOceanFileLoadsWithTheOcean(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			liveLight := s.lightOverASwell(t, parts)
 			if want := []string{"bootstrap-feature-scene3d-" + backend + "-ocean.js"}; !slices.Equal(fetched(), want) {
 				t.Fatalf("fetched %v, want %v", fetched(), want)
 			}
@@ -99,8 +117,10 @@ func TestScene3DOceanFileLoadsWithTheOcean(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for name, part := range map[string]image.Rectangle{"sky": sky, "water": water} {
-				if a, b := meanLight(live, part), meanLight(fresh, part); a > b+4 || a < b-4 {
+			freshLight := s.lightOverASwell(t, parts)
+			t.Logf("mean light over a swell: live %v, fresh %v", liveLight, freshLight)
+			for name := range parts {
+				if a, b := liveLight[name], freshLight[name]; a > b+4 || a < b-4 {
 					t.Errorf("the %s of the live scene has mean light %.1f, a fresh scene has %.1f", name, a, b)
 				}
 			}

@@ -200,6 +200,8 @@ func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Imag
 			return last, err
 		}
 		time.Sleep(100 * time.Millisecond)
+		// A slow renderer can show one old frame in several shots.
+		s.browser.eval(t, `(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r)); return true; })()`, nil)
 		next := s.shoot(t)
 		if differingPixels(last, next, 1) == 0 {
 			same++
