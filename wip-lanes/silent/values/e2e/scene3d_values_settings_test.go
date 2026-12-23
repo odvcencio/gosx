@@ -388,8 +388,9 @@ func redRightBlueTop(without, with image.Image) error {
 	return nil
 }
 
-// castsShadow wants one patch of the floor darker and nothing else changed:
-// stripes of self-shadowing would darken most of it.
+// castsShadow wants one patch of the floor darker, solid up to the ball, and
+// nothing else changed: stripes of self-shadowing would darken most of it, and
+// too large a bias leaves only a crescent.
 func castsShadow(without, with image.Image) error {
 	b := with.Bounds()
 	darker := 0
@@ -402,6 +403,9 @@ func castsShadow(without, with image.Image) error {
 	}
 	if darker < 500 || darker > 12000 {
 		return fmt.Errorf("%d pixels are darker with CastShadow, want one shadow of 500 to 12000", darker)
+	}
+	if drop := brightness(pixel8(without, 110, 225)) - brightness(pixel8(with, 110, 225)); drop < 30 {
+		return fmt.Errorf("the floor behind the ball darkens by %.0f, want it in the shadow", drop)
 	}
 	return nil
 }

@@ -201,7 +201,7 @@ func TestScene3DLightSettings(t *testing.T) {
 		return p
 	}
 	// Skinned figures that the renderer draws as one crowd batch.
-	figure := "data:model/gltf-binary;base64," + base64.StdEncoding.EncodeToString(stressweb.FanGLB())
+	figure := "data:model/gltf-binary;base64," + base64.StdEncoding.EncodeToString(stressweb.FanGLB()) + "#fan.glb"
 	skinned := func(lights ...scene.AreaLight) scene.Props {
 		p := lit()
 		p.Environment.AreaLights = lights

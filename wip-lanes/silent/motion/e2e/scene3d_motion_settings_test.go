@@ -256,6 +256,14 @@ func (s *settingStudio) check(t *testing.T, name string, before image.Image, che
 	}
 }
 
+// showsModel waits for a model's file: the scene draws before it has loaded.
+func showsModel(img image.Image) error {
+	if n, _, _ := area(img, red); n < 200 {
+		return fmt.Errorf("the model covers %d red pixels", n)
+	}
+	return nil
+}
+
 // A static model takes patches in place, and a canonical IR draws its nodes.
 func TestScene3DMotionModelsAndIR(t *testing.T) {
 	glb := uv1GLB(t, uv1Fixture{kind: "emissive", left: color.RGBA{255, 0, 0, 255}, right: color.RGBA{0, 255, 0, 255}})
@@ -292,7 +300,7 @@ func TestScene3DMotionModelsAndIR(t *testing.T) {
 			} {
 				t.Run(name, func(t *testing.T) {
 					studio.mount(t, model)
-					before, err := studio.settled(t, false, func(image.Image) error { return nil })
+					before, err := studio.settled(t, false, showsModel)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -303,21 +311,25 @@ func TestScene3DMotionModelsAndIR(t *testing.T) {
 			}
 			t.Run("model-entry", func(t *testing.T) {
 				studio.mount(t, model)
-				settled, err := studio.settled(t, false, func(image.Image) error { return nil })
+				settled, err := studio.settled(t, false, showsModel)
 				if err != nil {
 					t.Fatal(err)
 				}
 				studio.mount(t, entering)
-				// About halfway from InState.
-				time.Sleep(3 * time.Second)
-				studio.check(t, "model-entry", settled, func(before, after image.Image) error {
-					_, x0, _ := area(before, red)
+				// On its way from InState: left of its place.
+				after, err := studio.settled(t, true, func(after image.Image) error {
+					_, x0, _ := area(settled, red)
 					n, x1, _ := area(after, red)
 					if n < 50 || x0-x1 < 15 || x0-x1 > 75 {
 						return fmt.Errorf("the entering model is at x %.0f (%d pixels), its place is %.0f", x1, n, x0)
 					}
 					return nil
 				})
+				studio.keep(t, "model-entry-without", settled)
+				studio.keep(t, "model-entry-with", after)
+				if err != nil {
+					t.Error(err)
+				}
 			})
 			t.Run("canonical-ir", func(t *testing.T) {
 				raw, err := json.Marshal(ir)

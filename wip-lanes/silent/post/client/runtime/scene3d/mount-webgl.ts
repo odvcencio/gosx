@@ -217,7 +217,7 @@
       Object.assign(waterRenderer, {
         pollPerformanceSample: worldRenderer.pollPerformanceSample, getPerformanceTimingStatus: worldRenderer.getPerformanceTimingStatus,
         getFrameTiming: worldRenderer.getFrameTiming, suppressedPostFXAddsFXAA: worldRenderer.suppressedPostFXAddsFXAA,
-        drawnPostEffects: worldRenderer.drawnPostEffects,
+        drawnPostEffects: worldRenderer.drawnPostEffects, screenFX: worldRenderer.screenFX,
       });
     }
     if (Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean)) ensureWorld();

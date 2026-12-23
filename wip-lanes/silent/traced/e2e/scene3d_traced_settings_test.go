@@ -97,6 +97,7 @@ func TestScene3DTracedSettings(t *testing.T) {
 		scene.DirectionalLight{ID: "side", Color: "#ffffff", Intensity: 3, Direction: scene.Vector3{Y: -1, Z: -0.2}})
 
 	webgpu := []string{"webgpu"}
+	at := func(x, y int) image.Rectangle { return image.Rect(x-6, y-6, x+6, y+6) }
 	like := func(name string, raster scene.Props, spots ...image.Rectangle) settingCase {
 		// Samples keep arriving for as long as software rendering needs, so the
 		// first picture that agrees with the rasterizer's counts.
@@ -110,7 +111,6 @@ func TestScene3DTracedSettings(t *testing.T) {
 		}
 		return settingCase{name: name, backends: webgpu, without: raster, with: traced(raster), check: check, moving: true}
 	}
-	at := func(x, y int) image.Rectangle { return image.Rect(x-6, y-6, x+6, y+6) }
 	runSettingCases(t, []settingCase{
 		like("light-colours", lights, at(70, 120), at(160, 60), at(240, 90)),
 		like("hemisphere-and-ambient", hemisphere, at(160, 100), at(160, 140)),

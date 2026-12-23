@@ -8245,7 +8245,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer); sceneViewsSetRect(gl, renderTarget, renderW, renderH);
 
       // Clear — "transparent" clears to fully transparent for alpha compositing.
-      var implicitOutput = frameLinear && !authoredPostEffects && postEffects.find(function(effect) { return effect.kind === "toneMapping"; });
+      var implicitOutput = frameLinear && !authoredPostEffects && postEffects.find(function(effect: any) { return effect.kind === "toneMapping"; });
       var bg = sceneRenderBackground(bundle.background, implicitOutput && renderTarget.hdrSupported ? implicitOutput : null);
       // RGBA8 cannot store the inverse HDR clear. Mark untouched pixels with
       // zero alpha and restore the authored background in the output pass.

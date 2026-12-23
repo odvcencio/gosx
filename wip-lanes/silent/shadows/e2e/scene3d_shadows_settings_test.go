@@ -271,7 +271,7 @@ func TestScene3DShadowSettings(t *testing.T) {
 	}
 	runSettingCases(t, []settingCase{
 		{name: "volumetric-spot-cast-shadow", without: fogged(spotAir(false)), with: fogged(spotAir(true)),
-			check: shadowedAt([]image.Rectangle{image.Rect(148, 122, 172, 142)}, image.Rect(10, 10, 40, 30))},
+			check: shadowedAt([]image.Rectangle{image.Rect(148, 88, 172, 108)}, image.Rect(10, 10, 40, 30))},
 		raised("raised-surface", lifted),
 		raised("raised-selena-mesh", liftedFull),
 		raised("raised-vertex-hook", raisedHook, "webgl"),
@@ -303,7 +303,7 @@ func TestScene3DShadowSettings(t *testing.T) {
 		{name: "volumetric-fog", without: fogged(nil), with: fogged(air(false)),
 			check: glows(image.Rect(140, 4, 180, 24))},
 		{name: "volumetric-light-cast-shadow", without: fogged(air(false)), with: fogged(air(true)),
-			check: shadowedAt([]image.Rectangle{image.Rect(148, 122, 172, 142)}, image.Rect(10, 10, 40, 30))},
+			check: shadowedAt([]image.Rectangle{image.Rect(148, 88, 172, 108)}, image.Rect(10, 10, 40, 30))},
 		{name: "instanced-cutout-shadow", without: cards(scene.AlphaCutoff{}), with: cards(scene.Cutoff(0.5)), check: gaps(image.Rect(155, 101, 191, 139), image.Rect(60, 40, 120, 90))},
 		// Stripes of the surface are cut out, so its shadow has gaps.
 		{name: "surface-cutout", without: shaped(surface, -1, true), with: sheet, check: gaps(image.Rect(200, 110, 220, 130), image.Rect(60, 40, 120, 90))},
