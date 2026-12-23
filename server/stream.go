@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -578,10 +580,23 @@ func renderDeferredChunk(slotID, html, nonce string) string {
 	return b.String()
 }
 
+// PublicError is an error whose text is not fit for a visitor. A streamed
+// section shows PublicMessage in its place outside development.
+type PublicError interface {
+	error
+	PublicMessage() string
+}
+
 func defaultDeferredError(err error) gosx.Node {
 	message := "The server could not finish this section."
-	if err != nil && err.Error() != "" {
-		message = err.Error()
+	if err != nil {
+		log.Printf("[gosx] deferred section error: %v", err)
+		var public PublicError
+		if !developmentErrorsEnabled() && errors.As(err, &public) {
+			message = public.PublicMessage()
+		} else if err.Error() != "" {
+			message = err.Error()
+		}
 	}
 	return gosx.El("div",
 		gosx.Attrs(

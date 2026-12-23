@@ -384,6 +384,7 @@ func (r *fileRouteRegistrar) setNotFound(page FilePage) error {
 	r.router.SetNotFound(func(ctx *RouteContext) gosx.Node {
 		node, err := r.renderPrepared(ctx, resolved)
 		if err != nil {
+			log.Printf("[gosx] not-found page render error on %s: %v", resolved.page.FilePath, err)
 			ctx.SetStatus(500)
 			return defaultFileRouteError(err)
 		}
@@ -444,6 +445,7 @@ func (r *fileRouteRegistrar) addScopedNotFound(scope FileRouteScope) error {
 		handler: func(ctx *RouteContext) gosx.Node {
 			node, err := r.renderPrepared(ctx, resolved)
 			if err != nil {
+				log.Printf("[gosx] not-found page render error on %s: %v", resolved.page.FilePath, err)
 				ctx.SetStatus(500)
 				return defaultFileRouteError(err)
 			}
@@ -479,6 +481,7 @@ func (r *fileRouteRegistrar) setError(page FilePage) error {
 		}
 		node, err := renderFilePage(ctx, resolved.page, resolved.module, r.renderFn)
 		if err != nil {
+			log.Printf("[gosx] error page render error on %s: %v", resolved.page.FilePath, err)
 			return defaultFileRouteError(err)
 		}
 		return node
@@ -510,6 +513,7 @@ func (r *fileRouteRegistrar) buildRoute(page FilePage) (Route, error) {
 			}
 			node, err := renderFilePage(ctx, errorPage.page, errorPage.module, r.renderFn)
 			if err != nil {
+				log.Printf("[gosx] error page render error on %s: %v", errorPage.page.FilePath, err)
 				return defaultFileRouteError(err)
 			}
 			return node
