@@ -76,10 +76,13 @@ const (
 	// FeatureVirtualShadowMaps is Environment.VSM. Its page marking runs in
 	// compute shaders; WebGL2 draws ordinary shadow maps instead.
 	FeatureVirtualShadowMaps Feature = "virtual-shadow-maps"
-	// The traced features run in compute shaders.
-	FeaturePathTracing        Feature = "path-tracing"
+	// FeaturePathTracing is Environment.PathTracer, which runs in compute shaders.
+	FeaturePathTracing Feature = "path-tracing"
+	// FeatureGlobalIllumination is Environment.GI, which runs in compute shaders.
 	FeatureGlobalIllumination Feature = "global-illumination"
-	FeatureGPUBVH             Feature = "gpu-bvh"
+	// FeatureGPUBVH is Environment.GPUBVH, the triangle tree that path tracing
+	// and global illumination share.
+	FeatureGPUBVH Feature = "gpu-bvh"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
