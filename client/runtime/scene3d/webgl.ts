@@ -8192,7 +8192,7 @@
         postFXMaxPixels = canvas.width * canvas.height;
       }
       var usePostProcessing = postEffects.length > 0;
-      frameLinear = usePostProcessing && !canvasFXAAFallback;
+      frameLinear = usePostProcessing && sceneFrameLinear(postEffects);
 
       // renderW/renderH reflect the actual render target. When postfx is
       // active with a cap, these may be smaller than canvas dims. All

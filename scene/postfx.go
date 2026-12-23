@@ -30,9 +30,9 @@ const (
 // order, ping-ponging between framebuffers, with the final pass blitting to
 // the canvas.
 //
-// Lit objects keep their brightness when an effect is added: in a scene that
-// draws any, a chain without a Tonemap or a CustomPost ends with the
-// environment's tone curve and exposure.
+// Lit objects keep their brightness when an effect is added. When an effect
+// such as Bloom needs linear light and the chain has no Tonemap or CustomPost,
+// GoSX adds the environment's tone curve and exposure after it.
 //
 // Effects run in declaration order. A typical galaxy chain is:
 //

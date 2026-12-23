@@ -2921,7 +2921,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   // A device that rejected the tone-mapping pipeline keeps the chain as the scene lists it, unless glass needs the step.
   function wgpuConvertedEffects(effects: any[], bundle: any, screen: boolean, disabled: Set<string>): any[] {
-    return !screen && disabled.has(SCENE_POST_TONE_MAPPING) ? effects : sceneTransmissionEffects(effects, bundle.environment, screen ? null : bundle);
+    return !screen && disabled.has(SCENE_POST_TONE_MAPPING) ? effects : sceneTransmissionEffects(effects, bundle.environment, screen || wgpuEnvUsesHDR(bundle.environment) ? null : bundle);
   }
   function wgpuLazyOutputEffects(effects: any[], env: any, extended = false): any[] {
     // An AgX atmosphere pass already tone-maps and encodes; treat it as the
@@ -3478,12 +3478,13 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       !!window.__gosx_scene3d_shadows_api?.sceneShadowAtlasLights(bundle) || hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
       hasPointsData, startPipeCount) && !pipelineGuard.pending;
 
+    const frameLinear = usePostProcessing && sceneFrameLinear(postEffects); // else the shaders write display colors, as on the canvas
     // The render target sizes point sprites. The board projection shares
     // the logical viewport with the DOM overlays and pointer events.
     var cam = uploadFrameUniforms(uniformState, gpuRes, s.device,
       bundle.camera,
       scaledW, scaledH,
-      wgpuToneMapMode(bundle.environment, usePostProcessing),
+      wgpuToneMapMode(bundle.environment, frameLinear),
       { viewport, view: s.viewTarget?.view });
     uploadLights(uniformState, gpuRes, s.device, bundle.lights, wgpuPhysicalLights(bundle.environment));
     uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment);
@@ -3591,7 +3592,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
 
     var cameraData = uniformState._frameUniformF;
     var lazyFrame: any = { cameraPos: [cameraData[32], cameraData[33], cameraData[34]], viewProj: uniformState.scratchSelenaViewProjection, ...lazyCamera,
-      bundle, cam, width: scaledW, height: scaledH, samples: sampleCount, time: selenaState.frame.time, dt: deltaSeconds, deltaSeconds, usePostProcessing,
+      bundle, cam, width: scaledW, height: scaledH, samples: sampleCount, time: selenaState.frame.time, dt: deltaSeconds, deltaSeconds, usePostProcessing, linear: frameLinear,
       pbrBuffers: pbrSceneBuffers, pipelineManifest: bundle.pipelineWarmupManifest,
       swRaster: bundle.swRaster, visBufferTile: bundle.visBufferTile, frameGraph: bundle.frameGraph || s.frameGraphTelemetry,
       directionalShadow: wgpuDirectionalShadow(drawState.shadowSlots, shadowLightIndices, lightArray), areaShadows: wgpuAreaShadows(drawState.shadowSlots, shadowLightIndices, lightArray),
@@ -3609,7 +3610,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     sceneTransmissionPublish(s.canvas.parentNode, hasTransmission ? uniformState.transmissionView ? "screen" : "environment" : "none");
     var frameBindGroup = createFrameBindGroup(uniformState, gpuRes, s.device, shadowView0, shadowView1, s.shadowAtlasBinding); wgpuSyncLeanFrameState(s, frameBindGroup);
     waterState.view = s.viewTarget?.view;
-    var wots = renderWaterObjectSceneTexturePasses(sceneWebGPUWaterDebugSkipsDraw(waterDebugMode) ? [] : waterUpdateStats.records, encoder, bundle, materials, frameBindGroup, pbrSceneBuffers, scaledW, scaledH, !usePostProcessing, waterState, s.device);
+    var wots = renderWaterObjectSceneTexturePasses(sceneWebGPUWaterDebugSkipsDraw(waterDebugMode) ? [] : waterUpdateStats.records, encoder, bundle, materials, frameBindGroup, pbrSceneBuffers, scaledW, scaledH, !frameLinear, waterState, s.device);
     for (const k of ["Passes", "Targets", "Pixels", "MeshPasses", "MeshDrawCalls", "SelenaDrawCalls", "FallbackPasses", "CandidateObjects", "SelectedObjects", "FallbackMissingObjects", "FallbackMissingResources"]) {
       const f = "waterObjectTexture" + k; waterUpdateStats[f] += wots[f];
     }
@@ -3668,9 +3669,9 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var skyState = "none";
     if (bundle.environment && bundle.environment.sky) {
       if (!s.skyResources.renderer) s.skyResources.renderer = wgpuCreateSkyRenderer(s.device, gpuRes.textureCache, gpuRes.placeholderView, gpuRes.placeholderCubeView);
-      skyState = s.skyResources.renderer.draw(mainPass, { environment: bundle.environment, view: uniformState.scratchViewMatrix, camera: cam, aspect: scaledW / scaledH, linear: usePostProcessing, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom });
+      skyState = s.skyResources.renderer.draw(mainPass, { environment: bundle.environment, view: uniformState.scratchViewMatrix, camera: cam, aspect: scaledW / scaledH, linear: frameLinear, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom });
     }
-    sceneCloudWebGPUDraw(s.skyResources, s.device, mainPass, { environment: bundle.environment, meta: frameMeta, view: uniformState.scratchViewMatrix, camera: cam, aspect: scaledW/scaledH, linear: usePostProcessing, format: pipeState.targetFormat, samples: sampleCount, timeSeconds: frameTimeSeconds });
+    sceneCloudWebGPUDraw(s.skyResources, s.device, mainPass, { environment: bundle.environment, meta: frameMeta, view: uniformState.scratchViewMatrix, camera: cam, aspect: scaledW/scaledH, linear: frameLinear, format: pipeState.targetFormat, samples: sampleCount, timeSeconds: frameTimeSeconds });
     var visAPI = vis && wgpuLazyGlobal("visbuffer_wgpu_api");
     visAPI?.seedForwardPass({ owner: s, device: s.device, pass: mainPass, vis, samples: sampleCount, specular: pipeState.selectiveBloom,
       createPipeline: wgpuCreateValidatedPipeline, requirePipeline: wgpuRequirePipeline });
@@ -3783,7 +3784,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     }
 
     // Draw PBR meshes, WebGPU-native instanced meshes, world lines, and textured surfaces.
-    var waterDrawnBeforeAlpha = false, oceanOpts = wgpuBuildOceanOpts(s, bundle, cam, frameMeta, scaledW/scaledH, usePostProcessing, sampleCount, frameBindGroup);
+    var waterDrawnBeforeAlpha = false, oceanOpts = wgpuBuildOceanOpts(s, bundle, cam, frameMeta, scaledW/scaledH, frameLinear, sampleCount, frameBindGroup);
     //
     wgpuDrawActiveEnv(s, mainPass, bundle, cam, scaledH, sampleCount, frameBindGroup);
     //

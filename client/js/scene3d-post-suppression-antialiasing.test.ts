@@ -250,7 +250,8 @@ test("suppression draws fewer post passes than the survival frame whenever it ta
 test("suppression with no tone mapping does not replace a vignette with the fallback's FXAA", async () => {
   const fallback = await mountScene([{kind: "vignette"}]);
   const survival = await renderOneFrame(fallback);
-  assert.deepEqual(survival.post, ["tone", "vignette"], "the renderer adds the tone mapping the chain leaves out");
+  assert.deepEqual(survival.post, ["vignette"], "a vignette works on display colors, so nothing is added");
+  assert.equal(survival.outputLinear, 0, "the materials write display colors");
   await missFrames(fallback, 60);
   assert.equal(attr(fallback, "quality-postfx-suppressed"), "false", "FXAA alone would read nine texels where the vignette reads one");
   assert.deepEqual((await renderOneFrame(fallback)).post, survival.post);

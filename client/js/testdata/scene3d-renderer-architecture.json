@@ -1135,7 +1135,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@4049:3",
+      "name": "createSceneWebGPURenderer@4050:3",
       "lines": 622,
       "cyclomatic": 64,
       "cognitive": 73,

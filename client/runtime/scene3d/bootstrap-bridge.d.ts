@@ -377,6 +377,7 @@ declare function sceneTransmissionDepthWrite(object: any, material: any, default
 declare function sceneTransmissionSettings(frameMeta: any, mount: any): { screen: boolean; levels: number };
 declare function sceneRenderBackground(background: any, effect: any): number[];
 declare function sceneTransmissionEffects(effects: any[], environment: any, bundle?: any): any[];
+declare function sceneFrameLinear(effects: any[]): boolean;
 declare function sceneTransmissionVolume(material: any): number[];
 declare function sceneTransmissionPublish(mount: any, state: string): void;
 

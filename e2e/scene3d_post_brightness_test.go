@@ -84,6 +84,55 @@ func TestScene3DPostEffectsKeepBrightness(t *testing.T) {
 			}
 			return nil
 		}})
+	cases = append(cases, settingCase{name: "bloom-on-white", without: postWall(white), check: keepsBrightness,
+		with: postWall(func(p *scene.Props) {
+			white(p)
+			p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Bloom{Strength: scene.Zero}}}
+		})})
+	runSettingCases(t, cases)
+}
+
+// tiltedWall is a dark square, turned a little, so that its edges cross pixels.
+func tiltedWall(background string, effects ...scene.PostEffect) scene.Props {
+	return postWall(func(p *scene.Props) {
+		p.Background, p.MSAASamples, p.PostFX = background, 4, scene.PostFX{Effects: effects}
+		p.Graph = scene.NewGraph(
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.2, Direction: scene.Vector3{X: -0.3, Y: -0.4, Z: -0.8}},
+			scene.Mesh{ID: "wall", Geometry: scene.BoxGeometry{Width: 2.5, Height: 2.5, Depth: 0.1}, Rotation: scene.Euler{Z: 0.2},
+				Material: scene.StandardMaterial{Color: "#604030", Roughness: 1}})
+	})
+}
+
+// softEdgePixels counts the pixels along the wall's left edge that are neither
+// as bright as the wall nor as the background.
+func softEdgePixels(img image.Image) int {
+	wall, back := meanLight(img, image.Rect(150, 110, 170, 130)), meanLight(img, image.Rect(4, 4, 40, 30))
+	low, high, count := min(wall, back), max(wall, back), 0
+	for y := 60; y < 180; y++ {
+		for x := 60; x < 130; x++ {
+			if light := meanLight(img, image.Rect(x, y, x+1, y+1)); light > low+(high-low)*0.15 && light < high-(high-low)*0.15 {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// TestScene3DPostEffectsKeepEdges checks that an effect leaves the antialiased
+// edges of an object as smooth as they are without it, also on a white background.
+func TestScene3DPostEffectsKeepEdges(t *testing.T) {
+	var cases []settingCase
+	for name, background := range map[string]string{"white": "#ffffff", "blue": "#305070"} {
+		for effectName, effect := range map[string]scene.PostEffect{"vignette": scene.Vignette{Intensity: 0.1}, "bloom": scene.Bloom{Strength: scene.Zero}} {
+			cases = append(cases, settingCase{name: effectName + "-on-" + name, without: tiltedWall(background), with: tiltedWall(background, effect),
+				check: func(without, with image.Image) error {
+					if a, b := softEdgePixels(without), softEdgePixels(with); a < 40 || b < a/2 {
+						return fmt.Errorf("the edge has %d in-between pixels without the effect and %d with it", a, b)
+					}
+					return nil
+				}})
+		}
+	}
 	runSettingCases(t, cases)
 }
 

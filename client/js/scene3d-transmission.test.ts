@@ -421,7 +421,7 @@ test("a chain without a color conversion gets the environment's curve before its
   assert.deepEqual(kinds([{kind:"bloom"}],{},flat),["bloom"],"points, lines, ribbons and splats write display colors");
  }
  assert.deepEqual(kinds([],null),["aces 1"]);
- assert.deepEqual(kinds([{kind:"bloom"},{kind:"colorGrade"}]),["bloom","colorGrade","reinhard 2"]);
+ assert.deepEqual(kinds([{kind:"bloom"},{kind:"colorGrade"}]),["bloom","reinhard 2","colorGrade"]);
  assert.deepEqual(kinds([{kind:"taa"},{kind:"vignette"},{kind:"atmosphere",grain:0.02},{kind:"fxaa"},{kind:"sharpen"}]),["taa","reinhard 2","vignette","atmosphere","fxaa","sharpen"]);
  assert.deepEqual(kinds([{kind:"vignette"},{kind:"bloom"}]),["vignette","bloom","reinhard 2"]);
  assert.deepEqual(kinds([{kind:"smaa"},{kind:"bloom"}]),["smaa","bloom","reinhard 2"],"an effect on light stays before the conversion");
@@ -430,4 +430,26 @@ test("a chain without a color conversion gets the environment's curve before its
   const chain=[{kind:"bloom"},own,{kind:"fxaa"}];
   assert.equal(api.sceneTransmissionEffects(chain,{}),chain,`${own.kind} converts by itself`);
  }
+});
+
+test("effects on display colors run without a color conversion", (t: any) => {
+ const h=createWebGLRendererForPost({fresh:true});t.after(()=>h.renderer.dispose());
+ const api=h.env.context.__gosx_scene3d_api, grain={kind:"atmosphere",grain:0.02};
+ const lit=(change: any={})=>({meshObjects:[{}],background:"#102030",environment:{},...change});
+ const converts=(effects: any[],bundle: any)=>{
+  const chain=api.sceneTransmissionEffects(effects,bundle.environment,bundle);
+  assert.equal(chain!==effects,api.sceneFrameLinear(chain),"the frame is linear exactly when the chain converts it");
+  return chain!==effects;
+ };
+ for(const kind of ["vignette","colorGrade","fxaa","smaa","sharpen","taa","wboit"]) assert.equal(converts([{kind}],lit()),false,kind);
+ assert.equal(converts([{kind:"taa"},{kind:"colorGrade"},{kind:"vignette"},grain,{kind:"fxaa"}],lit()),false);
+ for(const kind of ["bloom","dof","ssao","gtao","ssr","contactShadows","motionBlur"]) {
+  assert.equal(converts([{kind},{kind:"vignette"}],lit()),true,kind);
+  assert.equal(converts([{kind,enabled:false},{kind:"vignette"}],lit()),false,`${kind} is off`);
+  assert.equal(converts([{kind}],lit({background:"#ffffff"})),false,`${kind} on white`);
+  assert.equal(converts([{kind}],lit({background:"#ffffff",environment:{sky:{}}})),true,`${kind}: the sky covers the white`);
+ }
+ for(const effect of [{kind:"atmosphere",haze:{}},{kind:"atmosphere",rays:{}},{kind:"volumetricFog"}]) assert.equal(converts([effect],lit({background:"#ffffff"})),true,"its shader returns linear light");
+ assert.equal(converts([{kind:"vignette"}],lit({environment:{optics:{enabled:true,glare:true}}})),true,"glare reads linear light");
+ assert.equal(converts([{kind:"vignette"}],lit({environment:{autoExposure:{}}})),true,"automatic exposure measures linear light");
 });
