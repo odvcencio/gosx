@@ -360,3 +360,29 @@ test("the WebGL texture key cache checks every sampler, image and Basis field", 
   ctx.textureCache=cache;
   assert.ok(vm.runInContext("scenePBRTextureKeyTables.get(textureCache).size",ctx)<=256);
 });
+
+test("a still scene draws once more when its ribbon or crowd file arrives", async () => {
+  const cases = [
+    { name: "ribbon", state: { ribbons: new Map([["trail", {}]]) }, want: ["ribbon-ready"] },
+    { name: "crowd", state: { ribbons: new Map(), environment: { crowds: [{}] } }, want: ["crowd-ready"] },
+    { name: "both", state: { ribbons: new Map([["trail", {}]]), environment: { crowds: [{}] } }, want: ["ribbon-ready", "crowd-ready"] },
+    { name: "neither", state: { ribbons: new Map(), environment: {} }, want: [] },
+    { name: "file already there", state: { ribbons: new Map([["trail", {}]]) }, loaded: true, want: [] },
+    { name: "file that cannot be fetched", state: { ribbons: new Map([["trail", {}]]) }, fails: true, want: [] },
+  ];
+  for (const c of cases as any[]) {
+    const redraws: string[] = [], fetched: string[] = [];
+    const ctx = vm.createContext({
+      sceneGatedFeatureAPI: () => c.loaded ? {} : null,
+      ensureSceneGatedFeatureLoaded: (kind: string) => { fetched.push(kind); return c.fails ? Promise.reject(new Error("offline")) : Promise.resolve({}); },
+    });
+    sourceSection("../runtime/scene3d/mount-backend.ts", "function sceneLateContentRedraw", "\n// A live event can switch on", ctx);
+    const check = ctx.sceneLateContentRedraw(c.state, (reason: string) => redraws.push(reason));
+    check();
+    check();
+    assert.deepEqual(redraws, [], c.name + ": no redraw before the file is there");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(redraws, c.want, c.name);
+    assert.equal(fetched.length, c.loaded ? 0 : c.want.length || (c.fails ? 1 : 0), c.name + ": asks once per file");
+  }
+});
