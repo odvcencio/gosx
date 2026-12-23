@@ -71,13 +71,18 @@ func TestValidateNodeTestGroup(t *testing.T) {
 	}{
 		{"runtime file in runtime", "client/js/runtime-20-scene-shaders-custom-post.test.ts", "runtime", false},
 		{"runtime file in other", "client/js/runtime-20-scene-shaders-custom-post.test.ts", "other", true},
-		{"scene3d a-o mjs in scene3d", "client/js/scene3d-cubic-spline.test.mts", "scene3d", false},
-		{"scene3d a-o js in scene3d", "client/js/scene3d-animation.test.js", "scene3d", false},
+		{"scene3d a-k mjs in scene3d", "client/js/scene3d-cubic-spline.test.mts", "scene3d", false},
+		{"scene3d a-k js in scene3d", "client/js/scene3d-animation.test.js", "scene3d", false},
 		{"scene3d c mjs in other (the old hole)", "client/js/scene3d-cubic-spline.test.mts", "other", true},
 		{"scene3d c mjs in scene3d-b", "client/js/scene3d-cubic-spline.test.mts", "scene3d-b", true},
 		{"scene3d c mjs in runtime", "client/js/scene3d-cubic-spline.test.mts", "runtime", true},
-		{"scene3d p+ js in scene3d-b", "client/js/scene3d-post.test.js", "scene3d-b", false},
-		{"scene3d p+ mjs in scene3d", "client/js/scene3d-shadow.test.mjs", "scene3d", true},
+		{"scene3d l-s mjs in scene3d-b", "client/js/scene3d-meshopt.test.mjs", "scene3d-b", false},
+		{"scene3d l-s js in scene3d-b", "client/js/scene3d-post.test.js", "scene3d-b", false},
+		{"scene3d l-s mjs in scene3d", "client/js/scene3d-meshopt.test.mjs", "scene3d", true},
+		{"scene3d l-s mjs in scene3d-c", "client/js/scene3d-shadow.test.mjs", "scene3d-c", true},
+		{"scene3d t+ mjs in scene3d-c", "client/js/scene3d-water-world-composite.test.mjs", "scene3d-c", false},
+		{"scene3d digit js in scene3d-c", "client/js/scene3d-2d.test.js", "scene3d-c", false},
+		{"scene3d t+ mjs in scene3d-b", "client/js/scene3d-water-world-composite.test.mjs", "scene3d-b", true},
 		{"other file in other", "client/js/17-scene-input-pick.test.mts", "other", false},
 		{"other file in scene3d", "client/js/17-scene-input-pick.test.mts", "scene3d", true},
 		{"other file in scene3d-b", "client/js/17-scene-input-pick.test.mts", "scene3d-b", true},
@@ -87,7 +92,7 @@ func TestValidateNodeTestGroup(t *testing.T) {
 		{"scripts js extension", "scripts/x.test.js", "other", false},
 		{"runtime dir too deep", "client/runtime/a/b/x.test.js", "other", true},
 		{"runtime dir one level", "client/runtime/a/x.test.js", "other", false},
-		{"unknown group", "client/js/17-scene-input-pick.test.mts", "scene3d-c", true},
+		{"unknown group", "client/js/17-scene-input-pick.test.mts", "scene3d-d", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -469,16 +474,20 @@ func validateEvidencePath(evidence v1CorpusEvidence) string {
 }
 
 // The Makefile's Node test groups, by file name. Keep these in step with
-// JS_NODE_RUNTIME_TESTS, JS_NODE_SCENE3D_TESTS and JS_NODE_SCENE3D_ALL_TESTS:
+// JS_NODE_RUNTIME_TESTS, JS_NODE_SCENE3D_TESTS, JS_NODE_SCENE3D_B_TESTS and
+// JS_NODE_SCENE3D_ALL_TESTS:
 //
-//	runtime  client/js/runtime-[0-9]*.test.js
-//	scene3d  client/js/scene3d-[a-o]*.test.js and .test.mjs
-//	scene3d-b every other client/js/scene3d-*.test.js and .test.mjs
-//	other    every remaining Node test
+//	runtime   client/js/runtime-[0-9]*.test.js
+//	scene3d   client/js/scene3d-[a-k]*.test.js and .test.mjs
+//	scene3d-b client/js/scene3d-[l-s]*.test.js and .test.mjs
+//	scene3d-c every other client/js/scene3d-*.test.js and .test.mjs
+//	other     every remaining Node test
 const (
 	nodeRuntimeTestPattern   = "client/js/runtime-[0-9]*.test.js"
-	nodeSceneTestPatternJS   = "client/js/scene3d-[a-o]*.test.js"
-	nodeSceneTestPatternMJS  = "client/js/scene3d-[a-o]*.test.mjs"
+	nodeSceneTestPatternJS   = "client/js/scene3d-[a-k]*.test.js"
+	nodeSceneTestPatternMJS  = "client/js/scene3d-[a-k]*.test.mjs"
+	nodeSceneBTestPatternJS  = "client/js/scene3d-[l-s]*.test.js"
+	nodeSceneBTestPatternMJS = "client/js/scene3d-[l-s]*.test.mjs"
 	nodeSceneAllTestPatternJ = "client/js/scene3d-*.test.js"
 	nodeSceneAllTestPatternM = "client/js/scene3d-*.test.mjs"
 )
@@ -512,7 +521,8 @@ func nodeTestGroupOf(path string) (string, error) {
 	}{
 		{"runtime", []string{nodeRuntimeTestPattern, "client/js/runtime-[0-9]*.test.mjs"}},
 		{"scene3d", []string{nodeSceneTestPatternJS, nodeSceneTestPatternMJS}},
-		{"scene3d-b", []string{nodeSceneAllTestPatternJ, nodeSceneAllTestPatternM}},
+		{"scene3d-b", []string{nodeSceneBTestPatternJS, nodeSceneBTestPatternMJS}},
+		{"scene3d-c", []string{nodeSceneAllTestPatternJ, nodeSceneAllTestPatternM}},
 	} {
 		ok, err := matches(group.patterns...)
 		if err != nil {
@@ -555,7 +565,7 @@ func validateNodeTestGroup(evidence v1CorpusEvidence, owner v1CIOwner) string {
 	}
 	want := match[1]
 	switch want {
-	case "runtime", "scene3d", "scene3d-b", "other":
+	case "runtime", "scene3d", "scene3d-b", "scene3d-c", "other":
 	default:
 		return fmt.Sprintf("CI owner %q runs unknown NODE_TEST_GROUP=%s", owner.Label, want)
 	}
