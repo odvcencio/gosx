@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/gsxexpr"
 	"m31labs.dev/gosx/internal/pageexpr"
 	"m31labs.dev/gosx/ir"
@@ -93,11 +94,15 @@ func lowerFileExprSource(src string) fileExprFunc {
 	}
 	// "gosx check" reports the same finding. A page served without it must
 	// not render a silent blank either.
-	message := findings[0].Message
+	report := reportFileExpr(findings[0].Message)
+	if lowered == nil {
+		return report
+	}
 	return func(env fileRenderEnv) any {
-		env.reportExpr(src, message)
-		if lowered == nil {
-			return nil
+		// Development names a mistake in any part, whether or not that part
+		// runs. Production reports the part that does.
+		if !filepolicy.Immutable() {
+			report(env)
 		}
 		return lowered(env)
 	}

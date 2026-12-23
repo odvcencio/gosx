@@ -58,10 +58,11 @@ const (
 	pinnedSnapshot   = "1688711"
 	productVersion   = "154.0.8034.0"
 
-	// Full lanes run on pushes and on pull requests that are not drafts. The
-	// aggregate binds the draft state itself and fails closed on drafts, because
-	// GitHub counts a skipped required check as passed.
-	fullLaneIf      = "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}"
+	// Heavy lanes run on pushes and manual dispatches only, while fast checks
+	// run on pull requests. The aggregate binds the draft state itself and
+	// fails closed on drafts, because GitHub counts a skipped required check
+	// as passed.
+	pushOnlyIf      = "${{ github.event_name != 'pull_request' }}"
 	draftEnvName    = "DRAFT_PULL_REQUEST"
 	draftEnvBinding = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}"
 
@@ -148,7 +149,7 @@ rm -rf -- "${RUNNER_TEMP}/gosx-adapter-proof"
 `
 )
 
-var changeDomains = []string{"desktop", "js_client", "scene3d", "wasm", "browser", "browser_e2e", "nested_mods", "fuzz"}
+var changeDomains = []string{"js_client", "scene3d", "nested_mods"}
 
 var baseAggregateNeeds = []string{
 	"changes",
@@ -162,6 +163,8 @@ var baseAggregateNeeds = []string{
 	"commits-build",
 	"prove-fix",
 	"go-tests",
+	"go-tests-b",
+	"go-tests-c",
 	"go-desktop-fuzz",
 	"go-race-tests",
 	// go-race-cli runs cmd/gosx under the race detector in three name shards
@@ -205,12 +208,15 @@ var cliShardJobs = []string{"go-cli-tests", "go-cli-tests-b", "go-cli-tests-c"}
 // each lane's timeout-minutes; every suite lane has 10, and the
 // scene3d split exists so that each half stays well under that. shader-validation
 // reruns the files that need a shader validator, with the validators installed.
-var jsShardJobs = []struct{ name, step, run, timeout, domain string }{
-	{"js-tests", "JavaScript runtime contract tests", "make test-js NODE_TEST_GROUP=runtime", "10", "js_client"},
-	{"js-tests-b", "JavaScript runtime contract tests (other suites)", "make test-js-node NODE_TEST_GROUP=other", "10", "js_client"},
-	{"js-tests-scene3d", "Scene3D renderer contract tests", "make test-js-node NODE_TEST_GROUP=scene3d", "10", "scene3d"},
-	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second half)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10", "scene3d"},
-	{"shader-validation", "Validate shaders with naga and glslangValidator", "make test-shaders", "15", "scene3d"},
+var jsShardJobs = []struct {
+	name, step, run, timeout, domain string
+	sharded                          bool
+}{
+	{"js-tests", "JavaScript runtime contract tests", "make test-js NODE_TEST_GROUP=runtime", "10", "js_client", false},
+	{"js-tests-b", "JavaScript runtime contract tests (other suites)", "make test-js-node NODE_TEST_GROUP=other", "10", "js_client", false},
+	{"js-tests-scene3d", "Scene3D renderer contract tests", "make test-js-node NODE_TEST_GROUP=scene3d", "10", "scene3d", true},
+	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second half)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10", "scene3d", true},
+	{"shader-validation", "Validate shaders with naga and glslangValidator", "make test-shaders", "15", "scene3d", false},
 }
 
 // browserShardJobs are the e2e browser lanes in citest shard order. The first
@@ -268,7 +274,7 @@ func Validate(source []byte) error {
 		if !ok {
 			return fmt.Errorf("workflow.jobs: %s job is missing", shard.name)
 		}
-		if err := validateJSShardJob(job, shard.name, shard.step, shard.run, shard.timeout, shard.domain); err != nil {
+		if err := validateJSShardJob(job, shard.name, shard.step, shard.run, shard.timeout, shard.domain, shard.sharded); err != nil {
 			return err
 		}
 	}
@@ -331,7 +337,7 @@ func validateGoTestsTimeout(node *yaml.Node) error {
 	if !ok {
 		return fmt.Errorf("%s: missing field %q", label, "timeout-minutes")
 	}
-	return exactInt(timeout, label+".timeout-minutes", "25")
+	return exactInt(timeout, label+".timeout-minutes", "15")
 }
 
 func decode(source []byte) (*yaml.Node, error) {
@@ -391,11 +397,11 @@ func validateNodeShape(node *yaml.Node, path string) error {
 
 func validateBrowserJob(node *yaml.Node) error {
 	const label = "browser-tests job"
-	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := validateChangedLane(job, label, "browser_e2e", true); err != nil {
+	if err := exactString(job["if"], label+".if", pushOnlyIf); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -435,11 +441,11 @@ func docsUploadContract(shard int) stepContract {
 // browser-tests: a skipped or shortened shard would drop tests unnoticed.
 func validateBrowserShardJob(node *yaml.Node, name string, shard int) error {
 	label := name + " job"
-	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := validateChangedLane(job, label, "browser_e2e", true); err != nil {
+	if err := exactString(job["if"], label+".if", pushOnlyIf); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -481,7 +487,7 @@ func validateCLIShardJob(node *yaml.Node, name string, shard int) error {
 	if !ok {
 		return fmt.Errorf("%s: missing field \"if\"", label)
 	}
-	if err := exactString(ifNode, label+".if", fullLaneIf); err != nil {
+	if err := exactString(ifNode, label+".if", pushOnlyIf); err != nil {
 		return err
 	}
 	stepsNode, ok := job["steps"]
@@ -503,7 +509,7 @@ func validateCLIShardJob(node *yaml.Node, name string, shard int) error {
 	return exactString(fields["run"], label+" shard step.run", fmt.Sprintf("make test-cli CLI_SHARD=%d", shard))
 }
 
-func validateJSShardJob(node *yaml.Node, name, stepName, run, timeoutMinutes, domain string) error {
+func validateJSShardJob(node *yaml.Node, name, stepName, run, timeoutMinutes, domain string, sharded bool) error {
 	label := name + " job"
 	job, err := mapping(node, label)
 	if err != nil {
@@ -531,9 +537,22 @@ func validateJSShardJob(node *yaml.Node, name, stepName, run, timeoutMinutes, do
 	if err != nil {
 		return err
 	}
-	fields, err := exactMapping(step.node, label+" shard step", "name", "run")
-	if err != nil {
-		return err
+	var fields map[string]*yaml.Node
+	if sharded {
+		fields, err = exactMapping(step.node, label+" shard step", "name", "env", "run")
+		if err != nil {
+			return err
+		}
+		if err := exactStringMap(fields["env"], label+" shard step.env", map[string]string{
+			"NODE_TEST_SHARD": "${{ matrix.shard }}/2",
+		}); err != nil {
+			return err
+		}
+	} else {
+		fields, err = exactMapping(step.node, label+" shard step", "name", "run")
+		if err != nil {
+			return err
+		}
 	}
 	return exactString(fields["run"], label+" shard step.run", run)
 }
@@ -850,8 +869,11 @@ func validateMemoryBrowser(node *yaml.Node) error {
 		memoryIdentityName = "Verify pinned memory browser identity"
 		memoryGateName     = "Check repeated mounts against page memory limits"
 	)
-	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
+		return err
+	}
+	if err := exactString(job["if"], label+".if", pushOnlyIf); err != nil {
 		return err
 	}
 	steps, err := namedSteps(job["steps"], label+".steps")
@@ -1051,11 +1073,11 @@ func validateStableCleanup(node *yaml.Node) error {
 
 func validateStableJob(node *yaml.Node) error {
 	const label = "stable Scene3D renderer proof job"
-	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := validateChangedLane(job, label, "scene3d", true); err != nil {
+	if err := exactString(job["if"], label+".if", pushOnlyIf); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -1153,11 +1175,11 @@ func validateAdapterCleanup(node *yaml.Node) error {
 
 func validateAdapterJob(node *yaml.Node) error {
 	const label = "Scene3D adapter proof job"
-	job, err := exactMapping(node, label, "needs", "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
 	if err != nil {
 		return err
 	}
-	if err := validateChangedLane(job, label, "scene3d", true); err != nil {
+	if err := exactString(job["if"], label+".if", pushOnlyIf); err != nil {
 		return err
 	}
 	if err := exactString(job["runs-on"], label+".runs-on", "ubuntu-latest"); err != nil {
@@ -1302,16 +1324,10 @@ for result in \
     *=skipped)
       if [ "$EVENT_NAME" = pull_request ]; then
         case "${result%=*}" in
-          desktop-macos) [ "$DESKTOP" = false ] && continue ;;
-          go-desktop-fuzz) [ "$DESKTOP" = false ] && [ "$FUZZ" = false ] && continue ;;
-          water-webgpu-certification) continue ;;
           js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
-          js-tests-scene3d|js-tests-scene3d-b|shader-validation|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
-          wasm-tests) [ "$WASM" = false ] && continue ;;
-          wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
-          browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;
+          js-tests-scene3d|js-tests-scene3d-b|shader-validation) [ "$SCENE3D" = false ] && continue ;;
           go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-          go-race-cli|go-runtime-without-bundles) continue ;;
+          go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|water-webgpu-certification) continue ;;
         esac
       fi
       if [ "${result%=*}" = water-webgpu-certification ]; then

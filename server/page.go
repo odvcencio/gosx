@@ -3,8 +3,10 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/hydrate"
@@ -94,7 +96,10 @@ type DocumentContext struct {
 }
 
 // DeferredResolver resolves a streamed page fragment after the initial HTML
-// shell has been written.
+// shell has been written. It runs in a goroutine of its own, beside the page
+// body and the other sections. It may register islands, engines and the other
+// things of a PageRuntime. Set the status, metadata, headers and head nodes of
+// the page before; they are not guarded.
 type DeferredResolver func() (gosx.Node, error)
 
 // DeferredOptions configures a streamed placeholder region.
@@ -106,14 +111,24 @@ type DeferredOptions struct {
 }
 
 type deferredBlock struct {
-	id      string
+	id string
+	// copies counts the earlier sections with the same ID.
+	copies  int
+	index   int
 	resolve DeferredResolver
 }
 
 // DeferredRegistry tracks deferred page fragments for streaming responses.
 type DeferredRegistry struct {
+	// mu guards every field below, and the creation of the page's runtime: a
+	// running section can be the first to ask for it.
+	mu     sync.Mutex
 	blocks []deferredBlock
 	nextID int
+	// custom is set once an app chose an ID, so two sections can share one.
+	custom bool
+	// page holds the islands and engines that go out with these sections.
+	page *PageState
 }
 
 // Context carries request-scoped page metadata, headers, and status.
@@ -408,7 +423,12 @@ func NewDeferredRegistry() *DeferredRegistry {
 
 // HasDeferred reports whether any deferred fragments have been registered.
 func (r *DeferredRegistry) HasDeferred() bool {
-	return r != nil && len(r.blocks) > 0
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.blocks) > 0
 }
 
 // Defer renders fallback content immediately, then streams the resolved node
@@ -442,28 +462,17 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 		return fallback
 	}
 
-	id := opts.ID
-	if id == "" {
-		r.nextID++
-		id = "gosx-deferred-" + strconv.Itoa(r.nextID)
-	}
-
 	tag := opts.Tag
 	if tag == "" {
 		tag = "div"
 	}
+	id, copies := r.add(opts.ID, resolve)
 
-	r.blocks = append(r.blocks, deferredBlock{
-		id:      id,
-		resolve: resolve,
-	})
-
-	attrs := []any{
-		gosx.Attrs(
-			gosx.Attr("id", id),
-			gosx.BoolAttr("data-gosx-deferred"),
-		),
+	placeholder := gosx.Attrs(gosx.Attr("id", id), gosx.BoolAttr("data-gosx-deferred"))
+	if copies > 0 {
+		placeholder = slices.Insert(placeholder, 1, gosx.Attr("data-gosx-copy", copies))
 	}
+	attrs := []any{placeholder}
 	if boundary := strings.TrimSpace(opts.Boundary); boundary != "" {
 		attrs = append(attrs, gosx.Attrs(gosx.Attr("data-gosx-stream-boundary", boundary)))
 	}
@@ -474,8 +483,38 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 	return gosx.El(tag, attrs...)
 }
 
+// add notes a section and returns its ID, and how many earlier ones share it.
+func (r *DeferredRegistry) add(id string, resolve DeferredResolver) (string, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if id == "" {
+		r.nextID++
+		id = "gosx-deferred-" + strconv.Itoa(r.nextID)
+	} else {
+		r.custom = true
+	}
+	copies := 0
+	for i := 0; r.custom && i < len(r.blocks); i++ {
+		if r.blocks[i].id == id {
+			copies++
+		}
+	}
+
+	r.blocks = append(r.blocks, deferredBlock{
+		id:      id,
+		copies:  copies,
+		resolve: resolve,
+	})
+	return id, copies
+}
+
 func (r *DeferredRegistry) snapshot() []deferredBlock {
-	if r == nil || len(r.blocks) == 0 {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.blocks) == 0 {
 		return nil
 	}
 	out := make([]deferredBlock, len(r.blocks))
