@@ -294,6 +294,7 @@ declare function sceneLinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, nu
 declare function sceneInstancedTypedArrayEqual(a: any, b: any): boolean;
 declare function sceneSRGBChannelToLinear(value: any): number;
 declare function sceneDielectricF0(ior: any): number;
+declare function sceneBloomBlur(radius: any): [number, number, number];
 declare var sceneDataTextureView: any;
 declare var sceneDataTextureSampler: any;
 declare var sceneDataTextureBind: any;
@@ -375,7 +376,7 @@ declare function sceneTransmissionMaterial(material: any): boolean;
 declare function sceneTransmissionDepthWrite(object: any, material: any, defaultWrite: boolean): boolean;
 declare function sceneTransmissionSettings(frameMeta: any, mount: any): { screen: boolean; levels: number };
 declare function sceneRenderBackground(background: any, effect: any): number[];
-declare function sceneTransmissionEffects(effects: any[], environment: any): any[];
+declare function sceneTransmissionEffects(effects: any[], environment: any, bundle?: any): any[];
 declare function sceneTransmissionVolume(material: any): number[];
 declare function sceneTransmissionPublish(mount: any, state: string): void;
 

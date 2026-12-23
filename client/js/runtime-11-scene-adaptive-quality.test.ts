@@ -458,6 +458,18 @@ test("Scene3D adaptive controller asks about a chain that is not empty while a h
   assert.ok(asked.length > 0 && asked.every((kept) => kept === false), "an atmosphere effect without haze leaves nothing behind");
 });
 
+// The renderer adds tone mapping to a chain without one. Without haze it goes with
+// the chain, which is work saved; with haze it stays.
+test("Scene3D post-FX shed gate counts the tone mapping the renderer adds", () => {
+  const { api } = loadSceneAdaptiveQualityAPI();
+  const added = { kind: "toneMapping", implicit: true }, haze = { kind: "atmosphere", haze: {} };
+  const sheds = (source: any[], ...drawn: any[]) => api.sceneAdaptivePostFXSheds({ _adaptiveSourcePostEffects: source, postEffects: source }, { suppressedPostFXAddsFXAA: () => true, drawnPostEffects: () => drawn });
+  const vignette = { kind: "vignette" }, grade = { kind: "colorGrade" };
+  assert.equal(sheds([vignette], vignette, added), false, "two small passes cost what the FXAA pass costs");
+  assert.equal(sheds([vignette, grade], vignette, grade, added), true, "three cost more");
+  assert.equal(sheds([vignette, grade], haze, vignette, grade, added), false, "with haze the added tone mapping stays, so only two passes go");
+});
+
 // The gate runs on every frame that misses the budget at the last tier, so it
 // must not build the kept chain or normalize strings. A context whose array and
 // string builders throw proves that it does neither.

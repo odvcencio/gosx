@@ -3,8 +3,10 @@ package bundle
 import (
 	_ "embed"
 	"fmt"
+	"math"
 	"strings"
 
+	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/gpu"
 )
@@ -21,9 +23,8 @@ const (
 //go:embed bloom-bright.wgsl
 var brightPassWGSL string
 
-// blurWGSL is a 1D 9-tap Gaussian used for both the horizontal and vertical
-// blur passes. A uniform tells the shader which axis to sample along — the
-// texel-size vec2 is just {1/width, 0} or {0, 1/height}.
+// blurWGSL is a 1D Gaussian used for both the horizontal and vertical blur
+// passes. The uniform holds what bloomBlur returns and which axis to read along.
 const blurWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
@@ -31,7 +32,7 @@ struct VSOut {
 };
 
 struct BlurUniforms {
-  texelOffset : vec4<f32>, // .xy = (dx, dy) in normalized UV space
+  params : vec4<f32>, // .xy = one step in normalized UV space, .z = spread in steps, .w = scale of the weights
 };
 
 @group(0) @binding(0) var srcTexture : texture_2d<f32>;
@@ -58,22 +59,19 @@ fn vs_main(@builtin(vertex_index) vid : u32) -> VSOut {
 
 @fragment
 fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
-  // Pre-computed 9-tap Gaussian weights (sigma ≈ 2.0, kernel radius 4).
-  let w0 = 0.227027;
-  let w1 = 0.194594;
-  let w2 = 0.121621;
-  let w3 = 0.054054;
-  let w4 = 0.016216;
-  let off = blur.texelOffset.xy;
-  var sum = textureSample(srcTexture, srcSampler, in.uv).rgb * w0;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv + off * 1.0).rgb * w1;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv - off * 1.0).rgb * w1;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv + off * 2.0).rgb * w2;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv - off * 2.0).rgb * w2;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv + off * 3.0).rgb * w3;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv - off * 3.0).rgb * w3;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv + off * 4.0).rgb * w4;
-  sum = sum + textureSample(srcTexture, srcSampler, in.uv - off * 4.0).rgb * w4;
+  // Each turn reads two neighbouring texels on each side with one filtered
+  // read, so no texel is left out.
+  let sigma = blur.params.z;
+  let scale = blur.params.w;
+  var sum = textureSampleLevel(srcTexture, srcSampler, in.uv, 0.0).rgb * scale;
+  let pairs = i32(ceil(sigma * 1.25));
+  for (var i = 0; i < pairs; i = i + 1) {
+    let at = f32(2 * i) + vec2<f32>(1.0, 2.0);
+    let weights = exp(at * at / (-2.0 * sigma * sigma));
+    let weight = weights.x + weights.y;
+    let off = blur.params.xy * (at.x + weights.y / weight);
+    sum = sum + (textureSampleLevel(srcTexture, srcSampler, in.uv + off, 0.0).rgb + textureSampleLevel(srcTexture, srcSampler, in.uv - off, 0.0).rgb) * (weight * scale);
+  }
   return vec4<f32>(sum, 1.0);
 }
 `
@@ -487,14 +485,25 @@ func (r *Renderer) configureBloom(cfg bloomConfig) {
 	r.writeVec4IfChanged(&r.bloom.paramsCache, r.bloom.paramsUniform,
 		float32(cfg.threshold), float32(intensity), float32(cfg.scale), 0)
 
-	radiusScale := cfg.radius / defaultBloomRadius
-	if radiusScale <= 0 {
-		radiusScale = 1
+	step, sigma, weight := bloomBlur(cfg.radius)
+	r.writeVec4IfChanged(&r.bloom.blurHCache, r.bloom.blurHUniform, step/float32(r.bloom.width), 0, sigma, weight)
+	r.writeVec4IfChanged(&r.bloom.blurVCache, r.bloom.blurVUniform, 0, step/float32(r.bloom.height), sigma, weight)
+}
+
+// bloomBlur is the Gaussian of the blur, the same as sceneBloomBlur in the
+// browser: a spread of 0.63 times the radius in texels of the bloom image, read
+// up to 2.5 times the spread. A spread above 24 texels takes longer steps
+// instead of more reads. It returns the step, the spread in steps and the
+// weight that makes the reads add up to 1.
+func bloomBlur(radius float64) (step, sigma, weight float32) {
+	spread := math.Max(0.3, 0.63*radius)
+	wide := math.Max(1, spread/24)
+	s := float32(spread / wide)
+	total := 1.0
+	for i := 2 * int(math.Ceil(float64(s*1.25))); i > 0; i-- {
+		total += 2 * det.Exp(-float64(i*i)/(2*float64(s)*float64(s)))
 	}
-	dx := float32(radiusScale) / float32(r.bloom.width)
-	dy := float32(radiusScale) / float32(r.bloom.height)
-	r.writeVec4IfChanged(&r.bloom.blurHCache, r.bloom.blurHUniform, dx, 0, 0, 0)
-	r.writeVec4IfChanged(&r.bloom.blurVCache, r.bloom.blurVUniform, 0, dy, 0, 0)
+	return float32(wide), s, float32(1 / total)
 }
 
 func (r *Renderer) configureToneMap(cfg toneMapConfig) {

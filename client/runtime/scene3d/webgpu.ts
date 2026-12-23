@@ -1032,12 +1032,13 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   }
 
   var WGSL_POST_BLUR_BODY = [
-    "struct BlurParams { direction: vec2f, radius: f32, _pad0: f32, };",
+    "struct BlurParams { direction: vec2f, sigma: f32, weight: f32, };",
     "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: BlurParams;",
     "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
-    "let texDim = vec2f(textureDimensions(inputTex)); let texelSize = 1.0 / texDim; var result = pf3(textureSample(inputTex, inputSamp, uv).rgb) * pf(0.227027);",
-    "let weights = vec4<pf>(pf(0.1945946), pf(0.1216216), pf(0.054054), pf(0.016216)); let radiusStep = clamp(params.radius * 0.35, 1.0, 4.0);",
-    "for (var i = 0u; i < 4u; i = i + 1u) { let offset = params.direction * texelSize * f32(i + 1u) * radiusStep; result = result + pf3(textureSample(inputTex, inputSamp, uv + offset).rgb) * weights[i]; result = result + pf3(textureSample(inputTex, inputSamp, uv - offset).rgb) * weights[i]; }",
+    "let texelSize = params.direction / vec2f(textureDimensions(inputTex)); var result = pf3(textureSampleLevel(inputTex, inputSamp, uv, 0.0).rgb) * pf(params.weight);",
+    "let pairs = i32(ceil(params.sigma * 1.25)); for (var i = 0; i < pairs; i = i + 1) { let at = f32(2 * i) + vec2f(1.0, 2.0);",
+    "let weights = exp(at * at / (-2.0 * params.sigma * params.sigma)); let weight = weights.x + weights.y; let offset = texelSize * (at.x + weights.y / weight);",
+    "result = result + pf3(textureSampleLevel(inputTex, inputSamp, uv + offset, 0.0).rgb) * pf(weight * params.weight) + pf3(textureSampleLevel(inputTex, inputSamp, uv - offset, 0.0).rgb) * pf(weight * params.weight); }",
     "return vec4f(vec3f(result), 1.0); }",
   ];
 
@@ -2918,6 +2919,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function wgpuEnvUsesHDR(env: any): boolean {
     return wgpuHasEnvAny(env, ["taau", "gi", "pathTracer", "hairSSS", "elioVFX", "wboit", "visBuffer", "swRaster", "radianceCascades", "selenaPostChain", "optics"]) || Boolean(env?.areaLights?.length);
   }
+  // A device that rejected the tone-mapping pipeline keeps the chain as the scene lists it, unless glass needs the step.
+  function wgpuConvertedEffects(effects: any[], bundle: any, screen: boolean, disabled: Set<string>): any[] {
+    return !screen && disabled.has(SCENE_POST_TONE_MAPPING) ? effects : sceneTransmissionEffects(effects, bundle.environment, screen ? null : bundle);
+  }
   function wgpuLazyOutputEffects(effects: any[], env: any, extended = false): any[] {
     // An AgX atmosphere pass already tone-maps and encodes; treat it as the
     // output transform so lazy HDR frames are not tone-mapped twice.
@@ -3432,7 +3437,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var hasTransmission = sceneTransmissionPresent(bundle);
     var transmissionSettings = sceneTransmissionSettings(frameMeta, s.canvas.parentNode);
     transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !s.postFXForceDisabled && !pipelineGuard.disabled.has("post");
-    if (transmissionSettings.screen) postEffects = sceneTransmissionEffects(postEffects, bundle.environment);
+    postEffects = wgpuConvertedEffects(postEffects, bundle, transmissionSettings.screen, pipelineGuard.disabled);
     postEffects = wgpuLazyOutputEffects(postEffects, bundle.environment, s.activePresentation.toneMappingMode === "extended");
     postEffects = wgpuViewEffects(s, postEffects, bundle.environment);
     var scaleRes = wgpuComputeFrameScaling(s, bundle, postEffects, width, height);
@@ -4662,7 +4667,7 @@ function wgpuPostChainHelpers() {
     WGSL_POST_BLUR_FRAGMENT_F16, WGSL_POST_COLORGRADE_FRAGMENT, WGSL_POST_CONTACT_SHADOWS_FRAGMENT,
     WGSL_POST_FXAA_FRAGMENT, WGSL_POST_FXAA_FRAGMENT_F16, WGSL_POST_SSAO_FRAGMENT,
     WGSL_POST_TONEMAPPING_FRAGMENT, WGSL_POST_VERTEX, WGSL_POST_VIGNETTE_FRAGMENT, _fT, _s, _uB,
-    createSceneAtmospherePostWebGPU, createSceneWebGPUMipBloom, renderTruth, sceneNumber,
+    createSceneAtmospherePostWebGPU, createSceneWebGPUMipBloom, renderTruth, sceneBloomBlur, sceneNumber,
     scenePostDOMRegionPixelBounds, sceneReportPipelineFailure, sceneShaderModuleError,
     sceneWebGPUContactUniforms, sceneWebGPUPostFrameContext, sceneWebGPUPostPrecisionMode,
     sceneWebGPUSSAOUniforms, sceneWebGPUToneMapMode, wgpuPostfxPresent, wgpuAlignUp, wgpuBGL, wgpuBuildSelenaPostEntries,

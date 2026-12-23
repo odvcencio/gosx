@@ -1,0 +1,140 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"fmt"
+	"image"
+	"testing"
+
+	"m31labs.dev/gosx/scene"
+)
+
+// postWall is a lit wall with a ball in front, without any post effect.
+func postWall(change func(*scene.Props)) scene.Props {
+	p := scene.Props{
+		Background:  "#305070",
+		MSAASamples: 1,
+		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 50, Near: 0.1, Far: 30},
+		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.5},
+		Graph: scene.NewGraph(
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.2, Direction: scene.Vector3{X: -0.3, Y: -0.4, Z: -0.8}},
+			scene.Mesh{ID: "wall", Geometry: scene.BoxGeometry{Width: 5, Height: 3, Depth: 0.1}, Material: scene.StandardMaterial{Color: "#b0a090", Roughness: 1}},
+			scene.Mesh{ID: "ball", Geometry: scene.SphereGeometry{Radius: 0.7, Segments: 32}, Position: scene.Vector3{Z: 1}, Material: scene.StandardMaterial{Color: "#c04020", Roughness: 0.7}},
+		),
+	}
+	if change != nil {
+		change(&p)
+	}
+	return p
+}
+
+// keepsBrightness wants the wall, the ball and the background as bright as before.
+func keepsBrightness(without, with image.Image) error {
+	for _, spot := range []struct {
+		name string
+		rect image.Rectangle
+	}{
+		{"wall", image.Rect(80, 80, 110, 160)},
+		{"ball", image.Rect(150, 110, 170, 130)},
+		{"background", image.Rect(4, 4, 40, 30)},
+	} {
+		if a, b := meanLight(without, spot.rect), meanLight(with, spot.rect); b < a-4 || b > a+4 {
+			return fmt.Errorf("the %s has light %.0f without the effect and %.0f with it", spot.name, a, b)
+		}
+	}
+	return nil
+}
+
+// TestScene3DPostEffectsKeepBrightness adds one effect at a time, set so that it
+// changes nothing by itself, to a scene without a Tonemap.
+func TestScene3DPostEffectsKeepBrightness(t *testing.T) {
+	var cases []settingCase
+	for _, c := range []struct {
+		name   string
+		effect scene.PostEffect
+	}{
+		{"color-grade", scene.ColorGrade{}},
+		{"bloom", scene.Bloom{Strength: scene.Zero}},
+		{"vignette", scene.Vignette{Intensity: scene.Zero}},
+		{"fxaa", scene.FXAA{}},
+		{"smaa", scene.SMAA{}},
+		{"taa", scene.TAA{}},
+		{"wboit", scene.WBOIT{}},
+	} {
+		cases = append(cases, settingCase{name: c.name, without: postWall(nil), check: keepsBrightness,
+			with: postWall(func(p *scene.Props) { p.PostFX = scene.PostFX{Effects: []scene.PostEffect{c.effect}} })})
+	}
+	cases = append(cases, settingCase{name: "exposure-of-the-environment", check: keepsBrightness,
+		without: postWall(func(p *scene.Props) { p.Environment.Exposure = 0.5 }),
+		with: postWall(func(p *scene.Props) {
+			p.Environment.Exposure = 0.5
+			p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.ColorGrade{}}}
+		})})
+	runSettingCases(t, cases)
+}
+
+// bloomLamp is a small bright square on black. The bloom around it shows the shape of the blur.
+func bloomLamp(radius float32) scene.Props {
+	p := scene.Props{
+		Background:  "#000000",
+		MSAASamples: 1,
+		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 50, Near: 0.1, Far: 30},
+		Graph: scene.NewGraph(scene.Mesh{ID: "lamp", Geometry: scene.BoxGeometry{Width: 0.4, Height: 0.4, Depth: 0.1},
+			Material: scene.StandardMaterial{Color: "#000000", Emissive: 6, EmissiveColor: &[3]float64{1, 1, 1}}}),
+	}
+	if radius != 0 {
+		p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Bloom{Threshold: 0.5, Strength: 1, Radius: radius}, scene.Tonemap{Mode: scene.TonemapReinhard}}}
+	}
+	return p
+}
+
+// bloomReach is how many pixels the glow reaches right of the picture's middle
+// before it is darker than 16 of 255. The glow must get darker all the way.
+func bloomReach(img image.Image) (int, error) {
+	last := 256.0
+	for x := settingWidth / 2; x < settingWidth; x++ {
+		light := meanLight(img, image.Rect(x, 119, x+1, 121))
+		if light > last+3 {
+			return 0, fmt.Errorf("the glow has a gap: light %.0f at %d pixels from the middle and %.0f right after it", last, x-settingWidth/2-1, light)
+		}
+		if light < 16 {
+			return x - settingWidth/2, nil
+		}
+		last = light
+	}
+	return 0, fmt.Errorf("the glow covers the whole picture")
+}
+
+// TestScene3DBloomRadiusPixels checks that the blur of Bloom has no gaps, grows
+// with Radius and looks the same on both backends.
+func TestScene3DBloomRadiusPixels(t *testing.T) {
+	reach := map[string]map[float32]int{}
+	for _, backend := range []string{"webgl", "webgpu"} {
+		t.Run(backend, func(t *testing.T) {
+			studio := openSettingStudio(t, backend)
+			reach[backend] = map[float32]int{}
+			for _, radius := range []float32{5, 12, 24, 40} {
+				studio.mount(t, bloomLamp(radius))
+				img, err := studio.settled(t, false, func(img image.Image) error {
+					n, err := bloomReach(img)
+					reach[backend][radius] = n
+					return err
+				})
+				studio.keep(t, fmt.Sprintf("bloom-radius-%g", radius), img)
+				if err != nil {
+					t.Errorf("Radius %g: %v", radius, err)
+				}
+			}
+			t.Logf("reach by radius: %v", reach[backend])
+			if r := reach[backend]; r[12] < r[5]+4 || r[24] < r[12]+8 || r[40] < r[24]+8 {
+				t.Errorf("the glow reaches %v pixels by radius, want it to grow with each", r)
+			}
+		})
+	}
+	for radius, gl := range reach["webgl"] {
+		if gpu := reach["webgpu"][radius]; gl < gpu-3 || gl > gpu+3 {
+			t.Errorf("Radius %g reaches %d pixels with WebGL2 and %d with WebGPU", radius, gl, gpu)
+		}
+	}
+}

@@ -164,12 +164,15 @@ func onlyTheCubeIsLeft(without, with image.Image) error {
 }
 
 // edgePixels counts pixels that are neither the black background nor the light
-// cube: the steps of an antialiased outline.
+// cube: the steps of an antialiased outline. A post chain blends the edge in
+// linear light, so its steps are brighter than those of a direct draw. The
+// limit follows the brightness of the cube itself.
 func edgePixels(img image.Image) int {
 	n, b := 0, img.Bounds()
+	cube, _, _, _ := img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2).RGBA()
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			if r, _, _, _ := img.At(x, y).RGBA(); r>>8 > 20 && r>>8 < 130 {
+			if r, _, _, _ := img.At(x, y).RGBA(); r>>8 > 20 && r>>8 < cube>>8-5 {
 				n++
 			}
 		}

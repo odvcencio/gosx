@@ -288,8 +288,8 @@
   // chain is linear light that only the tone-mapping pass maps to the display,
   // so an HDR sky clips to white without it. The chain draws into a
   // single-sample target, so FXAA keeps the edges the canvas would have had.
-  // With no tone mapping nothing needs the chain, and it empties: FXAA alone
-  // would leave the frame in linear light. A denied TAA or SMAA becomes FXAA, like the
+  // With no tone mapping nothing needs the chain, and it empties: the scene then
+  // draws straight to the canvas in display colors. A denied TAA or SMAA becomes FXAA, like the
   // survival tier and the chunk-load fallback of SMAA. The kinds compared here are the ones normalizeScenePostEffect
   // writes and both renderers dispatch on with ===.
   function sceneAdaptivePostFXKept(source: any[]): any[] {
@@ -362,10 +362,11 @@
     const drawn = !!renderer && typeof renderer.drawnPostEffects === "function" ? renderer.drawnPostEffects() : null;
     const running = Array.isArray(drawn) ? drawn : sceneState && sceneState.postEffects;
     const count = Array.isArray(running) ? running.length : 0;
-    let before = 0, haze = false;
+    let before = 0, haze = false, added = 0;
     for (let i = 0; i < count; i += 1) {
       before += sceneAdaptivePostFXCost(running[i]);
       if (running[i] && running[i].kind === "atmosphere" && running[i].haze) haze = true;
+      if (running[i] && running[i].implicit) added = 1; // the renderer's own tone mapping, for a chain without one
     }
     // Suppression also drops lens glare, which the renderers add from the environment.
     const optics = sceneState?.environment?.optics;
@@ -382,7 +383,7 @@
     }
     // What the frame draws after suppression: the kept chain (see
     // sceneAdaptivePostFXKept), plus an FXAA pass if the renderer appends one.
-    if (!tone) after = 0;
+    if (!tone) after = haze ? added : 0;
     else if ((taa || smaa) && !fxaa) after += sceneAdaptivePostFXCost(sceneAdaptiveFXAAEffect);
     const keptFXAA = tone && (fxaa || taa || smaa);
     // The haze pass stays under suppression, so the renderer's chain is not empty even when the kept chain is.

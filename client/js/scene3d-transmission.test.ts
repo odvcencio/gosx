@@ -406,3 +406,27 @@ test("background colors retain CSS forms and fallback during output conversion",
   ["rgb(1,2,invalid)",fallback],[null,fallback],
  ]) assert.deepEqual(Array.from(api.sceneRenderBackground(color,null)),expected,String(color));
 });
+
+test("a chain without a color conversion gets the environment's curve before its display effects", (t: any) => {
+ const h=createWebGLRendererForPost({fresh:true});t.after(()=>h.renderer.dispose());
+ const api=h.env.context.__gosx_scene3d_api;
+ const kinds=(effects: any, env: any={toneMapping:"reinhard",exposure:2},bundle?: any)=>api.sceneTransmissionEffects(effects,env,bundle).map((e: any)=>e.implicit?`${e.mode} ${e.exposure}`:e.kind);
+ assert.deepEqual(kinds([]),["reinhard 2"]);
+ const box={meshObjects:[{}]};
+ assert.deepEqual(kinds([],{},box),[],"a direct draw converts in the material shader");
+ for(const lit of [box,{instancedMeshes:[{}]},{waterSystems:[{}]},{deformables:[{}]},{environment:{sky:{}}},{environment:{ocean:{}}},{environment:{terrain:{}}}]) {
+  assert.deepEqual(kinds([{kind:"bloom"}],{},lit),["bloom","aces 1"],JSON.stringify(lit));
+ }
+ for(const flat of [{},{meshObjects:[],environment:{fogDensity:1}},{points:[{}],computeParticles:[{}],ribbons:[{}],splats:[{}],worldVertexCount:4}]) {
+  assert.deepEqual(kinds([{kind:"bloom"}],{},flat),["bloom"],"points, lines, ribbons and splats write display colors");
+ }
+ assert.deepEqual(kinds([],null),["aces 1"]);
+ assert.deepEqual(kinds([{kind:"bloom"},{kind:"colorGrade"}]),["bloom","colorGrade","reinhard 2"]);
+ assert.deepEqual(kinds([{kind:"taa"},{kind:"vignette"},{kind:"atmosphere",grain:0.02},{kind:"fxaa"},{kind:"sharpen"}]),["taa","vignette","reinhard 2","atmosphere","fxaa","sharpen"]);
+ assert.deepEqual(kinds([{kind:"smaa"},{kind:"bloom"}]),["smaa","bloom","reinhard 2"],"an effect on light stays before the conversion");
+ assert.deepEqual(kinds([{kind:"toneMapping",enabled:false},{kind:"bloom"}]),["toneMapping","bloom","reinhard 2"]);
+ for(const own of [{kind:"toneMapping",mode:"aces"},{kind:"atmosphere",agx:true},{kind:"customPost"}]) {
+  const chain=[{kind:"bloom"},own,{kind:"fxaa"}];
+  assert.equal(api.sceneTransmissionEffects(chain,{}),chain,`${own.kind} converts by itself`);
+ }
+});

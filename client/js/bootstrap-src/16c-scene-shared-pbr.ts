@@ -1709,11 +1709,26 @@ return rad;
     return { tier: tier, screen: !low, levels: tier === "balanced" || tier === "medium" ? 5 : 9 };
   }
 
-  /** @param {*} effects @param {*} environment */
-  function sceneTransmissionEffects(effects, environment) {
-    if (effects.length) return effects;
-    var env = environment || {};
-    return [{ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1), implicit: true }];
+  // The effect chain with a step that turns linear light into display colors. A
+  // chain that has none gets the environment's curve, as a direct draw does,
+  // before the effects at its end that work on display colors. A custom effect
+  // converts for itself. With a bundle, the step is added only when a chain runs
+  // and the frame draws lit content: an empty chain draws straight to the canvas,
+  // and points, particles, lines, ribbons and splats write display colors.
+  /** @param {*} effects @param {*} environment @param {*} [bundle] */
+  function sceneTransmissionEffects(effects, environment, bundle) {
+    if (bundle && !(effects.length && sceneDrawsLight(bundle)) || effects.some(e => e.enabled !== false && (e.kind === "toneMapping" || e.kind === "customPost" || (e.kind === "atmosphere" && e.agx)))) return effects;
+    var env = environment || {}, at = effects.length;
+    while (at > 0 && (["fxaa", "smaa", "sharpen"].includes(effects[at - 1].kind) || effects[at - 1].grain)) at--;
+    return effects.slice(0, at).concat({ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1), implicit: true }, effects.slice(at));
+  }
+
+  // sceneDrawsLight reports whether the frame holds content that writes linear light.
+  /** @param {*} bundle */
+  function sceneDrawsLight(bundle) {
+    var env = bundle.environment || {};
+    return !!(bundle.meshObjects?.length || bundle.instancedMeshes?.length || bundle.waterSystems?.length || bundle.deformables?.length ||
+      env.sky || env.ocean || env.terrain || env.clouds || env.foliage || env.gpuDriven || env.planarReflector);
   }
 
   // The implicit output transform must leave an authored flat background

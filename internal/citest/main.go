@@ -717,6 +717,7 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestDocsHomeSceneCanvasesStayBounded":                1, // 12s after it
 	"TestScene3DOutputSettings":                           1, // 55s on a development host
 	"TestScene3DOutputShadowCadence":                      1, // 23s on a development host
+	"TestScene3DBloomRadiusPixels":                        1, // 14s on a development host
 	"TestScene3DSharpenPixels":                            1, // 10s
 	"TestPlaygroundDirectLoadMetadataAndMobileHeader":     1, // 8s after it
 	"TestPlaygroundCounterHydratesAndUpdates":             1, // 3s after it
@@ -739,6 +740,7 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestScene3DShadowsMatchAfterLiveUpdate":        3, // 74s
 	"TestScene3DWaterWakesRoundedPool":              3, // 35s
 	"TestScene3DStudioProbePixels":                  3, // 17s
+	"TestScene3DPostEffectsKeepBrightness":          3, // 30s on a development host
 	"TestScene3DOutputCanvasAlpha":                  3, // 12s on a development host
 	"TestScene3DOutputReactiveMask":                 3, // 5s on a development host
 	"TestScene3DOpticsAgXPixels":                    3, // 14s

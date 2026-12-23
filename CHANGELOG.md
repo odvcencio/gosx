@@ -150,6 +150,10 @@
 
 ### Fixed
 
+- **Post effects that darkened the scene (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
+  - A `PostFX` chain without a `Tonemap`, for example only `Bloom` or `FXAA`, showed linear light, so lit objects turned dark. Such a chain now ends with the tone curve and exposure of the environment, as a scene without effects does. Scenes made only of points, particles, lines, ribbons or splats are unchanged. If you brightened a scene to make up for this, take that out. Chains with a `CustomPost` are unchanged.
+- **Bloom that broke into a grid (`scene`, `client/runtime/scene3d`, `render`):**
+  - On WebGL2 and in the native renderer, a `Bloom.Radius` above 5 left gaps in the glow. On WebGPU, the glow stopped growing above a radius of 11. All renderers now draw the same smooth glow, which grows with the radius. With the default radius, the glow is about half as wide as before on WebGL2, wider in the native renderer, and unchanged on WebGPU.
 - **Fog that darkened the scene (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light. A `PostFX` chain without a `scene.Tonemap` still shows linear values.
 

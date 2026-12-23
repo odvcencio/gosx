@@ -494,39 +494,62 @@ func newBrightPassFragment(bg *BindGroup, dst postTarget) postFragment {
 	}
 }
 
-// blurWeights are the nine-tap Gaussian weights of blurWGSL, folded to the five
-// distinct values. Index i is the weight of the pair at distance i, except index
-// zero, which is the centre tap and is counted once.
-var blurWeights = [5]float32{0.227027, 0.194594, 0.121621, 0.054054, 0.016216}
-
 // newBlurFragment mirrors blurWGSL in render/bundle/bloom.go. The axis comes
-// from the bound texel offset, so one function serves both blur passes.
+// from the bound step, so one function serves both blur passes.
 func newBlurFragment(bg *BindGroup, dst postTarget) postFragment {
 	source := postBindTexture(bg, 0)
 	if source == nil {
 		return nil
 	}
-	// Every tap but the centre steps off the texel grid, so the nearest fast
+	// Every read but the centre steps off the texel grid, so the nearest fast
 	// path would drop the blur to a copy. Force the filtered path.
 	src := newPostSampler(source, dst).filtered()
-	off := postBindVec4(bg, 2)
+	params := postBindVec4(bg, 2)
+	centreWeight := params[3]
+	reads := blurReads(params)
 	return func(uv [2]float32) [3]float32 {
-		var sum [3]float32
 		centre := src.at(uv)
+		var sum [3]float32
 		for i := range sum {
-			sum[i] = float32(centre[i] * blurWeights[0])
+			sum[i] = float32(centre[i] * centreWeight)
 		}
-		for step := 1; step < 5; step++ {
-			w := blurWeights[step]
-			d := float32(step)
-			plus := src.at([2]float32{uv[0] + float32(off[0]*d), uv[1] + float32(off[1]*d)})
-			minus := src.at([2]float32{uv[0] - float32(off[0]*d), uv[1] - float32(off[1]*d)})
+		for _, read := range reads {
+			plus := src.at([2]float32{uv[0] + read.off[0], uv[1] + read.off[1]})
+			minus := src.at([2]float32{uv[0] - read.off[0], uv[1] - read.off[1]})
 			for i := range sum {
-				sum[i] += float32((plus[i] + minus[i]) * w)
+				sum[i] += float32((plus[i] + minus[i]) * read.weight)
 			}
 		}
 		return sum
 	}
+}
+
+// blurRead is one filtered read on each side of the pixel. It covers two
+// neighbouring texels.
+type blurRead struct {
+	off    [2]float32
+	weight float32
+}
+
+// blurReads turns the blur uniform (step in xy, spread in steps, scale of the
+// weights) into the reads of blurWGSL, once per pass instead of once per pixel.
+func blurReads(params [4]float32) []blurRead {
+	sigma := float64(params[2])
+	if !(sigma > 0) {
+		return nil
+	}
+	reads := make([]blurRead, int(math.Ceil(float64(float32(params[2]*1.25)))))
+	for i := range reads {
+		near, far := float64(2*i+1), float64(2*i+2)
+		a := det.Exp(-float64(near*near) / float64(2*float64(sigma*sigma)))
+		b := det.Exp(-float64(far*far) / float64(2*float64(sigma*sigma)))
+		at := float32(near + b/(a+b))
+		reads[i] = blurRead{
+			off:    [2]float32{float32(params[0] * at), float32(params[1] * at)},
+			weight: float32(float64((a + b) * float64(params[3]))),
+		}
+	}
+	return reads
 }
 
 // rec709Luma is the luminance weight vector both the bright pass and the colour

@@ -1881,17 +1881,18 @@
     "in vec2 v_uv;",
     "uniform sampler2D u_texture;",
     "uniform vec2 u_direction;",
-    "uniform float u_radius;",
+    "uniform vec2 u_blur;",
     "out vec4 fragColor;",
     "void main() {",
-    "vec2 texelSize = 1.0 / vec2(textureSize(u_texture, 0));",
-    "vec3 result = texture(u_texture, v_uv).rgb * 0.227027;",
-    "float offsets[4] = float[](1.0, 2.0, 3.0, 4.0);",
-    "float weights[4] = float[](0.1945946, 0.1216216, 0.054054, 0.016216);",
-    "for (int i = 0; i < 4; i++) {",
-    "vec2 offset = u_direction * texelSize * offsets[i] * u_radius;",
-    "result += texture(u_texture, v_uv + offset).rgb * weights[i];",
-    "result += texture(u_texture, v_uv - offset).rgb * weights[i];",
+    "vec2 texelSize = u_direction / vec2(textureSize(u_texture, 0));",
+    "vec3 result = texture(u_texture, v_uv).rgb * u_blur.y;",
+    "int pairs = int(ceil(u_blur.x * 1.25));",
+    "for (int i = 0; i < pairs; i++) {",
+    "vec2 at = float(2 * i) + vec2(1.0, 2.0);",
+    "vec2 weights = exp(at * at / (-2.0 * u_blur.x * u_blur.x));",
+    "float weight = weights.x + weights.y;",
+    "vec2 offset = texelSize * (at.x + weights.y / weight);",
+    "result += (texture(u_texture, v_uv + offset).rgb + texture(u_texture, v_uv - offset).rgb) * (weight * u_blur.y);",
     "}",
     "fragColor = vec4(result, 1.0);",
     "}",
@@ -4273,7 +4274,7 @@
       }
 
       var threshold = sceneNumber(effect.threshold, 0.8);
-      var radius = sceneNumber(effect.radius, 5.0);
+      const [step, sigma, weight] = sceneBloomBlur(effect.radius);
       var intensity = sceneNumber(effect.intensity, 0.5);
 
       beginPostPass(brightProg, bloomSource, pingPong.a.fbo, halfW, halfH);
@@ -4285,8 +4286,8 @@
         const from = axis ? pingPong.b : pingPong.a;
         const to = axis ? pingPong.a : pingPong.b;
         beginPostPass(blurProg, from.colorTex, to.fbo, halfW, halfH);
-        gl.uniform2f(location(blurProg, "u_direction"), 1 - axis, axis);
-        scalar(blurProg, "u_radius", radius);
+        gl.uniform2f(location(blurProg, "u_direction"), step * (1 - axis), step * axis);
+        gl.uniform2f(location(blurProg, "u_blur"), sigma, weight);
         drawSceneFullscreenQuad(gl, quad.vao);
       }
 
@@ -5850,8 +5851,8 @@
   function scenePBRPreparationBundle(bundle: any, frameMeta: any, mount: any) {
     // The chain the frame will draw: screen transmission and lens glare add passes the scene does not list.
     const authored = bundle.postEffects || [], transmits = sceneTransmissionSettings(frameMeta, mount).screen && sceneTransmissionPresent(bundle);
-    const effects = sceneWebGLScreenChain(transmits ? sceneTransmissionEffects(authored, bundle.environment) : authored, bundle.environment);
-    return effects === authored ? bundle : Object.assign({}, bundle, { postEffects: effects });
+    const effects = sceneWebGLScreenChain(sceneTransmissionEffects(authored, bundle.environment, transmits ? null : bundle), bundle.environment);
+    return effects === authored ? bundle : Object.create(bundle, { postEffects: { value: effects } }); // every frame: do not copy the bundle
   }
 
   function scenePBRPrepareBundlePrograms(gl: WebGL2RenderingContext, bundle: any, hooks: any) {
@@ -8177,7 +8178,7 @@
       // --- Main Render Pass ---
 
       var postEffects = Array.isArray(bundle.postEffects) ? bundle.postEffects : [];
-      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || sceneWebGLSpecularUnsupported(gl, frameMeta), canvas.parentNode);
+      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || sceneWebGLSpecularUnsupported(gl, frameMeta), canvas.parentNode); postEffects = sceneTransmissionEffects(postEffects, bundle.environment, bundle);
       var hasTransmission = sceneTransmissionPresent(bundle);
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
       if (views) postEffects = sceneViewsKeepPost(canvas, bundle, sceneWebGLScreenChain(postEffects, bundle.environment), hasTransmission && transmissionSettings.screen);

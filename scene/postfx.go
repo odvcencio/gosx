@@ -30,6 +30,10 @@ const (
 // order, ping-ponging between framebuffers, with the final pass blitting to
 // the canvas.
 //
+// Lit objects keep their brightness when an effect is added: in a scene that
+// draws any, a chain without a Tonemap or a CustomPost ends with the
+// environment's tone curve and exposure.
+//
 // Effects run in declaration order. A typical galaxy chain is:
 //
 //	scene.PostFX{Effects: []scene.PostEffect{
@@ -133,7 +137,11 @@ type Bloom struct {
 
 	Threshold float32 // luminance above which pixels bloom (default 0.8; scene.Zero blooms every pixel)
 	Strength  float32 // intensity of the bloom contribution (default 0.5; scene.Zero adds none)
-	Radius    float32 // blur radius in pixels (default 5); mip tent radius is Radius / 5
+	// Radius is how far the glow spreads (default 5): its brightness falls off as
+	// a Gaussian with a spread of 0.63 times Radius, in pixels of the bloom image
+	// (see Scale). The cost grows with Radius; Mode "mip" is cheaper for a wide
+	// glow, and its tent radius is Radius / 5.
+	Radius float32
 
 	// Scale is an additional bloom-internal downscale applied on top of
 	// the PostFX.MaxPixels factor. The zero value maps to 0.5 (runtime
