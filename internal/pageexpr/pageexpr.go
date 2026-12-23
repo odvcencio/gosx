@@ -45,6 +45,21 @@ func Check(source string) []Finding {
 	return c.found
 }
 
+// Unsupported says why the page renderer cannot run expr.
+func Unsupported(expr ast.Expr) string {
+	var c checker
+	c.expr(expr)
+	if len(c.found) == 0 {
+		return unsupported
+	}
+	return c.found[0].Message
+}
+
+// BadPredicate is the message for a func that map, filter or find cannot run.
+const BadPredicate = "the func passed to map, filter or find needs one parameter and one returned expression"
+
+const unsupported = "this expression is not supported in a page" + inLoad
+
 type checker struct{ found []Finding }
 
 func (c *checker) add(kind, message string) {
@@ -96,7 +111,7 @@ func (c *checker) expr(expr ast.Expr) {
 	case *ast.StarExpr:
 		c.add("pointer", "a pointer dereference is not needed in a page; write the value without *")
 	default:
-		c.add("other", "this expression is not supported in a page"+inLoad)
+		c.add("other", unsupported)
 	}
 }
 
@@ -179,7 +194,7 @@ func (c *checker) predicate(lit *ast.FuncLit) {
 		}
 	}
 	if result == nil {
-		c.add("func-literal", "the func passed to map, filter or find needs one parameter and one returned expression")
+		c.add("func-literal", BadPredicate)
 		return
 	}
 	c.expr(result)

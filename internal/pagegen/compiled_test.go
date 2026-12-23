@@ -11,7 +11,7 @@ import (
 	"m31labs.dev/gosx/route"
 )
 
-var fixtureRoutes = []string{"/static", "/rows", "/typed", "/untyped", "/kitchen"}
+var fixtureRoutes = []string{"/static", "/rows", "/typed", "/untyped", "/kitchen", "/owntag", "/ownlink", "/ownslot"}
 
 func TestCompiledPagesMatchInterpretedPages(t *testing.T) {
 	handler := fixtureHandler(t)
