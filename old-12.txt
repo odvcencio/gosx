@@ -1,0 +1,3 @@
+--- FAIL: TestFSNotifyCoalescesRapidEditsWithinMaxDebounce (2.25s)
+    server_test.go:2233: fsnotify watcher did not emit coalesced batch
+FAIL
