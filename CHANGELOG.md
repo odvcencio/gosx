@@ -40,6 +40,8 @@
   - `Props.OffscreenWorker` draws a scene in a worker. Scenes with splats, text atlases, water, deformables, HTML textures or DOM-region effects stay on the main thread.
 - **External frame loops (`client/runtime/scene3d`):**
   - `handle.setFrameDriver` lets a host drive the frames of a mounted scene. See `docs/engine-frame-loop.md`.
+- **`scene.Zero` (`scene`):**
+  - Many number fields read 0 as "not set" and use their default. `scene.Zero` asks for a real 0, for example `scene.Vignette{Intensity: scene.Zero}`.
 
 ### Changed
 
