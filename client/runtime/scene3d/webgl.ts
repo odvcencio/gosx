@@ -472,7 +472,7 @@
     "float pointLightAttenuation(float distance, float range, float decay) {",
     "    if (range > 0.0) {",
     "        float ratio = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0);",
-    "        return ratio * ratio / max(distance * distance, 0.0001);",
+    "        return ratio * ratio / max(pow(distance, decay), 0.0001);",
     "    }",
     "    return 1.0 / max(pow(distance, decay), 0.0001);",
     "}",
@@ -489,7 +489,7 @@
     "    return vec4(0.0);",
     "#endif",
     "}",
-    GLSL_BRDF,
+    GLSL_BRDF, GLSL_AREA_LIGHTS,
     GLSL_TRANSMISSION,
     "void main() {",
     "    if (dot(u_cut[1].xyz, v_worldPosition) + u_cut[1].w > 0.0) discard;",
@@ -694,8 +694,8 @@
     "            vec3 panel = gosxRectLight(u_lightPositions[i] - v_worldPosition, u_lightDirections[i],",
     "                vec2(u_lightAngles[i],u_lightPenumbras[i]), N, V, frontAlbedo * (1.0 - metalness), back,",
     "                roughness, F0, F90, panelSpecular);",
-    "            Lo += panel * lightColor * intensity;",
-    "            specularRadiance += panelSpecular * lightColor * intensity;",
+    "            vec3 faded = lightColor * intensity * gosxRectFade(length(u_lightPositions[i] - v_worldPosition), u_lightRanges[i], u_lightDecays[i]);",
+    "            Lo += panel * faded; specularRadiance += panelSpecular * faded;",
     "            continue;",
     "        }",
     "        if (lightType == 1) {",
@@ -740,7 +740,7 @@
     GLSL_RELIEF_SHADOW, "        vec3 radiance = lightColor * intensity * attenuation;",
     "        Lo += brdf * radiance * NdotL * shadow;",
     "        specularRadiance += specular * radiance * NdotL * shadow;",
-    "    }",
+    "    }", "    if (u_areaCount > 0) { vec3 areaSpecular; Lo += gosxAreaLights(v_worldPosition, N, V, frontAlbedo * (1.0 - metalness), back, roughness, F0, F90, viewDepth, areaSpecular); specularRadiance += areaSpecular; }",
     "",
     // Environment lighting: assetpipe split-sum IBL, legacy equirectangular
     // reflection, then the hemisphere fallback. All inputs here are linear;
@@ -4725,7 +4725,7 @@
   function scenePBRCacheBaseUniforms(gl: any, program: any) {
     const sh = (s: number) => "shadowMap shadowLightIndex shadowCascades hasShadow shadowSoftness lightSpaceMatrices shadowCascadeSplits shadowBias staticShadowMatrix staticShadow".replace(/\S+/g, k => k + s);
     const lt = "*lightTypes *lightPositions *lightDirections *lightColors *lightIntensities *lightRanges *lightDecays *lightAngles *lightPenumbras *lightGroundColors";
-    var uniforms: any = scenePBRTagUBOs(gl, program, scenePBRProgramLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition relief diffuseTransmission albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel probeSH ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor cut alphaCutoff specularF0 specularF90 specularColorLog specularIntensityMap hasSpecularIntensityMap specularColorMap hasSpecularColorMap " + sh(0) + " " + sh(1) + " " + lt));
+    var uniforms: any = scenePBRTagUBOs(gl, program, scenePBRProgramLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition relief diffuseTransmission albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel probeSH ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor cut alphaCutoff specularF0 specularF90 specularColorLog specularIntensityMap hasSpecularIntensityMap specularColorMap hasSpecularColorMap areaCount area " + sh(0) + " " + sh(1) + " " + lt));
     return uniforms;
   }
 
@@ -4943,7 +4943,7 @@
     const hasDetail = raw.includes("u_detailAtlas");
     const hasLobes = raw.includes("#define GOSX_PBR_LOBE_MAPS 1");
     const hdrOK = scenePBRHDRIBLAvailable(gl, hasDetail) && (!hasLobes || scenePBRMaxTextureUnits(gl) >= scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, true));
-    return raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0"));
+    return (typeof sceneWebGLAreaLightSource === "function" ? sceneWebGLAreaLightSource : (_gl: any, s: string) => s)(gl, raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL " + (hdrOK ? "1" : "0")));
   }
 
   function sceneWebGLClusteredPBRFragment(source: any) {
@@ -7904,7 +7904,7 @@
       scenePBRUploadExposure(gl, u, bundle.environment, frameLinear);
       scenePBRUploadLights(gl, u, bundle.lights, bundle.environment, _frameLightsHash);
       scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices);
-      scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, bundle.lights, bundle.environment, textureCache);
+      const shadowLights = sceneWebGLShadowLights(bundle); scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, shadowLights, bundle.environment, textureCache); sceneWebGLUploadAreaLights(gl, u, bundle.environment, shadowLightIndices, shadowLights);
     }
 
     function render(bundle: any, viewport: any, frameMeta: any) {
@@ -8024,7 +8024,7 @@
       shadowLightIndices[0] = -1; shadowLightIndices[1] = -1;
 
       if (scenePBRPassReady(gl, shadowProgram)) {
-        var lightArray = Array.isArray(bundle.lights) ? bundle.lights : [];
+        var lightArray = sceneWebGLShadowLights(bundle);
         var sceneBounds = null;
         var shadowMaxPixels = (typeof bundle.shadowMaxPixels === "number") ? bundle.shadowMaxPixels : 0;
 
@@ -8265,7 +8265,7 @@
       scenePBRCompositePass(gl, frameMeta, renderTarget);
       // Crowds and translucent meshes select their own programs. Water and
       // the composite pass may have overwritten the material texture units.
-      window.__gosx_scene3d_crowd_api?.webgl(gl, Object.assign({ proj: projMatrix, time: bundle.timeSeconds }, extraCfg));
+      window.__gosx_scene3d_crowd_api?.webgl(gl, Object.assign({ proj: projMatrix, time: bundle.timeSeconds }, extraCfg)); window.__gosx_scene3d_hair_sss_wgpu_api?.drawHairWebGL?.(gl, { config: bundle.environment?.hairSSS, lights: bundle.lights, viewProj: viewProjMatrix, eye: cam, linear: frameLinear, frame: bundle._gosxUBOFrameMeta, program });
       if (bundle.environment && bundle.environment.ocean || scenePBRHasComposite(frameMeta)) textureCache._sceneTextureEpoch++;
 
       if (transmissionSettings.screen) { transmissionResources.capture(renderTarget); sceneWebGLSyncEngineTextures(textureCache, null, transmissionResources); }
@@ -9724,7 +9724,7 @@
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
       if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); window.__gosx_scene3d_elio_synth_api?.disposeDevice(gl); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
-      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl); window.__gosx_scene3d_splat_api?.dispose?.(canvas?.parentNode?.id || canvas?.id || "");
+      transmissionResources.dispose(); window.__gosx_scene3d_hair_sss_wgpu_api?.disposeHairWebGL?.(gl); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl); window.__gosx_scene3d_splat_api?.dispose?.(canvas?.parentNode?.id || canvas?.id || "");
       softParticles.dispose(); exposureGL.dispose();
       scenePBRDisposeProgramQueue(gl);
 

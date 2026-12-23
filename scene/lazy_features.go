@@ -258,15 +258,79 @@ func (c *TAAUConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// HairSSSConfig opts a Scene3D into LTC area lights, Subsurface Scattering
-// (SSS), and Marschner hair shading.
+// HairSSSConfig opts a Scene3D into area lights, subsurface scattering (SSS)
+// and Marschner hair shading.
+//
+// HairMarschner, Subsurface and LTCAreaLights choose the effects. With none of
+// them set, Enabled turns all three on. With any of them set, only the set ones
+// run.
 type HairSSSConfig struct {
-	Enabled       bool    `json:"enabled,omitempty"`
-	HairMarschner bool    `json:"hairMarschner,omitempty"`
-	Subsurface    bool    `json:"subsurface,omitempty"`
-	LTCAreaLights bool    `json:"ltcAreaLights,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// HairMarschner draws Strands with Marschner hair shading.
+	HairMarschner bool `json:"hairMarschner,omitempty"`
+	// Subsurface scatters light under materials whose Subsurface weight is
+	// above 0.
+	// It needs WebGPU: WebGL2 does not scatter.
+	Subsurface bool `json:"subsurface,omitempty"`
+	// LTCAreaLights draws Environment.AreaLights. Without a HairSSSConfig the
+	// area lights are always drawn.
+	LTCAreaLights bool `json:"ltcAreaLights,omitempty"`
+	// ScatterRadius is the width of the scattering; 0 means 1.5.
 	ScatterRadius float64 `json:"scatterRadius,omitempty"`
-	SampleCount   int     `json:"sampleCount,omitempty"`
+	// SampleCount is the number of scattering taps, 3 to 15, made odd; 0 means 11.
+	SampleCount int `json:"sampleCount,omitempty"`
+	// Strands are the hair fibres that HairMarschner draws, lit by the first
+	// directional light.
+	Strands []HairStrand `json:"strands,omitempty"`
+	// HairMaterial colours the strands; nil means the defaults.
+	HairMaterial *HairMaterial `json:"hairMaterial,omitempty"`
+}
+
+// MarshalJSON writes the three effect switches together once any is set, so that
+// false reaches the browser, which treats a missing switch as on.
+func (c HairSSSConfig) MarshalJSON() ([]byte, error) {
+	type config HairSSSConfig
+	if !c.HairMarschner && !c.Subsurface && !c.LTCAreaLights {
+		return json.Marshal(config(c))
+	}
+	return json.Marshal(struct {
+		Enabled       bool `json:"enabled,omitempty"`
+		HairMarschner bool `json:"hairMarschner"`
+		Subsurface    bool `json:"subsurface"`
+		LTCAreaLights bool `json:"ltcAreaLights"`
+		config
+	}{c.Enabled, c.HairMarschner, c.Subsurface, c.LTCAreaLights, config(c)})
+}
+
+// HairStrand is one hair fibre from root to tip, drawn as a ribbon that faces
+// the camera.
+type HairStrand struct {
+	// Points run from root to tip in world space. A strand needs two or more.
+	Points []Vector3 `json:"points"`
+	// Widths is the ribbon width at each point in world units. A point without
+	// one gets 0.008 at the root, thinning to 0.0032 at the tip.
+	Widths []float64 `json:"widths,omitempty"`
+}
+
+// HairMaterial colours and shines the hair strands. A field left at 0 takes its
+// default; Zero asks for 0.
+type HairMaterial struct {
+	// Melanin darkens the hair, 0 (white) to 1 (black); 0 means 0.5.
+	Melanin float64 `json:"melanin,omitempty"`
+	// MelaninRedness is the red share of the melanin, 0 to 1; 0 means 0.25.
+	MelaninRedness float64 `json:"melaninRedness,omitempty"`
+	// LongitudinalRoughness spreads highlights along the fibre; 0 means 0.25,
+	// at least 0.05.
+	LongitudinalRoughness float64 `json:"longitudinalRoughness,omitempty"`
+	// AzimuthalRoughness spreads highlights around the fibre; 0 means 0.3, at
+	// least 0.05.
+	AzimuthalRoughness float64 `json:"azimuthalRoughness,omitempty"`
+	// CuticleShiftDeg tilts the cuticle scales, in degrees; 0 means -2.5.
+	CuticleShiftDeg float64 `json:"cuticleShiftDeg,omitempty"`
+	// OpticalDensity is how strongly hair shades itself; 0 means 0.8.
+	OpticalDensity float64 `json:"opticalDensity,omitempty"`
+	// SpecularScale scales the lit colour; 0 means 1.
+	SpecularScale float64 `json:"specularScale,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into Hair/SSS/LTC area shading.
@@ -490,21 +554,44 @@ const (
 	AreaLightShapeTube AreaLightShape = "tube"
 )
 
-// AreaLight describes a physically based LTC rect, disk, or tube area light.
+// MaxAreaLights is the number of area lights the browser draws. It reports the
+// rest.
+const MaxAreaLights = 32
+
+// AreaLight describes a physically based rect, disk, or tube area light.
 type AreaLight struct {
-	ID         string         `json:"id,omitempty"`
-	Shape      AreaLightShape `json:"shape,omitempty"`
-	Position   Vector3        `json:"position,omitzero"`
-	Direction  Vector3        `json:"direction,omitzero"`
-	Normal     Vector3        `json:"normal,omitzero"`
-	Tangent    Vector3        `json:"tangent,omitzero"`
-	Width      float64        `json:"width,omitempty"`
-	Height     float64        `json:"height,omitempty"`
-	Radius     float64        `json:"radius,omitempty"`
-	Color      string         `json:"color,omitempty"`
-	Intensity  float64        `json:"intensity,omitempty"`
-	CastShadow bool           `json:"castShadow,omitempty"`
-	TwoSided   bool           `json:"twoSided,omitempty"`
+	// ID names the light in browser warnings.
+	ID string `json:"id,omitempty"`
+	// Shape is rect (the default), disk or tube.
+	Shape AreaLightShape `json:"shape,omitempty"`
+	// Position is the centre of the light.
+	Position Vector3 `json:"position"`
+	// Direction is where the light faces; zero means straight down. Normal, when
+	// set, takes its place.
+	Direction Vector3 `json:"direction,omitzero"`
+	Normal    Vector3 `json:"normal,omitzero"`
+	// Tangent is the width axis of a rect, or the axis of a tube. Zero means the
+	// X axis.
+	Tangent Vector3 `json:"tangent,omitzero"`
+	// Width and Height size a rect. Width is also the length of a tube. 0 means
+	// twice Radius; the smallest size is 0.02.
+	Width  float64 `json:"width,omitempty"`
+	Height float64 `json:"height,omitempty"`
+	// Radius is the radius of a disk or tube; 0 means 0.25, at least 0.02. A
+	// tube without a Radius takes Height as its radius.
+	Radius float64 `json:"radius,omitempty"`
+	// Color is a hex or rgb() CSS colour; empty means white.
+	Color string `json:"color,omitempty"`
+	// Intensity is the radiance of the surface; 0 means 1, and Zero turns the
+	// light off.
+	Intensity float64 `json:"intensity,omitempty"`
+	// CastShadow lets shadow-casting meshes block the light. The shadow is cast
+	// from the centre of the light, within 77 degrees of where it faces, and
+	// takes one of the two shadow maps that directional and spot lights share;
+	// when they hold both, the browser console reports the dropped shadow.
+	CastShadow bool `json:"castShadow,omitempty"`
+	// TwoSided lights both sides of a rect or disk. A tube shines all around.
+	TwoSided bool `json:"twoSided,omitempty"`
 }
 
 func normalizeAreaLights(lights []AreaLight) []AreaLight {

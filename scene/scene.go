@@ -1570,11 +1570,15 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Range          float64
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	// Range is the distance at which the light fades out; 0 (the default) means
+	// no limit.
+	Range float64
+	// Decay is the exponent of the falloff with distance; 0 means 2, the inverse
+	// square law, and Zero keeps the light constant up to Range.
 	Decay          float64
 	CastShadow     bool
 	ShadowBias     float64
@@ -1588,14 +1592,20 @@ type PointLight struct {
 
 // SpotLight adds a positioned cone light with falloff.
 type SpotLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Direction      Vector3
-	Angle          float64 // outer cone angle in radians
-	Penumbra       float64 // 0 = hard edge, 1 = fully soft
-	Range          float64
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	Direction Vector3
+	// Angle is the angle in radians between the axis and the edge of the cone; 0
+	// means pi/6 (30 degrees).
+	Angle    float64
+	Penumbra float64 // 0 = hard edge, 1 = fully soft
+	// Range is the distance at which the light fades out; 0 (the default) means
+	// no limit.
+	Range float64
+	// Decay is the exponent of the falloff with distance; 0 means 2, the inverse
+	// square law, and Zero keeps the light constant up to Range.
 	Decay          float64
 	CastShadow     bool
 	ShadowBias     float64
@@ -1619,18 +1629,22 @@ type HemisphereLight struct {
 	Live        []string
 }
 
-// RectAreaLight emits from one side, along Direction. WebGPU integrates
-// the rectangular diffuse footprint and uses fitted GGX tables for isotropic
-// highlights. WebGL2 approximates the panel with a point light.
+// RectAreaLight emits from one side, along Direction. WebGPU and WebGL2
+// integrate the rectangle for diffuse light and use fitted GGX tables for
+// isotropic highlights.
 type RectAreaLight struct {
-	ID         string
-	Color      string
-	Intensity  float64
-	Position   Vector3
-	Direction  Vector3
-	Width      float64
-	Height     float64
-	Range      float64
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	Direction Vector3
+	Width     float64
+	Height    float64
+	// Range is the distance from the centre at which the light fades out; 0 (the
+	// default) means no limit.
+	Range float64
+	// Decay is the exponent of the falloff beyond 1 unit from the centre; 0 means
+	// 2, the falloff of the panel itself, and Zero keeps it from fading.
 	Decay      float64
 	Transition Transition
 	InState    *LightProps

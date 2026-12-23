@@ -247,9 +247,11 @@
 
   function scenePointLightAttenuation(light, distance) {
     const range = Math.max(0, sceneNumber(light && light.range, 0));
-    const decay = Math.max(0.1, sceneNumber(light && light.decay, 1.35));
+    // Canvas2D keeps its own softer falloff for a light without a Decay.
+    const decay = light && light.decaySet ? Math.max(0, sceneNumber(light.decay, 1.35)) : 1.35;
     if (range > 0) {
-      return Math.pow(clamp01(1 - (distance / range)), decay);
+      return distance < range ? Math.pow(1 - (distance / range), decay) : 0;
     }
-    return 1 / (1 + Math.pow(distance * 0.35, Math.max(decay, 1)));
+    // Below 0.001 is scene.Zero: no falloff at all.
+    return decay < 0.001 ? 1 : 1 / (1 + Math.pow(distance * 0.35, Math.max(decay, 1)));
   }

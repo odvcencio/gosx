@@ -39,10 +39,12 @@ import (
 // opacity and the cutoff at byte 68. The opaque shadow entry point keeps
 // the original two-buffer layout. Lit materials also decode ORM, height,
 // occlusion and specular maps within the existing uniform footprint.
+//
+// A ranged light takes its decay inside the range window, as in the browser.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "b51b2a6d659aae7e575fa8d111339b2902434c47964685c3ca9afe1d03b8fd71"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "0bc46fa0be2056fc6f17f9ca50a5cc1fbe745286c3933940a283a71d93c407f4"},
+		{"lit.wgsl", "litWGSL", litWGSL, "fbe1f07893f764fe0befefd3ab903f61200e4940c890dbf5433446786eafc91c"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "d4672aaf98ef56751f1ad8af807b7d5491c2f3e74ff08cb208d1b742db30695b"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

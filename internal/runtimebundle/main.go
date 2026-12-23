@@ -202,6 +202,7 @@ var outputs = append([]output{
 			sourceFile("bootstrap-src/16e-scene-webgl-legacy.ts"),
 			sourceFile("../runtime/scene3d/webgl-material.ts"),
 			sourceFile("../runtime/scene3d/webgl-brdf.ts"),
+			sourceFile("../runtime/scene3d/webgl-area-lights.ts"),
 			sourceFile("../runtime/scene3d/webgl-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgl-detail.ts"),
 			sourceFile("../runtime/scene3d/webgl-selena-surface.ts"),

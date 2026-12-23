@@ -293,7 +293,7 @@ function sceneCrowdGPUPipeline(res: any, o: any, tier: number, material: any, sh
   if (!res.fragmentIDs) { res.fragmentIDs = new Map(); res.fragmentModules = new Map(); }
   let fragmentID = res.fragmentIDs.get(fragment);
   if (fragmentID === undefined) { fragmentID = res.fragmentIDs.size; res.fragmentIDs.set(fragment, fragmentID); }
-  const key = tier + "|" + fragmentID + "|" + o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + (shade ? "|shade" : "");
+  const key = tier + "|" + fragmentID + "|" + o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + (shade ? "|shade" : "") + (o.stage ? "|" + o.stage.entryPoint : "");
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
@@ -321,7 +321,7 @@ function sceneCrowdGPUPipeline(res: any, o: any, tier: number, material: any, sh
         { shaderLocation: 7, offset: 20, format: "uint16x2" }, { shaderLocation: 8, offset: 24, format: "uint8x4" },
         { shaderLocation: 9, offset: 28, format: "uint8x4" }] },
     ] },
-    fragment: { module: fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", targets },
+    fragment: { module: fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", targets, ...o.stage },
     primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
     multisample: { count: Math.max(1, o.samples | 0) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },

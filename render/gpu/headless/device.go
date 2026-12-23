@@ -2897,13 +2897,13 @@ func newLitProgram(lighting sceneLighting, material materialState) litProgram {
 
 // pointLightAttenuation is the distance falloff of a point or spot light.
 //
-// A light with a range takes the windowed inverse square law three.js uses; a
-// light with no range takes the plain inverse power of the decay. Both browser
-// renderers and litWGSL carry the same two expressions.
+// The light falls off by the inverse power of its decay. A light with a range
+// fades that out to nothing at the range, with the window three.js uses. Both
+// browser renderers and litWGSL carry the same two expressions.
 func pointLightAttenuation(dist, rangeLimit, decay float32) float32 {
 	if rangeLimit > 0 {
 		ratio := clamp01f(1 - float32(det.Pow(float64(dist/rangeLimit), float64(rangeWindowExponent))))
-		return ratio * ratio / max32(float32(dist*dist), attenuationFloor)
+		return ratio * ratio / max32(float32(det.Pow(float64(dist), float64(decay))), attenuationFloor)
 	}
 	return 1 / max32(float32(det.Pow(float64(dist), float64(decay))), attenuationFloor)
 }

@@ -398,3 +398,17 @@ test("raw scene wrappers, postFX precedence, and normalized shader fields", () =
   assert.equal(direct.customFragment, " direct ");
   assert.deepEqual(plain(direct.customUniforms), { a: 1 });
 });
+
+test("Canvas2D falloff keeps its own shape unless the light says its Decay", () => {
+  const attenuation = context.scenePointLightAttenuation as (light: object, distance: number) => number;
+  for (const [light, distance, want] of [
+    [{ range: 10, decay: 2 }, 5, Math.pow(0.5, 1.35)],
+    [{ range: 10, decay: 2, decaySet: true }, 5, 0.25],
+    [{ range: 10, decay: 1e-30, decaySet: true }, 5, 1], // scene.Zero
+    [{ range: 10, decay: 1e-30, decaySet: true }, 11, 0],
+    [{ range: 0, decay: 1e-30, decaySet: true }, 50, 1],
+    [{ range: 0, decay: 2 }, 5, 1 / (1 + Math.pow(5 * 0.35, 1.35))],
+  ] as const) {
+    assert.ok(Math.abs(attenuation(light, distance) - want) < 1e-9, `${JSON.stringify(light)} at ${distance}: ${attenuation(light, distance)}, want ${want}`);
+  }
+});

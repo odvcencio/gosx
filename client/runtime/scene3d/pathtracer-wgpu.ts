@@ -342,7 +342,7 @@ interface PathTracerController {
       const hw = l.halfWidth || [1, 0, 0];
       const hh = l.halfHeight || [0, 1, 0];
       out[o + 0] = pos[0] ?? 0; out[o + 1] = pos[1] ?? 5; out[o + 2] = pos[2] ?? 0;
-      out[o + 3] = l.range != null ? Math.max(0.01, l.range) : 64.0;
+      out[o + 3] = l.range! > 0 ? Math.max(0.01, l.range!) : 1e6; // 0 is no limit
       out[o + 4] = dir[0] ?? 0; out[o + 5] = dir[1] ?? -1; out[o + 6] = dir[2] ?? 0;
       out[o + 7] = l.intensity != null ? Math.max(0, l.intensity) : 1.0;
       out[o + 8] = col[0] ?? 1; out[o + 9] = col[1] ?? 1; out[o + 10] = col[2] ?? 1;
@@ -2275,7 +2275,7 @@ interface PathTracerController {
       direction: l.direction || [l.directionX ?? 0, l.directionY ?? -1, l.directionZ ?? 0],
       color: Array.isArray(l.color) ? l.color : [1, 1, 1],
       intensity: l.intensity ?? 1.0,
-      range: l.range ?? 64.0,
+      range: l.range,
       spotAngle: l.angle ?? l.spotAngle,
       halfWidth: l.halfWidth,
       halfHeight: l.halfHeight,
