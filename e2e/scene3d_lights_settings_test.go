@@ -66,6 +66,14 @@ func reddens(count int) func(without, with image.Image) error {
 
 // staysRed wants the red of the first picture to stay red under more light.
 func staysRed(without, with image.Image) error {
+	if err := keepsRed(without, with); err != nil {
+		return err
+	}
+	return brightens(300, 15)(without, with)
+}
+
+// keepsRed wants red in the first picture that is still red in the second.
+func keepsRed(without, with image.Image) error {
 	red := func(c [3]int) bool { return c[0] > 40 && c[0] > 2*c[1] && c[0] > 2*c[2] }
 	total, lost := 0, 0
 	b := without.Bounds()
@@ -82,7 +90,7 @@ func staysRed(without, with image.Image) error {
 	if total < 200 || lost > total/5 {
 		return fmt.Errorf("%d of %d red pixels lose their colour", lost, total)
 	}
-	return brightens(300, 15)(without, with)
+	return nil
 }
 
 // within checks only the part of the pictures inside r.
@@ -291,7 +299,7 @@ func TestScene3DAreaLightOnSkinnedFigures(t *testing.T) {
 			studio.waitForFrame(t)
 			studio.compare(t, settingCase{name: "area-on-skinned-figures", moving: true, check: staysRed,
 				// The figures arrive after the floor.
-				started: func(without image.Image) error { return staysRed(without, without) },
+				started: func(without image.Image) error { return keepsRed(without, without) },
 				without: figures(),
 				with:    figures(scene.AreaLight{ID: "softbox", Intensity: 6, Position: scene.Vector3{Y: 2, Z: 1}, Direction: scene.Vector3{Y: -1}, Width: 3, Height: 3}),
 			})

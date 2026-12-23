@@ -299,8 +299,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-animation.js",
-      "sha256": "9be080924268923ee551cd3c37faea4ca2f0a7c0b16800a154f594c571562bb2",
-      "size": 28510,
+      "sha256": "624ff31d4e0806a28b1b9bc76b1d9e931ae852e1886fa6ad52171b8af6e454c6",
+      "size": 28529,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1010,8 +1010,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "7899f0847d5ac3dffd65731b10f3e7fcf205bf2ddbdd9eb3fc1ec65a423af1dc",
-      "size": 2611030,
+      "sha256": "bedaab601db5cd9c97a762c7dccd45d6532ccaefac0b14e2e283a4eb0bd7a11a",
+      "size": 2619743,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1257,7 +1257,7 @@
     "client/js/bootstrap-src/26f-feature-scene3d-gltf-prefix.ts": "9fb472b5d5e137203fde6df032b9d09df0e2de4ecfe7f8dc287f49a9c1c6bb6c",
     "client/js/bootstrap-src/26f-feature-scene3d-gltf-suffix.ts": "f8e681bebe3df35b627bcc8d6a372c71ad1826c9a028017efb9316595b8c1aab",
     "client/js/bootstrap-src/26g-feature-scene3d-animation-prefix.ts": "de1717b39618d2519128a2521b9adb565b6b915ba8ac0d02c8cb64bbedc7ad26",
-    "client/js/bootstrap-src/26g-feature-scene3d-animation-suffix.ts": "6d7a0b695bb24aa856dbe80f578ddeab2ed421a10d8501beacbea9cfd7b229be",
+    "client/js/bootstrap-src/26g-feature-scene3d-animation-suffix.ts": "83cf4ec32801ffb01c9cca109d8154a732d9573c5381b1b66f24fa98b0c84d68",
     "client/js/bootstrap-src/26h-feature-controllers-prefix.ts": "04a7a0af7fade017f0fc1189518d2cdbed96943d5e84d9e990867f7354e8e8ce",
     "client/js/bootstrap-src/26h-feature-controllers-suffix.ts": "421da2da3cfbeec6129a91c2a0c91fd37d6be0c3c82534ae171878a61312af63",
     "client/js/bootstrap-src/26i-feature-textlayout-prefix.ts": "45453d2eee247f0cc62d653184720096db929150e44112121bd47c04c1a82e5b",
@@ -1370,7 +1370,7 @@
     "client/runtime/motion/transport.ts": "8fe7eee747a7e15bf40ac0cfeb36b85e64ff8f3472c2db9868789f5c1c16ac10",
     "client/runtime/scene3d/animation-graph.ts": "8b13b2fdc936b2dc835e33d8ffea4432fa50123184606b6f40d9eff385442e0e",
     "client/runtime/scene3d/animation-rig.ts": "5d39f7e6c074ab12d67d60dd2933969bb26ca0b0242dfec265c3e1bba3eb4f96",
-    "client/runtime/scene3d/animation.ts": "b54e47dd74d6b772ec00e9d47e6e44c05abc19228b7335cdfe6fa75c903ccaa7",
+    "client/runtime/scene3d/animation.ts": "6280ed2a0156a61fe2d4134dbbc8bc213e53c23a4328f687aaed7b661ff72dd8",
     "client/runtime/scene3d/asset-ext.ts": "7cc08aace03b4d5414580d5baeda83546fce2886008c8482dc85163e83091a6c",
     "client/runtime/scene3d/asset-meshopt.ts": "f1cd3a01f5e7bdc68feff0f62c5181bfe08920f6764ae162694db788b5444b4d",
     "client/runtime/scene3d/bvh-refit.ts": "31eaba38fcf41b5d447f8f4c85063b80ce755f94b1b9ee6ee41926d079859ac8",

@@ -106,6 +106,8 @@
 
 ### Fixed
 
+- **Crowds on pages that load `bootstrap.js` (`client/runtime/scene3d`):**
+  - An animated `InstancedGLBMesh` draws as one batch per body part there and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour. Pages that load features as separate files were not affected.
 - **Damaged compressed data (`scene`):**
   - `scene.DecompressFloat64Array` checks how much data a chunk holds before it reserves memory. Before, two bytes that claimed 134 million values reserved 1 GB on a server and ended a WebAssembly program.
 - **Blank expressions on server pages (`route`, `internal/exprmethod`):**
