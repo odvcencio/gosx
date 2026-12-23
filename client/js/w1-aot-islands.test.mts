@@ -262,6 +262,16 @@ function setupDirectContext(wasmRoutes, options) {
   return { env, fetchedUrls, streamingUrls };
 }
 
+// WebAssembly compiles on a thread of its own, so a busy machine can need more
+// turns than flushAsyncWork gives it.
+async function hydrated(host: any) {
+  const end = Date.now() + 10_000;
+  while (host.getAttribute("data-gosx-hydrate-state") !== "hydrated" && Date.now() < end) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  await harness.flushAsyncWork();
+}
+
 test("compiled Counter AOT module is < 5 KiB brotli and streams via bootstrap without core.wasm or wasm_exec.js", async () => {
   const { wasmBytes, brotliBytes, meta } = compileCounterAOTFixture();
   assert.ok(wasmBytes.length > 0, "expected non-empty AOT WASM bytes");
@@ -298,7 +308,7 @@ test("compiled Counter AOT module is < 5 KiB brotli and streams via bootstrap wi
   const { fetchedUrls, streamingUrls } = installStreamingEnv(env, { [wasmURL]: wasmBytes });
 
   harness.runScript(freshBootstrapSource(), env.context, "bootstrap.js");
-  await harness.flushAsyncWork();
+  await hydrated(host);
 
   assert.deepEqual(fetchedUrls, [wasmURL]);
   assert.deepEqual(streamingUrls, [wasmURL]);
@@ -371,7 +381,7 @@ test("resumable data-gosx-hydrate=\"interaction\" defers AOT streaming until fir
   assert.equal(span.textContent, "10");
 
   await host.dispatchEvent({ type: "click", target: button });
-  await harness.flushAsyncWork();
+  await hydrated(host);
 
   assert.deepEqual(fetchedUrls, [wasmURL]);
   assert.deepEqual(streamingUrls, [wasmURL]);
@@ -401,7 +411,7 @@ test("resumable data-gosx-hydrate=\"<url>\" hydrates eagerly without manifest en
   const { fetchedUrls, streamingUrls } = installStreamingEnv(env, { [wasmURL]: wasmBytes });
 
   harness.runScript(freshBootstrapSource(), env.context, "bootstrap.js");
-  await harness.flushAsyncWork();
+  await hydrated(host);
 
   assert.deepEqual(fetchedUrls, [wasmURL]);
   assert.deepEqual(streamingUrls, [wasmURL]);
