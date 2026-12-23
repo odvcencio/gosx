@@ -184,7 +184,7 @@ func Page() Node {
 		</p>
 		<h2 id="legacy-components">Legacy components (deprecated)</h2>
 		<p>
-			This section is a migration note, not something to write in new code. The Go-function spelling still compiles, checks, and renders, so existing source keeps working. It is also today's only route form when a loader exposes the dynamic
+			This section is a migration note, not something to write in new code. The Go-function spelling still renders when its body is only one return of markup; keep such source. It is also today's only route form when a loader exposes the dynamic
 			<span class="inline-code">data</span>
 			binding.
 		</p>
@@ -220,7 +220,7 @@ func Page() Node {
 		</p>
 		<CodeBlock lang="gosx" source={data.legacySample} />
 		<p>
-			Legacy bodies can declare locals and use the established
+			Legacy bodies cannot declare locals. They use the established
 			<span class="inline-code">Each</span>
 			,
 			<span class="inline-code">If</span>

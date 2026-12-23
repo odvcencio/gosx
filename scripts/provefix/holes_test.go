@@ -360,12 +360,15 @@ func TestFixTitles(t *testing.T) {
 		done, _, _ := gate(ev)
 		return !done
 	}
-	for _, title := range []string{"Fixes #12: Add subtracts", "Fixed Add", "Bug fix: x", "bugfix(sum): x", "hotfix: x", "[fix] Add", "fix(a)!: b", "(bug-fix) b"} {
+	for _, title := range []string{"Fixes #12: Add subtracts", "Fixed Add", "Bug fix: x", "bugfix(sum): x", "hotfix: x", "[fix] Add", "fix(a)!: b", "(bug-fix) b",
+		"fix(route): x", "Fixed crash in x", "fix: x", "bugfix: x", "Fix",
+		"fix: stop fixed timestep drift"} {
 		if !ask(title) {
 			t.Errorf("%q names a fix", title)
 		}
 	}
-	for _, title := range []string{"add: fixtures", "fixture: refresh", "prefix routes", "update(deps): x"} {
+	for _, title := range []string{"add: fixtures", "fixture: refresh", "prefix routes", "update(deps): x",
+		"Fixed timestep loop for physics", "Fixed time step for rooms", "Fixed-point maths for netplay", "fix-ups for route"} {
 		if ask(title) {
 			t.Errorf("%q does not name a fix", title)
 		}

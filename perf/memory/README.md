@@ -17,7 +17,9 @@ Each trial gets a fresh browser context with the profile's viewport, pixel ratio
 
 ## What the numbers mean
 
-- JS settled is the last Chrome DevTools Protocol heap reading, 250 ms after the final operation. JS peak is the largest sampled used heap. The probe never forces garbage collection.
+- The probe forces a garbage collection after each heap reading. V8 collects on its own schedule, so without this the readings change from run to run.
+- JS peak is the largest sampled used heap. A reading holds live memory and the garbage left since the reading before it. Garbage of earlier interactions does not add up.
+- JS settled is the last heap reading. It is taken 250 ms after the final operation, after one more collection, so it holds live memory only. Garbage made during that wait is not counted.
 - WASM peak tracks observable linear memory, including imported and exported memory. It does not include inaccessible module-private allocations or separate worker heaps.
 - GPU initial is the first positive live allocation sample, or zero if the page made no tracked allocations. Peak includes allocations between samples. Estimates cover tracked WebGPU and WebGL2 resources. Driver overhead and video decoder residency are outside this measurement.
 - Combined peak uses the largest sum of JS, WASM and GPU bytes sampled together. Peaks at different times do not add together. Short spikes between observations can be missed.

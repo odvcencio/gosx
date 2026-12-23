@@ -1134,6 +1134,28 @@ test("Scene3D particle settings reach the particle systems", async () => {
   }
 });
 
+// A live update of the start value must not change an authored end value.
+test("Scene3D particles keep their end size and opacity through a live update", async () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  const api = env.context.__gosx_scene3d_api;
+  const cases: [string, object, object, unknown[]][] = [
+    ["authored size end", { size: 1, sizeEnd: 0.1 }, { size: 2 }, [2, 0.1, 1, 1]],
+    ["authored opacity end", { opacity: 1, opacityEnd: 0.2 }, { opacity: 0.8 }, [1, 1, 0.8, 0.2]],
+    ["unset ends follow the start", { size: 1, opacity: 1 }, { size: 2, opacity: 0.5 }, [2, 2, 0.5, 0.5]],
+    ["new ends", { size: 1, sizeEnd: 0.1, opacityEnd: 0.2 }, { sizeEnd: 0.3, opacityEnd: 0.4 }, [1, 0.3, 1, 0.4]],
+    ["unrelated change", { size: 1, sizeEnd: 0.1, opacityEnd: 0.2 }, { color: "#ff0000" }, [1, 0.1, 1, 0.2]],
+    ["CSS start values", { size: "var(--s)", opacity: "var(--o)" }, {}, ["var(--s)", "var(--s)", "var(--o)", "var(--o)"]],
+  ];
+  for (const [name, material, patch, want] of cases) {
+    const state = api.createSceneState({ scene: { computeParticles: [{ id: "p", count: 1, live: ["tick"], material }] } });
+    if (Object.keys(patch).length) assert.equal(api.sceneApplyLiveEvent(state, "tick", { material: patch }, true, 0), true, name);
+    const got = state.computeParticles.values().next().value.material;
+    assert.equal(JSON.stringify([got.size, got.sizeEnd, got.opacity, got.opacityEnd]), JSON.stringify(want), name);
+  }
+});
+
 // Each row is what the browser makes of a value Go sends, or leaves out.
 test("Scene3D normalizers keep authored numbers and fill only unset ones", async () => {
   const env = createContext({});
