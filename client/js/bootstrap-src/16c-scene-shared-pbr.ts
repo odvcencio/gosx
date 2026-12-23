@@ -1719,7 +1719,7 @@ return rad;
   function sceneTransmissionEffects(effects, environment, bundle) {
     if (bundle && !(effects.length && sceneDrawsLight(bundle)) || effects.some(e => e.enabled !== false && (e.kind === "toneMapping" || e.kind === "customPost" || (e.kind === "atmosphere" && e.agx)))) return effects;
     var env = environment || {}, at = effects.length;
-    while (at > 0 && (["fxaa", "smaa", "sharpen"].includes(effects[at - 1].kind) || effects[at - 1].grain)) at--;
+    while (at > 0 && (["fxaa", "smaa", "sharpen", "vignette"].includes(effects[at - 1].kind) || effects[at - 1].grain)) at--;
     return effects.slice(0, at).concat({ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1), implicit: true }, effects.slice(at));
   }
 

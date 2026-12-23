@@ -422,7 +422,8 @@ test("a chain without a color conversion gets the environment's curve before its
  }
  assert.deepEqual(kinds([],null),["aces 1"]);
  assert.deepEqual(kinds([{kind:"bloom"},{kind:"colorGrade"}]),["bloom","colorGrade","reinhard 2"]);
- assert.deepEqual(kinds([{kind:"taa"},{kind:"vignette"},{kind:"atmosphere",grain:0.02},{kind:"fxaa"},{kind:"sharpen"}]),["taa","vignette","reinhard 2","atmosphere","fxaa","sharpen"]);
+ assert.deepEqual(kinds([{kind:"taa"},{kind:"vignette"},{kind:"atmosphere",grain:0.02},{kind:"fxaa"},{kind:"sharpen"}]),["taa","reinhard 2","vignette","atmosphere","fxaa","sharpen"]);
+ assert.deepEqual(kinds([{kind:"vignette"},{kind:"bloom"}]),["vignette","bloom","reinhard 2"]);
  assert.deepEqual(kinds([{kind:"smaa"},{kind:"bloom"}]),["smaa","bloom","reinhard 2"],"an effect on light stays before the conversion");
  assert.deepEqual(kinds([{kind:"toneMapping",enabled:false},{kind:"bloom"}]),["toneMapping","bloom","reinhard 2"]);
  for(const own of [{kind:"toneMapping",mode:"aces"},{kind:"atmosphere",agx:true},{kind:"customPost"}]) {

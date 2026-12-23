@@ -963,8 +963,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "bed1d5ec795f325cb39ba3e9d9b27cb149e1cb534344d4410f7ffeb3810fa3a3",
-      "size": 637597,
+      "sha256": "74d446fec97adc1a824a30350058a00a2c02fb666fca0161195d2b64eb507cc9",
+      "size": 637608,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1042,8 +1042,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "c6575021769d5b944cb60b4832f79956a47742bbda767cdb1a979b1298722589",
-      "size": 2619403,
+      "sha256": "305901cf032444f46e849b3e033264b6040a774a83d4bc66ab6b5f9f566009cd",
+      "size": 2619414,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1251,7 +1251,7 @@
     "client/js/bootstrap-src/15c-scene-backend-registry.ts": "b9e38c986240a737c2d4a2c15f98f932fb5910ffdac142a74cc831f94fdc9fb1",
     "client/js/bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts": "8476faf658ca4fcee4a7908ec370687219c5bb383e5e5e96086f562359208a9b",
     "client/js/bootstrap-src/16b-scene-hdr.ts": "3cf59c32a00ae1e24074a22f289f39082a80baa2e1643f0eef24d8c93a2e7db0",
-    "client/js/bootstrap-src/16c-scene-shared-pbr.ts": "34b8901e1212a47105f9b3876303d4d235c832c79dc26ace39735107d6608d2c",
+    "client/js/bootstrap-src/16c-scene-shared-pbr.ts": "3a17e9ee4c9e8e2acdafc2390b94bfd40ef7ddd83bff06736cca29cff35eae50",
     "client/js/bootstrap-src/16c1-scene-detail.ts": "78b1ce66d3260c37e850d8c0592b073cc5a49ffdc97d5b93129952d70fc9eaaa",
     "client/js/bootstrap-src/16c2-scene-selena-lighting.ts": "abccaac382e5e281ab3b0a28e8b6245a4b90c24b7c5c9c0780a08f50c5d2cd6b",
     "client/js/bootstrap-src/16c3-scene-data-texture-shims.ts": "1b08fc79df43348a40d6bcbacf9c82fdde81cf2c678980dcc307f62d8ea375a7",

@@ -71,6 +71,19 @@ func TestScene3DPostEffectsKeepBrightness(t *testing.T) {
 			p.Environment.Exposure = 0.5
 			p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.ColorGrade{}}}
 		})})
+	white := func(p *scene.Props) { p.Background = "#ffffff" }
+	cases = append(cases, settingCase{name: "vignette-on-white", without: postWall(white),
+		with: postWall(func(p *scene.Props) {
+			white(p)
+			p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Vignette{Intensity: 0.6}}}
+		}),
+		check: func(without, with image.Image) error {
+			corner := image.Rect(4, 4, 40, 30)
+			if a, b := meanLight(without, corner), meanLight(with, corner); b > a-10 {
+				return fmt.Errorf("the white corner has light %.0f without the vignette and %.0f with it", a, b)
+			}
+			return nil
+		}})
 	runSettingCases(t, cases)
 }
 

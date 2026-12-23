@@ -250,7 +250,7 @@ test("suppression draws fewer post passes than the survival frame whenever it ta
 test("suppression with no tone mapping does not replace a vignette with the fallback's FXAA", async () => {
   const fallback = await mountScene([{kind: "vignette"}]);
   const survival = await renderOneFrame(fallback);
-  assert.deepEqual(survival.post, ["vignette", "tone"], "the renderer adds the tone mapping the chain leaves out");
+  assert.deepEqual(survival.post, ["tone", "vignette"], "the renderer adds the tone mapping the chain leaves out");
   await missFrames(fallback, 60);
   assert.equal(attr(fallback, "quality-postfx-suppressed"), "false", "FXAA alone would read nine texels where the vignette reads one");
   assert.deepEqual((await renderOneFrame(fallback)).post, survival.post);
@@ -408,7 +408,7 @@ test("suppression counts the haze pass that stays, which gives a canvas with its
   const balanced = {capabilityTier: "balanced", msaaSamples: 4};
   const hazy = await mountScene([E("vignette")], balanced, {...PHYSICAL_SKY, haze: {density: 0.002, heightFalloff: 0.04, sunScatter: 0.25}});
   const survival = await renderOneFrame(hazy);
-  assert.ok(survival.post.includes("atmosphere") && survival.post.slice(-2).join() === "vignette,tone", `the haze pass runs before the vignette, and tone mapping last: ${survival.post}`);
+  assert.ok(survival.post.includes("atmosphere") && survival.post.slice(-2).join() === "tone,vignette", `the haze pass runs before the added tone mapping, and the vignette last: ${survival.post}`);
   const revision = attr(hazy, "quality-revision");
   await missFrames(hazy, 60);
   assert.equal(attr(hazy, "quality-postfx-suppressed"), "false", "FXAA after the haze pass costs more than the vignette");
