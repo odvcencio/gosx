@@ -43,7 +43,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package of the root module builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
 | `wire-gates` | `wire-gate` (and `node perf/memory/run.mts --software`) | The wire-size budgets for pages and runtime chunks, and the page memory limits over repeated mounts. |
 | `scene3d-v1-browser-renderer-proof`, `scene3d-v1-adapter-proof` | none (inline steps) | The Scene3D v1 contract in [scene3d-v1-support.md](scene3d-v1-support.md) holds in a real browser renderer and in the adapters. |
-| `browser-tests`, `-b`, `-c`, `-d` (ready pull requests that touch browser paths, and pushes) | `test-e2e E2E_SHARD=0\|1\|2\|3`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
+| `browser-tests`, `-b`, `-c`, `-d`, `-e` (ready pull requests that touch browser paths, and pushes) | `test-e2e E2E_SHARD=0\|1\|2\|3\|4`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
 | `water-webgpu-certification` | none (runs `go test -tags e2e -run TestWater ./e2e`) | Water renders on a hardware WebGPU runner. Runs only when the repository sets `WATER_WEBGPU_RUNNER`. |
 | `test` | none | The aggregate that branch protection requires. It passes when every job above has passed, or was skipped because it does not apply to the change. |
 

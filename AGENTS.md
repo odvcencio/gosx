@@ -63,7 +63,7 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | WebAssembly size and heap | `make wasm-size-budget wasm-heap-gate` | The same WebAssembly paths. Needs TinyGo. |
 | Production water page | `make test-water-prod` | The same WebAssembly paths. |
 | Network budgets | `make wire-gate` | Ready: browser runtime, WebAssembly, `route`, `router`, `session`, `auth`, `scene`, `examples`. Needs TinyGo and Binaryen. |
-| Browser tests | `GOSX_REQUIRE_CHROME=1 make test-e2e E2E_SHARD=0`, then `1`, `2` and `3` | Ready: the Scene3D and host runtimes, the bundle builder, `scene`, `e2e`, `island`, `hydrate`. Needs Chrome and TinyGo; without the variable a missing Chrome is a skip. |
+| Browser tests | `GOSX_REQUIRE_CHROME=1 make test-e2e E2E_SHARD=0`, then `1` to `4` | Ready: the Scene3D and host runtimes, the bundle builder, `scene`, `e2e`, `island`, `hydrate`. Needs Chrome and TinyGo; without the variable a missing Chrome is a skip. |
 | Perf driver and budgets | `make test-perf-browser perf-budget-ci` | The same paths. Needs Chrome. |
 | Page memory probe | `node --test perf/memory/*.test.mts` | With network budgets. CI also runs `perf/memory/run.mts` with a pinned Chromium. |
 | First-app tutorial and docs site | `go test -tags docs_tutorial -run '^TestFirstAppTutorialBuildsAndServesEveryStep$' -timeout 40m ./examples/gosx-docs`, then `make build-cli && ./gosx build --dev ./examples/gosx-docs` | Ready for review. Needs TinyGo. |
