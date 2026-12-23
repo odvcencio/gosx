@@ -237,6 +237,25 @@ jobs:
       - name: Exported Go API gate
         run: make test-api
 
+  # The counts of work that the server, realtime and editor benchmarks do may
+  # not grow by more than 2% over perf/bench/ledger.json, and the ledger may not
+  # be loosened against main's without a reason.
+  counters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The ledger is compared with origin/main's.
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Counter ledger
+        run: make test-counters
+
   # commits-build and prove-fix judge a pull request's own commits. On a push
   # or manual run they start and do nothing, so that `test` never has to accept
   # a skip from them. Both check out the merge commit, so that a branch older
@@ -1496,6 +1515,7 @@ jobs:
       - static-analysis
       - dependencies
       - api-gate
+      - counters
       - commits-build
       - prove-fix
       - go-tests
@@ -1533,6 +1553,7 @@ jobs:
           STATIC_ANALYSIS_RESULT: ${{ needs.static-analysis.result }}
           DEPENDENCIES_RESULT: ${{ needs.dependencies.result }}
           API_GATE_RESULT: ${{ needs.api-gate.result }}
+          COUNTERS_RESULT: ${{ needs.counters.result }}
           COMMITS_BUILD_RESULT: ${{ needs.commits-build.result }}
           PROVE_FIX_RESULT: ${{ needs.prove-fix.result }}
           GO_TESTS_RESULT: ${{ needs.go-tests.result }}
@@ -1582,6 +1603,7 @@ jobs:
             "static-analysis=$STATIC_ANALYSIS_RESULT" \
             "dependencies=$DEPENDENCIES_RESULT" \
             "api-gate=$API_GATE_RESULT" \
+            "counters=$COUNTERS_RESULT" \
             "commits-build=$COMMITS_BUILD_RESULT" \
             "prove-fix=$PROVE_FIX_RESULT" \
             "go-tests=$GO_TESTS_RESULT" \

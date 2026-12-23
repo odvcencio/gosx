@@ -78,7 +78,7 @@ The workflow is `.github/workflows/ci.yml`. [docs/ci-gates.md](docs/ci-gates.md)
 
 | Pull request | What runs |
 |---|---|
-| Draft | Release gate, Go unit tests and linters, static analysis (`static-analysis`), the dependency check (`dependencies`) and the exported API check (`api-gate`). Also, when your paths need them: fuzz and desktop tests, Node tests and shader checks. |
+| Draft | Release gate, Go unit tests and linters, static analysis (`static-analysis`), the dependency check (`dependencies`) and the exported API check (`api-gate`) and the work counts (`counters`). Also, when your paths need them: fuzz and desktop tests, Node tests and shader checks. |
 | Ready for review | The draft jobs, plus a build of every commit (`commits-build`), the proof for a `fix` (`prove-fix`), the `gosx` command tests and race tests. Also, when your paths need them: WebAssembly, network budgets, browser tests, 3D renderer checks, macOS desktop and nested modules. |
 
 `prove-fix` needs a test that fails on the base commit and passes with your change. A test of a function that does not exist on the base does not count: test the bug through what the base already has. If no such test is possible, add the line `No regression test: <reason>` to the text and ask a maintainer to add the label `no-regression-test` and re-run the job. If you rename a pull request to `fix: ...` after the run, ask a maintainer to re-run it, or push a commit.

@@ -105,6 +105,7 @@ var gateLines = map[string]map[string][]string{
 		"static-analysis": {`make test-static STATIC_BASE="${{ github.event.pull_request.base.sha }}"`},
 		"dependencies":    {"make test-deps DEPGATE_BASE='HEAD^1'"},
 		"api-gate":        {"make test-api"},
+		"counters":        {"make test-counters"},
 		"commits-build":   {"make test-pr-gates", `make check-commits-build BASE="origin/$BASE_REF" HEAD="$HEAD_SHA"`},
 		"prove-fix":       {`go run ./scripts/provefix -event "$RUNNER_TEMP/pull_request.json" -base "origin/$BASE_REF" -head "$HEAD_SHA"`},
 		"go-tests":        {"make fmt-check", "make lint-deterministic", "make verify-danmuji", "make test-ci-partitions", "make test-unit"},
@@ -212,7 +213,7 @@ func TestPullRequestGatesInCI(t *testing.T) {
 	w := loadAggregate(t)
 	// Cheap gates have no condition, so drafts and pushes run them and a skip
 	// is never a pass.
-	for _, job := range []string{"static-analysis", "dependencies", "api-gate"} {
+	for _, job := range []string{"static-analysis", "dependencies", "api-gate", "counters"} {
 		if got := w.Jobs[job].If; got != "" {
 			t.Errorf("job %s must run on every event; it has if: %s", job, got)
 		}

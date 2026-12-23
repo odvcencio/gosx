@@ -43,6 +43,7 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | Exported API | `make test-api` | Every pull request (job `api-gate`): compares the exported Go API with the last release. Needs full history and `git fetch --tags` from the main repository. |
 | Static analysis | `make test-static` | Every pull request (job `static-analysis`). After fixing an old finding, run `make test-static-update`. |
 | Dependencies | `make test-deps` | Every pull request (job `dependencies`): checks dependencies, including known vulnerabilities. |
+| Work counts | `make test-counters` | Every pull request (job `counters`). The ledger holds Linux numbers. |
 | Proof of a fix | `make prove-fix BASE=origin/main` | Ready for review (job `prove-fix`), when the title says it is a fix: a test must fail on the base commit and pass with the fix. |
 | Every commit builds | `make check-commits-build BASE=origin/main` | Ready for review (job `commits-build`). |
 | Pull request gate tests | `make test-pr-gates` | Changes to `scripts/provefix`, `scripts/prtext` or `scripts/check-commits-build.sh`. |
