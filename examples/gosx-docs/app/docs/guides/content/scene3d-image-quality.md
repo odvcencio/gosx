@@ -330,8 +330,10 @@ PostFX: scene.PostFX{
 A still scene keeps drawing for 40 frames after each change, about two thirds of
 a second at 60 frames per second, because TAA needs several shifted frames for
 its picture. The last 32 count equally, so the picture is smooth and ends the
-same every time. Then the scene stops drawing until the next change. With
-`Upscale` and TAAU the scene draws the same frames, but keeps the usual blend.
+same every time. A slow device draws fewer: it stops at the first multiple of 8
+frames after two seconds, and after four seconds in any case. Then the scene stops
+drawing until the next change. With `Upscale` and TAAU the scene draws the same
+frames, but keeps the usual blend.
 
 History resets when the camera cuts (a jump of more than 2 world units or a
 turn of more than 60 degrees in one frame), when the field of view changes,

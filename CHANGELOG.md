@@ -117,7 +117,7 @@
   - `GTAO`, `SSR` and `WBOIT` draw on WebGL2 too, and `SSAO` there is the same horizon-based occlusion as on WebGPU. Its `Slices`, `Steps`, `Falloff`, `IndirectStrength` and `BilateralBlur` work on both.
   - `GTAO` no longer darkens open flat surfaces. `SSR` on WebGPU reflects in the right direction, without stripes and at the `Intensity` you set, so it is easier to see than before.
   - `GodRays` without a physical sky come from the first directional light. `TAA` stays on in WebGL2 scenes that draw lines.
-  - `TAA` finishes its picture in a still scene: the scene draws 40 more frames after each change and averages the last 32. Before, it stopped after one frame and could keep the FXAA picture.
+  - `TAA` finishes its picture in a still scene: the scene draws 40 more frames after each change and averages the last 32. A slow device stops earlier, four seconds after the change at the latest. Before, it stopped after one frame and could keep the FXAA picture.
   - Adaptive quality counts every costly effect, so a slow device can drop more of them than before.
   - The flagship preset draws lens glare instead of `Bloom` when its optics are on.
   - WebGL2 scenes that use these effects load one more file, `bootstrap-feature-scene3d-screen-fx.js`.
