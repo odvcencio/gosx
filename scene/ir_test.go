@@ -11,8 +11,12 @@ const canonicalIRGolden = `{
   "version": 1,
   "camera": {
     "kind": "perspective",
+    "x": 0,
     "y": 1.5,
     "z": 6,
+    "rotationX": 0,
+    "rotationY": 0,
+    "rotationZ": 0,
     "fov": 60,
     "near": 0.1,
     "far": 128

@@ -152,6 +152,7 @@ declare var sceneClamp: any;
 declare var sceneCloneHydrationModel: any;
 declare var sceneColorRGBA: any;
 declare function scenePackProbeSH(out: Float32Array | undefined, lights: any[], count: number, physical: boolean): Float32Array | undefined;
+declare function sceneEnvironmentSH(lights: any[], count: number, physical: boolean, environment: any): Float32Array;
 declare function sceneReliefBindings(mat: any, base: any[], hasAO: boolean): any;
 declare var sceneDragMatchesActivePointer: any;
 declare var sceneEulerMatrixInto: any;

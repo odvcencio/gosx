@@ -98,14 +98,18 @@ func (d MaterialTextureDescriptors) IsZero() bool {
 // transport contract only: carrying it does not claim that a renderer consumes
 // the products or that the IBL capability is available.
 type EnvironmentIBL struct {
-	SchemaVersion      int               `json:"schemaVersion,omitempty"`
-	Source             string            `json:"source,omitempty"`
-	Radiance           TextureDescriptor `json:"radiance,omitzero"`
-	Irradiance         TextureDescriptor `json:"irradiance,omitzero"`
-	BRDFLUT            TextureDescriptor `json:"brdfLUT,omitzero"`
-	BRDFModel          string            `json:"brdfModel,omitempty"`
-	RoughnessPerLevel  []float64         `json:"roughnessPerLevel,omitempty"`
-	SphericalHarmonics [][3]float64      `json:"sphericalHarmonics,omitempty"`
+	SchemaVersion     int               `json:"schemaVersion,omitempty"`
+	Source            string            `json:"source,omitempty"`
+	Radiance          TextureDescriptor `json:"radiance,omitzero"`
+	Irradiance        TextureDescriptor `json:"irradiance,omitzero"`
+	BRDFLUT           TextureDescriptor `json:"brdfLUT,omitzero"`
+	BRDFModel         string            `json:"brdfModel,omitempty"`
+	RoughnessPerLevel []float64         `json:"roughnessPerLevel,omitempty"`
+	// SphericalHarmonics are nine linear RGB coefficients of the environment's
+	// radiance, in the order of LightProbe.Coefficients. They light the scene's
+	// diffuse surfaces while no irradiance cube or environment map is drawn,
+	// scaled by EnvIntensity and turned by EnvRotation.
+	SphericalHarmonics [][3]float64 `json:"sphericalHarmonics,omitempty"`
 }
 
 // IsZero supports json:",omitzero" on environment records.

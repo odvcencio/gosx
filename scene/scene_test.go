@@ -1511,17 +1511,18 @@ func TestStandardMaterialSolidDefaultDoesNotRewriteOtherMaterialKinds(t *testing
 	if len(ir.Objects) != 2 {
 		t.Fatalf("objects = %d, want 2", len(ir.Objects))
 	}
-	// The browser draws edge lines only when wireframe is omitted and there is
-	// no texture, so a custom shader needs an explicit false to run at all.
-	if flat := ir.Objects[0]; flat.Wireframe != nil {
-		t.Fatalf("flat wireframe = %#v, want historical omission", flat.Wireframe)
+	// The surface presets are solid; the browser draws edge lines only when
+	// wireframe is omitted and there is no texture, so a custom shader needs an
+	// explicit false to run at all.
+	if flat := ir.Objects[0]; flat.Wireframe == nil || *flat.Wireframe {
+		t.Fatalf("flat box wireframe = %#v, want false", flat.Wireframe)
 	}
 	if custom := ir.Objects[1]; custom.Wireframe == nil || *custom.Wireframe {
 		t.Fatalf("custom wireframe = %#v, want false", custom.Wireframe)
 	}
 	legacyFlat := legacyMaterial(FlatMaterial{Color: "#ffffff"})
-	if _, exists := legacyFlat["wireframe"]; exists {
-		t.Fatalf("flat material unexpectedly gained a wireframe default: %#v", legacyFlat)
+	if legacyFlat["wireframe"] != false {
+		t.Fatalf("flat material = %#v, want wireframe false", legacyFlat)
 	}
 	legacyCustom := legacyMaterial(CustomMaterial{StandardMaterial: StandardMaterial{Color: "#ffffff"}})
 	if legacyCustom["wireframe"] != false {

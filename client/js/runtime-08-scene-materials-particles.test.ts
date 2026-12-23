@@ -1133,3 +1133,54 @@ test("Scene3D particle settings reach the particle systems", async () => {
     assert.equal(said.filter((line) => line.includes(word)).length, 1, word + " in " + said.join(" | "));
   }
 });
+
+// Each row is what the browser makes of a value Go sends, or leaves out.
+test("Scene3D normalizers keep authored numbers and fill only unset ones", async () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  const api = env.context.__gosx_scene3d_api;
+  const zero = 1e-30;
+  const light = (fields: object) => api.normalizeSceneLight({ kind: "directional", ...fields }, 0, null);
+  const scene = (fields: object) => api.createSceneState({ scene: fields });
+  const particles = (material: object, forces: object[] = []) => scene({ computeParticles: [{ id: "p", count: 1, material, forces }] }).computeParticles.values().next().value;
+  const water = (fields: object) => {
+    const w = scene({ waterSystems: [{ id: "w", ...fields }] }).waterSystems.values().next().value;
+    return [w.lightDirectionX, w.lightDirectionY, w.lightDirectionZ];
+  };
+  const fade = particles({ size: 0.04, opacity: 0.5 }).material;
+  const out = particles({ size: 0.04, sizeEnd: zero, opacityEnd: zero }).material;
+  const down = particles({}, [{ kind: "gravity", strength: 1 }, { kind: "wind", strength: 1 }, { kind: "gravity", strength: 1, x: 1 }]).forces;
+  const surroundings = api.normalizeSceneEnvironment({ ambientIntensity: 10, skyIntensity: 9, groundIntensity: 7, envIntensity: 20, exposure: 9 }, null);
+  const label = api.normalizeSceneLabel({ text: "t", offsetY: zero, anchorX: zero, anchorY: zero }, 0, null);
+  const sprite = api.normalizeSceneSprite({ src: "/s.png", opacity: zero, anchorX: zero, anchorY: zero }, 0, null);
+  const html = api.normalizeSceneHTML({ html: "x", opacity: zero, anchorX: zero, anchorY: zero }, 0, null);
+  const rows: [string, unknown, unknown][] = [
+    ["intensity above 6", light({ intensity: 80 }).intensity, 80],
+    ["intensity Zero", light({ intensity: zero }).intensity, zero],
+    ["light range above 256", light({ kind: "point", range: 900 }).range, 900],
+    ["unset shadow size and bias", [light({ castShadow: true }).shadowSize, light({ castShadow: true }).shadowBias], [0, 0.005]],
+    ["authored shadow size and bias", [light({ castShadow: true, shadowSize: 512, shadowBias: zero }).shadowSize, light({ shadowBias: zero }).shadowBias], [512, zero]],
+    ["no shadow", light({}).shadowSize, 0],
+    ["environment strengths", [surroundings.ambientIntensity, surroundings.skyIntensity, surroundings.groundIntensity, surroundings.envIntensity, surroundings.exposure], [10, 9, 7, 20, 9]],
+    ["unset particle end values", [fade.sizeEnd, fade.opacityEnd], [0.04, 0.5]],
+    ["particle end values Zero", [out.sizeEnd, out.opacityEnd], [zero, zero]],
+    ["gravity direction", down.map((f: { x: number; y: number; z: number }) => [f.x, f.y, f.z]), [[0, -1, 0], [0, 0, 0], [1, 0, 0]]],
+    ["water light from above", water({ lightDirectionY: 1 }), [0, 1, 0]],
+    ["water light unset", water({}), [2, 3, -1]],
+    ["label at its top left", [label.offsetY, label.anchorX, label.anchorY], [zero, zero, zero]],
+    ["invisible sprite", [sprite.opacity, sprite.anchorX, sprite.anchorY], [zero, zero, zero]],
+    ["invisible HTML", [html.opacity, html.anchorX, html.anchorY], [zero, zero, zero]],
+    ["mirror-smooth material", api.normalizeSceneObject({ kind: "cube", roughness: zero }, 0, null).roughness, zero],
+  ];
+  const unlit = (fields: object) => api.normalizeSceneObject({ kind: "cube", ...fields }, 0, null).unlit;
+  const instances = scene({ instancedMeshes: [{ id: "i", count: 1, kind: "cube", materialKind: "flat" }] }).instancedMeshes;
+  rows.push(
+    ["unset bias of a spot and a point light", ["spot", "point"].map(kind => light({ kind, castShadow: true }).shadowBias), [0.00002, 0.005]],
+    ["authored spot bias", light({ kind: "spot", shadowBias: 0.002 }).shadowBias, 0.002],
+    ["flat material is unlit", [unlit({ materialKind: "flat" }), [...instances.values()][0].unlit], [true, true]],
+    ["no material, and flat asked to be lit", [unlit({}), unlit({ materialKind: "flat", unlit: false })], [false, false]],
+    ["image lighting without products", api.normalizeSceneEnvironment({ ibl: {} }, null).ibl, null],
+  );
+  for (const [name, got, want] of rows) assert.equal(JSON.stringify(got), JSON.stringify(want), name);
+});

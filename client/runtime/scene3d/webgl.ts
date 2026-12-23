@@ -7953,8 +7953,15 @@
       if (!skipCam && !u._hasFrameUBO) { gl.uniformMatrix4fv(u.viewMatrix, false, view); gl.uniformMatrix4fv(u.projectionMatrix, false, proj); gl.uniform3f(u.cameraPosition, _frameCam.x, _frameCam.y, _frameCam.z); }
       scenePBRUploadExposure(gl, u, bundle.environment, frameLinear);
       scenePBRUploadLights(gl, u, bundle.lights, bundle.environment, _frameLightsHash);
-      scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices);
+      scenePBRUploadEnvironmentMap(gl, u, bundle.environment, textureCache, shadowSlots, shadowLightIndices); scenePBRUploadEnvironmentSH(gl, u, bundle.lights, bundle.environment);
       const shadowLights = sceneWebGLShadowLights(bundle); scenePBRUploadShadowUniforms(gl, u, shadowSlots, shadowLightIndices, shadowLights, bundle.environment, textureCache); sceneWebGLUploadAreaLights(gl, u, bundle.environment, shadowLightIndices, shadowLights);
+    }
+    // The upload finds out which environment images have arrived, so it comes
+    // before the frame block that reports them: a still scene has no next frame.
+    function uploadMeshFrame(bundle: any, view: Float32Array, proj: Float32Array, hasMeshes: boolean) {
+      if (!hasMeshes && !uniforms._uboEnv && !bundle.environment?.ibl && !bundle.environment?.envMap) return;
+      gl.useProgram(program);
+      uploadSceneFrameTo(uniforms, bundle, view, proj, true);
     }
 
     function render(bundle: any, viewport: any, frameMeta: any) {
@@ -8106,7 +8113,7 @@
             requestedCascades: isSpot
               ? 1
               : Math.max(1, Math.min(4, (light.shadowCascades | 0) || 1)),
-            requestedSize: Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 1024))),
+            requestedSize: Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 256))),
           });
         }
 
@@ -8288,17 +8295,14 @@
       sceneSelenaFrameContextUpdate(cam, bundle, viewMatrix);
 
       const viewProjMatrix = sceneMat4Multiply(projMatrix, viewMatrix, scratchSelenaViewProjection);
+      uploadMeshFrame(bundle, viewMatrix, projMatrix, hasPBRData);
       // UBO synchronization also serves instanced, terrain, and crowd-only frames.
       bundle._gosxUBOFrameMeta = Object.assign({ exposure: uniforms._lastExposure, toneMapMode: uniforms._lastToneMapMode }, uniforms._uboEnv);
       sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear);
       sceneWebGLSafeSyncLightsUBO(gl, program, bundle.lights, bundle.environment);
       // Only activate PBR mesh program if there are mesh objects to draw.
       if (hasPBRData) {
-      gl.useProgram(program);
       if (!uniforms._hasFrameUBO) { gl.uniformMatrix4fv(uniforms.viewMatrix, false, viewMatrix); gl.uniformMatrix4fv(uniforms.projectionMatrix, false, projMatrix); gl.uniform3f(uniforms.cameraPosition, cam.x, cam.y, cam.z); }
-      uploadSceneFrameTo(uniforms, bundle, viewMatrix, projMatrix, true);
-
-      // Draw opaque pass.
       applyBlendMode(gl, "opaque");
       applyDepthMode(gl, "opaque");
       drawPBRObjectList(drawList.opaque, bundle, materials, frameMeta?.frameRequest, true);
@@ -10326,4 +10330,14 @@
       }
     }
     return { temporalRequested, spatialRequested, motionRequested };
+  }
+  // Environment.IBL.SphericalHarmonics lights the scene while neither image
+  // lighting nor an environment map does. It shares the light probes' uniform.
+  function scenePBRUploadEnvironmentSH(gl: any, uniforms: any, lights: any, environment: any) {
+    const want = !uniforms._uboEnv?.hasIBL && !uniforms._uboEnv?.hasEnvMap && environment?.ibl?.sphericalHarmonics?.length >= 9;
+    if (uniforms.probeSH == null || (!want && !uniforms._envSH)) return;
+    uniforms._envSH = want;
+    const physical = String(environment?.lightModel || "").trim().toLowerCase() === "physical";
+    const count = Array.isArray(lights) ? Math.min(lights.length, 8) : 0;
+    gl.uniform4fv(uniforms.probeSH, sceneEnvironmentSH(lights, count, physical, want ? environment : null));
   }

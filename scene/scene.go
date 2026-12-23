@@ -46,6 +46,9 @@ type Euler struct {
 
 // PerspectiveCamera describes the current Scene3D camera contract.
 type PerspectiveCamera struct {
+	// Position is where the camera stands. A mounted camera without a position
+	// (all three zero) stands at Z 6; for one at the origin set Z to
+	// scene.Zero.
 	Position     Vector3
 	Rotation     Euler
 	FOV          float64
@@ -64,7 +67,9 @@ type PerspectiveCamera struct {
 // OrthographicCamera describes a non-perspective camera for CAD, editor, and
 // 2D-in-3D views. Left/Right/Top/Bottom are world-space view bounds before
 // Zoom. If all bounds are zero the runtime derives a 6-unit-tall view from the
-// current viewport aspect ratio.
+// current viewport aspect ratio. A Props.OrthographicCamera that is not nil
+// selects this camera, even with every field zero. As for PerspectiveCamera, a
+// mounted camera without a position stands at Z 6.
 type OrthographicCamera struct {
 	Position     Vector3
 	Rotation     Euler
@@ -80,7 +85,9 @@ type OrthographicCamera struct {
 
 // Environment describes scene-wide ambient, hemisphere, and image-based lighting.
 type Environment struct {
-	AmbientColor     string
+	AmbientColor string
+	// AmbientIntensity, SkyIntensity and GroundIntensity are the strengths of
+	// the three scene-wide lights, with no upper limit. Unset (0) is no light.
 	AmbientIntensity float64
 	SkyColor         string
 	SkyIntensity     float64
@@ -105,11 +112,13 @@ type Environment struct {
 	Terrain *Terrain
 	// Wind is the shared wind field vegetation sways under. See wind.go.
 	Wind *Wind
-	// EnvIntensity scales image-based lighting, 0..8 (default 1; scene.Zero
-	// turns it off).
+	// EnvIntensity scales image-based lighting, with no upper limit. Unset (0)
+	// means 1; scene.Zero switches it off.
 	EnvIntensity float64
 	EnvRotation  float64
-	Exposure     float64
+	// Exposure scales the picture before tone mapping, with no upper limit.
+	// Unset (0) means 1; scene.Zero is black.
+	Exposure float64
 	// AutoExposure adapts exposure to the scene's brightness over time. Nil
 	// keeps Exposure fixed. See exposure.go.
 	AutoExposure *AutoExposure
@@ -1038,42 +1047,44 @@ type WaterSystem struct {
 	Refraction                  bool
 	Paused                      bool
 	FollowCamera                bool
-	LightDirection              Vector3
-	ActiveObject                string
-	ObjectKind                  string
-	ObjectX                     float64
-	ObjectY                     float64
-	ObjectZ                     float64
-	ObjectPreviousSet           bool
-	ObjectPreviousX             float64
-	ObjectPreviousY             float64
-	ObjectPreviousZ             float64
-	ObjectRadius                float64
-	ObjectHalfSizeX             float64
-	ObjectHalfSizeY             float64
-	ObjectHalfSizeZ             float64
-	ObjectDriftX                float64
-	ObjectDriftY                float64
-	ObjectDriftZ                float64
-	ObjectBobAmplitude          float64
-	ObjectBobSpeed              float64
-	ObjectDisplacementScale     float64
-	ObjectDisplacementSpheres   []WaterDisplacementSphere
-	ObjectDisplacementEvents    []WaterObjectDisplacementEvent
-	ComputeBackend              string
-	MaterialBackend             string
-	ComputeSource               string
-	MaterialSource              string
-	ComputeSourceFiles          map[string]string
-	MaterialSourceFiles         map[string]string
-	SeedWGSL                    string
-	DropWGSL                    string
-	DisplacementWGSL            string
-	SimulationWGSL              string
-	NormalWGSL                  string
-	CausticsWGSL                string
-	PoolVertexWGSL              string
-	PoolFragmentWGSL            string
+	// LightDirection points from the water toward the light. The zero vector
+	// means (2, 3, -1).
+	LightDirection            Vector3
+	ActiveObject              string
+	ObjectKind                string
+	ObjectX                   float64
+	ObjectY                   float64
+	ObjectZ                   float64
+	ObjectPreviousSet         bool
+	ObjectPreviousX           float64
+	ObjectPreviousY           float64
+	ObjectPreviousZ           float64
+	ObjectRadius              float64
+	ObjectHalfSizeX           float64
+	ObjectHalfSizeY           float64
+	ObjectHalfSizeZ           float64
+	ObjectDriftX              float64
+	ObjectDriftY              float64
+	ObjectDriftZ              float64
+	ObjectBobAmplitude        float64
+	ObjectBobSpeed            float64
+	ObjectDisplacementScale   float64
+	ObjectDisplacementSpheres []WaterDisplacementSphere
+	ObjectDisplacementEvents  []WaterObjectDisplacementEvent
+	ComputeBackend            string
+	MaterialBackend           string
+	ComputeSource             string
+	MaterialSource            string
+	ComputeSourceFiles        map[string]string
+	MaterialSourceFiles       map[string]string
+	SeedWGSL                  string
+	DropWGSL                  string
+	DisplacementWGSL          string
+	SimulationWGSL            string
+	NormalWGSL                string
+	CausticsWGSL              string
+	PoolVertexWGSL            string
+	PoolFragmentWGSL          string
 	// PoolSelenaWGSL is the Selena-emitted combined vertex+fragment WGSL module
 	// for the pool render pass, compiled from the .selena source and consumed
 	// by the generic descriptor-driven Selena WebGPU render path. It is the
@@ -1254,18 +1265,22 @@ type ParticleForce struct {
 	// Kind is "gravity" (also the empty string), "wind", "turbulence", "orbit",
 	// "drag" or "radial"/"eject", or a kind registered in the browser. Another
 	// word acts as gravity and logs a warning.
-	Kind      string
-	Strength  float64
+	Kind     string
+	Strength float64
+	// Direction of the force, scaled by Strength. A "gravity" force without a
+	// direction pulls toward -Y.
 	Direction Vector3
 	// Frequency sets how fine the "turbulence" pattern is. Zero means 1.
 	Frequency float64
 }
 
 type ParticleMaterial struct {
-	Color       string
-	ColorEnd    string
-	Style       PointStyle
-	Size        float64
+	Color    string
+	ColorEnd string
+	Style    PointStyle
+	Size     float64
+	// SizeEnd and OpacityEnd are the values at the end of a particle's life.
+	// Unset (0) keeps Size and Opacity; scene.Zero fades to 0.
 	SizeEnd     float64
 	Opacity     float64
 	OpacityEnd  float64
@@ -1294,35 +1309,42 @@ type ParticleMaterial struct {
 
 // Label lowers into one legacy scene label.
 type Label struct {
-	ID          string
-	Target      string
-	Text        string
-	ClassName   string
-	Position    Vector3
-	Priority    float64
-	Shift       Vector3
-	DriftSpeed  float64
-	DriftPhase  float64
-	MaxWidth    float64
-	MaxLines    int
-	Overflow    string
-	Font        string
+	ID         string
+	Target     string
+	Text       string
+	ClassName  string
+	Position   Vector3
+	Priority   float64
+	Shift      Vector3
+	DriftSpeed float64
+	DriftPhase float64
+	// MaxWidth wraps the text, in CSS pixels, at least 48. Unset (0) means 180.
+	MaxWidth float64
+	MaxLines int
+	Overflow string
+	Font     string
+	// LineHeight is in CSS pixels, at least 12. Unset (0) means 18.
 	LineHeight  float64
 	Color       string
 	Background  string
 	BorderColor string
 	OffsetX     float64
-	OffsetY     float64
-	AnchorX     float64
-	AnchorY     float64
-	Collision   string
-	Occlude     bool
-	WhiteSpace  string
-	TextAlign   string
-	Transition  Transition
-	InState     *LabelProps
-	OutState    *LabelProps
-	Live        []string
+	// OffsetY moves the label down, in CSS pixels. Unset (0) means -14, just
+	// above the point; scene.Zero is no offset.
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the label that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5 and 1;
+	// scene.Zero asks for 0.
+	AnchorX    float64
+	AnchorY    float64
+	Collision  string
+	Occlude    bool
+	WhiteSpace string
+	TextAlign  string
+	Transition Transition
+	InState    *LabelProps
+	OutState   *LabelProps
+	Live       []string
 }
 
 // Sprite lowers into one projected image billboard overlay.
@@ -1339,9 +1361,13 @@ type Sprite struct {
 	Width      float64
 	Height     float64
 	Scale      float64
-	Opacity    float64
-	OffsetX    float64
-	OffsetY    float64
+	// Opacity runs from 0 to 1. Unset (0) means 1; scene.Zero hides it.
+	Opacity float64
+	OffsetX float64
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the box that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
+	// scene.Zero asks for 0.
 	AnchorX    float64
 	AnchorY    float64
 	Occlude    bool
@@ -1391,17 +1417,21 @@ type HTML struct {
 	// and then the plane starts in the XY plane facing +Z.
 	Rotation Euler
 	// Spin adds constant angular velocity in radians per second.
-	Spin          Euler
-	Priority      float64
-	Shift         Vector3
-	DriftSpeed    float64
-	DriftPhase    float64
-	Width         float64
-	Height        float64
-	Scale         float64
-	Opacity       float64
-	OffsetX       float64
-	OffsetY       float64
+	Spin       Euler
+	Priority   float64
+	Shift      Vector3
+	DriftSpeed float64
+	DriftPhase float64
+	Width      float64
+	Height     float64
+	Scale      float64
+	// Opacity runs from 0 to 1. Unset (0) means 1; scene.Zero hides it.
+	Opacity float64
+	OffsetX float64
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the box that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
+	// scene.Zero asks for 0.
 	AnchorX       float64
 	AnchorY       float64
 	Occlude       bool
@@ -1555,8 +1585,10 @@ type Decal struct {
 
 // AmbientLight adds untargeted scene illumination.
 type AmbientLight struct {
-	ID         string
-	Color      string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 0.28; scene.Zero switches the light off.
 	Intensity  float64
 	Transition Transition
 	InState    *LightProps
@@ -1566,12 +1598,18 @@ type AmbientLight struct {
 
 // DirectionalLight adds a directional scene light.
 type DirectionalLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Direction      Vector3
-	CastShadow     bool
-	ShadowBias     float64
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity  float64
+	Direction  Vector3
+	CastShadow bool
+	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
+	// 0.005; scene.Zero turns the offset off.
+	ShadowBias float64
+	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset
+	// (0) means 256, or 1024 in the shadow atlas (see Props.Shadows).
 	ShadowSize     int
 	ShadowCascades int
 	ShadowSoftness float64
@@ -1587,8 +1625,10 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID        string
-	Color     string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1.1; scene.Zero switches the light off.
 	Intensity float64
 	Position  Vector3
 	// Range is the distance at which the light fades out; 0 (the default) means
@@ -1617,8 +1657,10 @@ type PointLight struct {
 
 // SpotLight adds a positioned cone light with falloff.
 type SpotLight struct {
-	ID        string
-	Color     string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
 	Intensity float64
 	Position  Vector3
 	Direction Vector3
@@ -1631,9 +1673,14 @@ type SpotLight struct {
 	Range float64
 	// Decay is the exponent of the falloff with distance; 0 means 2, the inverse
 	// square law, and Zero keeps the light constant up to Range.
-	Decay          float64
-	CastShadow     bool
-	ShadowBias     float64
+	Decay      float64
+	CastShadow bool
+	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
+	// 0.00002; scene.Zero turns the offset off. This light's shadow depth is
+	// perspective, so an offset that suits a DirectionalLight loses the shadow.
+	ShadowBias float64
+	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset (0)
+	// means 256, or 512 in the shadow atlas (see Props.Shadows).
 	ShadowSize     int
 	ShadowSoftness float64
 	Transition     Transition
@@ -1647,19 +1694,23 @@ type HemisphereLight struct {
 	ID          string
 	SkyColor    string
 	GroundColor string
-	Intensity   float64
-	Transition  Transition
-	InState     *LightProps
-	OutState    *LightProps
-	Live        []string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity  float64
+	Transition Transition
+	InState    *LightProps
+	OutState   *LightProps
+	Live       []string
 }
 
 // RectAreaLight emits from one side, along Direction. WebGPU and WebGL2
 // integrate the rectangle for diffuse light and use fitted GGX tables for
 // isotropic highlights.
 type RectAreaLight struct {
-	ID        string
-	Color     string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1.4; scene.Zero switches the light off.
 	Intensity float64
 	Position  Vector3
 	Direction Vector3
@@ -1682,8 +1733,10 @@ type RectAreaLight struct {
 // Y, Z, X, XY, YZ, 3Z²-1, XZ and X²-Y². Omitted bands contribute zero.
 // Without coefficients, Color and Intensity supply a flat ambient term.
 type LightProbe struct {
-	ID           string
-	Color        string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 0.25; scene.Zero switches the light off.
 	Intensity    float64
 	Coefficients []Vector3
 	Transition   Transition
@@ -1987,9 +2040,12 @@ type MatteMaterial MaterialStyle
 
 // StandardMaterial is a PBR material using the roughness/metalness workflow.
 type StandardMaterial struct {
-	Detail                *Detail
-	Color                 string
-	Texture               string
+	Detail  *Detail
+	Color   string
+	Texture string
+	// Roughness runs from 0, a mirror, to 1, matte. Unset (0) means 0.5, or the
+	// imported value on Model.Material; scene.Zero asks for 0. Metalness,
+	// Clearcoat: unset is 0, or the imported value; scene.Zero asks for 0.
 	Roughness             float64
 	Metalness             float64
 	Clearcoat             float64
@@ -2729,15 +2785,7 @@ func (p Props) EngineConfig() engine.Config {
 
 func (c PerspectiveCamera) legacyProps() map[string]any {
 	out := map[string]any{}
-	if c.Position.X != 0 {
-		out["x"] = c.Position.X
-	}
-	if c.Position.Y != 0 {
-		out["y"] = c.Position.Y
-	}
-	if c.Position.Z != 0 {
-		out["z"] = c.Position.Z
-	}
+	setCameraPosition(out, c.Position)
 	if c.Rotation.X != 0 {
 		out["rotationX"] = c.Rotation.X
 	}
@@ -2771,15 +2819,7 @@ func (c PerspectiveCamera) isZero() bool {
 
 func (c OrthographicCamera) legacyProps() map[string]any {
 	out := map[string]any{"kind": "orthographic"}
-	if c.Position.X != 0 {
-		out["x"] = c.Position.X
-	}
-	if c.Position.Y != 0 {
-		out["y"] = c.Position.Y
-	}
-	if c.Position.Z != 0 {
-		out["z"] = c.Position.Z
-	}
+	setCameraPosition(out, c.Position)
 	if c.Rotation.X != 0 {
 		out["rotationX"] = c.Rotation.X
 	}
@@ -2816,12 +2856,16 @@ func (c OrthographicCamera) legacyProps() map[string]any {
 	return out
 }
 
-func (c OrthographicCamera) isZero() bool {
-	return c.Position == (Vector3{}) && c.Rotation == (Euler{}) && c.Left == 0 && c.Right == 0 && c.Top == 0 && c.Bottom == 0 && c.Zoom == 0 && c.Near == 0 && c.Far == 0 && c.TransitionMS == 0
+// setCameraPosition writes all three coordinates once one is set: a 0 beside
+// them is a place, not a gap for the browser to fill with its default distance.
+func setCameraPosition(out map[string]any, position Vector3) {
+	if position != (Vector3{}) {
+		out["x"], out["y"], out["z"] = position.X, position.Y, position.Z
+	}
 }
 
 func (p Props) cameraLegacyProps() map[string]any {
-	if p.OrthographicCamera != nil && !p.OrthographicCamera.isZero() {
+	if p.OrthographicCamera != nil {
 		return p.OrthographicCamera.legacyProps()
 	}
 	if !p.Camera.isZero() {
@@ -5568,9 +5612,20 @@ func applyMaterialStyleToObjectIR(record *ObjectIR, kind MaterialKind, style Mat
 	if style.RenderPass != "" {
 		record.RenderPass = string(style.RenderPass)
 	}
-	if style.Wireframe != nil {
-		record.Wireframe = style.Wireframe
+	record.Wireframe = styleWireframe(kind, style.Wireframe, record.Wireframe)
+}
+
+// styleWireframe makes the surface presets solid unless the author asks for
+// edges. Without the key the browser draws an untextured non-standard material
+// as edges, which is right only for the line materials.
+func styleWireframe(kind MaterialKind, asked, current *bool) *bool {
+	switch {
+	case asked != nil:
+		return asked
+	case kind == "line-basic" || kind == "line-dashed":
+		return current
 	}
+	return Bool(false)
 }
 
 // applyMaterialToPointsIR copies authored shader fields from a CustomMaterial
@@ -5769,7 +5824,7 @@ func legacySceneMaterial(kind MaterialKind, style MaterialStyle) map[string]any 
 	setNumericPtr(out, "emissive", style.Emissive)
 	setString(out, "blendMode", string(style.BlendMode))
 	setString(out, "renderPass", string(style.RenderPass))
-	setBool(out, "wireframe", style.Wireframe)
+	setBool(out, "wireframe", styleWireframe(kind, style.Wireframe, nil))
 	if len(out) == 0 {
 		return nil
 	}

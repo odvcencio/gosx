@@ -2870,7 +2870,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   // shadow-matrix arena slot, so no pass overwrites another's matrix.
   function renderLightShadowCascades(s: any, encoder: any, light: any, lightIndex: number, slot: number, rawLightMatrix: any, bounds: any, frame: any) { var uniformState = s.uniformState, drawState = s.drawState; drawState.terrainResources = s.terrainResources; drawState.terrainView = { camera: frame.camera, height: frame.height };
     var cascades = sceneWebGPUShadowCascadeCount(light, frame.camera);
-    var size = Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 1024)));
+    var size = Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 256)));
     // A directional light with static casters gets one more layer for them.
     var staticBounds = wgpuStaticShadowBounds(frame, light);
     // The authored memory cap covers every layer of the light, the static layer too.

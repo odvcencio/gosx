@@ -757,7 +757,7 @@
   function uploadLights(uniformState: any, gpuRes: any, device: any, lights: any, physical = false) {
     var lightArray = Array.isArray(lights) ? lights : [];
     ensureLightCapacity(uniformState, gpuRes, device, sceneWebGPULightCapacityFor(lightArray.length));
-    var count = Math.min(lightArray.length, uniformState._lightCapacity);
+    var count = Math.min(lightArray.length, uniformState._lightCapacity); uniformState._lights = lightArray;
     // Write lightCount into frame uniform buffer at byte offset 140.
     uniformState._lightCountBuf[0] = count;
     device.queue.writeBuffer(gpuRes.frameUniformBuffer, 140, uniformState._lightCountBuf);
@@ -896,7 +896,7 @@
     words[15] = ibl.active ? Math.max(1, ibl.diagnostics.radianceMipLevels | 0) : 0;
     words[16] = envMap.active ? 1 : 0;
     data[17] = wgpuEnvMapMaxLod(envMap);
-    words[18] = physical ? 1 : 0; words[19] = wgpuSyncEnvironmentProbes(uniformState, gpuRes, device, env.probes, ibl, encoder);
+    words[18] = physical ? 1 : 0; words[19] = wgpuSyncEnvironmentProbes(uniformState, gpuRes, device, env.probes, ibl, encoder); wgpuUploadEnvironmentSH(uniformState, gpuRes, device, env, !ibl.active && !envMap.active, physical);
     device.queue.writeBuffer(gpuRes.envUniformBuffer, 0, data);
   }
   // uploadShadowUniforms packs every slot's cascades (webgpu-shadows module).
@@ -3682,4 +3682,16 @@ function wgpuDropSpecular(source: string, systemID: any, reason: any): void {
   if (sceneSpecularBloomEffects.failed.has(source)) return;
   sceneSpecularBloomEffects.failed.add(source);
   console.warn("[gosx] ComputeParticle specular fragment failed for system '" + systemID + "'; drawing without specular bloom.", reason);
+}
+
+// Environment.IBL.SphericalHarmonics lights the scene while neither image
+// lighting nor an environment map does. It shares the light probes' words.
+function wgpuUploadEnvironmentSH(uniformState: any, gpuRes: any, device: any, env: any, bare: boolean, physical: boolean) {
+  const want = bare && env.ibl?.sphericalHarmonics?.length >= 9;
+  if (!want && !uniformState._envSH) return;
+  uniformState._envSH = want;
+  const sh = uniformState._probeSH ||= wgpuRetainFloatUpload(new Float32Array(28));
+  const lights = uniformState._lights || [];
+  sh.data.set(sceneEnvironmentSH(lights, Math.min(lights.length, uniformState._lightCapacity), physical, want ? env : null));
+  wgpuWriteChangedFloats(device, gpuRes.envUniformBuffer, sh, 28, SCENE_WEBGPU_PROBE_SH_OFFSET);
 }

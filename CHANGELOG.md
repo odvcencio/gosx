@@ -41,6 +41,12 @@
   - Point and spot lights without a `Range` have no limit. Before, the browser stopped them after 6.5 units. Set `Range: 6.5` for the old reach.
   - A ranged point or spot light follows its `Decay`. A light that sets both looks different unless `Decay` is 2.
 
+- **Camera and fog settings written as JSON (`scene`):**
+  - `scene.IRCamera` always writes `x`, `y`, `z`, `rotationX`, `rotationY` and `rotationZ`, also when they are zero. An `IRCamera` with only a field of view now moves a mounted camera to the origin. To change one value of a live camera, send a map with that value.
+  - `scene.PresentationPeriod` leaves out `hour`, and `scene.VolumetricFogConfig` leaves out `sunColor`, when they are not set.
+- **Preset materials (`scene`):**
+  - `FlatMaterial`, `GhostMaterial`, `GlassMaterial`, `GlowMaterial` and `MatteMaterial` with a nil `Wireframe` draw solid. Before, the browser drew lines. Set `Wireframe: scene.Bool(true)` for lines.
+
 ### Added
 
 - **Realtime across servers (`hub`, `hub/redis`, `room`, `room/redis`):**
@@ -134,6 +140,14 @@
   - A quality rung can ask for no points and no compute graphs with `scene.Zero`. `ExpensivePassCadence` works for shadows on WebGL2.
   - `Environment.TAAU` runs one upscaler per frame instead of two, and `ReactiveMask` covers blended meshes. An orthographic scene draws at full size without it. WebGL2 reports the feature as missing.
   - `WithFlagshipEDR` asks for the extended range of a high-dynamic-range screen. It has not been seen on such a screen yet.
+- **Zero, large and unset 3D values (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
+  - A camera with a zero coordinate mounts where you put it; a `Z` of 0 became 6 before. An empty `scene.OrthographicCamera` selects the orthographic camera, and a presentation view applies its whole camera.
+  - Hidden caps are gone: the intensity of a light stopped at 6, ambient, sky and ground light and the exposure at 4, and environment images at 8. Scenes that go above them get brighter. The `LightRig` presets keep their look: their fill and neon lights now have the 6 that was drawn.
+  - A shadow bias that you leave out is 0.005 for a sun and 0.00002 for a spot light. `ContactShadow` is visible and soft without settings, and particles without an end size or opacity keep their start values.
+  - `FlatMaterial` shows its own color on WebGPU too, whatever the light.
+  - A `DayCycle` scales the light, fog and sky values that you wrote instead of replacing them, and works without a physical sky.
+  - `Environment.IBL.SphericalHarmonics` lights diffuse surfaces when the scene has no environment image.
+  - Post effects that you pass by pointer, such as `&scene.Bloom{}`, are drawn.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.
@@ -151,9 +165,11 @@
 ### Fixed
 
 - **Post effects that darkened the scene (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
-  - A `PostFX` chain without a `Tonemap`, for example only `Bloom` or `FXAA`, showed linear light, so lit objects turned dark. Such a chain now ends with the tone curve and exposure of the environment, as a scene without effects does. Scenes made only of points, particles, lines, ribbons or splats are unchanged. If you brightened a scene to make up for this, take that out. Chains with a `CustomPost` are unchanged.
+  - A `PostFX` chain without a `Tonemap`, for example only `Bloom` or `FXAA`, showed linear light, so lit objects turned dark. The scene now stays as bright as without effects: after an effect that works on light, such as `Bloom`, comes the tone curve and exposure of the environment, and effects such as `FXAA` work on the finished colors. Scenes made only of points, particles, lines, ribbons or splats are unchanged. If you brightened a scene to make up for this, take that out. Chains with a `CustomPost` are unchanged.
 - **Bloom that broke into a grid (`scene`, `client/runtime/scene3d`, `render`):**
   - On WebGL2 and in the native renderer, a `Bloom.Radius` above 5 left gaps in the glow. On WebGPU, the glow stopped growing above a radius of 11. All renderers now draw the same smooth glow, which grows with the radius. With the default radius, the glow is about half as wide as before on WebGL2, wider in the native renderer, and unchanged on WebGPU.
+- **Ambient light missing until the second frame (`client/runtime/scene3d`):**
+  - On WebGL2, an environment image and `IBL` data took effect one frame late, and the first frame of a scene with either had no ambient light. A still scene draws no second frame, so it could stay that way.
 - **Fog that darkened the scene (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light. A `PostFX` chain without a `scene.Tonemap` still shows linear values.
 

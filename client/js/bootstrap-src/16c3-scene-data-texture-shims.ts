@@ -142,3 +142,28 @@ function sceneDielectricF0(ior: any) {
   var t = (value - 1) / (value + 1);
   return t * t;
 }
+
+  // Environment.IBL.SphericalHarmonics lights diffuse surfaces while neither
+  // image lighting nor an environment map does. It joins the light probes'
+  // packed polynomial, turned about Y as envRotation turns an environment image.
+  function sceneEnvironmentSH(lights, count, physical, environment) {
+    var out = scenePackProbeSH(null, lights, count, physical) || new Float32Array(28);
+    var own = environment?.ibl?.sphericalHarmonics;
+    if (!own) return out;
+    var sh = scenePackProbeSH(null, [{ kind: "light-probe", intensity: Math.max(0, sceneNumber(environment.envIntensity, 1)), coefficients: own.map(function(c) { return { x: c[0], y: c[1], z: c[2] }; }) }], 1, false);
+    var turn = sceneNumber(environment.envRotation, 0), c = Math.cos(turn), s = Math.sin(turn);
+    for (var j = 0; j < 3; j++) {
+      var a = 4 * j, x = sh[a], z = sh[a+2];
+      var xy = sh[a+12], yz = sh[a+13], zz = sh[a+14], zx = sh[a+15], w = sh[24+j];
+      sh[a] = c * x - s * z; sh[a+2] = s * x + c * z;
+      var xx = w * c * c + zz * s * s - zx * s * c, level = (xx - w) / 2;
+      sh[a+12] = xy * c - yz * s; sh[a+13] = xy * s + yz * c;
+      sh[a+14] = w * s * s + zz * c * c + zx * s * c - level;
+      sh[a+15] = 2 * s * c * (w - zz) + zx * (c * c - s * s);
+      sh[24+j] = (xx + w) / 2; sh[a+3] += level;
+    }
+    for (var n = 0; n < 27; n++) out[n] += sh[n];
+    // Bit 8 marks probe light without taking a light slot.
+    out[27] |= 256;
+    return out;
+  }

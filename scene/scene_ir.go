@@ -4138,7 +4138,7 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		Sky:               normalizeSky(environment.Sky),
 		Ocean:             shorelineOcean(normalizeOcean(environment.Ocean), environment.Terrain),
 		Haze:              normalizeHaze(environment.Haze),
-		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog),
+		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog, normalizeSky(environment.Sky)),
 		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
 		Terrain:           environment.Terrain.SceneIR(),
 		Wind:              environment.Wind.SceneIR(),
