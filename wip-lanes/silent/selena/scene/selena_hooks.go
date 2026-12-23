@@ -17,7 +17,21 @@ var selenaSurfaceHookNames = []string{
 var (
 	selenaSurfaceFuncWGSL = regexp.MustCompile(`fn\s+selenaSurface\s*\(\s*(\w+)\s*:\s*SelenaSurfaceGeo\s*\)\s*->\s*(\w+)`)
 	selenaSurfaceFuncGLSL = regexp.MustCompile(`(\w+)\s+selenaSurface\s*\(\s*SelenaSurfaceGeo\s+(\w+)\s*\)`)
+	// A write to the record's transmission, or a record built whole.
+	selenaSurfaceTransmissionWrite = regexp.MustCompile(`\.transmission\s*[-+*/]?=[^=]|=\s*SelenaSurface\s*\(`)
 )
+
+// selenaSurfaceHooksTransmit reports whether hook code may give the record a
+// transmission, which the compiled surface alone does not show.
+func selenaSurfaceHooksTransmit(hooks map[string]string) bool {
+	//gosx:allow map-range any match answers the same in every order
+	for key, code := range hooks {
+		if strings.HasPrefix(key, "frag") && selenaSurfaceTransmissionWrite.MatchString(code) {
+			return true
+		}
+	}
+	return false
+}
 
 // applySelenaSurfaceHooks writes the authored hook code into the shaders, and
 // reports whether that gave the material a vertex displacement.

@@ -41,9 +41,13 @@
     // so that scene.Zero holds the camera still.
     const speed = sceneNumber(props.controlRotateSpeed, 1);
     if (sceneBool(props.autoRotate, false) && !base.advance) {
-      let last: number | null = null;
+      let last: number | null = null, source = "";
       // The scene clock stands still while paused and under reduced motion.
       base.advance = function(_delta: any, _now: any, _budget: any, _paused: any, seconds: number) {
+        // A camera the program sends replaces the turned one.
+        const next = JSON.stringify(sceneRenderCamera(readSourceCamera()));
+        if (source && next !== source) controls.touched = false;
+        source = next;
         if (last !== null) sceneTurnControls(controls, (seconds - last) * speed * SCENE_TURN_SPEED, readSourceCamera);
         last = seconds;
       };

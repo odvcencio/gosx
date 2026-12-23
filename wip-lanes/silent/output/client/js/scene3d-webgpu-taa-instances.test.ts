@@ -27,7 +27,7 @@ function loadTAA() {
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
     "function wgpuCreateValidatedPipeline(device, kind, desc) { return { desc }; }",
-    "function wgpuRequirePipeline(p) { return p; }",
+    "function wgpuRequirePipeline(p) { if (window.pending && window.pending === p.desc.label) throw new Error('pending'); return p; }",
     "var WGSL_FRAME_STRUCTS = '', WGSL_POINTS_UNIFORM_FIELDS = '', WGSL_POINTS_SHADE = '';",
     extract("bootstrap-src/11-scene-math.ts", "sceneMat4MultiplyInto"),
     ts.transpileModule(cameraSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
@@ -55,7 +55,7 @@ function stubPass(log) {
     setPipeline(pipeline) { log.push(["pipeline", pipeline && pipeline.desc && pipeline.desc.label]); },
     setBindGroup(slot) { log.push(["group", slot]); },
     setVertexBuffer(slot, buffer) { log.push(["vertex", slot, buffer && buffer.tag || buffer && buffer.desc && buffer.desc.label]); },
-    draw(n, i) { log.push(["draw", n, i]); }, drawIndexed(n) { log.push(["drawIndexed", n]); }, end() {},
+    draw(n, i) { log.push(["draw", n, i]); }, drawIndexed(n) { log.push(["drawIndexed", n]); }, end() { log.push(["end"]); },
   };
 }
 
@@ -152,6 +152,22 @@ test("ReactiveMask marks blended meshes reactive, and only when it is set", () =
     for (let i = 0; i < 3; i++) s.step();
     assert.equal(s.step().includes("draw:12:"), reactiveMask, "reactiveMask " + reactiveMask);
   }
+});
+
+// An open pass locks the frame's encoder, so nothing the frame recorded could be submitted.
+test("a mask pipeline that is still compiling leaves no pass open", () => {
+  const s = scene({ reactiveMask: true });
+  for (let i = 0; i < 3; i++) s.step();
+  pageSwitches.pending = "gosx-taa-instanced-mask";
+  assert.throws(() => s.step(), /pending/);
+  pageSwitches.pending = "";
+  assert.equal(s.log.at(-1)[0], "end");
+});
+
+test("prepare asks for the ReactiveMask pipeline with the others", () => {
+  const s = scene({ reactiveMask: true });
+  s.temporal.prepare([{ kind: "motionBlur", reactiveMask: true }], true, 1);
+  assert.ok(s.modules.some((m) => m.label === "taa-instanced-mask"));
 });
 
 test("with TrackInstances off the frame's commands are the ones TAA always recorded", () => {

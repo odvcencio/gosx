@@ -79,7 +79,7 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
         computeBounds: webGPUShadowComputeBounds, castsShadow: wgpuShadowCaster, fitLight: sceneShadowLightSpaceMatrix,
         depthMatrix: sceneWebGPUShadowDepthMatrix, drawCasters: wgpuDrawShadowCasters,
         flushCasters: (state: any) => wgpuShadowArenaFlush(state, s.device),
-        casterStamp: (scene: any) => wgpuShadowCasterStamp(s.drawState, scene),
+        casterStamp: (scene: any) => wgpuShadowCasterStamp(s.drawState, s.device, scene),
       });
       // Wait for an eligible light so the controller uses the renderer's depth24plus pools.
       if (Array.isArray(shadow?.vsmLights) && shadow.vsmLights.length === 0) {

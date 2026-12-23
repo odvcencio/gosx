@@ -45,7 +45,8 @@ function sceneWebGPUHookSource(source: any, name: string, signature: string, poi
 }
 
 // Uniforms are declared by the shape of their value, as for GLSL. The hook
-// reads each by its own name.
+// reads each by its own name, which the PBR module may use too ("material",
+// "frame"), so sceneWebGPUHookRename prefixes it in the hook's code.
 function sceneWebGPUHookUniforms(values: any, group: number): { decl: string; load: string; fields: any[]; size: number } {
   const fields: any[] = [];
   let size = 0;
@@ -59,10 +60,14 @@ function sceneWebGPUHookUniforms(values: any, group: number): { decl: string; lo
     size += length * 4;
   }
   if (!fields.length) return { decl: "", load: "", fields, size: 0 };
-  const decl = "struct GosxCustomUniforms {\n" + fields.map((f) => "  " + f.name + ": " + f.type + ",\n").join("") +
+  const decl = "struct GosxCustomUniforms {\n" + fields.map((f) => "  gosxU_" + f.name + ": " + f.type + ",\n").join("") +
     "};\n@group(" + group + ") @binding(0) var<uniform> gosxCustom: GosxCustomUniforms;\n" +
-    fields.map((f) => "var<private> " + f.name + ": " + f.type + ";\n").join("");
-  return { decl, load: fields.map((f) => f.name + " = gosxCustom." + f.name + "; ").join(""), fields, size: Math.ceil(size / 16) * 16 };
+    fields.map((f) => "var<private> gosxU_" + f.name + ": " + f.type + ";\n").join("");
+  return { decl, load: fields.map((f) => "gosxU_" + f.name + " = gosxCustom.gosxU_" + f.name + "; ").join(""), fields, size: Math.ceil(size / 16) * 16 };
+}
+
+function sceneWebGPUHookRename(code: string, fields: any[]): string {
+  return fields.reduce((out, f) => out.replace(new RegExp("(?<![.\\w])" + f.name + "\\b", "g"), "gosxU_" + f.name), code);
 }
 
 function sceneWebGPUHookFragment(source: string, hook: string, uniforms: { decl: string; load: string }): string {
@@ -96,18 +101,10 @@ function sceneWebGPUHookVertex(source: string, hook: string, uniforms: { decl: s
 function sceneWebGPUSelenaWBOITSource(source: string): string {
   const entry = /@fragment\s+fn fragmentMain\(in : VertexOutput\) -> @location\(0\) vec4<f32>/;
   if (!entry.test(source) || !source.includes("@builtin(position) position")) return "";
-  return source.replace(entry, "fn gosxSelenaColor(in : VertexOutput) -> vec4<f32>") + `
-struct GosxWBOITOutput { @location(0) accum : vec4<f32>, @location(1) reveal : vec4<f32> };
-override GOSX_WBOIT_WEIGHT_POWER : f32 = 3.0;
-override GOSX_WBOIT_DEPTH_SCALE : f32 = 1.0;
-@fragment fn fragmentMainWBOIT(in : VertexOutput) -> GosxWBOITOutput {
-  let color = gosxSelenaColor(in);
-  let a = clamp(color.a, 0.0, 1.0);
-  let z = clamp(GOSX_WBOIT_DEPTH_SCALE * 0.01 / in.position.w, 0.0, 1.0);
-  let w = clamp(a * pow(min(1.0, a * 10.0) + 0.01, 3.0) * 1e4 * pow(max(0.05, 1.0 - z * 0.9), clamp(GOSX_WBOIT_WEIGHT_POWER, 0.5, 8.0)), 0.01, 3000.0);
-  return GosxWBOITOutput(vec4<f32>(color.rgb * a * w, a * w), vec4<f32>(a, 0.0, 0.0, 1.0));
-}
-`;
+  // The PBR module owns the accumulation outputs and their weighting.
+  const weighting = WGSL_PBR_FRAGMENT.slice(WGSL_PBR_FRAGMENT.indexOf("struct GosxWBOITOutput"), WGSL_PBR_FRAGMENT.indexOf("@fragment fn fragmentMainWBOIT("));
+  return source.replace(entry, "fn gosxSelenaColor(in : VertexOutput) -> vec4<f32>") + "\n" + weighting +
+    "@fragment fn fragmentMainWBOIT(in : VertexOutput) -> GosxWBOITOutput { return gosxWBOITAccumOut(gosxSelenaColor(in), 1.0 / in.position.w); }\n";
 }
 
 function sceneWebGPUHookCode(device: any, material: any, uniforms: any, detail: boolean): { fragment: string; vertex: string } {
@@ -115,8 +112,8 @@ function sceneWebGPUHookCode(device: any, material: any, uniforms: any, detail: 
   const vertex = sceneWebGPUHookSource(material.customVertexWGSL, "gosxApplyCustomVertex", SCENE_WEBGPU_VERTEX_HOOK, ["position", "normal", "uv"]);
   const compact = (device.limits?.maxSampledTexturesPerShaderStage ?? 17) < 17;
   return {
-    fragment: sceneWebGPUDetailFragment(sceneWebGPUHookFragment(WGSL_PBR_FRAGMENT, fragment || SCENE_WEBGPU_FRAGMENT_HOOK + " {}", uniforms), detail, compact),
-    vertex: vertex ? sceneWebGPUHookVertex(WGSL_PBR_VERTEX, vertex, uniforms) : "",
+    fragment: sceneWebGPUDetailFragment(sceneWebGPUHookFragment(WGSL_PBR_FRAGMENT, sceneWebGPUHookRename(fragment, uniforms.fields) || SCENE_WEBGPU_FRAGMENT_HOOK + " {}", uniforms), detail, compact),
+    vertex: vertex ? sceneWebGPUHookVertex(WGSL_PBR_VERTEX, sceneWebGPUHookRename(vertex, uniforms.fields), uniforms) : "",
   };
 }
 

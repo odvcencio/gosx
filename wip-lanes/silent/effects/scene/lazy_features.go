@@ -339,7 +339,9 @@ type ElioVFXConfig struct {
 	DepthCollision bool `json:"depthCollision,omitempty"`
 	// SDFCollision bounces particles off the scene's meshes, seen or not, using
 	// a 64-cell distance volume of at most 100000 triangles. Instanced meshes
-	// are not in it.
+	// are not in it. The volume is built a few milliseconds in each frame, so
+	// it trails a moving mesh, and a large scene collides only after its first
+	// volume is ready.
 	SDFCollision bool `json:"sdfCollision,omitempty"`
 	// RibbonTrails draws a tapering trail behind each particle, for the first
 	// 16384 particles.
@@ -401,18 +403,23 @@ const synthTextureScheme = "elio-synth://"
 // SynthTexture names the maps of an ElioSynthConfig recipe, for use as a
 // material texture. The slot picks the map: base colour in Texture, normals in
 // NormalMap, and the packed roughness, metalness and occlusion map in
-// RoughnessMap, MetalnessMap or OcclusionMap.
+// RoughnessMap, MetalnessMap or OcclusionMap. The texture stays empty, and the
+// server logs it, unless Environment.ElioSynth is enabled.
 func SynthTexture(recipe string) string { return synthTextureScheme + recipe }
 
 // applySynthMaps fills the empty map slots of every material that takes its base
 // colour from a recipe.
 func applySynthMaps(ir *SceneIR) {
 	cfg := ir.Environment.ElioSynth
-	if cfg == nil {
-		return
-	}
 	fill := func(base string, normal, roughness, metalness, occlusion *string) {
-		if !strings.HasPrefix(base, synthTextureScheme) {
+		if !cfg.IsEnabled() {
+			for _, name := range []string{base, *normal, *roughness, *metalness, *occlusion} {
+				if strings.HasPrefix(name, synthTextureScheme) {
+					logOnce("scene: texture %q stays empty: Environment.ElioSynth is not enabled", name)
+				}
+			}
+		}
+		if cfg == nil || !strings.HasPrefix(base, synthTextureScheme) {
 			return
 		}
 		slots := []*string{}

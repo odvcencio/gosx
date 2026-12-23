@@ -285,6 +285,18 @@ test('AutoRotate turns the camera one turn in 30 s, with and without orbit contr
   }
 });
 
+test('a camera the program sends replaces the turned one', () => {
+  for (const controls of ['orbit', undefined]) {
+    const camera = { ...turningCamera };
+    const h = turningScene({ controls, autoRotate: true }, camera);
+    h.base.advance(0, 0, 1, false, 0); h.base.advance(0, 0, 1, false, 7.5);
+    near(h.pose().x, 6);
+    camera.y = 5;
+    h.base.advance(0, 0, 1, false, 7.5);
+    near(h.pose().y, 5); near(h.pose().x, 0);
+  }
+});
+
 test('AutoRotate waits during a drag, stands still at Zero and leaves a player view alone', () => {
   for (const [props, drag] of [
     [{ controls: 'orbit', autoRotate: true }, true],

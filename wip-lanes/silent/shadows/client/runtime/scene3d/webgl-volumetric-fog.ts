@@ -19,9 +19,11 @@ float casterShadow(int caster, vec3 at) {
     for (int a = 0; a < 16; a++) {
         if (a >= int(u_atlasHeader.x)) break; uvec4 meta = u_atlasLights[a * 2]; if (int(meta.z) != caster) continue; int tile = int(meta.x);
         float bias = u_atlasTiles[tile * 6 + 5].x; vec3 position = at;
-        if (meta.w == 2u) {
+        if (meta.w != 0u) {
+            // A perspective map's depth crowds toward its far plane, so a lamp's bias is a part of the distance to it.
             vec3 from = uintBitsToFloat(u_atlasLights[a * 2 + 1].xyz), d = at - from, m = abs(d);
-            tile += m.x >= m.y && m.x >= m.z ? (d.x >= 0.0 ? 0 : 1) : m.y >= m.z ? (d.y >= 0.0 ? 2 : 3) : (d.z >= 0.0 ? 4 : 5); position = mix(from, at, 1.0 - bias); bias = 0.0;
+            if (meta.w == 2u) tile += m.x >= m.y && m.x >= m.z ? (d.x >= 0.0 ? 0 : 1) : m.y >= m.z ? (d.y >= 0.0 ? 2 : 3) : (d.z >= 0.0 ? 4 : 5);
+            position = mix(from, at, 1.0 - bias); bias = 0.0;
         }
         int b = tile * 6; vec4 p = mat4(u_atlasTiles[b], u_atlasTiles[b + 1], u_atlasTiles[b + 2], u_atlasTiles[b + 3]) * vec4(position, 1.0); if (p.w <= 0.0) return 1.0;
         vec3 c = p.xyz / p.w * 0.5 + 0.5; if (any(lessThan(c, vec3(0.0))) || any(greaterThan(c, vec3(1.0)))) return 1.0;
@@ -72,7 +74,7 @@ function sceneWebGLFogSun(slot: any, light: any): any {
 function sceneVolumetricFogUniforms(config: any, context: any, out: Float32Array): void {
   const num = (value: any, fallback: number, low: number, high: number) => Math.max(low, Math.min(high, sceneNumber(value, fallback)));
   const triple = (value: any, fallback: number[]) => [0, 1, 2].map((i) => num(value?.[i], fallback[i]!, -1e6, 1e6));
-  const camera = context.camera || {}, lights = sceneFogLights(config, context.lights).slice(0, SCENE_FOG_LIGHTS);
+  const camera = context.camera || {}, lights = (window.__gosx_scene3d_shadow_atlas_api?.sceneFogLights(config, context.lights) || []).slice(0, SCENE_FOG_LIGHTS);
   // Zero leaves a setting at its default, as in the Go API.
   const near = num(config.near || 0.1, 0.1, 0.01, 100), far = num(config.far || 120, 120, near + 1, 1e4);
   out.fill(0);

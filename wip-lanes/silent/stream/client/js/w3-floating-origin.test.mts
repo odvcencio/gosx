@@ -626,7 +626,7 @@ function loadWorldHost(): any {
   }).outputText;
   vm.runInContext(source, sandbox, { filename: "world-host.ts" });
   sandbox.__gosx_scene3d_api = { sceneRenderCamera: (camera: object) => ({ ...camera }) };
-  return sandbox.__gosx_scene3d_world_host_api;
+  return sandbox.__gosx_scene3d_world_stream_api.host;
 }
 
 const originFar = 2 ** 23;

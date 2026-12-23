@@ -38,10 +38,11 @@ test("composite writes the lit scene in one pass after the cascades", () => {
   assert.ok(lit && lit !== controller.outputView());
   assert.equal(passes.length, 4);
   assert.equal(passes.at(-1), "radiance-cascades-composite-pass");
-  // One texture per cascade and one for the composite. The first cascade keeps a
-  // texel per probe; the next two keep a grid per ray: 8 x 8 grids of 32 x 16
-  // probes for 64 rays, and 12 x 11 grids of 16 x 8 probes for 128.
-  const size = (64 * 32 + 256 * 128 + 192 * 88 + 64 * 32) * 8;
+  // One texture for the first cascade and one for the composite, a texel per
+  // probe. The next two cascades keep a grid per ray, twice: their light, and
+  // what their first sample saw. That is 8 x 8 grids of 32 x 16 probes for 64
+  // rays, and 12 x 11 grids of 16 x 8 probes for 128.
+  const size = (64 * 32 + 2 * (256 * 128 + 192 * 88) + 64 * 32) * 8;
   assert.equal(bytes(), size);
   controller.render(encoder, { sourceView: {} });
   assert.equal(controller.composite(encoder, {}), lit);

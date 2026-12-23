@@ -337,5 +337,6 @@
     };
   }
 
-  (window as any).__gosx_scene3d_world_host_api = { frame, ribbons, decodeProxy };
+  // Part of the world stream API: the two ship in one chunk.
+  (window as any).__gosx_scene3d_world_stream_api.host = { frame, ribbons, decodeProxy };
 })();

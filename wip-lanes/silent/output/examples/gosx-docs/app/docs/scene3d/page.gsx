@@ -1608,7 +1608,7 @@ func Page() Node {
 				<span class="inline-code">ComputeBudgetScale</span>
 				scales particle counts, and a compute graph can read it as a parameter named computeBudgetScale.
 				<span class="inline-code">ExpensivePassCadence</span>
-				redraws shadow maps (and, on WebGPU, the normal prepass) every Nth frame, at least every 8th. Use scene.Zero to ask a budget for nothing; a plain 0 keeps the full budget.
+				redraws shadow maps (and, on WebGPU, the normal prepass) every Nth frame, at least every 8th, and a still scene draws on until a skipped map is redrawn. Use scene.Zero to ask a budget for nothing; a plain 0 keeps the full budget.
 			</p>
 		</section>
 		<section id="streaming">

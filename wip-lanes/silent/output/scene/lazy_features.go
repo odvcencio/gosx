@@ -260,7 +260,8 @@ type TAAUConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// RenderScale is the size the scene is drawn at, as a fraction of the
 	// output, from 0.5 to 1. Zero means 1: temporal anti-aliasing without
-	// upscaling.
+	// upscaling. TAAU needs a perspective camera; a scene with an orthographic
+	// camera draws at full size without it.
 	RenderScale float64 `json:"renderScale,omitempty"`
 	// ReactiveMask also keeps less history where alpha-blended and additive
 	// meshes are drawn, so moving glass and glows do not smear. Particles and

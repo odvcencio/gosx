@@ -182,6 +182,30 @@ test("animated material values reach what is drawn", async () => {
   near(scene.state.points[0].opacity, 0.5, "points opacity");
 });
 
+// Renderers read a glow color as three numbers, and a strength as one.
+test("an emissive color value sets the glow color", async () => {
+  const scene = await mounted({ objects: [box("plain", { emissive: 1 })] });
+  const rows: [string, any, number[]][] = [
+    ["vec3", [1, 0, 0], [1, 0, 0]],
+    ["vec4 keeps HDR and drops alpha", [0, 3, 0.5, 1], [0, 3, 0.5]],
+    ["color name", "#0000ff", [0, 0, 1]],
+  ];
+  for (const [name, value, want] of rows) {
+    assert.equal(scene.motion().material(scene.state, "plain", "emissive", value), true);
+    assert.deepEqual(Array.from(scene.state.objects.get("plain").emissiveColor), want, name);
+    near(scene.state.objects.get("plain").emissive, 1, name + ": the strength stays");
+  }
+});
+
+test("children follow a parent that a motion binding moves", async () => {
+  const scene = await mounted({ objects: [box("parent", { x: 1 })] });
+  scene.state._gosxMotionRuntimeBindings = new Map([["timeline", new Map([
+    ["x", { binding: { target: "sceneNode", node: "parent", property: "position.x" }, value: 4 }],
+  ])]]);
+  scene.motion().poser(scene.state, 0)("object", [scene.state.objects.get("parent")]);
+  near(scene.state._posed.get("parent").x, 4, "where the follow group finds the parent");
+});
+
 // Meshes as model hydration leaves them: IDs under the model's ID.
 function withModel(scene: any, model: any) {
   // Plain arrays: the runtime lives in another realm than this file.
@@ -235,4 +259,17 @@ test("canonical IR nodes are drawn like every other payload", async () => {
   near(box.x, 1, "x");
   assert.equal(box.color, "#ff0000");
   assert.equal(scene.state.labels.get("name").text, "hello");
+});
+
+test("canonical IR group nodes carry their children", async () => {
+  const scene = await mounted({ nodes: [
+    { kind: "group", id: "arm", group: {}, transform: { x: 2, y: 1 } },
+    { kind: "mesh", id: "box", mesh: { kind: "box" }, transform: { parentNode: "arm", x: 1 } },
+  ] });
+  await flushAsyncWork();
+  const [arm] = scene.state.groups;
+  assert.equal(arm?.id, "arm");
+  near(arm.x, 2, "group x");
+  near(arm.scaleX, 1, "group scale");
+  assert.equal(scene.state.objects.get("box").parentNode, "arm");
 });

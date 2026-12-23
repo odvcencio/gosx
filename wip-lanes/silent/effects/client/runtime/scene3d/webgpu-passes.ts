@@ -2326,7 +2326,8 @@
     var mods = wgpuAuthoredShaderModules(device, tag, vertWGSL, fragWGSL);
     var vertMod = mods.v, fragMod = mods.f, checkMods = mods.c;
     function markFailed(reason: any) {
-      wgpuDropSpecular(entry, frag, isParticle); sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason);
+      sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason);
+      if (frag.specular) return wgpuDropSpecular(frag.wgsl, systemID, reason);
       if (!drawState.pointsAuthoredLayerFailed.get(systemID)) {
         drawState.pointsAuthoredLayerFailed.set(systemID, true);
         console.warn("[gosx] " + (isParticle ? "ComputeParticle authored render" : "Points authored") + " pipeline failed for " + (isParticle ? "system" : "layer") + " '" + systemID + "'; falling back to builtin.", reason);
@@ -3640,6 +3641,8 @@ function wgpuAuthoredFragment(entry: any, isParticle: boolean, selectiveBloom: a
   return { wgsl: specular || wgpuAuthoredSource(entry, isParticle ? "renderFragmentWGSL" : "customFragmentWGSL"), specular: Boolean(specular) };
 }
 // A specular particle fragment that fails to compile steps aside, so the particles still draw.
-function wgpuDropSpecular(entry: any, frag: { specular: boolean }, isParticle: boolean): void {
-  if (frag.specular && isParticle) entry.renderSpecularFragmentWGSL = "";
+function wgpuDropSpecular(source: string, systemID: any, reason: any): void {
+  if (sceneSpecularBloomEffects.failed.has(source)) return;
+  sceneSpecularBloomEffects.failed.add(source);
+  console.warn("[gosx] ComputeParticle specular fragment failed for system '" + systemID + "'; drawing without specular bloom.", reason);
 }

@@ -117,7 +117,12 @@ test("cascade WGSL averages its rays and merges far light only where near rays s
   assert.match(trace, /textureSampleLevel/);
   assert.match(trace, /sum \/ f32\(SAMPLE_COUNT\)/);
   assert.match(trace, /const CHILDREN: u32 = 2u;/);
-  assert.match(trace, /farther\(origin, ray\) \* \(1\.0 - found\.a\)/);
+  assert.match(trace, /var beyond = farther\(farRadiance, origin, ray\);/);
+  assert.match(trace, /found \+= beyond \* \(1\.0 - found\.a\);/);
+  // What the farther rays' first samples saw is taken out of a thing both cross.
+  assert.match(trace, /farther\(farStart, origin, ray\)/);
+  assert.match(buildRadianceCascadeTraceWGSL(far, null, config), /textureStore\(startOutput,/);
+  assert.doesNotMatch(trace, /startOutput/);
   assert.doesNotMatch(trace, /SKY/);
   assert.doesNotMatch(buildRadianceCascadeTraceWGSL(far, null, config), /farRadiance/);
 
@@ -166,6 +171,8 @@ test("cascade controller records one pass per cascade, farthest first, and dispo
   assert.equal(controller.cascadeViews().length, 3);
   assert.equal(controller.outputView(), controller.cascadeViews()[0]);
   assert.equal(device.shaders.length, 3);
+  // A light atlas per cascade, and a first-sample one for all but the first.
+  assert.equal(device.textures.length, 5);
 
   controller.resize(32, 16);
   assert.deepEqual([controller.getConfig().width, controller.getConfig().height], [32, 16]);

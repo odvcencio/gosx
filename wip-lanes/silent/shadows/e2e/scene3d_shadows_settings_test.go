@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/scene"
@@ -209,7 +210,75 @@ func TestScene3DShadowSettings(t *testing.T) {
 	holed := shadowBlock(0.2, 0, 1, 0.6)
 	holed.Geometry, holed.Rotation, holed.Material = scene.PlaneGeometry{Width: 0.6, Height: 0.6}, upright, holes
 	sheet.Graph.Nodes[len(sheet.Graph.Nodes)-1] = holed
+	// A spot lamp above the plate, the usual shaft of light.
+	spotAir := func(cast bool) *scene.VolumetricFogConfig {
+		fog := air(cast)
+		fog.Lights[0].Kind, fog.Lights[0].Position = scene.VolumetricLightSpot, [3]float64{0, 2.5, 1.5}
+		fog.Lights[0].Direction, fog.Lights[0].SpotAngle = [3]float64{0, -1, 0}, 0.9
+		return fog
+	}
+	// A block that its material lifts 14 units toward the sun, past the depth
+	// range fitted to the meshes where they stand. The camera sees only the
+	// shadow.
+	lifted, _, err := scene.CompileSelenaSurfaceV2([]byte(strings.Replace(shiftedSurfaceSource, "1.2, 0.0, 0.0", "0.0, 0.0, 14.0", 1)), scene.SelenaSurfaceV2Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	liftedFull, _, err := scene.CompileSelenaMaterial([]byte(strings.Replace(shiftedMeshSource, "1.2, 0.0, 0.0", "0.0, 0.0, 14.0", 1)), scene.SelenaMaterialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raisedHook := hook
+	raisedHook.VertexGLSL = "position.z += 14.0;"
+	marker := shadowBlock(-1.8, -1.4, 0.2, 0.3)
+	marker.ID = "marker"
+	raised := func(name string, material scene.Material, backends ...string) settingCase {
+		at := func(cast bool) scene.Props {
+			block := shadowBlock(0, 0, 1, 0.8)
+			block.Material, block.CastShadow = material, cast
+			return shadowWall(scene.Shadows{}, scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 0.15, Z: -1}, CastShadow: true, ShadowSize: 1024},
+				marker, block)
+		}
+		return settingCase{name: name, backends: backends, without: at(false), with: at(true),
+			check: shadowedAt([]image.Rectangle{image.Rect(242, 112, 258, 128)}, image.Rect(60, 40, 120, 90))}
+	}
+	// An instanced cut-out sheet of a surface material: single sided, so the
+	// shadow pass must not cull it.
+	sheets := func(cast bool) scene.Props {
+		card := scene.InstancedMesh{ID: "card", Count: 1, Geometry: scene.PlaneGeometry{Width: 0.9, Height: 0.9}, CastShadow: cast,
+			Positions: []scene.Vector3{{X: -0.7, Z: 1}}, Rotations: []scene.Euler{upright}, Material: holes}
+		return shadowWall(scene.Shadows{},
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 1, Z: -1}, CastShadow: true, ShadowSize: 1024},
+			shadowBlock(-1.8, -1.4, 0.2, 0.3), card)
+	}
+	// A ridge three samples wide in a 1025 sample map: far thinner than a
+	// coarse copy of the map would keep.
+	thin, err := scene.HeightmapFromFunc(1025, 1025, func(u, _ float64) float64 {
+		if column := int(math.Round(u * 1024)); column >= 513 && column <= 515 {
+			return 1
+		}
+		return 0
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thinLand := func(cast bool) scene.Props {
+		p := land(cast)
+		terrain := *p.Environment.Terrain
+		terrain.Heightmap, terrain.PixelError = thin, 0.25
+		p.Environment.Terrain = &terrain
+		return p
+	}
 	runSettingCases(t, []settingCase{
+		{name: "volumetric-spot-cast-shadow", without: fogged(spotAir(false)), with: fogged(spotAir(true)),
+			check: shadowedAt([]image.Rectangle{image.Rect(148, 122, 172, 142)}, image.Rect(10, 10, 40, 30))},
+		raised("raised-surface", lifted),
+		raised("raised-selena-mesh", liftedFull),
+		raised("raised-vertex-hook", raisedHook, "webgl"),
+		{name: "instanced-surface-cutout", without: sheets(false), with: sheets(true),
+			check: shadowedAt([]image.Rectangle{image.Rect(155, 101, 191, 139)}, image.Rect(60, 40, 120, 90))},
+		{name: "terrain-thin-ridge", without: thinLand(false), with: thinLand(true),
+			check: shadowedAt([]image.Rectangle{image.Rect(172, 60, 190, 180)}, image.Rect(50, 100, 90, 180), image.Rect(240, 60, 280, 180))},
 		{name: "point-cast-shadow", without: point(scene.Shadows{}, false), with: point(scene.Shadows{}, true),
 			check: shadowedAt([]image.Rectangle{image.Rect(230, 114, 244, 126)}, image.Rect(60, 40, 120, 90), image.Rect(60, 150, 120, 200))},
 		{name: "point-cast-shadow-atlas", without: point(scene.Shadows{Atlas: true}, false), with: point(scene.Shadows{Atlas: true}, true),
@@ -239,6 +308,80 @@ func TestScene3DShadowSettings(t *testing.T) {
 		// Stripes of the surface are cut out, so its shadow has gaps.
 		{name: "surface-cutout", without: shaped(surface, -1, true), with: sheet, check: gaps(image.Rect(200, 110, 220, 130), image.Rect(60, 40, 120, 90))},
 	})
+}
+
+// A change to one light's tiles moves the others in the atlas. Turning it back
+// must give back the first picture.
+func TestScene3DShadowAtlasRedrawsMovedTiles(t *testing.T) {
+	sun := func(id string, x, y float64, size int) scene.DirectionalLight {
+		return scene.DirectionalLight{ID: id, Color: "#ffffff", Intensity: 1, Direction: scene.Vector3{X: x, Y: y, Z: -1}, CastShadow: true, ShadowSize: size}
+	}
+	props := shadowWall(scene.Shadows{Atlas: true}, sun("east", 1, 0, 1024), sun("west", -1, 0, 512), sun("south", 0, -1, 512), sun("north", 0, 1, 512), shadowBlock(0, 0, 1, 0.6))
+	for _, backend := range []string{"webgl", "webgpu"} {
+		t.Run(backend, func(t *testing.T) {
+			studio := openSettingStudio(t, backend)
+			studio.mount(t, props)
+			before, err := studio.settled(t, false, func(image.Image) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			toggle := func(cast bool) {
+				studio.browser.eval(t, fmt.Sprintf(`(async () => {
+					await document.getElementById("setting").__gosxScene3DHandle.applyCommands([{ kind: 4, objectId: "east", data: { castShadow: %t } }]);
+					await new Promise((r) => setTimeout(r, 500));
+				})()`, cast), nil)
+			}
+			toggle(false)
+			off, err := studio.settled(t, false, func(off image.Image) error { return changesPixels(100, 8)(before, off) })
+			studio.keep(t, "atlas-toggle-off", off)
+			if err != nil {
+				t.Fatal(err)
+			}
+			toggle(true)
+			after, err := studio.settled(t, false, func(after image.Image) error {
+				if n := differingPixels(before, after, 8); n > 20 {
+					return fmt.Errorf("%d pixels differ from the first picture", n)
+				}
+				return nil
+			})
+			studio.keep(t, "atlas-toggle-before", before)
+			studio.keep(t, "atlas-toggle-after", after)
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// A lost and restored WebGL context must draw the same picture again.
+func TestScene3DShadowSurvivesContextRestore(t *testing.T) {
+	props := shadowWall(scene.Shadows{}, scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 1, Z: -1}, CastShadow: true}, shadowBlock(0, 0, 1, 0.6))
+	studio := openSettingStudio(t, "webgl")
+	studio.mount(t, props)
+	before, err := studio.settled(t, false, func(image.Image) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lost bool
+	studio.browser.eval(t, `(async () => {
+		const canvas = document.querySelector("#setting canvas"), ext = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+		ext.loseContext();
+		await new Promise((r) => setTimeout(r, 300));
+		ext.restoreContext();
+		await new Promise((r) => setTimeout(r, 1500));
+		return !canvas.isConnected;
+	})()`, &lost)
+	after, err := studio.settled(t, false, func(after image.Image) error {
+		if n := differingPixels(before, after, 8); n > 20 {
+			return fmt.Errorf("%d pixels differ from the picture before the loss", n)
+		}
+		return nil
+	})
+	studio.keep(t, "context-before", before)
+	studio.keep(t, "context-after", after)
+	if err != nil {
+		t.Error(err)
+	}
 }
 
 const shiftedSurfaceSource = `material ShiftedSurface {

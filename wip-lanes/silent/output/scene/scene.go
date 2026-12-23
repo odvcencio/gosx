@@ -371,9 +371,9 @@ type Props struct {
 	// overrides CanvasAlpha on WebGPU.
 	WebGPUAlphaMode string `json:"webgpuAlphaMode,omitempty"`
 	// WebGPUColorSpace is "srgb" (the default) or "display-p3", the color space
-	// of the WebGPU canvas. The renderer converts to it, so authored colors look
-	// the same. WebGL2 draws sRGB, which a wide-gamut screen shows as the same
-	// colors.
+	// of the WebGPU canvas. The tone-mapping pass converts to it, so authored
+	// colors look the same. A frame without that pass holds only sRGB colors and
+	// keeps the sRGB canvas, as WebGL2 does, which shows the same colors.
 	WebGPUColorSpace string `json:"webgpuColorSpace,omitempty"`
 	// WebGPUToneMapping is "standard" (the default) or "extended". Extended lets
 	// highlights pass above standard white on a high-dynamic-range screen (see

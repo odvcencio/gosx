@@ -444,7 +444,19 @@ test("the canvas presentation decides what the tone-mapping pass adds", () => {
     assert.equal(runtime.sceneWebGPUDisplayToneMappingMode("extended"), want);
   }
   delete runtime.window.matchMedia;
-  for (const [presentation, want] of [[{ colorSpace: "display-p3" }, true], [{ toneMappingMode: "extended" }, true], [{ colorSpace: "srgb", toneMappingMode: "standard" }, false]] as const) {
-    assert.equal(runtime.sceneWebGPUConverts(presentation), want);
+});
+
+test("the offscreen worker is told whether the screen shows high dynamic range", () => {
+  const read = (file: string) => transpileAndCheck(fs.readFileSync(path.join(__dirname, "../runtime/scene3d", file), "utf8"), file, false);
+  const page = { document: { baseURI: "https://site.test/" }, window: { devicePixelRatio: 1, matchMedia: (query: string) => ({ matches: query === "(dynamic-range: high)" }) }, JSON, Number, Boolean };
+  vm.createContext(page);
+  vm.runInContext(read("mount-offscreen.ts").match(/function sceneOffscreenWorkerOptions[\s\S]*?\n\}/)![0], page);
+  const options = vm.runInContext("sceneOffscreenWorkerOptions({}, {}, {})", page);
+  for (const [highDynamicRange, want] of [[options.highDynamicRange, true], [false, false]]) {
+    const scope: any = { location: { href: "https://site.test/" }, fetch() {}, createImageBitmap() {}, URL, options: { highDynamicRange } };
+    vm.createContext(scope);
+    vm.runInContext(read("offscreen-worker-scene.mts").match(/function installSceneWorkerRealm[\s\S]*?\n\}/)![0] + "\ninstallSceneWorkerRealm(globalThis, options)", scope);
+    assert.equal(scope.matchMedia("(dynamic-range: high)").matches, want);
+    assert.equal(scope.matchMedia("(prefers-reduced-motion: reduce)").matches, false);
   }
 });

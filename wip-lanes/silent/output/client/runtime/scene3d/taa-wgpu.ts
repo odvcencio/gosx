@@ -793,14 +793,16 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
   var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocityView)],
     depthStencilAttachment: { view: st.velocityDepthView || st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
-  var defHost = frame.deformableHost;
-  st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
-  if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
-  if (st.valid) st.moverCount += frame.proceduralGeometry?.drawVelocity?.(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter) ?? 0;
-  st.trackInstances = effect.trackInstances === true;
-  var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
-  var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) + (effect.reactiveMask && frame.drawList ? taaDrawBlendedMask(st, r, vpass, frame.drawList, frame.depthView, ms) : 0) : 0;
-  vpass.end();
+  // A pipeline still compiling throws here; a pass left open would lock the encoder and lose the frame.
+  try {
+    var defHost = frame.deformableHost;
+    st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
+    if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
+    if (st.valid) st.moverCount += frame.proceduralGeometry?.drawVelocity?.(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter) ?? 0;
+    st.trackInstances = effect.trackInstances === true;
+    var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
+    var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) + (effect.reactiveMask && frame.drawList ? taaDrawBlendedMask(st, r, vpass, frame.drawList, frame.depthView, ms) : 0) : 0;
+  } finally { vpass.end(); }
   taaReadback(st, r, encoder);
   if (!st.taa) { taaCommitCamera(st); return effects; } // velocity only, for motion blur
   if (!sceneWebGPUInvertMat4(st.viewProjection, st.inverse)) st.valid = false;
@@ -892,6 +894,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false, particleMask = false) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
       var r = st.resources(); taaVelocityPipeline(st, r);
+      if (effects.some((e: any) => e?.reactiveMask)) taaInstancePipeline(st, r, true, samples > 1);
       if (effects.some((e: any) => (e?.kind === "taa" || e?.kind === "motionBlur") && e.trackInstances === true) || (particleMask as any)?.instancedMeshes?.some((m: any) => m?._gosxObjectBatch)) { taaInstancePipeline(st, r); taaInstancePipeline(st, r, true, samples > 1); }
       if (effects.some(function(e: any) { return e && e.kind === "taa"; })) {
         taaResolvePipeline(st, r, samples > 1, upscale);

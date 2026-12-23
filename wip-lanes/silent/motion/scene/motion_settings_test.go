@@ -26,6 +26,9 @@ func TestMotionSettingsReachTheBrowser(t *testing.T) {
 	spinning := box("mesh")
 	spinning.Spin = Euler{Y: 1}
 	spinning.Children = []Node{box("child")}
+	// A tween or a command can move any mesh with an ID, at any time.
+	still := box("mesh")
+	still.Children = []Node{box("child")}
 	group, clip := Spin("turn", box("mesh"), SpinOptions{Speed: Euler{Y: math.Pi}})
 	instanced := func(wireframe bool) SceneIR {
 		return graph(InstancedMesh{ID: "many", Count: 1, Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}, Positions: []Vector3{{}}})
@@ -57,6 +60,7 @@ func TestMotionSettingsReachTheBrowser(t *testing.T) {
 		{"a batch says that it replaces", encode(DiffScene(instanced(false), SceneIR{InstancedMeshes: []InstancedMeshIR{{ID: "many", Count: 1}}}, DiffOptions{}).Commands),
 			[]string{`"replace":true`}},
 		{"children of a moving mesh follow it", encode(graph(spinning).Groups), []string{`"follow":"mesh"`}},
+		{"children of a mesh with an ID follow it", encode(graph(still).Groups), []string{`"follow":"mesh"`}},
 		{"a spin loops after one turn", encode(clip), []string{`"Duration":2`}},
 		{"a behavior group is a clip target", encode(graph(group, clip).Animations), []string{`"targetID":"turn"`}},
 		{"clips name any node", encode(clipped.Animations), []string{`"targetID":"label"`, `"targetID":"scene-target-1"`}},
@@ -68,6 +72,27 @@ func TestMotionSettingsReachTheBrowser(t *testing.T) {
 			if !strings.Contains(row.got, want) {
 				t.Errorf("%s: missing %s in %s", row.name, want, row.got)
 			}
+		}
+	}
+}
+
+// Children sit in their parent's frame. What reads a place in the world, a
+// distance band or transform controls, must not take the local one.
+func TestPlacesUnderAMovingParent(t *testing.T) {
+	cube := BoxGeometry{Width: 1, Height: 1, Depth: 1}
+	ir := Props{Graph: NewGraph(
+		Mesh{ID: "parent", Geometry: cube, Position: Vector3{X: 2}, Spin: Euler{Y: 1}, Children: []Node{
+			Mesh{ID: "part", Geometry: cube, Position: Vector3{Y: 1}},
+			LODGroup{ID: "lod", Levels: []LODLevel{{Node: Points{Count: 1, Positions: []Vector3{{}}}}}},
+		}},
+		TransformControls{ID: "gizmo", Target: "part", Mode: "translate"},
+	)}.SceneIR()
+	if got := ir.Points[0].LODCenter; got == nil || *got != [3]float64{2, 0, 0} {
+		t.Errorf("the band is measured from %v, want the group's place [2 0 0]", got)
+	}
+	for _, object := range ir.Objects {
+		if object.ID == "gizmo-ring" && (object.X != 2 || object.Y != 1) {
+			t.Errorf("the controls are at (%v, %v), their target at (2, 1)", object.X, object.Y)
 		}
 	}
 }

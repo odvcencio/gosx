@@ -2572,10 +2572,6 @@
     const enabled = adaptiveValue && typeof adaptiveValue === "object"
       ? adaptiveValue.enabled !== false
       : sceneBool(adaptiveValue, true);
-    const authoredTargetMS = sceneNumber(props && props.autoQualityGovernor && props.autoQualityGovernor.targetFrameMS,
-      sceneNumber(props && (props.adaptiveTargetFrameMS != null ? props.adaptiveTargetFrameMS : props.targetFrameMS), 0));
-    const targetFrameMS = authoredTargetMS > 0 ? Math.max(1, Math.min(1000, authoredTargetMS))
-      : (capability && capability.tier === "constrained" ? 20 : 16.7);
     const minProp = props && (props.minDevicePixelRatio != null ? props.minDevicePixelRatio : props.minPixelRatio);
     const minDevicePixelRatio = Math.max(1, Math.min(2, sceneNumber(minProp, 1)));
     const warmupFrames = Math.max(0, Math.floor(sceneNumber(props && props.adaptiveWarmupFrames, 24)));
@@ -2595,9 +2591,7 @@
       props && (props.maxFrameRate != null ? props.maxFrameRate : props.maxFPS),
       0,
     ));
-    const cpuRAFBudgetMS = Math.max(targetFrameMS, authoredFrameIntervalMS > 0
-      ? authoredFrameIntervalMS
-      : (authoredMaxFPS > 0 ? 1000 / authoredMaxFPS : 1000 / 60));
+    const frameCapMS = authoredFrameIntervalMS > 0 ? authoredFrameIntervalMS : (authoredMaxFPS > 0 ? 1000 / authoredMaxFPS : 1000 / 60);
     const profileOverrides = (props && (props.qualityProfiles || props.adaptiveQualityProfiles)) || adaptiveConfig.profiles || {};
     const defaults: Record<string, any> = {
       full: { dprCap: defaultSceneMaxDevicePixelRatio(capability), surfaceResolution: 160, causticsResolution: 512, objectShadowResolution: 512, objectTextureMaxSide: 512, objectTexturePixelBudget: 786432, expensivePassCadence: 1 },
@@ -2652,8 +2646,8 @@
     }
     const state: any = {
       enabled: tierEnabled,
-      targetFrameMS,
-      cpuRAFBudgetMS, gpuBudget,
+      defaultTargetFrameMS: capability && capability.tier === "constrained" ? 20 : 16.7,
+      frameCapMS, gpuBudget,
       minDevicePixelRatio,
       warmupFrames,
       adaptivePostFX,

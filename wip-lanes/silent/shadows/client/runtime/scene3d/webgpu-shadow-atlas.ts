@@ -81,7 +81,7 @@ return factor;
 // renderShadowPass can share them for both CSM slots and atlas tiles.
 
 function wgpuCollectShadowRequests(lights: any[], camera: any, maxPixels: number, effectiveAtlas: number, maxMapPixels?: number) {
-  return sceneShadowAtlasRequests(lights, camera, maxPixels, effectiveAtlas, maxMapPixels, sceneWebGPUShadowCascadeCount);
+  return window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasRequests(lights, camera, maxPixels, effectiveAtlas, maxMapPixels, sceneWebGPUShadowCascadeCount);
 }
 
 function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: Float32Array, bounds: any, aspect: number) {
@@ -106,7 +106,7 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
     }
   } else if (req.kind === "point") {
     const px = sceneNumber(req.light.x, 0), py = sceneNumber(req.light.y, 0), pz = sceneNumber(req.light.z, 0);
-    matrices.push(...sceneShadowAtlasPointMatrices(px, py, pz, sceneShadowAtlasPointRange(req.light, bounds)));
+    matrices.push(...window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasPointMatrices(px, py, pz, window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasPointRange(req.light, bounds)));
   } else {
     const rawSpot = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
     matrices.push(rawSpot ? sceneWebGPUShadowDepthMatrix(rawSpot) : new Float32Array(16));
@@ -116,13 +116,13 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
   return { matrices, splitFars, biasScales };
 }
 
-function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Array, bounds: any, aspect: number, atlasSize: number = SCENE_SHADOW_ATLAS_DEFAULT_SIZE, maxPixels: number = 0, maxMapPixels?: number) {
-  const cam = camera || {}, size = sceneShadowAtlasSize(atlasSize);
+function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Array, bounds: any, aspect: number, atlasSize: number = 4096, maxPixels: number = 0, maxMapPixels?: number) {
+  const cam = camera || {}, size = window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasSize(atlasSize);
   const requests = wgpuCollectShadowRequests(lights, cam, maxPixels, size, maxMapPixels);
-  return sceneShadowAtlasPlan(requests, size, bounds, (req: any, tileSize: number) => wgpuBuildShadowTileData(req, tileSize, cam, viewMatrix, bounds, aspect));
+  return window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasPlan(requests, size, bounds, (req: any, tileSize: number) => wgpuBuildShadowTileData(req, tileSize, cam, viewMatrix, bounds, aspect));
 }
 
-function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_SHADOW_ATLAS_DEFAULT_SIZE) {
+function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = 4096) {
   let tex: any = null, view: any = null, rView: any = null, allocSize = 0, uBuf: any = null, init = false, clearPipe: any = null;
   const scratchU = new ArrayBuffer(6672);
   const scratchU32 = new Uint32Array(scratchU); let lastUHash: number | null = null;
@@ -130,7 +130,7 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_SHAD
   const resetCache = () => { init = false; tileCache = {}; lastUHash = null; };
   function ensureAtlas(size: number) {
     const limit = (device.limits && device.limits.maxTextureDimension2D) || 8192;
-    const want = sceneShadowAtlasSize(Math.min(limit, maxSize, size));
+    const want = window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasSize(Math.min(limit, maxSize, size));
     if (tex && allocSize === want) return { texture: tex, view, size: want };
     if (tex) tex.destroy();
     tex = device.createTexture({ label: "gosx-shadow-atlas", size: [want, want, 1], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
@@ -149,7 +149,7 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_SHAD
     renderView: () => rView, atlasView: () => view, atlasSize: () => allocSize,
     uniformBuffer: () => uBuf || (uBuf = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })),
     uploadPlan: function(plan: any) {
-      sceneShadowAtlasPack(plan, scratchU);
+      window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasPack(plan, scratchU);
       let h = 2166136261;
       for (let i = 0; i < 1668; i++) h = Math.imul(h ^ scratchU32[i], 16777619);
       if (lastUHash === h) return;

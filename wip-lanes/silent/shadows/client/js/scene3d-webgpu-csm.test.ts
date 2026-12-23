@@ -312,6 +312,19 @@ test("the shadow memory cap covers every cascade layer, and a spot light keeps o
   } finally { h.renderer.dispose(); }
 });
 
+test("shadowMaxPixels caps each light in the atlas, not the atlas as a whole", async () => {
+  const h = await cascadeHarness();
+  try {
+    const api = h.env.context.__gosx_scene3d_api;
+    const spot = (id, x) => ({ id, kind: "spot", castShadow: true, x, y: 4, z: 0, directionX: 0, directionY: -1, directionZ: 0, angle: 0.6, range: 10, shadowSize: 1024 });
+    h.renderer.render(cascadeBundle(api, [spot("a", -2), spot("b", 2)], { shadowAtlas: true, shadowMaxPixels: 1024 * 1024 }), { width: 64, height: 64 }, { nowMS: 0, active: true });
+    const write = h.fake.state.writeBufferCalls.filter((call) => call.buffer.desc?.label === "gosx-shadow-atlas-uniforms").at(-1);
+    const block = new Float32Array(write.data);
+    // A tile's last word is one over its side.
+    assert.deepEqual([0, 1].map((tile) => Math.round(1 / block[4 + 128 + tile * 24 + 23])), [1024, 1024]);
+  } finally { h.renderer.dispose(); }
+});
+
 test("the one-map directional fit keeps the whole scene inside the light's clip depth", () => {
   // Regression: the light view used a +forward row, which put every caster
   // at clip z near -2, outside the map, so one-map directional shadows drew

@@ -65,19 +65,6 @@ function sceneWebGLSelenaMarker(material: any, key: string): string {
   return typeof custom === "string" && custom.trim() ? custom.trim() : "/* @selena:" + key.replace(/[A-Z]/g, (c) => ":" + c.toLowerCase()) + " */";
 }
 
-function sceneWebGLSelenaReplaceMarkedRegion(source: string, beginMarker: string, endMarker: string, replacement: string): { source: string; replaced: boolean } {
-  const beginIdx = source.indexOf(beginMarker);
-  const endIdx = source.indexOf(endMarker);
-  if (beginIdx < 0 && endIdx < 0) return { source: source, replaced: false };
-  if (beginIdx < 0 || endIdx < 0 || endIdx < beginIdx) {
-    throw new Error("[gosx] PBR shader has malformed Selena v3 region markers: " + beginMarker);
-  }
-  return {
-    source: source.slice(0, beginIdx) + replacement + source.slice(endIdx + endMarker.length),
-    replaced: true,
-  };
-}
-
 function sceneWebGLSelenaReplaceAnchorBounds(source: string, startAnchors: string[], endAnchors: string[], replacement: string): { source: string; replaced: boolean } {
   let startIdx = -1;
   for (const a of startAnchors) {
@@ -97,17 +84,6 @@ function sceneWebGLSelenaReplaceAnchorBounds(source: string, startAnchors: strin
   const endLineStart = endPrevNl < 0 ? endRel : endPrevNl + 1;
   const stop = endLineStart < lineStart ? endRel : endLineStart;
   return { source: source.slice(0, lineStart) + replacement + source.slice(stop), replaced: true };
-}
-
-function sceneWebGLSelenaInsertAtMarker(source: string, marker: string, snippet: string, fallbackAnchor: string): string {
-  const idx = source.indexOf(marker);
-  if (idx >= 0) {
-    return source.slice(0, idx) + snippet + source.slice(idx + marker.length);
-  }
-  if (!fallbackAnchor) return source;
-  const fallbackIdx = source.indexOf(fallbackAnchor);
-  if (fallbackIdx < 0) return source;
-  return source.slice(0, fallbackIdx) + snippet + source.slice(fallbackIdx);
 }
 
 function sceneWebGLSelenaSurfaceApplyV2Lobes(source: string, outputs: Set<string>): { source: string; decls: string } {
@@ -196,10 +172,10 @@ vec3 emissiveColor = gosxS.emissive;
 if (!gl_FrontFacing) N = -N;
 float surfaceClearcoat = gosxS.clearcoat, surfaceClearcoatRoughness = gosxS.clearcoatRoughness, surfaceSheen = gosxS.sheen, surfaceTransmission = gosxS.transmission;
 ` + lobeDecls;
-  let out = sceneWebGLSelenaInsertAtMarker(sceneWebGLSelenaInsertAtMarker(v2.source, sceneWebGLSelenaMarker(material, "fragDecls"), ovr + hook, "void main() {"), sceneWebGLSelenaMarker(material, "fragOverrides"), "", "");
-  const matMarked = sceneWebGLSelenaReplaceMarkedRegion(out, sceneWebGLSelenaMarker(material, "fragMaterialBegin"), sceneWebGLSelenaMarker(material, "fragMaterialEnd"), materialBlock);
+  let out = sceneSelenaInsertAtMarker(sceneSelenaInsertAtMarker(v2.source, sceneWebGLSelenaMarker(material, "fragDecls"), ovr + hook, "void main() {"), sceneWebGLSelenaMarker(material, "fragOverrides"), "", "");
+  const matMarked = sceneSelenaReplaceMarkedRegion(out, sceneWebGLSelenaMarker(material, "fragMaterialBegin"), sceneWebGLSelenaMarker(material, "fragMaterialEnd"), materialBlock);
   out = matMarked.replaced ? matMarked.source : sceneWebGLSelenaReplaceAnchorBounds(out, [["vec3 albedo", "u_albedo;"].join(" = "), ["vec3 albedo", "u_albedo;"].join("=")], ["if (u_unlit) {"], materialBlock).source;
-  const normMarked = sceneWebGLSelenaReplaceMarkedRegion(out, sceneWebGLSelenaMarker(material, "fragNormalBegin"), sceneWebGLSelenaMarker(material, "fragNormalEnd"), normalBlock);
+  const normMarked = sceneSelenaReplaceMarkedRegion(out, sceneWebGLSelenaMarker(material, "fragNormalBegin"), sceneWebGLSelenaMarker(material, "fragNormalEnd"), normalBlock);
   out = normMarked.replaced ? normMarked.source : sceneWebGLSelenaReplaceAnchorBounds(out, ["vec3 N = normalize(v_normal);", "vec3 N=normalize(v_normal);"], ["vec3 V = normalize(u_cameraPosition - v_worldPosition);", "vec3 V=normalize(u_cameraPosition - v_worldPosition);"], normalBlock).source;
   if (out.indexOf("SelenaSurface gosxS") < 0 || out.indexOf("vec3 N = normalize(gosxS.normal);") < 0) throw new Error("[gosx] PBR fragment lost a Selena surface anchor");
   return out;
@@ -241,19 +217,19 @@ function sceneWebGLSelenaDisplaceCall(vHook: string): string {
 
 function sceneWebGLSelenaSurfaceVertex(source: string, material: any): string {
   const vHook = sceneWebGLSelenaSurfaceVertexHook(material), ovr = sceneWebGLSelenaEmitOverrides(material, "vertex", vHook);
-  if (!vHook) return ovr ? sceneWebGLSelenaInsertAtMarker(source, sceneWebGLSelenaMarker(material, "vertOverrides"), ovr, "void main() {") : source;
+  if (!vHook) return ovr ? sceneSelenaInsertAtMarker(source, sceneWebGLSelenaMarker(material, "vertOverrides"), ovr, "void main() {") : source;
   const header = ovr + sceneWebGLSelenaVertexUniforms(source, vHook, material) + vHook + "\n";
   const applyFn = "void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) {\n" + sceneWebGLSelenaDisplaceCall(vHook) + "\n}";
   const displaceBegin = sceneWebGLSelenaMarker(material, "vertDisplaceBegin");
   const displaceEnd = sceneWebGLSelenaMarker(material, "vertDisplaceEnd");
   const displaceMarker = sceneWebGLSelenaMarker(material, "vertDisplace");
-  const region = sceneWebGLSelenaReplaceMarkedRegion(source, displaceBegin, displaceEnd, header + applyFn);
+  const region = sceneSelenaReplaceMarkedRegion(source, displaceBegin, displaceEnd, header + applyFn);
   if (region.replaced) {
-    return sceneWebGLSelenaInsertAtMarker(sceneWebGLSelenaInsertAtMarker(region.source, sceneWebGLSelenaMarker(material, "vertOverrides"), "", ""), sceneWebGLSelenaMarker(material, "vertDecls"), "", "void main() {");
+    return sceneSelenaInsertAtMarker(sceneSelenaInsertAtMarker(region.source, sceneWebGLSelenaMarker(material, "vertOverrides"), "", ""), sceneWebGLSelenaMarker(material, "vertDecls"), "", "void main() {");
   }
   if (source.indexOf(displaceMarker) >= 0) {
-    return sceneWebGLSelenaInsertAtMarker(
-      sceneWebGLSelenaInsertAtMarker(source, sceneWebGLSelenaMarker(material, "vertDecls"), header, "void main() {"),
+    return sceneSelenaInsertAtMarker(
+      sceneSelenaInsertAtMarker(source, sceneWebGLSelenaMarker(material, "vertDecls"), header, "void main() {"),
       displaceMarker,
       applyFn,
       "",

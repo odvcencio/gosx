@@ -6103,7 +6103,7 @@
       hierarchy = sceneGroupMatrices(hierarchyState, timeSeconds);
     }
     let worldOrigin = null, sourceCamera = null;
-    const worldHost = environment && (environment.floatingOrigin || environment.worldStream || hierarchyState?._worldHosted) && window.__gosx_scene3d_world_host_api;
+    const worldHost = environment && (environment.floatingOrigin || environment.worldStream || hierarchyState?._worldHosted) && window.__gosx_scene3d_world_stream_api?.host;
     if (worldHost) {
       // Before the groups place their records, so that a moved group places them.
       const placed = worldHost.frame(hierarchyState, environment, camera, { objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats }, hierarchy);

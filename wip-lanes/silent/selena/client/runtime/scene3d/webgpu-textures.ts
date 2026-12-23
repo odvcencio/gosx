@@ -1,4 +1,3 @@
-  const wgpuBasisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
   type WgpuBasisTarget = "bc7" | "astc4x4" | "etc2rgba";
   type WgpuBasisSource = {
     id: number;

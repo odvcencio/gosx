@@ -19,6 +19,8 @@ function wgpuShadowAuthoredVertexSource(instanced: boolean): string {
     "out.worldPos = world.xyz; out.normal = (model * vec4f(in.normal, 0.0)).xyz; out.uv = in.uv;",
     "out.orientation = gosxAffineNormal(model, vec3f(0.0, 0.0, 1.0)).w;",
     "out.clipPos = shadowFrame.lightViewProjection * world;",
+    // As wgpuShadowPancake, for the vertex stage written here.
+    "if (out.clipPos.w == 1.0) { out.clipPos.z = max(out.clipPos.z, 0.0); }",
     "return out;",
     "}",
   ].join("\n");
@@ -113,6 +115,19 @@ function wgpuShadowAuthoredValues(drawState: any, device: any, material: any, re
   return device.createBindGroup({ layout: record.values, entries });
 }
 
+// A vertex stage may move a caster toward a sun, past the depth that was fitted
+// to the meshes where they stand. An orthographic map (clip w is 1) keeps it at
+// the near plane. WGSL cannot call an entry point, so the shader's own becomes a
+// plain function.
+function wgpuShadowPancake(source: string): string {
+  const entry = /@vertex\s+fn\s+vertexMain\s*\(([^{]*)\)\s*->\s*(\w+)\s*\{/.exec(source), position = /@builtin\(position\)\s+(\w+)/.exec(source);
+  if (!entry || !position) return source;
+  const [head, params, out] = entry, plain = params.replace(/@\w+(\([^)]*\))?\s*/g, ""), at = "shaped." + position[1];
+  const names = Array.from(plain.matchAll(/(\w+)\s*:/g), (match) => match[1]).join(", ");
+  return source.replace(head, "fn gosxShapedVertex(" + plain + ") -> " + out + " {") + "\n@vertex fn vertexMain(" + params + ") -> " + out + " {\n" +
+    "var shaped = gosxShapedVertex(" + names + ");\nif (" + at + ".w == 1.0) { " + at + ".z = max(" + at + ".z, 0.0); }\nreturn shaped;\n}\n";
+}
+
 // A full Selena shader draws with its own bind group, with the light as camera.
 function wgpuShadowAuthoredSelena(drawState: any, device: any, pass: any, material: any, obj: any, lightMatrix: any, slot: number): any {
   const resource = getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, material, "opaque", true);
@@ -122,7 +137,7 @@ function wgpuShadowAuthoredSelena(drawState: any, device: any, pass: any, materi
   resource[depth] ||= wgpuCreateValidatedPipeline(device, "render", {
     label: "gosx-shadow-selena",
     layout: device.createPipelineLayout({ bindGroupLayouts: [resource.bindGroupLayout] }),
-    vertex: { module: device.createShaderModule({ label: "gosx-shadow-selena", code: sceneSelenaWGSLSource(material) }), entryPoint: "vertexMain",
+    vertex: { module: device.createShaderModule({ label: "gosx-shadow-selena", code: wgpuShadowPancake(sceneSelenaWGSLSource(material)) }), entryPoint: "vertexMain",
       buffers: resource.attrs.map(function(attr: any) { return { arrayStride: attr.components * 4, stepMode: "vertex", attributes: [{ format: attr.format, offset: 0, shaderLocation: attr.shaderLocation }] }; }) },
     primitive: { topology: "triangle-list", cullMode: "front", frontFace: reflected ? "cw" : "ccw" },
     depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
@@ -152,20 +167,19 @@ function wgpuDrawAuthoredShadowCaster(drawState: any, device: any, pass: any, ma
       if (!webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, opts.pbrBuffers, attr, obj, obj.vertexOffset, obj.vertexCount)) return 0;
     }
   } else {
-    // A skinned surface caster keeps the pose the skinning pass wrote.
-    if (skinned) return -1; if (!wgpuShadowAuthoredSurface(drawState, device, pass, material, false, sceneWebGPUObjectReflected(obj))) return -1; let matrix = opts.lightMatrix;
-    if (retained && obj.modelMatrix) {
+    if (!wgpuShadowAuthoredSurface(drawState, device, pass, material, false, !skinned && sceneWebGPUObjectReflected(obj))) return -1;
+    let matrix = opts.lightMatrix;
+    // Skinned positions are already in the world.
+    if (retained && !skinned && obj.modelMatrix) {
       matrix = drawState._shadowCombinedMatrixScratch ||= new Float32Array(16); sceneMat4MultiplyInto(matrix, opts.lightMatrix, obj.modelMatrix);
     }
     const offset = opts.matrixSlot * drawState.shadowFrameBufferStride; wgpuShadowArenaSet(drawState, offset, matrix); pass.setBindGroup(0, opts.shadowBG, [offset]);
     for (let i = 0; i < WGPU_SHADOW_AUTHORED_BUFFERS.length; i++) {
-      const [name, size] = WGPU_SHADOW_AUTHORED_BUFFERS[i];
-      const bound = retained ? webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, i, obj, name, size)
-        : webGPUBindSceneMeshVertexBuffer(pass, i, opts.pbrBuffers?.[name], obj.vertexOffset, obj.vertexCount);
-      if (!bound) return 0;
+      const [source, components] = WGPU_SHADOW_AUTHORED_BUFFERS[i];
+      if (!webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, opts.pbrBuffers, { slot: i, source, components }, obj, obj.vertexOffset, obj.vertexCount)) return 0;
     }
   }
-  const indexCount = retained ? webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj) : 0;
+  const indexCount = retained || skinned ? webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj) : 0;
   if (indexCount > 0) pass.drawIndexed(indexCount); else pass.draw(obj.vertexCount);
   return 1;
 }
@@ -183,24 +197,18 @@ function wgpuDrawAuthoredShadowInstances(drawState: any, device: any, pass: any,
   return true;
 }
 
-// Environment.Terrain casts too. Its mesh is in world space, so it draws with
-// the light's own matrix and the static depth program.
-function wgpuShadowGround(drawState: any, bundle: any): any {
-  const ir = bundle.environment?.terrain;
-  return ir && drawState.terrainResources ? window.__gosx_scene3d_terrain_api?.shadowMesh(drawState.terrainResources, ir) || null : null;
+// Environment.Terrain casts too.
+function wgpuShadowGround(drawState: any, device: any, bundle: any): any {
+  const environment = bundle.environment;
+  if (!environment?.terrain || !drawState.terrainResources) return null;
+  return window.__gosx_scene3d_terrain_api?.shadowGPU(drawState.terrainResources, Object.assign({ device, environment,
+    shadowLayout: drawState.pipeState.shadowBindGroupLayout, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline }, drawState.terrainView)) || null;
 }
 
-function wgpuDrawShadowGround(drawState: any, device: any, pass: any, pipeline: any, bundle: any, shadowBG: any, offset: number): number {
-  const mesh = wgpuShadowGround(drawState, bundle);
-  if (!mesh) return 0;
-  if (mesh.device !== device) {
-    const buffer = (data: any, usage: number) => {
-      const out = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(out, 0, data); return out;
-    }; mesh.device = device; mesh.vertexBuffer = buffer(mesh.positions, GPUBufferUsage.VERTEX); mesh.indexBuffer = buffer(mesh.indices, GPUBufferUsage.INDEX);
-  }
-  pass.setPipeline(wgpuRequirePipeline(pipeline)); pass.setBindGroup(0, shadowBG, [offset]);
-  pass.setVertexBuffer(0, mesh.vertexBuffer); pass.setIndexBuffer(mesh.indexBuffer, "uint32");
-  pass.drawIndexed(mesh.indices.length);
+function wgpuDrawShadowGround(drawState: any, device: any, pass: any, bundle: any, shadowBG: any, offset: number): number {
+  const ground = wgpuShadowGround(drawState, device, bundle);
+  if (!ground) return 0;
+  ground.draw(pass, shadowBG, offset);
   return 1;
 }
 

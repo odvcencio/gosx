@@ -433,9 +433,9 @@ function sceneRibbonGPUDraw(pass: any, o: any): void {
     device.queue.writeBuffer(item.ubuf, 0, item.uniform);
     // The renderer creates pipelines through a validator; require() hands back the live pipeline or throws while it is still compiling.
     // That must not leave here: the pass is open, and the renderer draws again when the pipeline is ready.
-    let live = pipeline;
-    try { if (typeof o.require === "function") live = o.require(pipeline); } catch (_pending) { continue; }
-    pass.setPipeline(live);
+    let ready = pipeline;
+    try { if (typeof o.require === "function") ready = o.require(pipeline); } catch (_pending) { continue; }
+    pass.setPipeline(ready);
     pass.setBindGroup(0, item.bindGroup);
     pass.setVertexBuffer(0, item.vbuf, 0, st.vertexCount * SCENE_RIBBON_VERTEX_BYTES);
     pass.setIndexBuffer(item.ibuf, "uint16");

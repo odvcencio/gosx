@@ -521,7 +521,6 @@
         "../runtime/scene3d/webgl-textures.ts",
         "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/webgl-frame.ts",
-        "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
         "../runtime/scene3d/webgl-shadow-atlas.ts",
         "../runtime/scene3d/webgl-shadow-authored.ts",
         "../runtime/scene3d/webgl.ts",
@@ -589,7 +588,6 @@
         "../runtime/scene3d/webgpu-selena-textures.ts",
         "../runtime/scene3d/webgpu-cutaway.ts",
         "../runtime/scene3d/webgpu-shadows.ts",
-        "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
         "../runtime/scene3d/webgpu-shadow-authored.ts",
         "../runtime/scene3d/webgpu-vsm-forward.ts",
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
@@ -1098,6 +1096,15 @@
         "../runtime/scene3d/terrain.ts",
         "../runtime/scene3d/terrain-wgsl.ts",
         "../runtime/scene3d/terrain-glsl.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-shadow-atlas.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26t-feature-scene3d-shadow-atlas-prefix.ts",
+        "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
+        "bootstrap-src/26t-feature-scene3d-shadow-atlas-suffix.ts"
       ]
     },
     {

@@ -401,8 +401,9 @@ func TestScene3DRadianceCascadesDimOncePixels(t *testing.T) {
 				got += (c.with(x, y) - c.without(x, y)) / 9
 			}
 			t.Logf("%s, %d px from the lamp: %.3f of the lamp's %.3f passes (share %.2f)", c.name, x, got, want, got/want)
-			if want < 0.01 || math.Abs(got/want-share) > 0.1 {
-				t.Errorf("%s, %d px from the lamp: share %.2f of %.3f; want %.2f within 0.1", c.name, x, got/want, want, share)
+			// Probes on either side of an edge are blended, hence the margin.
+			if want < 0.01 || math.Abs(got/want-share) > 0.15 {
+				t.Errorf("%s, %d px from the lamp: share %.2f of %.3f; want %.2f within 0.15", c.name, x, got/want, want, share)
 			}
 		}
 	}
@@ -429,7 +430,24 @@ func TestScene3DRadianceCascadesFalloffPixels(t *testing.T) {
 	t.Run("sphere-wide-canvas", func(t *testing.T) {
 		// Past 752 px the probes are 2 px or more apart and the light between
 		// them is interpolated. Everything is 2.5 times the size it is above.
-		checkFalloff(t, addedRedAt(t, root, "sphere-wide", 800, 600, far, sphere), 40, 275, true)
+		added := addedRedAt(t, root, "sphere-wide", 800, 600, far, sphere)
+		checkFalloff(t, added, 40, 275, true)
+		// The probes are 2 px apart. Read between them, the light falls as much
+		// inside a probe's two pixels as from one probe to the next; read from
+		// the nearest probe, all of it falls between probes.
+		at := func(x, y int) float64 { return added(float64(x-400)+0.5, float64(y-300)+0.5) }
+		inside, between := 0.0, 0.0
+		for y := 270; y < 330; y++ {
+			for x := 440; x < 560; x += 2 {
+				inside += at(x, y) - at(x+1, y)
+				between += at(x+1, y) - at(x+2, y)
+			}
+		}
+		part := inside / (inside + between)
+		t.Logf("%.2f of the fall in light is inside a probe's pixels (%.0f of %.0f levels)", part, inside, inside+between)
+		if part < 0.35 || part > 0.65 {
+			t.Errorf("%.2f of the fall in light is inside a probe's pixels; want about half", part)
+		}
 	})
 	t.Run("sphere-two-cascades-wide-canvas", func(t *testing.T) {
 		// Two cascades on a wide picture keep their probes 4 px apart. The

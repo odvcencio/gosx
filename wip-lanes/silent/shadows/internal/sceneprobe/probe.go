@@ -244,6 +244,11 @@ type Probe struct {
 	XR                                                                                                                                                       Presence // Props.XR gates the WebXR chunk
 	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes, Labels []Record
 	ComputeGraphs                                                                                                                                            []struct{ Enabled *bool }
+	ShadowAtlas                                                                                                                                              bool
+	Lights                                                                                                                                                   []struct {
+		Kind       string
+		CastShadow bool
+	}
 	Deformables                                                                                                                                              []struct{ Enabled *bool }
 	Animations                                                                                                                                               []Clip
 	Environment                                                                                                                                              struct {
@@ -519,6 +524,24 @@ func (p *Probe) hasPostEffect(kinds ...string) bool {
 		}
 	}
 	return false
+}
+
+// NeedsShadowAtlas reports whether the scene reaches
+// bootstrap-feature-scene3d-shadow-atlas.js: a shadow atlas, a casting point
+// light or volumetric fog.
+func (p *Probe) NeedsShadowAtlas() bool {
+	if p == nil {
+		return false
+	}
+	if p.ShadowAtlas || p.Environment.VolumetricFog.Active() || p.hasPostEffect("volumetric", "volumetrics", "volumetricFog") {
+		return true
+	}
+	for _, light := range p.Lights {
+		if light.CastShadow && strings.EqualFold(light.Kind, "point") {
+			return true
+		}
+	}
+	return p.Scene.NeedsShadowAtlas()
 }
 
 // NeedsTerrain reports whether the scene reaches

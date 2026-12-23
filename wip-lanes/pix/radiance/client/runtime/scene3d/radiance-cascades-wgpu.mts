@@ -131,7 +131,8 @@ function radianceRayCount(config: RadianceCascadesConfig, cascade: number): numb
 // Pixels between the probes of the first cascade. With the default rays and four
 // cascades, one pixel costs about (40 x baseProbeSpacing + 270) / spacing^2
 // texture reads. This keeps that under 740, with the probes as close as that
-// allows. One or two cascades have far shorter rays to share the work, so on a
+// allows; where rays end inside partly bright things, reading what the farther
+// rays started in adds up to 130 / spacing^2. One or two cascades have far shorter rays to share the work, so on a
 // wide image their probes are twice as far apart again, as long as the reach
 // still spans seven of those gaps; closer than that the light looks blocky.
 function radianceBaseSpacing(config: RadianceCascadesConfig): number {
@@ -170,7 +171,9 @@ export function buildRadianceCascadeIntervals(configInput: Partial<RadianceCasca
 
 // One pass per cascade, from the farthest: each ray is traced over its interval
 // and continued by the rays of the farther cascade that split from it, read at
-// this probe by bilinear interpolation. The first cascade averages its rays into
+// this probe by bilinear interpolation. A thing that crosses from one interval
+// into the next is counted once, so the farther cascades also keep what their
+// first sample saw. The first cascade averages its rays into
 // the light that reaches each probe; the others keep one grid per ray. There is
 // no sky term: the picture these rays read already holds the ambient light.
 export function buildRadianceCascadeTraceWGSL(
@@ -184,18 +187,19 @@ export function buildRadianceCascadeTraceWGSL(
   const first = interval.cascade === 0;
   const farSource = far ? `
 @group(0) @binding(3) var farRadiance: texture_2d<f32>;
+@group(0) @binding(4) var farStart: texture_2d<f32>;
 const CHILDREN: u32 = ${far.sampleCount / interval.sampleCount}u;
 const FAR_SPACING: f32 = ${float(far.probeSpacing)};
 const FAR_PROBES: vec2u = ${pair(radianceProbeCount(config, far.probeSpacing))};
 const FAR_TILES: u32 = ${radianceAtlasTiles(far.sampleCount)[0]}u;
-fn farther(origin: vec2f, ray: u32) -> vec4f {
+fn farther(atlasTexture: texture_2d<f32>, origin: vec2f, ray: u32) -> vec4f {
   // Clamped to this ray's grid, so its neighbours in the atlas do not bleed in.
   let at = clamp(origin / FAR_SPACING, vec2f(0.5), vec2f(FAR_PROBES) - vec2f(0.5));
-  let atlas = vec2f(textureDimensions(farRadiance));
+  let atlas = vec2f(textureDimensions(atlasTexture));
   var sum = vec4f(0.0);
   for (var child = ray * CHILDREN; child < (ray + 1u) * CHILDREN; child = child + 1u) {
     let tile = vec2u(child % FAR_TILES, child / FAR_TILES);
-    sum += textureSampleLevel(farRadiance, linearSampler, (vec2f(tile * FAR_PROBES) + at) / atlas, 0.0);
+    sum += textureSampleLevel(atlasTexture, linearSampler, (vec2f(tile * FAR_PROBES) + at) / atlas, 0.0);
   }
   return sum / f32(CHILDREN);
 }` : "";
@@ -211,7 +215,13 @@ const REACH: f32 = ${float(reach)};
 const IMAGE: vec2f = vec2f(${float(config.width)}, ${float(config.height)});
 const SPACING: f32 = ${float(interval.probeSpacing)};
 const PROBES: vec2u = ${pair(radianceProbeCount(config, interval.probeSpacing))};
-const TILES: u32 = ${radianceAtlasTiles(interval.sampleCount)[0]}u;${farSource}
+const TILES: u32 = ${radianceAtlasTiles(interval.sampleCount)[0]}u;${first ? "" : `
+@group(0) @binding(5) var startOutput: texture_storage_2d<rgba16float, write>;`}${farSource}
+struct Ray {
+  light: vec4f,
+  // What the first sample alone added, for the nearer cascade.
+  start: vec4f,
+}
 // Fade out over the far half of the reach: a sharp end would draw a ring.
 fn fade(along: f32) -> f32 {
   return 1.0 - smoothstep(0.5 * REACH, REACH, along);
@@ -219,7 +229,7 @@ fn fade(along: f32) -> f32 {
 // Light one ray finds in its interval, with the share it blocks in alpha.
 // Each thing counts once: only a rise in how much it covers the ray adds light
 // and dims what is behind. So it makes no difference where an interval ends.
-fn trace(origin: vec2f, ray: u32) -> vec4f {
+fn trace(origin: vec2f, ray: u32) -> Ray {
   let angle = (f32(ray) + 0.5) * ${float(interval.angularStep)};
   let direction = vec2f(cos(angle), sin(angle));
   var found = vec4f(0.0);
@@ -231,8 +241,9 @@ fn trace(origin: vec2f, ray: u32) -> vec4f {
   var rise = 0.0;
   var color = vec3f(0.0);
   var entry = 0.0;
-  // The last sample of the interval.
-  var last = vec4f(0.0);
+  var start = vec4f(0.0);
+  // How much the last sample of the interval covers the ray.
+  var last = 0.0;
   // One step past the interval, only to finish reading the colour of a thing
   // entered at its end.
   for (var index = 0u; index <= RAY_STEPS; index = index + 1u) {
@@ -250,13 +261,13 @@ fn trace(origin: vec2f, ray: u32) -> vec4f {
       // is around it, which would show as spokes and rings around a light.
       if (weight > 0.0) { color = max(color, radianceSample.rgb); }
       found += vec4f(color * fade(entry), 1.0) * (rise * open);
-      if (index == RAY_STEPS) { last = vec4f(max(last.rgb, color), last.a); }
+      if (index == 1u) { start = found; }
       rise = 0.0;
       // Nothing shows through a ray that is fully blocked.
       if (found.a >= 0.999) { break; }
     }
     if (index == RAY_STEPS) { break; }
-    last = vec4f(radianceSample.rgb, weight);
+    last = weight;
     if (weight <= 0.0) {
       open *= 1.0 - cover;
       cover = 0.0;
@@ -271,28 +282,33 @@ fn trace(origin: vec2f, ray: u32) -> vec4f {
   found += vec4f(color * fade(entry), 1.0) * (rise * open);${far ? `
   // Far light arrives only along the rays this interval left open.
   if (found.a < 0.999) {
-    var beyond = farther(origin, ray);
+    var beyond = farther(farRadiance, origin, ray);
     // A farther ray that starts inside the thing this one ends in counts it
-    // again from its start, so take that share out.
-    if (last.a > 0.0) {
-      let seen = min(last.a, beyond.a);
-      beyond = max(beyond - vec4f(last.rgb * fade(RAY_FAR), 1.0) * seen, vec4f(0.0)) / (1.0 - last.a);
+    // again, so take out as much of its first sample as is counted here.
+    if (last > 0.0) {
+      let first = farther(farStart, origin, ray);
+      if (first.a > 0.0) {
+        let seen = min(last, first.a);
+        beyond = max(beyond - first * (seen / first.a), vec4f(0.0)) / (1.0 - seen);
+      }
     }
     found += beyond * (1.0 - found.a);
   }` : ""}
-  return found;
+  return Ray(found, start);
 }
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   ${first ? `if (any(gid.xy >= PROBES)) { return; }
   let origin = (vec2f(gid.xy) + vec2f(0.5)) * SPACING;
   var sum = vec4f(0.0);
-  for (var ray = 0u; ray < SAMPLE_COUNT; ray = ray + 1u) { sum += trace(origin, ray); }
+  for (var ray = 0u; ray < SAMPLE_COUNT; ray = ray + 1u) { sum += trace(origin, ray).light; }
   textureStore(cascadeOutput, vec2i(gid.xy), sum / f32(SAMPLE_COUNT));` : `let tile = gid.xy / PROBES;
   let ray = tile.y * TILES + tile.x;
   if (tile.x >= TILES || ray >= SAMPLE_COUNT) { return; }
   let origin = (vec2f(gid.xy % PROBES) + vec2f(0.5)) * SPACING;
-  textureStore(cascadeOutput, vec2i(gid.xy), trace(origin, ray));`}
+  let traced = trace(origin, ray);
+  textureStore(cascadeOutput, vec2i(gid.xy), traced.light);
+  textureStore(startOutput, vec2i(gid.xy), traced.start);`}
 }`;
 }
 
@@ -340,6 +356,8 @@ export function createRadianceCascadesController(
   let disposed = false;
   let textures: RadianceCascadeTexture[] = [];
   let views: unknown[] = [];
+  // What each ray's first sample saw, for every cascade but the first.
+  let startViews: unknown[] = [];
   let pipelines: Array<{ getBindGroupLayout(index: number): unknown }> = [];
   let sampler: any = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const ownedBindGroups = new Set<any>();
@@ -360,6 +378,7 @@ export function createRadianceCascadesController(
     rendered = false;
     textures = [];
     views = [];
+    startViews = [];
   };
 
   const allocateTextures = (): void => {
@@ -368,9 +387,13 @@ export function createRadianceCascadesController(
     for (const interval of buildRadianceCascadeIntervals(config)) {
       const probes = radianceProbeCount(config, interval.probeSpacing);
       const tiles = interval.cascade === 0 ? [1, 1] : radianceAtlasTiles(interval.sampleCount);
-      const texture = device.createTexture({ label: `${prefix}cascade-${interval.cascade}`, size: [probes[0] * tiles[0], probes[1] * tiles[1], 1], format: "rgba16float", usage: 4 | 8 });
-      textures.push(texture);
-      views.push(texture.createView());
+      const atlas = (label: string): unknown => {
+        const texture = device.createTexture({ label: `${prefix}${label}-${interval.cascade}`, size: [probes[0] * tiles[0], probes[1] * tiles[1], 1], format: "rgba16float", usage: 4 | 8 });
+        textures.push(texture);
+        return texture.createView();
+      };
+      views.push(atlas("cascade"));
+      if (interval.cascade > 0) startViews[interval.cascade] = atlas("start");
     }
   };
 
@@ -384,7 +407,7 @@ export function createRadianceCascadesController(
 
   const prepare = (): boolean => {
     if (disposed) return false;
-    if (textures.length !== config.cascadeCount) allocateTextures();
+    if (views.length !== config.cascadeCount) allocateTextures();
     if (pipelines.length !== config.cascadeCount) createPipelines();
     return true;
   };
@@ -400,7 +423,8 @@ export function createRadianceCascadesController(
         { binding: 1, resource: sampler },
         { binding: 2, resource: views[cascade] },
       ];
-      if (cascade + 1 < config.cascadeCount) entries.push({ binding: 3, resource: views[cascade + 1] });
+      if (cascade + 1 < config.cascadeCount) entries.push({ binding: 3, resource: views[cascade + 1] }, { binding: 4, resource: startViews[cascade + 1] });
+      if (cascade > 0) entries.push({ binding: 5, resource: startViews[cascade] });
       const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
       ownedBindGroups.add(group);
       const probes = radianceProbeCount(config, intervals[cascade].probeSpacing);

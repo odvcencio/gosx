@@ -35,11 +35,11 @@ function sceneWebGLShadowKind(host: any, material: any, skinned: boolean, instan
 }
 
 function sceneWebGLShadowBuild(gl: any, host: any, material: any, kind: string, variant: "static" | "skinned" | "instanced"): any {
-  if (kind === "selena") return host.selenaProgram(Object.assign({}, material, { customFragment: SCENE_SHADOW_FRAGMENT_SOURCE }), variant === "skinned");
+  if (kind === "selena") return host.selenaProgram(Object.assign({}, material, { customFragment: SCENE_SHADOW_FRAGMENT_SOURCE, shadowVertex: sceneWebGLShadowPancake }), variant === "skinned");
   const base = variant === "instanced" ? SCENE_PBR_INSTANCED_VERTEX_SOURCE : variant === "skinned" ? SCENE_PBR_SKINNED_VERTEX_SOURCE : SCENE_PBR_VERTEX_SOURCE;
   const vertex = kind === "custom" ? host.customVertex(material) : sceneWebGLSelenaSurfaceVertex(base, material);
   const cutout = kind === "surface" && material.alphaCutoff > 0;
-  return scenePBRCreateShaderProgram(gl, vertex, cutout ? sceneWebGLSelenaShadowCutout(material) : SCENE_SHADOW_FRAGMENT_SOURCE, "Authored shadow shader",
+  return scenePBRCreateShaderProgram(gl, sceneWebGLShadowPancake(vertex), cutout ? sceneWebGLSelenaShadowCutout(material) : SCENE_SHADOW_FRAGMENT_SOURCE, "Authored shadow shader",
     (program: any, vertexShader: any, fragmentShader: any) => ({ program, vertexShader, fragmentShader, cutout }));
 }
 
@@ -72,6 +72,8 @@ function sceneWebGLShadowNumber(gl: any, info: any, name: string, value: number)
 // Binds the program with the light as its camera and the material's values.
 function sceneWebGLShadowUse(ctx: any, info: any, material: any, light: any) {
   const { gl, host } = ctx;
+  // A cutout may be a single sheet. The caller turns culling back on.
+  if (info.cutout) gl.disable(gl.CULL_FACE);
   gl.useProgram(info.program);
   sceneWebGLShadowMatrix(gl, info, "u_viewMatrix", SCENE_WEBGL_SHADOW_IDENTITY);
   sceneWebGLShadowMatrix(gl, info, "u_projectionMatrix", light);
@@ -149,7 +151,6 @@ function sceneWebGLShadowSkin(gl: any, info: any, skin: any) {
 
 function sceneWebGLShadowDraw(ctx: any, info: any, obj: any, retained: boolean) {
   const { gl, host } = ctx;
-  if (info.cutout) gl.disable(gl.CULL_FACE);
   const mirrored = obj.directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) < 0;
   gl.frontFace(mirrored ? gl.CW : gl.CCW);
   const indexCount = retained ? host.indices(obj) : 0;
@@ -171,36 +172,19 @@ function sceneWebGLShadowInstanced(ctx: any, material: any): any {
   return info.attributes.instanceMatrix < 0 ? null : info;
 }
 
-// Environment.Terrain casts too. Its mesh is in world space.
-function sceneWebGLShadowGround(ctx: any, environment: any): any {
-  const ir = environment && environment.terrain;
-  return ir ? window.__gosx_scene3d_terrain_api?.shadowMesh(ctx.host.terrain, ir) || null : null;
-}
-
-function sceneWebGLShadowDrawGround(ctx: any, mesh: any, program: any) {
-  if (!mesh) return;
-  const { gl } = ctx;
-  let groundBuffers = ctx.ground;
-  if (groundBuffers?.mesh !== mesh) {
-    if (groundBuffers) { gl.deleteBuffer(groundBuffers.position); gl.deleteBuffer(groundBuffers.index); }
-    groundBuffers = ctx.ground = { mesh, position: gl.createBuffer(), index: gl.createBuffer() }; gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffers.position);
-    gl.bufferData(gl.ARRAY_BUFFER, mesh.positions, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, groundBuffers.index);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-  }
-  gl.uniformMatrix4fv(program.uniforms.modelMatrix, false, SCENE_WEBGL_SHADOW_IDENTITY);
-  gl.bindBuffer(gl.ARRAY_BUFFER, groundBuffers.position);
-  gl.enableVertexAttribArray(program.attributes.position);
-  gl.vertexAttribPointer(program.attributes.position, 3, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, groundBuffers.index);
-  gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
+// A vertex stage may move a caster toward a sun, past the depth that was fitted
+// to the meshes where they stand. An orthographic map (clip w is 1) keeps it at
+// the near plane.
+function sceneWebGLShadowPancake(vertex: string): string {
+  return vertex.replace(/void\s+main\s*\(/, "void gosxShapedMain(") + "\nvoid main() { gosxShapedMain(); if (gl_Position.w == 1.0) gl_Position.z = max(gl_Position.z, -1.0); }";
 }
 
 // host: textures (the renderer's cache), attribute/data/indices (retained
-// buffers), surfaceValue, selenaProgram/selenaUpload/selenaStreams (full Selena
+// buffers), view (camera and height), dispose (a program), surfaceValue, selenaProgram/selenaUpload/selenaStreams (full Selena
 // shaders), customVertex/customUniforms (CustomMaterial hooks), pending (draw
 // this pass again).
 function createSceneWebGLAuthoredShadows(gl: any, host: any) {
-  const ctx = { gl, host, programs: new Map(), buffers: {} as Record<string, any>, ground: null as any };
+  const ctx = { gl, host, programs: new Map(), buffers: {} as Record<string, any> };
   return {
     // Draws one object. False leaves it to the plain depth programs.
     object: (obj: any, bundle: any, light: any) => sceneWebGLShadowObject(ctx, obj, bundle, light),
@@ -213,7 +197,12 @@ function createSceneWebGLAuthoredShadows(gl: any, host: any) {
       }
       sceneWebGLShadowUse(ctx, info, material, light);
     },
-    ground: (environment: any) => sceneWebGLShadowGround(ctx, environment),
-    drawGround: (mesh: any, program: any) => sceneWebGLShadowDrawGround(ctx, mesh, program),
+    // Environment.Terrain casts too.
+    ground: (environment: any) => environment?.terrain ? window.__gosx_scene3d_terrain_api?.shadowGL(host.terrain, gl, Object.assign({ environment }, host.view())) || null : null,
+    dispose() {
+      for (const info of ctx.programs.values()) if (info) host.dispose(info);
+      for (const buffer of Object.values(ctx.buffers)) gl.deleteBuffer(buffer);
+      ctx.programs.clear(); ctx.buffers = {};
+    },
   };
 }

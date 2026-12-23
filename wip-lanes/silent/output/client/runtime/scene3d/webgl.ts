@@ -4401,7 +4401,7 @@
         const multi = msaa.ensure(sw, sh, samples, sceneFBO.hdrSupported, selective, meta?.qualityOptions);
         if (multi) gl.bindFramebuffer(gl.FRAMEBUFFER, multi.framebuffer);
 	        return {
-            framebuffer: multi ? multi.framebuffer : sceneFBO.fbo, resolve: multi ? resolveScene : null, colorTexture: sceneFBO.colorTex, width: sw,
+            framebuffer: multi ? multi.framebuffer : sceneFBO.fbo, resolve: multi ? resolveScene : null, resolved: sceneFBO.fbo, colorTexture: sceneFBO.colorTex, width: sw,
             height: sh,
             factor: factor,
             hdrSupported: sceneFBO.hdrSupported,
@@ -8105,7 +8105,7 @@
           shadowSlots[candIdx] = sceneWebGLShadowSlot(gl, shadowSlots[candIdx], candidateSize, effectiveCascades, staticLayers);
 
           shadowLightIndices[candIdx] = candidate.lightIndex;
-          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence)) continue;
+          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence, canvas)) continue;
 
           // Fit per-cascade matrices for the EFFECTIVE count: the full
           // camera range (near..far) is re-split into N ranges, and a single
@@ -9895,9 +9895,12 @@
     return slot || createSceneShadowSlot(gl, size, cascades, staticLayers === 1);
   }
   // A quality rung may redraw shadow maps every Nth frame only. A kept map keeps the matrices it was drawn with.
-  function sceneWebGLShadowHeld(slot: any, cadence: number) {
+  // A still scene draws no further frame by itself, so ask for one until the map is due, or it stays behind its casters.
+  function sceneWebGLShadowHeld(slot: any, cadence: number, canvas: any) {
     slot.frame = (slot.frame | 0) + 1;
-    return slot.frame > 1 && (slot.frame - 1) % Math.max(1, Math.min(8, Math.floor(cadence || 1))) !== 0;
+    const held = slot.frame > 1 && (slot.frame - 1) % Math.max(1, Math.min(8, Math.floor(cadence || 1))) !== 0;
+    if (held && canvas.parentNode?.getAttribute("data-gosx-scene3d-render-loop-wants-animation") === "false") canvas.dispatchEvent(new Event("gosx:scene3d:program-ready", { bubbles: true }));
+    return held;
   }
   function scenePBRCanvasAntialias(props: any, capability: any, ignorePost = false) {
     const caps = capability || {};

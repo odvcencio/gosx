@@ -3,10 +3,12 @@
 package e2e
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,8 +163,9 @@ func postParticleScene(soft float64) scene.Props {
 }
 
 // bloomingParticles is an authored particle shader that draws a dim green
-// square. Its specular fragment also sends a bright light to the bloom.
-func bloomingParticles(specular bool) scene.Props {
+// square. Its specular fragment also sends a bright light to the bloom; a
+// broken one does not compile.
+func bloomingParticles(specular, broken bool) scene.Props {
 	const glsl = "#version 300 es\nprecision highp float;\nlayout(location=0) out vec4 color;\n"
 	material := &scene.CustomMaterial{
 		VertexGLSL:   "#version 300 es\nvoid main(){ gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 40.0; }",
@@ -176,6 +179,10 @@ func bloomingParticles(specular bool) scene.Props {
 		material.SpecularFragmentGLSL = glsl + "layout(location=1) out vec4 light;\nvoid main(){ color = vec4(0.0, 0.5, 0.0, 1.0); light = vec4(0.0, 4.0, 0.0, 1.0); }"
 		material.SpecularFragmentWGSL = "struct Out { @location(0) color: vec4f, @location(1) light: vec4f };" +
 			" @fragment fn fragmentMainSpecular() -> Out { return Out(vec4f(0.0, 0.5, 0.0, 1.0), vec4f(0.0, 4.0, 0.0, 1.0)); }"
+	}
+	if broken {
+		material.SpecularFragmentGLSL = strings.ReplaceAll(material.SpecularFragmentGLSL, "4.0", "missing")
+		material.SpecularFragmentWGSL = strings.ReplaceAll(material.SpecularFragmentWGSL, "4.0", "missing")
 	}
 	p := litScene([]scene.Node{
 		scene.Mesh{ID: "marker", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vec3(-3.4, 3.6, 0), Material: scene.StandardMaterial{Color: "#8899aa"}},
@@ -332,9 +339,14 @@ func TestScene3DEffectSettings(t *testing.T) {
 				return wantColour(with, "brightened pixels", wholeSetting, isBrightGreen, 0, 0)
 			})},
 
-		{name: "particle-specular-fragment", moving: true, without: bloomingParticles(false), with: bloomingParticles(true),
+		{name: "particle-specular-fragment", moving: true, without: bloomingParticles(false, false), with: bloomingParticles(true, false),
 			check: after(2*time.Second, func(_, with image.Image) error {
 				return wantColour(with, "the bloom around the square", image.Rect(100, 60, 135, 180), isTinted, 200, 1<<20)
+			})},
+
+		{name: "particle-broken-specular-fragment", moving: true, without: bloomingParticles(false, false), with: bloomingParticles(true, true),
+			check: after(2*time.Second, func(_, with image.Image) error {
+				return wantColour(with, "the particle without its bloom", image.Rect(135, 95, 185, 145), isGreen, 500, 1<<20)
 			})},
 
 		// Decals: the surface turns away from the projection, not from the camera.
@@ -353,4 +365,48 @@ func TestScene3DEffectSettings(t *testing.T) {
 			with:  decalScene(scene.DecalMaterial{EdgeFade: scene.Zero}, scene.Vec3(0, 1.5, 1.6-0.297), scene.Vec3(0, 0, 1), scene.Vec3(2, 2, 0.6)),
 			check: changesPixels(100, 20)},
 	})
+}
+
+// A recipe edited on a live scene gets new textures. The renderer must take
+// them before the old ones are destroyed.
+func TestScene3DEffectSettingsLiveRecipe(t *testing.T) {
+	cube := func(colour [4]float32) scene.Props {
+		recipe := cellRecipe()
+		recipe.Nodes[1].Stops = []synth.ColorStop{{Pos: 0, Color: colour}, {Pos: 1, Color: colour}}
+		return synthScene(scene.ElioSynthConfig{Recipes: []any{recipe}, GenerateMips: true}, true)
+	}
+	for _, backend := range []string{"webgl", "webgpu"} {
+		t.Run(backend, func(t *testing.T) {
+			s := openSettingStudio(t, backend)
+			s.mount(t, cube([4]float32{0.9, 0.1, 0.05, 1}))
+			shows := func(name string, is func(r, g, b int) bool) {
+				t.Helper()
+				picture, err := s.settled(t, false, func(img image.Image) error { return wantColour(img, name, wholeSetting, is, 3000, 1<<20) })
+				s.keep(t, "live-recipe-"+name, picture)
+				if err != nil {
+					t.Fatalf("%v; console: %s", err, s.browser.Console())
+				}
+			}
+			shows("red", isWarm)
+			for _, next := range []struct {
+				name   string
+				colour [4]float32
+				is     func(r, g, b int) bool
+			}{{"green", [4]float32{0.05, 0.8, 0.1, 1}, isGreen}, {"magenta", [4]float32{0.8, 0.05, 0.8, 1}, isMagenta}, {"green-again", [4]float32{0.05, 0.8, 0.1, 1}, isGreen}} {
+				command, err := json.Marshal([]scene.Command{scene.SetSceneEnvironmentCommand(cube(next.colour).SceneIR().Environment)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var done bool
+				s.browser.eval(t, fmt.Sprintf(`(async () => { await document.getElementById("setting").__gosxScene3DHandle.applyCommands(%s); return true; })()`, command), &done)
+				shows(next.name, next.is)
+			}
+			if console := s.browser.Console(); strings.Contains(console, "destroyed") || strings.Contains(console, "Invalid") {
+				t.Fatalf("the renderer used a texture it had given up: %s", console)
+			}
+			if errs := s.browser.PageErrors(); len(errs) > 0 {
+				t.Fatalf("page errors: %v", errs)
+			}
+		})
+	}
 }

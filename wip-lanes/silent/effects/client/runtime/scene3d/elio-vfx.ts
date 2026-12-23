@@ -660,20 +660,21 @@ interface ElioVFXLiveStepResult {
     return corners;
   }
 
-  // meshDistanceField voxelizes the scene's triangles into a narrow band of
-  // signed distances: each texel holds the nearest face's normal and, in alpha,
-  // the distance over the band, negative behind the face.
-  function meshDistanceField(bundle: any, size: number): { min: number[]; scale: number[]; band: number; data: Int8Array } | null {
-    const positions = meshCorners(bundle);
-    // Each triangle is three corners in a row; this lists their first corner.
-    const triangles = Array.from({ length: positions.length / 9 }, (_, i) => i * 3);
-    if (triangles.length === 0) return null;
-    if (triangles.length > 100000) {
-      console.warn("[gosx] elioVFX: SDF collision uses the first 100000 of " + triangles.length + " triangles");
-      triangles.length = 100000;
+  interface ElioVFXDistanceField { min: number[]; scale: number[]; band: number; data: Int8Array }
+
+  // distanceFieldSteps voxelizes triangles into a narrow band of signed
+  // distances: each texel holds the nearest face's normal and, in alpha, the
+  // distance over the band, negative behind the face. It pauses every few
+  // thousand cells, so that a frame can spend only a few milliseconds on it.
+  function* distanceFieldSteps(positions: number[], size: number): Generator<void, ElioVFXDistanceField | null> {
+    let count = Math.floor(positions.length / 9);
+    if (count === 0) return null;
+    if (count > 100000) {
+      console.warn("[gosx] elioVFX: SDF collision uses the first 100000 of " + count + " triangles");
+      count = 100000;
     }
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
-    for (const v of triangles) {
+    for (let v = 0; v < count * 3; v += 3) {
       for (let i = 0; i < 9; i++) {
         const value = positions[v * 3 + i];
         low[i % 3] = Math.min(low[i % 3]!, value);
@@ -685,7 +686,9 @@ interface ElioVFXLiveStepResult {
     const min = low.map((value) => value - band);
     const step = high.map((value, axis) => (value + band - min[axis]!) / size);
     const data = new Int8Array(size * size * size * 4), nearest = new Float32Array(size * size * size).fill(band);
-    for (const v of triangles) {
+    const stride = [1, size, size * size];
+    let visited = 0;
+    for (let v = 0; v < count * 3; v += 3) {
       const a = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
       const ab = [positions[v * 3 + 3] - a[0], positions[v * 3 + 4] - a[1], positions[v * 3 + 5] - a[2]];
       const ac = [positions[v * 3 + 6] - a[0], positions[v * 3 + 7] - a[1], positions[v * 3 + 8] - a[2]];
@@ -702,16 +705,26 @@ interface ElioVFXLiveStepResult {
         from[axis] = Math.max(0, Math.floor((lo - min[axis]!) / step[axis]!));
         to[axis] = Math.min(size - 1, Math.floor((hi - min[axis]!) / step[axis]!));
       }
-      for (let z = from[2]!; z <= to[2]!; z++) {
-        for (let y = from[1]!; y <= to[1]!; y++) {
-          for (let x = from[0]!; x <= to[0]!; x++) {
-            const p = [min[0]! + (x + 0.5) * step[0]! - a[0], min[1]! + (y + 0.5) * step[1]! - a[1], min[2]! + (z + 0.5) * step[2]! - a[2]];
+      // Only cells within the band of the triangle's plane can be in reach, so
+      // walk the two flatter axes and, along the third, that slab alone. A large
+      // slanted triangle would otherwise visit the whole volume.
+      const k = Math.abs(n[0]!) > Math.abs(n[1]!) ? (Math.abs(n[0]!) > Math.abs(n[2]!) ? 0 : 2) : (Math.abs(n[1]!) > Math.abs(n[2]!) ? 1 : 2);
+      const i = (k + 1) % 3, j = (k + 2) % 3, half = band / Math.abs(n[k]!), p = [0, 0, 0];
+      for (let cj = from[j]!; cj <= to[j]!; cj++) {
+        p[j] = min[j]! + (cj + 0.5) * step[j]! - a[j]!;
+        for (let ci = from[i]!; ci <= to[i]!; ci++) {
+          p[i] = min[i]! + (ci + 0.5) * step[i]! - a[i]!;
+          const onPlane = a[k]! - (n[i]! * p[i]! + n[j]! * p[j]!) / n[k]! - min[k]!;
+          const end = Math.min(to[k]!, Math.ceil((onPlane + half) / step[k]! - 0.5));
+          for (let ck = Math.max(from[k]!, Math.floor((onPlane - half) / step[k]! - 0.5)); ck <= end; ck++) {
+            if (++visited % 2048 === 0) yield;
+            p[k] = min[k]! + (ck + 0.5) * step[k]! - a[k]!;
             // The nearest point of the triangle, from barycentric coordinates.
             const d20 = p[0]! * ab[0] + p[1]! * ab[1] + p[2]! * ab[2], d21 = p[0]! * ac[0] + p[1]! * ac[1] + p[2]! * ac[2];
             let s = Math.max(0, (d11 * d20 - d01 * d21) / denominator), t = Math.max(0, (d00 * d21 - d01 * d20) / denominator);
             if (s + t > 1) { const sum = s + t; s /= sum; t /= sum; }
             const distance = Math.hypot(p[0]! - ab[0] * s - ac[0] * t, p[1]! - ab[1] * s - ac[1] * t, p[2]! - ab[2] * s - ac[2] * t);
-            const cell = (z * size + y) * size + x;
+            const cell = ci * stride[i]! + cj * stride[j]! + ck * stride[k]!;
             if (distance >= nearest[cell]!) continue;
             nearest[cell] = distance;
             const signed = p[0]! * n[0]! + p[1]! * n[1]! + p[2]! * n[2]! < 0 ? -distance : distance;
@@ -721,6 +734,13 @@ interface ElioVFXLiveStepResult {
       }
     }
     return { min, scale: step.map((value) => 1 / (value * size)), band, data };
+  }
+
+  function meshDistanceField(bundle: any, size: number): ElioVFXDistanceField | null {
+    const steps = distanceFieldSteps(meshCorners(bundle), size);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
   }
 
   function clampInt(val: number | undefined, def: number, min: number, max: number): number {
@@ -905,7 +925,22 @@ interface ElioVFXLiveStepResult {
     let distanceKey = "";
     let distanceTime = -Infinity;
 
+    // A build runs on over later frames from its own copy of the corners, so a
+    // mesh that keeps moving cannot restart it. The last volume serves meanwhile.
+    let distanceBuild: Generator<void, ElioVFXDistanceField | null> | null = null;
+
     function updateDistanceField(bundle: any, time: number): void {
+      if (!distanceBuild) startDistanceField(bundle, time);
+      if (!distanceBuild) return;
+      const until = performance.now() + 3;
+      let step = distanceBuild.next();
+      while (!step.done && performance.now() < until) step = distanceBuild.next();
+      if (!step.done) return;
+      distanceBuild = null;
+      uploadDistanceField(step.value);
+    }
+
+    function startDistanceField(bundle: any, time: number): void {
       const positions = bundle?.worldMeshPositions || [], objects = bundle?.meshObjects;
       if (!objects || time - distanceTime < 0.25) return;
       let sum = 0;
@@ -918,7 +953,11 @@ interface ElioVFXLiveStepResult {
       if (key === distanceKey) return;
       distanceKey = key;
       distanceTime = time;
-      const size = 64, field = meshDistanceField(bundle, size);
+      distanceBuild = distanceFieldSteps(meshCorners(bundle), 64);
+    }
+
+    function uploadDistanceField(field: ElioVFXDistanceField | null): void {
+      const size = 64;
       distanceBox = field;
       if (!field) return;
       if (!distanceTex) {

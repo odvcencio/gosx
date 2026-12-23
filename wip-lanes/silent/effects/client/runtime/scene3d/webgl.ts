@@ -9406,9 +9406,9 @@
 
     function ensurePointsAuthoredGLProgram(entry: any, layerID: any) {
       var vertSrc = typeof entry.customVertex === "string" ? entry.customVertex.trim() : "";
-      var fragSrc = String((entry.specularFragment && selectiveBloom ? entry.specularFragment : entry.customFragment) || "").trim();
+      var fragSrc = typeof entry.customFragment === "string" ? entry.customFragment.trim() : ""; var specular = entry.specularFragment && selectiveBloom ? entry.specularFragment : ""; if (specular) fragSrc = String(specular).trim();
       if (!vertSrc || !fragSrc) return null; var cacheKey = layerID + "\x00" + vertSrc + "\x00" + fragSrc, cached = pointsAuthoredGLPrograms.get(cacheKey);
-      if (cached) return cached.failed ? null : scenePBRUsableProgramInfo(cached);
+      if (cached) { var usable = cached.failed ? null : scenePBRUsableProgramInfo(cached); if (!usable && specular) sceneSpecularBloomEffects.failed.add(specular); return usable; } // a broken specular variant turns its bloom off
       var vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, sceneWebGLNormalizeCustomShaderSource(vertSrc));
       if (!vs) return failPointsAuthoredGLProgram(cacheKey, "vertex shader");
       var fs = scenePBRCompileShader(gl, gl.FRAGMENT_SHADER, sceneWebGLNormalizeCustomShaderSource(fragSrc));

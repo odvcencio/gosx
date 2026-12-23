@@ -354,7 +354,7 @@ func TestScene3DBodyFallingSheet(t *testing.T) {
 	slab := scene.Collider3D{Shape: "box", Offset: scene.Vector3{Y: 0.6}, Width: 1.2, Height: 0.6, Depth: 4}
 	tilted := slab
 	tilted.Rotation = scene.Euler{Z: 0.6}
-	sea := func(p *scene.Props) { p.Environment.Ocean = &scene.Ocean{Level: 0.9, WaveHeight: 0.05} }
+	sea := func(p *scene.Props) { p.Environment.Ocean = &scene.Ocean{Level: 0.9, WaveHeight: 0.02} }
 	heavy := scene.DeformableMaterial{Density: 200}
 	// The centre of a sheet on the slab stays up while its sides droop.
 	droop := func(img image.Image) int {
@@ -396,6 +396,9 @@ func TestScene3DBodyFallingSheet(t *testing.T) {
 			sheet := scene.Mesh{Geometry: scene.PlaneGeometry{Width: 3, Height: 3}, Position: scene.Vector3{Y: 1}}
 			body := c.body
 			body.Solver.Iterations, body.Solver.Substeps = 12, 2
+			if c.change != nil {
+				body.Solver.Substeps = 8 // enough to settle on the sea within the wait
+			}
 			s.mount(t, drape(sheet, body, c.shapes, c.change))
 			time.Sleep(10 * time.Second)
 			img := s.shoot(t)

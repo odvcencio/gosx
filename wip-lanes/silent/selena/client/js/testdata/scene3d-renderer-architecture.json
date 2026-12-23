@@ -762,7 +762,7 @@
     "../runtime/scene3d/webgl-selena-surface.ts": 423,
     "../runtime/scene3d/webgpu-brdf.ts": 560,
     "../runtime/scene3d/webgpu-selena-surface.ts": 666,
-    "../runtime/scene3d/webgpu-material-hooks.ts": 211,
+    "../runtime/scene3d/webgpu-material-hooks.ts": 208,
     "../runtime/scene3d/webgl-postfx.ts": 338,
     "../runtime/scene3d/webgpu-postfx.ts": 354,
     "../runtime/scene3d/webgpu-probes.ts": 124,

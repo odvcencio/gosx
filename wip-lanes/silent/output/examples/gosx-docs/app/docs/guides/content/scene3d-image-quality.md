@@ -103,7 +103,7 @@ The built-in lit material shaders work in linear light. On a direct render, the 
 - The Hejl-Burgess-Dawson `filmic` curve already returns display values. GT applies the sRGB transfer in its tone-mapping pass and dithers the result by up to half an 8-bit code.
 - The renderer decodes the authored sRGB background when it inverts the tone curve for an implicit transmission pass. This keeps a flat background at its authored display values.
 
-`Props.WebGPUColorSpace: "display-p3"` configures a Display P3 canvas and converts to it in the tone-mapping pass, which the scene gets even without post effects, so lit materials keep their colors; unlit materials take the tone curve, as they do with any post chain. `Props.WebGPUToneMapping: "extended"` uses a float canvas on a high-dynamic-range screen and lets light above 1 rise to `OpticsConfig.EDRHeadroom` times standard white (default 4); on a standard screen it changes nothing. An AgX atmosphere pass without Optics keeps standard range. WebGL2 draws sRGB and standard range. `Props.CanvasAlpha: scene.Bool(false)` makes the canvas opaque on both backends.
+`Props.WebGPUColorSpace: "display-p3"` configures a Display P3 canvas whenever the frame has a tone-mapping pass, which converts to it, so authored colors look the same. A frame without that pass holds only sRGB colors and keeps the sRGB canvas, so the setting adds no tone curve. `Props.WebGPUToneMapping: "extended"` uses a float canvas on a high-dynamic-range screen and lets light above 1 rise to `OpticsConfig.EDRHeadroom` times standard white (default 4); on a standard screen it changes nothing. An AgX atmosphere pass without Optics keeps standard range. WebGL2 draws sRGB and standard range. `Props.CanvasAlpha: scene.Bool(false)` makes the canvas opaque on both backends.
 
 A change to `Environment.ToneMapping` or `Environment.Exposure` while the scene runs updates the tone-mapping pass made from them. An authored `Tonemap` effect keeps its own values.
 
@@ -286,7 +286,9 @@ PostFX: scene.PostFX{
 ```
 
 `Environment.TAAU` is the compute upscaler (WebGPU only). `RenderScale` runs
-from 0.5 to 1, and zero means 1, which anti-aliases without upscaling.
+from 0.5 to 1, and zero means 1, which anti-aliases without upscaling. It needs a
+perspective camera; an orthographic scene draws at full size without it and the
+browser console says so.
 `ReactiveMask` also keeps less history where alpha-blended and additive meshes
 are drawn. `HistoryWeight` (default 0.92) and `Sharpness` (default 0.6) take
 `scene.Zero` to ask for none.

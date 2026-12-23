@@ -226,8 +226,6 @@ declare var sceneResolveMaterialUniforms: any;
 declare var sceneRotatePoint: any;
 declare var sceneSelenaMaterialValue: any;
 declare var sceneSelenaUniformData: any, sceneSelenaUniformValue: any, sceneSelenaWriteUniformField: any, wgpuSyncSelenaFrameState: any;
-declare var SCENE_SHADOW_ATLAS_BYTES: any, SCENE_SHADOW_ATLAS_DEFAULT_SIZE: any;
-declare var sceneFogLights: any, sceneShadowAtlasLights: any, sceneShadowAtlasPack: any, sceneShadowAtlasPlan: any, sceneShadowAtlasPointMatrices: any, sceneShadowAtlasPointRange: any, sceneShadowAtlasRequests: any, sceneShadowAtlasSize: any;
 declare var sceneShadowCascadeBiasScale: any;
 declare var sceneShadowComputeBounds: any;
 declare var sceneShadowLightSpaceMatrix: any;
@@ -325,6 +323,7 @@ interface Window {
   __gosx_scene3d_elio_ocean: any;
   __gosx_scene3d_ocean_fft_surface: any;
   __gosx_scene3d_ocean_fft_api: any;
+  __gosx_scene3d_shadow_atlas_api: any;
   __gosx_scene3d_terrain_api: any;
   __gosx_scene3d_crowd_api: any;
   __gosx_scene3d_ribbon_api: any;

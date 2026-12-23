@@ -323,17 +323,18 @@ func validateSelenaSurfaceUniforms(layout bindings.Layout, values map[string]any
 
 // selenaSurfaceStandardLobes gives each lobe the record leaves at its default the
 // factor of opts.Standard, so the standard settings still apply to a surface that
-// says nothing about them.
+// says nothing about them. It writes into the returned record, not into the
+// declarations: the compiler names one declaration for every field of equal value.
 func selenaSurfaceStandardLobes(source string, std StandardMaterial, wgsl bool) string {
+	head, args, tail, ok := selenaSurfaceReturn(source)
+	if !ok {
+		return source
+	}
 	set := func(field, unset, value string) {
-		if current, ok := selenaSurfaceOutput(source, field, wgsl); ok && current == unset {
-			name := "selenaOut_" + field + " = "
-			start := strings.Index(source, name) + len(name)
-			end := start + strings.Index(source[start:], ";")
-			source = source[:start] + value + source[end:]
+		if i := selenaSurfaceFieldIndex(field); i < len(args) && selenaSurfaceValue(source, args[i], wgsl) == unset {
+			args[i] = value
 		}
 	}
-	// Order matters: a record may name one unset lobe as the value of another.
 	for _, lobe := range [...]struct {
 		field, unset string
 		value        float64
@@ -348,7 +349,7 @@ func selenaSurfaceStandardLobes(source string, std StandardMaterial, wgsl bool) 
 		}
 	}
 	if std.Emissive != 0 {
-		vec, color := "vec3", "selenaOut_baseColor"
+		vec, color := "vec3", args[0] // the base colour of the record
 		if wgsl {
 			vec = "vec3<f32>"
 		}
@@ -357,7 +358,27 @@ func selenaSurfaceStandardLobes(source string, std StandardMaterial, wgsl bool) 
 		}
 		set("emissive", vec+"(0.0, 0.0, 0.0)", color+" * "+selenaSurfaceFloatLiteral(std.Emissive))
 	}
-	return source
+	return head + strings.Join(args, ", ") + tail
+}
+
+// selenaSurfaceReturn splits a compiled hook around the fields of the record it
+// returns.
+func selenaSurfaceReturn(source string) (head string, args []string, tail string, ok bool) {
+	const marker = "return SelenaSurface("
+	at := strings.LastIndex(source, marker)
+	if at < 0 {
+		return "", nil, "", false
+	}
+	at += len(marker)
+	end := strings.Index(source[at:], ");")
+	if end < 0 {
+		return "", nil, "", false
+	}
+	return source[:at], splitSelenaSurfaceArgs(source[at : at+end]), source[at+end:], true
+}
+
+func selenaSurfaceFieldIndex(field string) int {
+	return slices.IndexFunc(SelenaSurfaceV2Fields(), func(f SelenaSurfaceField) bool { return f.Name == field })
 }
 
 func selenaSurfaceFloatLiteral(v float64) string {
@@ -369,27 +390,33 @@ func selenaSurfaceFloatLiteral(v float64) string {
 }
 
 // selenaSurfaceOutput returns the expression a compiled hook gives a record
-// field, followed through the names the compiler shares between equal values.
+// field.
 func selenaSurfaceOutput(source, field string, wgsl bool) (string, bool) {
-	name := "selenaOut_" + field
+	_, args, _, ok := selenaSurfaceReturn(source)
+	if i := selenaSurfaceFieldIndex(field); ok && i >= 0 && i < len(args) {
+		return selenaSurfaceValue(source, args[i], wgsl), true
+	}
+	return "", false
+}
+
+// selenaSurfaceValue follows an expression through the names the compiler shares
+// between equal values.
+func selenaSurfaceValue(source, expr string, wgsl bool) string {
 	for range 8 {
-		declaration := name + " = "
+		if !strings.HasPrefix(expr, "selenaOut_") || strings.ContainsAny(expr, " *+-/(") {
+			break
+		}
+		declaration := " " + expr + " = "
 		if wgsl {
-			declaration = "let " + declaration
-		} else {
-			declaration = " " + declaration
+			declaration = "let " + expr + " = "
 		}
 		_, rest, found := strings.Cut(source, declaration)
 		if !found {
-			return "", false
+			break
 		}
-		value, _, _ := strings.Cut(rest, ";")
-		if !strings.HasPrefix(value, "selenaOut_") || strings.ContainsAny(value, " *+-/(") {
-			return value, true
-		}
-		name = value
+		expr, _, _ = strings.Cut(rest, ";")
 	}
-	return "", false
+	return expr
 }
 
 // selenaSurfaceTransmits reports whether the hook can return a transmission

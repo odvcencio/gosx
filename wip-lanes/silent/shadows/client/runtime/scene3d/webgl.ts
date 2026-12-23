@@ -1587,7 +1587,7 @@
       sceneShadowLayerKey(shadowState, shadowResources, lightMatrix, objects, bundle.instancedMeshes);
     shadowState.pendingMask = false;
     const ground = staticLayer ? null : shadowState.authored?.ground(bundle.environment);
-    if (shadowResources._ground !== ground) { shadowResources._ground = ground; shadowResources._lastPassHash = null; }
+    if (shadowResources._ground !== ground?.key) { shadowResources._ground = ground?.key; shadowResources._lastPassHash = null; }
     if (shadowResources._lastPassHash === passHash) {
       return;
     }
@@ -1676,7 +1676,7 @@
     }
 
     if (!staticLayer) sceneDrawInstancedShadowCasters(shadowResources, shadowState, bundle, lightMatrix);
-    shadowState.authored?.drawGround(ground, shadowProgram);
+    ground?.draw(lightMatrix);
 
     // Restore cull state.
     gl.cullFace(gl.BACK);
@@ -5284,7 +5284,7 @@
       skinInfo = scenePBRSelenaSkinAugmentVertex(vertexSource);
       if (!skinInfo) return null;
       vertexSource = skinInfo.source;
-    }
+    } if (material.shadowVertex) vertexSource = material.shadowVertex(vertexSource);
     return scenePBRCreateShaderProgram(gl, vertexSource, fragmentSource, skinned ? "Selena shader (skinned)" : "Selena shader", function(program: any, vertexShader: any, fragmentShader: any) {
       var attrs: any = {};
       var layoutAttrs = Array.isArray(layout.attributes) ? layout.attributes : [];
@@ -7735,7 +7735,7 @@
     };
     shadowState.authored = createSceneWebGLAuthoredShadows(gl, {
       pending() { shadowState.pendingMask = true; },
-      textures: textureCache, terrain: terrainResources, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer,
+      textures: textureCache, terrain: terrainResources, view: () => ({ camera: _frameCam, height: canvas.height }), dispose: disposeOwnedProgram, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer,
       surfaceValue: selenaUniformValue, isSelena: sceneSelenaIsMaterial, hasHooks: scenePBRHasCustomHooks, customVertex: scenePBRBuildCustomVertexSource,
       customUniforms(info: any, material: any) {
         info.custom ||= scenePBRCustomUniformLocations(gl, info.program, material.customUniforms);
@@ -8071,7 +8071,7 @@
         // cascade counts against the shared texture budget BEFORE creating
         // slots, fitting matrices, or rendering depth passes. Authored lights
         // are never modified; light.shadowCascades is only a request.
-        var shadowCandidates = [], atlasLights = sceneShadowAtlasLights(bundle);
+        var shadowCandidates = [], atlasLights = window.__gosx_scene3d_shadow_atlas_api?.sceneShadowAtlasLights(bundle) || null;
         for (var li = 0; li < lightArray.length && shadowCandidates.length < sceneWebGLShadowSlotCount(atlasLights); li++) {
           var light = lightArray[li];
           if (!sceneWebGLOwnsShadowSlot(light, atlasLights, li)) continue;
@@ -9072,7 +9072,7 @@
         sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, Math.min(geom.vertexCount, positionCapacity), instanceCount, sceneCachedBuffer);
         if (colors) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
-        if (mask) gl.enable(gl.CULL_FACE);
+        if (mask || authored?.cutout) gl.enable(gl.CULL_FACE);
       }
       if (bound) gl.useProgram(shadowProgram.program);
       return complete;
@@ -9803,7 +9803,7 @@
       for (const p of Object.values(shadowState.masks || {})) disposeOwnedProgram(p);
       shadowState.masks = shadowState.skinnedProgram = null;
       for (var si = 0; si < shadowSlots.length; si++) { disposeShadowSlot(gl, shadowSlots[si]); shadowSlots[si] = null; }
-      shadowAtlas.dispose();
+      shadowAtlas.dispose(); shadowState.authored.dispose();
       if (postProcessor) { postProcessor.dispose(); postProcessor = null; }
       for (const p of [rigidShadowProgram, shadowProgram, skinnedProgram, pointsProgram, instancedProgram]) disposeOwnedProgram(p);
       skinnedProgram = pointsProgram = instancedProgram = null;

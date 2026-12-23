@@ -94,7 +94,7 @@ type QualityRung struct {
 	// frames where frameSeq % cadence != 0, both renderers keep the previous
 	// shadow maps, and WebGPU also keeps the previous normal/roughness
 	// (AO/SSR) prepass. The browser runs those passes at least every 8th
-	// frame.
+	// frame, and a still scene draws on until a skipped shadow map is redrawn.
 	ExpensivePassCadence int
 
 	// AuxiliaryScale scales the size of auxiliary passes (ocean reflections)

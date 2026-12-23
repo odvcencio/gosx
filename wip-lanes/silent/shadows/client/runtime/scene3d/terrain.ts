@@ -401,39 +401,26 @@ function sceneTerrainModelFor(res: any, ir: any): any {
   return res.model;
 }
 
-// The ground as a shadow caster: one world-space mesh of the height map, at
-// most 256 quads a side, which every depth program can draw. Null until the
-// height map has loaded, and for a terrain that casts no shadow.
-let sceneTerrainShadowMeshes = 0;
-function sceneTerrainShadowMesh(res: any, ir: any): any {
-  const model = ir && ir.castShadow !== false ? sceneTerrainModelFor(res, ir) : null;
-  if (!model) return null;
-  if (model.shadowMesh) return model.shadowMesh;
-  const step = Math.max(1, Math.ceil((Math.max(model.columns, model.rows) - 1) / 256));
-  const across = Math.ceil((model.columns - 1) / step) + 1, down = Math.ceil((model.rows - 1) / step) + 1;
-  const positions = new Float32Array(across * down * 3), indices = new Uint32Array((across - 1) * (down - 1) * 6);
-  for (let row = 0, at = 0; row < down; row++) {
-    for (let column = 0; column < across; column++) {
-      const c = Math.min(column * step, model.columns - 1), r = Math.min(row * step, model.rows - 1);
-      positions[at++] = model.minX + c * model.texelX;
-      positions[at++] = model.baseY + sceneTerrainTexel(model, c, r) * model.scale;
-      positions[at++] = model.minZ + r * model.texelZ;
-    }
+// The ground casts with the patches the camera's level of detail draws, over the
+// whole terrain, so what shades is the surface that shows. res.shadow holds one
+// selection; its key tells a cached shadow map that the shape moved.
+let sceneTerrainShadowModels = 0;
+function sceneTerrainShadowSelection(res: any, model: any, camera: any, height: number, pixelScale: number): any {
+  const shadow = res.shadow || (res.shadow = {});
+  model.shadowID ||= ++sceneTerrainShadowModels;
+  const key = [model.shadowID, camera?.x, camera?.y, camera?.z, camera?.fov, height, pixelScale, model.ir.pixelError, model.ir.patchBudget].join(":");
+  if (shadow.key !== key) {
+    // Without a frustum the selection is several times the camera's.
+    sceneTerrainFrame(shadow, model, camera, null, height, pixelScale, 4);
+    shadow.key = key;
   }
-  for (let row = 0, at = 0; row < down - 1; row++) {
-    for (let column = 0; column < across - 1; column++) {
-      const i = row * across + column;
-      indices.set([i, i + across, i + 1, i + 1, i + across, i + across + 1], at);
-      at += 6;
-    }
-  }
-  return model.shadowMesh = { id: ++sceneTerrainShadowMeshes, positions, indices };
+  return shadow;
 }
 
 // sceneTerrainFrame runs the per-frame CPU work shared by both backends: the
 // level ranges for this viewport, frustum planes and the patch selection.
-function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLike<number>, viewportHeight: number, pixelScale: number): number {
-  const patchBudget = sceneTerrainPatchBudget(model);
+function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLike<number> | null, viewportHeight: number, pixelScale: number, budgetScale: number = 1): number {
+  const patchBudget = Math.min(SCENE_TERRAIN_PATCH_MEMORY_CAP, sceneTerrainPatchBudget(model) * budgetScale);
   if (!res.patches || res.patchCapacity !== patchBudget) {
     res.patches = new Float32Array(patchBudget * 4);
     res.patchCapacity = patchBudget;

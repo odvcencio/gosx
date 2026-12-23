@@ -1881,8 +1881,11 @@ type PyramidGeometry struct {
 	Depth  float64
 }
 
+// SphereGeometry is a UV sphere.
 type SphereGeometry struct {
-	Radius   float64
+	Radius float64
+	// Segments is the number of steps around the sphere, with half as many from
+	// pole to pole: 3 to 256, clamped. 0 means 32.
 	Segments int
 }
 
@@ -1916,9 +1919,11 @@ type TorusGeometry struct {
 // tube along the parametric center curve used by the water shader SDF.
 // TubularSegments controls path smoothness; RadialSegments controls cross-section.
 type TorusKnotGeometry struct {
-	Radius          float64
-	Tube            float64
-	RadialSegments  int
+	Radius float64
+	Tube   float64
+	// RadialSegments is 3 to 64, clamped; 0 means 16.
+	RadialSegments int
+	// TubularSegments is 8 to 512, clamped; 0 means 128.
 	TubularSegments int
 }
 

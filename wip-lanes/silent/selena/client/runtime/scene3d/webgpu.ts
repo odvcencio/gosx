@@ -2616,14 +2616,6 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     }
   }
 
-  function sceneSelenaWGPUFormat(type: any) {
-    switch (sceneSelenaAttributeComponents(type)) {
-    case 2: return "float32x2";
-    case 4: return "float32x4";
-    default: return "float32x3";
-    }
-  }
-
   function selenaPipelineFrontFace(options: any) {
     return options?.frontFace === "cw" ? "cw" : "ccw";
   }
@@ -2787,7 +2779,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   }
-  function wgpuIsPackedInstanceColors(data: any, count: number): boolean { return data instanceof Float32Array && data.length >= count * 4; }
   function wgpuShadowFrameBindGroup(device: any, groups: any[], layout: any, buffer: any) {
     var cached = groups[0];
     if (!cached || cached.buffer !== buffer) {

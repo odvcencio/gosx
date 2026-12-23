@@ -10,10 +10,6 @@ function sceneShadowAtlasSize(size: number): number {
   return 1 << Math.floor(Math.log2(s));
 }
 
-// sceneShadowAtlasLights returns the lights the atlas holds, each at its own
-// index, or null when no atlas is needed. A casting point light needs one.
-// Unless the scene asked for the atlas, the first directional or spot caster
-// keeps its own map, which has the cascades and the static layer.
 // The lights of the volumetric fog, in one shape for both backends: the fog's
 // own list, else the scene's lights. caster names the shadow atlas entry that
 // shadows a light (0 for none). The fog's own lights get entries behind the
@@ -33,7 +29,7 @@ function sceneFogLights(fog: any, lights: any): any[] {
     out.push({ kind, position: [sceneNumber(l.x, 0), sceneNumber(l.y, 0), sceneNumber(l.z, 0)],
       direction: [sceneNumber(l.directionX, 0), sceneNumber(l.directionY, -1), sceneNumber(l.directionZ, 0)],
       // Authored colours are sRGB; the fog is lit in linear light.
-      color: [0, 1, 2].map((c) => Math.pow(Math.max(0, Number(color[c]) || 0), 2.2)),
+      color: [0, 1, 2].map((c) => { const v = Math.max(0, Number(color[c]) || 0); return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }),
       intensity: Math.min(1000, Math.max(0, sceneNumber(l.intensity, 1))), range: Math.min(2000, Math.max(0.1, sceneNumber(l.range, 25))),
       spotAngle: Math.min(Math.PI, Math.max(0.05, sceneNumber(l.angle, Math.PI * 0.25))), caster: l.castShadow ? i + 1 : 0 });
   }
@@ -54,6 +50,10 @@ function sceneShadowAtlasFogLights(bundle: any): { lights: any[]; local: boolean
   return { lights: own.length ? lights.concat(own) : lights, local: cast.length > 0 };
 }
 
+// sceneShadowAtlasLights returns the lights the atlas holds, each at its own
+// index, or null when no atlas is needed. A casting point light needs one.
+// Unless the scene asked for the atlas, the first directional or spot caster
+// keeps its own map, which has the cascades and the static layer.
 function sceneShadowAtlasLights(bundle: any): any[] | null {
   const { lights, local } = sceneShadowAtlasFogLights(bundle);
   let points = 0, others = 0, primary = -1;
@@ -248,4 +248,12 @@ function sceneShadowAtlasPack(plan: any, buffer?: ArrayBuffer): ArrayBuffer {
     f32[b + 20] = sceneNumber(tile.bias, 0.005); f32[b + 21] = sceneNumber(tile.softness, 0); f32[b + 22] = sceneNumber(tile.splitFar, 100); f32[b + 23] = 1 / Math.max(1, tile.size || 256);
   }
   return out;
+}
+
+// The renderers call the planner through this, from their own chunks.
+if (typeof window !== "undefined") {
+  window.__gosx_scene3d_shadow_atlas_api = {
+    sceneFogLights, sceneShadowAtlasLights, sceneShadowAtlasSize, sceneShadowAtlasRequests,
+    sceneShadowAtlasPlan, sceneShadowAtlasPack, sceneShadowAtlasPointRange, sceneShadowAtlasPointMatrices,
+  };
 }

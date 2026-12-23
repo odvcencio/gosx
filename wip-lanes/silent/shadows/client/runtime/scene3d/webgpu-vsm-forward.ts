@@ -70,8 +70,8 @@ function wgpuVSMForward(s: any, encoder: any, data: any, records?: any[]): void 
 
 // What changes a caster's shadow without changing the mesh list: the terrain
 // arriving, and an authored shape that moves every frame.
-function wgpuShadowCasterStamp(drawState: any, bundle: any): string {
+function wgpuShadowCasterStamp(drawState: any, device: any, bundle: any): string {
   let authored = 0;
   for (const object of bundle.meshObjects || []) if (object?.castShadow) authored += wgpuShadowAuthoredStamp(bundle.materials?.[object.materialIndex | 0]);
-  return (wgpuShadowGround(drawState, bundle)?.id || 0) + ":" + authored;
+  return (wgpuShadowGround(drawState, device, bundle)?.key || 0) + ":" + authored;
 }

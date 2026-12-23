@@ -121,3 +121,19 @@ test("a data texture entry binds the texture param of the same name", () => {
     assert.equal(context[name](material, { name: "ramp" }, 0), "/ramp.png", file);
   }
 });
+
+test("a hook uniform may carry a name the PBR module already uses", () => {
+  const names = ["sceneWebGPUHookCode", "sceneWebGPUHookSource", "sceneWebGPUHookFragment", "sceneWebGPUHookVertex", "sceneWebGPUHookUniforms"];
+  const context = load("webgpu", [...names, "sceneWebGPUHookRename"], {
+    SCENE_WEBGPU_VERTEX_HOOK: "fn gosxApplyCustomVertex(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, uv: ptr<function, vec2f>)",
+    SCENE_WEBGPU_FRAGMENT_HOOK: "fn gosxApplyCustomFragment(color: ptr<function, vec3f>, opacity: ptr<function, f32>, normal: vec3f, worldPosition: vec3f, uv: vec2f)",
+    WGSL_PBR_FRAGMENT: "fn gosxPBRColor(in: VertexOutput) -> vec4f { if (u) { gosxLastDiffuseAlbedo = vec4f(albedo, 1.0); return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); } return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }",
+    WGSL_PBR_VERTEX: "@vertex fn vertexMain(in: VertexInput) -> VertexOutput { var out: VertexOutput; out.p = in.position; return out; }",
+    sceneWebGPUDetailFragment: (source: string) => source,
+  });
+  const uniforms = context.sceneWebGPUHookUniforms({ material: 0.7, color: [1, 0, 0] }, 2);
+  const code = context.sceneWebGPUHookCode({}, { customFragmentWGSL: "color.g += material + geo.material + color.r;" }, uniforms, false).fragment;
+  assert.doesNotMatch(code, /var<private> (material|color)\b/);
+  assert.match(code, /gosxU_color\.g \+= gosxU_material \+ geo\.material \+ gosxU_color\.r;/);
+  assert.match(code, /gosxU_material = gosxCustom\.gosxU_material;/);
+});

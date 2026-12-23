@@ -6,11 +6,6 @@ function sceneWebGPUDisplayToneMappingMode(value: unknown): string {
   return mode === "extended" && !window.matchMedia?.("(dynamic-range: high)").matches ? "standard" : mode;
 }
 
-// True when the canvas takes something other than standard-range sRGB.
-function sceneWebGPUConverts(presentation: any): boolean {
-  return presentation?.colorSpace === "display-p3" || presentation?.toneMappingMode === "extended";
-}
-
 // wgpuPostfxPresent adds what the canvas needs to a tone-mapping pass: highlight headroom, sRGB encoding and gamut.
 function wgpuPostfxPresent(values: number[], effect: any, presentation: any): number[] {
   if (presentation) {

@@ -812,7 +812,7 @@
     } else if (model !== SCENE_WEBGPU_IBL_BRDF_MODEL) {
       diag.state = "unsupported";
       diag.reason = "brdf-model:" + (model || "missing");
-    } else if (!webGPUIBLRoughnessMappingValid(ibl, radiance.mipLevels)) {
+    } else if (!sceneIBLRoughnessMappingValid(ibl, radiance.mipLevels)) {
       diag.state = "unsupported";
       diag.reason = "roughness-mip-mapping";
     } else if (!wgpuKTX2API()) {
@@ -826,7 +826,7 @@
         for (const [k, d] of [["radiance", radiance], ["irradiance", irradiance], ["brdfLUT", brdf]] as [string, any][]) iblR[k] = (wgpuLoadTexture as any)(device, d.uri, gpuRes.textureCache, d);
       }
       var recs = [iblR.radiance, iblR.irradiance, iblR.brdfLUT], failed = recs.some((r) => r?.failed);
-      var active = webGPUIBLRecordValid(recs[0], radiance, model) && webGPUIBLRecordValid(recs[1], irradiance, "lambert-sh9") && webGPUIBLRecordValid(recs[2], brdf, model);
+      var active = sceneIBLRecordValid(recs[0], radiance, model) && sceneIBLRecordValid(recs[1], irradiance, "lambert-sh9") && sceneIBLRecordValid(recs[2], brdf, model);
       if (active) {
         diag.active = true; diag.state = "active";
         diag.radianceMipLevels = Math.max(1, recs[0].levels || radiance.mipLevels || 1);
@@ -3472,12 +3472,8 @@
     s.postFXForceDisabled = false;
     return true;
   }
-  function wgpuInstancedTypedArrayEqual(a: any, b: any): boolean {
-    if (a === b) return true; if (!a || !b || a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true;
-  }
   function wgpuInstancedVertsMatch(a: any, b: any): boolean {
-    return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) && wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) && wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
+    return a.count === b.count && sceneInstancedTypedArrayEqual(a.positions, b.positions) && sceneInstancedTypedArrayEqual(a.normals, b.normals) && sceneInstancedTypedArrayEqual(a.uvs, b.uvs) && sceneInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneInstancedTypedArrayEqual(a.indices, b.indices);
   }
   var WGPU_INSTANCED_BUFFER_SLOTS = ["_gosxWGPUInstancedPositionBuffer", "_gosxWGPUInstancedNormalBuffer", "_gosxWGPUInstancedUVBuffer", "_gosxWGPUInstancedTangentBuffer", "_gosxWGPUInstancedShadowPositionBuffer", "_gosxWGPUInstancedIndexBuffer", "_gosxWGPUInstancedSolidIndexBuffer"];
   function wgpuCollectRetiredInstancedBuffers(target: any, tracked: any, retired: any[]): void {

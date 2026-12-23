@@ -207,10 +207,21 @@ every triangle in hardware.
 image to the scene color, with or without `GI`. A part is bright when one of its
 color channels is above 0.5 before tone mapping. The light fades out at a
 distance set by `CascadeCount`: the default of four reaches an eighth of the
-image width, and each further cascade doubles that. Bright parts dim the light
-of what is behind them on screen: a faint one a little, one at 1.0 or more
-completely. Dim parts let it pass, because the effect has the picture but not the
-depth of the scene.
+image width, and each further cascade doubles that.
+
+A bright part dims the light of what is behind it on screen, once, by how bright
+it is. At 0.5 or less it dims nothing, at 0.7 it lets about 60% pass, and at 1.0
+or more it lets nothing pass. These shares are approximate, most of all near
+edges and where the light fades out. Bright parts that touch on screen count as
+one, so the brightest along the way sets the share. A lamp whose rim is at 1.0 or
+more therefore gives only the rim's color, even if its middle is brighter. Below
+1.0 the middle adds its light through the rim. Where such a rim is only a few
+pixels wide, some of the middle's light gets past it and can show as faint lines
+around the lamp. Dim parts let all the light pass,
+because the effect has the picture but not the depth of the scene.
+
+The effect keeps two textures for each cascade after the first. At 1920x1080
+with four cascades its textures take about 255 MB of GPU memory.
 
 ---
 

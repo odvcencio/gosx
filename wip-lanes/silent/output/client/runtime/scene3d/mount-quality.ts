@@ -247,6 +247,7 @@
       msaaSampleCap: rung.msaaSampleCap,
       selectiveSpecular: rung.selectiveSpecular,
     });
+    sceneState.postToneMappingDenied = !sceneQualityLadderEffectAdmitted({ kind: "toneMapping" }, rung.postEffects);
     const source = sceneAdaptivePostFXSource(sceneState);
     const admitted = source.length > 0 && Array.isArray(rung.postEffects) && rung.postEffects.length > 0
       ? source.filter(function(effect: any) { return sceneQualityLadderEffectAdmitted(effect, rung.postEffects); })
@@ -557,8 +558,11 @@
   }
 
   function sceneScalePointEntryBudget(entry: any, drawCount: any, scale: any, index: any) {
-    if (!entry || drawCount <= 0 || scale >= 1) {
+    if (!entry || scale >= 1) {
       return entry;
+    }
+    if (drawCount <= 0) {
+      return Object.assign({}, entry, { count: 0 });
     }
     const authoredCount = Math.max(0, Math.floor(sceneNumber(entry.count, 0)));
     const rawPositions = entry._cachedPos || entry.positions;
@@ -898,6 +902,9 @@
     const pick = (value: unknown, fallback: number) => sceneNumber(value, 0) > 0 ? sceneNumber(value, 0) : fallback;
     state.cooldownMS = Math.max(100, Math.min(10000, pick(props && props.adaptiveCooldownMS, pick(g.cooldownMS, 1500))));
     state.severeCooldownMS = Math.min(state.cooldownMS, Math.max(50, pick(props && props.adaptiveSevereCooldownMS, pick(g.severeCooldownMS, 750))));
+    const target = pick(g.targetFrameMS, pick(props && (props.adaptiveTargetFrameMS ?? props.targetFrameMS), 0));
+    state.targetFrameMS = target > 0 ? Math.max(1, Math.min(1000, target)) : state.defaultTargetFrameMS || 16.7;
+    state.cpuRAFBudgetMS = Math.max(state.targetFrameMS, state.frameCapMS || 1000 / 60);
     state.severeFrameMS = pick(g.severeFrameMS, 0);
     state.badFramesNeeded = Math.max(1, Math.floor(pick(g.badFrames, 20)));
     state.severeFramesNeeded = Math.max(1, Math.floor(pick(g.severeFrames, 3)));

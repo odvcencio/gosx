@@ -21,6 +21,12 @@ const selenaSettingSource = `material Clay {
         return pbr(tint, 0.8, 0.0)
     }
 }
+material Metal {
+    param tint : color = rgb(0.8, 0.8, 0.8)
+    surface(geo) -> Surface {
+        return pbr(tint, 0.3, 1.0)
+    }
+}
 material Glass {
     param tint : color = rgb(0.8, 0.8, 0.8)
     surface(geo) -> Surface {
@@ -130,9 +136,10 @@ func TestScene3DSelenaSettings(t *testing.T) {
 			StandardMaterial: standard,
 			VertexGLSL:       "position.y *= amount;",
 			VertexWGSL:       "position.y *= amount;",
-			FragmentGLSL:     "color = vec3(0.0, color.g + 0.5, 0.0);",
-			FragmentWGSL:     "color = vec3f(0.0, color.g + 0.5, 0.0);",
-			Uniforms:         map[string]any{"amount": 0.4},
+			FragmentGLSL:     "color = vec3(0.0, color.g + material, 0.0);",
+			FragmentWGSL:     "color = vec3f(0.0, color.g + material, 0.0);",
+			// The WebGPU module has a global of this name too.
+			Uniforms: map[string]any{"amount": 0.4, "material": 0.5},
 		}
 	}
 	plain := hooks(scene.StandardMaterial{Color: "#000000", Emissive: 1})
@@ -150,6 +157,8 @@ func TestScene3DSelenaSettings(t *testing.T) {
 
 	wire := hooks(grey)
 	wire.VertexGLSL, wire.VertexWGSL, wire.Uniforms = "", "", nil
+	wire.FragmentGLSL = "color = vec3(0.0, color.g + 0.5, 0.0);"
+	wire.FragmentWGSL = "color = vec3f(0.0, color.g + 0.5, 0.0);"
 	framed := wire
 	framed.Wireframe = scene.Bool(true)
 
@@ -239,6 +248,20 @@ func TestScene3DSelenaSettings(t *testing.T) {
 			check: pixelIs(160, 120, "green", greenPixel)},
 		{name: "surface-transmission", without: selenaStage(plainSurface("Clay", scene.StandardMaterial{}), nil, backdrop), with: selenaStage(plainSurface("Glass", scene.StandardMaterial{}), nil, backdrop),
 			check: pixelIs(160, 120, "the red backdrop through the glass", func(c [3]int) bool { return c[0] > c[1]+40 })},
+		{name: "surface-hook-transmission", without: selenaStage(surface("Clay", nil), nil, backdrop), with: selenaStage(surface("Clay", func(s *scene.SelenaSurfaceV3Options) {
+			s.Hooks = map[string]string{"fragSurfaceOverride": "s.transmission = 0.95; s.roughness = 0.05;"}
+		}), nil, backdrop), check: pixelIs(160, 120, "the red backdrop through the sphere", func(c [3]int) bool { return c[0] > c[1]+40 })},
+		// A metal's compiled record names one value for its clearcoat, sheen
+		// and transmission; the standard setting must change only the first.
+		{name: "surface-metal-clearcoat",
+			without: selenaStage(scene.StandardMaterial{Color: "#e7e7e7", Roughness: 0.3, Metalness: 1, Clearcoat: 1}, nil, backdrop),
+			with:    selenaStage(plainSurface("Metal", scene.StandardMaterial{Clearcoat: 1}), nil, backdrop),
+			check: func(without, with image.Image) error {
+				if n := differingPixels(without, with, 14); n > 600 {
+					return fmt.Errorf("%d pixels differ from the standard metal with a clearcoat", n)
+				}
+				return nil
+			}},
 		{name: "surface-normals-for-gtao", backends: []string{"webgpu"},
 			without: selenaStage(clay, gtao, wall),
 			with:    selenaStage(plainSurface("Clay", scene.StandardMaterial{}), gtao, wall),

@@ -129,6 +129,7 @@ interface ElioSynthesizer {
   evict: (key: string) => boolean;
   prune: (maxEntries?: number, maxBytes?: number) => number;
   stats: () => ElioSynthStats;
+  release: () => void;
   dispose: () => void;
 }
 
@@ -946,17 +947,20 @@ interface ElioSynthMaterialsResult {
       };
     }
 
+    // release frees every texture and buffer and keeps the pipelines. Call it
+    // only when the work that uses them has been submitted.
+    function release(): void {
+      cache.clear();
+      for (const res of Array.from(owned)) destroyTex(res);
+    }
+
     function dispose(): void {
       if (disposed) return;
       disposed = true;
-      cache.clear();
-      for (const res of Array.from(owned)) {
-        if (res && typeof res.destroy === "function") res.destroy();
-      }
-      owned.clear();
+      release();
     }
 
-    return { synthesize, getCached, evict, prune, stats, dispose };
+    return { synthesize, getCached, evict, prune, stats, release, dispose };
   }
 
   const deviceSynthesizers = new WeakMap<object, ElioSynthesizer>();
@@ -1130,13 +1134,7 @@ interface ElioSynthMaterialsResult {
       const payload = mat.elioBinary || mat.elioRecipe || mat.synthRecipe || mat.elioGraph || (mat.elioSynth && (mat.elioSynth.recipe || (mat.elioSynth.nodes ? mat.elioSynth : null)));
       if (payload) recipes.push({ payload, mat });
     }
-    const envRecipes = ctx.environment && ctx.environment.elioSynth && Array.isArray(ctx.environment.elioSynth.recipes)
-      ? ctx.environment.elioSynth.recipes
-      : [];
-    for (let i = 0; i < envRecipes.length; i++) {
-      if (envRecipes[i]) recipes.push({ payload: envRecipes[i] });
-    }
-
+    // The environment's recipes are built for the textures that name them.
     fillTextures(ctx.device, ctx.textureCache, ctx.config);
     if (recipes.length === 0) return empty;
 
@@ -1499,11 +1497,14 @@ interface ElioSynthMaterialsResult {
         Object.assign(record, { loaded: false, pending: false, failed: true });
       }
     }
+    if (recipes) filler?.release?.(); // only after a pass that built something
     if (config.recipes === undefined || !config.recipes.length) warnOnce("enabled with no recipes, so there is nothing to build");
   }
 
   function webGPUFiller(device: any): any {
-    const synth = createSynthesizer(device, { maxCacheEntries: 16 });
+    // The synthesizer's own textures serve one pass: the maps of one recipe are
+    // copied out of one build.
+    const synth = createSynthesizer(device);
     const replaced: any[] = [];
     return {
       fill(record: any, recipe: any, config: any): void {
@@ -1523,11 +1524,18 @@ interface ElioSynthMaterialsResult {
             [Math.max(1, set.width >> level), Math.max(1, set.height >> level), 1]);
         }
         device.queue.submit([encoder.finish()]);
-        // Bind groups of this frame can still hold the placeholder.
+        // Bind groups of this frame can still hold the old texture.
         if (record.texture) replaced.push(record.texture);
         Object.assign(record, { texture, view: texture.createView(), levels: set.mipLevelCount, colorSpace: role === 2 ? "srgb" : "linear" });
       },
-      dispose: () => { for (const texture of replaced.splice(0)) texture.destroy(); synth.dispose(); },
+      release(): void {
+        synth.release();
+        // The frame that may use a replaced texture is submitted before this
+        // task ends.
+        const old = replaced.splice(0);
+        if (old.length) void Promise.resolve().then(() => old.forEach((texture) => texture.destroy()));
+      },
+      dispose(): void { for (const texture of replaced.splice(0)) texture.destroy(); synth.dispose(); },
     };
   }
 

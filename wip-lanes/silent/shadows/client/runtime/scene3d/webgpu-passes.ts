@@ -1813,7 +1813,7 @@
     webGPUCrowdHost(drawState, device).drawShadow(pass, lightSlot);
     drawInstancedShadowMeshes(drawState, device, pass, bundle, lightSlot); if (drawState?.deformableHost?.hasActive()) { pass.setBindGroup(0, shadowBG, [baseMatrixOffset]); casterDraws += drawState.deformableHost.drawShadows(pass, lightMatrix, drawState, device); }
     casterDraws += drawState.proceduralGeometry?.drawShadow?.(pass, lightMatrix, baseSlot) ?? 0;
-    casterDraws += wgpuDrawShadowGround(drawState, device, pass, sp, bundle, shadowBG, baseMatrixOffset);
+    casterDraws += wgpuDrawShadowGround(drawState, device, pass, bundle, shadowBG, baseMatrixOffset);
     return casterDraws;
   }
 

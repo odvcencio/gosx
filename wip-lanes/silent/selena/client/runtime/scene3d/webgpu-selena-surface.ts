@@ -85,19 +85,6 @@ function sceneWebGPUSelenaMarker(material: any, key: keyof typeof SCENE_WEBGPU_S
   return custom || SCENE_WEBGPU_SELENA_V3_MARKERS[key];
 }
 
-function sceneWebGPUSelenaReplaceMarkedRegion(source: string, beginMarker: string, endMarker: string, replacement: string): { source: string; replaced: boolean } {
-  const beginIdx = source.indexOf(beginMarker);
-  const endIdx = source.indexOf(endMarker);
-  if (beginIdx < 0 && endIdx < 0) return { source: source, replaced: false };
-  if (beginIdx < 0 || endIdx < 0 || endIdx < beginIdx) {
-    throw new Error("[gosx] PBR shader has malformed Selena v3 region markers: " + beginMarker);
-  }
-  return {
-    source: source.slice(0, beginIdx) + replacement + source.slice(endIdx + endMarker.length),
-    replaced: true,
-  };
-}
-
 function sceneWebGPUSelenaReplaceAnchorBounds(source: string, startAnchor: string, endAnchor: string, replacement: string): { source: string; replaced: boolean } {
   const startIdx = source.indexOf(startAnchor);
   if (startIdx < 0) return { source: source, replaced: false };
@@ -109,17 +96,6 @@ function sceneWebGPUSelenaReplaceAnchorBounds(source: string, startAnchor: strin
   const endLineStart = endPrevNl < 0 ? endRel : endPrevNl + 1;
   const stop = endLineStart < lineStart ? endRel : endLineStart;
   return { source: source.slice(0, lineStart) + replacement + source.slice(stop), replaced: true };
-}
-
-function sceneWebGPUSelenaInsertAtMarker(source: string, marker: string, snippet: string, fallbackAnchor: string): string {
-  const idx = source.indexOf(marker);
-  if (idx >= 0) {
-    return source.slice(0, idx) + snippet + source.slice(idx + marker.length);
-  }
-  if (!fallbackAnchor) return source;
-  const fallbackIdx = source.indexOf(fallbackAnchor);
-  if (fallbackIdx < 0) return source;
-  return source.slice(0, fallbackIdx) + snippet + source.slice(fallbackIdx);
 }
 
 function sceneWebGPUSelenaNormalizeConstantValue(typeName: string, raw: any): number | null {
@@ -300,10 +276,10 @@ let surfaceClearcoat = gosxS.clearcoat; var surfaceClearcoatRoughness = gosxS.cl
   const pbrColorAnchor = "fn gosxPBRColor(in: VertexOutput) -> vec4f {";
   let out = v2.source;
   if (overrideDecls) {
-    out = sceneWebGPUSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "fragOverrides"), overrideDecls, pbrColorAnchor);
+    out = sceneSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "fragOverrides"), overrideDecls, pbrColorAnchor);
   }
-  out = sceneWebGPUSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "fragDecls"), hook + "\n", pbrColorAnchor);
-  const matMarked = sceneWebGPUSelenaReplaceMarkedRegion(
+  out = sceneSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "fragDecls"), hook + "\n", pbrColorAnchor);
+  const matMarked = sceneSelenaReplaceMarkedRegion(
     out,
     sceneWebGPUSelenaMarker(material, "fragMaterialBegin"),
     sceneWebGPUSelenaMarker(material, "fragMaterialEnd"),
@@ -313,7 +289,7 @@ let surfaceClearcoat = gosxS.clearcoat; var surfaceClearcoatRoughness = gosxS.cl
     ? matMarked.source
     : sceneWebGPUSelenaReplaceAnchorBounds(out, ["var albedo", "material.albedo;"].join(" = "), "if (material.unlit != 0u) {", materialBlock).source;
 
-  const normMarked = sceneWebGPUSelenaReplaceMarkedRegion(
+  const normMarked = sceneSelenaReplaceMarkedRegion(
     out,
     sceneWebGPUSelenaMarker(material, "fragNormalBegin"),
     sceneWebGPUSelenaMarker(material, "fragNormalEnd"),
@@ -394,13 +370,13 @@ function sceneWebGPUSelenaSurfaceVertex(source: string, material: any): string {
   if (hasStructuredDisplace) {
     let out = source;
     if (overrideDecls) {
-      out = sceneWebGPUSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "vertOverrides"), overrideDecls, entryMarker);
+      out = sceneSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "vertOverrides"), overrideDecls, entryMarker);
     }
-    out = sceneWebGPUSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "vertDecls"), structOut + params.decl + vHook + "\n", entryMarker);
-    const region = sceneWebGPUSelenaReplaceMarkedRegion(out, displaceBegin, displaceEnd, displaceInit);
+    out = sceneSelenaInsertAtMarker(out, sceneWebGPUSelenaMarker(material, "vertDecls"), structOut + params.decl + vHook + "\n", entryMarker);
+    const region = sceneSelenaReplaceMarkedRegion(out, displaceBegin, displaceEnd, displaceInit);
     out = region.replaced
       ? region.source
-      : sceneWebGPUSelenaInsertAtMarker(out, displaceMarker, displaceInit, "");
+      : sceneSelenaInsertAtMarker(out, displaceMarker, displaceInit, "");
     const displaceAt = out.indexOf(displaceInit);
     if (displaceAt >= 0) {
       const before = out.slice(0, displaceAt + displaceInit.length);

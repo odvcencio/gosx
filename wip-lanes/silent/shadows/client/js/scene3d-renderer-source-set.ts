@@ -222,7 +222,6 @@ function chunkRoleAuthorities(backend, entry) {
       ],
       "shared-scene-support": [
         "bootstrap-src/15a1-scene-texture-budget.ts",
-        "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
       ],
       "backend-support": [
         "bootstrap-src/16e-scene-webgl-legacy.ts",
@@ -233,10 +232,6 @@ function chunkRoleAuthorities(backend, entry) {
       "chunk-wrapper": [
         "bootstrap-src/26e-feature-scene3d-webgpu-prefix.ts",
         "bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts",
-      ],
-      // The shadow atlas planner serves both renderer chunks.
-      "shared-scene-support": [
-        "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
       ],
       "backend-support": [
         "bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts",
@@ -278,7 +273,9 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   const asked = (options as { leaves?: string[] }).leaves;
   const leaves = backend === "webgpu" && !options.root && !options.contract ? ["webgpu-post", ...(asked || [])] : asked; // the post chain is part of the renderer
   const sources = leaves?.length ? orderedSceneSources(governed, leaves) : governed;
-  const source = sources.map(readSource).join("\n");
+  // The shadow atlas planner is its own chunk, and part of both renderers.
+  const planner = options.root || options.contract ? [] : ["bootstrap-src/15a2-scene-shadow-atlas-plan.ts"];
+  const source = [...planner, ...sources].map(readSource).join("\n");
   return eraseTypeScriptAnnotations(source);
 }
 

@@ -588,6 +588,11 @@ if (typeof window !== "undefined") {
 function sceneSpecularBloomRequested(effects: any[]): boolean {
   return effects.some(effect => effect && effect.kind === "bloom" && effect.source === "specular");
 }
+// sceneSpecularBloomEffects.failed holds the particle specular fragments that
+// did not compile. Their particles draw with the plain fragment, which has one
+// output, so the bloom is left out. It hangs on the function so that the
+// renderer chunks share it.
+sceneSpecularBloomEffects.failed = new Set<string>();
 function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string, unsupported: boolean, mount: any): any[] {
   if (!sceneSpecularBloomRequested(effects)) {
     if (mount && mount.removeAttribute) mount.removeAttribute("data-gosx-scene3d-specular-bloom");
@@ -597,7 +602,7 @@ function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string,
   let reason = unsupported ? "unsupported-draw-path" : "";
   // The builtin particle sprite has no specular output; an authored one does
   // when its material brought the two-target variant.
-  if (Array.isArray(bundle.computeParticles) && bundle.computeParticles.some((p: any) => p && !(gl ? p.renderVertex && p.renderSpecularFragment : p.renderVertexWGSL && p.renderSpecularFragmentWGSL))) reason = "unsupported-draw-path";
+  if (Array.isArray(bundle.computeParticles) && bundle.computeParticles.some((p: any) => p && !(gl ? p.renderVertex && p.renderSpecularFragment : p.renderVertexWGSL && p.renderSpecularFragmentWGSL) || sceneSpecularBloomEffects.failed.has(gl ? p.renderSpecularFragment : p.renderSpecularFragmentWGSL))) reason = "unsupported-draw-path";
   if (gl && bundle.ribbons?.length) reason = "unsupported-draw-path"; // WebGL2 ribbons have no specular output
   for (const material of bundle.materials || []) {
     if (typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(material)) continue;

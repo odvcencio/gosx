@@ -45,30 +45,6 @@
     return 4;
   }
 
-  function sceneWebGPULinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number] {
-    var r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
-    var g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
-    var b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
-    return [
-      (0.82259287 * r + 0.17753395 * g) / 1.00012682,
-      (0.03319951 * r + 0.96678350 * g) / 0.99998301,
-      (0.01708535 * r + 0.07239572 * g + 0.91030148 * b) / 0.99978255,
-    ];
-  }
-
-  function sceneWebGPULinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, number] {
-    var p3r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
-    var p3g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
-    var p3b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
-    var a = 0.82259287 / 1.00012682, b = 0.17753395 / 1.00012682;
-    var c = 0.03319951 / 0.99998301, d = 0.96678350 / 0.99998301;
-    var e = 0.01708535 / 0.99978255, f = 0.07239572 / 0.99978255, g = 0.91030148 / 0.99978255;
-    var determinant = a * d - b * c;
-    var r = (d * p3r - b * p3g) / determinant;
-    var green = (a * p3g - c * p3r) / determinant;
-    return [r, green, (p3b - e * r - f * green) / g];
-  }
-
   function sceneWebGPUMapLinearDisplayP3Gamut(rgb: ArrayLike<number>, edrHeadroom: number = 1): [number, number, number] {
     var r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
     var g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
@@ -103,7 +79,7 @@
         Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0,
       ];
     }
-    return sceneWebGPUMapLinearDisplayP3Gamut(sceneWebGPULinearSRGBToDisplayP3(rgb), edrHeadroom);
+    return sceneWebGPUMapLinearDisplayP3Gamut(sceneLinearSRGBToDisplayP3(rgb), edrHeadroom);
   }
 
   function sceneWebGPUCanvasPowerPreference(value: any) {
@@ -431,30 +407,6 @@
     if (descriptor.role !== role || descriptor.colorSpace !== "linear" || descriptor.view !== view) return null;
     if (descriptor.format && descriptor.format !== format) return null;
     return descriptor;
-  }
-
-  function webGPUIBLRecordValid(record: any, descriptor: any, brdfModel: any) {
-    if (!record || !record.loaded || record.failed) return false;
-    if (!descriptor || descriptor.width <= 0 || descriptor.height <= 0 || descriptor.faces <= 0 || descriptor.mipLevels <= 0) return false;
-    var metadata = record.keyValues || {};
-    if (metadata.GoSXiblRole !== descriptor.role) return false;
-    if (metadata.GoSXColorSpace !== "linear") return false;
-    if (brdfModel && metadata.GoSXiblModel !== brdfModel) return false;
-    var expectedVKFormat = descriptor.format === "rgba16f" ? 97 : (descriptor.format === "rg16f" ? 83 : 0);
-    if (!expectedVKFormat || record.vkFormat !== expectedVKFormat) return false;
-    if (record.width !== descriptor.width || record.height !== descriptor.height) return false;
-    if (record.faces !== descriptor.faces || record.levels !== descriptor.mipLevels) return false;
-    return true;
-  }
-
-  function webGPUIBLRoughnessMappingValid(ibl: any, mipLevels: any) {
-    var mapping = ibl && Array.isArray(ibl.roughnessPerLevel) ? ibl.roughnessPerLevel : [];
-    if (mipLevels <= 0 || mapping.length !== mipLevels) return false;
-    for (var i = 0; i < mapping.length; i++) {
-      var expected = mipLevels <= 1 ? 0 : i / (mipLevels - 1);
-      if (!Number.isFinite(mapping[i]) || Math.abs(mapping[i] - expected) > 0.000001) return false;
-    }
-    return true;
   }
 
   // Normal-incidence dielectric Fresnel for an authored material IOR:

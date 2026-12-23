@@ -5063,14 +5063,6 @@
     }, linked);
   }
 
-  function sceneSelenaMaterialLayout(material: any) {
-    var layout = material && material.shaderLayout;
-    if (!layout || typeof layout !== "object") return null;
-    if (!layout.uniformBlock || typeof layout.uniformBlock !== "object") return null;
-    if (!Array.isArray(layout.uniformBlock.fields)) return null;
-    return layout;
-  }
-
   function sceneSelenaIsMaterial(material: any) {
     return Boolean(
       material &&
@@ -5083,21 +5075,8 @@
     );
   }
 
-  function sceneSelenaFloatCount(type: any) { return ({ float: 1, vec2: 2, vec3: 3, vec4: 4, mat3: 9, mat4: 16 } as any)[String(type || "")] || 1; }
 // webgpu.ts carries an identical copy of this helper; each renderer backend chunk loads on its own, so this file must not depend on the other for a small pure function
   function sceneWebGLSelenaAttributeComponents(type: any) { return ({ float: 1, vec2: 2, vec3: 3, vec4: 4 } as any)[String(type || "")] || 0; }
-
-  function sceneSelenaUniformDefault(layout: any, name: any) {
-    var defaults = layout && layout.uniformBlock && Array.isArray(layout.uniformBlock.defaults)
-      ? layout.uniformBlock.defaults
-      : [];
-    for (var i = 0; i < defaults.length; i++) {
-      if (defaults[i] && defaults[i].name === name) {
-        return defaults[i].values;
-      }
-    }
-    return undefined;
-  }
 
   // Upload one resolved Selena uniform value by its DECLARED type (not by the
   // JS shape of the value): a `vec3` param given a bare number must still go
@@ -6402,30 +6381,6 @@
     return descriptor;
   }
 
-  function scenePBRIBLRecordValid(record: any, descriptor: any, brdfModel: any) {
-    if (!record || !record.loaded || record.failed) return false;
-    if (!descriptor || descriptor.width <= 0 || descriptor.height <= 0 || descriptor.faces <= 0 || descriptor.mipLevels <= 0) return false;
-    var metadata = record.keyValues || {};
-    if (metadata.GoSXiblRole !== descriptor.role) return false;
-    if (metadata.GoSXColorSpace !== "linear") return false;
-    if (brdfModel && metadata.GoSXiblModel !== brdfModel) return false;
-    var expectedVKFormat = descriptor.format === "rgba16f" ? 97 : (descriptor.format === "rg16f" ? 83 : 0);
-    if (!expectedVKFormat || record.vkFormat !== expectedVKFormat) return false;
-    if (record.width !== descriptor.width || record.height !== descriptor.height) return false;
-    if (record.faces !== descriptor.faces || record.levels !== descriptor.mipLevels) return false;
-    return true;
-  }
-
-  function scenePBRIBLRoughnessMappingValid(ibl: any, mipLevels: any) {
-    var mapping = ibl && Array.isArray(ibl.roughnessPerLevel) ? ibl.roughnessPerLevel : [];
-    if (mipLevels <= 0 || mapping.length !== mipLevels) return false;
-    for (var i = 0; i < mapping.length; i++) {
-      var expected = mipLevels <= 1 ? 0 : i / (mipLevels - 1);
-      if (!Number.isFinite(mapping[i]) || Math.abs(mapping[i] - expected) > 0.000001) return false;
-    }
-    return true;
-  }
-
   function sceneWebGLSelenaEnvironmentSlot(material: any, texture: any) {
     const values = material && material.customUniforms;
     let ref = values && texture && values[texture.name];
@@ -6516,7 +6471,7 @@
       } else if (model !== SCENE_IBL_BRDF_MODEL) {
         iblStatus.state = "unsupported";
         iblStatus.reason = "brdf-model:" + (model || "missing");
-      } else if (!scenePBRIBLRoughnessMappingValid(ibl, radianceDescriptor.mipLevels)) {
+      } else if (!sceneIBLRoughnessMappingValid(ibl, radianceDescriptor.mipLevels)) {
         iblStatus.state = "unsupported";
         iblStatus.reason = "roughness-mip-mapping";
       } else if (!layout || !layout.ibl) {
@@ -6527,9 +6482,9 @@
         var irradianceRecord = scenePBRLoadTexture(gl, irradianceDescriptor.uri, textureCache, irradianceDescriptor);
         var brdfRecord = scenePBRLoadTexture(gl, brdfDescriptor.uri, textureCache, brdfDescriptor);
         var failed = [radianceRecord, irradianceRecord, brdfRecord].some(function(record) { return record && record.failed; });
-        var active = scenePBRIBLRecordValid(radianceRecord, radianceDescriptor, model) &&
-          scenePBRIBLRecordValid(irradianceRecord, irradianceDescriptor, "lambert-sh9") &&
-          scenePBRIBLRecordValid(brdfRecord, brdfDescriptor, model) &&
+        var active = sceneIBLRecordValid(radianceRecord, radianceDescriptor, model) &&
+          sceneIBLRecordValid(irradianceRecord, irradianceDescriptor, "lambert-sh9") &&
+          sceneIBLRecordValid(brdfRecord, brdfDescriptor, model) &&
           radianceRecord.target === gl.TEXTURE_CUBE_MAP &&
           irradianceRecord.target === gl.TEXTURE_CUBE_MAP &&
           brdfRecord.target === gl.TEXTURE_2D;
@@ -10110,16 +10065,10 @@
     //
     if (typeof sceneWebGLDisposeTurboState === "function") sceneWebGLDisposeTurboState(gl);
   }
-  function sceneWebGLInstancedTypedArrayEqual(a: any, b: any): boolean {
-    if (a === b) return true;
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  }
   function sceneWebGLInstancedVertsMatch(a: any, b: any): boolean {
-    return a.count === b.count && sceneWebGLInstancedTypedArrayEqual(a.positions, b.positions) &&
-      sceneWebGLInstancedTypedArrayEqual(a.normals, b.normals) && sceneWebGLInstancedTypedArrayEqual(a.uvs, b.uvs) &&
-      sceneWebGLInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneWebGLInstancedTypedArrayEqual(a.indices, b.indices);
+    return a.count === b.count && sceneInstancedTypedArrayEqual(a.positions, b.positions) &&
+      sceneInstancedTypedArrayEqual(a.normals, b.normals) && sceneInstancedTypedArrayEqual(a.uvs, b.uvs) &&
+      sceneInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneInstancedTypedArrayEqual(a.indices, b.indices);
   }
   // Streams are retained by reference only for immutable geometry at one revision (the
   // snapshot contract). Mutable or dynamic streams can change in place, so a record keeps a

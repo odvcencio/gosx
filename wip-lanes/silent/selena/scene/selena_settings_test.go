@@ -27,6 +27,19 @@ material Clay {
         return pbr(tint, 0.6, 0.0)
     }
 }
+material Metal {
+    param tint : color = rgb(0.2, 0.4, 0.9)
+    surface(geo) -> Surface {
+        return pbr(tint, 0.3, 1.0)
+    }
+}
+material Alloy {
+    param tint : color = rgb(0.2, 0.4, 0.9)
+    param shine : float = 0.5
+    surface(geo) -> Surface {
+        return pbr(tint, 0.3, shine)
+    }
+}
 `
 
 // A custom material is a standard material with shaders on top, so every
@@ -186,25 +199,70 @@ func TestSelenaTextureStructOnMeshMaterial(t *testing.T) {
 	}
 }
 
+// A standard factor fills the lobe the record leaves unset, and no other field:
+// the compiler shares one name between equal values, so a metal surface names
+// its clearcoat as its sheen and its transmission.
 func TestSelenaSurfaceTakesStandardLobesItLeavesUnset(t *testing.T) {
-	std := StandardMaterial{Color: "#ff0000", Roughness: 0.3, Clearcoat: 0.5, ClearcoatRoughness: 0.25, Sheen: 0.75, Transmission: 0.125, Emissive: 2, EmissiveColor: &[3]float64{0, 1, 0}}
-	for material, want := range map[string][]string{
-		"Clay":  {"selenaOut_clearcoat = 0.5;", "selenaOut_clearcoatRoughness = 0.25;", "selenaOut_sheen = 0.75;", "selenaOut_transmission = 0.125;", "(0.0, 1.0, 0.0) * 2.0;", "selenaOut_roughness = 0.6;"},
-		"Glass": {"selenaOut_transmission = 0.8;", "selenaOut_sheen = 0.75;"}, // the record's own value wins
+	green := &[3]float64{0, 1, 0}
+	all := StandardMaterial{Color: "#ff0000", Roughness: 0.3, Clearcoat: 0.5, ClearcoatRoughness: 0.25, Sheen: 0.75, Transmission: 0.125, Emissive: 2, EmissiveColor: green}
+	for _, c := range []struct {
+		material string
+		std      StandardMaterial
+		set      map[string]string // the fields the standard settings change
+	}{
+		{"Clay", all, map[string]string{"clearcoat": "0.5", "clearcoatRoughness": "0.25", "sheen": "0.75", "transmission": "0.125", "emissive": " * 2.0", "roughness": "0.6"}},
+		{"Glass", all, map[string]string{"clearcoat": "0.5", "clearcoatRoughness": "0.25", "sheen": "0.75", "transmission": "0.8", "emissive": " * 2.0"}}, // the record's own value wins
+		{"Metal", StandardMaterial{Clearcoat: 0.9}, map[string]string{"clearcoat": "0.9"}},
+		{"Alloy", StandardMaterial{Clearcoat: 0.9}, map[string]string{"clearcoat": "0.9"}},
+		{"Metal", StandardMaterial{Sheen: 0.4}, map[string]string{"sheen": "0.4"}},
+		{"Metal", StandardMaterial{Emissive: 1}, map[string]string{"emissive": " * 1.0"}},
 	} {
-		custom, _, err := CompileSelenaMaterial([]byte(selenaSettingsSource), SelenaMaterialOptions{Material: material, Standard: std})
-		if err != nil {
-			t.Fatal(err)
+		compile := func(std StandardMaterial) CustomMaterial {
+			custom, _, err := CompileSelenaMaterial([]byte(selenaSettingsSource), SelenaMaterialOptions{Material: c.material, Standard: std})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return custom
 		}
-		for _, source := range []string{custom.FragmentGLSL, custom.FragmentWGSL} {
-			for _, part := range want {
-				if !strings.Contains(source, part) {
-					t.Errorf("%s: the hook lacks %q", material, part)
+		plain, with := compile(StandardMaterial{}), compile(c.std)
+		for wgsl, sources := range map[bool][2]string{false: {plain.FragmentGLSL, with.FragmentGLSL}, true: {plain.FragmentWGSL, with.FragmentWGSL}} {
+			for _, field := range SelenaSurfaceV1Fields() {
+				before, ok := selenaSurfaceOutput(sources[0], field.Name, wgsl)
+				after, found := selenaSurfaceOutput(sources[1], field.Name, wgsl)
+				if !ok || !found {
+					t.Fatalf("%s: no value for %s", c.material, field.Name)
+				}
+				if want, set := c.set[field.Name]; set && !strings.HasSuffix(after, want) {
+					t.Errorf("%s %v: %s = %s, want %s", c.material, c.set, field.Name, after, want)
+				} else if !set && after != before {
+					t.Errorf("%s %v: %s changed from %s to %s", c.material, c.set, field.Name, before, after)
 				}
 			}
 		}
-		if custom.ShaderLayout["surface"].(map[string]any)["transmits"] != true {
-			t.Errorf("%s: a surface that transmits must capture the scene behind it", material)
+		transmits := c.set["transmission"] != ""
+		if got := with.ShaderLayout["surface"].(map[string]any)["transmits"]; got != transmits {
+			t.Errorf("%s %v: surface.transmits = %v, want %v", c.material, c.set, got, transmits)
+		}
+	}
+}
+
+// A hook that writes the record's transmission needs the scene behind it.
+func TestSelenaSurfaceHookThatTransmits(t *testing.T) {
+	for code, want := range map[string]bool{
+		"s.transmission = 0.9;":          true,
+		"s.transmission *= 2.0;":         true,
+		"s.roughness = s.transmission;":  false,
+		"if (s.transmission == 0.0) { }": false,
+		"s.baseColor.r = 1.0;":           false,
+	} {
+		opts := SelenaSurfaceV3Options{Hooks: map[string]string{"fragSurfaceOverride": code}}
+		opts.Material = "Clay"
+		material, _, err := CompileSelenaSurfaceV3([]byte(selenaSettingsSource), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := material.ShaderLayout["surface"].(map[string]any)["transmits"]; got != want {
+			t.Errorf("%q: surface.transmits = %v, want %v", code, got, want)
 		}
 	}
 }

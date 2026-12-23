@@ -691,3 +691,19 @@ func TestBareElioSynthTurnsEveryMapOn(t *testing.T) {
 		t.Fatalf("elioSynth: true = %+v", cfg)
 	}
 }
+
+func TestSynthTextureWithoutSynthSaysSo(t *testing.T) {
+	for name, config := range map[string]*ElioSynthConfig{"none": nil, "off": {}} {
+		var out bytes.Buffer
+		log.SetOutput(&out)
+		defer log.SetOutput(os.Stderr)
+		props := Props{
+			Environment: Environment{ElioSynth: config},
+			Graph:       NewGraph(Mesh{ID: name, Geometry: BoxGeometry{}, Material: StandardMaterial{NormalMap: SynthTexture("stone-" + name)}}),
+		}
+		props.SceneIR()
+		if !strings.Contains(out.String(), "elio-synth://stone-"+name) {
+			t.Errorf("synth %s: logged %q", name, out.String())
+		}
+	}
+}

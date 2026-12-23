@@ -177,7 +177,11 @@ func ApplySelenaSurfaceV3(mat CustomMaterial, opts SelenaSurfaceV3Options) (Cust
 	for k, v := range mat.ShaderLayout {
 		layoutCopy[k] = v
 	}
-	layoutCopy["surface"] = shadergraph.SurfaceHookMetadata(surfaceRaw, outputs, displace, opts.Overrides, stageConstants, hooks)
+	surface := shadergraph.SurfaceHookMetadata(surfaceRaw, outputs, displace, opts.Overrides, stageConstants, hooks)
+	if selenaSurfaceHooksTransmit(opts.Hooks) {
+		surface["transmits"] = true
+	}
+	layoutCopy["surface"] = surface
 	mat.ShaderLayout = layoutCopy
 	return mat, nil
 }

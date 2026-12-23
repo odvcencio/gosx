@@ -6081,11 +6081,11 @@
   }
 
   // The tone mapping Go makes from Environment.ToneMapping and Exposure follows them when they change live.
-  // Only that pass draws the gt and agx curves, so a change to either adds it.
-  function sceneEnvironmentPostEffects(effects, environment) {
+  // Only that pass draws the gt and agx curves, so a change to either adds it, unless the chain is being held back.
+  function sceneEnvironmentPostEffects(effects, environment, heldBack) {
     const mode = String(environment?.toneMapping || "").trim().toLowerCase();
     const exposure = sceneNumber(environment?.exposure, 0);
-    if ((mode === "gt" || mode === "agx") && !effects.some(e => e.kind === "toneMapping" || e.kind === "atmosphere")) {
+    if (!heldBack && (mode === "gt" || mode === "agx") && !effects.some(e => e.kind === "toneMapping" || e.kind === "atmosphere")) {
       return effects.concat({ kind: "toneMapping", mode, exposure: exposure > 0 ? exposure : 1 });
     }
     return effects.map(e => e.environment === true
@@ -6117,7 +6117,8 @@
       camera: renderCamera,
       lights: Array.isArray(lights) ? lights.slice() : [],
       environment: resolvedEnvironment,
-      postEffects: sceneEnvironmentPostEffects(Array.isArray(postEffects) ? postEffects : [], environment),
+      postEffects: sceneEnvironmentPostEffects(Array.isArray(postEffects) ? postEffects : [], environment,
+        hierarchyState?.postToneMappingDenied || hierarchyState?._deferredPostEffects?.length > 0),
       materials: [],
       objects: [],
       surfaces: [],
