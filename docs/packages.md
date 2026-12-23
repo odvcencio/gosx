@@ -275,9 +275,13 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
 | `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
 | `scripts` | internal-use | yes | Verifies that no client bundle listed in client/js/bootstrap-src/chunks.json is committed. |
+| `scripts/apigate` | internal-use | yes | Compares the exported Go API of this module with the latest stable release tag and fails on changes that nobody has explained. |
 | `scripts/ciscope` | internal-use | yes | Prints the lists that CI gates derive from the source tree. |
 | `scripts/corpus/receipt` | internal-use | yes | Validates a consumer-corpus release receipt written by scripts/corpus/run.sh -T. It exits 0 only when the receipt is complete evidence for the release commit and tag. |
+| `scripts/depgate` | internal-use | yes | Checks the dependencies of every Go module in the repository. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |
+| `scripts/provefix` | internal-use | yes | Checks that a fix has a test that failed before it. |
+| `scripts/prtext` | internal-use | yes | Checks the text of a pull request against the template. |
 | `scripts/scene3d-temporal-reference` | internal-use | yes | Records matched, fixed-step WebGPU frames from the Scene3D benchmark museum. |
 | `scripts/staticgate` | internal-use | yes | Runs a pinned staticcheck over every module in the repository and compares the findings with baseline.txt. |
 | `test/desktop/installer-smoke` | internal-use | yes | Smoke test program for the desktop installer. |

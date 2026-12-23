@@ -12,6 +12,68 @@ at parse time. Authors who hit the wall should
 
 ---
 
+## Methods on ordinary pages
+
+The methods below, and the conversions `x.toString()`, `x.toInt()` and
+`x.toFloat()`, work the same in islands and in file-routed pages.
+
+On a page, a Go method, struct field or map key with the same name wins over the
+built-in method.
+
+A list printed on its own reads `[a, b]`, as in an island. A list of nodes
+renders its nodes. A `nil` or empty list renders nothing.
+
+Before this release a page joined a `[]string` with nothing between the items.
+Write `x.Join("")` to keep that output.
+
+A page also accepts `cond ? a : b` as an argument, an index, a closure result or
+in parentheses, and a key or method named like a Go keyword, such as `row.type`,
+in an attribute.
+
+A `find` that matches nothing is `nil`. `x.length` reads like `x.len()`, except
+on a chain that starts at `data`, which is a compile error. A built-in name
+ignores case, and so does a type's own method or field of that name.
+
+An island cannot read an outer closure's parameter from an inner closure; it
+reports an error.
+
+## What a page cannot run
+
+`gosx check` and `gosx build` reject this syntax and give the file, line and
+column:
+
+| Syntax | Use instead |
+|---|---|
+| `x[a:b]` | `x.Slice(a, b)` |
+| a map literal, a struct literal or a keyed slice literal | a value computed in `Load` |
+| a func literal outside `map`, `filter` and `find` | a value computed in `Load` |
+| a type assertion, `*p`, `&x`, bit operators, `f(x...)` | a value computed in `Load` |
+
+Only the running page knows which names are bound. These fail the render in
+development, with the file and line:
+
+- a call of a name that is not bound, such as `helper(x)` or `strings.ToUpper(x)`;
+- a method that neither Go nor the built-in table has;
+- a call of a field that is not a function, or with the wrong arguments;
+- a field that a struct does not have, or a method read without `()`;
+- a built-in method with the wrong number of arguments;
+- the syntax in the table above.
+
+In production each one renders nothing and is logged once.
+
+**A server that does not set `GOSX_ENV` counts as development.** It now answers
+with an error where earlier versions rendered a blank. Set
+`GOSX_ENV=production` on deployed servers.
+
+A name that is not bound and is not called, such as a misspelled `{titel}`,
+still renders nothing, because an optional prop looks the same.
+
+Missing data is not an error. A field of a missing value, a method call on
+`nil`, an index out of range and a field of a missed `find` render nothing or
+the zero value.
+
+---
+
 ## Supported array methods
 
 Each form lowers to an existing opcode; the array methods add no opcodes.

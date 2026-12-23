@@ -1,0 +1,89 @@
+name: Rendering report
+description: Report a 3D or 2D scene that draws wrong, draws nothing or draws slowly.
+title: "[render]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Rendering bugs depend on the browser and the GPU, so both matter. A small scene and a picture are the fastest path to a fix.
+
+  - type: input
+    id: version
+    attributes:
+      label: GoSX version or commit
+      placeholder: Output of `gosx version`, or a commit
+    validations:
+      required: true
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version, operating system
+      placeholder: Chrome 143 on Windows 11
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU
+      description: Chrome lists it at chrome://gpu. For a phone, the device model is enough.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend that draws wrong
+      options:
+        - WebGPU
+        - WebGL2
+        - Both
+        - I do not know
+    validations:
+      required: true
+
+  - type: input
+    id: other-backend
+    attributes:
+      label: Does the other backend draw it correctly?
+      description: Set `ForceWebGL` on the scene props to compare with WebGL2.
+
+  - type: textarea
+    id: scene
+    attributes:
+      label: Small scene
+      description: The smallest Go or GSX code that shows the problem.
+      render: go
+    validations:
+      required: true
+
+  - type: textarea
+    id: picture
+    attributes:
+      label: Picture
+      description: Drag a screenshot or short video here. Add a picture of what you expected if you have one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what you got
+    validations:
+      required: true
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Browser console messages
+      description: Copy errors and warnings from the developer tools.
+      render: text
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed secrets, private source, private assets and personal data.
+          required: true

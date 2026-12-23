@@ -103,6 +103,10 @@ type fileRenderEnv struct {
 	// component call, exactly as it overwrites strictSpreadSource, so it is
 	// never stale.
 	propsFrame propsFrameKind
+
+	// renderer receives method diagnostics with the current source position.
+	// Nil outside a render.
+	renderer *fileProgramRenderer
 }
 
 // propsFrameKind names the component category that built the "props"
@@ -418,6 +422,16 @@ func baseFileRenderValues(page FilePage, bindings fileRequestBindings) map[strin
 	}
 }
 
+// pageFuncs are the functions that every page has, as they work on a page at
+// "/". They serve calls that RenderProgramComponent's caller does not bind.
+var pageFuncs = map[string]any{
+	"actionPath": new(RouteContext).ActionPath,
+	"asset":      server.AssetURL,
+	"flashValue": func(string) any { return nil },
+	"len":        fileEvalLen,
+	"stylesheet": func(href string) gosx.Node { return server.Stylesheet(href) },
+}
+
 func registerBaseFileFuncs(env *fileRenderEnv, bindings fileRequestBindings) {
 	env.funcs["len"] = fileEvalLen
 	env.funcs["asset"] = server.AssetURL
@@ -493,23 +507,26 @@ func evalIdent(name string, env fileRenderEnv) any {
 }
 
 func selectValue(target any, name string) any {
+	value, _ := lookupMember(target, name)
+	return value
+}
+
+// lookupMember returns the map entry, Go method or struct field that name
+// selects on target.
+func lookupMember(target any, name string) (any, bool) {
 	if target == nil {
-		return nil
+		return nil, false
 	}
 	if cb, ok := target.(csrfBinding); ok {
-		value, _ := cb.selectField(name)
-		return value
+		return cb.selectField(name)
 	}
 	if value, ok := selectMappedValue(target, name); ok {
-		return value
+		return value, true
 	}
 	if value, ok := selectMethodValue(target, name); ok {
-		return value
+		return value, true
 	}
-	if value, ok := selectStructValue(target, name); ok {
-		return value
-	}
-	return nil
+	return selectStructValue(target, name)
 }
 
 func indexValue(target any, index any) any {

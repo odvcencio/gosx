@@ -56,7 +56,7 @@ func TestDocumentEnhancementSnapshot(t *testing.T) {
 		t.Run(observer, func(t *testing.T) {
 			parent, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(browser), chromedp.Flag("headless", "new"), chromedp.NoSandbox)
+			options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(browser), chromedp.Flag("headless", "new"), chromedp.Flag("disable-component-update", true), chromedp.NoSandbox)
 			allocator, stop := chromedp.NewExecAllocator(parent, options...)
 			defer stop()
 			ctx, closeBrowser := chromedp.NewContext(allocator)

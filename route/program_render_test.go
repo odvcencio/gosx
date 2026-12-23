@@ -139,3 +139,44 @@ func Slide() Node {
 		t.Fatalf("ternary false branch not evaluated: %s", falseHTML)
 	}
 }
+
+// The functions that every page has need no binding, so a page renders in a Go
+// test as it does on a server.
+func TestRenderProgramComponentHasThePageFunctions(t *testing.T) {
+	t.Setenv("GOSX_ENV", "development")
+	prog, err := gosx.Compile([]byte(`package main
+
+func Page() Node {
+	return <main title={flashValue("notice")}>
+		<form method="post" action={actionPath("join")}></form>
+		<ActionForm actionName="leave"></ActionForm>
+		<b>{len(data.items)}</b>
+		<img src={asset("a.png")}></img>
+		{stylesheet("a.css")}
+	</main>
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := ProgramRenderEnv{Values: map[string]any{"data": map[string]any{"items": []string{"a", "b"}}}}
+	html, err := RenderProgramComponent(prog, "Page", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`action="/__actions/join"`, `action="/__actions/leave"`, `<b>2</b>`, `a.png"`, `a.css"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s in %s", want, html)
+		}
+	}
+
+	env.Funcs = map[string]any{"actionPath": func(name string) string { return "/team/" + name }}
+	if html, err = RenderProgramComponent(prog, "Page", env); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`action="/team/join"`, `action="/team/leave"`, `<b>2</b>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("own function: missing %s in %s", want, html)
+		}
+	}
+}

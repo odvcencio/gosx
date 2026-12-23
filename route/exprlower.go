@@ -1,12 +1,14 @@
 package route
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"reflect"
 
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/exprvalue"
+	"m31labs.dev/gosx/internal/gsxexpr"
 )
 
 // Ahead-of-time lowering of `.gsx` `{expr}` holes.
@@ -97,9 +99,9 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 
 	case *ast.SelectorExpr:
 		target := lowerFileExpr(node.X)
-		name := node.Sel.Name
+		name := gsxexpr.SelectorName(node.Sel.Name)
 		return func(env fileRenderEnv) any {
-			return selectValue(target(env), name)
+			return env.selectMember(target(env), name)
 		}
 
 	case *ast.IndexExpr:
@@ -114,6 +116,10 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 						return values[name]
 					}
 				}
+			}
+			if rv, ok := indirectValueOf(value); ok && rv.Kind() == reflect.Struct {
+				env.reportExpr("[]", fmt.Sprintf("a %T cannot be indexed; read a field as x.Name", value))
+				return nil
 			}
 			return indexValue(value, key)
 		}
@@ -166,6 +172,18 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 				return fileEvalLen(arg(env))
 			}
 		}
+		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == gsxexpr.IfCall && len(node.Args) == 3 {
+			cond, yes, no := lowerFileExpr(node.Args[0]), lowerFileExpr(node.Args[1]), lowerFileExpr(node.Args[2])
+			return func(env fileRenderEnv) any {
+				if truthy(cond(env)) {
+					return yes(env)
+				}
+				return no(env)
+			}
+		}
+		if sel, ok := node.Fun.(*ast.SelectorExpr); ok && !node.Ellipsis.IsValid() {
+			return lowerFileMethodCall(sel, node.Args)
+		}
 		fn := lowerFileExpr(node.Fun)
 		args := lowerFileExprs(node.Args)
 		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "append" && len(args) > 0 && !node.Ellipsis.IsValid() {
@@ -184,8 +202,11 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 				return appendFileSlice(args[0](env), args[1:], env)
 			}
 		}
+		if id, ok := node.Fun.(*ast.Ident); ok {
+			return lowerFileCall(id.Name, fn, args)
+		}
 		return func(env fileRenderEnv) any {
-			return callFileExpr(fn(env), args, env)
+			return env.call("this call", fn(env), args)
 		}
 
 	default:

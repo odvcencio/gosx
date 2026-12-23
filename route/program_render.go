@@ -14,8 +14,11 @@ import (
 // for RenderProgramComponent. All fields are optional:
 //
 //   - Values / Funcs bind identifiers and functions referenced by {expr} (e.g.
-//     Funcs["strings"] = map[string]any{"ToUpper": strings.ToUpper}). Unresolved
-//     identifiers render empty rather than erroring, so missing bindings fail soft.
+//     Funcs["strings"] = map[string]any{"ToUpper": strings.ToUpper}). An
+//     unresolved identifier renders empty; a call of one is an error in
+//     development and renders empty in production. The functions that every
+//     page has (actionPath, asset, flashValue, len, stylesheet) need no
+//     binding; actionPath then gives the address on a page at "/".
 //   - Props supplies the typed props value when component is a strict
 //     component (gosx#226): a `component Foo(props: FooProps)` declaration
 //     compiles to an ir.Component with a declared PropsType, and — same as
