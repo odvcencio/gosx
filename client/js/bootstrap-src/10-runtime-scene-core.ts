@@ -3104,8 +3104,9 @@
     // with no shader and rendered nothing. Preserve everything the caller
     // supplied, then overlay the normalized built-in knobs.
     const normalized = { kind };
+    // A missing key stays missing: the renderers have their own defaults, and 0 is a value.
     for (const key of "threshold intensity radius scale bias saturation contrast exposure focusDistance aperture maxBlur".split(" ")) {
-      Reflect.set(normalized, key, sceneNumberOrCSSVar(item[key], sceneNumber(current[key], 0)));
+      if (item[key] !== undefined || current[key] !== undefined) Reflect.set(normalized, key, sceneNumberOrCSSVar(item[key], sceneNumber(current[key], 0)));
     }
     Object.assign(normalized, {
       mode: sceneFallbackString(item, current, "mode"),

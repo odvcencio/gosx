@@ -316,8 +316,10 @@
   // times the FXAA pass, so it weighs three. Below that the small passes shrink:
   // at 0.35 it measured about 0.9 times the FXAA pass, so it weighs two, and
   // swapping it for FXAA saves nothing. Mip bloom ignores the scale and weighs
-  // three. SSAO, depth of field and contact shadows take many samples, god rays
-  // march a ray, and a custom pass is unknown, so each weighs three.
+  // three. Occlusion, reflections, depth of field and contact shadows take many
+  // samples, god rays and volumetric fog march a ray, weighted transparency adds
+  // targets and a resolve, and a custom pass is unknown, so each weighs three.
+  // Sharpening is one small pass, and SMAA three. Lens glare weighs three.
   // A kind the renderers do not dispatch on is never drawn, so it weighs nothing.
   // The WebGL2 renderer fuses haze, god rays, grain and AgX tone mapping into one
   // "atmosphere" effect. Haze comes from the environment and stays under
@@ -326,9 +328,10 @@
     const kind = effect && effect.kind;
     if (kind === "toneMapping" || kind === "vignette" || kind === "colorGrade" || kind === "grain") return 1;
     if (kind === "fxaa") return 2;
+    if (kind === "sharpen") return 1;
     if (kind === "bloom") return effect.mode !== "mip" && effect.scale > 0 && effect.scale < 0.5 ? 2 : 3;
     if (kind === "atmosphere") return (effect.rays ? 3 : 0) + (effect.grain > 0 ? 1 : 0) + (effect.agx ? 1 : 0);
-    return kind === "ssao" || kind === "contactShadows" || kind === "dof" || kind === "godRays" || kind === "taa" || kind === "customPost" || kind === "motionBlur" ? 3 : 0;
+    return /^(ssao|gtao|ssr|contactShadows|dof|godRays|taa|smaa|wboit|customPost|motionBlur|volumetric\w*)$/.test(kind) ? 3 : 0;
   }
 
   const sceneAdaptiveFXAAEffect = { kind: "fxaa" };
@@ -363,6 +366,9 @@
       before += sceneAdaptivePostFXCost(running[i]);
       if (running[i] && running[i].kind === "atmosphere" && running[i].haze) haze = true;
     }
+    // Suppression also drops lens glare, which the renderers add from the environment.
+    const optics = sceneState?.environment?.optics;
+    if (optics?.glare === true && optics.enabled === true) before += 3;
     const source = sceneAdaptivePostFXSource(sceneState);
     let tone = false, fxaa = false, taa = false, smaa = false, after = 0;
     for (let i = 0; i < source.length; i += 1) {

@@ -116,7 +116,7 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
   if (nodes("elioSynth", "elio-synth")) flags["elio-synth"] = true;
   if (on("worldStream") || on("world-stream") || on("floatingOrigin") || on("floating-origin")) flags["world-stream"] = true;
   if (on("pipelineIDBCache") || on("pipeline-idb-cache")) flags["pipeline-idb-cache"] = true;
-  if (on("wboit") || ["wboit", "gtao", "ssr", "taau"].some(fx)) flags["postfx-webgpu"] = true;
+  if (on("wboit") || ["wboit", "ssao", "gtao", "ssr", "taau"].some(fx)) flags["postfx-webgpu"] = true;
   if (on("selenaEffect") || on("selenaPostChain") || on("frameGraph")) flags["selena-effect"] = true;
 }
 

@@ -377,7 +377,7 @@ test("a still scene draws once more when its ribbon, crowd or splat file arrives
       sceneGatedFeatureAPI: () => c.loaded ? {} : null,
       ensureSceneGatedFeatureLoaded: (kind: string) => { fetched.push(kind); return c.fails ? Promise.reject(new Error("offline")) : Promise.resolve({}); },
     });
-    sourceSection("../runtime/scene3d/mount-backend.ts", "function sceneLateContentRedraw", "\n// A live event can switch on", ctx);
+    sourceSection("../runtime/scene3d/mount-backend.ts", "function sceneLateContentRedraw", "\n// Temporal anti-aliasing builds", ctx);
     const check = ctx.sceneLateContentRedraw(c.state, (reason: string) => redraws.push(reason));
     check();
     check();
@@ -385,5 +385,61 @@ test("a still scene draws once more when its ribbon, crowd or splat file arrives
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(redraws, c.want, c.name);
     assert.equal(fetched.length, c.loaded ? 0 : c.want.length || (c.fails ? 1 : 0), c.name + ": asks once per file");
+  }
+});
+
+test("a still scene draws the frames TAA needs after each change, and then stops", () => {
+  const taa = { postEffects: [{ kind: "tonemap" }, { kind: "taa" }] };
+  const cases: any[] = [
+    { name: "taa", state: taa, want: 40 },
+    { name: "taau effect", state: { postEffects: [{ kind: "taau" }] }, want: 40 },
+    { name: "taau environment", state: { postEffects: [], environment: { taau: { enabled: true } } }, want: 40 },
+    { name: "taau off", state: { postEffects: [], environment: { taau: { enabled: false } } }, want: 0 },
+    { name: "fxaa", state: { postEffects: [{ kind: "fxaa" }] }, want: 0 },
+    { name: "no effects", state: {}, want: 0 },
+    { name: "a scene that moves by itself", state: taa, moves: true, want: 0 },
+  ];
+  for (const c of cases) {
+    const ctx = sceneCore();
+    ctx.sceneLateContentRedraw = () => () => {};
+    sourceSection("../runtime/scene3d/mount-backend.ts", "const SCENE_TEMPORAL_CLEAR_FRAMES", "\n// A live event can switch on", ctx);
+    let next = "";
+    const ask = ctx.sceneStillFrames(c.state, () => !c.moves, (reason: string) => { next = reason; });
+    // Draws a frame for a change, then every frame that was asked for.
+    const drawn = (reason: string) => {
+      const equal: number[] = [];
+      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); }
+      return equal;
+    };
+    for (const change of ["camera", "resize"]) {
+      const equal = drawn(change);
+      assert.equal(equal.length - 1, c.want, c.name + ": frames after a " + change);
+      // The first 8 clear away what moved; then the history holds 1, 2, 3 ... equal frames.
+      assert.deepEqual(equal.filter((n) => n > 0), Array.from({ length: Math.max(0, c.want - 8) }, (_, i) => i + 1), c.name);
+    }
+  }
+});
+
+test("a WebGL2 renderer without screen-fx is replaced when a live change needs it", async () => {
+  const cases = [
+    { name: "wboit", state: { postEffects: [{ kind: "wboit" }] }, want: 1 },
+    { name: "ssr", state: { postEffects: [{ kind: "ssr" }] }, want: 1 },
+    { name: "glare", state: { environment: { optics: { enabled: true, glare: true } } }, want: 1 },
+    { name: "glare with optics off", state: { environment: { optics: { glare: true } } }, want: 0 },
+    { name: "bloom", state: { postEffects: [{ kind: "bloom" }] }, want: 0 },
+    { name: "already built with it", state: { postEffects: [{ kind: "wboit" }] }, built: {}, want: 0 },
+    { name: "webgpu", state: { postEffects: [{ kind: "wboit" }] }, kind: "webgpu", want: 0 },
+  ];
+  for (const c of cases) {
+    const api = sceneCore();
+    sourceSection("../runtime/scene3d/mount-backend.ts", "function sceneScreenFXLoader", "// A live event can switch on", api);
+    api.ensureSceneGatedFeatureLoaded = () => Promise.resolve();
+    let renderer: any = { kind: c.kind || "webgl", screenFX: c.built }, replaced = 0;
+    const load = api.sceneScreenFXLoader(c.state, () => renderer, () => { replaced++; renderer = { kind: "webgl" }; });
+    load(); load();
+    await new Promise(resolve => setImmediate(resolve));
+    load();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(replaced, c.want, c.name);
   }
 });

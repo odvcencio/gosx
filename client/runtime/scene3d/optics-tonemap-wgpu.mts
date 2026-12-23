@@ -84,17 +84,29 @@ fn opticsGlareTap(uv: vec2f, offset: vec2f, threshold: f32, chromatic: f32) -> v
   return opticsSoftKneeHighlight(textureSampleLevel(inputTex, inputSamp, uv + offset, 0.0).rgb, threshold, chromatic);
 }
 fn opticsGlare(uv: vec2f, center: vec3f, texelSize: vec2f, strength: f32, chromatic: f32, anamorphic: f32, paperWhite: f32) -> vec3f {
-  let spread = texelSize * vec2f(max(anamorphic, 0.05), 1.0) * 3.0;
   let threshold = max(paperWhite, 1e-4);
-  let tap1 = opticsGlareTap(uv, spread * vec2f(1.0, 0.0), threshold, chromatic);
-  let tap2 = opticsGlareTap(uv, spread * vec2f(-1.0, 0.0), threshold, chromatic);
-  let tap3 = opticsGlareTap(uv, spread * vec2f(2.0, 0.0), threshold, chromatic);
-  let tap4 = opticsGlareTap(uv, spread * vec2f(-2.0, 0.0), threshold, chromatic);
-  let tap5 = opticsGlareTap(uv, spread * vec2f(1.0, 1.0), threshold, chromatic);
-  let tap6 = opticsGlareTap(uv, spread * vec2f(-1.0, 1.0), threshold, chromatic);
-  let tap7 = opticsGlareTap(uv, spread * vec2f(1.0, -1.0), threshold, chromatic);
-  let tap8 = opticsGlareTap(uv, spread * vec2f(-1.0, -1.0), threshold, chromatic);
-  let glare = (tap1 + tap2 + tap3 + tap4) * 0.14 + (tap5 + tap6 + tap7 + tap8) * 0.11;
+  let width = clamp(anamorphic, 0.05, 16.0);
+  var glare = vec3f(0.0);
+  if (width <= 1.0) {
+    let spread = texelSize * vec2f(width, 1.0) * 3.0;
+    glare = (opticsGlareTap(uv, spread * vec2f(1.0, 0.0), threshold, chromatic) + opticsGlareTap(uv, spread * vec2f(-1.0, 0.0), threshold, chromatic)
+      + opticsGlareTap(uv, spread * vec2f(2.0, 0.0), threshold, chromatic) + opticsGlareTap(uv, spread * vec2f(-2.0, 0.0), threshold, chromatic)) * 0.14
+      + (opticsGlareTap(uv, spread, threshold, chromatic) + opticsGlareTap(uv, spread * vec2f(-1.0, 1.0), threshold, chromatic)
+      + opticsGlareTap(uv, spread * vec2f(1.0, -1.0), threshold, chromatic) + opticsGlareTap(uv, -spread, threshold, chromatic)) * 0.11;
+  } else {
+    // A stretched kernel reads every texel of its streak once, two per tap, so
+    // a source of any width leaves an even band.
+    let near = i32(ceil(width * 1.5));
+    for (var i = 0; i < near * 2; i++) {
+      let x = texelSize.x * (f32(i) * 2.0 + 1.5);
+      let row = opticsGlareTap(uv, vec2f(x, 0.0), threshold, chromatic) + opticsGlareTap(uv, vec2f(-x, 0.0), threshold, chromatic);
+      if (i >= near) { glare += row * 0.07; continue; }
+      let y = texelSize.y * 3.0;
+      glare += row * 0.21 + (opticsGlareTap(uv, vec2f(x, y), threshold, chromatic) + opticsGlareTap(uv, vec2f(-x, y), threshold, chromatic)
+        + opticsGlareTap(uv, vec2f(x, -y), threshold, chromatic) + opticsGlareTap(uv, vec2f(-x, -y), threshold, chromatic)) * 0.11;
+    }
+    glare /= f32(near);
+  }
   return opticsSafeRadiance(center + glare * max(strength, 0.0));
 }
 `;
@@ -227,7 +239,7 @@ export function opticsTonemapParams(options: OpticsTonemapOptions = {}): Float32
     positive(options.paperWhite, 1),
     positive(options.edrHeadroom, 1),
     options.mapper === "pbr-neutral" ? 1 : 0,
-    positive(options.glareStrength, 0),
+    positive(options.glareStrength, options.glare ? 0.16 : 0),
     options.chromaticGlare !== undefined && Number.isFinite(options.chromaticGlare) ? Math.max(0, options.chromaticGlare) : 0,
     options.anamorphicGlare !== undefined && Number.isFinite(options.anamorphicGlare) ? Math.max(0.05, options.anamorphicGlare) : 1,
     options.glare ? 1 : 0,

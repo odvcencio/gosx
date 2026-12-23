@@ -1481,7 +1481,7 @@
   }
   // Get or create a points pipeline for the given blend mode.
   function getPointsPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any) {
-    return wgpuCachedPipe(pipeState, "points", blendMode, depthWrite, () => wgpuCreatePointsPipeline(device, pipeState.pointsPipelineLayout, pipeState.pointsVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, pipeState.targetFormat, pipeState.activeSampleCount));
+    return wgpuCachedPipe(pipeState, pipeState.selectiveBloom ? "points-specular" : "points", blendMode, depthWrite, () => wgpuCreatePointsPipeline(device, pipeState.pointsPipelineLayout, pipeState.pointsVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, wgpuParticleTargets(pipeState, blendMode), pipeState.activeSampleCount));
   }
   function getPointsVertexPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any) {
     return wgpuCachedPipe(pipeState, "points-vertex", blendMode, depthWrite, () => wgpuCreatePointsVertexPipeline(device, pipeState.pointsVertexPipelineLayout, pipeState.pointsInstancedVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, pipeState.targetFormat, pipeState.activeSampleCount));
@@ -2330,16 +2330,25 @@
     var source = entry[key];
     return typeof source === "string" ? source : "";
   }
+  // Selective bloom adds a specular attachment, which particles leave empty.
+  function wgpuParticleTargets(pipeState: any, blendMode: any): any[] {
+    const color = { format: pipeState.targetFormat, blend: wgpuBlendState(blendMode) };
+    return pipeState.selectiveBloom ? [color, { format: "rgba16float", writeMask: 0 }] : [color];
+  }
+  function wgpuParticleFragment(pipeState: any, module: any, blendMode: any, specular: boolean): any {
+    return specular ? sceneWebGPUColorFragment(module, sceneWebGPUColorTarget(pipeState.targetFormat, true), wgpuBlendState(blendMode))
+      : { module, entryPoint: "fragmentMain", targets: wgpuParticleTargets(pipeState, blendMode) };
+  }
   function buildAuthoredParticleOrPointsPipelineAsync(drawState: any, device: any, entry: any, blendMode: any, depthWrite: any, systemID: any, isParticle: boolean) {
     var rawVert = wgpuAuthoredSource(entry, isParticle ? "renderVertexWGSL" : "customVertexWGSL");
     var frag = wgpuAuthoredFragment(entry, isParticle, drawState.pipeState.selectiveBloom), rawFrag = frag.wgsl;
     var memoKey = isParticle ? "_gosxWGPUCPRenderPipelineKeyMemo" : "_gosxWGPUPointsPipelineKeyMemo";
     var memo = entry[memoKey];
     if (!memo || memo.rawVert !== rawVert || memo.rawFrag !== rawFrag || memo.blendMode !== blendMode || memo.depthWrite !== depthWrite ||
-        memo.targetFormat !== drawState.pipeState.targetFormat || memo.sampleCount !== drawState.pipeState.activeSampleCount) {
+        memo.targetFormat !== drawState.pipeState.targetFormat || memo.sampleCount !== drawState.pipeState.activeSampleCount || memo.specular !== !!drawState.pipeState.selectiveBloom) {
       var trimmedVert = rawVert.trim(), trimmedFrag = rawFrag.trim();
-      memo = { rawVert, rawFrag, blendMode, depthWrite, targetFormat: drawState.pipeState.targetFormat, sampleCount: drawState.pipeState.activeSampleCount, vertWGSL: trimmedVert, fragWGSL: trimmedFrag,
-        key: (trimmedVert && trimmedFrag) ? [(isParticle ? "cr|" : "") + trimmedVert, trimmedFrag, blendMode, depthWrite ? "1" : "0", drawState.pipeState.targetFormat, drawState.pipeState.activeSampleCount].join("|") : "" };
+      memo = { rawVert, rawFrag, blendMode, depthWrite, targetFormat: drawState.pipeState.targetFormat, sampleCount: drawState.pipeState.activeSampleCount, specular: !!drawState.pipeState.selectiveBloom, vertWGSL: trimmedVert, fragWGSL: trimmedFrag,
+        key: (trimmedVert && trimmedFrag) ? [(isParticle ? "cr|" : "") + trimmedVert, trimmedFrag, blendMode, depthWrite ? "1" : "0", drawState.pipeState.targetFormat, drawState.pipeState.activeSampleCount, !!drawState.pipeState.selectiveBloom].join("|") : "" };
       entry[memoKey] = memo;
     }
     var vertWGSL = memo.vertWGSL, fragWGSL = memo.fragWGSL;
@@ -2369,7 +2378,7 @@
       label: "gosx-" + tag + blendMode,
       layout: isParticle ? drawState.pointsAuthoredStoragePipelineLayout : drawState.pointsAuthoredVertexPipelineLayout,
       vertex: { module: vertMod, entryPoint: vertEntry, buffers: isParticle ? [] : WGPU_POINTS_INSTANCE_VERTEX_LAYOUT },
-      fragment: sceneWebGPUColorFragment(fragMod, sceneWebGPUColorTarget(drawState.pipeState.targetFormat, frag.specular), wgpuBlendState(blendMode)),
+      fragment: wgpuParticleFragment(drawState.pipeState, fragMod, blendMode, frag.specular),
       primitive: { topology: "triangle-list" },
       multisample: { count: Math.max(1, Math.floor(drawState.pipeState.activeSampleCount || 1)) },
       depthStencil: { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" },
@@ -3669,6 +3678,7 @@ function wgpuCullTransformMeta(mesh: any, transforms: any, prev: any, wgsl: any,
 // With selective bloom on, a layer draws with the fragment that also writes the bloom target.
 function wgpuAuthoredFragment(entry: any, isParticle: boolean, selectiveBloom: any): { wgsl: any; specular: boolean } {
   var specular = selectiveBloom ? wgpuAuthoredSource(entry, isParticle ? "renderSpecularFragmentWGSL" : "specularFragmentWGSL") : "";
+  if (sceneSpecularBloomEffects.failed.has(specular)) specular = "";
   return { wgsl: specular || wgpuAuthoredSource(entry, isParticle ? "renderFragmentWGSL" : "customFragmentWGSL"), specular: Boolean(specular) };
 }
 // A specular particle fragment that fails to compile steps aside, so the particles still draw.

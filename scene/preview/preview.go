@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -431,6 +432,16 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		if converted, ok := renderPostEffect(effect); ok {
 			frame.PostEffects = append(frame.PostEffects, converted)
 		}
+	}
+	// The native renderer draws no optics glare, so a bloom stands in for it
+	// where the scene authors none. It has neither the glare's tint nor its
+	// sideways stretch.
+	if optics := ir.Environment.Optics; optics.IsEnabled() && optics.Glare && !slices.ContainsFunc(frame.PostEffects, func(e engine.RenderPostEffect) bool { return e.Kind == "bloom" }) {
+		intensity := optics.GlareStrength
+		if intensity == 0 {
+			intensity = 0.16
+		}
+		frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "bloom", Threshold: 1, Intensity: max(intensity, 0), Radius: 4})
 	}
 	for _, model := range ir.Models {
 		frame.Diagnostics = append(frame.Diagnostics, unsupported("model", model.ID, "native preview does not load glTF/GLB assets yet"))

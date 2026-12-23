@@ -1411,6 +1411,7 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 var glslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-webgl.js":        true,
 	"bootstrap-feature-scene3d-postfx-webgl.js": true,
+	"bootstrap-feature-scene3d-screen-fx.js":    true,
 	"bootstrap-feature-scene3d-crowd.js":        true,
 	"bootstrap-feature-scene3d-terrain.js":      true,
 	"bootstrap-feature-scene3d-shadows.js":      true,

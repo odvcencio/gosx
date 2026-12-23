@@ -235,9 +235,9 @@ let dp = cD(px);
 var fp: CF;
 if (TAA_UPSCALE) { fp = recCur(rPos, sz, px, dp); }
 else { fp = CF(textureLoad(cT, px, 0), false, dp, dp, px); }
-let cur = fp.c;
-if (!all(cur == cur)) { return reject(vec4f(0.0)); }
+let cur = fp.c; if (!all(cur == cur)) { return reject(vec4f(0.0)); }
 if (taa.settings.z < 0.5) { return reject(cur); }
+if (!TAA_UPSCALE && taa.settings.z > 1.5) { return RO(mix(cur, textureLoad(hT, px, 0), 1.0 - 1.0 / taa.settings.z), pkC(1.0, 0u)); } // still scene: every frame counts equally
 let wUV = uv - select(taa.jitter.xy, vec2f(0.0), TAA_UPSCALE);
 let ndc = vec4f(wUV.x * 2.0 - 1.0, 1.0 - wUV.y * 2.0, dp, 1.0);
 var wd = taa.iVP * ndc; wd = wd / wd.w;
@@ -808,7 +808,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   st.params.set(st.inverse, 0); st.params.set(st.viewProjection, 16); st.params.set(st.previousViewProjection, 32);
   st.params[48] = Math.max(0, Math.min(0.95, sceneNumber(effect.historyWeight, 0.9)));
   st.params[49] = Math.max(0.5, Math.min(3, sceneNumber(effect.clampGamma, 1)));
-  st.params[50] = st.valid ? 1 : 0;
+  st.params[50] = st.valid ? 1 + (frame.bundle?.stillFrames || 0) : 0;
   st.params[51] = (st.moverCount + masked + instanced > 0 ? 1 : 0) | (st.stationary ? 2 : 0);
   var tolerance = sceneNumber(effect.depthThreshold, 0.01);
   st.params[78] = tolerance > 0 ? tolerance : 0.01; st.params[79] = st.moverCount + st.instancedVelocityDraws > 0 ? 1 : 0;
@@ -826,7 +826,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
     [{ view: frame.colorView, loadOp: "load", storeOp: "store" }]);
   var resolved = st.valid;
   st.previousDepthView = frame.depthView;
-  taaCommitCamera(st); st.historyIndex += 1; st.frameIndex += 1;
+  taaCommitCamera(st); st.cameraState.still = frame.bundle?.stillFrames > 0; st.historyIndex += 1; st.frameIndex += 1;
   return resolved || st.upscale ? effects.filter(function(e: any) { return !e || e.kind !== "taa"; }) : effects;
 }
 

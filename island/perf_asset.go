@@ -59,7 +59,7 @@ type PerfAssetOptions struct {
 }
 
 // scene3DBackendOf names the renderer that alone loads a chunk.
-var scene3DBackendOf = map[string]string{"webgpu-post": "webgpu", "gpu-driven-host": "webgpu", "webgpu-ocean": "webgpu", "webgl-ocean": "webgl2"}
+var scene3DBackendOf = map[string]string{"webgpu-post": "webgpu", "gpu-driven-host": "webgpu", "webgpu-ocean": "webgpu", "webgl-ocean": "webgl2", "screen-fx": "webgl2"}
 
 // PerfAssetUses produces private page-use evidence without adding HTML bytes.
 // It preserves dormant artifacts and fails when an actual runtime/program URL
@@ -351,7 +351,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"selena-lighting", r.bootstrapFeatureScene3dSelenaLightingPath},
 				{"data-texture", r.bootstrapFeatureScene3dDataTexturePath},
 				{"warmup", r.bootstrapFeatureScene3dWarmupPath}, {"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath},
-				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"shadows", r.requiredFeaturePath("scene3d-shadows")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")}, {"webgl-ocean", r.requiredFeaturePath("scene3d-webgl-ocean")}, {"webgpu-ocean", r.requiredFeaturePath("scene3d-webgpu-ocean")}, {"ribbon", r.requiredFeaturePath("scene3d-ribbon")}, {"deformable", r.requiredFeaturePath("scene3d-deformable")},
+				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"shadows", r.requiredFeaturePath("scene3d-shadows")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")}, {"webgl-ocean", r.requiredFeaturePath("scene3d-webgl-ocean")}, {"webgpu-ocean", r.requiredFeaturePath("scene3d-webgpu-ocean")}, {"screen-fx", r.requiredFeaturePath("scene3d-screen-fx")}, {"ribbon", r.requiredFeaturePath("scene3d-ribbon")}, {"deformable", r.requiredFeaturePath("scene3d-deformable")},
 				{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes")},
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},

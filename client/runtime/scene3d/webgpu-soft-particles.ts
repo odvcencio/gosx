@@ -78,11 +78,11 @@ function wgpuCreateSoftParticles(resources: () => any) {
     return layouts[key];
   }
   function pipelineFor(r: any, blendMode: string) {
-    var key = blendMode + "|" + r.format + "|" + r.samples;
+    var key = blendMode + "|" + r.format + "|" + r.samples + "|" + !!r.specular;
     if (pipelines[key]) return pipelines[key];
     var moduleKey = r.samples > 1 ? "ms" : "single";
     if (!modules[moduleKey]) modules[moduleKey] = r.device.createShaderModule({ label: "points-soft-frag", code: wgpuSoftParticleFragment(r.samples > 1) });
-    pipelines[key] = wgpuCreatePointsPipeline(r.device, layoutFor(r, r.samples).pipeline, r.vertex, modules[moduleKey], blendMode, false, r.format, r.samples);
+    pipelines[key] = wgpuCreatePointsPipeline(r.device, layoutFor(r, r.samples).pipeline, r.vertex, modules[moduleKey], blendMode, false, wgpuParticleTargets({ targetFormat: r.format, selectiveBloom: r.specular }, blendMode), r.samples);
     return pipelines[key];
   }
   function depthGroup(r: any, depthView: any) {

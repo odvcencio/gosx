@@ -470,7 +470,7 @@ func (p *Probe) NeedsPostFX() bool {
 // post-effects chunk. WebGL2 marches volumetric fog in its own renderer chunk
 // and keeps motion blur camera-only.
 func (p *Probe) NeedsWebGPUPostFX() bool {
-	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("gtao", "ssr", "taau", "wboit", "motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
+	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("ssao", "gtao", "ssr", "taau", "wboit", "motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
 }
 
 // NeedsWebGPUPost reports whether the WebGPU renderer draws the scene through
@@ -504,6 +504,19 @@ func (p *Probe) hasAnyPostEffect() bool {
 // bootstrap-feature-scene3d-smaa.js; no other scene fetches it.
 func (p *Probe) NeedsSMAA() bool {
 	return p != nil && (p.hasPostEffect("smaa") || p.Scene.NeedsSMAA())
+}
+
+// NeedsScreenFX reports whether the scene declares an ssao, gtao, ssr or wboit
+// post effect, or lens glare in environment.optics. The WebGL2 renderer draws
+// those from bootstrap-feature-scene3d-screen-fx.js; no other scene fetches it.
+func (p *Probe) NeedsScreenFX() bool {
+	return p != nil && (p.hasPostEffect("ssao", "gtao", "ssr", "wboit") || hasGlare(p.Environment.Optics) || p.Scene.NeedsScreenFX())
+}
+
+// hasGlare reports whether the environment's optics settings ask for lens glare.
+func hasGlare(optics json.RawMessage) bool {
+	var setting struct{ Enabled, Glare bool }
+	return json.Unmarshal(optics, &setting) == nil && setting.Enabled && setting.Glare
 }
 
 // hasPostEffect reports whether the live chain or shader warmup declares an

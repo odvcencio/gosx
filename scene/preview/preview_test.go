@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"testing"
 
 	"m31labs.dev/gosx/scene"
@@ -338,5 +339,35 @@ func TestBundleConvertsNarrowFOVDegreesToRadians(t *testing.T) {
 	want := 2 * math.Pi / 180
 	if delta := math.Abs(bundle.Camera.FOV - want); delta > 1e-12 {
 		t.Fatalf("bundle FOV = %v radians, want %v (delta %v)", bundle.Camera.FOV, want, delta)
+	}
+}
+
+// The native renderer draws no optics glare. Scenes that ask for it, the
+// flagship preset among them, still glow: a bloom stands in for it.
+func TestBundleDrawsOpticsGlareAsBloom(t *testing.T) {
+	glare := &scene.OpticsConfig{Enabled: true, Glare: true, GlareStrength: 0.5}
+	cases := []struct {
+		name    string
+		optics  *scene.OpticsConfig
+		effects []scene.PostEffect
+		want    []float64 // the intensity of every bloom in the bundle
+	}{
+		{"glare", glare, nil, []float64{0.5}},
+		{"default strength", &scene.OpticsConfig{Enabled: true, Glare: true}, nil, []float64{0.16}},
+		{"authored bloom wins", glare, []scene.PostEffect{scene.Bloom{Strength: 0.25}}, []float64{0.25}},
+		{"disabled", &scene.OpticsConfig{Glare: true}, nil, nil},
+		{"no glare", &scene.OpticsConfig{Enabled: true}, nil, nil},
+	}
+	for _, c := range cases {
+		bundle := preview.Bundle(scene.Props{Environment: scene.Environment{Optics: c.optics}, PostFX: scene.PostFX{Effects: c.effects}}, preview.Options{})
+		var got []float64
+		for _, effect := range bundle.PostEffects {
+			if effect.Kind == "bloom" {
+				got = append(got, effect.Intensity)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: bloom intensities = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

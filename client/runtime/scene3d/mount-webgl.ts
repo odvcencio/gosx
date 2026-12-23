@@ -217,7 +217,7 @@
       Object.assign(waterRenderer, {
         pollPerformanceSample: worldRenderer.pollPerformanceSample, getPerformanceTimingStatus: worldRenderer.getPerformanceTimingStatus,
         getFrameTiming: worldRenderer.getFrameTiming, suppressedPostFXAddsFXAA: worldRenderer.suppressedPostFXAddsFXAA,
-        drawnPostEffects: worldRenderer.drawnPostEffects,
+        drawnPostEffects: worldRenderer.drawnPostEffects, screenFX: worldRenderer.screenFX,
       });
     }
     if (Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean)) ensureWorld();
@@ -903,7 +903,7 @@
     const name = backend === "webgl" ? "Webgl" : "Webgpu";
     const listed = (kind: string, key: string) => ensureSceneGatedFeatureLoaded(kind, key, "", false, true).catch((): any => null);
     return Promise.all([renderer, listed("postfx-" + backend, "gosxScene3dPostfx" + name + "Url"), listed(backend + "-ocean", "gosxScene3d" + name + "OceanUrl"),
-      listed("smaa", "gosxScene3dSmaaUrl")]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
+      listed("smaa", "gosxScene3dSmaaUrl"), backend === "webgl" ? listed("screen-fx", "gosxScene3dScreenFxUrl") : null]).then((loaded: any[]) => loaded[0]); // SMAA and screen-fx: advertised only when a scene uses one
   }
 
   // sceneNeedsWebGPUPost mirrors sceneprobe's NeedsWebGPUPost for the mount.
@@ -2765,6 +2765,9 @@
     return state;
   }
 
+  // Post effects a reduced or mobile tier leaves out. TAA and SMAA become FXAA.
+  const SCENE_REDUCED_TIER_SKIPS = /^(ssao|gtao|ssr|contactShadows|taa|smaa|wboit|sharpen|volumetric\w*)$/;
+
   function sceneAdaptivePostFXSource(sceneState: any) {
     const source = sceneState && sceneState._adaptiveSourcePostEffects;
     return Array.isArray(source) ? source : [];
@@ -2858,8 +2861,8 @@
     const suppress = adaptiveQuality.adaptivePostFX && adaptiveQuality.postFXSuppressed && source.length > 0;
     const limited = adaptiveQuality.postFXMobile || adaptiveQuality.activeTier !== "full";
     // Suppression keeps tone mapping and FXAA, so the sky does not clip to white and edges stay smooth. A denied TAA never enters history. See sceneAdaptivePostFXKept.
-    const next = suppress ? sceneAdaptivePostFXKept(source) : limited ? source.filter(function(effect) { return effect.kind !== "ssao" && effect.kind !== "contactShadows" && effect.kind !== "taa"; }) : source;
-    if (limited && !suppress && source.some(function(effect) { return effect.kind === "taa"; }) && !next.some(function(effect) { return effect.kind === "fxaa"; })) next.push({ kind: "fxaa" });
+    const next = suppress ? sceneAdaptivePostFXKept(source) : limited ? source.filter(function(effect) { return !SCENE_REDUCED_TIER_SKIPS.test(effect.kind); }) : source;
+    if (limited && !suppress && source.some(function(effect) { return effect.kind === "taa" || effect.kind === "smaa"; }) && !next.some(function(effect) { return effect.kind === "fxaa"; })) next.push({ kind: "fxaa" });
     const current = Array.isArray(sceneState.postEffects) ? sceneState.postEffects : [];
     if (current.length === next.length && current.every(function(effect: any, index: any) { return effect === next[index]; })) {
       return false;

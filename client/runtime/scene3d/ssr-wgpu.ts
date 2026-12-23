@@ -3,7 +3,7 @@
 //
 // Features:
 //   - Hi-Z min-depth pyramid generation (compute mip reduction)
-//   - Linear + binary screen-space ray march in view space
+//   - Linear ray march in view space with binary refinement; the pyramid skips empty stretches
 //   - Screen-edge fade + roughness cone blur
 //   - Automatic IBL fallback (preserves underlying PBR/IBL reflection where ray misses)
 
@@ -52,6 +52,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    settings1: vec4f,", // x: maxSteps, y: binarySteps, z: edgeFade, w: texelX
   "    settings2: vec4f,", // x: texelY, y: hizMipCount, z: frameIndex, w: defaultRoughness
   "    settings3: vec4f,", // x: GGX cone bias, y: firefly luminance limit, z: variance clip sigma, w: reserved
+  "    view: mat4x4f,", // the normal target holds world normals
   "};",
   "@group(0) @binding(0) var inputTex: texture_2d<f32>;",
   "@group(0) @binding(1) var linearSamp: sampler;",
@@ -90,6 +91,23 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1));",
   "    return textureLoad(hizTex, px, m).r;",
   "}",
+  "fn ssrInside(s: vec3f) -> bool { return all(s >= vec3f(0.0)) && all(s <= vec3f(1.0)); }",
+  // How far the ray point lies behind the surface seen at its pixel.
+  "fn ssrBehind(ray: vec3f, s: vec3f, dims: vec2i) -> f32 {",
+  "    let depth = textureLoad(depthTex, clamp(vec2i(s.xy * vec2f(dims)), vec2i(0), dims - vec2i(1)), 0);",
+  "    if (depth >= 0.99999) { return -1.0; }",
+  "    return ssrViewPos(s.xy, depth).z - ray.z;",
+  "}",
+  // Whether the pyramid proves that nothing lies in front of a piece of the ray:
+  // at this mip its two ends share at most two cells per axis.
+  "fn ssrClear(a: vec3f, b: vec3f, dims: vec2f) -> bool {",
+  "    if (!ssrInside(b)) { return false; }",
+  "    let size = abs(a.xy - b.xy) * dims;",
+  "    let mip = i32(ceil(log2(max(max(size.x, size.y), 1.0))));",
+  "    if (mip >= i32(params.settings2.y)) { return false; }",
+  "    let nearest = min(min(ssrReadHiZ(a.xy, mip), ssrReadHiZ(b.xy, mip)), min(ssrReadHiZ(vec2f(a.x, b.y), mip), ssrReadHiZ(vec2f(b.x, a.y), mip)));",
+  "    return max(a.z, b.z) < nearest;",
+  "}",
   "fn ssrEdgeFade(uv: vec2f, fade: f32) -> f32 {",
   "    let f = max(fade, 0.01);",
   "    let d = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));",
@@ -99,8 +117,8 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let dims = vec2i(textureDimensions(depthTex)); let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1));", "    let centerDepth = textureLoad(depthTex, px, 0); if (centerDepth >= 0.99999) { return vec4f(0.0); }",
   "    let nrD = vec2i(textureDimensions(normalRoughTex)); let nr = textureLoad(normalRoughTex, clamp(vec2i(uv * vec2f(nrD)), vec2i(0), nrD - vec2i(1)), 0); let surfRough = select(0.2, nr.a, params.settings2.w > 0.5); if (surfRough >= params.settings0.z) { return vec4f(0.0); }",
   "    let viewPos = ssrViewPos(uv, centerDepth);",
-  "    let depthNormal = ssrViewNormal(uv, px, dims, viewPos); let encodedNormal = nr.xyz * 2.0 - 1.0; let viewNormal = normalize(select(depthNormal, encodedNormal, params.settings2.w > 0.5 && length(nr.xyz) > 1e-4));",
-  "    let V = normalize(viewPos);",
+  "    let depthNormal = ssrViewNormal(uv, px, dims, viewPos); let encodedNormal = (params.view * vec4f(nr.xyz * 2.0 - 1.0, 0.0)).xyz; let viewNormal = normalize(select(depthNormal, encodedNormal, params.settings2.w > 0.5 && length(nr.xyz) > 1e-4));",
+  "    let V = select(normalize(viewPos), vec3f(0.0, 0.0, -1.0), params.proj[2][3] == 0.0);", // orthographic rays are parallel
   "    let R = normalize(reflect(V, viewNormal));",
   "    if (R.z >= 0.45) { return vec4f(0.0, 0.0, 0.0, 0.0); }",
   "    let maxDist = clamp(params.settings0.x, 0.5, 256.0);",
@@ -119,55 +137,38 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let halfVec = normalize(viewNormal + sinTheta * cos(phi) * ggxTangent + sinTheta * sin(phi) * ggxBitangent);",
   "    let ggxDir = normalize(reflect(-V, halfVec)); let rayDir = normalize(mix(rayDirLegacy, ggxDir, clamp(params.settings3.x, 0.0, 1.0)));",
   "    let rayStart = viewPos + viewNormal * 0.03;",
+  "    let stride = maxDist / f32(maxSteps);",
   "    var prevT = 0.0;",
   "    var hitT = 0.0;",
   "    var hitUV = vec2f(0.0);",
   "    var hit = false;",
-  "    let maxMip = max(0, min(4, i32(params.settings2.y) - 1));",
-  "    var mip = maxMip;",
-  "    let baseStep = maxDist / f32(maxSteps);",
-  "    var curT = baseStep * (0.5 + jitter * 0.5);",
-  "    for (var i = 0; i < maxSteps && curT <= maxDist; i = i + 1) {",
-  "        let sampleView = rayStart + rayDir * curT;",
-  "        if (sampleView.z >= -0.05) { break; }",
-  "        let proj = ssrProjectUVDepth(sampleView);",
-  "        if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) { break; }",
-  "        let hizDepth = ssrReadHiZ(proj.xy, mip);",
-  "        let potentialHit = proj.z > hizDepth - thickness * 0.01;",
-  "        if (potentialHit && mip > 0) {",
-  "            mip = mip - 1;",
-  "        } else if (potentialHit) {",
-  "            let finePx = clamp(vec2i(proj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
-  "            let fineDepth = textureLoad(depthTex, finePx, 0);",
-  "            let sceneViewZ = ssrViewPos(proj.xy, fineDepth).z;",
-  "            let deltaZ = sceneViewZ - sampleView.z;",
-  "            if (deltaZ >= 0.0 && deltaZ < thickness && fineDepth < 0.99999) {",
-  "                hit = true; hitT = curT; hitUV = proj.xy; break;",
-  "            }",
-  "            prevT = curT; curT += baseStep; mip = maxMip;",
-  "        } else {",
-  "            prevT = curT; curT += baseStep * exp2(f32(mip)); mip = maxMip;",
+  "    var front = true;", // the last sample lay in front of the picture
+  "    for (var i = 0; i < maxSteps; i = i + 1) {",
+  "        let t = stride * (f32(i) + 0.5 + 0.5 * jitter);",
+  "        let ray = rayStart + rayDir * t;",
+  "        let proj = ssrProjectUVDepth(ray);",
+  "        if (!ssrInside(proj)) { break; }",
+  "        if (front && i % 8 == 0 && i + 7 < maxSteps) {",
+  "            let endT = t + 7.0 * stride;",
+  "            if (ssrClear(proj, ssrProjectUVDepth(rayStart + rayDir * endT), vec2f(dims))) { prevT = endT; i = i + 7; continue; }",
   "        }",
-  "    }",
-  "    if (hit && binarySteps > 0) {",
-  "        var lo = prevT;",
-  "        var hi = hitT;",
-  "        for (var b = 0; b < binarySteps; b = b + 1) {",
-  "            let mid = 0.5 * (lo + hi);",
-  "            let midView = rayStart + rayDir * mid;",
-  "            let midProj = ssrProjectUVDepth(midView);",
-  "            if (midProj.x < 0.0 || midProj.x > 1.0 || midProj.y < 0.0 || midProj.y > 1.0) { break; }",
-  "            let finePx = clamp(vec2i(midProj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
-  "            let fineDepth = textureLoad(depthTex, finePx, 0);",
-  "            let sceneViewZ = ssrViewPos(midProj.xy, fineDepth).z;",
-  "            if (sceneViewZ >= midView.z && fineDepth < 0.99999) {",
-  "                hi = mid;",
-  "                hitUV = midProj.xy;",
-  "                hitT = mid;",
-  "            } else {",
-  "                lo = mid;",
+  "        let behind = ssrBehind(ray, proj, dims);",
+  "        if (behind > 0.0 && front) {",
+  // The entry point is refined before its depth is compared with the thickness:
+  // one step can be longer than the surface is thick.
+  "            var lo = prevT;",
+  "            var hi = t;",
+  "            var at = proj;",
+  "            for (var b = 0; b < binarySteps; b = b + 1) {",
+  "                let mid = 0.5 * (lo + hi);",
+  "                let midView = rayStart + rayDir * mid;",
+  "                let midProj = ssrProjectUVDepth(midView);",
+  "                if (ssrBehind(midView, midProj, dims) >= 0.0) { hi = mid; at = midProj; } else { lo = mid; }",
   "            }",
+  "            if (ssrBehind(rayStart + rayDir * hi, at, dims) < thickness) { hit = true; hitT = hi; hitUV = at.xy; break; }",
   "        }",
+  "        front = behind <= 0.0;",
+  "        prevT = t;",
   "    }",
   "    if (!hit) { return vec4f(0.0, 0.0, 0.0, 0.0); }",
   "    let edgeW = ssrEdgeFade(hitUV, params.settings1.z);",
@@ -218,10 +219,7 @@ const WGSL_SSR_RESOLVE_FRAGMENT = [
   "    let sampleMean = lumaSum / 6.0; let sampleVariance = max(0.0, lumaSqSum / 6.0 - sampleMean * sampleMean);",
   "    let clipSigma = max(params.settings1.y, 0.0); let reflLuma = dot(reflColor, vec3f(0.2126, 0.7152, 0.0722));",
   "    if (clipSigma > 0.0 && sampleVariance > 0.0) { let clippedLuma = clamp(reflLuma, max(0.0, sampleMean - clipSigma * sqrt(sampleVariance)), sampleMean + clipSigma * sqrt(sampleVariance)); reflColor *= clippedLuma / max(reflLuma, 1e-5); }",
-  "    let NoV = clamp(1.0 - confidence, 0.0, 1.0);",
-  "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
-  "    let energy = smoothstep(0.0, 0.12, confidence);",
-  "    let blendW = clamp(confidence * energy * fresnel * params.settings0.z, 0.0, 0.95);",
+  "    let blendW = clamp(confidence * params.settings0.z, 0.0, 0.95);",
   "    return vec4f(mix(baseColor.rgb, reflColor, blendW), baseColor.a);",
   "}",
 ].join("\n");
@@ -265,7 +263,7 @@ function ssrEnsurePipelines(st: any, device: any, outputFormat: string, helpers:
   if (!st.traceLayout) {
     st.traceLayout = mkBGL("gosx-ssr-trace", F, [{ texture: { sampleType: "float" } }, { sampler: {} }, { texture: { sampleType: "depth" } }, { texture: { sampleType: "unfilterable-float" } }, { buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }]);
     st.tracePipeline = mkPipe("render", "gosx-ssr-trace", st.traceLayout, WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_TRACE_FRAGMENT, "rgba16float");
-    st.paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 192, usage: UB });
+    st.paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 256, usage: UB });
     st.fallbackNRTex = device.createTexture({ label: "gosx-ssr-fb-nr", size: [1, 1, 1], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING });
     st.fallbackNRView = st.fallbackNRTex.createView();
   }
@@ -280,15 +278,17 @@ function ssrEnsurePipelines(st: any, device: any, outputFormat: string, helpers:
 }
 
 function ssrRunHiZ(st: any, device: any, encoder: any, depthView: any, w: number, h: number, requirePipeline: (p: any) => any) {
+  const initPassPipeline = requirePipeline(st.hizInitPipeline);
   const initPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-init" });
-  initPass.setPipeline(requirePipeline(st.hizInitPipeline));
+  initPass.setPipeline(initPassPipeline);
   initPass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "hi", device, st.hizInitLayout, [depthView, st.hizViews[0]]));
   initPass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
   initPass.end();
   for (let m = 1; m < st.hizMipCount; m++) {
     const mw = Math.max(1, w >> m), mh = Math.max(1, h >> m);
+    const mipPassPipeline = requirePipeline(st.hizMipPipeline);
     const mipPass = encoder.beginComputePass({ label: "gosx-ssr-hiz-mip-" + m });
-    mipPass.setPipeline(requirePipeline(st.hizMipPipeline));
+    mipPass.setPipeline(mipPassPipeline);
     mipPass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "hm" + m, device, st.hizMipLayout, [st.hizViews[m - 1], st.hizViews[m]]));
     mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8));
     mipPass.end();
@@ -304,7 +304,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, latestHiZFrame: null, disposed: false, bgs: {},
   };
   const projection = new Float32Array(16), inverseWork = new Float32Array(16);
-  const invProj = new Float32Array(16), traceParams = new Float32Array(48), resolveParams = new Float32Array(8);
+  const invProj = new Float32Array(16), traceParams = new Float32Array(64), resolveParams = new Float32Array(8);
   const fns = ssrCreateHelperFns(helpers);
   const requirePipeline = (p: any) => fns.require ? fns.require(p) : p;
 
@@ -363,10 +363,12 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       traceParams[41] = st.hizMipCount; traceParams[42] = st.frameCounter;
       traceParams[43] = o.normalRoughnessView ? 1.0 : 0.0;
       wgpuSSRPackQualityParams(traceParams, resolveParams, ef);
+      traceParams.set(o.viewMatrix || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 48);
       device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
+      const tracePassPipeline = requirePipeline(st.tracePipeline);
       const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "clear", storeOp: "store" }] });
-      tracePass.setPipeline(requirePipeline(st.tracePipeline));
+      tracePass.setPipeline(tracePassPipeline);
       tracePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "t", device, st.traceLayout, [inputView, st.linearSampler, depthView, st.hizAllView, { buffer: st.paramBuffer }, nr]));
       tracePass.draw(3); tracePass.end();
 
@@ -375,8 +377,9 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       resolveParams[3] = sceneNumber(ef.roughnessLimit, 0.65);
       device.queue.writeBuffer(st.resolveParamBuffer, 0, resolveParams);
 
+      const resolvePassPipeline = requirePipeline(st.resolvePipeline);
       const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store" }] });
-      resolvePass.setPipeline(requirePipeline(st.resolvePipeline));
+      resolvePass.setPipeline(resolvePassPipeline);
       resolvePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "r", device, st.resolveLayout, [st.hitView, inputView, st.linearSampler, { buffer: st.resolveParamBuffer }]));
       resolvePass.draw(3); resolvePass.end();
       return true;

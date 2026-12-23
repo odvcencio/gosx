@@ -706,10 +706,12 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestDocsGalleryInitializesPageOwnedDemoScripts":      1, // 340s with the docs build
 	"TestScene3DFoliagePixelsOnWebGPU":                    1, // 144s
 	"TestDocsRendererBenchControlsRemainVisible":          1, // 121s
+	"TestScene3DPostSettings":                             1, // 115s on a development host
 	"TestScene3DEffectSettings":                           1, // 111s
 	"TestGameStressSmoke":                                 1, // 81s; moved out of shard 0, where it ran first on a cold machine and was too slow
 	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 1, // 87s
 	"TestDocsSiteServes":                                  1, // 71s
+	"TestScene3DPostSettingsLive":                         1, // 24s on a development host
 	"TestScene3DXRSkyPixels":                              1, // 21s
 	"TestScene3DMirrorGlassPixels":                        1, // 16s
 	"TestDocsHomeSceneCanvasesStayBounded":                1, // 12s after it

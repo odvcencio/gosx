@@ -600,9 +600,9 @@ function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string,
   }
   const gl = backend === "webgl";
   let reason = unsupported ? "unsupported-draw-path" : "";
-  // The builtin particle sprite has no specular output; an authored one does
-  // when its material brought the two-target variant.
-  if (Array.isArray(bundle.computeParticles) && bundle.computeParticles.some((p: any) => p && !(gl ? p.renderVertex && p.renderSpecularFragment : p.renderVertexWGSL && p.renderSpecularFragmentWGSL) || sceneSpecularBloomEffects.failed.has(gl ? p.renderSpecularFragment : p.renderSpecularFragmentWGSL))) reason = "unsupported-draw-path";
+  // WebGPU masks the specular target of a particle that writes none. WebGL2 needs the
+  // two-target variant that an authored material brings; the builtin sprite has none.
+  if (gl && bundle.computeParticles?.some?.((p: any) => p && (!(p.renderVertex && p.renderSpecularFragment) || sceneSpecularBloomEffects.failed.has(p.renderSpecularFragment)))) reason = "unsupported-draw-path";
   if (gl && bundle.ribbons?.length) reason = "unsupported-draw-path"; // WebGL2 ribbons have no specular output
   for (const material of bundle.materials || []) {
     if (typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(material)) continue;
