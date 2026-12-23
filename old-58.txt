@@ -1,5 +1,0 @@
---- FAIL: TestFSNotifyCoalescesRapidEditsWithinMaxDebounce (0.11s)
-    server_test.go:2230: coalesced batch = [/home/draco/work/.runtime/go-tmp/TestFSNotifyCoalescesRapidEditsWithinMaxDebounce477380607/001/a.go], want both /home/draco/work/.runtime/go-tmp/TestFSNotifyCoalescesRapidEditsWithinMaxDebounce477380607/001/a.go and /home/draco/work/.runtime/go-tmp/TestFSNotifyCoalescesRapidEditsWithinMaxDebounce477380607/001/b.go
---- FAIL: TestFSNotifyCoalescesRapidEditsWithinMaxDebounce (0.08s)
-    server_test.go:2230: coalesced batch = [/home/draco/work/.runtime/go-tmp/TestFSNotifyCoalescesRapidEditsWithinMaxDebounce1398188819/001/a.go], want both /home/draco/work/.runtime/go-tmp/TestFSNotifyCoalescesRapidEditsWithinMaxDebounce1398188819/001/a.go and /home/draco/work/.runtime/go-tmp/TestFSNotifyCoalescesRapidEditsWithinMaxDebounce1398188819/001/b.go
-FAIL
