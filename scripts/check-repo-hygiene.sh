@@ -150,6 +150,18 @@ entry_of() {
 	printf '%s\n' "$1" | sed -e 's/[[:space:]][[:space:]]*#.*$//' -e 's/[[:space:]]*$//'
 }
 
+# missing reports a line whose file git does not track. A new file that only
+# needs adding keeps its line.
+missing() {
+	if [ -n "$(git -C "$repo_root" ls-files --others --exclude-standard -- ":(top,literal)$1")" ]; then
+		fail "$allowlist_name: $1 is not in git yet; run git add '$1'"
+	elif [ -n "$(git -C "$repo_root" ls-files --others -- ":(top,literal)$1")" ]; then
+		fail "$allowlist_name: .gitignore leaves out $1; run git add -f '$1', or remove the line"
+	else
+		fail "$allowlist_name: $2; remove the line"
+	fi
+}
+
 base_entries=""
 if [ -n "$base" ]; then
 	if ! git -C "$repo_root" rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
@@ -186,14 +198,14 @@ if [ -f "$allowlist" ]; then
 			"top: "*)
 				name="${entry#top: }"
 				if [ -z "$(git -C "$repo_root" ls-files -- ":(top,literal)$name")" ]; then
-					fail "$allowlist_name: there is nothing named $name at the top; remove the line"
+					missing "$name" "there is nothing named $name at the top"
 				fi
 				tops="$tops$name
 "
 				;;
 			*)
 				if [ -z "$(git -C "$repo_root" ls-files -- ":(top,literal)$entry")" ]; then
-					fail "$allowlist_name: no tracked file $entry; remove the line"
+					missing "$entry" "no tracked file $entry"
 				fi
 				allowed="$allowed$entry
 "

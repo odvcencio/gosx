@@ -318,3 +318,48 @@ func TestMoreTitlesNameAFix(t *testing.T) {
 		t.Errorf("message = %q", message)
 	}
 }
+
+// The gate has only the standard compiler, so it cannot run a TinyGo test.
+func TestTinyGoOnlyTestIsNotRun(t *testing.T) {
+	repo, write := fixture(t)
+	only := "//go:build tinygo\n\npackage sum\n\nimport \"testing\"\n\nfunc TestTiny(t *testing.T) { t.Fatal(\"needs TinyGo\") }\n"
+	write(map[string]string{"sum/tiny_test.go": only})
+	commit(t, repo)
+	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": addTest, "sum/tiny_test.go": strings.Replace(only, "needs TinyGo", "needs TinyGo here", 1)})
+	expect(t, repo, 0, "Not judged: `sum.TestTiny` needs TinyGo", "PROVEN")
+}
+
+// Only an edit by the author is worth a second look.
+func TestUntouchedRedTestIsNotCalledEdited(t *testing.T) {
+	repo, write := fixture(t)
+	write(map[string]string{"sum/red_test.go": "package sum\n\nimport \"testing\"\n\nfunc TestRed(t *testing.T) { t.Fatal(\"red\") }\n"})
+	commit(t, repo)
+	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": addTest})
+	if out := expect(t, repo, 0, "PROVEN"); strings.Contains(out, "TestRed") {
+		t.Errorf("a test the change does not edit is named:\n%s", out)
+	}
+}
+
+// With the standard compiler a TinyGo test can still show the fix, and a test
+// that the change breaks stays broken behind the tinygo tag.
+func TestTinyGoTestStillJudgesTheChange(t *testing.T) {
+	repo, write := fixture(t)
+	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": "//go:build tinygo\n\n" + addTest})
+	expect(t, repo, 0, "| `sum.TestAdd` | fail | pass |", "PROVEN")
+	old, err := os.ReadFile(filepath.Join(repo, "sum/old_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(map[string]string{"sum/data.go": "package sum\n\nconst Name = \"broken\"\n", "sum/old_test.go": "//go:build tinygo\n\n" + string(old)})
+	expect(t, repo, 1, "do not pass with the change: `sum.TestName`")
+}
+
+// A golden file or a helper can turn a red test green as well as an edit of the test.
+func TestEditOfSharedTestDataIsNamed(t *testing.T) {
+	red := "package sum\n\nimport \"testing\"\n\nfunc TestRed(t *testing.T) {\n\tif Add(0, 0) != want {\n\t\tt.Fatal(\"red\")\n\t}\n}\n"
+	repo, write := fixture(t)
+	write(map[string]string{"sum/want_test.go": "package sum\n\nconst want = 99\n", "sum/red_test.go": red})
+	commit(t, repo)
+	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": addTest, "sum/want_test.go": "package sum\n\nconst want = 0\n"})
+	expect(t, repo, 0, "Check the edit of `sum.TestRed`", "PROVEN")
+}

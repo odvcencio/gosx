@@ -240,6 +240,10 @@ func (j *job) goRows(p *goPackage, before, after goRun) {
 				item.change = noBuild
 			}
 		}
+		if p.tinygo() && item.base != passed && item.change != passed {
+			j.r.notes = append(j.r.notes, fmt.Sprintf("Not judged: `%s` needs TinyGo, which this gate does not have.", cell(item.test)))
+			continue
+		}
 		if item.edited || item.base != item.change || item.change != passed && item.change != skipped {
 			j.r.rows = append(j.r.rows, item)
 		}
@@ -251,11 +255,20 @@ func (j *job) goRows(p *goPackage, before, after goRun) {
 func (j *job) gone(after map[*goPackage]goRun) error {
 	moved := map[string]bool{} // the source of every test in a changed file
 	dirs := map[string]bool{}
+	helpers := map[string]bool{} // folders where the change edits what tests share: a file without tests, or testdata
 	for _, p := range j.c.paths {
+		if dir, _, ok := strings.Cut(p, "/testdata/"); ok {
+			if _, had := j.c.before(p); had {
+				helpers[dir] = true
+			}
+		}
 		if !strings.HasSuffix(p, "_test.go") {
 			continue
 		}
 		dirs[path.Dir(p)] = true
+		if old, ok := j.c.before(p); ok && len(testFuncs(old)) == 0 {
+			helpers[path.Dir(p)] = true
+		}
 		if src, err := os.ReadFile(filepath.Join(j.co.change, filepath.FromSlash(p))); err == nil {
 			if !plain(filepath.Join(j.co.change, filepath.FromSlash(path.Dir(p))), path.Base(p)) {
 				continue
@@ -285,7 +298,8 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 			}
 		}
 		for name, source := range sources {
-			if kept[name] && !moved[source] {
+			edited := slices.Contains(j.c.paths, files[name]) && !j.holds(files[name], source)
+			if kept[name] && !moved[source] && (edited || helpers[dir]) {
 				rewritten.add(dir, files[name], name, false)
 			}
 			if !kept[name] && !moved[source] {
@@ -302,6 +316,9 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 		}
 	}
 	for _, p := range suspects.list() {
+		if p.tinygo() {
+			continue
+		}
 		var before goRun
 		if !p.browser() {
 			var err error
@@ -322,7 +339,7 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 	}
 	sort.Slice(j.r.gone, func(a, b int) bool { return j.r.gone[a].test < j.r.gone[b].test })
 	for _, p := range rewritten.list() {
-		if p.browser() {
+		if p.browser() || p.tinygo() {
 			continue
 		}
 		before, err := runGo(context.Background(), j.opts.timeout, p, j.co.base, p.names, false)
@@ -336,6 +353,12 @@ func (j *job) gone(after map[*goPackage]goRun) error {
 		}
 	}
 	return nil
+}
+
+// holds reports whether a file of the change still has a test as it was.
+func (j *job) holds(file, source string) bool {
+	src, err := os.ReadFile(filepath.Join(j.co.change, filepath.FromSlash(file)))
+	return err == nil && slices.ContainsFunc(testFuncs(src), func(fn testFunc) bool { return fn.source == source })
 }
 
 func (j *job) goneNode(base nodeSide, files []string, after map[string]*nodeFile) error {

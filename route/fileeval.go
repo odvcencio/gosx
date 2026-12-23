@@ -17,6 +17,7 @@ import (
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/exprvalue"
+	"m31labs.dev/gosx/internal/pageexpr"
 	"m31labs.dev/gosx/ir"
 	islandprogram "m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/server"
@@ -26,13 +27,32 @@ import (
 type fileRenderEnv struct {
 	values map[string]any
 	funcs  map[string]any
+	// goNames names what the current program declares or imports in Go. Reading
+	// one that the page does not provide is reported.
+	goNames *fileGoNames
+	// bindings is what the page's module added to values and funcs.
+	bindings *FileTemplateBindings
+	// fromRequest is set when values and funcs also hold what the framework puts
+	// into every page. That does not provide a Go name of the file.
+	fromRequest bool
+	// shown is set while the current value is only displayed. An expression that
+	// cannot run may leave such a value blank in production. Anywhere else nil
+	// decides something, such as !nil in a condition, so the render fails.
+	shown bool
+	// body is the component being rendered, and depth counts the components
+	// around it.
+	body  *ir.Component
+	depth int
 	// fileExprs is the immutable, pre-bound evaluator table for the current
 	// program. The root renderer installs it once, and scope copies retain it so
 	// loop iterations never consult the process-wide expression cache.
 	fileExprs *fileProgramExprTable
 	// scope holds the copy-on-write chain of loop and component bindings that
 	// shadow values. See fileRenderScope.
-	scope           *fileRenderScope
+	scope *fileRenderScope
+	// frame is where the current component's own bindings end and those of its
+	// caller begin.
+	frame           *fileRenderScope
 	components      map[string]any
 	renderEngine    func(engine.Config, gosx.Node) gosx.Node
 	renderIsland    func(*islandprogram.Program, any) gosx.Node
@@ -176,7 +196,12 @@ func (env fileRenderEnv) withScope(scope *fileRenderScope) fileRenderEnv {
 
 // lookupScope returns a shadowing binding from the copy-on-write chain.
 func (env fileRenderEnv) lookupScope(name string) (any, bool) {
-	for s := env.scope; s != nil; s = s.parent {
+	return env.scope.lookup(name, nil)
+}
+
+// lookup searches the chain from s up to end, which it leaves out.
+func (s *fileRenderScope) lookup(name string, end *fileRenderScope) (any, bool) {
+	for ; s != nil && s != end; s = s.parent {
 		if s.name == name {
 			return s.value, true
 		}
@@ -271,6 +296,8 @@ func (env fileRenderEnv) withBindings(bindings FileTemplateBindings) fileRenderE
 		enableBootstrap:    env.enableBootstrap,
 		islandPreloadHints: env.islandPreloadHints,
 		islandPageHead:     env.islandPageHead,
+		fromRequest:        env.fromRequest,
+		bindings:           &bindings,
 	}
 	for key, value := range env.funcs {
 		next.funcs[key] = value
@@ -310,6 +337,8 @@ func (env fileRenderEnv) component(name string) (any, bool) {
 		return value, true
 	}
 	if strings.Contains(name, ".") {
+		// Looking a tag up is not reading it: an import alias is no error here.
+		env.goNames, env.shown = nil, true
 		if value := evalFileExpr(name, env); value != nil {
 			return value, true
 		}
@@ -338,7 +367,8 @@ func newFileRenderEnv(ctx *RouteContext, page FilePage) fileRenderEnv {
 		values: baseFileRenderValues(page, bindings),
 		// Size funcs for the base set plus actionPath. components stays nil:
 		// a nil map reads like an empty one, and only withBindings adds to it.
-		funcs: make(map[string]any, 5),
+		funcs:       make(map[string]any, 5),
+		fromRequest: true,
 	}
 
 	if ctx != nil {
@@ -488,22 +518,184 @@ func evalIdent(name string, env fileRenderEnv) any {
 	case "nil":
 		return nil
 	}
-	if value, ok := env.lookupValue(name); ok {
+	value, ok := env.scope.lookup(name, env.frame)
+	if !ok {
+		if env.goNames.declares(name) && !env.binds(name) {
+			env.reportExpr(goNameMessage(name))
+			return nil
+		}
+		if value, ok = env.frame.lookup(name, nil); !ok {
+			value, ok = env.values[name]
+		}
+	}
+	if ok {
 		switch binding := value.(type) {
 		case *componentSpreadError:
 			binding.renderer.renderError(binding.cause)
 			return nil
 		case *scenePropsBinding:
 			return binding.props
+		case unboundParam:
+			env.reportExpr(binding.message(name))
+			return nil
 		}
 		return value
 	}
-	if env.funcs != nil {
-		if fn, ok := env.funcs[name]; ok {
-			return fn
-		}
+	if fn, ok := env.funcs[name]; ok {
+		return fn
+	}
+	if env.goNames.kind(name) == pageexpr.Import {
+		env.reportExpr(goNameMessage(name))
+	} else if name == "props" {
+		env.reportExpr("nothing passes props to this component; a page reads what Load returned from data")
 	}
 	return nil
+}
+
+func goNameMessage(name string) string {
+	return fmt.Sprintf("the page renderer cannot call or read %q, which this file declares or imports in Go; bind it through route.FileModuleOptions.Bindings, or compute the value in Load", name)
+}
+
+// fileGoNames holds the Go names of one program. See package pageexpr.
+type fileGoNames struct {
+	kinds map[string]pageexpr.NameKind
+	dot   bool // the file has a dot import
+}
+
+func newFileGoNames(prog *ir.Program) *fileGoNames {
+	kinds := pageexpr.GoNames(prog)
+	if len(kinds) == 0 {
+		return nil
+	}
+	return &fileGoNames{kinds: kinds, dot: kinds["."] != 0}
+}
+
+func (g *fileGoNames) kind(name string) pageexpr.NameKind {
+	if g == nil {
+		return 0
+	}
+	return g.kinds[name]
+}
+
+// declares reports whether name by itself means something of the file's Go code.
+// The name of an imported package never does.
+func (g *fileGoNames) declares(name string) bool {
+	return g != nil && (g.kinds[name] == pageexpr.Declared || g.dot && token.IsExported(name))
+}
+
+// binds reports whether the page's module gives name a value.
+func (env fileRenderEnv) binds(name string) bool {
+	values, funcs := env.values, env.funcs
+	if env.fromRequest {
+		if env.bindings == nil {
+			return false
+		}
+		values, funcs = env.bindings.Values, env.bindings.Funcs
+	}
+	if _, ok := values[name]; ok {
+		return true
+	}
+	_, ok := funcs[name]
+	return ok
+}
+
+// readsPackage reports whether root.member means a Go package that the file
+// imports. The request's own values and a caller's loops may have the package's
+// name, but they are not what the file means by it.
+func (env fileRenderEnv) readsPackage(root, member string) bool {
+	kind := env.goNames.kind(root)
+	if kind == 0 || !token.IsExported(member) || env.binds(root) {
+		return false
+	}
+	if _, known := env.values[root]; known && kind == pageexpr.GuessedImport {
+		return false // import "x/site-data" does not hide the page's data
+	}
+	_, own := env.scope.lookup(root, env.frame)
+	return !own
+}
+
+// unboundParam is the value of a Go parameter that nothing sets.
+type unboundParam uint8
+
+const (
+	paramOfPage  unboundParam = iota
+	paramOfCall               // a parameter that a call may set with an attribute
+	paramAsProps              // the first parameter, when it may stand for props
+)
+
+func (p unboundParam) message(name string) string {
+	switch p {
+	case paramOfCall:
+		return fmt.Sprintf("%s is a Go parameter that this call does not set; pass it as an attribute called %s", name, name)
+	case paramAsProps:
+		return fmt.Sprintf("%s is a Go parameter that this call does not set; read the attributes from props, as in props.Title for Title={...}", name)
+	}
+	return fmt.Sprintf("%s is a Go parameter, which nothing passes to a page; read what Load returned from data, or bind %s through route.FileModuleOptions.Bindings", name, name)
+}
+
+// enterPage begins the body of the page or layout comp, which r renders.
+// Reading one of its Go parameters is reported unless the request or a binding
+// has a value of that name.
+func (env fileRenderEnv) enterPage(r *fileProgramRenderer, comp *ir.Component) fileRenderEnv {
+	env.renderer, env.goNames, env.body, env.frame = r, r.goNames, comp, env.scope
+	for _, name := range comp.UnboundParams {
+		if !env.isBound(name) {
+			env = env.withValue(name, paramOfPage)
+		}
+	}
+	return env
+}
+
+// enter begins the body of comp, which r renders for one call. Binding holds
+// the call's attributes, or the reason why they cannot be read.
+//
+// A Go parameter takes the attribute of its name. Without one it means what the
+// name means to the caller, and without that either, reading it is reported.
+func (env fileRenderEnv) enter(r *fileProgramRenderer, comp *ir.Component, props map[string]any, binding any) fileRenderEnv {
+	env.goNames, env.body, env.frame = r.goNames, comp, env.scope
+	env.depth++
+	for _, name := range comp.UnboundParams {
+		value, set := lookupTemplatePropValue(props, name)
+		if !set {
+			if _, set = binding.(*componentSpreadError); set {
+				value = binding
+			} else if _, inherited := env.lookupValue(name); inherited || env.binds(name) {
+				continue
+			} else if name == comp.PropsName && !plainParamType(comp.PropsType) {
+				value = paramAsProps
+			} else {
+				value = paramOfCall
+			}
+		}
+		env = env.withValue(name, value)
+	}
+	return env.withValue("props", binding)
+}
+
+// maxComponentDepth bounds how deep components nest. Without it a component that
+// renders itself fills the stack, and that ends the server's process.
+const maxComponentDepth = 1000
+
+func (env fileRenderEnv) depthError(comp *ir.Component) error {
+	if env.depth < maxComponentDepth {
+		return nil
+	}
+	return fmt.Errorf("render component %s: components are nested %d deep; one of them renders itself without an end", comp.Name, env.depth)
+}
+
+// wrapsBuiltin reports whether comp's name means the built-in tag here. Inside
+// func Link, <Link> is the built-in that the function wraps. A strict component
+// of such a name calls itself.
+func (env fileRenderEnv) wrapsBuiltin(comp *ir.Component) bool {
+	return env.body == comp && comp.Syntax != ir.ComponentSyntaxStrict && pageexpr.Builtin(comp.Name)
+}
+
+// plainParamType reports whether typ cannot hold a component's attributes.
+func plainParamType(typ string) bool {
+	typ = strings.TrimLeft(strings.TrimSpace(typ), "*")
+	_, scalar := strictScalarZeroValue(typ)
+	return scalar || strings.HasPrefix(typ, "[") || strings.HasPrefix(typ, ".") || strings.HasPrefix(typ, "map[") ||
+		strings.HasPrefix(typ, "func(") || typ == "Node" || strings.HasSuffix(typ, ".Node") || typ == "error"
 }
 
 func selectValue(target any, name string) any {
@@ -664,6 +856,15 @@ func callWithArgs(fn reflect.Value, callArgs []reflect.Value) (any, bool) {
 	return unwrapCallResults(fn.Call(callArgs))
 }
 
+// callError is the error that a call returned beside its values.
+func callError(results []reflect.Value) error {
+	if len(results) < 2 {
+		return nil
+	}
+	err, _ := results[len(results)-1].Interface().(error)
+	return err
+}
+
 func buildCallArgs(typ reflect.Type, args []any) ([]reflect.Value, bool) {
 	if typ.IsVariadic() {
 		return buildVariadicCallArgs(typ, args)
@@ -731,12 +932,17 @@ func unwrapCallResults(results []reflect.Value) (any, bool) {
 		if err, ok := results[1].Interface().(error); ok && err != nil {
 			return nil, false
 		}
+		// An empty struct with false is no value, as from a lookup that found
+		// nothing. On its own it would count as true.
+		if results[1].Kind() == reflect.Bool && !results[1].Bool() && results[0].Kind() == reflect.Struct && results[0].IsZero() {
+			return nil, true
+		}
 		if results[0].CanInterface() {
 			return results[0].Interface(), true
 		}
 		return nil, true
 	default:
-		values := make([]any, 0, len(results))
+		values := make(fileCallResults, 0, len(results))
 		for _, result := range results {
 			if result.CanInterface() {
 				values = append(values, result.Interface())
@@ -835,7 +1041,7 @@ func reflectDynamicValue(value any, rv reflect.Value, target reflect.Type) (refl
 	if out, ok := reflectDirectValue(rv, target); ok {
 		return out, true
 	}
-	if out, ok := reflectPrimitiveValue(value, rv, target); ok {
+	if out, ok := reflectPrimitiveValue(value, target); ok {
 		return out, true
 	}
 	return reflectStructuredValue(value, target)
@@ -874,7 +1080,10 @@ func reflectStructuredValue(value any, target reflect.Type) (reflect.Value, bool
 	return reflect.Value{}, false
 }
 
-func reflectPrimitiveValue(value any, rv reflect.Value, target reflect.Type) (reflect.Value, bool) {
+func reflectPrimitiveValue(value any, target reflect.Type) (reflect.Value, bool) {
+	if undecided(value, target) {
+		return reflect.Value{}, false
+	}
 	switch target.Kind() {
 	case reflect.String:
 		return reflect.ValueOf(stringifyValue(value)).Convert(target), true
@@ -886,10 +1095,6 @@ func reflectPrimitiveValue(value any, rv reflect.Value, target reflect.Type) (re
 		return reflectUnsignedValue(value, target), true
 	case reflect.Float32, reflect.Float64:
 		return reflectFloatValue(value, target), true
-	case reflect.Interface:
-		if rv.IsValid() {
-			return rv, true
-		}
 	}
 	return reflect.Value{}, false
 }
@@ -948,6 +1153,9 @@ func reflectStructValue(value any, target reflect.Type) (reflect.Value, bool) {
 		}
 		converted, ok := reflectValue(fieldValue, field.Type)
 		if !ok {
+			if undecided(fieldValue, field.Type) {
+				return reflect.Value{}, false
+			}
 			continue
 		}
 		out.Field(i).Set(converted)
@@ -970,6 +1178,48 @@ func lookupTemplatePropValue(props map[string]any, name string) (any, bool) {
 	}
 	return nil, false
 }
+
+// answer returns value where it decides something. A function read without its
+// call would always be true. So would an error that a call returned, although it
+// says that a check failed, and a list of three results.
+func (env fileRenderEnv) answer(value any, called bool) any {
+	switch value.(type) {
+	case nil, bool, string, int, float64, map[string]any, []any:
+		return value
+	case error:
+		if called {
+			env.reportExpr("a call that returns an error is neither true nor false; compare it with nil")
+			return nil
+		}
+	case fileCallResults:
+		env.reportExpr("a call with three or more results is neither true nor false; return one value, and an error if it can fail")
+		return nil
+	}
+	if isFunc(value) {
+		env.reportExpr("a function is neither true nor false; call it, as in x.Ready()")
+		return nil
+	}
+	return value
+}
+
+// isFunc reports whether value is a function without a text of its own.
+func isFunc(value any) bool {
+	if value == nil || reflect.TypeOf(value).Kind() != reflect.Func {
+		return false
+	}
+	_, text := value.(fmt.Stringer)
+	return !text
+}
+
+// undecided reports whether value cannot fill target, although it would count as
+// true there: a method read without its call, or several results for one bool.
+func undecided(value any, target reflect.Type) bool {
+	_, results := value.(fileCallResults)
+	return isFunc(value) || results && target.Kind() == reflect.Bool
+}
+
+// fileCallResults holds the values of a call with three or more results.
+type fileCallResults []any
 
 func truthy(value any) bool {
 	if node, ok := value.(gosx.Node); ok {

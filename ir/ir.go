@@ -52,6 +52,19 @@ type Program struct {
 	// Nodes is the flat array of all IR nodes (elements, text, expressions, etc).
 	Nodes []Node
 
+	// GoDecls names the file's top-level Go funcs, consts and vars. The page
+	// renderer cannot call or read them.
+	GoDecls []string `json:",omitempty"`
+
+	// SkippedInit reports code that Go would run when the package loads and
+	// that interpreting the file never runs: func init and a blank variable
+	// with a value. The page renderer does not look at it.
+	SkippedInit []Diagnostic `json:",omitempty"`
+
+	// Unrendered lists the funcs, consts and vars that are not components. A
+	// tag that names one has no renderer, and nothing may stand in for it.
+	Unrendered []UnrenderedDecl `json:",omitempty"`
+
 	// Source binding evidence is private and never changes the VM artifact.
 	aotBindings *aotSourceBindings
 }
@@ -252,6 +265,29 @@ type Component struct {
 	// component's function body. Populated by the body analyzer when
 	// the source is a .gsx file with a full component body.
 	Scope *ComponentScope
+
+	// UnexecutedBody records diagnostics for Go statements or control flow in a
+	// legacy `func` component body that the IR renderer and island lowerer do
+	// not execute (for example an `if` early return, multiple GSX returns, or a
+	// pre-return statement mutating props/locals).
+	//
+	// Transpiled Go (`transpile.Transpile` / `gosx compile`) emits legacy
+	// function bodies directly from the CST and executes these statements.
+	// The IR renderer (`route`), `strictcheck` / `gosx check` (which the LSP
+	// runs) and `ir.LowerEngineSurface` refuse a component that has any.
+	// `ir.LowerIsland` refuses one too, unless every entry is a lost local
+	// declaration, which it still ignores.
+	//
+	// Zero value (nil) keeps older serialized programs backward compatible.
+	UnexecutedBody []Diagnostic `json:",omitempty"`
+
+	// HasUnexecutedReturn is true when UnexecutedBody includes a conditional,
+	// early, multiple, or non-GSX return statement.
+	HasUnexecutedReturn bool `json:",omitempty"`
+
+	// UnboundParams names the Go parameters that the page renderer does not
+	// bind. It binds only props and children.
+	UnboundParams []string `json:",omitempty"`
 }
 
 // AcceptsSlot reports whether this component's body declares a named slot
@@ -489,4 +525,54 @@ func IsComponent(tag string) bool {
 		return false
 	}
 	return segment[0] >= 'A' && segment[0] <= 'Z'
+}
+
+// UnrenderedDecl is a top-level func, method, const or var that did not lower
+// to a component.
+type UnrenderedDecl struct {
+	// Name is what a tag would call it. A method, listed only when it is called
+	// Page or Layout, has none.
+	Name string
+	// Entry is set for a declaration that may be the page a file means to
+	// show, because it holds markup or may return a Node.
+	Entry      bool
+	Diagnostic Diagnostic
+}
+
+// UnrenderedEntries returns the declarations that p may mean as its page and
+// that did not lower, so no other component may stand in for them. Preferred
+// holds the page's usual names. Without any of those every candidate counts,
+// except a private helper beside an exported component. A private page is none.
+func (p *Program) UnrenderedEntries(preferred ...string) []UnrenderedDecl {
+	for _, name := range preferred {
+		for i := range p.Components {
+			if p.Components[i].Name == name {
+				return nil
+			}
+		}
+		if decl, ok := p.UnrenderedByName(name); ok {
+			return []UnrenderedDecl{decl}
+		}
+	}
+	var entries []UnrenderedDecl
+	for _, decl := range p.Unrendered {
+		helper := decl.Name != "" && !IsComponent(decl.Name)
+		for _, name := range preferred {
+			helper = helper && !strings.EqualFold(name, decl.Name)
+		}
+		if decl.Entry && !(helper && len(p.Components) > 0 && IsComponent(p.Components[0].Name)) {
+			entries = append(entries, decl)
+		}
+	}
+	return entries
+}
+
+// UnrenderedByName returns the Unrendered declaration called name.
+func (p *Program) UnrenderedByName(name string) (UnrenderedDecl, bool) {
+	for _, decl := range p.Unrendered {
+		if decl.Name == name {
+			return decl, true
+		}
+	}
+	return UnrenderedDecl{}, false
 }

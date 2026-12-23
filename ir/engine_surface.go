@@ -86,6 +86,10 @@ func LowerEngineSurface(prog *Program, compIdx int) (*SurfaceProgram, error) {
 		return nil, fmt.Errorf("component %q is not an engine surface (EngineSurface is false)", comp.Name)
 	}
 
+	if len(comp.UnexecutedBody) > 0 {
+		return nil, NewDiagnosticsError("engine surface", comp.UnexecutedBody)
+	}
+
 	sp := &SurfaceProgram{
 		Name:          comp.Name,
 		Package:       prog.PackagePath,
