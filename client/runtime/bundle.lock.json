@@ -963,8 +963,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "fe89d4602d0db62e24502b42e09efab8b8f4b7195d6c96fe3b66141a42ff75ae",
-      "size": 635345,
+      "sha256": "b21a086612d4cf58d1bfb86bf313b8117c78f134941211756e93624fd94c97c4",
+      "size": 635424,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1042,8 +1042,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "ebc9cc3396c35de257a6e647f48b786422b9e41eeefc3f0af42f8804a830cf28",
-      "size": 2603599,
+      "sha256": "b12c377e46750ee566327237eaee49b7de41f5f9407fadf07506f32b43f96852",
+      "size": 2603680,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1484,7 +1484,7 @@
     "client/runtime/scene3d/motion-blur-gl.ts": "6d90e33d98e6435a1896fc88d0b0aaba5f26cb768a6e14ce8d0fce6ab0571574",
     "client/runtime/scene3d/motion-blur-wgpu.ts": "fc9177550eb12dea2c99a594cf0a04f118eede6b922ebce9d507bc6491c86dea",
     "client/runtime/scene3d/motion-blur.ts": "5f6061f9033a52e0c555d29c3a12fb28f418b05160f3432505c092fc244ed48f",
-    "client/runtime/scene3d/mount-backend.ts": "327e1afc120b5de3a674f272b9fb314d177238435af76c0f9ec987f8eb45b908",
+    "client/runtime/scene3d/mount-backend.ts": "b9cc79b7b45219144096d4f573726e4ae14680ddf4410adb95e4b6ff95f9cc34",
     "client/runtime/scene3d/mount-controls.ts": "606b55aee8172c1872a6d839299567d4122e61caa09fe81170c5695ea9671ea4",
     "client/runtime/scene3d/mount-frame-driver.ts": "fcdc41170db161ea9a9aeeb3e32796745f71b1275b91edbe28da1b89c49ba655",
     "client/runtime/scene3d/mount-input.ts": "a517b57ebfec2a1e71510a327523c1ae179924e3ecdcef93b094bac889713e5b",

@@ -399,9 +399,17 @@ test("a still scene draws the frames TAA needs after each change, and then stops
     { name: "no effects", state: {}, want: 0 },
     { name: "a scene that moves by itself", state: taa, moves: true, want: 0 },
     { name: "taa switched off in the inspector", state: taa, drawn: [{ kind: "tonemap" }], want: 0 },
+    // A slow device stops once a round is complete after 2 seconds, and after 4 seconds in any case.
+    { name: "taa at 40 ms a frame", state: taa, frameMS: 40, want: 40 },
+    { name: "taa at 70 ms a frame", state: taa, frameMS: 70, want: 32 },
+    { name: "taa at 250 ms a frame", state: taa, frameMS: 250, want: 16 },
+    { name: "taa at 1 s a frame", state: taa, frameMS: 1000, want: 5 },
+    { name: "taa at 5 s a frame", state: taa, frameMS: 5000, want: 1 },
   ];
   for (const c of cases) {
     const ctx = sceneCore();
+    let clock = 1000;
+    ctx.sceneNowMilliseconds = () => clock;
     ctx.sceneLateContentRedraw = () => () => {};
     sourceSection("../runtime/scene3d/mount-backend.ts", "const SCENE_TEMPORAL_CLEAR_FRAMES", "\n// A live event can switch on", ctx);
     let next = "";
@@ -409,7 +417,7 @@ test("a still scene draws the frames TAA needs after each change, and then stops
     // Draws a frame for a change, then every frame that was asked for.
     const drawn = (reason: string) => {
       const equal: number[] = [];
-      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); assert.equal(c.state._settling, now === "temporal-settle"); }
+      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); clock += c.frameMS || 16; assert.equal(c.state._settling, now === "temporal-settle"); }
       return equal;
     };
     for (const change of ["camera", "resize"]) {
