@@ -1,4 +1,4 @@
-package d3d12gpu
+package native
 
 import (
 	"context"
@@ -66,7 +66,7 @@ type texture struct {
 }
 
 func (d *Device) SupportsTextureFormat(format gpu.TextureFormat) bool {
-	// The Windows probe requests baseline device features. Optional BC,
+	// Open requests baseline device features. Optional BC,
 	// ETC2, and ASTC formats must go through the existing fallback path.
 	switch format {
 	case gpu.FormatBC1RGBAUnorm, gpu.FormatBC1RGBAUnormSRGB,

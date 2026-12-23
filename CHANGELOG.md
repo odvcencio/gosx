@@ -54,6 +54,8 @@
 
 ### Added
 
+- **Native desktop GPU (`render/gpu/native`):**
+  - A new module opens a window on Windows, macOS or Linux (X11) and gives `render/bundle` a GPU device in it, through Direct3D 12, Metal or Vulkan. It needs no C compiler. It refuses a software driver unless the caller allows one. See `examples/native-webgpu`.
 - **Realtime across servers (`hub`, `hub/redis`, `room`, `room/redis`):**
   - Broadcasts, latched messages, shared state, presence and shared documents reach clients on every server that uses the same backplane. Players find, join and resume a room from any server. See `docs/hub-backplane.md` and `docs/rooms.md`.
 - **Editor (`lsp`, `editor/vscode`):**

@@ -11,9 +11,10 @@ github.com/chromedp/chromedp        root                                  drives
 github.com/evanw/esbuild            root                                  builds the browser TypeScript
 github.com/foobaz/go-zopfli         root                                  smallest gzip output for released assets
 github.com/fsnotify/fsnotify        root                                  watches files in the dev server
-github.com/gogpu/gputypes           examples/native-webgpu                GPU types for the native WebGPU example
-github.com/gogpu/naga               examples/native-webgpu                shader translation for the native WebGPU example
-github.com/gogpu/wgpu               examples/native-webgpu                WebGPU bindings for the native WebGPU example
+github.com/go-webgpu/goffi          render/gpu/native                     calls X11 and AppKit without cgo for the native window
+github.com/gogpu/gputypes           render/gpu/native                     GPU types for the native desktop device
+github.com/gogpu/naga               render/gpu/native                     reads shader bindings for the native desktop device
+github.com/gogpu/wgpu               render/gpu/native                     drives Direct3D 12, Vulkan and Metal on desktop
 github.com/gorilla/websocket        root,hub/webtransport,netplay/webrtc  server WebSocket connections
 github.com/klauspost/compress       root                                  fast gzip used to check released assets
 github.com/odvcencio/gotreesitter   root,editor                           parses .gsx and highlights source
@@ -30,10 +31,11 @@ github.com/tdewolff/parse/v2        root                                  parses
 golang.org/x/image                  root                                  image resizing, WebP decoding and fonts
 golang.org/x/mod                    root                                  reads and edits go.mod files
 golang.org/x/net                    root                                  HTML parsing and HTTP helpers
-golang.org/x/sys                    root,examples/native-webgpu           file locks and operating system calls on Linux and Windows
+golang.org/x/sys                    root,render/gpu/native                file locks and operating system calls on Linux and Windows
 golang.org/x/tools                  root                                  analysis framework for the determinism and code checks
 gopkg.in/yaml.v3                    root                                  reads workflow files in CI checks
 m31labs.dev/arbiter                 game/teamai/arbiterrules              rule engine for the optional teamai adapter
+m31labs.dev/gosx/render/gpu/native  examples/native-webgpu                the native desktop device that the example runs
 m31labs.dev/elio                    root                                  compiles compute shaders
 m31labs.dev/selena                  root                                  compiles material shaders
 m31labs.dev/turboquant              root                                  vector quantization for compact 3D data
