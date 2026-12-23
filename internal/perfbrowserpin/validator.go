@@ -153,12 +153,13 @@ var changeDomains = []string{"desktop", "js_client", "scene3d", "wasm", "browser
 var baseAggregateNeeds = []string{
 	"changes",
 	"release-gate",
-	// The pull request gates. The first three run on every event, drafts too;
+	// The pull request gates. The first four run on every event, drafts too;
 	// commits-build and prove-fix run on everything but drafts. None may be
 	// skipped.
 	"static-analysis",
 	"dependencies",
 	"api-gate",
+	"counters",
 	"commits-build",
 	"prove-fix",
 	"go-tests",

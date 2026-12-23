@@ -269,7 +269,7 @@ bench-compare:
 # holds Linux numbers. COUNTER_BASE names the git ref whose ledger this one may
 # not loosen without a reason (none to skip). COUNTER_FLAGS=-write updates the
 # file; a worse count also needs -reason="...".
-COUNTER_BASE ?= origin/main
+COUNTER_BASE ?= $(shell git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
 .PHONY: test-counters
 test-counters:
 	GOWORK=off $(GO) run ./perf/bench/cmd/gosxbench ledger -base $(COUNTER_BASE) $(COUNTER_FLAGS)

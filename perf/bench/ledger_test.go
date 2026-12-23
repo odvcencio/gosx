@@ -35,6 +35,16 @@ func TestCheckLedger(t *testing.T) {
 	}
 }
 
+func TestLedgerResultSaysHowToRecordAWorseCount(t *testing.T) {
+	for _, failures := range [][]string{nil, {"a got worse"}} {
+		var out strings.Builder
+		WriteLedgerResult(&out, 1, failures, nil)
+		if got := strings.Contains(out.String(), "-write -reason="); got != (len(failures) > 0) {
+			t.Errorf("failures %v: output %q", failures, out.String())
+		}
+	}
+}
+
 func TestLedgerRatchetNeedsANewReason(t *testing.T) {
 	old := entry("a", 10)
 	old.Reason = "an earlier raise"

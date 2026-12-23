@@ -295,7 +295,9 @@ func WriteLedgerResult(w io.Writer, entries int, failures, notices []string) {
 	for _, f := range failures {
 		fmt.Fprintln(w, "FAIL", f)
 	}
-	if len(failures) == 0 {
+	if len(failures) > 0 {
+		fmt.Fprintln(w, `If the extra work is intended, record it: make test-counters COUNTER_FLAGS='-write -reason="<why it is worth it>"'`)
+	} else {
 		fmt.Fprintf(w, "counter ledger passed: %d entries\n", entries)
 	}
 }
