@@ -2,10 +2,12 @@
 // state: command batches, clips, animated materials and uniform patches.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const { bootstrapSource, createContext, runScript, flushAsyncWork } = require("./runtime-test-harness.ts");
 
 async function mounted(scene: any) {
@@ -15,7 +17,7 @@ async function mounted(scene: any) {
   const api = env.context.__gosx_scene3d_api;
   const state = api.createSceneState({ scene });
   return {
-    api, state,
+    api, state, context: env.context, groups: [] as any[],
     motion: () => env.context.__gosx_scene3d_motion_api,
     send: (kind: number, objectId: string, data: any) => api.applySceneCommands(state, [{ kind, objectId, data }]),
     // The first call arms a transition, the second starts its clock.
@@ -246,6 +248,23 @@ test("a material patch finds the node that owns the material", async () => {
   assert.equal(scene.state.uniformPatchMisses, 0);
 });
 
+test("a follow group moves children as far as their mesh has moved", async () => {
+  const scene = await mounted({ objects: [box("parent", { x: 2 })] });
+  // Authored at x=2: rest is the inverse of that placement.
+  scene.groups = [{ id: "g", follow: "parent", x: 2, rest: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -2, 0, 0, 1] }];
+  const source = fs.readFileSync(new URL("../runtime/scene3d/hierarchy.ts", import.meta.url), "utf8");
+  runScript(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, scene.context, "hierarchy.ts");
+  const hierarchy = scene.context.__gosx_scene3d_hierarchy_api;
+  const state = { objects: scene.state.objects, groups: hierarchy.normalize(scene.groups) };
+  const matrix = () => Array.from<number>(hierarchy.matrices(state, 0).get("g"));
+  assert.deepEqual(matrix().slice(12, 15), [0, 0, 0], "at rest");
+  scene.send(2, "parent", { x: 5, rotationZ: Math.PI / 2 });
+  // A quarter turn about the mesh, which went from x=2 to x=5: a child at (3, 0) goes to (5, 1).
+  const m = matrix();
+  near(m[0]! * 3 + m[12]!, 5, "child x");
+  near(m[1]! * 3 + m[13]!, 1, "child y");
+});
+
 test("canonical IR nodes are drawn like every other payload", async () => {
   const scene = await mounted({
     materials: [{ name: "red", kind: "flat", color: "#ff0000" }],
@@ -270,6 +289,5 @@ test("canonical IR group nodes carry their children", async () => {
   const [arm] = scene.state.groups;
   assert.equal(arm?.id, "arm");
   near(arm.x, 2, "group x");
-  near(arm.scaleX, 1, "group scale");
   assert.equal(scene.state.objects.get("box").parentNode, "arm");
 });

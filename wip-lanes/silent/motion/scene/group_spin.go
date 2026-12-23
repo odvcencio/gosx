@@ -29,6 +29,9 @@ func groupLegacyProps(group GroupIR) map[string]any {
 	} {
 		setNumeric(record, field.name, field.value)
 	}
+	if len(group.Rest) > 0 {
+		record["rest"] = append([]float64(nil), group.Rest...)
+	}
 	if len(group.ParentMatrix) > 0 {
 		record["parentMatrix"] = append([]float64(nil), group.ParentMatrix...)
 	}
@@ -118,9 +121,10 @@ func (l *graphLowerer) lowerGroupChild(node Node, parent worldTransform) {
 	}
 }
 
-// followChildren keeps the children of a mesh that can move behind a boundary
-// that moves with it. The mesh's scale does not reach them.
-func (l *graphLowerer) followChildren(mesh Mesh, id string, parent worldTransform) {
+// followChildren puts the children of a mesh that can move behind a boundary
+// that moves with it. They are lowered where they stand; the boundary's matrix
+// is how far the mesh is from where it was authored, without its scale.
+func (l *graphLowerer) followChildren(mesh Mesh, id string, parent, world worldTransform) {
 	group := GroupIR{
 		ID: "scene-follow-" + id, Follow: id, ParentNode: parent.ParentNode,
 		X: mesh.Position.X, Y: mesh.Position.Y, Z: mesh.Position.Z,
@@ -130,11 +134,13 @@ func (l *graphLowerer) followChildren(mesh Mesh, id string, parent worldTransfor
 	if parent.HasMatrix || parent.Position != (Vector3{}) || parent.Rotation != (quaternion{W: 1}) {
 		group.ParentMatrix = affineSlice(worldAffine(parent))
 	}
+	if rest, ok := inverseAffine(worldAffine(world)); ok {
+		group.Rest = affineSlice(rest)
+	}
 	l.groups = append(l.groups, group)
-	childParent := identityTransform()
-	childParent.ParentNode = group.ID
+	world.ParentNode = group.ID
 	for _, child := range mesh.Children {
-		l.lowerGroupChild(child, childParent)
+		l.lowerGroupChild(child, world)
 	}
 }
 

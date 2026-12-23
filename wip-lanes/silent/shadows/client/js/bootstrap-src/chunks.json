@@ -71,8 +71,11 @@
         "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/webgl-frame.ts",
         "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
+        "../runtime/scene3d/shadow-atlas-gl.ts",
+        "../runtime/scene3d/volumetric-fog-gl.ts",
+        "../runtime/scene3d/shadow-authored-gl.ts",
+        "../runtime/scene3d/terrain-shadow.ts",
         "../runtime/scene3d/webgl-shadow-atlas.ts",
-        "../runtime/scene3d/webgl-shadow-authored.ts",
         "../runtime/scene3d/webgl.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
@@ -522,7 +525,6 @@
         "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/webgl-frame.ts",
         "../runtime/scene3d/webgl-shadow-atlas.ts",
-        "../runtime/scene3d/webgl-shadow-authored.ts",
         "../runtime/scene3d/webgl.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
@@ -1099,12 +1101,16 @@
       ]
     },
     {
-      "name": "bootstrap-feature-scene3d-shadow-atlas.js",
+      "name": "bootstrap-feature-scene3d-shadows.js",
       "sourceMap": "debug-only",
       "sources": [
-        "bootstrap-src/26t-feature-scene3d-shadow-atlas-prefix.ts",
+        "bootstrap-src/26t-feature-scene3d-shadows-prefix.ts",
         "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
-        "bootstrap-src/26t-feature-scene3d-shadow-atlas-suffix.ts"
+        "../runtime/scene3d/shadow-atlas-gl.ts",
+        "../runtime/scene3d/volumetric-fog-gl.ts",
+        "../runtime/scene3d/shadow-authored-gl.ts",
+        "../runtime/scene3d/terrain-shadow.ts",
+        "bootstrap-src/26t-feature-scene3d-shadows-suffix.ts"
       ]
     },
     {

@@ -346,7 +346,9 @@ function sceneMotionPoser(state: any, seconds: number): (kind: string, list: any
         || kind === "object" && poses.get("#" + i) : null;
       const opacity = record.parentNode ? fade(record.parentNode) : 1;
       if (!pose && opacity === 1) continue;
-      // Timeline bindings reach meshes through the track adapter.
+      // Follow groups read the whole pose. Timeline bindings reach the drawn
+      // meshes later, through the track adapter.
+      if (pose) posed?.set(record.id, { ...record, ...sceneMotionValues(record, pose) });
       const own = pose && kind === "object" ? { ...pose, set: {} } : pose;
       const values = !own ? {} : kind === "instanced" ? sceneMotionInstanced(record, own) : sceneMotionValues(record, own);
       if (opacity !== 1) values.opacity = (values.opacity ?? record.opacity ?? 1) * opacity;
@@ -354,7 +356,6 @@ function sceneMotionPoser(state: any, seconds: number): (kind: string, list: any
       if (out === list) out = list.slice();
       out[i] = { ...record, ...values };
       if (values.opacity < 1 && (!record.blendMode || record.blendMode === "opaque")) out[i].blendMode = "alpha";
-      posed?.set(record.id, out[i]);
     }
     return out;
   };
@@ -378,10 +379,16 @@ function sceneWriteMaterialValues(record: any, values: any) {
     for (const name of ["color", "emissive", "roughness", "metalness", "opacity"]) {
       let value = values[name];
       if (value === undefined) continue;
+      // A number is the glow's strength. A color is its color, which renderers
+      // read as three numbers that may exceed 1.
+      if (name === "emissive" && typeof value !== "number") {
+        record.emissiveColor = (typeof value === "string" ? sceneColorRGBA(value, [1, 1, 1, 1]) : value).slice(0, 3);
+        continue;
+      }
       if (Array.isArray(value)) {
         value = "#" + value.slice(0, 3).map(part => Math.round(Math.min(1, Math.max(0, part)) * 255).toString(16).padStart(2, "0")).join("");
       }
-      record[name === "emissive" && typeof value === "string" ? "emissiveColor" : name] = value;
+      record[name] = value;
       if (name === "opacity" && value < 1 && (!record.blendMode || record.blendMode === "opaque")) record.blendMode = "alpha";
     }
   }
@@ -443,7 +450,7 @@ function sceneMotionPatchUniforms(state: any, patch: any, uniforms: any, matched
 }
 
 const SCENE_MOTION_NODES: Record<string, string> = {
-  mesh: "objects", points: "points", instancedMesh: "instancedMeshes", compute: "computeParticles", sprite: "sprites", label: "labels", html: "html",
+  group: "groups", mesh: "objects", points: "points", instancedMesh: "instancedMeshes", compute: "computeParticles", sprite: "sprites", label: "labels", html: "html",
 };
 
 // sceneMotionCanonical gives canonical IR (scene.LowerScene3D) the record lists

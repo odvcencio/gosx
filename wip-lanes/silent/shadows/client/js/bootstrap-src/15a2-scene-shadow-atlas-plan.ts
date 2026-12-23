@@ -252,7 +252,7 @@ function sceneShadowAtlasPack(plan: any, buffer?: ArrayBuffer): ArrayBuffer {
 
 // The renderers call the planner through this, from their own chunks.
 if (typeof window !== "undefined") {
-  window.__gosx_scene3d_shadow_atlas_api = {
+  window.__gosx_scene3d_shadows_api = {
     sceneFogLights, sceneShadowAtlasLights, sceneShadowAtlasSize, sceneShadowAtlasRequests,
     sceneShadowAtlasPlan, sceneShadowAtlasPack, sceneShadowAtlasPointRange, sceneShadowAtlasPointMatrices,
   };

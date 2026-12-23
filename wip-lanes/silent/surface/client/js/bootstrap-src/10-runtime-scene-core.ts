@@ -8537,7 +8537,8 @@
     const target = offset && objects.find(function(object) { return object.id === record.target; });
     if (!target) return record;
     const unscaled = Object.assign({}, target, { scaleX: 1, scaleY: 1, scaleZ: 1 });
-    const point = translateScenePointInto({}, offset.x, offset.y, offset.z, unscaled, timeSeconds);
+    const point = {};
+    translateScenePointInto(point, offset.x, offset.y, offset.z, unscaled, timeSeconds);
     return Object.assign({}, record, { x: point.x, y: point.y, z: point.z, _groupParentMatrix: null });
   }
 

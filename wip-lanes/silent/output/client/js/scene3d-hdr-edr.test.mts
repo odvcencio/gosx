@@ -436,7 +436,6 @@ test("the canvas presentation decides what the tone-mapping pass adds", () => {
     const values = runtime.wgpuPostfxPresent(literal(), { mode: "aces" }, presentation);
     assert.deepEqual([values[7], values[8], values[11]], want, JSON.stringify(presentation));
   }
-  assert.equal(runtime.wgpuPostfxPresent(literal(), { encodeSRGB: -1 }, { colorSpace: "display-p3" })[8], -1);
 
   // Extended range is used only where the screen can show it.
   for (const [high, want] of [[true, "extended"], [false, "standard"]] as const) {

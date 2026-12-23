@@ -114,7 +114,7 @@ function sceneAtmospherePostGLSL(effect: any,rayOnly: any) {
  ].join("\n");
 }
 function createSceneAtmospherePostWebGL(host: any) {
- const gl=host.gl,data=new Float32Array(64),fog=createSceneVolumetricFogWebGL(host);let rays: any=null;
+ const gl=host.gl,data=new Float32Array(64),fog=createSceneVolumetricFogLoaderWebGL(host);let rays: any=null;
  function release(){if(rays)disposeScenePostFBO(gl,rays);rays=null;}
  function pass(args: any,effect: any,target: any,w: any,h: any,rayOnly: any) {
    const key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect));

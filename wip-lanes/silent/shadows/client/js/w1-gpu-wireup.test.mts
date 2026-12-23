@@ -36,9 +36,7 @@ const SRC_SCENE3D = path.join(ROOT, "client/runtime/scene3d");
 const COMPILED_RENDERGRAPH = transpileTS(fs.readFileSync(path.join(SRC_SCENE3D, "rendergraph-wgpu.ts"), "utf8"));
 const COMPILED_VOLUMETRICS = transpileTS(fs.readFileSync(path.join(SRC_SCENE3D, "volumetrics-wgpu.ts"), "utf8"));
 const COMPILED_WBOIT = transpileTS(fs.readFileSync(path.join(SRC_SCENE3D, "wboit-wgpu.ts"), "utf8"));
-// The atlas planner is shared with WebGL, so it is not a renderer source.
-const COMPILED_WEBGPU = transpileTS(fs.readFileSync(path.join(SRC_SCENE3D, "../../js/bootstrap-src/15a2-scene-shadow-atlas-plan.ts"), "utf8")
-  + "\n" + readSceneRendererBackendSrc("webgpu"));
+const COMPILED_WEBGPU = transpileTS(readSceneRendererBackendSrc("webgpu"));
 
 function makeWireupMockGPUDevice() {
   const calls = {

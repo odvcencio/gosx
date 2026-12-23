@@ -191,8 +191,8 @@ meshes or lights change, and stops after `MaxFrames` samples per pixel (0 means
 unless set: they make an interactive picture less noisy. Leave them off for a
 reference picture.
 
-`GPUBVHConfig` shares one triangle tree between them. The tracers do not use
-texture maps, opacity or fog.
+`GPUBVHConfig` shares one triangle tree between them; on its own it builds
+nothing. The tracers do not use texture maps, opacity or fog.
 
 ### Stream a meshlet hierarchy
 

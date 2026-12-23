@@ -211,8 +211,11 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgl-views.ts"),
 			sourceFile("../runtime/scene3d/webgl-frame.ts"),
 			sourceFile("bootstrap-src/15a2-scene-shadow-atlas-plan.ts"),
+			sourceFile("../runtime/scene3d/shadow-atlas-gl.ts"),
+			sourceFile("../runtime/scene3d/volumetric-fog-gl.ts"),
+			sourceFile("../runtime/scene3d/shadow-authored-gl.ts"),
+			sourceFile("../runtime/scene3d/terrain-shadow.ts"),
 			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
-			sourceFile("../runtime/scene3d/webgl-shadow-authored.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
@@ -1408,6 +1411,7 @@ var glslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-postfx-webgl.js": true,
 	"bootstrap-feature-scene3d-crowd.js":        true,
 	"bootstrap-feature-scene3d-terrain.js":      true,
+	"bootstrap-feature-scene3d-shadows.js":      true,
 }
 
 var wgslPackedChunks = map[string]bool{

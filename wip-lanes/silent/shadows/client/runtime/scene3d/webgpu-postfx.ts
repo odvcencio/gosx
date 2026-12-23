@@ -117,7 +117,7 @@ function wgpuBuildVolumetricConfig(effect: any, ctx: any): Record<string, any> {
   var cfg: Record<string, any> = Object.assign({}, envVol || {}, effCfg || {});
   if (cfg.godRaysIntensity === undefined && typeof effect?.rays?.intensity === "number") cfg.godRaysIntensity = effect.rays.intensity;
   if (!cfg.sunDirection && Array.isArray(env?.sky?.sunDirection)) cfg.sunDirection = env.sky.sunDirection;
-  cfg.lights = window.__gosx_scene3d_shadow_atlas_api?.sceneFogLights(cfg, ctx?.lights) || [];
+  cfg.lights = window.__gosx_scene3d_shadows_api?.sceneFogLights(cfg, ctx?.lights) || [];
   if (effect && (effect.kind === "volumetricClouds" || effect.clouds) && cfg.baseHeight === undefined) {
     var clouds = effect.clouds || env?.sky?.clouds;
     if (clouds && typeof clouds === "object") {

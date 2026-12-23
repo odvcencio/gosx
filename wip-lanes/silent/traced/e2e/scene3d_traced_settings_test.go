@@ -12,9 +12,17 @@ import (
 
 // The path tracer and global illumination must see the scene the rasterizer
 // draws. Each case draws a scene without and with the traced feature and
-// compares the two pictures where the surfaces face the camera.
+// compares the two pictures where the surfaces face the camera. A picture that
+// only agrees would also pass with no tracer at all, so every path traced scene
+// has a witness: a dark card over a green glowing ledge, which only traced
+// light can turn green.
 func TestScene3DTracedSettings(t *testing.T) {
 	stage := func(env scene.Environment, nodes ...scene.Node) scene.Props {
+		nodes = append(nodes,
+			scene.Mesh{ID: "witness-card", Geometry: scene.BoxGeometry{Width: 0.7, Height: 0.5, Depth: 0.05},
+				Material: scene.StandardMaterial{Color: "#404040", Roughness: 0.9}, Position: scene.Vector3{X: 2.6, Y: -1.8}},
+			scene.Mesh{ID: "witness-ledge", Geometry: scene.BoxGeometry{Width: 0.7, Height: 0.06, Depth: 0.6},
+				Material: scene.StandardMaterial{Color: "#00ff00", Roughness: 0.9, Emissive: 6}, Position: scene.Vector3{X: 2.6, Y: -2.08, Z: 0.3}})
 		return scene.Props{
 			Background:  "#203040",
 			Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 5}, FOV: 50, Near: 0.1, Far: 50},
@@ -27,6 +35,7 @@ func TestScene3DTracedSettings(t *testing.T) {
 			ReSTIRDI: true, ReSTIRGI: true, SVGF: true}
 		return p
 	}
+	rough := 0.5
 	dim := scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.15}
 	matte := func(color string) scene.StandardMaterial {
 		return scene.StandardMaterial{Color: color, Roughness: 0.9}
@@ -79,11 +88,27 @@ func TestScene3DTracedSettings(t *testing.T) {
 		Material: scene.StandardMaterial{Color: "#c0c0c0", Roughness: 0.4, Metalness: 1, Anisotropy: 0.9}},
 		scene.PointLight{ID: "lamp", Color: "#ffffff", Intensity: 6, Position: scene.Vector3{Z: 1}})
 
+	// Sheen scales the sheen colour: the weak ball must stay nearly dark.
+	velvet := func(id string, x, sheen float64) scene.Mesh {
+		return scene.Mesh{ID: id, Geometry: scene.SphereGeometry{Radius: 0.9, Segments: 48}, Position: scene.Vector3{X: x},
+			Material: scene.StandardMaterial{Color: "#101010", Roughness: 0.9, Sheen: sheen, SheenColor: &[3]float64{1, 0, 0}, SheenRoughness: &rough}}
+	}
+	sheen := stage(dim, velvet("weak", -1.1, 0.15), velvet("full", 1.1, 1),
+		scene.DirectionalLight{ID: "side", Color: "#ffffff", Intensity: 3, Direction: scene.Vector3{Y: -1, Z: -0.2}})
+
 	webgpu := []string{"webgpu"}
 	like := func(name string, raster scene.Props, spots ...image.Rectangle) settingCase {
 		// Samples keep arriving for as long as software rendering needs, so the
 		// first picture that agrees with the rasterizer's counts.
-		return settingCase{name: name, backends: webgpu, without: raster, with: traced(raster), check: sameColours(24, spots...), moving: true}
+		same := sameColours(24, spots...)
+		check := func(without, with image.Image) error {
+			before, after := meanColour(without, at(294, 214)), meanColour(with, at(294, 214))
+			if after[1]-before[1] < 25 {
+				return fmt.Errorf("the witness goes from %v to %v: no traced light reaches it, so the tracer has not drawn", before, after)
+			}
+			return same(without, with)
+		}
+		return settingCase{name: name, backends: webgpu, without: raster, with: traced(raster), check: check, moving: true}
 	}
 	at := func(x, y int) image.Rectangle { return image.Rect(x-6, y-6, x+6, y+6) }
 	runSettingCases(t, []settingCase{
@@ -96,6 +121,7 @@ func TestScene3DTracedSettings(t *testing.T) {
 		like("spot-cone", spot, at(160, 120), at(190, 120), at(270, 120)),
 		like("anisotropy", brushed, at(160, 60), at(160, 180), at(80, 120), at(240, 120), at(160, 120)),
 		like("world-baked-mesh", baked, at(215, 120)),
+		like("sheen-strength", sheen, at(103, 85), at(217, 85)),
 		like("physical-sky", sky, at(30, 30), at(290, 40), at(160, 120)),
 		{name: "gi-bounces-the-light-colour", backends: webgpu, without: bounce, with: gi, check: addsRed(at(160, 175), at(100, 185), at(160, 110)), moving: true},
 	})

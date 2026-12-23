@@ -115,19 +115,6 @@ function wgpuShadowAuthoredValues(drawState: any, device: any, material: any, re
   return device.createBindGroup({ layout: record.values, entries });
 }
 
-// A vertex stage may move a caster toward a sun, past the depth that was fitted
-// to the meshes where they stand. An orthographic map (clip w is 1) keeps it at
-// the near plane. WGSL cannot call an entry point, so the shader's own becomes a
-// plain function.
-function wgpuShadowPancake(source: string): string {
-  const entry = /@vertex\s+fn\s+vertexMain\s*\(([^{]*)\)\s*->\s*(\w+)\s*\{/.exec(source), position = /@builtin\(position\)\s+(\w+)/.exec(source);
-  if (!entry || !position) return source;
-  const [head, params, out] = entry, plain = params.replace(/@\w+(\([^)]*\))?\s*/g, ""), at = "shaped." + position[1];
-  const names = Array.from(plain.matchAll(/(\w+)\s*:/g), (match) => match[1]).join(", ");
-  return source.replace(head, "fn gosxShapedVertex(" + plain + ") -> " + out + " {") + "\n@vertex fn vertexMain(" + params + ") -> " + out + " {\n" +
-    "var shaped = gosxShapedVertex(" + names + ");\nif (" + at + ".w == 1.0) { " + at + ".z = max(" + at + ".z, 0.0); }\nreturn shaped;\n}\n";
-}
-
 // A full Selena shader draws with its own bind group, with the light as camera.
 function wgpuShadowAuthoredSelena(drawState: any, device: any, pass: any, material: any, obj: any, lightMatrix: any, slot: number): any {
   const resource = getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, material, "opaque", true);
@@ -201,7 +188,7 @@ function wgpuDrawAuthoredShadowInstances(drawState: any, device: any, pass: any,
 function wgpuShadowGround(drawState: any, device: any, bundle: any): any {
   const environment = bundle.environment;
   if (!environment?.terrain || !drawState.terrainResources) return null;
-  return window.__gosx_scene3d_terrain_api?.shadowGPU(drawState.terrainResources, Object.assign({ device, environment,
+  return window.__gosx_scene3d_shadows_api?.terrainShadowGPU(drawState.terrainResources, Object.assign({ device, environment,
     shadowLayout: drawState.pipeState.shadowBindGroupLayout, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline }, drawState.terrainView)) || null;
 }
 

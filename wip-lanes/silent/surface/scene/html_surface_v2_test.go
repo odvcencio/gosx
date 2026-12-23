@@ -200,3 +200,30 @@ func TestHTMLSurfaceSettingsReachTheBrowser(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLSurfaceFollowsGroupsAndTargets(t *testing.T) {
+	graph := NewGraph(
+		Group{Rotation: Euler{Y: math.Pi / 2}, Scale: Vector3{X: 2, Y: 2, Z: 2}, Children: []Node{
+			HTMLSurface{ID: "turned", Markup: "x", Position: Vector3{X: 1}, SurfaceWidth: 1.5, SurfaceHeight: 1},
+		}},
+		Mesh{ID: "body", Geometry: CubeGeometry{Size: 1}, Position: Vector3{Y: 3}},
+		HTML{ID: "tag", Markup: "x", Target: "body", Position: Vector3{X: 1}},
+	)
+	nodes := map[string]HTMLIR{}
+	for _, node := range (Props{Graph: graph}).SceneIR().HTML {
+		nodes[node.ID] = node
+	}
+	turned := nodes["turned"]
+	for name, pair := range map[string][2]float64{
+		"x": {turned.X, 0}, "z": {turned.Z, -2}, "rotationY": {turned.RotationY, math.Pi / 2},
+		"width": {turned.SurfaceWidth, 3}, "height": {turned.SurfaceHeight, 2},
+	} {
+		if math.Abs(pair[0]-pair[1]) > 1e-6 {
+			t.Errorf("panel in a group: %s = %v, want %v", name, pair[0], pair[1])
+		}
+	}
+	tag := nodes["tag"]
+	if tag.Y != 3 || tag.TargetOffset == nil || *tag.TargetOffset != (Vector3{X: 1}) {
+		t.Errorf("anchored node = %+v, offset %v", tag, tag.TargetOffset)
+	}
+}

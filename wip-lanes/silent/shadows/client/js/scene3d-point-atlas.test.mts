@@ -44,6 +44,7 @@ function sceneMat4MultiplyInto(out: Float32Array, a: Float32Array, b: Float32Arr
 }
 
 const context = vm.createContext({
+  window: {},
   console,
   sceneNumber,
   sceneMat4MultiplyInto,

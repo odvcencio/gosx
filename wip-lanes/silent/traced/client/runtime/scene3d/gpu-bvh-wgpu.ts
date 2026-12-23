@@ -1606,8 +1606,10 @@ function gpuBvhNormalizeMaterial(m: any): GPUBVHMaterialInput {
     return { baseColor: [0, 0, 0], opacity: num(m.opacity, 1), roughness: 1, metalness: 0, specularIntensity: 0, emissive: 1,
       emissiveColor: [0, 1, 2].map((i) => baseColor[i]! + emissiveColor[i]! * emissive) as [number, number, number] };
   }
-  const sheen = num(m.sheen, 0);
-  const tint = gpuBvhNormalizeColor(m.sheenColor, [0, 0, 0]);
+  // Sheen scales SheenColor, which alone is at full strength, as in the raster.
+  const colored = m.sheenColor != null && m.sheenColor.length >= 3;
+  const tint = colored ? gpuBvhNormalizeColor(m.sheenColor, [1, 1, 1]) : [1, 1, 1];
+  const sheen = clamp01Local(num(m.sheen, 0)) || (colored ? 1 : 0);
   return {
     baseColor,
     opacity: num(m.opacity, 1),
@@ -1619,7 +1621,7 @@ function gpuBvhNormalizeMaterial(m: any): GPUBVHMaterialInput {
     emissive,
     clearcoat: num(m.clearcoat, 0),
     clearcoatRoughness: num(m.clearcoatRoughness, 0),
-    sheenColor: Math.max(...tint) > 0.0001 ? tint : [sheen, sheen, sheen],
+    sheenColor: tint.map((c) => Math.max(0, c) * sheen),
     sheenRoughness: num(m.sheenRoughness, 0.5),
     anisotropy: num(m.anisotropy, 0),
     anisotropyRotation: num(m.anisotropyRotation, 0),
@@ -2578,10 +2580,12 @@ const TRACED_WGSL = [
 // ── The shared tree (Environment.GPUBVH) ────────────────────────────────────
 
 // gpuBvhFrame keeps one tree per renderer for every traced feature, built with
-// the scene's GPUBVH settings. It returns null while the setting is off.
+// the scene's GPUBVH settings. It returns null while the setting is off, or no
+// feature traces: the tree costs a CPU pass over the meshes every frame.
 function gpuBvhFrame(owner: any, bundle: any): GPUBVHSceneSyncResult | null {
-  const config = bundle?.environment?.gpuBVH;
-  if (!(config === true || config?.enabled === true)) {
+  const env = bundle?.environment, config = env?.gpuBVH;
+  const on = (setting: any): boolean => setting === true || setting?.enabled === true;
+  if (!on(config) || !(on(env.gi) || on(env.pathTracer))) {
     if (owner._gosxBVHKey !== undefined) { gpuBvhDispose(owner); owner._gosxBVHKey = owner._gosxBVHStats = undefined; }
     return null;
   }

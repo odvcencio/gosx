@@ -348,7 +348,7 @@ function wgpuPostfxComposePresentUniforms(
   const rawHeadroom = effect?.edrHeadroom !== undefined ? effect.edrHeadroom : presentation?.edrHeadroom;
   const edrHeadroom = sceneWebGPUCanvasEDRHeadroom(toneMappingMode, rawHeadroom);
   const gamutMode = sceneWebGPUNormalizeGamutMode(colorSpace);
-  const encodeSRGB = effect?.encodeSRGB === -1 ? -1 /* already encoded */ : effect?.encodeSRGB === false || effect?.encodeSRGB === 0 ? 0 : 1;
+  const encodeSRGB = effect?.encodeSRGB === false || effect?.encodeSRGB === 0 ? 0 : 1;
   const clampNegative = effect?.clampNegative === true || effect?.clampNegative === 1 ? 1 : 0;
   const forceAlphaOne = effect?.forceAlphaOne === true || effect?.forceAlphaOne === 1 ? 1 : 0;
   return [

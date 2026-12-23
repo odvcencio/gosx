@@ -1189,13 +1189,13 @@
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
   var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || state?.instancedMeshes?.some((mesh: any): any => mesh?.lodGroup)) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
-  // The shadow atlas planner (15a2): a shadow atlas, a casting point light or
-  // volumetric fog needs it. One load per page, as for terrain.
-  var sceneShadowAtlasLoad: any = null;
-  function sceneShadowAtlasFeature(state: any) {
-    if (window.__gosx_scene3d_shadow_atlas_api || !(state?.shadowAtlas || state?.environment?.volumetricFog || (state?._adaptiveSourcePostEffects || state?.postEffects)?.some((effect: any) => /volumetric/i.test(effect?.kind)) ||
-      Array.from<any>(state?.lights?.values() || []).some((light) => light?.castShadow && String(light.kind).toLowerCase() === "point"))) return null;
-    return sceneShadowAtlasLoad = sceneShadowAtlasLoad || ensureSceneGatedFeatureLoaded("shadow-atlas", "gosxScene3dShadowAtlasUrl", "", true).catch((): any => null);
+  // Shadows beyond the renderers' own maps, and fog shafts: a casting light, a
+  // shadow atlas or volumetric fog needs them. One load per page, as for terrain.
+  var sceneShadowsLoad: any = null;
+  function sceneShadowsFeature(state: any) {
+    if (window.__gosx_scene3d_shadows_api || !(state?.shadowAtlas || state?.environment?.volumetricFog || (state?._adaptiveSourcePostEffects || state?.postEffects)?.some((effect: any) => /volumetric/i.test(effect?.kind)) ||
+      Array.from(state?.lights?.values() || []).some((light: any) => light?.castShadow))) return null;
+    return sceneShadowsLoad = sceneShadowsLoad || ensureSceneGatedFeatureLoaded("shadows", "gosxScene3dShadowsUrl", "", true).catch((): any => null);
   }
 
   function requestSceneOceanFFTIfNeeded(state: any) {
@@ -1220,10 +1220,10 @@
   function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void) {
     requestSceneOceanFFTIfNeeded(state);
     // A command can give a light a shadow after mount.
-    const atlas = sceneShadowAtlasFeature(state);
-    if (atlas && redraw && !state._gosxShadowAtlasWait) {
-      state._gosxShadowAtlasWait = true;
-      atlas.then(() => redraw("shadow-atlas-ready"));
+    const atlas = sceneShadowsFeature(state);
+    if (atlas && redraw && !state._gosxShadowsWait) {
+      state._gosxShadowsWait = true;
+      atlas.then(() => redraw("shadows-ready"));
     }
     // A still scene has to be asked for a frame once the host lands.
     const host = sceneGPUDrivenHostFeature(state);
@@ -1248,7 +1248,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await sceneShadowAtlasFeature(state); await host;
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await sceneShadowsFeature(state); await host;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }

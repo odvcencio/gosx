@@ -574,7 +574,8 @@ type Mesh struct {
 	// Scale is a leaf (non-hierarchical) scale applied to this mesh's own
 	// geometry. The zero value means unit scale so existing scenes are
 	// unaffected. Mesh scale does not propagate to Mesh.Children; Group.Scale
-	// is the hierarchical scale contract.
+	// is the hierarchical scale contract. The children of a mesh with an ID,
+	// or of one that moves by itself, move and turn with it.
 	Scale       Vector3
 	Pickable    *bool
 	Interactive bool
@@ -3089,11 +3090,23 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 				maxDistance = 0
 			}
 		}
+		center := l.worldPoint(world)
 		l.annotateLODRecords(start, LODBandIR{
 			LODGroup: id, LODLevel: index, LODMinDistance: minDistance, LODMaxDistance: maxDistance,
-			LODCenter: &[3]float64{world.Position.X, world.Position.Y, world.Position.Z},
+			LODCenter: &[3]float64{center.X, center.Y, center.Z},
 		})
 	}
+}
+
+// worldPoint is where an anchor sits in the world as the scene is authored.
+// Under a retained boundary its own position is relative to that boundary.
+func (l *graphLowerer) worldPoint(anchor worldTransform) Vector3 {
+	if anchor.ParentNode != "" {
+		if matrices, err := GroupWorldMatrices(l.groups, 0); err == nil {
+			return affinePoint(matrices[anchor.ParentNode], anchor.Position)
+		}
+	}
+	return anchor.Position
 }
 
 func (l *graphLowerer) lowerDecal(decal Decal, parent worldTransform) {
@@ -3286,7 +3299,7 @@ func (l *graphLowerer) lowerTransformControls(control TransformControls, parent 
 	position := control.Position
 	if target := strings.TrimSpace(control.Target); target != "" {
 		if anchor, ok := l.anchors[target]; ok {
-			position = anchor.Position
+			position = l.worldPoint(anchor)
 		} else if l.validation != nil {
 			l.validation.err = fmt.Errorf("scene: unresolved reference %q at %s: target must name an anchored node that appears before the controls", target, l.path)
 			return
@@ -3476,10 +3489,11 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	l.validation.record(l.path, id, true)
 	l.objects = append(l.objects, record)
 	l.anchors[id] = world
-	moves := mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) || mesh.RigidBody != nil ||
+	// A command or a tween can move any mesh that has an ID, at any time.
+	moves := strings.TrimSpace(mesh.ID) != "" || mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) || mesh.RigidBody != nil ||
 		len(record.Live) > 0 || record.InState != nil || mesh.Transition != (Transition{}) || l.targeted[id]
 	if moves && len(mesh.Children) > 0 {
-		l.followChildren(mesh, id, parent)
+		l.followChildren(mesh, id, parent, world)
 		return
 	}
 	for _, child := range mesh.Children {

@@ -5,7 +5,7 @@
   type Matrix = ArrayLike<number>;
   type Group = RenderRecord & {id: string; parentNode: string};
   type State = {groups: Group[]; objects?: Map<string, RenderRecord>; _posed?: Map<string, RenderRecord>; _gosxMotionRuntimeBindings?: Map<unknown, Map<unknown, {binding: {target: string; node: string; property: string}; value: number}>>};
-  type GroupNode = {group: Group; world: Float64Array; local: Float64Array; prefix: Float64Array; mark: number};
+  type GroupNode = {group: Group; world: Float64Array; local: Float64Array; prefix: Float64Array; delta: Float64Array; mark: number};
   type Frame = {nodes: Map<string, GroupNode>; matrices: Map<string, Float64Array>};
   type RecordCache = {view: RenderRecord; matrix: Float64Array; transforms: Float32Array | null; skin?: RenderRecord; skinRevision?: number; streamRevision?: number; revision?: number};
   const sceneApi=window.__gosx_scene3d_api;
@@ -23,7 +23,7 @@
       const parentMatrix=sceneNormalizeParentMatrix(source.parentMatrix);
       if (source.parentMatrix!=null && !parentMatrix) throw new Error("Scene3D group parent matrix is invalid");
       const group: Group = {id: String(source.id || "").trim(), parentNode: String(source.parentNode || "").trim(), parentMatrix};
-      if (source.follow) group.follow = String(source.follow);
+      if (source.follow) { group.follow = String(source.follow); group.rest = sceneNormalizeParentMatrix(source.rest); }
       if (!group.id || seen.has(group.id)) throw new Error("Scene3D group IDs must be unique and non-empty");
       seen.add(group.id);
       for (const prefix of ["", "rotation", "spin", "scale"]) for (const axis of ["x", "y", "z"]) {
@@ -58,7 +58,7 @@
     if (!frame) {
       frame = {nodes:new Map(), matrices:new Map()};
       for (const group of state.groups) {
-        const node={group, world:new Float64Array(16), local:new Float64Array(16), prefix:new Float64Array(16), mark:0};
+        const node={group, world:new Float64Array(16), local:new Float64Array(16), prefix:new Float64Array(16), delta:new Float64Array(16), mark:0};
         frame.nodes.set(group.id,node); frame.matrices.set(group.id,node.world);
       }
       sceneGroupFrameCaches.set(state.groups,frame);
@@ -115,7 +115,10 @@
       m[8]=2*(x*z+w*y)*sz;m[9]=2*(y*z-w*x)*sz;m[10]=(1-2*(x*x+y*y))*sz;m[11]=0;
       m[12]=group.x;m[13]=group.y;m[14]=group.z;m[15]=1;
       if (group.parentMatrix) sceneGroupMultiply(node.prefix,group.parentMatrix,m,0);
-      const local=group.parentMatrix ? node.prefix : m;
+      let local=group.parentMatrix ? node.prefix : m;
+      // A follow group's descendants are placed as authored: rest takes the
+      // mesh's authored placement out again.
+      if (group.rest) { sceneGroupMultiply(node.delta,local,group.rest,0); local=node.delta; }
       if (group.parentNode) {
         const parent=frame.nodes.get(group.parentNode);
         if (!parent) throw new Error("Scene3D group has an unknown parent");

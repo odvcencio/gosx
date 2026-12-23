@@ -103,7 +103,7 @@ component SlotControl(props: SlotControlProps) {
     }
     ```
 
-    `NormalMap` and `ORMMap` fill the other map slots of a material whose `Texture` names a recipe. `Resolution` (default 512) applies to recipes without one, and `Format` is `rgba8unorm` or `rgba16float`.
+    `NormalMap` and `ORMMap` fill the other map slots of a material whose `Texture` names a recipe. `Resolution` (default 512) applies to recipes without one, and `Format` is `rgba8unorm` or `rgba16float`. A texture that names a recipe stays empty, and the server logs it, unless `ElioSynth` is enabled.
 
 ---
 

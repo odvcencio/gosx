@@ -76,12 +76,12 @@ func TestMotionSettingsReachTheBrowser(t *testing.T) {
 	}
 }
 
-// Children sit in their parent's frame. What reads a place in the world, a
-// distance band or transform controls, must not take the local one.
-func TestPlacesUnderAMovingParent(t *testing.T) {
+// A retained group's descendants sit in its frame. What reads a place in the
+// world, a distance band or transform controls, must not take the local one.
+func TestPlacesInARetainedGroup(t *testing.T) {
 	cube := BoxGeometry{Width: 1, Height: 1, Depth: 1}
 	ir := Props{Graph: NewGraph(
-		Mesh{ID: "parent", Geometry: cube, Position: Vector3{X: 2}, Spin: Euler{Y: 1}, Children: []Node{
+		Group{ID: "arm", Position: Vector3{X: 2}, Spin: Euler{Y: 1}, Children: []Node{
 			Mesh{ID: "part", Geometry: cube, Position: Vector3{Y: 1}},
 			LODGroup{ID: "lod", Levels: []LODLevel{{Node: Points{Count: 1, Positions: []Vector3{{}}}}}},
 		}},
@@ -93,6 +93,29 @@ func TestPlacesUnderAMovingParent(t *testing.T) {
 	for _, object := range ir.Objects {
 		if object.ID == "gizmo-ring" && (object.X != 2 || object.Y != 1) {
 			t.Errorf("the controls are at (%v, %v), their target at (2, 1)", object.X, object.Y)
+		}
+	}
+}
+
+// The boundary under a mesh leaves its children where they are authored and
+// takes them along as far as the mesh moves.
+func TestFollowBoundaryMovesChildrenWithTheirMesh(t *testing.T) {
+	cube := BoxGeometry{Width: 1, Height: 1, Depth: 1}
+	ir := Props{Graph: NewGraph(Mesh{ID: "parent", Geometry: cube, Position: Vector3{X: 2}, Spin: Euler{Z: math.Pi / 2},
+		Children: []Node{Mesh{ID: "child", Geometry: cube, Position: Vector3{X: 1}}}})}.SceneIR()
+	child := ir.Objects[1]
+	for seconds, want := range map[float64]Vector3{0: {X: 3}, 1: {X: 2, Y: 1}} {
+		matrices, err := GroupWorldMatrices(ir.Groups, seconds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		placed := affineMatrix(matrices[child.ParentNode])
+		if len(child.ParentMatrix) == 16 {
+			placed = multiplyAffine(placed, affineMatrix(child.ParentMatrix))
+		}
+		got := affinePoint(placed, Vector3{X: child.X, Y: child.Y, Z: child.Z})
+		if math.Abs(got.X-want.X)+math.Abs(got.Y-want.Y)+math.Abs(got.Z-want.Z) > 1e-9 {
+			t.Errorf("at %v s the child is at %v, want %v", seconds, got, want)
 		}
 	}
 }

@@ -10,6 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBuilt } from "./built-runtime.mts";
+import { createRequire } from "node:module";
+
+const { readSceneMountSrc } = createRequire(import.meta.url)("./runtime-test-harness.ts");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(here, rel), "utf8");
@@ -83,26 +86,24 @@ test("a chunk that loads its API resolves without an issue", async () => {
   assert.deepEqual(page.errors, []);
 });
 
-test("no shipped bundle hard-codes an unversioned terrain, crowd or shadow atlas chunk URL", () => {
+test("no shipped bundle hard-codes an unversioned terrain, crowd or shadows chunk URL", () => {
   for (const bundle of ["bootstrap-feature-scene3d.js", "bootstrap.js"]) {
-    assert.doesNotMatch(readBuilt(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd|shadow-atlas)\.js/, bundle);
+    assert.doesNotMatch(readBuilt(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd|shadows)\.js/, bundle);
   }
 });
 
-test("the shadow atlas planner is fetched once, and only by a scene that needs it", () => {
-  const source = read("../runtime/scene3d/mount-webgl.ts");
-  const start = source.indexOf("var sceneShadowAtlasLoad");
-  const body = transpile("../runtime/scene3d/mount-webgl.ts");
-  const from = body.indexOf("var sceneShadowAtlasLoad"), to = body.indexOf("function requestSceneOceanFFTIfNeeded");
-  assert.ok(start >= 0 && from >= 0 && to > from);
+test("the shadows chunk is fetched once, and only by a scene that needs it", () => {
+  const body = readSceneMountSrc();
+  const from = body.indexOf("var sceneShadowsLoad"), to = body.indexOf("function requestSceneOceanFFTIfNeeded");
+  assert.ok(from >= 0 && to > from);
   let loads = 0;
-  const feature = new Function("window", "ensureSceneGatedFeatureLoaded", body.slice(from, to) + "\nreturn sceneShadowAtlasFeature;")({}, () => { loads++; return Promise.resolve(); });
+  const feature = new Function("window", "ensureSceneGatedFeatureLoaded", body.slice(from, to) + "\nreturn sceneShadowsFeature;")({}, () => { loads++; return Promise.resolve(); });
   const lights = (...list) => new Map(list.map((light, i) => [i, light]));
-  for (const state of [{}, { lights: lights({ kind: "directional", castShadow: true }, { kind: "point" }) }, { environment: {} }]) {
+  for (const state of [{}, { lights: lights({ kind: "directional" }, { kind: "point" }) }, { environment: {} }]) {
     assert.equal(feature(state), null);
   }
   assert.equal(loads, 0);
-  for (const state of [{ shadowAtlas: true }, { lights: lights({ kind: "point", castShadow: true }) }, { environment: { volumetricFog: {} } }, { _adaptiveSourcePostEffects: [{ kind: "volumetricFog" }] }]) {
+  for (const state of [{ shadowAtlas: true }, { lights: lights({ kind: "directional", castShadow: true }) }, { environment: { volumetricFog: {} } }, { _adaptiveSourcePostEffects: [{ kind: "volumetricFog" }] }]) {
     assert.notEqual(feature(state), null);
   }
   assert.equal(loads, 1);

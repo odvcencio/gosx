@@ -443,6 +443,7 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
   vm.runInContext(transpile("client/runtime/scene3d/webgl-depth-post.ts"), ctx);
   vm.runInContext(transpile("client/js/bootstrap-src/15a2-scene-shadow-atlas-plan.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgl-shadow-atlas.ts"), ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/shadow-atlas-gl.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgl-postfx.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgl-detail.ts"), ctx);
 
@@ -512,13 +513,13 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
     { kind: "point", castShadow: true, shadowSize: 256 },
   ], 2048, 0);
   assert.equal(glPlan.tiles.length, 10);
-  const glAtlas = ctx.createSceneWebGLShadowAtlasHelper(gl, 2048);
+  const glAtlas = ctx.createSceneWebGLShadowAtlasHelper(gl, () => ({}), 2048);
   const drawn: unknown[] = [];
   const slot = glAtlas.render(glPlan, (record: unknown, matrix: unknown) => drawn.push(record));
   assert.ok(slot.depthTexture, "the slot binds the atlas");
   assert.equal(slot.numCascades, 0, "the atlas has no cascades of its own");
   assert.equal(glCalls.scissors.length, drawn.length, "each drawn tile is scissored to itself");
-  glAtlas.dispose();
+  glAtlas.release();
 
   // 5c. MSAA renderbufferStorageMultisample + blitFramebuffer resolve.
   const msaa = ctx.createSceneWebGLMSAAResolveHelper(gl);

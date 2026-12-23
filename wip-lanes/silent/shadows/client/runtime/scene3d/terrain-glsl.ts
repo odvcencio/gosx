@@ -23,8 +23,6 @@ const SCENE_TERRAIN_GL_LAYER_SAMPLERS = ["u_roughnessMap", "u_metalnessMap", "u_
 const SCENE_TERRAIN_GL_NORMAL_UNITS = [6, 5, 14, 15];
 const SCENE_TERRAIN_GL_NORMAL_SAMPLERS = ["u_specularIntensityMap", "u_occlusionMap", "u_terrainNormal2", "u_terrainNormal3"];
 
-const SCENE_TERRAIN_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-
 const SCENE_TERRAIN_VERTEX_GLSL = `#version 300 es
 precision highp float;
 precision highp int;
@@ -264,7 +262,7 @@ function sceneTerrainGLDispose(res: any): void {
   const gl = res.gl;
   sceneTerrainGLDisposeModel(res, gl);
   if (res.program) gl.deleteProgram(res.program.program);
-  if (res.depth) { gl.deleteProgram(res.depth.program); gl.deleteVertexArray(res.depth.vao); gl.deleteBuffer(res.depth.patches); res.depth = null; }
+  res.depth?.dispose(); res.depth = null;
   if (res.vao) gl.deleteVertexArray(res.vao);
   for (const key of ["patchBuffer", "indexBuffer"]) if (res[key]) gl.deleteBuffer(res[key]);
   if (res.white) gl.deleteTexture(res.white);
@@ -312,61 +310,6 @@ function sceneTerrainGLModel(res: any, gl: any, model: any): void {
   res.splatTex = sceneTerrainGLTexture(gl, [splat], gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply); gl.pixelStorei(gl.UNPACK_ALIGNMENT, alignment);
   res.glModel = model;
-}
-
-// The depth program draws the colour pass's vertex shader with the light as its camera.
-function sceneTerrainGLDepth(res: any, gl: any): any {
-  const vertex = sceneTerrainGLShader(gl, gl.VERTEX_SHADER, SCENE_TERRAIN_VERTEX_GLSL);
-  const fragment = sceneTerrainGLShader(gl, gl.FRAGMENT_SHADER, "#version 300 es\nprecision highp float;\nvoid main() {}");
-  const program = gl.createProgram();
-  gl.attachShader(program, vertex); gl.attachShader(program, fragment); gl.bindAttribLocation(program, 0, "a_terrainTile"); gl.linkProgram(program);
-  gl.deleteShader(vertex); gl.deleteShader(fragment);
-  const at = (name: string) => gl.getUniformLocation(program, name);
-  const depth = { program, view: at("u_viewMatrix"), proj: at("u_projectionMatrix"), eye: at("u_cameraPosition"), terrain: at("u_terrain[0]"), heights: at("u_terrainHeights"),
-    vao: gl.createVertexArray(), patches: gl.createBuffer(), uniforms: new Float32Array(SCENE_TERRAIN_VEC4S * 4), key: "" };
-  gl.bindVertexArray(depth.vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, depth.patches);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0); gl.vertexAttribDivisor(0, 1);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, res.indexBuffer);
-  gl.bindVertexArray(null);
-  return depth;
-}
-
-// sceneTerrainGLShadow returns the ground as a shadow caster, { key, draw(lightMatrix) },
-// or null while the height map loads and for a terrain that casts no shadow.
-function sceneTerrainGLShadow(res: any, gl: any, o: any): any {
-  const ir = o.environment && o.environment.terrain;
-  if (!ir || ir.castShadow === false) return null;
-  sceneTerrainGLStatic(res, gl);
-  const model = sceneTerrainModelFor(res, ir);
-  if (!model) return null;
-  sceneTerrainGLModel(res, gl, model);
-  const shadow = sceneTerrainShadowSelection(res, model, o.camera, res.viewHeight || o.height, SCENE_TERRAIN_GL_PIXEL_SCALE);
-  const depth = res.depth || (res.depth = sceneTerrainGLDepth(res, gl));
-  if (depth.key !== shadow.key) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, depth.patches);
-    gl.bufferData(gl.ARRAY_BUFFER, shadow.patches.subarray(0, shadow.count * 4), gl.DYNAMIC_DRAW);
-    sceneTerrainUniforms(model, shadow.ranges, [0, 0, 0, 0], false, depth.uniforms);
-    depth.key = shadow.key;
-  }
-  const camera = o.camera || {};
-  return {
-    key: shadow.key,
-    draw(light: any) {
-      gl.useProgram(depth.program);
-      gl.uniformMatrix4fv(depth.view, false, SCENE_TERRAIN_IDENTITY);
-      gl.uniformMatrix4fv(depth.proj, false, light);
-      gl.uniform3f(depth.eye, sceneTerrainNumber(camera.x, 0), sceneTerrainNumber(camera.y, 0), sceneTerrainNumber(camera.z, 0));
-      gl.uniform4fv(depth.terrain, depth.uniforms);
-      gl.activeTexture(gl.TEXTURE0 + res.heightUnit);
-      gl.bindTexture(gl.TEXTURE_2D, res.heightTex);
-      gl.uniform1i(depth.heights, res.heightUnit);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindVertexArray(depth.vao);
-      gl.drawElementsInstanced(gl.TRIANGLES, res.indexCount, gl.UNSIGNED_SHORT, 0, shadow.count);
-      gl.bindVertexArray(null);
-    },
-  };
 }
 
 // sceneTerrainGLDraw is the renderer's per-frame entry; the returned state is
@@ -446,8 +389,10 @@ if (typeof window !== "undefined") {
   (window as any).__gosx_scene3d_terrain_api = {
     webgpu: sceneTerrainGPUDraw,
     webgl: sceneTerrainGLDraw,
-    shadowGL: sceneTerrainGLShadow,
-    shadowGPU: sceneTerrainGPUShadow,
+    // What the shadows chunk draws the ground's depth with (terrain-shadow.ts).
+    parts: [sceneTerrainGLStatic, sceneTerrainGLModel, sceneTerrainGLShader, SCENE_TERRAIN_VERTEX_GLSL, SCENE_TERRAIN_GL_PIXEL_SCALE,
+      sceneTerrainModelFor, sceneTerrainFrame, sceneTerrainUniforms, SCENE_TERRAIN_VEC4S, sceneTerrainNumber,
+      sceneTerrainGPUStatic, sceneTerrainGPUModel, sceneTerrainVertexWGSL],
     build: sceneTerrainBuild,
     height: sceneTerrainHeightAt,
     select: sceneTerrainSelect,

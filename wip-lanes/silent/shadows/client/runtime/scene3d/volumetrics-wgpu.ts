@@ -121,8 +121,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "for (var a = 0u; a < min(atlas.lightCount, 16u); a++) { let al = atlas.lights[a]; if (al.lightIndex != caster || al.tileCount == 0u) { continue; }",
     "var tile = al.tileStart; var moved = wp; var bias = atlas.tiles[tile].params.x;",
     "if (al.kind == 2u) { let d = wp - al.posRange.xyz; let m = abs(d); var face = select(select(4u, 5u, d.z < 0.0), select(2u, 3u, d.y < 0.0), m.y >= m.z); if (m.x >= m.y && m.x >= m.z) { face = select(0u, 1u, d.x < 0.0); } tile += min(face, al.tileCount - 1u); }",
-    // A perspective map's depth crowds toward its far plane, so a lamp's bias is a part of the distance to it.
-    "if (al.kind != 0u) { moved = mix(al.posRange.xyz, wp, 1.0 - atlas.tiles[tile].params.x); bias = 0.0; }",
+    "if (al.kind != 0u) { moved = mix(al.posRange.xyz, wp, 1.0 - atlas.tiles[tile].params.x); bias = 0.0; }", // Perspective depth crowds toward far, so a lamp's bias is a part of the distance.
     "let t = atlas.tiles[tile]; let p = t.matrix * vec4f(moved, 1.0); if (p.w <= 0.0) { return 1.0; }",
     "let n = p.xyz / p.w; let uv = vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5); if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || n.z < 0.0 || n.z > 1.0) { return 1.0; }",
     "return textureSampleCompareLevel(atlasTex, shadowSamp, t.uvRect.xy + uv * t.uvRect.zw, 0, n.z - bias); }",

@@ -142,6 +142,11 @@ func TestScene3DSurfaceSettings(t *testing.T) {
 	}
 	kept := scene.CycloramaOptions{FadeStart: 0.98, FadeEnd: 1, ShadowStrength: 1}
 
+	tagged := func(turn float64) scene.Props {
+		mesh := box("body", "#e02020", 0, 0.6)
+		mesh.Rotation = scene.Euler{Z: turn}
+		return stage(nil, mesh, scene.Label{ID: "tag", Text: "TAG", Target: "body", Position: scene.Vector3{X: 1.2}, Background: "#ffffff", Color: "#000000"})
+	}
 	runSettingCases(t, []settingCase{
 		{name: "autorotate", moving: true, without: pair(nil), with: pair(func(p *scene.Props) {
 			p.AutoRotate, p.ControlRotateSpeed = scene.Bool(true), 4
@@ -174,6 +179,8 @@ func TestScene3DSurfaceSettings(t *testing.T) {
 		{name: "label-behind-a-box", without: stage(nil, box("wall", "#e02020", 0, 1), scene.Label{ID: "tag", Text: "HIDDEN", Position: scene.Vector3{Z: -1}, Background: "#ffffff", Color: "#000000"}),
 			with:  stage(nil, box("wall", "#e02020", 0, 1), scene.Label{ID: "tag", Text: "HIDDEN", Position: scene.Vector3{Z: -1}, Background: "#ffffff", Color: "#000000", Occlude: true}),
 			check: surfaceCount(surfaceAll, surfaceWhite, [2]int{300, 20000}, [2]int{0, 0})},
+
+		{name: "label-follows-its-turned-target", without: tagged(0), with: tagged(math.Pi / 2), check: surfaceMoves(surfaceWhite, -77, -77)},
 
 		{name: "cyclorama-fade", without: sweep(kept), with: sweep(scene.CycloramaOptions{FadeStart: 0.3, FadeEnd: 0.6, ShadowStrength: 1}),
 			check: surfaceCount(image.Rect(0, 0, settingWidth, 60), surfaceRed, [2]int{0, 10000}, [2]int{17000, 19200})},

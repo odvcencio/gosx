@@ -424,3 +424,16 @@ function wgpuShadowMaterialAlphaCutoff(mat: any): number {
   var cutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
   return (typeof cutoff === "number" && Number.isFinite(cutoff) && cutoff > 0 && cutoff <= 1) ? cutoff : 0;
 }
+
+// A vertex stage may move a caster toward a sun, past the depth that was fitted
+// to the meshes where they stand. An orthographic map (clip w is 1) keeps it at
+// the near plane. WGSL cannot call an entry point, so the shader's own becomes a
+// plain function.
+function wgpuShadowPancake(source: string): string {
+  const entry = /@vertex\s+fn\s+vertexMain\s*\(([^{]*)\)\s*->\s*(\w+)\s*\{/.exec(source), position = /@builtin\(position\)\s+(\w+)/.exec(source);
+  if (!entry || !position) return source;
+  const [head, params, out] = entry, plain = params.replace(/@\w+(\([^)]*\))?\s*/g, ""), at = "shaped." + position[1];
+  const names = Array.from(plain.matchAll(/(\w+)\s*:/g), (match) => match[1]).join(", ");
+  return source.replace(head, "fn gosxShapedVertex(" + plain + ") -> " + out + " {") + "\n@vertex fn vertexMain(" + params + ") -> " + out + " {\n" +
+    "var shaped = gosxShapedVertex(" + names + ");\nif (" + at + ".w == 1.0) { " + at + ".z = max(" + at + ".z, 0.0); }\nreturn shaped;\n}\n";
+}

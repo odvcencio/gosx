@@ -385,7 +385,8 @@ func (c *ElioSynthConfig) IsEnabled() bool {
 
 // GPUBVHConfig keeps one bounding volume hierarchy of the scene's triangles,
 // built on the CPU and held in GPU buffers, that GIConfig and PathTracerConfig
-// share. Without it, each of them builds its own with no limit.
+// share. Without it, each of them builds its own with no limit; without either of
+// them, no tree is built.
 //
 // It needs WebGPU. On other renderers the scene's diagnostics name it as
 // degraded (gpu-bvh).

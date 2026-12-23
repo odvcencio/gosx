@@ -158,9 +158,9 @@ test("ReactiveMask marks blended meshes reactive, and only when it is set", () =
 test("a mask pipeline that is still compiling leaves no pass open", () => {
   const s = scene({ reactiveMask: true });
   for (let i = 0; i < 3; i++) s.step();
-  pageSwitches.pending = "gosx-taa-instanced-mask";
+  Object.assign(pageSwitches, { pending: "gosx-taa-instanced-mask" });
   assert.throws(() => s.step(), /pending/);
-  pageSwitches.pending = "";
+  Object.assign(pageSwitches, { pending: "" });
   assert.equal(s.log.at(-1)[0], "end");
 });
 

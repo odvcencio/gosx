@@ -346,11 +346,47 @@ func highestRed(img image.Image, left, right int) int {
 	return settingHeight
 }
 
-// A sheet falls slowly, so these cases look after the same long wait. Its
-// colliders hold it where the scene declares them, and OceanCoupling keeps it
-// at the surface of a sea that it would otherwise sink through.
+// A body moves by solver steps, and software rendering runs far fewer of them a
+// second than a GPU. So these cases count steps, never seconds: one that waits
+// for a change looks until it sees it, and one that wants no change waits
+// longer than its counterpart needed.
+const solverSteps = `(window.__gosx_scene3d_deformable_api?.stats?.steps || 0)`
+
+// stepsUntil looks until check accepts the picture, and says how many solver
+// steps that took.
+func stepsUntil(t *testing.T, s *settingStudio, name string, check func(image.Image) error) int {
+	t.Helper()
+	var start, end int
+	s.browser.eval(t, solverSteps, &start)
+	img, err := s.settled(t, true, check)
+	s.keep(t, name, img)
+	if err != nil {
+		t.Error(err)
+	}
+	s.browser.eval(t, solverSteps, &end)
+	return end - start
+}
+
+// afterSteps looks once, when the body has taken that many more solver steps.
+func afterSteps(t *testing.T, s *settingStudio, name string, steps int, check func(image.Image) error) {
+	t.Helper()
+	var start int
+	s.browser.eval(t, solverSteps, &start)
+	s.browser.waitFor(t, fmt.Sprintf("%s >= %d", solverSteps, start+steps), 3*time.Minute, "more solver steps")
+	img := s.shoot(t)
+	s.keep(t, name, img)
+	if err := check(img); err != nil {
+		t.Error(err)
+	}
+}
+
+// Colliders hold a falling sheet where the scene declares them, and
+// OceanCoupling keeps it at the surface of a sea that it would otherwise sink
+// through.
 func TestScene3DBodyFallingSheet(t *testing.T) {
 	s := openSettingStudio(t, "webgpu")
+	s.patience = 2 * time.Minute
+	sunk := 0
 	slab := scene.Collider3D{Shape: "box", Offset: scene.Vector3{Y: 0.6}, Width: 1.2, Height: 0.6, Depth: 4}
 	tilted := slab
 	tilted.Rotation = scene.Euler{Z: 0.6}
@@ -379,15 +415,15 @@ func TestScene3DBodyFallingSheet(t *testing.T) {
 			}
 			return nil
 		}},
-		{name: "ocean-float", body: scene.Deformable{OceanCoupling: 1, Material: heavy}, change: sea, check: func(img image.Image) error {
-			if n := pixelsWhere(img, img.Bounds(), bodyRed); n < 1500 {
-				return fmt.Errorf("%d red pixels: the sheet does not float", n)
-			}
-			return nil
-		}},
 		{name: "ocean-sink", body: scene.Deformable{Material: heavy}, change: sea, check: func(img image.Image) error {
 			if n := pixelsWhere(img, img.Bounds(), bodyRed); n > 700 {
 				return fmt.Errorf("%d red pixels: the uncoupled sheet has not sunk", n)
+			}
+			return nil
+		}},
+		{name: "ocean-float", body: scene.Deformable{OceanCoupling: 1, Material: heavy}, change: sea, check: func(img image.Image) error {
+			if n := pixelsWhere(img, img.Bounds(), bodyRed); n < 1500 {
+				return fmt.Errorf("%d red pixels: the sheet does not float", n)
 			}
 			return nil
 		}},
@@ -400,11 +436,13 @@ func TestScene3DBodyFallingSheet(t *testing.T) {
 				body.Solver.Substeps = 8 // enough to settle on the sea within the wait
 			}
 			s.mount(t, drape(sheet, body, c.shapes, c.change))
-			time.Sleep(10 * time.Second)
-			img := s.shoot(t)
-			s.keep(t, c.name, img)
-			if err := c.check(img); err != nil {
-				t.Error(err)
+			switch c.name {
+			case "ocean-float": // runs after ocean-sink, which says how long a sheet takes to sink
+				afterSteps(t, s, c.name, sunk*3/2, c.check)
+			case "ocean-sink":
+				sunk = stepsUntil(t, s, c.name, c.check)
+			default:
+				stepsUntil(t, s, c.name, c.check)
 			}
 		})
 	}
@@ -412,9 +450,11 @@ func TestScene3DBodyFallingSheet(t *testing.T) {
 
 // A cleared history and a shrinking step scale both take the built-in
 // optimizer's momentum, so the sheet stays where it began while the default
-// lets it drape. The pictures are taken after the same wait.
+// lets it drape. They get twice the steps the default needed.
 func TestScene3DBodySolverPolicies(t *testing.T) {
 	s := openSettingStudio(t, "webgpu")
+	s.patience = 2 * time.Minute
+	draped := 0
 	slab := []scene.Collider3D{{Shape: "box", Offset: scene.Vector3{Y: -0.6}, Width: 2.4, Height: 0.3, Depth: 4}, {Shape: "plane", Normal: scene.Vector3{Y: 1}, Distance: -1.5}}
 	below := image.Rect(0, 103, settingWidth, settingHeight)
 	for _, c := range []struct {
@@ -429,14 +469,19 @@ func TestScene3DBodySolverPolicies(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			sheet := scene.Mesh{Geometry: scene.PlaneGeometry{Width: 3, Height: 3}, Position: scene.Vector3{Y: 1}}
 			s.mount(t, drape(sheet, scene.Deformable{Solver: c.solver}, slab, nil))
-			time.Sleep(3 * time.Second)
-			img := s.shoot(t)
-			s.keep(t, "solver-"+c.name, img)
-			if n := pixelsWhere(img, below, bodyRed); (n > 200) != c.drapes {
-				t.Errorf("%d red pixels below the sheet's start, want drape %v", n, c.drapes)
+			check := func(img image.Image) error {
+				if n := pixelsWhere(img, below, bodyRed); (n > 200) != c.drapes {
+					return fmt.Errorf("%d red pixels below the sheet's start, want drape %v", n, c.drapes)
+				}
+				if n := pixelsWhere(img, img.Bounds(), bodyRed); n < 1000 {
+					return fmt.Errorf("%d red pixels: the sheet is not drawn", n)
+				}
+				return nil
 			}
-			if n := pixelsWhere(img, img.Bounds(), bodyRed); n < 1000 {
-				t.Errorf("%d red pixels: the sheet is not drawn", n)
+			if c.drapes {
+				draped = stepsUntil(t, s, "solver-"+c.name, check)
+			} else {
+				afterSteps(t, s, "solver-"+c.name, draped*2, check)
 			}
 		})
 	}

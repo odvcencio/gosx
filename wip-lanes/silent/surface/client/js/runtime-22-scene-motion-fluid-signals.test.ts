@@ -2200,3 +2200,21 @@ test("Scene3D render bundles keep Points and Sprites ray-pickable", async () => 
   assert.ok(Math.abs(pointsHit.distance - 6.9) < 1e-9, `points distance ${pointsHit.distance}`);
   assert.ok(Math.abs(pointsHit.worldPosition.z - -2.9) < 1e-9, `points hit z ${pointsHit.worldPosition.z}`);
 });
+
+test("an overlay with a target offset stays on its moving target", () => {
+  const { stripTypeScriptTypes } = require("node:module");
+  const source = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
+  const slice = (from: string, to: string) =>
+    stripTypeScriptTypes(source.slice(source.indexOf("function " + from), source.indexOf(to)), { mode: "strip" });
+  const context: any = {
+    sceneNumber: (value: unknown, fallback: number) => typeof value === "number" && Number.isFinite(value) ? value : fallback,
+  };
+  vm.createContext(context);
+  vm.runInContext(slice("translateScenePointInto(", "const _lineSegmentFromScratch") + slice("sceneAnchored(", "function sceneLabelPoint("), context);
+  const target = { id: "body", x: 5, y: 1, z: 0, rotationX: 0, rotationY: Math.PI / 2, rotationZ: 0, scaleX: 4 };
+  const label = { target: "body", targetOffset: { x: 1, y: 0, z: 0 }, x: 1, y: 0, z: 0 };
+  const moved = context.sceneAnchored(label, [target], 0);
+  // The offset turns with the target and keeps its length.
+  assert.ok(Math.abs(moved.x - 5) < 1e-9 && Math.abs(moved.y - 1) < 1e-9 && Math.abs(moved.z + 1) < 1e-9, JSON.stringify(moved));
+  assert.equal(context.sceneAnchored(label, [], 0), label, "a missing target leaves the authored point");
+});

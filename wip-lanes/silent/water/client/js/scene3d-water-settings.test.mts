@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 
+const { sceneControlFormsProbe } = createRequire(import.meta.url)("./scene3d-test-source.ts");
 const { makeSceneApiEnv } = createRequire(import.meta.url)("./runtime-test-harness.ts");
 
 // load runs water modules as the browser does and returns their window.
@@ -102,4 +103,54 @@ test("an update of a water system takes its false and zero values", async () => 
     [pool.paused, pool.followCamera, pool.dropX, pool.objectX, pool.seedDrops || 0, pool.cornerRadius, pool.caustics, pool.reflection],
     [false, false, 0, 0, 0, 0, false, true],
   );
+});
+
+test("control forms start from what the WaterSystem says", () => {
+  const context = vm.createContext({ window: {}, sceneNumber: (v: any, fallback: any) => Number.isFinite(Number(v)) ? Number(v) : fallback });
+  vm.runInContext(sceneControlFormsProbe(`globalThis.forms = {
+    subject: sceneManagedFluidObjectSubjectID, checked: sceneManagedFluidObjectChecked };`), context);
+  const forms = (context as any).forms;
+  const form = (subject: string | null, elements = {}) => ({ elements, getAttribute: () => subject });
+  const scene = { waterSystems: [{ id: "a" }, { id: "b", interactionTarget: "b" }] };
+  assert.equal(forms.subject(form(null), scene), "b");
+  assert.equal(forms.subject(form("own"), scene), "own");
+  assert.equal(forms.subject(form(null), {}), "water-main");
+  // A checkbox decides; without one the system's value stands.
+  const lit: any = form(null);
+  lit.__gosxWaterSystem = { followCamera: true, paused: true };
+  assert.deepEqual([forms.checked(lit, "followCamera"), forms.checked(lit, "paused")], [true, true]);
+  lit.elements = { followCamera: { checked: false } };
+  assert.equal(forms.checked(lit, "followCamera"), false);
+});
+
+test("a live DropRadius or DropStrength replaces the last drop's", async () => {
+  const api = await makeSceneApiEnv();
+  const state = api.createSceneState({ scene: { waterSystems: [{ id: "pool", dropRadius: 0.1, dropStrength: 0.2 }] } }, { tier: "full" });
+  const update = (data: object) => api.applySceneCommands(state, [{ kind: 6, data: { waterSystems: [{ id: "pool", ...data }] } }]);
+  const drop = () => [state.waterSystems[0].dropEventRadius, state.waterSystems[0].dropEventStrength];
+  update({ dropRadius: 0.1, dropStrength: 0.2, dropEventRadius: 0.4, dropEventStrength: 0.5 });
+  assert.deepEqual(drop(), [0.4, 0.5]);
+  update({ dropRadius: 0.3, dropStrength: 0.05 });
+  assert.deepEqual(drop(), [0.3, 0.05]);
+});
+
+test("WebGL2 draws every system, and again when a size changes", () => {
+  const { window } = load("water-common", "webgl-water");
+  window.__gosx_scene3d_api = { normalizeSceneWaterSystemEntry: (entry: any) => entry };
+  const made: any[] = [], drawn: any[] = [];
+  const factory = (_gl: any, _canvas: any, entry: any) => {
+    made.push([entry.id, entry.resolution]);
+    return { render: (bundle: any) => { drawn.push(bundle.waterSystems[0]); return "submitted"; }, dispose() {} };
+  };
+  const systems = [{ id: "a", resolution: 64 }, { id: "b", resolution: 64 }];
+  const renderer = window.__gosx_scene3d_webgl_water_api.create(factory, {}, { width: 320, height: 240 }, { waterSystems: systems });
+  renderer.render({ waterSystems: systems }, {}, {});
+  renderer.render({ waterSystems: [{ id: "a", resolution: 128, waveSpeed: 2, objectTextureResolutionMode: "viewport" }, systems[1]] }, {}, {});
+  assert.deepEqual(made, [["a", 64], ["b", 64], ["a", 128]]);
+  assert.equal(drawn[2].waveSpeed, 2);
+  assert.equal(drawn[2].viewportSide, 320);
+  // The solver works in pool coordinates, and an event without a kind takes the system's.
+  renderer.render({ waterSystems: [{ ...systems[0], poolWidth: 2, activeObject: "Sphere", objectDisplacementEvents: [{ id: 1, objectX: 1 }] }] }, {}, {});
+  const event = drawn.at(-1).objectDisplacementEvents[0];
+  assert.deepEqual([event.objectX, event.objectKind], [0.5, "sphere"]);
 });

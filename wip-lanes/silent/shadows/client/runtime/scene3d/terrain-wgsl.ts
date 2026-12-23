@@ -263,7 +263,7 @@ function sceneTerrainGPUDispose(res: any): void {
   if (!res || res.kind !== "webgpu") return;
   sceneTerrainGPUDisposeModel(res);
   for (const key of ["index", "patchBuffer", "uniform", "material", "slot", "white"]) { if (res[key]) res[key].destroy(); res[key] = null; }
-  for (const buffer of [res.depth?.uniform, res.depth?.eye, res.depth?.patches]) buffer?.destroy();
+  res.depth?.dispose();
   res.pipelines = res.depth = null; res.kind = ""; res.model = null; res.modelKey = "";
   res.stageConstsKey = ""; res.materialData = null; res.materialKey = null;
 }
@@ -375,74 +375,6 @@ function sceneTerrainGPUPipeline(res: any, o: any): any {
   pipeline = typeof o.create === "function" ? o.create(device, "render", descriptor) : device.createRenderPipeline(descriptor);
   res.pipelines.set(key, pipeline);
   return pipeline;
-}
-
-// The depth pass draws the colour pass's vertex stage with the light as its camera:
-// group 0 is the shadow pass's own matrix.
-function sceneTerrainShadowWGSL(): string {
-  return sceneTerrainVertexWGSL("struct FrameUniforms { cameraPos: vec3f };")
-    .replace("@group(0) @binding(0) var<uniform> frame: FrameUniforms;", "@group(0) @binding(0) var<uniform> light: mat4x4f;\n@group(1) @binding(4) var<uniform> frame: FrameUniforms;")
-    .replace("frame.projMatrix * frame.viewMatrix", "light")
-    .replace(/@group\(2\)/g, "@group(1)");
-}
-
-function sceneTerrainGPUDepth(o: any): any {
-  const device = o.device, visibility = GPUShaderStage.VERTEX;
-  const layout = device.createBindGroupLayout({ label: "gosx-terrain-shadow", entries: [
-    { binding: 0, visibility, buffer: { type: "uniform" } }, { binding: 1, visibility, texture: { sampleType: "unfilterable-float" } }, { binding: 4, visibility, buffer: { type: "uniform" } },
-  ] });
-  const buffer = (size: number) => device.createBuffer({ label: "gosx-terrain-shadow", size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  return { layout, key: "", uniforms: new Float32Array(SCENE_TERRAIN_VEC4S * 4), uniform: buffer(SCENE_TERRAIN_VEC4S * 16), eye: buffer(16), patches: null, group: null,
-    pipeline: o.create(device, "render", {
-      label: "gosx-terrain-shadow",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [o.shadowLayout, layout] }),
-      vertex: { module: device.createShaderModule({ label: "gosx-terrain-shadow", code: sceneTerrainShadowWGSL() }), entryPoint: "vertexMain", buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }] },
-      primitive: { topology: "triangle-list", cullMode: "front" },
-      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
-    }) };
-}
-
-// sceneTerrainGPUShadow returns the ground as a shadow caster, { key, draw(pass,
-// shadowGroup, offset) }, or null while the height map loads and for a terrain
-// that casts no shadow.
-function sceneTerrainGPUShadow(res: any, o: any): any {
-  const ir = o.environment && o.environment.terrain;
-  if (!ir || ir.castShadow === false) return null;
-  sceneTerrainGPUStatic(res, o.device);
-  const model = sceneTerrainModelFor(res, ir);
-  if (!model) return null;
-  sceneTerrainGPUModel(res, o.device, model);
-  const shadow = sceneTerrainShadowSelection(res, model, o.camera, o.height, 1);
-  const depth = res.depth || (res.depth = sceneTerrainGPUDepth(o));
-  if (depth.key !== shadow.key) {
-    if (!depth.patches || depth.patches.size !== shadow.patches.byteLength) {
-      depth.patches?.destroy();
-      depth.patches = o.device.createBuffer({ label: "gosx-terrain-shadow", size: shadow.patches.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    }
-    if (shadow.count > 0) o.device.queue.writeBuffer(depth.patches, 0, shadow.patches, 0, shadow.count * 4);
-    sceneTerrainUniforms(model, shadow.ranges, [0, 0, 0, 0], false, depth.uniforms);
-    o.device.queue.writeBuffer(depth.uniform, 0, depth.uniforms);
-    const camera = o.camera || {};
-    o.device.queue.writeBuffer(depth.eye, 0, new Float32Array([sceneTerrainNumber(camera.x, 0), sceneTerrainNumber(camera.y, 0), sceneTerrainNumber(camera.z, 0), 0]));
-    depth.key = shadow.key;
-  }
-  if (depth.view !== res.heightView) {
-    depth.view = res.heightView;
-    depth.group = o.device.createBindGroup({ label: "gosx-terrain-shadow", layout: depth.layout, entries: [
-      { binding: 0, resource: { buffer: depth.uniform } }, { binding: 1, resource: res.heightView }, { binding: 4, resource: { buffer: depth.eye } },
-    ] });
-  }
-  return {
-    key: shadow.key,
-    draw(pass: any, shadowGroup: any, offset: number) {
-      pass.setPipeline(o.require(depth.pipeline));
-      pass.setBindGroup(0, shadowGroup, [offset]);
-      pass.setBindGroup(1, depth.group);
-      pass.setVertexBuffer(0, depth.patches);
-      pass.setIndexBuffer(res.index, "uint16");
-      pass.drawIndexed(res.indexCount, shadow.count);
-    },
-  };
 }
 
 // sceneTerrainGPUDraw is the renderer's per-frame entry. It returns the state

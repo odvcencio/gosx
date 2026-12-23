@@ -3145,10 +3145,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     drawState.terrainResources = s.terrainResources; drawState.terrainView = { camera: cam, height: opts.height };
     const us = s.uniformState; s.shadowAtlasActive = false; s.shadowSlotLimit = 2; s.shadowAtlasBinding = null; s.shadowAtlasOwnedLights = new Set();
     if (us) us.shadowAtlasView = us.shadowAtlasUniformBuffer = null;
-    var lightArray = window.__gosx_scene3d_shadow_atlas_api?.sceneShadowAtlasLights(bundle);
+    var lightArray = window.__gosx_scene3d_shadows_api?.sceneShadowAtlasLights(bundle);
     if (!lightArray) return sceneBounds;
     if (!sceneBounds) sceneBounds = wgpuSceneShadowBounds(drawState, s.device, bundle);
-    var shadowAtlasSize = window.__gosx_scene3d_shadow_atlas_api.sceneShadowAtlasSize(bundle.shadowAtlasSize || 4096);
+    var shadowAtlasSize = window.__gosx_scene3d_shadows_api.sceneShadowAtlasSize(bundle.shadowAtlasSize || 4096);
     if (!s.shadowAtlas) s.shadowAtlas = wgpuCreateShadowAtlasRenderer(s.device, shadowAtlasSize);
     var atlasPlan = wgpuPlanShadowAtlas(lightArray, cam, opts.viewMatrix, sceneBounds, opts.aspect, shadowAtlasSize, sceneNumber(bundle.shadowAtlasMaxPixels, 0), sceneNumber(bundle.shadowMaxPixels, 0));
     const casters = wgpuShadowAtlasCastersHash(bundle);
@@ -3160,7 +3160,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (atlasPlan?.tiles?.length) {
       s.shadowAtlasOwnedLights = new Set((atlasPlan?.lights || []).map((l: any) => l.lightIndex));
       s.shadowAtlasActive = true; s.shadowSlotLimit = 1; s.shadowAtlasBinding = s.shadowAtlas;
-      wgpuRecordPass(s.telemetryState, "shadow-atlas");
+      wgpuRecordPass(s.telemetryState, "shadows");
       if (s.telemetryState) s.telemetryState.shadowCasterCount = (s.telemetryState.shadowCasterCount || 0) + atlasPlan.tiles.length;
       if (us) { us.shadowAtlasView = s.shadowAtlas.atlasView?.() || null; us.shadowAtlasUniformBuffer = s.shadowAtlas.uniformBuffer?.() || null; }
     }
@@ -3486,7 +3486,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var startPipeCount = pipelineGuard.pipelinesCreated;
     pipelineGuard.framePipelinesReady = wgpuFrameReady(
       s, drawState, pipelineGuard, bundle, postEffects,
-      !!window.__gosx_scene3d_shadow_atlas_api?.sceneShadowAtlasLights(bundle) || hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
+      !!window.__gosx_scene3d_shadows_api?.sceneShadowAtlasLights(bundle) || hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
       hasPointsData, startPipeCount) && !pipelineGuard.pending;
 
     // The render target sizes point sprites. The board projection shares

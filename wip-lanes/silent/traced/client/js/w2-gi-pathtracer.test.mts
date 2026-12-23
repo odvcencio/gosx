@@ -700,3 +700,39 @@ test("NeuralDenoise without a model says so once", () => {
   assert.match(warned[0]!, /DenoiseModel/);
   assert.match(pt.getStats().neuralError, /DenoiseModel/);
 });
+
+test("the traced sheen has the strength the rasterizer gives it", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  for (const c of [
+    { material: { sheen: 0.25, sheenColor: [1, 0.5, 0] }, want: [0.25, 0.125, 0] },
+    { material: { sheenColor: [1, 0.5, 0] }, want: [1, 0.5, 0] },
+    { material: { sheen: 0.25 }, want: [0.25, 0.25, 0.25] },
+    { material: { sheen: 0.8, sheenColor: [0, 0, 0] }, want: [0, 0, 0] },
+    { material: {}, want: [0, 0, 0] },
+  ]) {
+    const sync = api.createSceneSync(createMockWebGPUDevice().device, {});
+    const pack = sync.sync({ materials: [c.material], meshObjects: [{ id: "a", positions: corner }] }).handle.getPack();
+    near(pack.materials.slice(16, 19), c.want, JSON.stringify(c.material));
+    sync.dispose();
+  }
+});
+
+test("a disposed path tracer leaves no texture behind", () => {
+  const win: any = loadWave2Context();
+  const mock = createMockWebGPUDevice();
+  const pt = win.__gosx_scene3d_pathtracer_wgpu_api.createController(mock.device, { config: { enabled: true, width: 8, height: 8 } });
+  pt.render(mock.device.createCommandEncoder({}));
+  pt.dispose();
+  assert.deepEqual(mock.createdTextures.filter((t: any) => !t.destroyed).map((t: any) => t.label), []);
+});
+
+test("the shared tree is kept only while a traced feature reads it", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const owner = { device: createMockWebGPUDevice().device };
+  const bundle = (environment: object) => ({ environment, meshObjects: [{ id: "a", positions: corner }] });
+  const tree = { enabled: true };
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree })), null, "nothing traces");
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree, gi: { enabled: true } })).triCount, 1, "gi");
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree, pathTracer: { enabled: true } })).triCount, 1, "path tracer");
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree, gi: { enabled: false } })), null, "gi off again");
+});

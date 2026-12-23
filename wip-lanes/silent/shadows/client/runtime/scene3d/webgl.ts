@@ -6859,7 +6859,7 @@
     // Shadow resources — up to 2 directional light shadow maps.
     // Created lazily on first use, reused across frames.
     var shadowSlots: any[] = [null, null];
-    var shadowAtlas = createSceneWebGLShadowAtlasHelper(gl);
+    var shadowAtlas = createSceneWebGLShadowAtlas(gl);
     // Static shadow layer passes drawn since mount: the layer is drawn only when its key changes.
     var shadowStaticPassCount = 0;
 
@@ -7733,7 +7733,7 @@
         bindAndDrawRigidBatch(batch, shader, allowed); rigidFrameShadowDraws++;
       },
     };
-    shadowState.authored = createSceneWebGLAuthoredShadows(gl, {
+    var shadowHost = {
       pending() { shadowState.pendingMask = true; },
       textures: textureCache, terrain: terrainResources, view: () => ({ camera: _frameCam, height: canvas.height }), dispose: disposeOwnedProgram, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer,
       surfaceValue: selenaUniformValue, isSelena: sceneSelenaIsMaterial, hasHooks: scenePBRHasCustomHooks, customVertex: scenePBRBuildCustomVertexSource,
@@ -7756,7 +7756,7 @@
         if (info.skinned && obj.skin) bindSelenaSkinAttributes(gl, info, obj);
         return bindSelenaCustomAttributes(gl, info, obj);
       },
-    });
+    };
 
 	    // Pre-allocated scratch buffers for view/projection matrices (Fix 8).
 	    var scratchViewMatrix = new Float32Array(16);
@@ -8066,12 +8066,13 @@
         var lightArray = Array.isArray(bundle.lights) ? bundle.lights : [];
         var sceneBounds = null;
         var shadowMaxPixels = (typeof bundle.shadowMaxPixels === "number") ? bundle.shadowMaxPixels : 0;
+        shadowState.authored ||= window.__gosx_scene3d_shadows_api?.createSceneWebGLAuthoredShadows(gl, shadowHost, sceneWebGLAuthoredShadowKit());
 
         // Collect eligible lights (max 2) first, then negotiate effective
         // cascade counts against the shared texture budget BEFORE creating
         // slots, fitting matrices, or rendering depth passes. Authored lights
         // are never modified; light.shadowCascades is only a request.
-        var shadowCandidates = [], atlasLights = window.__gosx_scene3d_shadow_atlas_api?.sceneShadowAtlasLights(bundle) || null;
+        var shadowCandidates = [], atlasLights = window.__gosx_scene3d_shadows_api?.sceneShadowAtlasLights(bundle) || null;
         for (var li = 0; li < lightArray.length && shadowCandidates.length < sceneWebGLShadowSlotCount(atlasLights); li++) {
           var light = lightArray[li];
           if (!sceneWebGLOwnsShadowSlot(light, atlasLights, li)) continue;
@@ -8162,7 +8163,7 @@
           }
           shadowLightIndices[staleSlot] = -1;
         }
-        sceneWebGLShadowAtlasPass(shadowAtlas, atlasLights, shadowSlots, bundle, shadowMaxPixels, { camera: cam, view: viewMatrix, aspect, bounds: sceneBounds }, function (record: any, matrix: any) { renderSceneShadowPass(gl, shadowProgram, record, matrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch); });
+        shadowAtlas.pass(atlasLights, shadowSlots, bundle, shadowMaxPixels, { camera: cam, view: viewMatrix, aspect, bounds: sceneBounds, spotMatrix: sceneShadowLightSpaceMatrix, cascadeMatrices: computeShadowSlotCascadeMatrices }, function (record: any, matrix: any) { renderSceneShadowPass(gl, shadowProgram, record, matrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch); });
       }
 
       // --- Main Render Pass ---
@@ -8350,7 +8351,7 @@
       if (usePostProcessing && postProcessor) {
         var velocityView = postProcessor.temporalMotion(bundle, motionHelpers);
         exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam);
-        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView, ...sceneWebGLFogShadows(shadowSlots, shadowLightIndices, bundle) });
+        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView, ...window.__gosx_scene3d_shadows_api?.sceneWebGLFogShadows(shadowSlots, shadowLightIndices, bundle) });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {
@@ -9037,7 +9038,7 @@
           if (!rigidShadowProgram || rigidShadowProgram.attributes.instanceMatrix < 0) { rigidShadowProgramFailed = true; continue; }
         }
         const material = bundle.materials?.[mesh.materialIndex || 0];
-        const authored = shadowState.authored.instanced(material);
+        const authored = shadowState.authored?.instanced(material);
         const mask = !authored && shadowState.maskKey ? sceneShadowCutout(gl, shadowState, material, "instanced") : null;
         if (mask === false) continue;
         const ip = authored || (mask ? mask.shader : rigidShadowProgram);
@@ -9803,7 +9804,7 @@
       for (const p of Object.values(shadowState.masks || {})) disposeOwnedProgram(p);
       shadowState.masks = shadowState.skinnedProgram = null;
       for (var si = 0; si < shadowSlots.length; si++) { disposeShadowSlot(gl, shadowSlots[si]); shadowSlots[si] = null; }
-      shadowAtlas.dispose(); shadowState.authored.dispose();
+      shadowAtlas.dispose(); shadowState.authored?.dispose();
       if (postProcessor) { postProcessor.dispose(); postProcessor = null; }
       for (const p of [rigidShadowProgram, shadowProgram, skinnedProgram, pointsProgram, instancedProgram]) disposeOwnedProgram(p);
       skinnedProgram = pointsProgram = instancedProgram = null;

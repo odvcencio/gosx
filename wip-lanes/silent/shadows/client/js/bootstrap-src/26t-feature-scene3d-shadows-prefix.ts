@@ -1,12 +1,13 @@
-// GoSX Scene3D shadow atlas planner — fetched on demand for a scene with a
-// shadow atlas, a casting point light or volumetric fog. Both renderers call it
-// through window.__gosx_scene3d_shadow_atlas_api, so it ships once.
+// GoSX Scene3D shadows chunk — fetched on demand for a scene with a casting
+// light, a shadow atlas or volumetric fog: the atlas planner both renderers
+// share, WebGL2's atlas, authored casters and fog shafts, and the terrain
+// caster. Renderers call it through window.__gosx_scene3d_shadows_api.
 
 (function() {
   "use strict";
 
   if (!window.__gosx_scene3d_api) {
-    console.warn("[gosx] scene3d-shadow-atlas chunk loaded without main scene3d bundle");
+    console.warn("[gosx] scene3d-shadows chunk loaded without main scene3d bundle");
     return;
   }
 

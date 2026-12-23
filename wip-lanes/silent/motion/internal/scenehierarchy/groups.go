@@ -27,10 +27,13 @@ type Group struct {
 	ScaleY       float64   `json:"scaleY,omitempty"`
 	ScaleZ       float64   `json:"scaleZ,omitempty"`
 	ParentMatrix []float64 `json:"parentMatrix,omitempty"`
-	// Follow names the mesh this boundary moves with. The browser takes the
-	// transform from that mesh as it is drawn; native rendering uses the fields
-	// above, which carry the mesh's authored transform and spin.
-	Follow string `json:"follow,omitempty"`
+	// Follow names a mesh this boundary moves with. Its descendants are placed
+	// as authored, the fields above give the mesh's authored placement, and
+	// Rest is that placement's inverse, so the boundary's matrix is the way
+	// from there to where the mesh is now. The browser reads that from the mesh
+	// as it is drawn; native rendering knows the mesh's spin.
+	Follow string    `json:"follow,omitempty"`
+	Rest   []float64 `json:"rest,omitempty"`
 }
 
 // WorldMatrices composes local transforms at scene-clock time. Empty input
@@ -80,6 +83,12 @@ func WorldMatrices(groups []Group, seconds float64) (map[string][16]float64, err
 			var prefix [16]float64
 			copy(prefix[:], group.ParentMatrix)
 			world = Multiply(prefix, world)
+		}
+		if len(group.Rest) > 0 {
+			if !sceneaffine.ValidParentMatrix(group.Rest) {
+				return [16]float64{}, fmt.Errorf("scene group %q has an invalid rest matrix", group.ID)
+			}
+			world = Multiply(world, [16]float64(group.Rest))
 		}
 		if group.ParentNode != "" {
 			parentIndex, found := indexes[group.ParentNode]

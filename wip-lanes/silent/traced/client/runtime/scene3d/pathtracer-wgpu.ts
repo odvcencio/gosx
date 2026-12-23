@@ -1374,10 +1374,11 @@ interface PathTracerController {
     device.queue.writeBuffer(lightBuffer, 0, packed.data);
 
     // Stand-ins for a backdrop or an image light the frame does not have.
-    const blankView = (size: number[], viewDimension: string): any => device.createTexture({
-      label: prefix + "blank", size, format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING,
-    }).createView({ dimension: viewDimension });
-    const blankImage = blankView([1, 1, 1], "2d"), blankCube = blankView([1, 1, 6], "cube-array");
+    const blank = (layers: number): any => device.createTexture({
+      label: prefix + "blank", size: [1, 1, layers], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const blanks = [blank(1), blank(6)];
+    const blankImage = blanks[0].createView({ dimension: "2d" }), blankCube = blanks[1].createView({ dimension: "cube-array" });
     const blankSampler = device.createSampler?.({ magFilter: "linear", minFilter: "linear" });
     let images = { backdrop: blankImage, map: blankImage, ibl: blankCube, sampler: blankSampler };
     let imageKind = 0, hasBackdrop = false, envIntensity = 1, envRotation = 0, imageKey = 0;
@@ -2202,6 +2203,7 @@ interface PathTracerController {
         denoiser = null;
         mainUniformBuffer.destroy?.();
         lightBuffer.destroy?.();
+        blanks.forEach((t) => t.destroy?.());
         indirectBuffer.destroy?.();
         gbufferBuffer?.destroy?.();
         pathQueueA?.destroy?.(); pathQueueB?.destroy?.();

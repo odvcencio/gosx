@@ -3,6 +3,11 @@
 // shader. Each casts through the same vertex source that the colour pass draws,
 // with the light as the camera and no colour output.
 
+// kit is what the WebGL2 renderer chunk lends, in the order of
+// sceneWebGLAuthoredShadowKit (webgl-shadow-atlas.ts).
+function sceneWebGLAuthoredShadows(kit: any[]) {
+const [SCENE_WEBGL_SELENA_SURFACE_SLOTS, sceneWebGLSelenaSurfaceHook, sceneWebGLSelenaSurfaceVertexHook, sceneWebGLSelenaEmitOverrides, sceneWebGLSelenaSurfaceVertex, sceneWebGLSelenaSurfaceTextures, SCENE_SHADOW_FRAGMENT_SOURCE, SCENE_PBR_VERTEX_SOURCE, SCENE_PBR_INSTANCED_VERTEX_SOURCE, SCENE_PBR_SKINNED_VERTEX_SOURCE, scenePBRCreateShaderProgram, scenePBRPassReady, scenePBRProgramFailed, scenePBRLoadTexture, scenePBRBindTexture, sceneSelenaUploadUniform, sceneUploadSkinJoints, objectIsSkinned, sceneAffineDeterminant, clamp01] = kit;
+
 const SCENE_WEBGL_SHADOW_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const SCENE_WEBGL_SHADOW_STREAMS: Array<[string, string, number, string]> = [
   ["a_position", "positions", 3, "worldMeshPositions"], ["a_normal", "normals", 3, "worldMeshNormals"],
@@ -198,11 +203,18 @@ function createSceneWebGLAuthoredShadows(gl: any, host: any) {
       sceneWebGLShadowUse(ctx, info, material, light);
     },
     // Environment.Terrain casts too.
-    ground: (environment: any) => environment?.terrain ? window.__gosx_scene3d_terrain_api?.shadowGL(host.terrain, gl, Object.assign({ environment }, host.view())) || null : null,
+    ground: (environment: any) => environment?.terrain ? window.__gosx_scene3d_shadows_api.terrainShadowGL(host.terrain, gl, Object.assign({ environment }, host.view())) || null : null,
     dispose() {
       for (const info of ctx.programs.values()) if (info) host.dispose(info);
       for (const buffer of Object.values(ctx.buffers)) gl.deleteBuffer(buffer);
       ctx.programs.clear(); ctx.buffers = {};
     },
   };
+}
+return createSceneWebGLAuthoredShadows;
+}
+
+// The WebGL2 renderer draws authored casters through this.
+if (typeof window !== "undefined") {
+  window.__gosx_scene3d_shadows_api.createSceneWebGLAuthoredShadows = (gl: any, host: any, kit: any[]) => sceneWebGLAuthoredShadows(kit)(gl, host);
 }

@@ -213,20 +213,79 @@ test("the pipeline cache settings reach the watched cache", () => {
   assert.deepEqual(calls, [["raw", "mine", 9, "gosx-scene3d-default/arena"], ["gosx-scene3d-default/arena", "cache"]]);
 });
 
-test("a warmed post pass is the one the first slot of its device receives", () => {
-  const api = warmupContext();
-  let made = 0, prepared = 0;
-  const factory = (host: any) => ({ id: ++made, host, prepare() { prepared++; } });
-  const kinds: any = { motionBlur: factory };
-  const state = { gl: "context" };
-  api.effect(kinds, state, { kind: "motionBlur" });
-  api.effect(kinds, state, { kind: "motionBlur" });
-  assert.deepEqual([made, prepared], [1, 1], "a second warm-up builds nothing");
-  assert.equal(kinds.motionBlur("context").id, 1);
-  assert.equal(kinds.motionBlur, factory, "the warm pass is handed out once");
-  api.effect(kinds, { gl: "context", 0: { kind: "motionBlur" } }, { kind: "motionBlur" });
-  api.effect(kinds, state, { kind: "unknown" });
-  assert.equal(made, 1, "a live or unknown effect is left alone");
+test("warm-up builds every listed variant of a post pass, which its renderer owns until a slot takes it", () => {
+  for (const chunk of ["depthfx", "smaa"]) {
+    const sandbox: any = { console };
+    runScript("client/runtime/scene3d/" + chunk + ".ts", sandbox);
+    const api = sandbox["__gosx_scene3d_" + chunk + "_api"];
+    const kind = chunk === "smaa" ? "smaa" : "motionBlur";
+    const built: any[] = [];
+    const factory = () => {
+      const pass: any = { qualities: [], disposed: 0, apply: () => false, prepare: (effect: any) => pass.qualities.push(effect?.quality), dispose: () => pass.disposed++ };
+      built.push(pass);
+      return pass;
+    };
+    if (chunk === "smaa") api.webgl = factory;
+    else api.webgl.motionBlur = factory;
+    const state = { gl: "context" };
+    for (const quality of ["low", "high", "low", "high"]) api.prepare(state, { kind, quality });
+    api.prepare(state, { kind: "toneMapping" });
+    assert.equal(built.length, 1, chunk + ": one pass serves every variant");
+    if (chunk === "depthfx") assert.deepEqual(built[0].qualities, ["low", "high"], "each variant is prepared once");
+    api.dispose(state);
+    assert.equal(built[0].disposed, 1, chunk + ": the pass no frame took is disposed with its renderer");
+
+    api.prepare(state, { kind });
+    api.webglRun(state, { kind }, 0, null, null, 1, 1, null, {});
+    assert.equal(built.length, 2, chunk + ": the first slot takes the warmed pass");
+    api.dispose(state);
+    assert.equal(built[1].disposed, 1, chunk + ": a taken pass is disposed once");
+  }
+});
+
+test("a half-written PipelineWarmup GLSL entry is reported", () => {
+  const warned: string[] = [];
+  const api = warmupContext({ console: { warn: (text: string) => warned.push(text) } });
+  api.pipelines({}, [{ label: "half-v", vertexGLSL: "v" }, { label: "half-f", fragmentGLSL: "f" }]);
+  assert.equal(warned.length, 2);
+  assert.match(warned[0], /"half-v".*vertexGLSL and fragmentGLSL/);
+});
+
+test("caches that share a page store what all of them compiled", async () => {
+  class GPUDevice {
+    createShaderModule(desc: any) { return { ...desc }; }
+    createRenderPipeline(desc: any) { return { desc }; }
+  }
+  class WebGL2RenderingContext {
+    linkProgram() {}
+    getAttachedShaders(program: any) { return program.shaders; }
+    getShaderParameter(shader: any) { return shader.type; }
+    getShaderSource(shader: any) { return shader.source; }
+    isContextLost() { return false; }
+  }
+  const sandbox: any = {
+    console, Math, JSON, Number, Object, Array, String, Boolean, Date, Promise, Error, Map, Set, WeakMap, WeakSet, WeakRef,
+    Uint8Array, Uint32Array, DataView, ArrayBuffer, TextEncoder, TextDecoder, indexedDB: undefined, GPUDevice, WebGL2RenderingContext,
+    setTimeout: (run: () => void) => { setImmediate(run); return 1; }, clearTimeout() {}, location: { pathname: "/two" },
+  };
+  runScript("client/runtime/scene3d/pipeline-idb-cache.ts", sandbox);
+  const api = sandbox.__gosx_scene3d_pipeline_idb_cache_api;
+  const setting = { enabled: true, dbName: "shared" };
+  let cache: any, glCache: any;
+  for (const code of ["first", "second"]) {
+    const device: any = new GPUDevice();
+    cache = api.watch(device, setting, "page");
+    device.createRenderPipeline({ layout: "auto", vertex: { module: device.createShaderModule({ code }), entryPoint: "v" } });
+    const gl: any = new WebGL2RenderingContext();
+    Object.assign(gl, { VERTEX_SHADER: 0, SHADER_TYPE: 1 });
+    glCache = api.watchGL(gl, setting);
+    gl.linkProgram({ shaders: [{ type: 0, source: code + "-v" }, { type: 1, source: code + "-f" }] });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const webgpu = JSON.parse((await cache.get("manifest:page")).descriptorJson).entries;
+  assert.equal(webgpu.length, 2, "both devices' pipelines");
+  const webgl = JSON.parse((await glCache.get("gosx-scene3d-glsl/two")).descriptorJson);
+  assert.equal(webgl.length, 2, "both contexts' programs");
 });
 
 test("decal lighting reads rgb() colours", () => {

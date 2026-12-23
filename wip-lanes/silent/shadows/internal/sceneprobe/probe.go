@@ -245,10 +245,7 @@ type Probe struct {
 	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes, Labels []Record
 	ComputeGraphs                                                                                                                                            []struct{ Enabled *bool }
 	ShadowAtlas                                                                                                                                              bool
-	Lights                                                                                                                                                   []struct {
-		Kind       string
-		CastShadow bool
-	}
+	Lights                                                                                                                                                   []struct{ CastShadow bool }
 	Deformables                                                                                                                                              []struct{ Enabled *bool }
 	Animations                                                                                                                                               []Clip
 	Environment                                                                                                                                              struct {
@@ -527,8 +524,8 @@ func (p *Probe) hasPostEffect(kinds ...string) bool {
 }
 
 // NeedsShadowAtlas reports whether the scene reaches
-// bootstrap-feature-scene3d-shadow-atlas.js: a shadow atlas, a casting point
-// light or volumetric fog.
+// bootstrap-feature-scene3d-shadows.js: a casting light, a shadow atlas or
+// volumetric fog.
 func (p *Probe) NeedsShadowAtlas() bool {
 	if p == nil {
 		return false
@@ -537,7 +534,7 @@ func (p *Probe) NeedsShadowAtlas() bool {
 		return true
 	}
 	for _, light := range p.Lights {
-		if light.CastShadow && strings.EqualFold(light.Kind, "point") {
+		if light.CastShadow {
 			return true
 		}
 	}

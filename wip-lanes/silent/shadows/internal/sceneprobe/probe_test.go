@@ -429,7 +429,7 @@ func TestNeedsShadowAtlas(t *testing.T) {
 		props string
 		want  bool
 	}{
-		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}]}}`, false},
+		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}]}}`, true},
 		{`{"scene":{"lights":[{"kind":"point"}]}}`, false},
 		{`{"scene":{"lights":[{"kind":"point","castShadow":true}]}}`, true},
 		{`{"shadowAtlas":true}`, true},

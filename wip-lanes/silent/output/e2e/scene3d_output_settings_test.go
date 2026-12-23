@@ -67,14 +67,24 @@ func identityPost(p *scene.Props) {
 	p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.ColorGrade{}}}
 }
 
-// outputDim is a lit ball at a low exposure, which auto exposure brightens.
+// outputDim is a lit ball at a low exposure, which auto exposure with a high key brightens.
 func outputDim(auto bool) scene.Props {
 	p := outputColors(nil)
 	p.Environment.ToneMapping, p.Environment.Exposure = "aces", 0.2
 	if auto {
-		p.Environment.AutoExposure = &scene.AutoExposure{}
+		p.Environment.AutoExposure = &scene.AutoExposure{Key: 1}
 	}
 	return p
+}
+
+// brighter wants the empty corner to gain light.
+func brighter(without, with image.Image) error {
+	_, before, _, _ := without.At(5, 5).RGBA()
+	_, after, _, _ := with.At(5, 5).RGBA()
+	if after>>8 < before>>8+20 {
+		return fmt.Errorf("the corner has %d green without the setting and %d with it", before>>8, after>>8)
+	}
+	return nil
 }
 
 // outputBlended has a half-clear ball over a cube under temporal upscaling.
@@ -102,14 +112,20 @@ func outputPoints(budget float64) scene.Props {
 	return p
 }
 
-// outputOrthographic is the cube seen without perspective.
-func outputOrthographic(upscale bool) scene.Props {
+// outputOrthographic is the cube seen without perspective, under TAAU.
+func outputOrthographic(renderScale float64) scene.Props {
 	return outputScene(func(p *scene.Props) {
 		p.OrthographicCamera = &scene.OrthographicCamera{Position: scene.Vector3{Z: 4}, Left: -2, Right: 2, Top: 1.5, Bottom: -1.5, Near: 0.1, Far: 50}
-		if upscale {
-			p.TAAU = &scene.TAAUConfig{Enabled: true, RenderScale: 0.5}
-		}
+		p.TAAU = &scene.TAAUConfig{Enabled: true, RenderScale: renderScale}
 	})
+}
+
+// sameOutline wants a picture as sharp as the one drawn at full size.
+func sameOutline(without, with image.Image) error {
+	if n := differingPixels(without, with, 12); n > 40 {
+		return fmt.Errorf("%d pixels of the outline differ from the full-size picture", n)
+	}
+	return nil
 }
 
 // onlyTheCubeIsLeft wants the red points gone.
@@ -190,10 +206,10 @@ func TestScene3DOutputSettings(t *testing.T) {
 			with: outputColors(func(p *scene.Props) { p.WebGPUColorSpace = "display-p3" }), check: sameColors},
 		{name: "display-p3-keeps-unlit-white", without: outputScene(nil), backends: []string{"webgpu"},
 			with: outputScene(func(p *scene.Props) { p.WebGPUColorSpace = "display-p3" }), check: sameColors},
-		{name: "auto-exposure-with-msaa", without: outputDim(false), with: outputDim(true)},
+		{name: "auto-exposure-with-msaa", without: outputDim(false), with: outputDim(true), check: brighter},
 		{name: "reactive-mask-with-blended-mesh", without: outputBlended(false), with: outputBlended(true), backends: []string{"webgpu"}, check: sameColors},
 		{name: "no-point-budget", without: outputPoints(1), with: outputPoints(scene.Zero), check: onlyTheCubeIsLeft},
-		{name: "taau-orthographic", without: outputOrthographic(false), with: outputOrthographic(true), backends: []string{"webgpu"}, check: keepsSmoothEdges},
+		{name: "taau-orthographic", without: outputOrthographic(1), with: outputOrthographic(0.5), backends: []string{"webgpu"}, check: sameOutline},
 	})
 }
 
@@ -232,24 +248,64 @@ func TestScene3DOutputShadowCadence(t *testing.T) {
 	for _, backend := range []string{"webgl", "webgpu"} {
 		t.Run(backend, func(t *testing.T) {
 			studio := openSettingStudio(t, backend)
-			studio.mount(t, scenery(1.5, 1))
-			want, err := studio.settled(t, false, func(image.Image) error { return nil })
-			studio.keep(t, "cadence-fresh", want)
-			if err != nil {
-				t.Fatal(err)
+			places := []float64{1.5, -1.5}
+			want := map[float64]image.Image{}
+			for _, x := range places {
+				studio.mount(t, scenery(x, 1))
+				picture, err := studio.settled(t, false, func(image.Image) error { return nil })
+				if err != nil {
+					t.Fatal(err)
+				}
+				want[x] = picture
 			}
 			studio.mount(t, scenery(-1.5, 8))
 			if _, err := studio.settled(t, false, func(image.Image) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(time.Second)
-			var moved bool
-			studio.browser.eval(t, `(async () => { await document.getElementById("setting").__gosxScene3DHandle.applyCommands([{ kind: 2, objectId: "caster", data: { x: 1.5 } }]); return true; })()`, &moved)
-			got, err := studio.settled(t, false, func(got image.Image) error { return sameColors(want, got) })
-			studio.keep(t, "cadence-moved", got)
-			if err != nil {
-				t.Error(err)
+			studio.patience = 4 * time.Second // the map must follow at once, not when something else redraws the scene
+			// Each move draws one frame. One in eight of them may be due by chance, so move several times.
+			for move := range 4 {
+				x := places[move%2]
+				var moved bool
+				studio.browser.eval(t, fmt.Sprintf(`(async () => { await document.getElementById("setting").__gosxScene3DHandle.applyCommands([{ kind: 2, objectId: "caster", data: { x: %g } }]); return true; })()`, x), &moved)
+				got, err := studio.settled(t, false, func(got image.Image) error {
+					if n := differingPixels(want[x], got, 12); n > 200 {
+						return fmt.Errorf("move %d: %d pixels differ from a fresh picture of the scene", move, n)
+					}
+					return nil
+				})
+				studio.keep(t, fmt.Sprintf("cadence-move-%d", move), got)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
+	}
+}
+
+// The reactive mask is in no picture of a still scene, so read it back: a
+// marked pixel of the velocity target carries the value 2.
+func TestScene3DOutputReactiveMask(t *testing.T) {
+	studio := openSettingStudio(t, "webgpu")
+	for _, reactive := range []bool{false, true} {
+		studio.mount(t, outputBlended(reactive))
+		var marked int
+		studio.browser.eval(t, `(async () => {
+			const mount = document.getElementById("setting");
+			delete mount.__gosxScene3DWebGPUTAAReadback;
+			window.__gosx_scene3d_webgpu_taa_readback = true;
+			for (let i = 0; i < 200 && !mount.__gosxScene3DWebGPUTAAReadback; i++) {
+				await mount.__gosxScene3DHandle.applyCommands([{ kind: 2, objectId: "blended", data: { x: 0.5 + (i % 2) * 0.01 } }]);
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			const data = mount.__gosxScene3DWebGPUTAAReadback?.data;
+			if (!data) return -1;
+			let marked = 0;
+			for (let i = 3; i < data.length; i += 4) if (data[i] > 1.5) marked++;
+			return marked;
+		})()`, &marked)
+		if reactive && marked < 2000 || !reactive && marked != 0 {
+			t.Errorf("ReactiveMask %v marks %d pixels", reactive, marked)
+		}
 	}
 }

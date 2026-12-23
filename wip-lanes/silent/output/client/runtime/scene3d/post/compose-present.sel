@@ -16,9 +16,7 @@ material ComposePresent kind post {
         // black. Keep the multiply-add below unchanged so its rounding matches.
         let glow = bloomParams.y != 0.0 ? sample(bloom, post.uv).rgb : splat3(0.0)
         let exposed = (inputColor.rgb + glow * bloomParams.y) * presentParams.y
-        let clamped = displayParams.y > 0.0 ? max(exposed, splat3(0.0)) : exposed
-        // A negative encode flag marks input that is already display-encoded.
-        let color = displayParams.x < 0.0 ? decodeSRGB(clamped) : clamped
+        let color = displayParams.y > 0.0 ? max(exposed, splat3(0.0)) : exposed
         let mode = int(presentParams.x)
         let zero = vec3f(0.0, 0.0, 0.0)
         let one = vec3f(1.0, 1.0, 1.0)
@@ -50,11 +48,11 @@ material ComposePresent kind post {
             mapped = mapDisplayP3Gamut(linearSRGBToDisplayP3(mapped), edrHeadroom)
         }
         var encoded = mapped
-        if (displayParams.x != 0.0 && mode != toneMapCode_filmic()) {
+        if (displayParams.x > 0.0 && mode != toneMapCode_filmic()) {
             encoded = encodeSRGB(mapped)
         }
         var noise = 0.0
-        if (displayParams.x != 0.0) {
+        if (displayParams.x > 0.0) {
             let px = floor(post.uv * sceneSize())
             noise = (fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0
         }
@@ -117,15 +115,6 @@ fn encodeSRGB(radiance: vec3) -> vec3 {
     return vec3f(c.r <= 0.0031308 ? low.r : high.r,
                  c.g <= 0.0031308 ? low.g : high.g,
                  c.b <= 0.0031308 ? low.b : high.b)
-}
-
-fn decodeSRGB(value: vec3) -> vec3 {
-    let c = max(value, splat3(0.0))
-    let high = pow((c + 0.055) / 1.055, splat3(2.4))
-    let low = c / 12.92
-    return vec3f(c.r <= 0.04045 ? low.r : high.r,
-                 c.g <= 0.04045 ? low.g : high.g,
-                 c.b <= 0.04045 ? low.b : high.b)
 }
 
 fn gtCurve(x: vec3, a: float) -> vec3 {

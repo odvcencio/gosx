@@ -101,7 +101,8 @@ interface ElioVFXStats {
 interface ElioVFXSystem {
   step: (encoder: any, frame?: ElioVFXFrameInput) => boolean;
   render: (passOrEncoder: any, frame?: ElioVFXFrameInput) => boolean;
-  // updateDistanceField rebuilds the collision volume when the meshes change.
+  // updateDistanceField rebuilds the collision volume when the meshes change,
+  // a few milliseconds of it in each call.
   updateDistanceField: (bundle: any, time: number) => void;
   buffers: () => {
     particles: any;

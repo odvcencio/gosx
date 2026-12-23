@@ -2326,8 +2326,7 @@
     var mods = wgpuAuthoredShaderModules(device, tag, vertWGSL, fragWGSL);
     var vertMod = mods.v, fragMod = mods.f, checkMods = mods.c;
     function markFailed(reason: any) {
-      sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason);
-      if (frag.specular) return wgpuDropSpecular(frag.wgsl, systemID, reason);
+      sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason); if (frag.specular) return wgpuDropSpecular(frag.wgsl, systemID, reason);
       if (!drawState.pointsAuthoredLayerFailed.get(systemID)) {
         drawState.pointsAuthoredLayerFailed.set(systemID, true);
         console.warn("[gosx] " + (isParticle ? "ComputeParticle authored render" : "Points authored") + " pipeline failed for " + (isParticle ? "system" : "layer") + " '" + systemID + "'; falling back to builtin.", reason);
