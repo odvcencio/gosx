@@ -37,6 +37,8 @@ function loadDispatcherContext(globals = {}) {
     Boolean,
     Promise,
     Object,
+    // The forward-drawing half of virtual shadow maps has its own module.
+    wgpuShadowCasterStamp: () => "",
   };
   vm.createContext(ctx);
   vm.runInContext(transpileSource(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), ctx);

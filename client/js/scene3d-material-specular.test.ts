@@ -664,6 +664,8 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
   // scenePBRTagUBOs only annotates the returned record; identity here keeps
   // the real location lookup under test unchanged.
   vm.runInContext("scenePBRTagUBOs = (gl, program, uniforms) => uniforms;", context);
+  // It binds a uniform block and caches no location.
+  vm.runInContext("sceneWebGLShadowAtlasBlock = () => {};", context);
   runFragment(context, transpiled, "webgl-specular-uniform-locations.js");
 
   const lookedUp: any[] = [];

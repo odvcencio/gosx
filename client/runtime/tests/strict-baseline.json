@@ -356,7 +356,7 @@
   "../js/swarm-wave-b-animgraph.test.mts": 65,
   "../js/swarm-wave-b-gltf-metal10k.test.mts": 56,
   "../js/swarm-wave-b-pbr.test.mts": 36,
-  "../js/swarm-wave-b-postfx-shadows.test.mts": 140,
+  "../js/swarm-wave-b-postfx-shadows.test.mts": 139,
   "../js/swarm-wave-c-rendergraph-volumetrics.test.mts": 65,
   "../js/swarm-wave-c-selena-v2.test.mts": 48,
   "../js/swarm-wave-c-webgl2-turbo.test.mts": 90,

@@ -2129,7 +2129,7 @@
       // instanced mesh after the mount settled. Ask for the compute chunk
       // again here; ensureComputeFeatureLoaded caches, so a scene that already
       // has it, or never needs it, pays two array checks.
-      requestSceneComputeFeatureIfNeeded(sceneState, scheduleRender);
+      requestSceneComputeFeatureIfNeeded(sceneState, scheduleRender, latestBundle?.materials);
       if (frameDriver.active()) return; // the driver's next frame draws it
       if (initPending) {
         initReason = lastRenderReason;

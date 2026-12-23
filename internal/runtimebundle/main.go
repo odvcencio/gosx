@@ -211,10 +211,14 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgl-textures.ts"),
 			sourceFile("../runtime/scene3d/webgl-views.ts"),
 			sourceFile("../runtime/scene3d/webgl-frame.ts"),
+			// The atlas planner, authored casters and fog ship only in the shadows
+			// chunk, which the monolith loads like any other page.
+			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
+			sourceFile("../runtime/scene3d/webgl-volumetric-fog.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgl-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgl-bloom.ts"),
@@ -246,6 +250,8 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
+			sourceFile("../runtime/scene3d/webgpu-shadow-authored.ts"),
+			sourceFile("../runtime/scene3d/webgpu-vsm-forward.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
@@ -276,7 +282,6 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-crowd.ts"),
 			sourceFile("../runtime/scene3d/instanced-cull-kernel.ts"),
 			sourceFile("../runtime/scene3d/compute.ts"),
-			sourceFile("../runtime/scene3d/indirect-instancing.ts"),
 			sourceFile("bootstrap-src/17-scene-input.ts"),
 			sourceFile("bootstrap-src/17a-scene-pointer.ts"),
 			sourceFile("bootstrap-src/17b-scene-input-interactions.ts"),
@@ -1404,6 +1409,7 @@ var glslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-postfx-webgl.js": true,
 	"bootstrap-feature-scene3d-crowd.js":        true,
 	"bootstrap-feature-scene3d-terrain.js":      true,
+	"bootstrap-feature-scene3d-shadows.js":      true,
 }
 
 var wgslPackedChunks = map[string]bool{

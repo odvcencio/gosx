@@ -10,6 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBuilt } from "./built-runtime.mts";
+import { createRequire } from "node:module";
+
+const { readSceneMountSrc } = createRequire(import.meta.url)("./runtime-test-harness.ts");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(here, rel), "utf8");
@@ -83,8 +86,31 @@ test("a chunk that loads its API resolves without an issue", async () => {
   assert.deepEqual(page.errors, []);
 });
 
-test("no shipped bundle hard-codes an unversioned terrain or crowd chunk URL", () => {
+test("no shipped bundle hard-codes an unversioned terrain, crowd or shadows chunk URL", () => {
   for (const bundle of ["bootstrap-feature-scene3d.js", "bootstrap.js"]) {
-    assert.doesNotMatch(readBuilt(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd)\.js/, bundle);
+    assert.doesNotMatch(readBuilt(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd|shadows)\.js/, bundle);
   }
+});
+
+test("the shadows chunk is fetched once, and only by a scene that needs it", () => {
+  const body = readSceneMountSrc();
+  const from = body.indexOf("var sceneShadowsLoad"), to = body.indexOf("function requestSceneOceanFFTIfNeeded");
+  assert.ok(from >= 0 && to > from);
+  let loads = 0;
+  const feature = new Function("window", "ensureSceneGatedFeatureLoaded", body.slice(from, to) + "\nreturn sceneShadowsFeature;")({}, () => { loads++; return Promise.resolve(); });
+  const lights = (...list: unknown[]) => new Map(list.map((light, i) => [i, light]));
+  const sun = lights({ kind: "directional", castShadow: true }), layout = { shaderLayout: {} };
+  // A sun over plain meshes, or a caster with nothing to cast, draws with the renderer's own maps.
+  for (const state of [{}, { lights: sun }, { lights: sun, objects: lights({ color: "#fff" }) }, { lights: lights({ kind: "point" }), objects: lights(layout) }, { environment: { terrain: {} } }]) {
+    assert.equal(feature(state), null);
+  }
+  assert.equal(loads, 0);
+  for (const state of [{ shadowAtlas: true }, { lights: lights({ kind: "point", castShadow: true }) }, { environment: { volumetricFog: {} } }, { _adaptiveSourcePostEffects: [{ kind: "volumetric" }] },
+    { lights: sun, environment: { terrain: {} } }, { lights: sun, objects: lights(layout) }, { lights: sun, models: [{ materialOverride: { customVertex: "position.x += 1.0;" } }] }]) {
+    assert.notEqual(feature(state), null);
+  }
+  // A command can bring in such a material later; the frame's own material list shows it.
+  assert.equal(feature({ lights: sun }, [{ color: "#fff" }]), null);
+  assert.notEqual(feature({ lights: sun }, [layout]), null);
+  assert.equal(loads, 1);
 });

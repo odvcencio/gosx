@@ -222,6 +222,24 @@ The renderer selects a level using the projected error in pixels. Zero uses
 the finest level. Keep ordinary geometry available while the hierarchy loads
 and for devices that use forward rendering.
 
+### Virtual shadow maps
+
+`Environment.VSM` replaces the shadow maps of up to four casting directional
+and spot lights with pages drawn where the camera looks. Forward drawing and
+the visibility buffer both sample them. Point lights and WebGL2 keep their
+ordinary maps.
+
+| Field | Zero means | Effect |
+| --- | --- | --- |
+| `VirtualResolution` | the pages in the pool | side of each light's map in texels |
+| `PageSize` | 128 | side of a page, a power of two from 32 to 1024 |
+| `PhysicalPages` | a 4096 by 4096 pool | pages the pool holds |
+| `StaticPageCache` | false: redraw every frame | keep pages while no caster changes |
+| `ClipmapLevels` | one level | finer maps around the camera for directional lights |
+
+A part of the scene for which the pool has no page is lit. Raise
+`PhysicalPages` or lower `VirtualResolution` if distant shadows go missing.
+
 ### Shadows, small triangles and radiance cascades
 
 The visibility buffer receives the same shadows as forward drawing: the

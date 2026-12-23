@@ -14,7 +14,7 @@ function loadHash() {
   const start = src.indexOf("function wgpuShadowAtlasInstancedHash");
   const end = src.indexOf("function wgpuCompositeFrameTransparency", start);
   assert.ok(start >= 0 && end > start, "hash function located");
-  const ctx = vm.createContext({});
+  const ctx = vm.createContext({ sceneNumber: (v: unknown, d: number) => Number.isFinite(v) ? v : d, wgpuShadowAuthoredStamp: () => 0 });
   vm.runInContext(src.slice(start, end), ctx);
   return vm.runInContext("wgpuShadowAtlasCastersHash", ctx);
 }

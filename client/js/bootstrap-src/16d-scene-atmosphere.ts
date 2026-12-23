@@ -153,7 +153,9 @@ function sceneAtmosphereEffects(effects,env,meta) {
   }
   if(volFog && !hasVol)out.unshift({kind:"volumetricFog",config:volFog});
   if(haze || rays)out.unshift({kind:"atmosphere",haze,rays});
-  return out;
+  // Fog and haze draw into a linear target. Without a chain of the author's own,
+  // the environment's curve converts the picture, as in a direct draw.
+  return effects.length || !out.length ? out : out.concat(sceneTransmissionEffects([],env));
 }
 function sceneAtmospherePostKey(effect) { return [!!effect.haze,!!effect.rays,!!effect.agx,!!effect.grain].map(x=>+x).join(""); }
 function sceneAtmospherePostUniforms(effect,ctx,webgpu,out) {

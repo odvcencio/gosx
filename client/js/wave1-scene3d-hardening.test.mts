@@ -353,7 +353,7 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
   assert.doesNotThrow(() => crowd.dispose());
 
   // Indirect instancing check: resumeMainPass(undefined) is safe and dispose cleans up
-  const iiSrc = sourceBySymbol("function sceneGPUDrivenInstanceInputs(");
+  const iiSrc = transpileScene3DSource("../runtime/scene3d/indirect-instancing.ts");
   const iiCtx = vm.createContext(gpuStubGlobals({
     wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
     wgpuRequirePipeline: (p) => p,

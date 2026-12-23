@@ -219,6 +219,10 @@ Limits today:
   `displace(pos, norm)` using `geo.position`, `geo.normal`, `geo.uv` and
   `geo.time`. Authoring vertex displacement promotes the material to
   `selena.surface.v2` even when only displacement is authored.
+- Shadows follow the material: the shadow passes run its vertex displacement,
+  and its surface alpha cuts the shadow where the material discards. On WebGL2 a
+  `CustomMaterial.VertexGLSL` hook moves the shadow too, for meshes without
+  skinning, morphing or instancing.
 - `selena.surface.v2` adds expanded PBR lobes plus `surface` and `cinema`
   material-library helpers, including `mlIridescentCoat`,
   `mlAnisotropicMetal`, `mlVelvetSheen`, `mlStylizedBands`, `mlWaveDisplace`,

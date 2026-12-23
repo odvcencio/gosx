@@ -14,6 +14,15 @@ test("haze/post contracts keep browser defaults, replace flat fog, fuse shafts a
  const old=makePointsBundle(null);assert.equal(a.sceneAtmosphereBundle(old,{}),old);
  const state=a.createSceneState({scene:{environment:{haze:{density:0.003}}}});assert.equal(state.environment.haze.density,0.003);h.renderer.dispose();
 });
+test("fog and haze end with the environment's tone curve, unless the author wrote a chain",async()=>{
+ const h=await createBoardWebGPUHarness({fresh:true}),a=h.env.context.__gosx_scene3d_api,fog={enabled:true,baseDensity:0.01};
+ const kinds=(effects: any[],env: any)=>Array.from(a.sceneAtmosphereBundle({environment:env,postEffects:effects},{}).postEffects,(e: any)=>[e.kind,e.mode||"",Boolean(e.implicit)].join(" ").trim());
+ assert.deepEqual(kinds([],{volumetricFog:fog}),["volumetricFog  false","toneMapping aces true"]);
+ assert.deepEqual(kinds([],{volumetricFog:fog,haze:{density:0.002},toneMapping:"filmic"}),["atmosphere  false","volumetricFog  false","toneMapping filmic true"]);
+ assert.deepEqual(kinds([{kind:"toneMapping",mode:"reinhard"}],{volumetricFog:fog}),["volumetricFog  false","toneMapping reinhard false"]);
+ assert.deepEqual(kinds([{kind:"bloom"}],{volumetricFog:fog}),["volumetricFog  false","bloom  false"],"the author's chain stays as written");
+ h.renderer.dispose();
+});
 test("WebGPU atmosphere uses reduced shafts and depth bindings, stable shader keys, and quality disposal",async()=>{
  const h=await createBoardWebGPUHarness({fresh:true}),b=bundle();h.canvas.width=h.canvas.height=64;h.renderer.render(b,{width:64,height:64});
  const modules=h.fake.state.shaderModules.filter(m=>m.label?.startsWith("post-atmosphere:"));assert.equal(modules.length,4);assert.ok(modules.some(m=>/gosxAgX/.test(m.code)));assert.ok(modules.some(m=>/normalization/.test(m.code)));
@@ -50,7 +59,7 @@ test("Environment.VolumetricFog lowers cleanly, works with empty postEffects, in
  const fx=a.sceneAtmosphereBundle({environment:state.environment,postEffects:[{kind:"bloom"},{kind:"toneMapping",mode:"gt"}]},{});
  assert.deepEqual(Array.from(fx.postEffects,e=>e.kind),["volumetricFog","bloom","toneMapping"]);
  const emptyFx=a.sceneAtmosphereBundle({environment:state.environment,postEffects:[]},{});
- assert.deepEqual(Array.from(emptyFx.postEffects,e=>e.kind),["volumetricFog"]);
+ assert.deepEqual(Array.from(emptyFx.postEffects,e=>e.kind),["volumetricFog","toneMapping"]);
 
  // Empty postEffects: Environment.VolumetricFog alone must still trigger volumetrics end-to-end.
  const soloBundle=makePointsBundle(null);soloBundle.points=[];soloBundle.environment.sky={mode:"physical",sunDirection:{x:0,y:0.4,z:-1}};soloBundle.environment.volumetricFog={enabled:true,baseDensity:0.025,anisotropy:0.7,gridDepth:64};soloBundle.lights=[{kind:"spot",x:1,y:8,z:-2,directionX:0,directionY:-1,directionZ:0,color:"#ff8844",intensity:3,range:30,angle:0.6}];soloBundle.camera={x:0,y:4,z:12,target:{x:0,y:1,z:0}};soloBundle.postEffects=[];

@@ -1711,7 +1711,7 @@ return rad;
   function sceneTransmissionEffects(effects, environment) {
     if (effects.length) return effects;
     var env = environment || {};
-    return [{ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1) }];
+    return [{ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1), implicit: true }];
   }
 
   // The implicit output transform must leave an authored flat background

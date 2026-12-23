@@ -202,3 +202,41 @@ func TestSchemaRejectsNegativeShadowAtlasMaxPixels(t *testing.T) {
 		}
 	}
 }
+
+func TestShadowSettingsArriveInTheBrowser(t *testing.T) {
+	no := false
+	cases := []struct {
+		name  string
+		props scene.Props
+		want  []string
+	}{
+		{"point light", scene.Props{Graph: scene.NewGraph(scene.PointLight{ID: "lamp", CastShadow: true, ShadowBias: 0.02, ShadowSize: 512, ShadowSoftness: 0.5})},
+			[]string{`"castShadow":true`, `"shadowBias":0.02`, `"shadowSize":512`, `"shadowSoftness":0.5`}},
+		{"terrain without shadow", scene.Props{Environment: scene.Environment{Terrain: &scene.Terrain{Heightmap: flatShadowHeightmap(t), Width: 8, Depth: 8, HeightScale: 1, CastShadow: &no}}},
+			[]string{`"castShadow":false`}},
+		{"virtual shadow maps", scene.Props{Environment: scene.Environment{VSM: &scene.VSMConfig{Enabled: true, VirtualResolution: 4096, PageSize: 256, PhysicalPages: 64, StaticPageCache: true, ClipmapLevels: 3}}},
+			[]string{`"virtualResolution":4096`, `"pageSize":256`, `"physicalPages":64`, `"staticPageCache":true`, `"clipmapLevels":3`}},
+		{"volumetric light", scene.Props{Environment: scene.Environment{VolumetricFog: &scene.VolumetricFogConfig{Enabled: true, Lights: []scene.VolumetricLight{{Kind: scene.VolumetricLightPoint, CastShadow: true}}}}},
+			[]string{`"volumetricFog":{`, `"castShadow":true`}},
+	}
+	for _, c := range cases {
+		raw, err := json.Marshal(c.props)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("%s: %s is missing from %s", c.name, want, raw)
+			}
+		}
+	}
+}
+
+func flatShadowHeightmap(t *testing.T) *scene.Heightmap {
+	t.Helper()
+	ground, err := scene.HeightmapFromFunc(9, 9, func(_, _ float64) float64 { return 0 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ground
+}

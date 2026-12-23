@@ -1189,6 +1189,26 @@
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
   var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
+  // Shadows beyond the renderers' own maps, and fog shafts. A sun or a spot over
+  // plain meshes needs none of it; a point light, a shadow atlas, terrain and
+  // materials that move their vertices do. One load per page, as for terrain.
+  var sceneShadowsLoad: any = null;
+  function sceneShadowsFeature(state: any, materials?: any[]) {
+    if (window.__gosx_scene3d_shadows_api || !state) return null;
+    const effects = state._adaptiveSourcePostEffects || state.postEffects, list = (table: any): any[] => Array.from(table?.values?.() || []);
+    if (!state.shadowAtlas && !state.environment?.volumetricFog && !effects?.some((effect: any) => /volumetric/i.test(effect?.kind))) {
+      const casting = list(state.lights).filter((light: any) => light?.castShadow);
+      if (!casting.length || !(state.environment?.terrain || casting.some((light: any) => light.kind === "point") ||
+        (materials || [state.objects, state.instancedMeshes, state.models, state.materials].flatMap(list)).some(sceneMovesVertices))) return null;
+    }
+    return sceneShadowsLoad = sceneShadowsLoad || ensureSceneGatedFeatureLoaded("shadows", "gosxScene3dShadowsUrl", "", true).catch((): any => null);
+  }
+
+  // A Selena shader or a custom vertex hook can move vertices.
+  function sceneMovesVertices(record: any): boolean {
+    return Boolean(record && (record.shaderLayout || String(record.customVertex || "").trim() || sceneMovesVertices(record.materialOverride)));
+  }
+
   function requestSceneOceanFFTIfNeeded(state: any) {
     sceneTerrainFeature(state); if (sceneOceanFFTRequested || window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return;
     sceneOceanFFTRequested = true;
@@ -1208,8 +1228,14 @@
   // mount settled, and the renderer bridges return null until the chunk lands.
   // The scene then draws its particles one or two frames later instead of
   // throwing.
-  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void) {
+  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void, materials?: any[]) {
     requestSceneOceanFFTIfNeeded(state);
+    // A command can give a light a shadow after mount.
+    const atlas = sceneShadowsFeature(state, materials);
+    if (atlas && redraw && !state._gosxShadowsWait) {
+      state._gosxShadowsWait = true;
+      atlas.then(() => redraw("shadows-ready"));
+    }
     // A still scene has to be asked for a frame once the host lands.
     const host = sceneGPUDrivenHostFeature(state);
     if (host && redraw && !state._gosxGPUDrivenHostWait) {
@@ -1233,7 +1259,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await host;
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await sceneShadowsFeature(state); await host;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }

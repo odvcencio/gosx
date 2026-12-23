@@ -190,7 +190,7 @@ The terrain, wind and shoreline code ships in its own lazily loaded chunk, `boot
 ## Limits
 
 - One terrain per scene, on `Environment.Terrain`.
-- Terrain receives shadows but does not cast them yet, so hills do not shadow valleys.
+- The terrain casts its shadow with the same level of detail as the picture, so a shadow can change slightly when the camera moves far.
 - Swaying vegetation casts its unswayed shadow.
 - The terrain is not streamed: the whole heightmap is resident on the GPU.
 - Continuous collision detection does not sweep against heightfields, as it does not against triangle meshes; keep fast bodies' steps short.

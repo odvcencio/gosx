@@ -220,7 +220,7 @@ test("2. Volumetrics parallel prefix/block integration is option-gated and prese
   assert.equal(calls.computePasses[3].pipeline.desc.compute.entryPoint, "raymarchMain");
   assert.equal(calls.textures.filter((t) => t.desc.dimension === "3d").length, 4);
   serial.dispose();
-  assert.equal(calls.destroyed.length, 10);
+  assert.equal(calls.destroyed.length, 11);
 
   // Parallel prefix/block scan path: same 4 passes & 4 3D textures, raymarchParallelMain [64,36,1].
   const par = createMockDevice();
@@ -233,7 +233,7 @@ test("2. Volumetrics parallel prefix/block integration is option-gated and prese
   assert.deepEqual(Array.from(par.calls.computePasses[3].dispatches[0]), [64, 36, 1]);
   assert.equal(par.calls.textures.filter((t) => t.desc.dimension === "3d").length, 4);
   parallel.dispose();
-  assert.equal(par.calls.destroyed.length, 10);
+  assert.equal(par.calls.destroyed.length, 11);
 
   // Block plan helper normalizes block sizes and counts multi-block depths.
   const plan128 = api.volParallelIntegrationPlan([64, 36, 128], 64);

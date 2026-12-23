@@ -67,6 +67,7 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
   if (!wantVSM && s.vsmActive) {
     wgpuLazyGlobal("vsm_wgpu_api")?.dispose?.(s);
     s.vsmActive = false;
+    if (s.uniformState) s.uniformState.vsmForward = null;
   }
   if (!wantVSM && !wantVis) return null;
   const base = wgpuLazyCtx(s, encoder, env, frame, null, { bundle, lights: bundle.lights });
@@ -78,6 +79,7 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
         computeBounds: webGPUShadowComputeBounds, castsShadow: wgpuShadowCaster, fitLight: sceneShadowLightSpaceMatrix,
         depthMatrix: sceneWebGPUShadowDepthMatrix, drawCasters: wgpuDrawShadowCasters,
         flushCasters: (state: any) => wgpuShadowArenaFlush(state, s.device),
+        casterStamp: (scene: any) => wgpuShadowCasterStamp(s.drawState, s.device, scene),
       });
       // Wait for an eligible light so the controller uses the renderer's depth24plus pools.
       if (Array.isArray(shadow?.vsmLights) && shadow.vsmLights.length === 0) {
@@ -87,6 +89,7 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
         visiblePages: shadow?.bounds && ((lights: any, stats: any) => vsmApi.visiblePageRequests(base.invViewProj, shadow.bounds, lights, stats)),
       });
       vsmBindings = vsmApi.getBindings?.(s);
+      vsmApi.forward?.(s, encoder, shadow?.vsmLights?.length ? vsmApi.forwardData?.(s) : null, shadow?.vsmLights);
     }
   }
   if (!wantVis || frame.usePostProcessing === false) return null;
