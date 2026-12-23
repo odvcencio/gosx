@@ -106,9 +106,14 @@ test:
 # for nearly all of `go test ./...` wall time. CI runs this exhaustive
 # non-CLI partition beside test-cli. internal/citest discovers the packages,
 # proves the two partitions are disjoint and complete, and prints the exact
-# package counts before it delegates to `go test`.
+# package counts before it delegates to `go test`. UNIT_SHARD=0|1|2 runs one
+# third of the unit partition; unset, all unit packages run.
 test-unit:
+ifdef UNIT_SHARD
+	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest unit $(UNIT_SHARD)
+else
 	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest test unit
+endif
 
 .PHONY: test-budget-contract test-budget-derive
 test-budget-contract:
@@ -138,7 +143,7 @@ test-budget-cli:
 test-budget-derive:
 	GOWORK=off $(GO) test ./perf/budget -run 'Test(Derive|Transfer|Sensitivity)'
 
-# CI runs the two exhaustive name partitions separately. An ordinary test-cli
+# CI runs the three exhaustive name partitions separately. An ordinary test-cli
 # invocation still runs the full package with the same 25-minute timeout.
 test-cli:
 ifdef CLI_SHARD
@@ -426,6 +431,7 @@ JS_NODE_TIMING_TESTS := client/js/w1-gpu-wireup.test.mts
 JS_NODE_PARALLEL_TESTS := $(filter-out $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
 JS_NODE_OTHER_TESTS := $(filter-out $(JS_NODE_RUNTIME_TESTS) $(JS_NODE_SCENE3D_ALL_TESTS) $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
 NODE_TEST_GROUP ?=
+NODE_TEST_SHARD ?=
 #
 # JS_TEST_NODE_OPTIONS caps the heap of the test runner and of every test file
 # process it starts (they inherit NODE_OPTIONS). A runaway test then fails fast
@@ -441,19 +447,41 @@ JS_TEST_NODE_OPTIONS ?= --max-old-space-size=2048 --heapsnapshot-near-heap-limit
 # (the Go cache makes later runs cheap) so test processes do not each start Go.
 JS_BUILT_RUNTIME_ROOT = GOSX_BUILT_RUNTIME_ROOT="$$(GOWORK=off $(GO) run ./runtimetest/cmd/root)"
 JS_TEST_NODE = $(JS_BUILT_RUNTIME_ROOT) NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
+define run_js_node_files
+	@if [ -z "$(NODE_TEST_SHARD)" ]; then \
+		set -e; $(JS_TEST_NODE) --test $(1); \
+	else \
+		set -eu; \
+		spec="$(NODE_TEST_SHARD)"; \
+		case "$$spec" in \
+			*[!0-9/]*|""|*/*/*|/*|*/) echo "NODE_TEST_SHARD must be <index>/<total> (0-based); got $$spec" >&2; exit 2 ;; \
+		esac; \
+		idx="$${spec%%/*}"; tot="$${spec#*/}"; \
+		if [ "$$tot" -lt 1 ] || [ "$$idx" -ge "$$tot" ]; then \
+			echo "NODE_TEST_SHARD index must satisfy 0 <= index < total; got $$spec" >&2; exit 2; \
+		fi; \
+		files="$$(printf '%s\n' $(1) | LC_ALL=C sort | awk -v idx="$$idx" -v tot="$$tot" 'NF && ((NR-1)%tot)==idx')"; \
+		if [ -z "$$files" ]; then \
+			echo "NODE_TEST_SHARD=$$spec selected 0 test files" >&2; exit 2; \
+		fi; \
+		echo "test-js-node: group=$(NODE_TEST_GROUP) shard=$$spec files=$$(printf '%s\n' "$$files" | wc -l | tr -d ' ')"; \
+		set +u; \
+		$(JS_TEST_NODE) --test $$files; \
+	fi
+endef
 test-js-node:
 ifeq ($(NODE_TEST_GROUP),)
 	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
-	$(JS_TEST_NODE) --test $(JS_NODE_PARALLEL_TESTS)
+	$(call run_js_node_files,$(JS_NODE_PARALLEL_TESTS))
 else ifeq ($(NODE_TEST_GROUP),runtime)
-	$(JS_TEST_NODE) --test $(JS_NODE_RUNTIME_TESTS)
+	$(call run_js_node_files,$(JS_NODE_RUNTIME_TESTS))
 else ifeq ($(NODE_TEST_GROUP),scene3d)
-	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_TESTS)
+	$(call run_js_node_files,$(JS_NODE_SCENE3D_TESTS))
 else ifeq ($(NODE_TEST_GROUP),scene3d-b)
-	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_B_TESTS)
+	$(call run_js_node_files,$(JS_NODE_SCENE3D_B_TESTS))
 else ifeq ($(NODE_TEST_GROUP),other)
 	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
-	$(JS_TEST_NODE) --test $(JS_NODE_OTHER_TESTS)
+	$(call run_js_node_files,$(JS_NODE_OTHER_TESTS))
 else
 	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b or other; got $(NODE_TEST_GROUP))
 endif
@@ -522,9 +550,10 @@ test-wasm:
 	# break the browser build of game unnoticed.
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./game/...
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./client/browser ./internal/browserdom ./internal/jsreentry ./hub/socket ./engine/wasm ./netplay/client
-	# TestBakeShorelineTexelsMatchAcrossEncodings runs here to prove the browser's
-	# uncompressed shoreline PNG decodes to the same texels as the native one.
-	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./scene -run '^Test(InstanceStream|StreamWriter|CameraWriter|StartParticleBurst|Surface|FrameRejection|DecalPoolPublish|BakeShorelineTexels)'
+	# All of scene, about 20 seconds: a list of names here let worker tests break
+	# unnoticed. TestBakeShorelineTexelsMatchAcrossEncodings proves that the
+	# browser's uncompressed shoreline PNG decodes to the native one's texels.
+	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./scene
 
 test-wasm-islands:
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -tags='gosx_tiny_runtime gosx_tiny_islands_only' -exec="$(GO_WASM_EXEC)" ./client/wasm
@@ -681,7 +710,8 @@ endif
 # `go test -tags browser ./perf/...` still skips, which is right for a machine
 # without Chrome.
 test-perf-browser:
-	GOSX_REQUIRE_CHROME=1 $(GO) test -tags browser -timeout 10m ./perf/...
+	GOSX_REQUIRE_CHROME=1 $(GO) test -tags browser -timeout 10m ./perf ./perf/perftest
+	GOSX_REQUIRE_CHROME=1 $(GO) test -tags browser -timeout 10m -run '^Test(RemoteBrowserEnvironmentSmoke|RuntimeJSONProbe)' ./perf/ouroboros
 
 # Requires OUROBOROS_SMOKE_BASELINE to point at a committed smoke artifact.
 # CI intentionally does not invoke this until that versioned browser capture lands.

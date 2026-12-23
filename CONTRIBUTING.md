@@ -2,7 +2,7 @@
 
 GoSX is a Go web framework and 3D engine (module `m31labs.dev/gosx`). It is pre-v1. This page takes you from a clone to a merged pull request. [AGENTS.md](AGENTS.md) has the full rules and the list of checks.
 
-For a security problem, follow [SECURITY.md](SECURITY.md) and do not open a public issue.
+For a security problem, follow [SECURITY.md](SECURITY.md) and put no details in a public issue.
 
 ## Set up
 
@@ -16,7 +16,7 @@ Install the rest only when your change needs it. These are the versions CI uses:
 | Chrome or Chromium | a recent build (CI takes the latest Chromium snapshot) | Browser tests in `e2e/` |
 | TinyGo | 0.41.1 | `gosx` command tests, browser tests and WebAssembly size checks |
 | Binaryen | as in `scripts/install-ci-binaryen.sh` | `make wire-gate` |
-| python3, numpy | 3.x | Script tests (`make release-gate`), `make test-temporal-metrics` |
+| python3 with numpy | Python 3.x | Script tests (`make release-gate`), `make test-temporal-metrics` |
 | OSMesa (`libosmesa6`) | distribution package | Some pixel tests under Node; without it they skip |
 | naga, glslangValidator | naga 29.0.3 | Shader tests |
 | danmuji | v0.3.2 | `make verify-danmuji` (every pull request) and regenerating `*_danmuji_test.go` files |
@@ -83,12 +83,12 @@ The workflow is `.github/workflows/ci.yml`. [docs/ci-gates.md](docs/ci-gates.md)
 
 `prove-fix` needs a test that fails on the base commit and passes with your change. A test of a function that does not exist on the base does not count: test the bug through what the base already has. If no such test is possible, add the line `No regression test: <reason>` to the text and ask a maintainer to add the label `no-regression-test` and re-run the job. If you rename a pull request to `fix: ...` after the run, ask a maintainer to re-run it, or push a commit.
 
-The required check is `test`. It fails on every draft on purpose. On a ready pull request it passes when every job that applies has passed. A change to a workflow, `Makefile`, `go.mod` or `go.sum` makes every domain apply. A maintainer also starts one more required check, and your branch must be up to date with `main`. Make the `description` check pass too.
+The required check is `test`. It fails on every draft on purpose. On a ready pull request it passes when every job that applies has passed. A change to a workflow, `Makefile`, `go.mod`, `go.sum` or `scripts/check-release-*` makes every domain apply. A maintainer also starts one more required check, and your branch must be up to date with `main`. Make the `description` check pass too.
 
 Other workflows:
 
 - `pull-request.yml` runs on every pull request, drafts and documentation included. Its `description` check reads the filled-in template.
-- `corpus.yml` builds public projects that use GoSX against your change.
+- `corpus.yml` builds public projects that use GoSX against your change, when Go or client files change.
 
 ## For maintainers
 

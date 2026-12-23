@@ -185,12 +185,9 @@ func compressFloat64Array(data []float64, bitWidth int) []CompressedArray {
 // DecompressFloat64Array reconstructs a float64 slice from compressed chunks.
 func DecompressFloat64Array(chunks []CompressedArray) []float64 {
 	total := 0
-	for _, chunk := range chunks {
-		if chunk.Count >= 2 {
-			total += chunk.Count
-		}
-	}
-	result := make([]float64, 0, total)
+	// Count is only a claim until the packed bytes back it, so every chunk is
+	// checked before anything is allocated. uint64 keeps the check from
+	// overflowing.
 	for _, chunk := range chunks {
 		if chunk.Count < 2 {
 			continue
@@ -198,9 +195,15 @@ func DecompressFloat64Array(chunks []CompressedArray) []float64 {
 		if chunk.BitWidth < 1 || chunk.BitWidth > 30 {
 			return nil
 		}
-		// Overflow-safe packed-length check before allocating or indexing.
 		if needed := (uint64(chunk.Count)*uint64(chunk.BitWidth) + 7) / 8; needed > uint64(len(chunk.Packed)) {
 			return nil
+		}
+		total += chunk.Count
+	}
+	result := make([]float64, 0, total)
+	for _, chunk := range chunks {
+		if chunk.Count < 2 {
+			continue
 		}
 		minVal := float64(chunk.Norm)
 		maxVal := float64(chunk.MaxVal)

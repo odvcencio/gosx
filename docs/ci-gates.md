@@ -6,9 +6,18 @@ A maintainer also starts one more required check, and the branch must be up to
 date with `main`.
 
 A draft pull request runs only the fast jobs: `release-gate`, `static-analysis`,
-`dependencies`, `api-gate`, `counters`, `go-tests`, `go-desktop-fuzz`, the four
-`js-tests*` jobs and `shader-validation`. The `test` check fails on purpose for a
-draft, so it reads as red until you mark the pull request ready for review.
+`dependencies`, `api-gate`, `counters`, `go-tests`, `go-tests-b`, `go-tests-c`, the four
+`js-tests*` jobs (when their domain changes) and `shader-validation` (when
+`scene3d` changes). The `test` check fails on purpose for a draft, so it reads
+as red until you mark the pull request ready for review.
+
+Heavy suites (`go-desktop-fuzz`, `desktop-macos`, `go-race-tests`,
+`go-race-cli`, `go-cli-tests`, `-b`, `-c`, `go-runtime-without-bundles`,
+`wasm-tests`, `wire-gates`, `scene3d-v1-browser-renderer-proof`,
+`scene3d-v1-adapter-proof`, and `browser-tests`, `-b`, `-c`) skip on pull
+requests and run on every `push` to `main` and `workflow_dispatch`.
+`scripts/check-release-ci.sh` still requires a passing `ci.yml` run on the
+release commit before publishing a tag.
 
 ## Hosted jobs and their Make targets
 
@@ -29,23 +38,23 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `dependencies` | `test-deps` | Every Go module is tidy and verified and replaces only modules of this repository. Each direct or tool dependency has a written reason in `scripts/depgate/dependencies.txt`. The change adds no known vulnerability on linux/amd64, js/wasm, windows/amd64 or darwin/arm64. |
 | `api-gate` | `test-api` | Every break of the exported Go API since the last release that the gate can see, on Linux and js/wasm builds, is written down as its package tier requires. It does not see declarations built only for other platforms. Needs full history and tags. See [STABILITY.md](STABILITY.md). |
 | `counters` | `test-counters` | No count of work in the server, realtime and editor benchmarks is more than 2% worse than `perf/bench/ledger.json`, and the ledger is not loosened without a reason against the commit where the branch left `origin/main`. `COUNTER_BASE` names another ref. The numbers are from Linux. |
-| `commits-build` | `test-pr-gates`, `check-commits-build` | Each commit of a pull request builds on Linux, and `go vet` passes on the packages it changes and the packages that import them, nested modules included. A change to TypeScript or the bundle builder still builds the browser bundles. A failure that the parent commit already has does not count. |
-| `prove-fix` | `prove-fix` (the job runs `scripts/provefix` with the pull request's title and labels) | For a title that says it is a fix (`fix`, `fixes`, `fixed`, `fixing`, `bugfix`, `bug fix`, `hotfix`), a test fails on the base commit and passes with the change, unless a maintainer added the label `no-regression-test`. |
-| `go-tests` | `fmt-check`, `lint-deterministic`, `verify-danmuji`, `test-ci-partitions`, `test-unit`, `test-telemetry`, `test-island-aot`, `test-wasmgen`, `test-editor` | Formatting; deterministic packages use no non-deterministic APIs; generated Danmuji tests are fresh; every package is in a test partition; the Scene3D v1 corpus contract; the unit tests, including the package map freshness test; telemetry; AOT islands; wasm generation; the `editor` module. |
-| `go-desktop-fuzz` | `test-fuzz-smoke`, `test-desktop` | Short fuzz runs; Windows desktop tests and cross-compile; the Azure Artifact Signing fake-tool test. |
+| `commits-build` | `test-pr-gates`, `check-commits-build` | Each commit of a pull request builds on Linux, and `go vet` passes on the packages it changes and the packages that import them, nested modules included. A change to TypeScript or the bundle builder still builds the browser bundles. A failure that the parent commit already has does not count. `test-pr-gates` runs on PRs that change the gate scripts (`pr_gates` domain). |
+| `prove-fix` | `prove-fix` (the job runs `scripts/provefix` with the pull request's title and labels) | For a title that says it is a fix (`fix`, `fixes`, `fixed`, `fixing`, `bugfix`, `bug fix`, `hotfix`; not before a hyphen, as in `Fixed-point` or `fix-ups`, and not `Fixed timestep`), a test fails on the base commit and passes with the change, unless a maintainer added the label `no-regression-test`. |
+| `go-tests`, `go-tests-b`, `go-tests-c` | `fmt-check`, `lint-deterministic`, `verify-danmuji`, `test-ci-partitions`, `test-unit` (`UNIT_SHARD=0\|1\|2`), `test-telemetry`, `test-island-aot`, `test-wasmgen`, `test-editor` | Formatting; deterministic packages use no non-deterministic APIs; generated Danmuji tests are fresh; every package is in a test partition; the Scene3D v1 corpus contract; the unit tests split across three shards (including the package map freshness test in shard 0); telemetry; AOT islands; wasm generation; the `editor` module. |
+| `go-desktop-fuzz` (pushes only) | `test-fuzz-smoke`, `test-desktop` | Short fuzz runs; Windows desktop tests and cross-compile; the Azure Artifact Signing fake-tool test. |
 | `go-nested-modules` | `test-nested-modules` | Every nested Go module (each `go.mod` below the root, found from the tree) passes `go vet` and `go test`. A module with no packages is skipped. |
-| `desktop-macos` | none (runs `go test` natively on macOS runners) | The macOS desktop backend works on arm64 and amd64. |
-| `go-race-tests` | `test-race-pr` (pull requests), `test-race` (pushes) | Race-detector runs on the shared-state packages, then on everything. |
+| `desktop-macos` (pushes only) | none (runs `go test` natively on macOS runners) | The macOS desktop backend works on arm64 and amd64. |
+| `go-race-tests` (pushes only) | `test-race` | Full repository race-detector run. |
 | `go-race-cli` (pushes only) | `test-race-cli CLI_SHARD=0\|1\|2` | The `gosx` CLI tests under the race detector, in the same three shards. `test-race` leaves `cmd/gosx` to this job. |
-| `go-cli-tests`, `-b`, `-c` | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. |
-| `go-runtime-without-bundles` (pushes only) | `test-without-bundles` | The tests that read runtime output pass in a copy of the tree with the committed bundles deleted, so they read built output only. |
-| `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b` | `test-js`, `test-js-node NODE_TEST_GROUP=...`, `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. |
+| `go-cli-tests`, `-b`, `-c` (pushes only) | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. The first shard also runs the documentation example tests and the first-app tutorial, and builds the documentation site with `gosx build --dev ./examples/gosx-docs`. |
+| `go-runtime-without-bundles` (pushes only) | `test-without-bundles` | No browser bundle is committed, and the tests that read runtime output pass in a fresh copy of the tree. |
+| `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b` | `test-js`, `test-js-node NODE_TEST_GROUP=...` (`NODE_TEST_SHARD`), `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. `js-tests-scene3d` and `js-tests-scene3d-b` each run a 2-way `NODE_TEST_SHARD` matrix. |
 | `shader-validation` | `test-shaders`, `test-temporal-metrics` | With `naga` and `glslangValidator` installed, it runs the Node tests that name either one, and the Go tests with `Naga` in their name. The other jobs lack the tools, so there those checks skip or pass unchecked. It also tests the temporal reference image metrics. |
-| `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package of the root module builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
-| `wire-gates` | `wire-gate` (and `node perf/memory/run.mts --software`) | The wire-size budgets for pages and runtime chunks, and the page memory limits over repeated mounts. |
-| `scene3d-v1-browser-renderer-proof`, `scene3d-v1-adapter-proof` | none (inline steps) | The Scene3D v1 contract in [scene3d-v1-support.md](scene3d-v1-support.md) holds in a real browser renderer and in the adapters. |
-| `browser-tests`, `-b`, `-c` (ready pull requests that touch browser paths, and pushes) | `test-e2e E2E_SHARD=0\|1\|2`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
-| `water-webgpu-certification` | none (runs `go test -tags e2e -run TestWater ./e2e`) | Water renders on a hardware WebGPU runner. Runs only when the repository sets `WATER_WEBGPU_RUNNER`. |
+| `wasm-tests` (pushes only) | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package of the root module builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
+| `wire-gates` (pushes only) | `wire-gate` (and `node perf/memory/run.mts --software`) | The wire-size budgets for pages and runtime chunks, and the page memory limits over repeated mounts. |
+| `scene3d-v1-browser-renderer-proof`, `scene3d-v1-adapter-proof` (pushes only) | none (inline steps) | The Scene3D v1 contract in [scene3d-v1-support.md](scene3d-v1-support.md) holds in a real browser renderer and in the adapters. |
+| `browser-tests`, `-b`, `-c` (pushes only) | `test-e2e E2E_SHARD=0\|1\|2`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
+| `water-webgpu-certification` | none (runs `go test -tags e2e -run TestWater ./e2e`) | Water renders on a hardware WebGPU runner. Runs only on `main` or `master`, and only when the repository sets `WATER_WEBGPU_RUNNER`. |
 | `test` | none | The aggregate that branch protection requires. It passes when every job above has passed, or was skipped because it does not apply to the change. |
 
 ## Other workflows
@@ -106,6 +115,9 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
   to build on the base is no proof.
 - A new JavaScript helper reached through `import * as` can look like a proof, so
   the reviewer checks it.
+- The job has no TinyGo. It runs a test that only TinyGo is meant to build with
+  the standard compiler: a pass can prove the fix, and a failure on both sides is
+  not judged.
 - Browser tests run only when nothing else proves the fix, for at most 5 minutes.
   A test that hangs on the base costs up to 4 minutes, and the job stops at 30.
 
@@ -126,6 +138,9 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 - The workflow rules do not read the Dockerfile of a local docker action or the
   images that a `run:` script pulls. They have no network, so they cannot tell
   whether a pinned commit is the release its comment names.
+- The wiring test (`internal/ciscope`) reads the workflow files. It does not see
+  a gate that is switched off another way, such as `exit 0` in front of a gate
+  line or a changed Makefile recipe.
 
 ## What a green `test` check does not prove
 
@@ -146,10 +161,11 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 `check-commits-build`. The first two are subsets of `test` and `test-race`, and
 the last two judge a pull request. It does not run
 the native macOS desktop job, the Scene3D v1 proofs, the water WebGPU
-certification or the docs tutorial end-to-end test. It runs the
-unsharded forms: `test` covers the CLI tests, and one `test-e2e` and one
-`test-js` run instead of the shards. It takes a long time; run the targets for
-the area you changed first.
+certification, the docs tutorial end-to-end test or `gosx build --dev` for the
+documentation site, which `wire-gate` and `test-water-prod` build for
+production. It runs the unsharded forms: `test` covers the CLI tests, and one
+`test-e2e` and one `test-js` run instead of the shards. It takes a long time;
+run the targets for the area you changed first.
 
 ## Two gates that live outside Make
 
