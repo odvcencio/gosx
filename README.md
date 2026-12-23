@@ -186,8 +186,9 @@ component declaration, in two forms:
   a type declared elsewhere (`props any` is the common case). Nothing about
   its props can be checked.
 
-Both forms still compile, check, and render today, so existing code keeps
-working. `gosx check` now warns on a `func Name(props any) Node`
+Both forms render when the body is a single `return` of an element or
+fragment. The page renderer cannot run other statements, so it refuses a body
+that has them. `gosx check` now warns on a `func Name(props any) Node`
 declaration. This untyped legacy form is deprecated, and GoSX removes it
 before v1.0. A typed legacy component gets no warning yet, but new code
 should not add either form; declare `component Name(props: Type)` instead.

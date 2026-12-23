@@ -545,13 +545,20 @@ func (r *Router) renderPage(w http.ResponseWriter, ctx *RouteContext, layouts []
 	// render, so the automatic ETag could only hash the request: two different
 	// bodies shared one validator and a stale conditional request won a 304
 	// with an empty body. WriteHTML now renders first and hashes the body.
+	// A server error must not inherit the page's cache policy: a shared cache
+	// would keep serving it after the page is repaired.
+	cache := ctx.CacheState()
+	if ctx.StatusCode() >= http.StatusInternalServerError {
+		cache = server.NewCacheState()
+		cache.SetPolicy(server.NoStoreCache())
+	}
 	server.WriteHTML(w, server.HTMLResponse{
 		Status:             ctx.StatusCode(),
 		Headers:            ctx.Header(),
 		Node:               node,
 		Deferred:           ctx.DeferredRegistry(),
 		Request:            ctx.Request,
-		Cache:              ctx.CacheState(),
+		Cache:              cache,
 		Revalidator:        r.Revalidator(),
 		CacheDigestExclude: []string{requestNonce},
 		Nonce:              requestNonce,

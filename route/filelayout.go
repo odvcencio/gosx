@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"html"
+	"log"
 	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/htmlattr"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"m31labs.dev/gosx"
 	gosxcss "m31labs.dev/gosx/css"
+	"m31labs.dev/gosx/internal/pageexpr"
 	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/markup"
@@ -305,6 +307,7 @@ func buildFileLayout(file string, page FilePage, module FileModule, opts FileLay
 	return func(ctx *RouteContext, content gosx.Node) gosx.Node {
 		node, err := renderFileLayout(file, ctx, content, page, module, opts)
 		if err != nil {
+			log.Printf("[gosx] file layout render error on %s: %v", file, err)
 			ctx.SetStatus(http.StatusInternalServerError)
 			return defaultFileRouteError(err)
 		}
@@ -432,6 +435,9 @@ type fileRenderOptions struct {
 	SourceDir string
 	// SourceFile locates render failures without mutating the shared program.
 	SourceFile string
+	// ProgramFile is the file that LoadFileProgram read for a program without a
+	// SourceFile. Only the lookup of the other files of its folder uses it.
+	ProgramFile string
 	// EntryChildren supplies the children node for a strict component
 	// rendered as the render entry (gosx#226, gosx#246). Only
 	// RenderProgramComponent sets this field, built from its own
@@ -526,24 +532,39 @@ func renderGSXFile(path string, opts fileRenderOptions, scopeID string) (gosx.No
 		return gosx.Node{}, renderErrorFile(err, path)
 	}
 	if opts.RequireReplacement && !replaced {
+		for _, name := range []string{"Slot", "Outlet"} {
+			if hasComponent(prog, name) {
+				return gosx.Node{}, fmt.Errorf("layout %s is missing a <Slot /> or <Outlet /> component; its own component %s takes the place of that tag", path, name)
+			}
+		}
 		return gosx.Node{}, fmt.Errorf("layout %s is missing a <Slot /> or <Outlet /> component", path)
 	}
 	return node, nil
 }
 
 func preferredGSXRenderComponent(path string, prog *ir.Program) (string, error) {
-	if len(prog.Components) == 0 {
-		return "", fmt.Errorf("no components found in %s", path)
+	preferred := pageexpr.EntryNames(path)
+	if refused := prog.UnrenderedEntries(preferred...); len(refused) > 0 {
+		if !slices.Contains(preferred, refused[0].Name) {
+			refused[0].Diagnostic.Hint += "; if another component is the page, name that one " + preferred[0]
+		}
+		return "", unrenderedError(refused[0], path)
 	}
-
-	preferred := []string{"Page"}
-	if strings.EqualFold(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), "layout") {
-		preferred = []string{"Layout", "Page"}
-	}
-
 	for _, name := range preferred {
 		if hasComponent(prog, name) {
 			return name, nil
+		}
+	}
+	if len(prog.Components) == 0 {
+		return "", fmt.Errorf("no components found in %s", path)
+	}
+	// Without such a name the first component is the page. If another one is
+	// refused, that may be the page instead, and the first its helper.
+	for i := range prog.Components {
+		if comp := &prog.Components[i]; !comp.IsIsland && !comp.IsEngine {
+			if err := componentUnexecutedBodyError(comp, path); err != nil {
+				return "", err
+			}
 		}
 	}
 	return prog.Components[0].Name, nil

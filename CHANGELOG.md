@@ -4,12 +4,37 @@
 
 ### Security
 
+- **Pages no longer show content that Go code of a `.gsx` file guards (`ir`, `route`, `strictcheck`, `server`):**
+  - A `.gsx` component written as `func` was rendered as if only its first GSX `return` existed. `if data.signedIn { return <Account /> }` in front of `return <SignIn />` showed `<Account />` to every visitor, and `gosx check` reported nothing. Values and defaults set before the `return` were dropped in the same way.
+  - After the upgrade, run `gosx build` and fix what it reports, then open each page whose conditions use Go names of its file. Delete `dist/static` and remove the pages from Redis and from any CDN: copies that an older version stored can still hold the guarded markup.
+  - Such a component now fails to render, with an error that names the file, the line and the column. `gosx check`, `gosx build`, `gosx export` and `gosx dev` report every skipped statement.
+  - A page also fails when what it would show is unknown: a `return` that is not directly an element or a fragment; a bound component that returns an error; an expression that cannot run, or a bound function that returns an error, where the value decides something; or a tag with children that names Go code of the file or of another `.gsx` file of the folder, or a member such as `<ui.Guard>`, when nothing binds it. Where a value is only shown, as in `{Helper()}`, it is now an error in development and unchanged in production. `docs/expressions.md` has the rules.
+  - `gosx check` also reports `func init` and `var _ = f()` in a `.gsx` file, which never ran; an island that reads a Go name of its file; and a built-in tag, such as `<Link>`, that a `func` component of another file of the folder takes.
+  - Outside development, a streamed section whose file cannot be read, compiled or rendered shows a general sentence instead of a file path. The reason is in the log. Pages of the file router with a status of 500 or higher are sent with `Cache-Control: no-store`.
 - **Known vulnerabilities in dependencies (`go.mod`):**
   - GoSX called vulnerable code in four modules. This release uses fixed versions: `golang.org/x/net` v0.64.0, `golang.org/x/image` v0.45.0, `github.com/andybalholm/brotli` v1.2.7 and `github.com/gobwas/ws` v1.5.0. Build with Go 1.26.12 or newer, because the standard library had known vulnerabilities too.
   - The new HTML parser changes a little of what `content` renders: a repeated attribute is dropped, a NUL byte becomes U+FFFD, and `<select>` keeps more elements. A link or image address with U+FFFD in it is removed.
 
 ### Breaking
 
+- **Code before the final `return` of a `func` component is an error (`ir`, `route`, `strictcheck`):**
+  - This applies to pages, layouts, error pages and components that the server renders from `.gsx`, and to islands, which may still declare signals, computed values and handlers there. `gosx build` lists every place in an app, and `gosx check` those of one folder. Neither knows what a page binds at run time.
+  - Compute values in `Load` or pass them through `Bindings`, and choose between two pieces of markup with `<If when={...}>` inside one `return`. A local that repeats a bound value can be deleted.
+  - A file that `gosx compile` turned into Go runs all of its code. Bind a component of it through `route.FileModuleOptions.Bindings`, or call its `Page` from your own `route.FileModuleOptions.Render` function, which takes the route context, the page and the data.
+  - A bound Go component whose parameters do not fit the attributes of its tag fails the page. Before, the page showed a placeholder. Text, numbers and lists no longer count as `true` for a `bool` parameter. A `bool` field of a props struct still takes them as a condition does.
+- **Names and tags on server pages (`route`):**
+  - A Go parameter of a `func` component takes the attribute of its name, as `item={x}` sets `item`; without one it reads the page's value of that name, and when neither exists, reading it is an error.
+  - On a page or layout written as `func`, `props` holds nothing, so reading it is an error unless `Bindings` provide it.
+  - A Go name of the file wins over the page's built-in names, such as `data` and `user`, so a package called `user` is not the signed-in user; `Bindings` still win over it.
+  - A file that declares `true`, `false` or `nil` is refused, because page expressions always read the literals.
+  - A function read without its call is an error when it is a condition, an operand of `!`, `&&` or `||`, or compared with anything but `nil`.
+  - An empty struct that a bound function returns with `false` counts as a missing value. In a condition, an error that is the only result fails unless it is `nil`, and three or more results always fail.
+  - The arguments of built-in methods, the bodies of `filter` and `find`, and an index decide something too.
+  - A component keeps its meaning over a built-in tag of its name, but inside a `func` component its own name means the built-in, so `func Link` can use `<Link>`; components nested without end fail the page.
+  - `<Slot>` and `<Outlet>` stay layout tags, unless the layout's file declares a `component` of that name.
+  - The tag of an engine (`//gosx:engine`) is a placeholder that does not run the engine's code, so content inside it fails the page.
+  - A component that Go code renders from `route.LoadFileProgram` finds the components of the other `.gsx` files in its folder, as a page does. When one of those files cannot be read, a tag that no other file declares fails the page.
+  - When no component is called `Page` (or `Layout`; or `NotFound`, `NotFoundPage`, `Error` or `ErrorPage` in those files), the first component is the page, and the file is refused if any of its components is refused.
 - **Go 1.26.0 (`go.mod`, `gosx`):**
   - The fixed dependencies need Go 1.26.0. Run `go mod tidy` after the upgrade; it sets the `go` line of your module.
   - `gosx.MinGoVersion` now reads `1.26.0` instead of `1.26`. Update any string comparison with the old value.
@@ -33,9 +58,9 @@
 ### Changed
 
 - **Page rendering (`route`, `markup`):**
-  - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
+  - Unknown methods and unsupported expressions fail in development with the file and line. In production they are logged once where the value is only shown, and fail the page where it decides something. A server without `GOSX_ENV` counts as development.
   - `route.RenderProgramComponent` runs `actionPath`, `asset`, `flashValue`, `len` and `stylesheet` without a binding. Before, they rendered nothing there.
-  - A page with 100 items takes 37 allocations instead of 352.
+  - A page with 100 items takes 33 allocations in production instead of 352.
 - **TypeScript only (`examples`, `editor`, `cmd/gosx`, `internal/repohygiene`):**
   - Hand-written browser scripts are TypeScript now, and a test rejects new hand-written `.js` files.
 - **Scene3D frames (`client/runtime/scene3d`):**
