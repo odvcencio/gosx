@@ -4,6 +4,23 @@
 
 ### Added
 
+- `internal/scene3dgate` and `TestScene3DReferenceGate`: a reference-render gate
+  harness for Scene3D on a real GPU. It scores a candidate against a reference
+  render of the same scene, camera and size: pooled PSNR, SSIM, interior cracks
+  (reference covered, candidate background), temporal shimmer over N frames,
+  frame time p50 and p95 (GPU timestamp queries when the runtime has them, else
+  CPU frame interval), and the count of WebGPU validation errors from a page
+  probe. `Evaluate` and `Table.Print` produce the gate table (metric, threshold,
+  measured, PASS or FAIL). Proof: the same scene again gives infinite PSNR, 0
+  cracks and 0 errors; the scene with one box dropped fails the crack gate.
+  See "Reference-render gates on a real GPU" in `docs/scene3d-image-quality.md`.
+- `internal/webgpulimits`: a build-time lint (run by `make test-js`) that reads
+  the runtime's WGSL and bind group layouts and fails when a shader stage sees
+  more than 8 storage buffers or 4 storage textures, or when code uses indirect
+  first instance, `primitive_index`, `enable` directives or timestamp queries
+  without a feature check. Five existing violations (three pathtracer compute
+  passes with 9 or 10 storage buffers, and the gpu-scene and visbuffer indirect
+  first instance) sit on a dated allowlist that can only shrink.
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
