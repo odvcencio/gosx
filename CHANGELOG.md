@@ -160,6 +160,7 @@
   - Both now use the lights, colors, falloff, sky, environment map, probe light, materials, instances and poses that the rasterizer draws with. Before, a traced picture showed other lights and often white meshes.
   - A still scene keeps drawing until the picture has converged: up to `MaxFrames` samples for the path tracer (a negative value never stops), 96 frames for global illumination.
   - `scene.GIModeHybrid`, `scene.GIModeDDGI` and `scene.GIModeRadianceCascades` name the modes. The probe grid is centered on the world origin.
+  - Bounced light no longer shows the probe grid as blocks on walls. A probe kept 15% of its weight at the edge of its cell and then dropped out.
   - `GPUBVHConfig.MaxTriangles` leaves out what does not fit and says so in the console. The path tracer and global illumination share one tree.
   - On WebGL2, `backendCaps` lists `path-tracing`, `global-illumination` and `gpu-bvh` as degraded.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**

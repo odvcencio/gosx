@@ -144,7 +144,15 @@ func TestScene3DTracedSettings(t *testing.T) {
 		like("world-baked-mesh", baked, at(215, 120)),
 		like("sheen-strength", sheen, at(103, 85), at(217, 85)),
 		like("physical-sky", sky, at(30, 30), at(290, 40), at(160, 120)),
-		{name: "gi-bounces-the-light-colour", backends: webgpu, without: bounce, with: gi, check: addsRed(at(160, 175), at(100, 185), at(160, 110)), moving: true},
+		{name: "gi-bounces-the-light-colour", backends: webgpu, without: bounce, with: gi, check: func(without, with image.Image) error {
+			if err := addsRed(at(160, 175), at(100, 185), at(160, 110))(without, with); err != nil {
+				return err
+			}
+			if green := meanColour(with, at(200, 150))[1]; green < 10 {
+				return fmt.Errorf("the wall has %d of green, so the ledge's light has not reached it", green)
+			}
+			return addsSmoothly(image.Rect(45, 60, 275, 158))(without, with)
+		}, moving: true},
 	})
 }
 
@@ -184,6 +192,31 @@ func addsRed(spots ...image.Rectangle) func(without, with image.Image) error {
 		}
 		if total < 6 {
 			return fmt.Errorf("bounced light adds %d of red over the spots, want at least 6", total)
+		}
+		return nil
+	}
+}
+
+// addsSmoothly wants the light that the feature adds to a flat wall to have no
+// edges: neighbours that differ by more than 8 of 255 draw the probe grid.
+func addsSmoothly(wall image.Rectangle) func(without, with image.Image) error {
+	return func(without, with image.Image) error {
+		added := func(x, y int) [3]int {
+			r0, g0, b0, _ := without.At(x, y).RGBA()
+			r1, g1, b1, _ := with.At(x, y).RGBA()
+			return [3]int{int(r1>>8) - int(r0>>8), int(g1>>8) - int(g0>>8), int(b1>>8) - int(b0>>8)}
+		}
+		for y := wall.Min.Y; y < wall.Max.Y; y++ {
+			for x := wall.Min.X; x < wall.Max.X; x++ {
+				here := added(x, y)
+				for _, next := range [][3]int{added(x+1, y), added(x, y+1)} {
+					for i := range here {
+						if step := next[i] - here[i]; step > 8 || step < -8 {
+							return fmt.Errorf("the added light jumps from %v to %v at (%d,%d)", here, next, x, y)
+						}
+					}
+				}
+			}
 		}
 		return nil
 	}

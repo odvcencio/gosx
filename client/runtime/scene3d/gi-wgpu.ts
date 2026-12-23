@@ -460,8 +460,9 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     "            chebWeight = clamp(variance / (variance + d * d), 0.0, 1.0);",
     "            chebWeight = max(chebWeight * chebWeight * chebWeight * chebWeight, 0.0001);",
     "        }",
-    "        let wrap = 0.15 + 0.85 * clamp(trilinear, 0.0, 1.0);",
-    "        let w = max(0.00001, wrap * backface * chebWeight);",
+    // A probe must fade to nothing at the edge of its cell, or the edge shows.
+    // The tiny rest counts only where every nearer probe is inside a solid.
+    "        let w = max(trilinear, 0.0001) * backface * chebWeight;",
     "        let irrUV = ddgiProbeCoordToAtlasUV(ringCoord, irrOct, grid, irrSize);",
     "        let irr = textureSampleLevel(irrAtlas, linearSamp, irrUV, 0.0).rgb;",
     "        sumIrr += irr * w;",
