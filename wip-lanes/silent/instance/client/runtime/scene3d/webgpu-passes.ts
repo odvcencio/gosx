@@ -1504,6 +1504,18 @@
     return (k === "torus" || k === "torusknot") && Number.isFinite(m.radius) && m.radius > 0 && Number.isFinite(m.tube) && m.tube > 0;
   }
 
+  // The 80-byte records of an authored cull kernel: instance matrix, then colour in the pickData lane.
+  function wgpuCullRecords(existing: any, tf: any, count: number, rgba: any): Float32Array {
+    var stride = 20, live = count * 16;
+    var recF = existing.recordScratch?.length === count * stride ? existing.recordScratch : (existing.recordScratch = new Float32Array(count * stride));
+    if (tf.length < live) recF.fill(0, Math.floor(tf.length / 16) * stride);
+    for (var src = 0, dst = 0; src < Math.min(live, tf.length); src += 16, dst += stride) {
+      for (var k = 0; k < 16 && src + k < tf.length; k++) recF[dst + k] = tf[src + k];
+      recF.set(rgba.subarray(src / 4, src / 4 + 4), dst + 16);
+    }
+    return recF;
+  }
+
   function updateInstancedCullSystems(drawState: any, device: any, instancedMeshes: any, encoder: any, vp: any) {
     const systems = drawState.instancedCullSystems;
     if (!instancedMeshes?.length) {
@@ -1552,32 +1564,20 @@
       var fingerprint = meta.fingerprint;
       if (ownedRev !== null && existing.uploadedTransforms !== transforms) existing.generation = (existing.generation || 0) + 1;
       if (ownedRev !== null && existing === meta.prev) existing.generation = meta.gen;
-      var records: any = !sys.matrixInput && existing.recordScratch || transformData, rgba = sys.matrixInput ? null : instancedMeshColorData(drawState, device, mesh, instanceCount);
+      var records: any = existing.recordScratch || transformData, recoloured = !sys.matrixInput && existing.uploadedColors !== mesh.colors;
       var contentsChanged = fingerprint !== null
         ? existing.uploadedFingerprint !== fingerprint
         : existing.uploadedTransforms !== transforms;
       // Unowned arrays mutated in place keep their identity, so meta.forceUpload re-sends them.
-      if (transforms && instanceCount > 0 && (contentsChanged || rgba && existing.uploadedColors !== mesh.colors)) {
+      if (transforms && instanceCount > 0 && (contentsChanged || recoloured)) {
         var tf = (transforms instanceof Float32Array) ? transforms : new Float32Array(transforms);
         var live = instanceCount * 16;
         if (sys.matrixInput && tf.length >= live) records = tf.length === live ? tf : tf.subarray(0, live);
-        else {
-          // Custom kernels keep the 80-byte shader ABI; never route these
-          // records through the compact 64-byte transform stream.
-          var stride = 20;
-          var recF = existing.recordScratch;
-          if (recF?.length !== instanceCount * stride) existing.recordScratch = recF = new Float32Array(instanceCount * stride);
-          if (tf.length < live) recF.fill(0, Math.floor(tf.length / 16) * stride);
-          for (var src = 0, dst = 0; src < Math.min(live, tf.length); src += 16, dst += stride) {
-            for (var k = 0; k < 16 && src + k < tf.length; k++) recF[dst + k] = tf[src + k];
-            recF.set(rgba!.subarray(src / 4, src / 4 + 4), dst + 16); // the record's pickData lane carries the colour
-          }
-          records = recF;
-        }
+        else records = wgpuCullRecords(existing, tf, instanceCount, instancedMeshColorData(drawState, device, mesh, instanceCount));
         existing.uploadedTransforms = transforms;
         existing.uploadedFingerprint = fingerprint;
         // New colours under the same transforms: the system must not skip the upload.
-        if (rgba && existing.uploadedColors && existing.uploadedColors !== mesh.colors) fingerprint = null;
+        if (recoloured && existing.uploadedColors) fingerprint = null;
         existing.uploadedColors = mesh.colors;
         existing.maxInstanceScale = !sys.usesBuiltinKernel && maxScaleFn && transforms ? maxScaleFn(transforms, instanceCount) : 1;
       }
@@ -2512,7 +2512,7 @@
     return drew;
   }
 
-  function webGPUThickLineRecord(drawState: any, bundle: any, dashScale: number) {
+  function webGPUThickLineRecord(drawState: any, bundle: any, canvas: any) {
     if (!webGPUHasThickWorldLines(bundle) || !webGPUCanUseThickWorldLines(bundle)) return null;
     if (!bundle.worldPositions || !bundle.worldColors) return null;
     if (!drawState.thickLineScratch && typeof createSceneThickLineScratch === "function") {
@@ -2527,7 +2527,7 @@
       bundle.worldColors,
       bundle.worldLineWidths,
       bundle.worldLinePasses,
-      segmentCount, bundle, dashScale
+      segmentCount, bundle, canvas.width / (canvas.clientWidth || canvas.width || 1)
     );
     if (usedSegments <= 0) return null;
     return {

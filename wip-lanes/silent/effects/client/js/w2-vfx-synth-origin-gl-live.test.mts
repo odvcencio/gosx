@@ -477,6 +477,14 @@ test("Live Elio VFX: unset switches stay off, and a changed capacity makes a new
   assert.equal(full.stats.clothVertices, 12);
   assert.ok(state.computePasses.some((p: any) => p.label.includes("cloth-solve-7")));
 
+  // The birth rate is per second, so half the frame time gives half as many.
+  const born: number[] = [];
+  device.queue.writeBuffer = (...args: any[]) => { if (args[2]?.byteLength === 320) born.push(new Float32Array(args[2])[2]!); };
+  for (const [rate, dt] of [[undefined, 1 / 60], [undefined, 1 / 120], [120, 1 / 30]] as const) {
+    api.stepAndRenderVFX({ device, owner: {}, colorView: { id: "c" }, dt, environment: { elioVFX: { enabled: true, rate } } });
+  }
+  assert.deepEqual(born, [64, 32, 4]);
+
   // A floor quad, wound upward: cells above are outside, cells below inside.
   const field = api.meshDistanceField({
     meshObjects: [{ vertexOffset: 0, vertexCount: 6 }],

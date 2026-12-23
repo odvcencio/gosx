@@ -302,10 +302,15 @@
     closest = sceneNearestRaycastHit(closest, sceneRaycastPickGroup(ray, bundle.objects, bundle.worldPositions, 0, null));
     closest = sceneNearestRaycastHit(closest, sceneRaycastPickPoints(ray, bundle));
     if (closest) closest.ray = ray;
-    // A floating origin draws the scene relative to it; hits are reported in
-    // world coordinates.
-    const origin = bundle.worldOrigin, point = origin && closest && closest.point;
-    if (point) { point.x += origin.x; point.y += origin.y; point.z += origin.z; }
+    // A floating origin draws the scene relative to it; hits and their rays are
+    // reported in world coordinates.
+    const origin = bundle.worldOrigin;
+    if (origin && closest) {
+      const at = ray.origin;
+      closest.ray = { origin: { x: at.x + origin.x, y: at.y + origin.y, z: at.z + origin.z }, dir: ray.dir };
+      const point = closest.point;
+      if (point) { point.x += origin.x; point.y += origin.y; point.z += origin.z; }
+    }
     return closest;
   }
 

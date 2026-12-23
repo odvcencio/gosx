@@ -8007,8 +8007,7 @@
       prepareRigidMeshBatches(bundle);
       // Shader and crowd time follow the scene; stateful compute retains wall time.
       sceneSelenaFrameTime = frameMeta?.sceneTime ?? performance.now() / 1000;
-      window.__gosx_scene3d_terrain_api?.windUpdate(bundle.environment, sceneSelenaFrameTime);
-      sceneSelenaFrameProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0)));
+      sceneSelenaFrameProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0))); window.__gosx_scene3d_terrain_api?.windUpdate(bundle.environment, sceneSelenaFrameTime);
       const batchPrograms = scenePBRPrepareBatchPrograms(gl, rigidObjectBatches, {
         crowdProgram: crowdProgram as any, crowdShadowProgram: crowdShadowProgram as any, rigidShadowProgram, rigidShadowProgramFailed,
         prepareCrowdMotionShaders, ensureInstancedProgram });
@@ -9657,15 +9656,8 @@
         ip = authored || surfaceIP || selectInstancedDetailLobeProgram(mat);
         if (!ip) continue;
         useInstancedProgram(ip.program);
-        if (ip.selena) { gl.uniformMatrix4fv(ip.uniforms.viewProjection, false, scratchSelenaViewProjection); uploadSelenaUniforms(gl, ip.selena, mat, mesh); sceneWebGLBindSelenaTextures(gl, ip.selena, mat, textureCache, selenaPlaceholderTexture); }
-        else { uploadInstancedFrame(ip); sceneWebGLSafeBindProgramUBOs(gl, ip.program); }
-        gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
-        if (!ip.selena) uploadPBRMaterial(ip.program, ip.uniforms, mat, mesh.materialIndex);
-        sceneWebGLWindUpload(gl, ip, mesh.wind);
-        if (ip.hooks) uploadCustomUniforms(gl, ip.uniforms, mat.customUniforms);
-        sceneWebGLUploadSelenaSurface(gl, surfaceIP, mat, selenaUniformValue);
-        if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
-        gl.uniform1i(ip.uniforms.receiveShadow, mesh.receiveShadow ? 1 : 0);
+        if (!ip.selena) uploadInstancedFrame(ip);
+        bindInstancedMaterial(ip, surfaceIP, mesh, mat, renderPass);
 
         const vaoState = typeof sceneWebGLGetTurboState === "function" ? sceneWebGLGetTurboState(gl) : null;
         if (vaoState && typeof sceneWebGLResetVAOBinding === "function") sceneWebGLResetVAOBinding(gl, vaoState.vaoCache);
@@ -9685,14 +9677,12 @@
         var transformData = prep.transformData;
         instanceCount = Math.min(prep.instanceCount, instanceCount);
         instanceCount = Math.min(instanceCount, sceneInstancedAttributeCapacity(transformData, 16));
-        var hasCullConfig = !mesh.attributes && mesh.cullBackend !== "none" && (mesh.cullBackend === "cpu" || typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim().length > 0);
+        var hasCullConfig = sceneWebGLInstancedCpuCulls(mesh);
         var instanceColorData = sceneInstancedColorBuffer(mesh, instanceCount, preparationOwner);
         if (hasCullConfig) {
-          if (typeof instancePassesCullTest === "function" && typeof extractFrustumPlanesJS === "function") {
-            const culled = sceneWebGLCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, extractFrustumPlanesJS(scratchSelenaViewProjection, true), sceneWebGLInstancedCullRadius(mesh, geom));
-            if (culled.skip) continue;
-            instanceCount = culled.instanceCount; transformData = culled.transformData; instanceColorData = culled.instanceColorData;
-          }
+          const culled = sceneWebGLCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, extractFrustumPlanesJS(scratchSelenaViewProjection, true), sceneWebGLInstancedCullRadius(mesh, geom));
+          if (culled.skip) continue;
+          instanceCount = culled.instanceCount; transformData = culled.transformData; instanceColorData = culled.instanceColorData;
         }
 
         var hasInstanceColor = !!(instanceColorData && ip.attributes.instanceColor >= 0);
@@ -9709,8 +9699,8 @@
         bindInstanceMatrixAttributes(baseLoc, bindings, matrixBuffer, instanceCount * 64);
         const colorBuffer = hasInstanceColor ? uploadInstancedStream(mesh, i, "colors", instanceColorData, instanceCount * 4) : null;
         if (hasInstanceColor) bindInstanceColors(ip, colorBuffer, bindings);
-        const streams = authored ? sceneWebGLBindInstancedStreams(gl, ip, mesh, geom, instanceCount, bindInstancedVertexAttribute, bindings) : null;
-        if (authored && !streams) { finishRigidBatchMatrices(ip.attributes); continue; }
+        const streams = sceneWebGLBindInstancedStreams(gl, authored, mesh, geom, instanceCount, bindInstancedVertexAttribute, bindings);
+        if (!streams) { finishRigidBatchMatrices(ip.attributes); continue; }
         if (vaoState) vaoState.instancedDrawInfo = { program: ip.program, bindings };
         try {
           sceneWebGLWithDoubleSided(gl, mesh, mat, () => {
@@ -9722,10 +9712,27 @@
         }
         if (hasInstanceColor) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
-        if (streams) sceneWebGLReleaseInstancedStreams(gl, streams);
+        sceneWebGLReleaseInstancedStreams(gl, streams);
       }
       useInstancedProgram(program);
       if (renderPass === "additive") retireInstancedStreams();
+    }
+    // A Selena program takes its own frame and material uniforms.
+    function bindInstancedMaterial(ip: any, surfaceIP: any, mesh: any, mat: any, renderPass: any) {
+      gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
+      if (ip.selena) {
+        gl.uniformMatrix4fv(ip.uniforms.viewProjection, false, scratchSelenaViewProjection);
+        uploadSelenaUniforms(gl, ip.selena, mat, mesh);
+        sceneWebGLBindSelenaTextures(gl, ip.selena, mat, textureCache, selenaPlaceholderTexture);
+      } else {
+        sceneWebGLSafeBindProgramUBOs(gl, ip.program);
+      }
+      if (!ip.selena) uploadPBRMaterial(ip.program, ip.uniforms, mat, mesh.materialIndex);
+      sceneWebGLWindUpload(gl, ip, mesh.wind);
+      if (ip.hooks) uploadCustomUniforms(gl, ip.uniforms, mat.customUniforms);
+      sceneWebGLUploadSelenaSurface(gl, surfaceIP, mat, selenaUniformValue);
+      if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
+      gl.uniform1i(ip.uniforms.receiveShadow, mesh.receiveShadow ? 1 : 0);
     }
     function selectInstancedDetailLobeProgram(mat: any) {
       return (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) ? scenePBRUsableProgramInfo(pbrDetailLobeProgram(mat, "instanced", function() { return createScenePBRInstancedProgram(gl, false, Boolean(mat.detail), true); })) : ensureInstancedProgram();
@@ -10208,6 +10215,8 @@
     if (geom) geom._webglValidIdx = { indices, count, vertexCount, rev, ok };
     return ok;
   }
+  // WebGL2 has no cull compute: it culls on the CPU for cullBackend "cpu" or an authored kernel, never a batch with its own streams.
+  function sceneWebGLInstancedCpuCulls(mesh: any): boolean { return typeof instancePassesCullTest === "function" && typeof extractFrustumPlanesJS === "function" && !mesh.attributes && mesh.cullBackend !== "none" && (mesh.cullBackend === "cpu" || typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim().length > 0); }
   function sceneWebGLCpuCullSurvivors(mesh: any, transformData: any, instanceColorData: any, instanceCount: number, planes: any, r: number) {
     var nT = instanceCount * 16, nC = instanceCount * 4;
     if (!mesh._cpuCullScratchTransforms || mesh._cpuCullScratchTransforms.length < nT) mesh._cpuCullScratchTransforms = new Float32Array(nT);
@@ -10217,7 +10226,6 @@
     if (k === 0 && !mesh.castShadow && !mesh._taaTrackInstances) return { skip: true, instanceCount, transformData, instanceColorData };
     return (k > 0 && k < instanceCount) ? { skip: false, instanceCount: k, transformData: sT.subarray(0, k * 16), instanceColorData: sC ? sC.subarray(0, k * 4) : null } : { skip: false, instanceCount, transformData, instanceColorData };
   }
-
   function sceneWebGLStreamSubData(gl: any, byteOffset: number, data: any, sourceOffset: number, length: number) { if (length <= 0) return; if (gl.bufferSubData.length >= 5) gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, data, sourceOffset, length); else gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, sourceOffset === 0 && length === data.length ? data : data.subarray(sourceOffset, sourceOffset + length)); }
   function sceneWebGLUploadStreamImpl(gl: any, stream: any, data: any, activeLength: any, dirtyRanges: any, ownedRev: any, uploadChangedFn: any, sourceOpt?: any): any {
     const sc = sourceOpt?.sourceChange ?? null, sid = sourceOpt?.sourceIdentity ?? data, n = data.length, clamp = (v: number) => Math.max(0, Math.min(n, v)), len = Number.isFinite(activeLength) ? clamp(Math.floor(activeLength)) : n, resized = stream.bytes !== data.byteLength;

@@ -212,22 +212,27 @@ const IMAGE: vec2f = vec2f(${float(config.width)}, ${float(config.height)});
 const SPACING: f32 = ${float(interval.probeSpacing)};
 const PROBES: vec2u = ${pair(radianceProbeCount(config, interval.probeSpacing))};
 const TILES: u32 = ${radianceAtlasTiles(interval.sampleCount)[0]}u;${farSource}
-// Adds a thing behind what the ray has already crossed: it shows as far as that
-// is still open. alpha is the share of the ray that is blocked.
-fn behind(found: vec4f, color: vec3f, cover: f32, entry: f32) -> vec4f {
-  let added = (1.0 - found.a) * cover;
-  // Fade out over the far half of the reach: a sharp end would draw a ring.
-  return found + vec4f(color * added * (1.0 - smoothstep(0.5 * REACH, REACH, entry)), added);
+// Fade out over the far half of the reach: a sharp end would draw a ring.
+fn fade(along: f32) -> f32 {
+  return 1.0 - smoothstep(0.5 * REACH, REACH, along);
 }
-// Light one ray finds in its interval, with what it blocks in alpha.
+// Light one ray finds in its interval, with the share it blocks in alpha.
+// Each thing counts once: only a rise in how much it covers the ray adds light
+// and dims what is behind. So it makes no difference where an interval ends.
 fn trace(origin: vec2f, ray: u32) -> vec4f {
   let angle = (f32(ray) + 0.5) * ${float(interval.angularStep)};
   let direction = vec2f(cos(angle), sin(angle));
   var found = vec4f(0.0);
-  // The thing the ray is inside, if cover is above zero.
-  var color = vec3f(0.0);
+  // How much the thing the ray is inside covers it, and how much of the ray
+  // was still open when it got there.
   var cover = 0.0;
+  var open = 1.0;
+  // A rise in cover not yet added, and the colour and place it was seen at.
+  var rise = 0.0;
+  var color = vec3f(0.0);
   var entry = 0.0;
+  // The last sample of the interval.
+  var last = vec4f(0.0);
   // One step past the interval, only to finish reading the colour of a thing
   // entered at its end.
   for (var index = 0u; index <= RAY_STEPS; index = index + 1u) {
@@ -240,29 +245,41 @@ fn trace(origin: vec2f, ray: u32) -> vec4f {
     // holds the ambient and direct light on everything else, which also lets
     // the rays through to the farther cascades.
     let weight = clamp(radianceSample.a, 0.0, 1.0) * clamp((max(radianceSample.r, max(radianceSample.g, radianceSample.b)) - 0.5) * 2.0, 0.0, 1.0);
-    if (weight <= 0.0) {
-      if (cover > 0.0) {
-        found = behind(found, color, cover, entry);
-        // Nothing shows through a ray that is fully blocked.
-        if (found.a >= 0.999) { break; }
-        color = vec3f(0.0);
-        cover = 0.0;
-      }
-      continue;
+    if (rise > 0.0) {
+      // The brighter of two samples: one at a thing's edge is mixed with what
+      // is around it, which would show as spokes and rings around a light.
+      if (weight > 0.0) { color = max(color, radianceSample.rgb); }
+      found += vec4f(color * fade(entry), 1.0) * (rise * open);
+      if (index == RAY_STEPS) { last = vec4f(max(last.rgb, color), last.a); }
+      rise = 0.0;
+      // Nothing shows through a ray that is fully blocked.
+      if (found.a >= 0.999) { break; }
     }
-    // The thing's brightest sample: those at its edge are mixed with the dark
-    // around it by a share that depends on where they fall, which shows as
-    // spokes and rings around a light.
-    color = max(color, radianceSample.rgb);
-    if (index < RAY_STEPS) {
-      if (cover == 0.0) { entry = along; }
-      cover = max(cover, weight);
+    if (index == RAY_STEPS) { break; }
+    last = vec4f(radianceSample.rgb, weight);
+    if (weight <= 0.0) {
+      open *= 1.0 - cover;
+      cover = 0.0;
+    } else if (weight > cover) {
+      rise = weight - cover;
+      cover = weight;
+      color = radianceSample.rgb;
+      entry = along;
     }
   }
-  // The thing the interval ended in; with no cover it adds nothing.
-  found = behind(found, color, cover, entry);
-  ${far ? `// Far light arrives only along the rays this interval left open.
-  if (found.a < 1.0) { found += farther(origin, ray) * (1.0 - found.a); }` : ""}
+  // Left over when the ray left the picture.
+  found += vec4f(color * fade(entry), 1.0) * (rise * open);${far ? `
+  // Far light arrives only along the rays this interval left open.
+  if (found.a < 0.999) {
+    var beyond = farther(origin, ray);
+    // A farther ray that starts inside the thing this one ends in counts it
+    // again from its start, so take that share out.
+    if (last.a > 0.0) {
+      let seen = min(last.a, beyond.a);
+      beyond = max(beyond - vec4f(last.rgb * fade(RAY_FAR), 1.0) * seen, vec4f(0.0)) / (1.0 - last.a);
+    }
+    found += beyond * (1.0 - found.a);
+  }` : ""}
   return found;
 }
 @compute @workgroup_size(8, 8, 1)

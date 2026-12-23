@@ -125,16 +125,20 @@ func TestScene3DValueSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	square := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture.Bytes())
-	overlays := func(anchor, spriteOpacity, htmlOpacity float64) scene.Props {
+	overlays := func(nodes ...scene.Node) scene.Props {
 		p := solid(scene.FlatMaterial{Color: "#303840"})
-		p.Graph = scene.NewGraph(
-			// Something for the canvas to draw, behind the overlays.
-			scene.Mesh{ID: "back", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vector3{Z: -3}, Material: scene.FlatMaterial{Color: "#303840"}},
-			scene.Label{ID: "label", Text: "LABEL", Position: scene.Vector3{X: -1.5}, Background: "#ff00ff", Color: "#ff00ff", AnchorX: anchor, AnchorY: anchor, OffsetY: anchor},
+		// Something for the canvas to draw, behind the overlays.
+		p.Graph = scene.NewGraph(append(nodes, scene.Mesh{ID: "back", Geometry: scene.CubeGeometry{Size: 0.4}, Position: scene.Vector3{Z: -3}, Material: scene.FlatMaterial{Color: "#303840"}})...)
+		return p
+	}
+	boxes := func(anchor, spriteOpacity, htmlOpacity float64) scene.Props {
+		return overlays(
 			scene.Sprite{ID: "sprite", Src: square, Width: 0.8, Height: 0.8, AnchorX: anchor, AnchorY: anchor, Opacity: spriteOpacity},
 			scene.HTML{ID: "html", Markup: `<div style="width:48px;height:30px;background:#00ff00"></div>`, Position: scene.Vector3{X: 1.5}, Width: 0.8, Height: 0.5, AnchorX: anchor, AnchorY: anchor, Opacity: htmlOpacity},
 		)
-		return p
+	}
+	label := func(anchor float64) scene.Props {
+		return overlays(scene.Label{ID: "label", Text: "LABEL", Position: scene.Vector3{X: -1.5}, Background: "#ff00ff", Color: "#ff00ff", AnchorX: anchor, AnchorY: anchor, OffsetY: anchor})
 	}
 
 	// A floor under an area light, on WebGPU.
@@ -196,8 +200,12 @@ func TestScene3DValueSettings(t *testing.T) {
 		// A short life mixes all ages by the first picture.
 		{name: "particles-end-unset", without: fountain(0.15, scene.ParticleMaterial{Size: 9, SizeEnd: 1}), with: fountain(0.15, scene.ParticleMaterial{Size: 9}), moving: true, check: moreLit},
 		{name: "particles-end-zero", without: fountain(0.15, scene.ParticleMaterial{Size: 9}), with: fountain(0.15, scene.ParticleMaterial{Size: 9, SizeEnd: zero, OpacityEnd: zero}), moving: true, check: lessLit},
-		{name: "overlay-anchor-zero", without: overlays(0, 0, 0), with: overlays(zero, 0, 0), check: movesRightAndDown},
-		{name: "overlay-opacity-zero", without: overlays(0, 0, 0), with: overlays(0, zero, zero), check: overlaysHidden},
+		{name: "overlay-anchor-zero", without: boxes(0, 0, 0), with: boxes(zero, 0, 0), check: movesRightAndDown("sprite", "html")},
+		{name: "overlay-opacity-zero", without: boxes(0, 0, 0), with: boxes(0, zero, zero), check: hidden("sprite", "html")},
+		// The label is one DOM element on both backends. In software rendering a
+		// WebGPU page with a Label does not draw at all, so it is checked here on
+		// WebGL2 only.
+		{name: "label-anchor-zero", backends: []string{"webgl"}, without: label(0), with: label(zero), check: movesRightAndDown("label")},
 		{name: "area-light-origin", backends: webgpu, without: panel(scene.Vector3{Y: 2}, 4), with: panel(scene.Vector3{}, 4)},
 		{name: "area-light-zero", backends: webgpu, without: panel(scene.Vector3{Y: 2}, 0), with: panel(scene.Vector3{Y: 2}, zero), check: darkerBy(3)},
 		{name: "fog-even-height", backends: webgpu, without: fog(scene.VolumetricFogConfig{}), with: fog(scene.VolumetricFogConfig{HeightFalloff: zero})},
@@ -306,26 +314,30 @@ var overlayColors = map[string]func(p [3]int) bool{
 }
 
 // An anchor of 0 puts the top left corner on the point.
-func movesRightAndDown(without, with image.Image) error {
-	for name, match := range overlayColors {
-		x0, y0, n := centreOf(without, match)
-		x1, y1, m := centreOf(with, match)
-		if n == 0 || m == 0 || x1 < x0+5 || y1 < y0+5 {
-			return fmt.Errorf("the %s is at %.0f,%.0f (%d pixels) and then %.0f,%.0f (%d), want it right and down", name, x0, y0, n, x1, y1, m)
+func movesRightAndDown(names ...string) func(without, with image.Image) error {
+	return func(without, with image.Image) error {
+		for _, name := range names {
+			x0, y0, n := centreOf(without, overlayColors[name])
+			x1, y1, m := centreOf(with, overlayColors[name])
+			if n == 0 || m == 0 || x1 < x0+5 || y1 < y0+5 {
+				return fmt.Errorf("the %s is at %.0f,%.0f (%d pixels) and then %.0f,%.0f (%d), want it right and down", name, x0, y0, n, x1, y1, m)
+			}
 		}
+		return nil
 	}
-	return nil
 }
 
-func overlaysHidden(without, with image.Image) error {
-	for name, match := range overlayColors {
-		_, _, n := centreOf(without, match)
-		_, _, m := centreOf(with, match)
-		if n == 0 || (name == "label") != (m > 0) {
-			return fmt.Errorf("the %s covers %d then %d pixels; only the label should stay", name, n, m)
+func hidden(names ...string) func(without, with image.Image) error {
+	return func(without, with image.Image) error {
+		for _, name := range names {
+			_, _, n := centreOf(without, overlayColors[name])
+			_, _, m := centreOf(with, overlayColors[name])
+			if n == 0 || m > 0 {
+				return fmt.Errorf("the %s covers %d then %d pixels, want it gone", name, n, m)
+			}
 		}
+		return nil
 	}
-	return nil
 }
 
 func redder(without, with image.Image) error {

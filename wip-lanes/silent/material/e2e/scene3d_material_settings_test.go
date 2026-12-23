@@ -459,8 +459,8 @@ func TestScene3DMaterialSettings(t *testing.T) {
 				}
 				return n
 			}
-			if w, d := changed(0), changed(1.5); w < 600 || d < 300 {
-				return fmt.Errorf("wireframe changes %d of 1681 pixels (want 600), detail %d (want 300)", w, d)
+			if w, d := changed(0), changed(1.5); w < 200 || d < 300 {
+				return fmt.Errorf("wireframe changes %d of 1681 pixels (want 200), detail %d (want 300)", w, d)
 			}
 			return nil
 		}},

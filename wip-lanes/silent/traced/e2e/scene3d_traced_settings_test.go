@@ -75,6 +75,10 @@ func TestScene3DTracedSettings(t *testing.T) {
 	gi := bounce
 	gi.GI = &scene.GIConfig{Enabled: true, IndirectStrength: 3}
 
+	brushed := stage(dim, scene.Mesh{ID: "plate", Geometry: scene.BoxGeometry{Width: 7, Height: 5, Depth: 0.2}, Position: scene.Vector3{Z: -1},
+		Material: scene.StandardMaterial{Color: "#c0c0c0", Roughness: 0.4, Metalness: 1, Anisotropy: 0.9}},
+		scene.PointLight{ID: "lamp", Color: "#ffffff", Intensity: 6, Position: scene.Vector3{Z: 1}})
+
 	webgpu := []string{"webgpu"}
 	like := func(name string, raster scene.Props, spots ...image.Rectangle) settingCase {
 		// Samples keep arriving for as long as software rendering needs, so the
@@ -90,6 +94,7 @@ func TestScene3DTracedSettings(t *testing.T) {
 		like("rect-area-light", rect, at(160, 90), at(40, 210)),
 		like("environment-area-light", area, at(160, 90), at(40, 210)),
 		like("spot-cone", spot, at(160, 120), at(190, 120), at(270, 120)),
+		like("anisotropy", brushed, at(160, 60), at(160, 180), at(80, 120), at(240, 120), at(160, 120)),
 		like("world-baked-mesh", baked, at(215, 120)),
 		like("physical-sky", sky, at(30, 30), at(290, 40), at(160, 120)),
 		{name: "gi-bounces-the-light-colour", backends: webgpu, without: bounce, with: gi, check: addsRed(at(160, 175), at(100, 185), at(160, 110)), moving: true},

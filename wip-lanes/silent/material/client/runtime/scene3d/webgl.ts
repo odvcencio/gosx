@@ -4942,10 +4942,13 @@
     const raw = String(source || SCENE_PBR_FRAGMENT_SOURCE);
     const hasDetail = raw.includes("u_detailAtlas");
     const hasLobes = raw.includes("#define GOSX_PBR_LOBE_MAPS 1");
-    if (scenePBRHDRIBLAvailable(gl, hasDetail) && (!hasLobes || scenePBRMaxTextureUnits(gl) >= scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, true))) return raw;
+    const occlusionOnly = () => raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL 2");
+    if (!scenePBRHDRIBLAvailable(gl)) return occlusionOnly();
+    if (!hasDetail && !hasLobes) return raw;
     // The BRDF LUT shares the unit of u_envMap, and an absent thickness map is never read.
-    const units = scenePBRMaxTextureUnits(gl), over = scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, hasLobes) - units;
-    if (units < 16 || over > (gl._gosxSpareThickness ? 2 : 1)) return raw.replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL 2"); // occlusion only
+    const over = scenePBRHDRIBLTextureMinimumWithLobes(hasDetail, hasLobes) - scenePBRMaxTextureUnits(gl);
+    if (over <= 0) return raw;
+    if (over > (gl._gosxSpareThickness ? 2 : 1)) return occlusionOnly();
     const shared = raw.replace("uniform sampler2D u_iblBRDFLUT;", "#define u_iblBRDFLUT u_envMap");
     return over > 1 ? shared.replace("uniform sampler2D u_thicknessMap;", "#define u_thicknessMap u_albedoMap") : shared;
   }
@@ -9342,7 +9345,7 @@
           if (uv1Want) setUV1Flags();
           directIndexCount = (cachedDirect.attributes.indices?.byteLength || 0) / Uint32Array.BYTES_PER_ELEMENT;
         }
-        var reflectedDirect = sceneWebGLObjectReflected(obj, directVertices); if (uv1Want) uv1Ext.bindColor?.(gl, currentProgram, obj);
+        var reflectedDirect = sceneWebGLObjectReflected(obj, directVertices); uv1Ext.bindColor?.(gl, currentProgram, obj);
         sceneWebGLDrawPBRMesh(gl, obj, mat, [reflectedDirect, directIndexCount, count]); sceneWebGLSafeResetVAO(gl);
         webglRenderTruthStats.meshDrawn += 1;
           if (frameRequest) frameRequest.record(obj.id);
@@ -10099,8 +10102,8 @@
     if (typeof sceneWebGLBindProgramUBOs === "function") sceneWebGLBindProgramUBOs(gl, program);
   }
   function sceneWebGLSafeBindDirectVAO(gl: WebGL2RenderingContext, program: WebGLProgram, obj: any, attribs: any, directMeshCache: WeakMap<object, any>): boolean {
-    //
-    return typeof sceneWebGLBindDirectVAO === "function" ? Boolean(sceneWebGLBindDirectVAO(gl, program, obj, attribs, directMeshCache)) : false;
+    // A world-baked record keeps the indexed mesh it was baked from; its VAO must not replace the baked streams.
+    return (obj.directVertices || !obj._worldBakedBounds) && typeof sceneWebGLBindDirectVAO === "function" ? Boolean(sceneWebGLBindDirectVAO(gl, program, obj, attribs, directMeshCache)) : false;
   }
   function sceneWebGLSafeResetVAO(gl: WebGL2RenderingContext): void {
     //

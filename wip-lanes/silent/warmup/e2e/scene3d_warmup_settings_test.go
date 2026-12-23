@@ -70,18 +70,21 @@ func (s *compileScene) load(t *testing.T) {
 	s.settle(t)
 }
 
-// settle waits until nothing new has compiled for a second and a half.
+// settle waits until nothing new has compiled for a second and a half of
+// drawing.
 func (s *compileScene) settle(t *testing.T) []string {
 	t.Helper()
 	var made []string
 	s.browser.eval(t, `(async () => {
 		const mount = document.getElementById("setting"), start = performance.now();
-		let count = -1, since = start;
+		let count = -1, since = start, frames = 0;
 		for (;;) {
 			const now = performance.now(), warm = mount.getAttribute("data-gosx-scene3d-shaders");
-			if (window.__compiled.length !== count) { count = window.__compiled.length; since = now; }
-			if (now - since > 1500 && warm !== "compiling" || now - start > 30000) return window.__compiled;
-			await new Promise((r) => setTimeout(r, 50));
+			if (window.__compiled.length !== count) { count = window.__compiled.length; since = now; frames = 0; }
+			// Frames too: a slow machine may not have drawn the change yet.
+			if (now - since > 1500 && frames > 10 && warm !== "compiling" || now - start > 45000) return window.__compiled;
+			await new Promise((r) => requestAnimationFrame(r));
+			frames++;
 		}
 	})()`, &made)
 	return made
@@ -165,6 +168,7 @@ func TestScene3DWarmupCounts(t *testing.T) {
 	post := func(name string, effect scene.PostEffect) warmCase {
 		return warmCase{name: name, effects: tone, warm: &scene.ShaderWarmup{PostEffectVariants: []scene.PostEffect{effect}}, later: warmScene(with(effect))}
 	}
+	agx := scene.Tonemap{Mode: scene.TonemapAgX, Exposure: 1}
 	cases := []warmCase{
 		{name: "lobe maps", warm: &scene.ShaderWarmup{Materials: []scene.WarmupMaterial{{Material: coat}}},
 			later: warmScene(nil, mesh("coat", -1.4, coat))},
@@ -180,7 +184,10 @@ func TestScene3DWarmupCounts(t *testing.T) {
 		post("smaa", scene.SMAA{}),
 		post("motion blur", scene.MotionBlur{}),
 		post("taa", scene.TAA{}),
-		post("grain", scene.Grain{}),
+		// AgX draws in the pass grain and haze share; a slow device sheds those
+		// two, so they cannot be counted on every machine.
+		{name: "agx", effects: tone, warm: &scene.ShaderWarmup{PostEffectVariants: []scene.PostEffect{agx}},
+			later: warmScene([]scene.PostEffect{agx})},
 		post("decals", floorDecals()),
 	}
 	// A decal added at run time draws only once its chunk is on the page, which
@@ -287,7 +294,9 @@ func TestScene3DPipelineIDBCache(t *testing.T) {
 				});
 				for (const start = performance.now();;) {
 					const records = await read();
-					if (records.length && JSON.stringify(records).includes(%q) || performance.now() - start > 20000) return records.length;
+					// The list of the set is written last.
+					const list = records.find((r) => r.key.startsWith("manifest:"));
+					if (list && JSON.stringify(list).includes(%q) || performance.now() - start > 20000) return records.length;
 					await new Promise((r) => setTimeout(r, 100));
 				}
 			})()`, want), &stored)

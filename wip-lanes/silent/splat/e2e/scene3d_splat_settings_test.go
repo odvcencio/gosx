@@ -146,6 +146,11 @@ func TestScene3DSplatSettings(t *testing.T) {
 		splat.ParentNode = "carrier"
 		return splatScene(splat, scene.Group{ID: "carrier", Position: scene.Vector3{Y: 0.2}, Rotation: scene.Euler{Z: math.Pi / 2}, Spin: scene.Euler{Y: scene.Zero}})
 	}
+	// A group that never moves.
+	placed := func(y float64, group scene.Group) scene.Props {
+		group.ID, group.Position.Y = "carrier", y
+		return splatScene(scene.SplatIR{ParentNode: "carrier"}, group)
+	}
 	carried := func(parent string) scene.Props {
 		return splatScene(scene.SplatIR{ParentNode: parent}, scene.Mesh{ID: "carrier", Geometry: scene.CubeGeometry{Size: 0.1}, Position: scene.Vector3{Y: 0.8}, Material: scene.FlatMaterial{Color: "#ffffff"}})
 	}
@@ -169,6 +174,10 @@ func TestScene3DSplatSettings(t *testing.T) {
 	}
 	area := func(factor float64) func(without, with image.Image) error {
 		return func(without, with image.Image) error {
+			// Three blobs cover well over this; a blank picture would pass any ratio.
+			if lit(without) < 500 {
+				return fmt.Errorf("the picture without the setting shows no blobs")
+			}
 			got := float64(lit(with)) / float64(lit(without))
 			if (factor > 1 && got < factor) || (factor < 1 && got > factor) {
 				return fmt.Errorf("the blobs cover %.2f times the pixels, want %.2f", got, factor)
@@ -181,9 +190,13 @@ func TestScene3DSplatSettings(t *testing.T) {
 	poster.FallbackPosterURL = posterURL()
 
 	runSettingCases(t, []settingCase{
+		// First, so that the browser has drawn a splat before a picture that
+		// several cases share is taken: nothing else says when one has loaded.
+		{name: "splat-draws", without: splatScene(missing), with: plain, check: splatShows(0, 1, 2)},
 		{name: "splat-opacity", without: plain, with: splatScene(scene.SplatIR{Opacity: 0.3}), check: all(at(splatLeft, 0, 45, 120), at(splatRight, 2, 55, 120))},
 		{name: "splat-opacity-zero", without: plain, with: splatScene(scene.SplatIR{Opacity: scene.Zero}), check: splatShows(-1, -1, -1)},
 		{name: "splat-tint", without: plain, with: splatScene(scene.SplatIR{Tint: "#0000ff"}), check: all(at(splatLeft, 0, 0, 40), at(splatCentre, 1, 0, 40), at(splatRight, 2, 180, 255))},
+		{name: "splat-tint-named", without: plain, with: splatScene(scene.SplatIR{Tint: "blue"}), check: all(at(splatLeft, 0, 0, 40), at(splatCentre, 1, 0, 40), at(splatRight, 2, 180, 255))},
 		{name: "splat-point-scale", without: plain, with: splatScene(scene.SplatIR{PointScale: 1.8}), check: area(1.8)},
 		{name: "splat-point-scale-small", without: plain, with: splatScene(scene.SplatIR{PointScale: 0.4}), check: area(0.5)},
 		{name: "splat-clip-min", without: plain, with: splatScene(scene.SplatIR{ClipMin: &[3]float64{-0.5, -1, -1}}), check: splatShows(-1, 1, 2)},
@@ -193,6 +206,7 @@ func TestScene3DSplatSettings(t *testing.T) {
 		{name: "splat-sh-all", without: splatScene(scene.SplatIR{Src: shiny, SHDegree: scene.SplatSHNone}), with: sh, check: all(at(splatCentre, 0, 150, 255), at(splatCentre, 1, 150, 255))},
 		// A quarter turn stands the row up: red below, blue above.
 		{name: "splat-parent-group", without: plain, with: turned(scene.SplatIR{}), check: all(at(image.Pt(160, 169), 0, 120, 255), at(image.Pt(160, 41), 2, 120, 255), splatShows(-1, 1, -1))},
+		{name: "splat-parent-static-group", without: plain, with: placed(0.2, scene.Group{Rotation: scene.Euler{Z: math.Pi / 2}}), check: all(at(image.Pt(160, 169), 0, 120, 255), at(image.Pt(160, 41), 2, 120, 255), splatShows(-1, 1, -1))},
 		{name: "splat-parent-mesh", without: carried(""), with: carried("carrier"), check: all(at(image.Pt(160, 68), 1, 120, 255), at(splatLeft, 0, 0, 40))},
 		{name: "splat-poster-on-failure", without: splatScene(missing), with: splatScene(poster), check: all(at(splatLeft, 0, 200, 255), at(splatLeft, 1, 0, 60), at(splatRight, 1, 200, 255), at(splatRight, 0, 0, 60))},
 		{name: "splat-poster-goes", without: plain, with: splatScene(scene.SplatIR{FallbackPosterURL: posterURL()}), check: splatShows(0, 1, 2)},
@@ -248,21 +262,41 @@ func TestScene3DSplatLiveSettings(t *testing.T) {
 				t.Fatalf("page errors: %v", errs)
 			}
 
+			// Moving a static parent moves the splat.
+			under := func(y float64) scene.Props {
+				return splatScene(scene.SplatIR{ParentNode: "carrier"}, scene.Group{ID: "carrier", Position: scene.Vector3{Y: y}})
+			}
+			studio.mount(t, under(0))
+			if picture, err = studio.settled(t, false, func(img image.Image) error { return splatShows(0, 1, 2)(nil, img) }); err != nil {
+				t.Fatal(err)
+			}
+			step("static-group", scene.DiffScene(under(0).SceneIR(), under(0.8).SceneIR(), scene.DiffOptions{}).Commands, splatShows(-1, -1, -1))
+
 			// A block of blobs standing on a floor, poked and left to come to rest.
 			var block []splatPoint
 			for i := range 27 {
 				block = append(block, splatPoint{at: scene.Vector3{X: float64(i%3)*0.5 - 0.5, Y: float64(i/3%3)*0.5 - 0.5, Z: float64(i/9)*0.5 - 0.5}, color: [3]float64{0.9, 0.7, 0.2}, radius: 0.1})
 			}
 			source := splatSource(block...)
-			poked := func(name string, config scene.SplatDeformConfig) image.Image {
+			blockOf := func(config scene.SplatDeformConfig) scene.SplatIR {
 				config.Enabled, config.FloorY = true, -0.6
-				studio.mount(t, splatScene(scene.SplatIR{Src: source, Deformable: &config}))
+				return scene.SplatIR{ID: "cloud", Src: source, Deformable: &config}
+			}
+			atRest := func(config scene.SplatDeformConfig) image.Image {
+				current = blockOf(config)
+				studio.mount(t, splatScene(current))
 				rest, err := studio.settled(t, false, func(image.Image) error { return nil })
 				if err != nil {
 					t.Fatal(err)
 				}
+				return rest
+			}
+			poke := func(name string, rest image.Image) image.Image {
 				return studio.run(t, "splat-poked-"+name, `window.__gosx_scene3d_splat_api.poke("setting", "cloud"), ""`,
 					func(img image.Image) error { return changesPixels(300, 8)(rest, img) })
+			}
+			poked := func(name string, config scene.SplatDeformConfig) image.Image {
+				return poke(name, atRest(config))
 			}
 			base := scene.SplatDeformConfig{YoungsModulus: 12000, Density: 600, PoissonRatio: 0.3}
 			soft := poked("base", base)
@@ -277,6 +311,24 @@ func TestScene3DSplatLiveSettings(t *testing.T) {
 					t.Errorf("%s changes %d pixels of the poked block, want at least 300", name, n)
 				}
 			}
+
+			// New material on a mounted splat acts as if it had mounted with it,
+			// and a splat that stops being deformable returns to its shape.
+			stiff := base
+			stiff.YoungsModulus = 4e5
+			rest := atRest(stiff)
+			unbent := func(_, with image.Image) error {
+				if n := differingPixels(rest, with, 8); n > 50 {
+					return fmt.Errorf("%d pixels differ from the block at rest", n)
+				}
+				return nil
+			}
+			picture = rest
+			step("softer", diff(blockOf(base)), unbent)
+			if n := differingPixels(soft, poke("softened", rest), 8); n > 300 {
+				t.Errorf("a block softened while mounted and one mounted soft differ in %d pixels", n)
+			}
+			step("rigid", diff(scene.SplatIR{ID: "cloud", Src: source}), unbent)
 		})
 	}
 }

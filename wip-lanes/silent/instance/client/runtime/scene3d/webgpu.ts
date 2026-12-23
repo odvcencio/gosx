@@ -3679,7 +3679,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var drawList = hasPBRData
       ? (preparedScene && preparedScene.pbrPasses ? preparedScene.pbrPasses : buildDrawList(bundle))
       : { opaque: [], alpha: [], additive: [] };
-    var thickLineRecord = hasWorldLines ? webGPUThickLineRecord(drawState, bundle, s.canvas.width / (s.canvas.clientWidth || s.canvas.width || 1)) : null;
+    var thickLineRecord = hasWorldLines ? webGPUThickLineRecord(drawState, bundle, s.canvas) : null;
     var worldLineEntries = hasWorldLines && !thickLineRecord ? webGPUWorldLinePasses(drawState, bundle) : [];
     var pointStats = webGPUPlannedPointStats(bundle, computeParticleRecords);
     var customMaterialStats = webGPUCustomMaterialStats(materials);

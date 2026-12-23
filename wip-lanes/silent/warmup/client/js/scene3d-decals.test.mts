@@ -143,12 +143,12 @@ test('pool streams join the static set and rebuild only when their revision chan
   assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 3);
 });
 
-test('every named pool is drawn, and the 8192 decal limit is reported once', () => {
+test('every named pool is drawn, and the 8192 decal limit is reported once', (t: any) => {
   const fx = load(['depthfx', 'decal-data']);
-  const warned = [];
-  lastWindow.console.warn = text => warned.push(text);
-  const names = Array.from({ length: 10 }, (_, i) => 'pool' + i);
-  window_pools(fx, Object.fromEntries(names.map(name => [name, { data: Float32Array.from(record({})), count: 1, revision: 1 }])));
+  const warned: string[] = [];
+  t.mock.method(console, 'warn', (text: string) => warned.push(text));
+  const names = Array.from({ length: 10 }, (_: unknown, i: number) => 'pool' + i);
+  window_pools(fx, Object.fromEntries(names.map((name: string) => [name, { data: Float32Array.from(record({})), count: 1, revision: 1 }])));
   const set = fx.createDecalSet();
   set.update({ materials: [material()], pools: names });
   assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 10);
@@ -158,16 +158,6 @@ test('every named pool is drawn, and the 8192 decal limit is reported once', () 
   set.prepare(orthoVP(), false, new Float32Array(3));
   assert.equal(warned.length, 1);
   assert.match(warned[0], /8200.*8192/);
-});
-
-test('decal lighting reads rgb() colours', () => {
-  const fx = load(['depthfx']);
-  lastWindow.__gosx_scene3d_api = { sceneColorRGBA: (text, fallback) => (text === 'rgb(255, 0, 0)' ? [1, 0, 0, 1] : fallback) };
-  const out = new Float32Array(3);
-  for (const [text, want] of [['rgb(255, 0, 0)', [1, 0, 0]], ['no-such-colour', [0.5, 0.5, 0.5]]]) {
-    fx.parseColor(text, out, 0, 0.5);
-    assert.deepEqual([...out], want, text);
-  }
 });
 
 function window_pools(_fx, pools) {

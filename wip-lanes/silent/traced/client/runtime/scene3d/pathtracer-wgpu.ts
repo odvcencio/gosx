@@ -350,7 +350,7 @@ interface PathTracerController {
     "    normalRough: vec4f,",    // xyz, roughness
     "    albedoMetal: vec4f,",    // rgb, metalness
     "    motionMat: vec4f,",      // mv.xy, bitcast<f32>(matIdx), transmission
-    "    lobeExtra: vec4f,",      // clearcoat, clearcoatRough, sheen, ior
+    "    aniso: vec4f,",          // anisotropy direction, strength
     "};",
     "struct PTPathState {",
     "    originT: vec4f,",
@@ -453,6 +453,19 @@ interface PathTracerController {
     "    let vis = 1.0 / ((1.0 + ptSheenLambda(NoV, alphaG) + ptSheenLambda(NoL, alphaG)) * max(4.0 * NoV * NoL, 0.0001));",
     "    return sheenCol * (D * vis);",
     "}",
+    // The anisotropy of the surface being shaded: direction and strength.
+    "var<private> ptAniso: vec4f;",
+    "fn ptAnisoGGX(N: vec3f, V: vec3f, L: vec3f, H: vec3f, rough: f32) -> f32 {",
+    "    let T = normalize(ptAniso.xyz - N * dot(N, ptAniso.xyz)); let B = cross(N, T);",
+    "    let a = rough * rough; let s = clamp(ptAniso.w, 0.0, 1.0);",
+    "    let at = max(mix(a, 1.0, s * s), 0.0016); let ab = max(a, 0.0016);",
+    "    let q = vec3f(dot(T, H) / at, dot(B, H) / ab, max(dot(N, H), 0.0));",
+    "    let q2 = max(dot(q, q), 1e-6);",
+    "    let NoV = max(dot(N, V), 0.0001); let NoL = max(dot(N, L), 0.0001);",
+    "    let lambdaV = NoL * length(vec3f(at * dot(T, V), ab * dot(B, V), NoV));",
+    "    let lambdaL = NoV * length(vec3f(at * dot(T, L), ab * dot(B, L), NoL));",
+    "    return 0.5 / max(lambdaV + lambdaL, 0.00001) / (PT_PI * at * ab * q2 * q2);",
+    "}",
     "fn ptEvalBSDF(mat: BVHMaterial, N: vec3f, V: vec3f, L: vec3f) -> vec3f {",
     "    let NoV = max(dot(N, V), 1e-4);",
     "    let NoL = max(dot(N, L), 0.0);",
@@ -469,7 +482,8 @@ interface PathTracerController {
     "    let F = ptFresnelSchlick(VoH, F0);",
     "    let D = ptDistGGX(N, H, rough);",
     "    let G = ptGeomSmith(NoV, NoL, rough);",
-    "    let spec = (D * G * F) / max(4.0 * NoV * NoL, 1e-4);",
+    "    var spec = (D * G * F) / max(4.0 * NoV * NoL, 1e-4);",
+    "    if (ptAniso.w > 0.0001) { spec = ptAnisoGGX(N, V, L, H, rough) * F; }",
     "    let kD = (vec3f(1.0) - F) * (1.0 - metal) * (1.0 - trans);",
     "    var brdf = kD * albedo * PT_INV_PI + spec;",
     "    let sheenCol = mat.sheenColorAniso.rgb;",
@@ -562,9 +576,20 @@ interface PathTracerController {
   const tracedWGSL = (binding: number): string => ((window as any).__gosx_scene3d_bvh_wgpu_api?.SCENE_WGSL || "") +
     `\n@group(1) @binding(${binding}) var<uniform> traced: GosxTraced;`;
 
+  const WGSL_PT_ANISO_FRAME = [
+    "fn ptAnisoFrame(mat: BVHMaterial, surf: BVHSurfaceSample) -> vec4f {",
+    "    let turn = floor(mat.sheenColorAniso.w / 4.0 + 0.5);",
+    "    let strength = mat.sheenColorAniso.w - 4.0 * turn;",
+    "    if (abs(strength) < 0.0001) { return vec4f(0.0); }",
+    "    let angle = turn / 1024.0 * 6.2831853 + select(0.0, 1.5707963, strength < 0.0);",
+    "    return vec4f(surf.tangent * cos(angle) + surf.bitangent * sin(angle), abs(strength));",
+    "}",
+  ].join("\n");
+
   const WGSL_PT_RAYGEN_PRIMARY = [
     buildBVHPrefixWGSL("indexed"),
     WGSL_PT_TYPES,
+    WGSL_PT_ANISO_FRAME,
     "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
     "@group(1) @binding(1) var<storage, read_write> gbuffer: array<PTGBuffer>;",
     "@group(1) @binding(2) var<storage, read_write> pathQueueA: PTWriteQueue;",
@@ -623,7 +648,7 @@ interface PathTracerController {
     "        vec4f(surf.normal, mat.pbrParams.x),",
     "        vec4f(mat.baseColorOpacity.rgb, mat.pbrParams.y),",
     "        vec4f(mv, bitcast<f32>(surf.materialIndex), mat.pbrParams.w),",
-    "        vec4f(mat.coatSheen.x, mat.coatSheen.y, mat.coatSheen.z, mat.pbrParams.z)",
+    "        ptAnisoFrame(mat, surf)",
     "    );",
     "    let emis = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
     "    textureStore(directTex, vec2i(gid.xy), vec4f(emis, 1.0));",
@@ -663,6 +688,7 @@ interface PathTracerController {
     "    if (gid.x >= w || gid.y >= h) { return; }",
     "    let pxIdx = gid.y * w + gid.x;",
     "    let gb = gbuffer[pxIdx];",
+    "    ptAniso = gb.aniso;",
     "    if (gb.worldPosDepth.w <= 0.0) {",
     "        diResOut[pxIdx] = PTDIReservoir(vec4f(0.0), vec4f(0.0));",
     "        return;",
@@ -720,6 +746,7 @@ interface PathTracerController {
     "    if (gid.x >= w || gid.y >= h) { return; }",
     "    let pxIdx = gid.y * w + gid.x;",
     "    let gb = gbuffer[pxIdx];",
+    "    ptAniso = gb.aniso;",
     "    let cur = curRes[pxIdx];",
     "    let dynMask = bitcast<u32>(ptParams.dynamicMeta.y);",
     "    let dynFlags = bitcast<u32>(ptParams.dynamicMeta.z);",
@@ -779,6 +806,7 @@ interface PathTracerController {
     "    if (gid.x >= w || gid.y >= h) { return; }",
     "    let pxIdx = gid.y * w + gid.x;",
     "    let gb = gbuffer[pxIdx];",
+    "    ptAniso = gb.aniso;",
     "    if (gb.worldPosDepth.w <= 0.0) {",
     "        outRes[pxIdx] = inRes[pxIdx];",
     "        return;",
@@ -859,6 +887,7 @@ interface PathTracerController {
     buildBVHPrefixWGSL("stackless"),
     WGSL_PT_TYPES,
     WGSL_PT_BSDF,
+    WGSL_PT_ANISO_FRAME,
     "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
     "@group(1) @binding(2) var<storage, read> pathQueueIn: PTReadQueue;",
     "@group(1) @binding(3) var<storage, read_write> pathQueueOut: PTWriteQueue;",
@@ -917,6 +946,7 @@ interface PathTracerController {
     "    }",
     "    let hitSurf = bvhSampleSurface(hit, samp.dir);",
     "    let hitMat = bvhMaterials[hitSurf.materialIndex];",
+    "    ptAniso = ptAnisoFrame(hitMat, hitSurf);",
     "    let hitPos = prevPos + samp.dir * hit.t;",
     "    var directAtHit = vec3f(0.0);",
     "    if (traced.count.x > 0u) {",

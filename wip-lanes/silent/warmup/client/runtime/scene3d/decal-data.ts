@@ -118,7 +118,7 @@
         stores.push(store);
         if (store && store.data) n += Math.min(store.count | 0, (store.data.length / REC) | 0);
       }
-      if (n > MAX_DECALS && !dropped) dropped = !console.warn("[gosx] decals: " + n + " over " + MAX_DECALS);
+      if (n > MAX_DECALS && !dropped) { dropped = true; console.warn("[gosx] decals: " + n + " over " + MAX_DECALS); }
       n = Math.min(n, MAX_DECALS);
       grow(n);
       let at = 0;

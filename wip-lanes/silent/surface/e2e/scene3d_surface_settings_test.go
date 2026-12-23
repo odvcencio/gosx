@@ -215,12 +215,18 @@ func TestScene3DSurfaceHTMLControls(t *testing.T) {
 			s.browser.waitFor(t, `document.querySelector('[data-gosx-scene-html-texture-mirror="true"]') !== null`, 20*time.Second, "the panel is drawn")
 			s.browser.eval(t, `(() => { const r = document.querySelector("canvas").getBoundingClientRect(); return { X: r.left + r.width / 2, Y: r.top + r.height / 2 }; })()`, &at)
 
-			var dbg string
-			time.Sleep(2 * time.Second)
-			s.browser.eval(t, `(() => { const e = document.elementFromPoint(`+fmt.Sprint(at.X)+`, `+fmt.Sprint(at.Y-16)+`); return [!!window.__gosx_scene3d_html_surface_api, Array.from(document.scripts, (x) => x.src.split("/").pop()).join(), e.tagName, e.id, document.querySelector("[data-gosx-scene-html]").outerHTML.slice(0, 1200)].join("\n"); })()`, &dbg)
-			t.Log(dbg, at, s.browser.Console())
-			s.browser.run(t, chromedp.MouseClickXY(at.X, at.Y-16))
-			s.browser.waitFor(t, `window.pressed === 1`, 5*time.Second, "a click on the drawn button presses it")
+			// A click before the renderer has the panel is lost, so try again.
+			pressed, clicks := 0, 0
+			for pressed == 0 && clicks < 20 {
+				s.browser.run(t, chromedp.MouseClickXY(at.X, at.Y-16))
+				time.Sleep(250 * time.Millisecond)
+				s.browser.eval(t, `window.pressed || 0`, &pressed)
+				clicks++
+			}
+			t.Logf("pressed %d after %d clicks", pressed, clicks)
+			if pressed != 1 {
+				t.Fatalf("a click on the drawn button presses it %d times", pressed)
+			}
 
 			listed := func() int {
 				n, _, _ := surfaceMatches(s.shoot(t), surfaceAll, func(r, g, b int) bool { return b > 150 && r < 90 && g < 90 })

@@ -6101,6 +6101,16 @@
     let hierarchy = null;
     if (hierarchyState && hierarchyState.groups && hierarchyState.groups.length) {
       hierarchy = sceneGroupMatrices(hierarchyState, timeSeconds);
+    }
+    let worldOrigin = null, sourceCamera = null;
+    const worldHost = environment && (environment.floatingOrigin || environment.worldStream || hierarchyState?._worldHosted) && window.__gosx_scene3d_world_host_api;
+    if (worldHost) {
+      // Before the groups place their records, so that a moved group places them.
+      const placed = worldHost.frame(hierarchyState, environment, camera, { objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats }, hierarchy);
+      ({ camera, environment, hierarchy, sourceCamera, origin: worldOrigin } = placed);
+      ({ objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats } = placed.lists);
+    }
+    if (hierarchy) {
       objects = sceneGroupRecords(objects, hierarchy, "matrix", Boolean(rendererCapabilities && rendererCapabilities.crowdBatches));
       points = sceneGroupRecords(points, hierarchy, "matrix");
       computeParticles = sceneGroupRecords(computeParticles, hierarchy, "matrix");
@@ -6108,14 +6118,6 @@
       sprites = sceneGroupRecords(sprites, hierarchy, "position");
       html = sceneGroupRecords(html, hierarchy, "position");
       lights = sceneGroupRecords(lights, hierarchy, "light");
-    }
-    let worldOrigin = null;
-    const worldHost = environment && (environment.floatingOrigin || environment.worldStream) && window.__gosx_scene3d_world_host_api;
-    if (worldHost) {
-      const placed = worldHost.frame(hierarchyState, environment, camera, { objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats }, hierarchy);
-      ({ camera, environment } = placed);
-      ({ objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats } = placed.lists);
-      worldOrigin = placed.origin;
     }
     sceneBeginWorldBakedGeometryCacheBundle();
     const resolvedEnvironment = sceneResolveLightingEnvironment(environment, Array.isArray(lights) && lights.length > 0);
@@ -6176,6 +6178,7 @@
       worldBakedMeshVertexCount: 0,
       objectCount: 0,
       worldOrigin,
+      sourceCamera, // the camera in world coordinates, under a floating origin
       // Fail closed: callers which do not identify a retained-capable
       // renderer receive a backend-neutral, fully baked bundle.
       retainedGeometryEnabled: Boolean(rendererCapabilities && rendererCapabilities.retainedGeometry === true),

@@ -1891,6 +1891,7 @@ function createSceneWebGPUWater(...args: any[]) {
     waterState.waterUniformScratchF[50] = Math.max(0.0001, Math.min(0.5, sceneNumber(entry && entry.dropEventRadius, sceneNumber(entry && entry.dropRadius, 0.03))));
     waterState.waterUniformScratchF[51] = Math.max(-1, Math.min(1, sceneNumber(entry && entry.dropEventStrength, sceneNumber(entry && entry.dropStrength, 0.01))));
     waterState.waterUniformScratchF[52] = Math.max(0, sceneNumber(system && system.seedSalt, 0));
+    waterState.waterUniformScratchU[53] = system?.surfaceResolution || resolution; // the drawn grid, not the simulated one
     sceneWaterWriteSurfaceUniforms(waterState.waterUniformScratchF, entry);
     sceneWaterWriteObjectSphereBuffer(system, objectState.spheres, waterState, device);
     return waterState.waterUniformScratch;

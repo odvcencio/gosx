@@ -52,6 +52,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    settings1: vec4f,", // x: maxSteps, y: binarySteps, z: edgeFade, w: texelX
   "    settings2: vec4f,", // x: texelY, y: hizMipCount, z: frameIndex, w: defaultRoughness
   "    settings3: vec4f,", // x: GGX cone bias, y: firefly luminance limit, z: variance clip sigma, w: reserved
+  "    view: mat4x4f,", // the normal target holds world normals
   "};",
   "@group(0) @binding(0) var inputTex: texture_2d<f32>;",
   "@group(0) @binding(1) var linearSamp: sampler;",
@@ -99,7 +100,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let dims = vec2i(textureDimensions(depthTex)); let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1));", "    let centerDepth = textureLoad(depthTex, px, 0); if (centerDepth >= 0.99999) { return vec4f(0.0); }",
   "    let nrD = vec2i(textureDimensions(normalRoughTex)); let nr = textureLoad(normalRoughTex, clamp(vec2i(uv * vec2f(nrD)), vec2i(0), nrD - vec2i(1)), 0); let surfRough = select(0.2, nr.a, params.settings2.w > 0.5); if (surfRough >= params.settings0.z) { return vec4f(0.0); }",
   "    let viewPos = ssrViewPos(uv, centerDepth);",
-  "    let depthNormal = ssrViewNormal(uv, px, dims, viewPos); let encodedNormal = nr.xyz * 2.0 - 1.0; let viewNormal = normalize(select(depthNormal, encodedNormal, params.settings2.w > 0.5 && length(nr.xyz) > 1e-4));",
+  "    let depthNormal = ssrViewNormal(uv, px, dims, viewPos); let encodedNormal = (params.view * vec4f(nr.xyz * 2.0 - 1.0, 0.0)).xyz; let viewNormal = normalize(select(depthNormal, encodedNormal, params.settings2.w > 0.5 && length(nr.xyz) > 1e-4));",
   "    let V = normalize(viewPos);",
   "    let R = normalize(reflect(V, viewNormal));",
   "    if (R.z >= 0.45) { return vec4f(0.0, 0.0, 0.0, 0.0); }",
@@ -262,7 +263,7 @@ function ssrEnsurePipelines(st: any, device: any, outputFormat: string, helpers:
   if (!st.traceLayout) {
     st.traceLayout = mkBGL("gosx-ssr-trace", F, [{ texture: { sampleType: "float" } }, { sampler: {} }, { texture: { sampleType: "depth" } }, { texture: { sampleType: "unfilterable-float" } }, { buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }]);
     st.tracePipeline = mkPipe("render", "gosx-ssr-trace", st.traceLayout, WGSL_SSR_FULLSCREEN_VERTEX + "\n" + WGSL_SSR_TRACE_FRAGMENT, "rgba16float");
-    st.paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 192, usage: UB });
+    st.paramBuffer = device.createBuffer({ label: "gosx-ssr-params", size: 256, usage: UB });
     st.fallbackNRTex = device.createTexture({ label: "gosx-ssr-fb-nr", size: [1, 1, 1], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING });
     st.fallbackNRView = st.fallbackNRTex.createView();
   }
@@ -303,7 +304,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, latestHiZFrame: null, disposed: false, bgs: {},
   };
   const projection = new Float32Array(16), inverseWork = new Float32Array(16);
-  const invProj = new Float32Array(16), traceParams = new Float32Array(48), resolveParams = new Float32Array(8);
+  const invProj = new Float32Array(16), traceParams = new Float32Array(64), resolveParams = new Float32Array(8);
   const fns = ssrCreateHelperFns(helpers);
   const requirePipeline = (p: any) => fns.require ? fns.require(p) : p;
 
@@ -362,6 +363,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       traceParams[41] = st.hizMipCount; traceParams[42] = st.frameCounter;
       traceParams[43] = o.normalRoughnessView ? 1.0 : 0.0;
       wgpuSSRPackQualityParams(traceParams, resolveParams, ef);
+      traceParams.set(o.viewMatrix || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 48);
       device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
       const tracePassPipeline = requirePipeline(st.tracePipeline);

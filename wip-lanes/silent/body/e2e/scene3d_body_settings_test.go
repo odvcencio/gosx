@@ -291,7 +291,6 @@ func drape(target scene.Mesh, body scene.Deformable, shapes []scene.Collider3D, 
 
 func TestScene3DBodyDeformables(t *testing.T) {
 	webgpu := []string{"webgpu"}
-	sheet := scene.Mesh{Geometry: scene.PlaneGeometry{Width: 3, Height: 3}, Position: scene.Vector3{Y: 1}}
 	flag := scene.Mesh{Geometry: scene.BoxGeometry{Width: 3, Height: 2.4, Depth: 0.02}, Position: scene.Vector3{Y: 0.5}}
 	corners := []int{0, 20, 420, 440}
 	stretchy := scene.DeformableMaterial{Density: 400, Mu: 60, Lambda: 60}
@@ -299,39 +298,113 @@ func TestScene3DBodyDeformables(t *testing.T) {
 	torn := held
 	torn.Material.FractureStretchThreshold = 1.35
 	floor := scene.Collider3D{Shape: "plane", Normal: scene.Vector3{Y: 1}, Distance: -1.5}
-	slab := scene.Collider3D{Shape: "box", Offset: scene.Vector3{Y: -0.6}, Width: 2.4, Height: 0.3, Depth: 4}
-	tilted := slab
-	tilted.Rotation = scene.Euler{Z: 0.6}
-	cloth := scene.Deformable{Material: scene.DeformableMaterial{Density: 200}}
 	ball := scene.Mesh{Geometry: scene.SphereGeometry{Radius: 1, Segments: 32}}
 	soft := scene.Deformable{Kind: scene.DeformableSoftBody, Material: scene.DeformableMaterial{Density: 20, Mu: 4000, Lambda: 8000}}
-	sea := func(p *scene.Props) { p.Environment.Ocean = &scene.Ocean{Level: -0.8, WaveHeight: 0.05} }
-	floating := scene.Deformable{OceanCoupling: 1, Material: scene.DeformableMaterial{Density: 200}}
 	runSettingCases(t, []settingCase{
-		{name: "tear", backends: webgpu, moving: true, without: drape(flag, held, nil, nil), with: drape(flag, torn, nil, nil), check: atMost(bodyRed, 0.85)},
-		{name: "collider-shapes", backends: webgpu, moving: true, without: drape(sheet, cloth, nil, nil), with: drape(sheet, cloth, []scene.Collider3D{slab}, nil), check: moreOf(bodyRed, 1500)},
-		{name: "collider-turn", backends: webgpu, moving: true, without: drape(sheet, cloth, []scene.Collider3D{slab, floor}, nil), with: drape(sheet, cloth, []scene.Collider3D{tilted, floor}, nil), check: leftHangsLower},
+		{name: "tear", backends: webgpu, moving: true, without: drape(flag, held, nil, nil), with: drape(flag, torn, nil, nil), check: inPieces},
 		{name: "soft-ball", backends: webgpu, moving: true, without: drape(scene.Mesh{Geometry: scene.CubeGeometry{Size: 2}}, soft, []scene.Collider3D{floor}, nil), with: drape(ball, soft, []scene.Collider3D{floor}, nil), check: atMost(bodyRed, 0.9)},
-		{name: "ocean", backends: webgpu, moving: true, without: drape(sheet, scene.Deformable{Material: floating.Material}, nil, sea), with: drape(sheet, floating, nil, sea), check: moreOf(bodyRed, 1500)},
 	})
 }
 
-// leftHangsLower wants the red cloth to reach 20 pixels further down on the
-// left than on the right, as it does over a slab that rises to the right.
-func leftHangsLower(_, with image.Image) error {
-	lowest := func(left, right int) int {
-		for y := settingHeight - 1; y >= 0; y-- {
-			if pixelsWhere(with, image.Rect(left, y, right, y+1), bodyRed) > 0 {
-				return y
+// inPieces wants a picture whose red runs are broken up: an intact sheet
+// crosses a row once, torn scraps cross it many times.
+func inPieces(_, with image.Image) error {
+	edges := 0
+	for y := 0; y < settingHeight; y++ {
+		was := false
+		for x := 0; x < settingWidth; x++ {
+			is := pixelsWhere(with, image.Rect(x, y, x+1, y+1), bodyRed) > 0
+			if is != was {
+				edges++
 			}
+			was = is
 		}
-		return -settingHeight
 	}
-	left, right := lowest(0, settingWidth/3+20), lowest(settingWidth*2/3-20, settingWidth*4/5)
-	if left < right+20 {
-		return fmt.Errorf("the cloth reaches row %d on the left and row %d on the right", left, right)
+	if edges < 800 {
+		return fmt.Errorf("the rows of the picture cross the sheet's edge %d times, want the 800 of a torn one", edges)
 	}
 	return nil
+}
+
+// lowestRed is the last row with red between two columns.
+func lowestRed(img image.Image, left, right int) int {
+	for y := settingHeight - 1; y >= 0; y-- {
+		if pixelsWhere(img, image.Rect(left, y, right, y+1), bodyRed) > 0 {
+			return y
+		}
+	}
+	return -1
+}
+
+// highestRed is the first row with red between two columns.
+func highestRed(img image.Image, left, right int) int {
+	for y := 0; y < settingHeight; y++ {
+		if pixelsWhere(img, image.Rect(left, y, right, y+1), bodyRed) > 0 {
+			return y
+		}
+	}
+	return settingHeight
+}
+
+// A sheet falls slowly, so these cases look after the same long wait. Its
+// colliders hold it where the scene declares them, and OceanCoupling keeps it
+// at the surface of a sea that it would otherwise sink through.
+func TestScene3DBodyFallingSheet(t *testing.T) {
+	s := openSettingStudio(t, "webgpu")
+	slab := scene.Collider3D{Shape: "box", Offset: scene.Vector3{Y: 0.6}, Width: 1.2, Height: 0.6, Depth: 4}
+	tilted := slab
+	tilted.Rotation = scene.Euler{Z: 0.6}
+	sea := func(p *scene.Props) { p.Environment.Ocean = &scene.Ocean{Level: 0.9, WaveHeight: 0.05} }
+	heavy := scene.DeformableMaterial{Density: 200}
+	// The centre of a sheet on the slab stays up while its sides droop.
+	droop := func(img image.Image) int {
+		return (lowestRed(img, 60, 110)+lowestRed(img, 210, 260))/2 - lowestRed(img, 145, 175)
+	}
+	for _, c := range []struct {
+		name   string
+		body   scene.Deformable
+		shapes []scene.Collider3D
+		change func(*scene.Props)
+		check  func(image.Image) error
+	}{
+		{name: "collider-box", shapes: []scene.Collider3D{slab}, check: func(img image.Image) error {
+			if d := droop(img); d < 8 {
+				return fmt.Errorf("the sides hang %d pixels below the centre, want at least 8", d)
+			}
+			return nil
+		}},
+		{name: "collider-turned", shapes: []scene.Collider3D{tilted}, check: func(img image.Image) error {
+			if ridge, side := highestRed(img, 165, 185), highestRed(img, 105, 125); ridge > side-10 {
+				return fmt.Errorf("the sheet reaches row %d right of the middle and row %d left of it, want a ridge on the right", ridge, side)
+			}
+			return nil
+		}},
+		{name: "ocean-float", body: scene.Deformable{OceanCoupling: 1, Material: heavy}, change: sea, check: func(img image.Image) error {
+			if n := pixelsWhere(img, img.Bounds(), bodyRed); n < 1500 {
+				return fmt.Errorf("%d red pixels: the sheet does not float", n)
+			}
+			return nil
+		}},
+		{name: "ocean-sink", body: scene.Deformable{Material: heavy}, change: sea, check: func(img image.Image) error {
+			if n := pixelsWhere(img, img.Bounds(), bodyRed); n > 700 {
+				return fmt.Errorf("%d red pixels: the uncoupled sheet has not sunk", n)
+			}
+			return nil
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sheet := scene.Mesh{Geometry: scene.PlaneGeometry{Width: 3, Height: 3}, Position: scene.Vector3{Y: 1}}
+			body := c.body
+			body.Solver.Iterations, body.Solver.Substeps = 12, 2
+			s.mount(t, drape(sheet, body, c.shapes, c.change))
+			time.Sleep(10 * time.Second)
+			img := s.shoot(t)
+			s.keep(t, c.name, img)
+			if err := c.check(img); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 }
 
 // A cleared history and a shrinking step scale both take the built-in

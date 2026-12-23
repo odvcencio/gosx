@@ -115,7 +115,7 @@
         if (item.binding.target === "camera") {
           const field = motionSceneCameraProperty.call(null, item.binding.property);
           // The binding is in world units; the bundle's camera is relative to the floating origin.
-          if (field) { if (!bundle.camera) bundle.camera = {}; bundle.camera[field] = item.value - (bundle.worldOrigin?.[field] || 0); cameraOverride = true; }
+          if (field) { if (!bundle.camera) bundle.camera = {}; bundle.camera[field] = item.value - (bundle.worldOrigin?.[field] || 0); if (bundle.sourceCamera) bundle.sourceCamera[field] = item.value; cameraOverride = true; }
         } else {
           const apply = window.__gosx.motion._sceneBinding;
           if (apply) apply(bundle, item.binding, item.value, materials);
@@ -127,8 +127,7 @@
         }
       }
     }
-    const origin = bundle.worldOrigin, camera = bundle.camera;
-    if (cameraOverride) applySceneControlsCamera(controls, origin ? Object.assign({}, camera, { x: camera.x + origin.x, y: camera.y + origin.y, z: camera.z + origin.z }) : camera);
+    if (cameraOverride) applySceneControlsCamera(controls, bundle.sourceCamera || bundle.camera);
   }
 
   function attachSceneMotionBridge() {

@@ -228,3 +228,13 @@ test("a warmed post pass is the one the first slot of its device receives", () =
   api.effect(kinds, state, { kind: "unknown" });
   assert.equal(made, 1, "a live or unknown effect is left alone");
 });
+
+test("decal lighting reads rgb() colours", () => {
+  const sandbox: any = { console, __gosx_scene3d_api: { sceneColorRGBA: (text: string, fallback: number[]) => (text === "rgb(255, 0, 0)" ? [1, 0, 0, 1] : fallback) } };
+  runScript("client/runtime/scene3d/depthfx.ts", sandbox);
+  for (const [text, want] of [["rgb(255, 0, 0)", [1, 0, 0]], ["no-such-colour", [0.5, 0.5, 0.5]]] as [string, number[]][]) {
+    const out = new Float32Array(3);
+    sandbox.__gosx_scene3d_depthfx_api.parseColor(text, out, 0, 0.5);
+    assert.deepEqual([...out], want, text);
+  }
+});

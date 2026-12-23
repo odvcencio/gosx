@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript");
 
 const ROOT = path.join(__dirname, "../..");
+const PASSES = "client/runtime/scene3d/webgpu-passes.ts";
 
 function transpile(relPath) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
@@ -336,7 +337,7 @@ test("3b. Shadow alpha-cutout cache: per-device buffers, dirty-only writes, plac
     wgpuMaterialSampler() { return samp; },
     destroyRendererGPUResource(r: DestroyableMock | null | undefined) { r?.destroy?.(); },
   });
-  vm.runInContext(transpile("client/runtime/scene3d/webgpu-passes.ts"), ctx);
+  vm.runInContext(transpile(PASSES), ctx);
   type ShadowRuntimeCtx = typeof ctx & {
     wgpuShadowAlphaCutoutBindGroup(drawState: unknown, device: ShadowDeviceMock, mat: ShadowMaterialMock, opacity: number): unknown;
     wgpuDisposeShadowAlphaCutoutCache(gpuRes: unknown): void;
@@ -565,4 +566,38 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
   assert.deepEqual(budget14.shadows, [9]);
   assert.ok(budget14.ibl);
   assert.equal(budget14.detailAtlas, 13);
+});
+
+test("skinned and morphed casters cut their shadows by the material's alpha cutoff", () => {
+  const source = fs.readFileSync(path.join(ROOT, PASSES), "utf8");
+  const start = source.indexOf("  function drawSharedBufferShadowCaster(");
+  const body = ts.transpileModule(source.slice(start, source.indexOf("\n  }\n", start) + 4), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const cases = [
+    { name: "skinned cutout", skinned: true, cutoff: 0.5, want: "cutout" },
+    { name: "morphed cutout", skinned: false, cutoff: 0.5, want: "cutout" },
+    { name: "skinned solid", skinned: true, cutoff: 0, want: "static" },
+    { name: "morphed solid", skinned: false, cutoff: 0, want: "static" },
+  ];
+  for (const want of cases) {
+    let drawn = "";
+    const context = vm.createContext({
+      webGPUObjectIsSkinned: () => want.skinned,
+      webGPUObjectComputedMorphDrawRecord: () => ({ positionBuffer: {} }),
+      sceneNumber: (value: unknown, fallback: number) => typeof value === "number" ? value : fallback,
+      wgpuShadowMaterialAlphaCutoff: (material: { alphaCutoff: number }) => material.alphaCutoff,
+      webGPUBindPBRObjectAttribute: () => true,
+      getShadowAlphaCutoutPipeline: () => "cutout",
+      wgpuShadowAlphaCutoutBindGroup: () => ({}),
+      bindShadowCasterPipeline: (...args: unknown[]) => { drawn = args[5] as string; },
+      webGPUBindComputedMorphBuffer: () => true,
+      webGPUBindRetainedMeshIndexBuffer: () => 0,
+      wgpuRequirePipeline: (pipeline: unknown) => pipeline,
+    });
+    const draw = vm.runInContext(body + "\ndrawSharedBufferShadowCaster", context);
+    const pass = { setPipeline: (pipeline: string) => { drawn = pipeline; }, setBindGroup() {}, setVertexBuffer() {}, draw() {} };
+    const object = { materialIndex: 0, vertexCount: 3, _gosxWGPUElioSkinOutputBuffer: {} };
+    const state = { pbrBuffers: {}, materials: [{ alphaCutoff: want.cutoff }] };
+    assert.equal(draw({ gpuRes: {} }, {}, pass, {}, 0, "static", state, object), 1, want.name);
+    assert.equal(drawn, want.want, want.name);
+  }
 });

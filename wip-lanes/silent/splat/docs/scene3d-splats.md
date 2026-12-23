@@ -51,7 +51,7 @@ scene.Props{
 - `ClipMin`, `ClipMax`: the box of the points that are drawn, in the file's coordinates after `UpAxis` is applied and before the transform. Points outside it are not drawn.
 - `X`, `Y`, `Z`, `RotationX`, `RotationY`, `RotationZ`, `ScaleX`, `ScaleY`, `ScaleZ`, `Visible`: scene transform and visibility, diffed incrementally by `scene.DiffScene` (`SetTransformCommand`) without reloading the point cloud when only transforms change.
 - `ParentNode`: the ID of a group, a model or a mesh. The splat is placed relative to that node and follows its movement every frame. A name that matches nothing is reported once in the browser console.
-- `FallbackPosterURL`: an image that covers the scene until the first frame that draws the splat. It stays if the splat cannot be loaded or the browser can draw neither WebGPU nor WebGL2. Only splats that the scene mounts with show a poster.
+- `FallbackPosterURL`: an image that covers the scene until the first frame that draws the splat, or until the splat is removed or hidden. It stays if the splat cannot be loaded or the browser can draw neither WebGPU nor WebGL2. Only splats that the scene mounts with show a poster.
 
 ### Live commands
 

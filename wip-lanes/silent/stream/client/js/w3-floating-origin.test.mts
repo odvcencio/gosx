@@ -619,38 +619,92 @@ test("cell packing enforces signed 32-bit bounds before serialization", () => {
   }
 });
 
-test("the world host draws every kind of record relative to the floating origin", () => {
+function loadWorldHost(): any {
   const sandbox: any = loadWave3WorldContext();
   const source = ts.transpileModule(readScene3dFile("world-host.ts"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
   vm.runInContext(source, sandbox, { filename: "world-host.ts" });
   sandbox.__gosx_scene3d_api = { sceneRenderCamera: (camera: object) => ({ ...camera }) };
+  return sandbox.__gosx_scene3d_world_host_api;
+}
 
-  const far = 2 ** 23;
-  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
-  const group = [...identity, far, 0, 0, 1];
-  const cases: Array<{ name: string; record: any; at: (r: any) => number }> = [
+const originFar = 2 ** 23;
+const rebasing = { floatingOrigin: { enabled: true } };
+const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+test("the world host draws every kind of record relative to the floating origin", () => {
+  const api = loadWorldHost();
+  const far = originFar;
+  const cases: Array<{ name: string; record: any; at: (r: any) => number; local?: number }> = [
     { name: "position", record: { x: far + 0.25 }, at: (r) => r.x },
     { name: "parent matrix", record: { parentMatrix: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r.parentMatrix[12] },
     { name: "instances", record: { transforms: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r._cachedTransforms[12] },
     { name: "LOD centre", record: { x: far + 0.25, _lodAt: [far + 0.25, 0, 0] }, at: (r) => r._lodAt[0] },
-    { name: "inside a group", record: { x: 0.25, parentNode: "g" }, at: (r) => r.x },
+    { name: "inside a group", record: { x: 0.25, parentNode: "g" }, at: (r) => r.x, local: 0.25 },
+    { name: "under an object", record: { x: 0.25, parentNode: "position" }, at: (r) => r.x, local: 0.25 },
+    { name: "under no known parent", record: { x: far + 0.25, parentNode: "gone" }, at: (r) => r.x },
   ];
-  const hierarchy = new Map([["g", [...group]]]);
-  const placed = sandbox.__gosx_scene3d_world_host_api.frame(
-    {},
-    { floatingOrigin: { enabled: true } },
-    { x: far, y: 0, z: 0 },
-    { objects: cases.map((c) => c.record) },
-    hierarchy,
-  );
+  cases[0].record.id = "position";
+  const hierarchy = new Map([["g", [...identity, far, 0, 0, 1]]]);
+  const placed = api.frame({}, rebasing, { x: far, y: 0, z: 0 }, { objects: cases.map((c) => c.record) }, hierarchy);
   assert.ok(Math.abs(placed.origin.x - far) <= 512, "the origin follows the camera");
   const local = far - placed.origin.x;
   assert.equal(placed.camera.x, local);
-  assert.equal(hierarchy.get("g")![12], local, "the group moves, so its members need not");
+  assert.equal(placed.sourceCamera.x, far, "the page's camera stays in world coordinates");
+  assert.equal(placed.hierarchy.get("g")[12], local, "the group moves, so its members need not");
+  assert.equal(hierarchy.get("g")![12], far, "the hierarchy's own matrix is untouched");
   cases.forEach((c, i) => {
-    assert.equal(c.at(placed.lists.objects[i]), c.name === "inside a group" ? 0.25 : local + 0.25, c.name);
+    assert.equal(c.at(placed.lists.objects[i]), c.local ?? local + 0.25, c.name);
   });
   assert.equal(cases[0].record.x, far + 0.25, "the scene's own record keeps world coordinates");
+});
+
+test("a rebased record keeps its view, and the view keeps what still holds", () => {
+  const api = loadWorldHost();
+  const state = {};
+  const record: any = { positions: [0, 0, 0], sizes: [1], x: originFar };
+  const at = (x: number) => api.frame(state, rebasing, { x, y: 0, z: 0 }, { points: [record] }, null).lists.points[0];
+  const view = at(originFar);
+  // What a renderer keeps on the record it draws.
+  view._gosxWGPUPointsParticleVertexBuffer = "buffer";
+  view._cachedPos = "positions";
+  view._cachedSizes = "sizes";
+
+  assert.equal(at(originFar + 4096), view, "an origin shift keeps the view, and so its GPU buffers");
+  assert.equal(view._gosxWGPUPointsParticleVertexBuffer, "buffer");
+  assert.equal(view._cachedPos, "positions");
+
+  record.positions = [1, 1, 1];
+  at(originFar + 4096);
+  assert.equal(view._cachedPos, undefined, "new positions drop what was built from the old ones");
+  assert.equal(view._cachedSizes, "sizes");
+
+  record.extra = 1;
+  at(originFar + 4096);
+  delete record.extra;
+  at(originFar + 4096);
+  assert.equal("extra" in view, false, "what the record dropped is dropped");
+});
+
+test("ribbons are moved by the renderer, by the offset the host gives them", () => {
+  const api = loadWorldHost();
+  const state = {}, ribbon = { id: "trail", rev: 1 };
+  const { origin } = api.frame(state, rebasing, { x: originFar, y: 0, z: 0 }, {}, null);
+  const [view] = api.ribbons(state, [ribbon], origin);
+  assert.deepEqual([...view.offset], [-origin.x, -origin.y, -origin.z]);
+  assert.equal(view.rev, 1);
+  assert.equal("offset" in ribbon, false);
+});
+
+test("the world host runs until a turned-off setting has left nothing behind", () => {
+  const api = loadWorldHost();
+  const removed: string[] = [];
+  const state: any = { _modelStatusMount: { setAttribute() {}, removeAttribute: (name: string) => removed.push(name) } };
+  api.frame(state, rebasing, { x: originFar, y: 0, z: 0 }, {}, null);
+  assert.equal(state._worldHosted, true);
+  const placed = api.frame(state, { floatingOrigin: null }, { x: originFar, y: 0, z: 0 }, {}, null);
+  assert.equal(placed.origin, null);
+  assert.equal(state._worldHosted, false);
+  assert.deepEqual(removed, ["data-gosx-scene3d-floating-origin"]);
 });

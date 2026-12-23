@@ -1739,17 +1739,17 @@ test("P7 sceneGizmoTargetAnchor: falls back to vertex bounding-box center for wo
 // === P5 cursorOutputSignal: normalized pointer published into signal ===
 test("gizmo drags use the helpers' size and mode and the anchor's turned axes", () => {
   const { stripTypeScriptTypes } = require("node:module");
-  const slice = (file, from, to) => {
-    const source = fs.readFileSync(__dirname + "/bootstrap-src/" + file, "utf8");
+  const slice = (file: string, from: string, to: string) => {
+    const source = fs.readFileSync(path.join(__dirname, "bootstrap-src", file), "utf8");
     return stripTypeScriptTypes(source.slice(source.indexOf("function " + from), source.indexOf("function " + to)), { mode: "strip" });
   };
   const listeners: any = {};
   const context: any = {
-    document: { addEventListener: (type, fn) => { listeners["document " + type] = fn; }, removeEventListener() {} },
-    sceneNumber: (value, fallback) => typeof value === "number" && Number.isFinite(value) ? value : fallback,
+    document: { addEventListener: (type: string, fn: any) => { listeners["document " + type] = fn; }, removeEventListener() {} },
+    sceneNumber: (value: unknown, fallback: number) => typeof value === "number" && Number.isFinite(value) ? value : fallback,
     sceneDragViewportMetrics: () => ({ width: 720, height: 420 }),
     // A camera 6 units up the z axis with a 60 degree view.
-    sceneScreenToRay: (x, y) => {
+    sceneScreenToRay: (x: number, y: number) => {
       const half = Math.tan(Math.PI / 6), dir = { x: (x - 360) / 210 * half, y: (210 - y) / 210 * half, z: -1 };
       const length = Math.hypot(dir.x, dir.y, dir.z);
       return { origin: { x: 0, y: 0, z: 6 }, dir: { x: dir.x / length, y: dir.y / length, z: dir.z / length } };
@@ -1766,15 +1766,15 @@ test("gizmo drags use the helpers' size and mode and the anchor's turned axes", 
   assert.deepEqual({ ...form }, { mode: "scale", size: 3 });
 
   const canvas = {
-    addEventListener(type, fn) { listeners[type] = fn; }, removeEventListener() {},
+    addEventListener(type: string, fn: any) { listeners[type] = fn; }, removeEventListener() {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 720, height: 420 }),
   };
   const payloads: any[] = [];
   const anchor = { x: 0, y: 0, z: 0, rotationZ: Math.PI / 2 };
   context.setupSceneGizmoDragInteractions(canvas, {}, null, () => ({ camera: {} }),
-    () => ({ targetID: "a", mode: "translate", anchor, size: 3 }), (payload) => payloads.push(payload));
+    () => ({ targetID: "a", mode: "translate", anchor, size: 3 }), (payload: any) => payloads.push(payload));
   // 2.5 units up the turned x axis: outside a reach of 1.25.
-  const event = (y) => ({ button: 0, pointerId: 1, clientX: 360, clientY: y, preventDefault() {} });
+  const event = (y: number) => ({ button: 0, pointerId: 1, clientX: 360, clientY: y, preventDefault() {} });
   listeners.pointerdown(event(58));
   listeners["document pointermove"](event(20));
   assert.equal(payloads.length, 2, "the drag starts and moves");

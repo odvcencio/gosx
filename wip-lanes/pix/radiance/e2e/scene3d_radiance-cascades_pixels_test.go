@@ -3,11 +3,16 @@
 package e2e
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"math"
 	"testing"
 
+	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -277,6 +282,132 @@ func glowMesh(id string, x float64, color string, emissive float64, geometry sce
 		Material: scene.StandardMaterial{Color: color, Roughness: 0.6, Emissive: emissive}}
 }
 
+// emissiveMesh shows exactly the given linear colour.
+func emissiveMesh(id string, x, z float64, color [3]float64, geometry scene.Geometry) scene.Mesh {
+	return scene.Mesh{ID: id, Position: scene.Vector3{X: x, Z: z}, Geometry: geometry,
+		Material: scene.StandardMaterial{Color: "#000000", Roughness: 1, Emissive: 1, EmissiveColor: &color}}
+}
+
+// linearProbe copies the linear scene colour just before and just after the
+// cascades are added, in the same frame.
+const linearProbe = recordWGPUErrors + `
+(() => {
+	let api;
+	Object.defineProperty(window, "__gosx_scene3d_radiance_cascades_api", { configurable: true, get() { return api; }, set(v) {
+		api = { ...v, createRadianceCascadesController(device, options) {
+			const controller = v.createRadianceCascadesController(device, options);
+			const { width, height } = controller.getConfig(), composite = controller.composite, size = width * height * 16;
+			const pipeline = device.createComputePipeline({ layout: "auto", compute: { entryPoint: "main", module: device.createShaderModule({ code:
+				"@group(0) @binding(0) var t: texture_2d<f32>; @group(0) @binding(1) var<storage, read_write> o: array<vec4f>; @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) g: vec3u) { let s = textureDimensions(t); if (any(g.xy >= s)) { return; } o[g.y * s.x + g.x] = textureLoad(t, vec2i(g.xy), 0); }" }) } });
+			const buffers = [device.createBuffer({ size, usage: 0x80 | 4 }), device.createBuffer({ size, usage: 0x80 | 4 })];
+			const grab = (encoder, view, buffer) => {
+				const pass = encoder.beginComputePass({ label: "linear-probe" });
+				pass.setPipeline(pipeline);
+				pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: view }, { binding: 1, resource: { buffer } }] }));
+				pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+				pass.end();
+			};
+			controller.composite = (encoder, view) => {
+				grab(encoder, view, buffers[0]);
+				const lit = composite(encoder, view);
+				if (lit) grab(encoder, lit, buffers[1]);
+				window.__linear = { device, size, buffers };
+				return lit;
+			};
+			return controller;
+		} };
+	} });
+	window.__linearRead = async (which) => {
+		const { device, size, buffers } = window.__linear, copy = device.createBuffer({ size, usage: 1 | 8 }), encoder = device.createCommandEncoder();
+		encoder.copyBufferToBuffer(buffers[which], 0, copy, 0, size);
+		device.queue.submit([encoder.finish()]);
+		await copy.mapAsync(1);
+		const bytes = new Uint8Array(copy.getMappedRange());
+		let text = "";
+		for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+		copy.unmap();
+		return btoa(text);
+	};
+})();
+`
+
+// linearLight renders a scene with the cascades and returns, for a point
+// relative to the middle, the red they add per unit of red already there.
+// Tone mapping hides such shares, so this reads the picture before it.
+func linearLight(t *testing.T, root string, meshes ...scene.Mesh) func(dx, dy int) float64 {
+	t.Helper()
+	const width, height = 320, 240
+	props := glowScene(t, map[string]any{"enabled": true, "cascadeCount": 6}, meshes...)
+	// Only the glow of each mesh, the grey wall's included.
+	_, environment := lazySceneEnvironment(t, props)
+	environment["ambientIntensity"] = 0
+	browser := renderUpgradeBrowser(t, "webgpu", width, height, linearProbe)
+	if err := chromedp.Run(browser.ctx, chromedp.EmulateViewport(width+80, height+80)); err != nil {
+		t.Fatal(err)
+	}
+	browser.navigate(t, renderUpgradeServer(t, root, renderUpgradePage(t, "feature-shot", width, height, props))+"/")
+	requirePass(t, browser, "radiance-cascades-composite-pass")
+	var frames [2][]float32
+	for which := range frames {
+		var text string
+		browser.eval(t, fmt.Sprintf(`window.__linearRead(%d)`, which), &text)
+		data, err := base64.StdEncoding.DecodeString(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frames[which] = make([]float32, len(data)/4)
+		if err := binary.Read(bytes.NewReader(data), binary.LittleEndian, frames[which]); err != nil || len(frames[which]) != width*height*4 {
+			t.Fatalf("read %d values of the picture: %v", len(frames[which]), err)
+		}
+	}
+	var errs []string
+	browser.eval(t, `window.__wgpuErrors || []`, &errs)
+	if len(errs) > 0 || len(browser.PageErrors()) > 0 {
+		t.Fatalf("validation=%v pageErrors=%v", errs, browser.PageErrors())
+	}
+	return func(dx, dy int) float64 {
+		i := ((height/2+dy)*width + width/2 + dx) * 4
+		before := float64(frames[0][i])
+		return (float64(frames[1][i]) - before) / math.Min(1, math.Max(1e-6, before))
+	}
+}
+
+// A lit wall or a wide faint panel dims the light of a lamp once, by the same
+// share at every distance: it does not pile up with the length of a ray.
+func TestScene3DRadianceCascadesDimOncePixels(t *testing.T) {
+	root := e2eRepoRoot(t)
+	wall := func(level float64) scene.Mesh {
+		return emissiveMesh("glow-wall", 0, -0.8, [3]float64{level, level, level}, scene.BoxGeometry{Width: 16, Height: 11, Depth: 0.1})
+	}
+	lamp := emissiveMesh("lamp", 0, 0, [3]float64{5, 4, 3}, scene.SphereGeometry{Radius: 0.47, Segments: 48})
+	// 0.70 is 0.2 above the 0.5 where bright begins, so it covers 0.4 of a ray.
+	const level, share = 0.7, 0.6
+	panel := emissiveMesh("panel", 1.4, -0.4, [3]float64{level, level, level}, scene.BoxGeometry{Width: 1.2, Height: 8, Depth: 0.1})
+	dim := wall(0.3)
+	open, openAlone := linearLight(t, root, dim, lamp), linearLight(t, root, dim)
+	for _, c := range []struct {
+		name          string
+		with, without func(dx, dy int) float64
+		at            []int
+	}{
+		// The panel reaches from 21 to 52 px right of the middle of the lamp.
+		{"wide faint panel", linearLight(t, root, dim, panel, lamp), linearLight(t, root, dim, panel), []int{58, 68, 80, 96, 112}},
+		{"lit wall", linearLight(t, root, wall(level), lamp), linearLight(t, root, wall(level)), []int{16, 24, 32, 44, 58, 70, 96}},
+	} {
+		for _, x := range c.at {
+			var want, got float64
+			for y := -4; y <= 4; y++ {
+				want += (open(x, y) - openAlone(x, y)) / 9
+				got += (c.with(x, y) - c.without(x, y)) / 9
+			}
+			t.Logf("%s, %d px from the lamp: %.3f of the lamp's %.3f passes (share %.2f)", c.name, x, got, want, got/want)
+			if want < 0.01 || math.Abs(got/want-share) > 0.1 {
+				t.Errorf("%s, %d px from the lamp: share %.2f of %.3f; want %.2f within 0.1", c.name, x, got/want, want, share)
+			}
+		}
+	}
+}
+
 // The light around a bright object falls off smoothly, with no rings, tiles or
 // rosettes, and stops at what stands in its way.
 func TestScene3DRadianceCascadesFalloffPixels(t *testing.T) {
@@ -327,12 +458,28 @@ func TestScene3DRadianceCascadesFalloffPixels(t *testing.T) {
 		// A glowing cyan bar right of the warm lamp hides it from what is behind.
 		added := addedRed(t, root, "bar", far, sphere,
 			glowMesh("bar", 1.2, "#40c0ff", 2, scene.BoxGeometry{Width: 0.15, Height: 3, Depth: 0.15}))
-		behind, open := added(50, 0), added(-50, 0)
-		t.Logf("added red 50 px from the lamp: %.1f behind the bar, %.1f on the open side", behind, open)
-		if open < 10 || behind > open/2 {
-			t.Errorf("the bar must block the lamp: %.1f behind it, %.1f on the open side", behind, open)
+		// The bar is 31 px from the lamp; it must hide the lamp at every distance past it.
+		for _, x := range []float64{40, 50, 70, 100} {
+			behind, open := added(x, 0), added(-x, 0)
+			t.Logf("added red %.0f px from the lamp: %.1f behind the bar, %.1f on the open side", x, behind, open)
+			if open < 6 || behind > open/2 {
+				t.Errorf("the bar must block the lamp %.0f px away: %.1f behind it, %.1f on the open side", x, behind, open)
+			}
 		}
 	})
+	for _, rim := range []struct {
+		name  string
+		color [3]float64
+	}{{"full", [3]float64{1.4, 1.2, 0.9}}, {"partial", [3]float64{0.8, 0.7, 0.55}}} {
+		// A bulb inside a shade: the lamp is brighter in its middle than at
+		// its rim, and the light around it must still only fall off.
+		t.Run("two-tone-"+rim.name+"-rim", func(t *testing.T) {
+			shade := emissiveMesh("shade", 0, 0, rim.color, scene.SphereGeometry{Radius: 0.9, Segments: 64})
+			bulb := emissiveMesh("bulb", 0, 1.2, [3]float64{9, 8, 6}, scene.SphereGeometry{Radius: 0.35, Segments: 48})
+			// The shade is 23 px in radius here and the light reaches 40 px.
+			checkFalloff(t, addedRed(t, root, "two-tone-"+rim.name, map[string]any{"enabled": true}, shade, bulb), 26, 80, true)
+		})
+	}
 	t.Run("faint-strip", func(t *testing.T) {
 		// A barely glowing strip between the lamp and what is past it covers
 		// only a little, so it must dim the lamp's light, not end it.

@@ -252,6 +252,42 @@ func seenFrom(at scene.Vector3, nodes ...scene.Node) scene.Props {
 	return p
 }
 
+// grouped holds nodes in a group that spins too slowly to see, so that the
+// browser keeps the group instead of Go folding it into its children.
+func grouped(at scene.Vector3, nodes ...scene.Node) scene.Group {
+	return scene.Group{ID: "place", Position: at, Spin: scene.Euler{Y: 1e-9}, Children: nodes}
+}
+
+// lampAt is a ball lit by an orange point light beside it, seen from 4 units.
+func lampAt(at scene.Vector3, inGroup bool, config func(*scene.Environment)) scene.Props {
+	ball := scene.Mesh{ID: "ball", Geometry: scene.SphereGeometry{Radius: 1, Segments: 32},
+		Material: scene.StandardMaterial{Color: "#d0d0d0", Roughness: 0.8}, Position: at}
+	lamp := scene.PointLight{ID: "lamp", Color: "#ff8020", Intensity: 12, Range: 20}
+	var light scene.Node
+	if inGroup {
+		lamp.Position = scene.Vector3{X: 2, Y: 1, Z: 1}
+		light = grouped(at, lamp)
+	} else {
+		lamp.Position = scene.Vector3{X: at.X + 2, Y: at.Y + 1, Z: at.Z + 1}
+		light = lamp
+	}
+	p := streamScene(config, ball, light)
+	p.Environment.AmbientIntensity = 0.15
+	p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{X: at.X, Y: at.Y, Z: at.Z + 4}, FOV: 50, Near: 0.1, Far: 50}
+	return p
+}
+
+// trail is a mark and a ribbon that falls from left to right, seen from 6 units.
+func trail(at scene.Vector3, config func(*scene.Environment)) scene.Props {
+	ribbon := scene.Ribbon{ID: "trail", HeadWidth: 0.5, TailWidth: 0.1, TailAlpha: 0.6, Color: "#40c0ff"}
+	for i := range 6 {
+		ribbon.Points = append(ribbon.Points, scene.Vector3{X: at.X + float64(i) - 2.5, Y: at.Y + 1 - 0.4*float64(i), Z: at.Z})
+	}
+	p := streamScene(config, solid("mark", "#ffffff", 0.5, scene.Vector3{X: at.X - 2, Y: at.Y - 1.5, Z: at.Z}), ribbon)
+	p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{X: at.X, Y: at.Y, Z: at.Z + 6}, FOV: 50, Near: 0.1, Far: 50}
+	return p
+}
+
 // TestScene3DStreamSettings covers world streaming, the floating origin,
 // compression LOD and the distance of LOD levels.
 func TestScene3DStreamSettings(t *testing.T) {
@@ -278,6 +314,9 @@ func TestScene3DStreamSettings(t *testing.T) {
 	}
 
 	truth := instances(&scene.Compression{BitWidth: 8})
+	// Five kilometres out, past the shift threshold, where the 32-bit points of
+	// a ribbon are still exact to half a millimetre.
+	mid := scene.Vector3{X: 5000, Z: -5000}
 	atFar := scene.Vector3{X: 100}
 	origin := seenFrom(scene.Vector3{}, levels(scene.Vector3{}, 1.5, nil))
 
@@ -297,6 +336,13 @@ func TestScene3DStreamSettings(t *testing.T) {
 			p.Graph = scene.NewGraph(scene.Group{ID: "place", Position: far, Children: local})
 			return p
 		}(), check: looksLike(20)},
+		{name: "origin-spinning-group", without: nearOrigin, with: func() scene.Props {
+			p := boxesAt(far, rebased)
+			p.Graph = scene.NewGraph(grouped(far, boxesAt(scene.Vector3{}, nil).Graph.Nodes...))
+			return p
+		}(), check: looksLike(20)},
+		{name: "origin-grouped-light", without: lampAt(scene.Vector3{}, false, nil), with: lampAt(far, true, rebased), check: looksLike(20)},
+		{name: "origin-ribbon", without: trail(scene.Vector3{}, nil), with: trail(mid, rebased), check: looksLike(40)},
 		{name: "origin-instances-and-points", without: placedInstances(scene.Vector3{}, nil), with: placedInstances(far, rebased), check: looksLike(20)},
 		{name: "lod-compression-near", without: truth, with: instances(&scene.Compression{BitWidth: 8, LOD: true, LODThreshold: 100}), check: looksLike(60)},
 		{name: "lod-compression-far", without: truth, with: instances(&scene.Compression{BitWidth: 8, LOD: true, LODThreshold: 1}), check: changesPixels(200, 48)},
@@ -307,4 +353,130 @@ func TestScene3DStreamSettings(t *testing.T) {
 		{name: "lod-in-spinning-group", without: origin, with: seenFrom(atFar, scene.Group{ID: "place", Position: atFar,
 			Spin: scene.Euler{Y: 1e-9}, Children: []scene.Node{levels(scene.Vector3{}, 1.5, nil)}}), check: looksLike(20)},
 	})
+}
+
+// countBuffers keeps the number of GPU buffers alive in window.liveBuffers.
+const countBuffers = `(() => {
+	window.liveBuffers = 0;
+	const count = (type, name, by) => {
+		if (!type) return;
+		const call = type.prototype[name];
+		type.prototype[name] = function (...args) {
+			if (by > 0 || args.length === 0 || args[0]) window.liveBuffers += by;
+			return call.apply(this, args);
+		};
+	};
+	count(window.GPUDevice, "createBuffer", 1);
+	count(window.GPUBuffer, "destroy", -1);
+	count(window.WebGL2RenderingContext, "createBuffer", 1);
+	count(window.WebGL2RenderingContext, "deleteBuffer", -1);
+})()`
+
+// live runs a script against the mounted scene's handle and waits two frames.
+func (s *settingStudio) live(t *testing.T, script string) {
+	t.Helper()
+	s.browser.eval(t, `(async () => {
+		const mount = document.getElementById("setting"), handle = mount.__gosxScene3DHandle;
+		`+script+`;
+		for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+		return true;
+	})()`, nil)
+}
+
+// picture is what a fresh mount of p draws.
+func (s *settingStudio) picture(t *testing.T, p scene.Props) image.Image {
+	t.Helper()
+	s.mount(t, p)
+	img, err := s.settled(t, false, func(image.Image) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
+
+// matches waits for the live scene to draw want.
+func (s *settingStudio) matches(t *testing.T, want image.Image, name string) {
+	t.Helper()
+	got, err := s.settled(t, false, func(got image.Image) error { return looksLike(20)(want, got) })
+	s.keep(t, name+"-without", want)
+	s.keep(t, name+"-with", got)
+	if err != nil {
+		t.Errorf("%s: %v", name, err)
+	}
+}
+
+// TestScene3DStreamSettingsLive covers what only a running scene shows: a camera
+// that travels under a floating origin, and streaming that is turned off.
+func TestScene3DStreamSettingsLive(t *testing.T) {
+	manifest := streamManifest(t, false)
+	far := scene.Vector3{X: 1 << 23, Z: -(1 << 23)}
+	travel := func(z float64) scene.Props {
+		p := placedInstances(far, func(e *scene.Environment) {
+			config := scene.DefaultFloatingOriginConfig()
+			e.FloatingOrigin = &config
+		})
+		p.Compression = &scene.Compression{BitWidth: 8, LOD: true, LODThreshold: 10}
+		p.Camera.Position.Z = far.Z + z
+		return p
+	}
+	for _, backend := range []string{"webgl", "webgpu"} {
+		t.Run(backend, func(t *testing.T) {
+			studio := openSettingStudio(t, backend)
+			camera := func(t *testing.T, x, z float64) {
+				studio.live(t, fmt.Sprintf(`handle.setCamera({x: %f, y: 0, z: %f})`, x, z))
+			}
+			t.Run("origin-lod", func(t *testing.T) {
+				near, away := studio.picture(t, travel(6)), studio.picture(t, travel(14))
+				studio.mount(t, travel(6))
+				var at float64
+				studio.browser.eval(t, `document.getElementById("setting").__gosxScene3DHandle.getCamera().x`, &at)
+				if at != far.X {
+					t.Errorf("the handle reports camera x %v, want the world coordinate %v", at, far.X)
+				}
+				camera(t, far.X, far.Z+14)
+				studio.matches(t, away, "live-origin-lod-away")
+				camera(t, far.X, far.Z+6)
+				studio.matches(t, near, "live-origin-lod-back")
+			})
+			t.Run("origin-travel", func(t *testing.T) {
+				near := studio.picture(t, travel(6))
+				studio.browser.eval(t, countBuffers, nil)
+				studio.mount(t, travel(6))
+				var live [2]int
+				for round := range live {
+					for range 8 {
+						camera(t, far.X+4000, far.Z+6)
+						camera(t, far.X, far.Z+6)
+					}
+					studio.browser.eval(t, `window.liveBuffers`, &live[round])
+				}
+				if live[1] > live[0] {
+					t.Errorf("eight round trips add %d GPU buffers (%d, then %d alive)", live[1]-live[0], live[0], live[1])
+				}
+				studio.matches(t, near, "live-origin-travel")
+			})
+			t.Run("stream-off", func(t *testing.T) {
+				empty := studio.picture(t, streamScene(nil))
+				studio.mount(t, streamScene(func(e *scene.Environment) {
+					e.WorldStream = &scene.WorldStreamConfig{Enabled: true, ManifestURI: manifest, CellSize: 4,
+						LoadRadius: 50, UnloadRadius: 60, HLODDistance: 9, ImpostorDistance: 17}
+				}))
+				drawn := shows(map[string]image.Rectangle{"red": nearCell, "grey": middleCell, "yellow": farTop})
+				if _, err := studio.settled(t, false, func(img image.Image) error { return drawn(nil, img) }); err != nil {
+					t.Fatal(err)
+				}
+				studio.live(t, `await window.__gosx.scene3d.dispatchCommands(mount, [{kind: 13, data: {shape: "sceneIR",
+					environment: {ambientColor: "#ffffff", ambientIntensity: 0.8}}}])`)
+				studio.matches(t, empty, "live-stream-off")
+				var left bool
+				studio.browser.eval(t, `document.getElementById("setting").hasAttribute("data-gosx-scene3d-world-stream")`, &left)
+				if left {
+					t.Error("the mount still reports resident cells")
+				}
+			})
+			if errs := studio.browser.PageErrors(); len(errs) > 0 {
+				t.Fatalf("page errors: %v", errs)
+			}
+		})
+	}
 }

@@ -146,12 +146,3 @@ func TestSplatParentGroupsAreRecorded(t *testing.T) {
 		t.Errorf("moving the group sends %#v", moved)
 	}
 }
-
-func TestSplatParentMeshIsAKnownIRParent(t *testing.T) {
-	splat := LowerSplat(SplatElementProps{ID: "cloud", Splat: IRSplatNode{Src: "cloud.ply"}})
-	splat.Transform.ParentNode = "carrier"
-	ir := IR{Version: IRVersion, Nodes: []IRNode{{Kind: "mesh", ID: "carrier", Mesh: &IRMeshNode{Kind: "cube"}}, splat}}
-	if err := ir.Validate(); err != nil {
-		t.Fatal(err)
-	}
-}

@@ -649,7 +649,9 @@ function createSceneOverlayDom(host: any) {
       normalizeSceneHTMLMode(htmlEntry.mode, "dom") === "texture" &&
       htmlEntry.textureReady &&
       htmlEntry.textureRasterized &&
-      htmlEntry.textureRendererReady &&
+      // While a changed panel is uploaded the drawn one stays in charge, so
+      // that the element does not appear under a pointer halfway through a click.
+      (htmlEntry.textureRendererReady || htmlEntry.textureShown) &&
       !htmlEntry.textureOverBudget
     );
   }
@@ -903,6 +905,7 @@ function createSceneOverlayDom(host: any) {
         return;
       }
       record.rendererReady = loaded === true;
+      record.shown = loaded === true;
       record.uploadFailed = loaded !== true;
       record.uploadState = loaded === true ? "ready" : "failed";
       record.pendingUploadBytes = 0;
@@ -1011,6 +1014,7 @@ function createSceneOverlayDom(host: any) {
       html.textureManager = record.manager || "";
       html.textureRasterized = Boolean(record.rasterized);
       html.textureRendererReady = Boolean(record.rendererReady);
+      html.textureShown = Boolean(record.shown);
       html.textureUploadState = record.uploadState || "idle";
       html.textureUploadFailed = Boolean(record.uploadFailed);
       html.textureUploadBytes = record.uploadBytes || 0;
@@ -1517,6 +1521,7 @@ function createSceneOverlayDom(host: any) {
     html.textureManager = record.manager;
     html.textureRasterized = true;
     html.textureRendererReady = Boolean(record.rendererReady);
+    html.textureShown = Boolean(record.shown);
     html.textureUploadState = record.uploadState;
     html.textureUploadFailed = Boolean(record.uploadFailed);
     html.textureDirty = false;

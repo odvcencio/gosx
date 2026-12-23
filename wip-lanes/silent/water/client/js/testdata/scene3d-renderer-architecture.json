@@ -686,7 +686,7 @@
     "../runtime/scene3d/mount.ts": 4117,
     "../runtime/scene3d/webgl-ocean.ts": 248,
     "../runtime/scene3d/ocean-drift.ts": 47,
-    "../runtime/scene3d/ocean-mask.ts": 130,
+    "../runtime/scene3d/ocean-mask.ts": 137,
     "../runtime/scene3d/water-common.ts": 103,
     "../runtime/scene3d/webgl-water.ts": 377,
     "../runtime/scene3d/webgpu-ocean.ts": 243,

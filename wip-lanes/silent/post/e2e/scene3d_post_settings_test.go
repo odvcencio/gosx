@@ -186,6 +186,7 @@ func TestScene3DPostSettings(t *testing.T) {
 
 	ambient := scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.2}
 	sun := image.Rect(120, 96, 150, 126)
+	below := image.Rect(106, 124, 146, 140)  // the floor right under the red box
 	beside := image.Rect(174, 112, 190, 128) // the black of the ball, right of its highlight
 	cases := []settingCase{
 		{name: "gtao", without: room(), with: room(scene.GTAO{Radius: 24, Intensity: 1.6}), check: occludes, moving: true},
@@ -194,7 +195,7 @@ func TestScene3DPostSettings(t *testing.T) {
 			with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: changesPixels(600, 6), moving: true},
 		{name: "ssao-slices-steps", without: room(scene.SSAO{Radius: 24, Intensity: 1.6, Slices: 1, Steps: 2, BilateralBlur: scene.Zero}),
 			with: room(scene.SSAO{Radius: 24, Intensity: 1.6, Slices: 8, Steps: 12}), check: changesPixels(300, 4), moving: true},
-		{name: "ssr", without: mirror(), with: mirror(scene.SSR{Thickness: 0.5, Intensity: 2}), check: changesPixels(500, 10)},
+		{name: "ssr", without: mirror(), with: mirror(scene.SSR{Thickness: 0.5, Intensity: 2}), check: brightens(below, 8)},
 		{name: "wboit", without: panes(), with: panes(scene.WBOIT{}), check: changesPixels(2000, 8)},
 		{name: "wboit-opacity", without: panes(scene.WBOIT{}), with: panes(scene.WBOIT{Opacity: 0.3}), check: changesPixels(2000, 8)},
 		{name: "glare", without: lamp(scene.OpticsConfig{}), with: lamp(scene.OpticsConfig{Glare: true, GlareStrength: 1.5, AnamorphicGlare: 1}), check: changesPixels(200, 6)},

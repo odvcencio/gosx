@@ -1398,9 +1398,8 @@ type htmlPanel struct {
 	textQuad                              *textAtlasWire
 }
 
-// HTMLSurface declares a texture-mode HTML surface. Until the native texture
-// manager lands, it lowers as an explicit DOM overlay fallback with mode kept
-// in SceneIR so runtimes and tooling can diagnose the degradation.
+// HTMLSurface is a panel in the scene that shows HTML. The browser rasterizes
+// the element into a texture; a DOM overlay shows instead until that works.
 type HTMLSurface struct {
 	ID             string
 	Target         string

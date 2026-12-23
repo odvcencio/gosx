@@ -7,7 +7,7 @@ dropRadius: f32, dropStrength: f32, normalScale: f32, poolWidth: f32,
 poolHeight: f32, poolLength: f32, cornerRadius: f32, poolShape: f32,
 lightDir: vec4f, shallowColor: vec4f, deepColor: vec4f,
 objectCenter: vec4f, objectPreviousCenter: vec4f, objectHalfSizeRadius: vec4f,
-objectParams: vec4f, opticsFlags: vec4f, interactiveDrop: vec4f, seedSalt: f32,
+objectParams: vec4f, opticsFlags: vec4f, interactiveDrop: vec4f, seedSalt: f32, surfaceResolution: u32,
 aboveWaterColor: vec4f, model: mat4x4f, modelInverse: mat4x4f,
 };`;
   const SCENE_WATER_SPHERE_WGSL = `struct WaterDisplacementSphere { offsetRadius: vec4f, };`;
@@ -108,14 +108,13 @@ ${SCENE_WATER_TEXMAT_WGSL}
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(1) @binding(0) var<uniform> params: WaterUniforms;
 @group(1) @binding(1) var<storage, read> state: array<vec4f>;
-${SCENE_WATER_INDEX_WGSL}
+${SCENE_WATER_INFO_WGSL}
 @vertex fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-let cells = max(params.resolution - 1u, 1u); let quad = vertexIndex / 6u; let corner = vertexIndex % 6u;
+let cells = max(params.surfaceResolution - 1u, 1u); let quad = vertexIndex / 6u; let corner = vertexIndex % 6u;
 let ox = select(0u, 1u, corner == 1u || corner == 2u || corner == 4u);
 let oy = select(0u, 1u, corner == 2u || corner == 4u || corner == 5u);
-let gx = min((quad % cells) + ox, params.resolution - 1u); let gy = min((quad / cells) + oy, params.resolution - 1u);
-let uv = vec2f(f32(gx), f32(gy)) / max(vec2f(f32(params.resolution - 1u)), vec2f(1.0));
-let info = state[waterIndex(gx, gy)];
+let uv = vec2f(f32(min((quad % cells) + ox, cells)), f32(min((quad / cells) + oy, cells))) / f32(cells);
+let info = sampleWaterInfo(uv);
 var out: VertexOutput; out.height = info.x; out.uv = uv;
 out.worldPos = vec3f((uv.x - 0.5) * params.poolWidth * 2.0, info.x * params.poolHeight, (uv.y - 0.5) * params.poolLength * 2.0);
 out.normal = normalize(vec3f(info.z * params.normalScale, sqrt(max(0.0, 1.0 - info.z * info.z - info.w * info.w)), info.w * params.normalScale));

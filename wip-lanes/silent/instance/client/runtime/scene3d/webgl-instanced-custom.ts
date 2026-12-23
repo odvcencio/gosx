@@ -79,7 +79,7 @@ function sceneWebGLInstancedHookVertex(material: any): string {
   if (!hook) return SCENE_PBR_INSTANCED_VERTEX_SOURCE.replace(main, declarations + "\n$&");
   return SCENE_PBR_INSTANCED_VERTEX_SOURCE
     .replace(main, declarations + "\n" + hook + "\n$&\nvec3 gosxPosition = a_position; vec3 gosxNormal = a_normal; vec2 gosxUV = a_uv;\ngosxApplyCustomVertex(gosxPosition, gosxNormal, gosxUV);")
-    .replace(/vec4\(a_position,\s*1\.0\);(\s*worldPos\.xyz\s*\+=\s*gosxWindOffset\(a_instanceMatrix,\s*)a_position\)/, "vec4(gosxPosition, 1.0);$1gosxPosition)")
+    .replace(/vec4\(a_position,\s*1(?:\.0*)?\);(\s*worldPos\.xyz\s*\+=\s*gosxWindOffset\(a_instanceMatrix,\s*)a_position\)/, "vec4(gosxPosition, 1.0);$1gosxPosition)")
     .replace(/(gosxAffineNormal\(m,\s*)a_normal\)/, "$1gosxNormal)")
     .replace(/(v_uv\s*=\s*)a_uv;/, "$1gosxUV;");
 }
@@ -120,10 +120,12 @@ function sceneWebGLInstancedStream(values: any, count: number): { data: Float32A
 }
 
 // sceneWebGLBindInstancedStreams binds the custom vertex streams of the geometry
-// and the per-instance streams of the mesh. It returns the locations it bound,
-// or null when a Selena shader declares a stream that the mesh does not carry.
+// and the per-instance streams of the mesh for an authored program. It returns
+// the locations it bound, or null when a Selena shader declares a stream that
+// the mesh does not carry.
 function sceneWebGLBindInstancedStreams(gl: any, ip: any, mesh: any, geom: any, count: number, bind: any, bindings: any[] | undefined): number[] | null {
   const bound: number[] = [];
+  if (!ip) return bound;
   const declared = ip.selena ? ip.selena.layout : null;
   const attach = function(name: string, data: any, size: number, divisor: number): void {
     const location = gl.getAttribLocation(ip.program, name);

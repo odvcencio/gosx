@@ -17,6 +17,7 @@ interface GPUBVHMaterialInput {
   sheenColor?: number[];
   sheenRoughness?: number;
   anisotropy?: number;
+  anisotropyRotation?: number;
   iridescence?: number;
   iridescenceIOR?: number;
   iridescenceThicknessMax?: number;
@@ -177,7 +178,7 @@ interface GPUBVHResourceHandle {
     "    pbrParams: vec4f,",             // roughness, metalness, ior, transmission
     "    emissiveColorStrength: vec4f,", // emissive rgb, strength
     "    coatSheen: vec4f,",             // clearcoat, clearcoatRoughness, sheen, sheenRoughness
-    "    sheenColorAniso: vec4f,",       // sheenColor rgb, anisotropy
+    "    sheenColorAniso: vec4f,",       // sheenColor rgb, anisotropy + 4 * rotation in 1/1024 turns
     "    extraLobes: vec4f,",            // iridescence, iridescenceIOR, iridescenceThicknessMax, specularIntensity
     "};",
     "struct BVHHit {",
@@ -244,8 +245,19 @@ interface GPUBVHResourceHandle {
     "    let frontFace = select(0u, 1u, dot(rayDir, geoN) < 0.0);",
     "    if (frontFace == 0u) { geoN = -geoN; n = -n; }",
     "    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) < 0.99);",
-    "    let tangent = normalize(cross(up, n));",
-    "    let bitangent = cross(n, tangent);",
+    "    var tangent = normalize(cross(up, n));",
+    "    var bitangent = cross(n, tangent);",
+    // Anisotropic highlights follow the texture's u axis, as in the raster.
+    "    let d1 = vec2f(sh.u1 - sh.u0, sh.v1 - sh.v0); let d2 = vec2f(sh.u2 - sh.u0, sh.v2 - sh.v0);",
+    "    let det = d1.x * d2.y - d2.x * d1.y;",
+    "    if (abs(det) > 1e-12) {",
+    "        let t = (tri.e1 * d2.y - tri.e2 * d1.y) / det;",
+    "        let along = t - n * dot(n, t);",
+    "        if (length(along) > 1e-6) {",
+    "            tangent = normalize(along);",
+    "            bitangent = cross(n, tangent) * select(-1.0, 1.0, dot(cross(n, tangent), (tri.e2 * d1.x - tri.e1 * d2.x) / det) >= 0.0);",
+    "        }",
+    "    }",
     "    let uv = vec2f(sh.u0, sh.v0) * w + vec2f(sh.u1, sh.v1) * hit.u + vec2f(sh.u2, sh.v2) * hit.v;",
     "    return BVHSurfaceSample(n, geoN, tangent, bitangent, uv, tri.materialIndex, frontFace);",
     "}",
@@ -599,7 +611,8 @@ interface GPUBVHResourceHandle {
       data[o + 16] = sc[0] ?? 0;
       data[o + 17] = sc[1] ?? 0;
       data[o + 18] = sc[2] ?? 0;
-      data[o + 19] = m.anisotropy != null ? Math.max(-1, Math.min(1, m.anisotropy)) : 0;
+      const turns = ((m.anisotropyRotation || 0) / (2 * Math.PI)) % 1;
+      data[o + 19] = (m.anisotropy != null ? Math.max(-1, Math.min(1, m.anisotropy)) : 0) + 4 * (Math.round((turns + 1) * 1024) % 1024);
 
       data[o + 20] = m.iridescence != null ? clamp01Local(m.iridescence) : 0;
       data[o + 21] = m.iridescenceIOR != null ? Math.max(1.0, m.iridescenceIOR) : 1.3;
@@ -1609,6 +1622,7 @@ function gpuBvhNormalizeMaterial(m: any): GPUBVHMaterialInput {
     sheenColor: Math.max(...tint) > 0.0001 ? tint : [sheen, sheen, sheen],
     sheenRoughness: num(m.sheenRoughness, 0.5),
     anisotropy: num(m.anisotropy, 0),
+    anisotropyRotation: num(m.anisotropyRotation, 0),
     iridescence: num(m.iridescence, 0),
     iridescenceIOR: num(m.iridescenceIOR, 1.3),
     specularIntensity: num(m.specularIntensity, 1),

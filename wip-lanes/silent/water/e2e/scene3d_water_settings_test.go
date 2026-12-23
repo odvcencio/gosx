@@ -35,7 +35,9 @@ func pondScene(water []scene.Node, change func(*scene.Props)) scene.Props {
 }
 
 func pool(change func(*scene.WaterSystem)) scene.WaterSystem {
-	w := scene.WaterSystem{ID: "pool", Resolution: 128, PoolWidth: 1, PoolHeight: 1, PoolLength: 1, ShallowColor: "#7ad1eb", DeepColor: "#082e57"}
+	// Small textures and grids, because software rendering draws every pass of a
+	// frame. The surface is coarser than the simulation, as on small devices.
+	w := scene.WaterSystem{ID: "pool", Resolution: 64, SurfaceResolution: 32, CausticsResolution: 64, ObjectTextureResolution: 128, ObjectShadowResolution: 64, PoolWidth: 1, PoolHeight: 1, PoolLength: 1, ShallowColor: "#7ad1eb", DeepColor: "#082e57"}
 	if change != nil {
 		change(&w)
 	}

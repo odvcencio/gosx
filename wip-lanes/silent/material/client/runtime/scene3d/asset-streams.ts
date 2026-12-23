@@ -31,7 +31,7 @@
   }
 
   function colorDrawn(obj: any, mat: any): boolean {
-    var colored = drawable(mat) && !!ext.parts.colorStreamOf(obj);
+    var colored = !!ext.parts && drawable(mat) && !!ext.parts.colorStreamOf(obj);
     return colored && !detailed(mat, colored);
   }
 
@@ -76,6 +76,7 @@
     },
 
     use: function (gl: any, obj: any, mat: any, skinned: boolean, creators: any): any {
+      if (!ext.parts) return null;
       var color = colorDrawn(obj, mat), moved = transforms(mat);
       if (!color && !moved) return ext.uv1.use(gl, obj, mat, skinned, creators);
       var second = ext.uv1.wanted(obj, mat);

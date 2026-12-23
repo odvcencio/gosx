@@ -34,8 +34,8 @@ const SplatSHNone = -1
 // not set (1).
 //
 // FallbackPosterURL is a picture shown over the whole scene until the splat is
-// first drawn. It stays when the file fails to load or the browser cannot draw
-// splats. It applies to the splats a scene has when it mounts, and the first
+// first drawn, removed or hidden. It stays when the file fails to load or the
+// browser cannot draw splats. It applies to the splats a scene has when it mounts, and the first
 // visible one with a poster gives the picture.
 type SplatIR struct {
 	ID                string              `json:"id"`

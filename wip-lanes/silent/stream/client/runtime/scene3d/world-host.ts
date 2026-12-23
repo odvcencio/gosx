@@ -6,11 +6,12 @@
 (function () {
   type Item = Record<string, any>;
   type Vec = [number, number, number];
+  interface Entry { view: Item; seen: Item; matrix?: any; transforms?: Float32Array }
   interface Host {
     originKey: string;
     origin: any;
-    epoch: number;
-    views: WeakMap<Item, { view: Item; matrix?: any; transforms?: Float32Array }>;
+    views: WeakMap<Item, Entry>;
+    groups: Map<string, Float64Array>;
     streamKey: string;
     stream: any;
     models: string;
@@ -29,14 +30,32 @@
 
   // ---- Floating origin ----
 
-  // A record drawn relative to the origin: a copy with a stable identity, so
-  // that renderer caches survive, until the origin moves and they must not.
-  function shift(host: Host, record: Item, d: Vec, hierarchy: any): Item {
-    // A record inside a group is relative to the group, which has moved.
-    if (!record || (record.parentNode && hierarchy && hierarchy.has(record.parentNode))) return record;
+  // What the renderers build from a record's own data and keep on the record.
+  const derived = [["positions", "_cachedPos"], ["sizes", "_cachedSizes"], ["colors", "_cachedColors"],
+    ["colors", "_cachedInstanceColors"], ["transforms", "_cachedTransforms"]];
+  // The fields that shift() rewrites.
+  const shifted = new Set(["x", "y", "z", "parentMatrix", "transforms", "_lodAt"]);
+
+  // Brings a view up to date with its record. The view lives as long as the
+  // record does, because the renderers keep GPU buffers on it. What they add
+  // stays; what the record changed or dropped is replaced or dropped.
+  function mirror(entry: Entry, record: Item): Item {
+    const view = entry.view, seen = entry.seen;
+    for (const key in seen) if (!(key in record)) { delete view[key]; delete seen[key]; }
+    for (const [input, cache] of derived) if (seen[input] !== record[input]) delete view[cache];
+    for (const key in record) {
+      if (seen[key] !== record[key] || shifted.has(key) || !(key in view)) view[key] = seen[key] = record[key];
+    }
+    return view;
+  }
+
+  // A record drawn relative to the origin. A record inside a group, or under
+  // another object, is relative to that parent, which has moved already.
+  function shift(host: Host, record: Item, d: Vec, isParent: (id: string) => boolean): Item {
+    if (!record || (record.parentNode && isParent(record.parentNode))) return record;
     let entry = host.views.get(record);
-    if (!entry) host.views.set(record, entry = { view: {} });
-    const view = Object.assign(entry.view, record);
+    if (!entry) host.views.set(record, entry = { view: {}, seen: {} });
+    const view = mirror(entry, record);
     if (record.transforms && record.transforms.length >= 16) {
       shiftTransforms(entry, record, d);
     } else if (record.parentMatrix) {
@@ -54,7 +73,32 @@
     return view;
   }
 
-  function shiftTransforms(entry: { view: Item; transforms?: Float32Array }, record: Item, d: Vec): void {
+  // The world matrices of the groups, moved. These are copies: the hierarchy's
+  // own are read again before the next bundle.
+  function shiftGroups(host: Host, hierarchy: Map<string, ArrayLike<number>> | null, d: Vec): Map<string, Float64Array> | null {
+    if (!hierarchy) return null;
+    const out = new Map<string, Float64Array>();
+    hierarchy.forEach((source, id) => {
+      let matrix = host.groups.get(id);
+      if (!matrix) host.groups.set(id, matrix = new Float64Array(16));
+      for (let i = 0; i < 16; i++) matrix[i] = i >= 12 && i < 15 ? source[i] + d[i - 12] : source[i];
+      out.set(id, matrix);
+    });
+    return out;
+  }
+
+  // Ribbons hold their points as bytes, so the renderer adds the offset after it
+  // decodes them.
+  function ribbons(state: Item, records: Item[], origin: Item): Item[] {
+    const host = hosts.get(state)!, offset = [-origin.x, -origin.y, -origin.z];
+    return records.map((record) => {
+      let entry = host.views.get(record);
+      if (!entry) host.views.set(record, entry = { view: {}, seen: {} });
+      return Object.assign(mirror(entry, record), { offset });
+    });
+  }
+
+  function shiftTransforms(entry: Entry, record: Item, d: Vec): void {
     const source = record.transforms;
     let held = entry.transforms;
     const at = (i: number) => (i % 16 >= 12 && i % 16 < 15 ? Math.fround(source[i] + d[i % 16 - 12]) : Math.fround(source[i]));
@@ -224,6 +268,7 @@
     if (key !== host.streamKey) {
       host.stream?.dispose();
       host.stream = null;
+      state._modelStatusMount?.removeAttribute("data-gosx-scene3d-world-stream");
       host.streamKey = key;
       if (key) startStream(host, setting!);
     }
@@ -250,7 +295,7 @@
       host.models = signature;
       state._worldModels = api().sceneModels({ models });
       const done = api().applySceneCommands(state, [{ kind: 10, data: { models: state.models || [] } }]);
-      Promise.resolve(done).then(() => redraw(key), () => {});
+      Promise.resolve(done).then(() => redraw("world-stream"), () => {});
     }
     return objects;
   }
@@ -259,7 +304,7 @@
 
   function frame(state: Item, environment: Item, camera: Item, lists: Record<string, Item[]>, hierarchy: any): any {
     let host = hosts.get(state);
-    if (!host) hosts.set(state, host = { originKey: "", origin: null, epoch: -1, views: new WeakMap(), streamKey: "", stream: null, models: "" });
+    if (!host) hosts.set(state, host = { originKey: "", origin: null, views: new WeakMap(), groups: new Map(), streamKey: "", stream: null, models: "" });
     const world = api().sceneRenderCamera(camera);
     const streamed = streamFrame(host, state, environment.worldStream?.enabled ? environment.worldStream : null, world);
     if (streamed.length) lists.objects = lists.objects.concat(streamed);
@@ -268,27 +313,29 @@
     if (key !== host.originKey) {
       host.originKey = key;
       host.origin = setting ? (window as any).__gosx_scene3d_floating_origin_api.createFloatingOriginState(setting) : null;
-      host.epoch = -1;
+      if (!setting) state._modelStatusMount?.removeAttribute("data-gosx-scene3d-floating-origin");
     }
-    if (!host.origin) return { camera, environment, lists, origin: null };
+    // A live change can turn a setting off: the builder then calls once more,
+    // so that the cells and their models are dropped.
+    state._worldHosted = Boolean(host.streamKey || host.originKey || host.models);
+    const unmoved: Item = { camera, environment, lists, hierarchy, origin: null, sourceCamera: null };
+    if (!host.origin) return unmoved;
     const state64 = host.origin.update([world.x, world.y, world.z]);
-    if (state64.rebaseEpoch !== host.epoch) {
-      host.epoch = state64.rebaseEpoch;
-      host.views = new WeakMap();
-      state._modelStatusMount?.setAttribute("data-gosx-scene3d-floating-origin", state64.origin.join(" "));
-    }
     const origin: Vec = state64.origin;
-    if (!origin[0] && !origin[1] && !origin[2]) return { camera, environment, lists, origin: null };
+    state._modelStatusMount?.setAttribute("data-gosx-scene3d-floating-origin", origin.join(" "));
+    if (!origin[0] && !origin[1] && !origin[2]) return unmoved;
     const d: Vec = [-origin[0], -origin[1], -origin[2]];
-    hierarchy?.forEach((matrix: any) => { matrix[12] += d[0]; matrix[13] += d[1]; matrix[14] += d[2]; });
+    const objects = new Set((lists.objects || []).map((record) => record?.id));
+    const isParent = (id: string) => Boolean(hierarchy?.has(id)) || objects.has(id);
     for (const name of Object.keys(lists)) {
-      if (Array.isArray(lists[name])) lists[name] = lists[name].map((record) => shift(host!, record, d, hierarchy));
+      if (Array.isArray(lists[name])) lists[name] = lists[name].map((record) => shift(host!, record, d, isParent));
     }
-    world.x += d[0];
-    world.y += d[1];
-    world.z += d[2];
-    return { camera: world, environment: shiftEnvironment(environment, d), lists, origin: { x: origin[0], y: origin[1], z: origin[2] } };
+    const local = Object.assign({}, world, { x: world.x + d[0], y: world.y + d[1], z: world.z + d[2] });
+    return {
+      camera: local, environment: shiftEnvironment(environment, d), lists, hierarchy: shiftGroups(host, hierarchy, d),
+      origin: { x: origin[0], y: origin[1], z: origin[2] }, sourceCamera: world,
+    };
   }
 
-  (window as any).__gosx_scene3d_world_host_api = { frame, decodeProxy };
+  (window as any).__gosx_scene3d_world_host_api = { frame, ribbons, decodeProxy };
 })();
