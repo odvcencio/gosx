@@ -178,7 +178,7 @@ func (r renderer) capture(dir, fixture string, shadows bool) (capture, error) {
 		return capture{}, err
 	}
 	if runErr != nil {
-		return capture{}, fmt.Errorf("%s capture failed (%s): %w", r.name, logPath, errors.Join(runErr, ctx.Err()))
+		return capture{}, fmt.Errorf("%s capture failed (%s): %w\n%s", r.name, logPath, errors.Join(runErr, ctx.Err()), output)
 	}
 	digest := sceneDigest.FindSubmatch(output)
 	if len(digest) != 2 || !strings.Contains(string(output), r.readyMarker) {

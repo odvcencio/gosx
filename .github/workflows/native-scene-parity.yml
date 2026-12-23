@@ -3,7 +3,8 @@ name: Native Scene3D parity
 # Opens the same typed scene in a native window and in Chrome, on Vulkan, Metal
 # and Direct3D 12, and compares the pictures. Hosted runners have no graphics
 # card: Linux and Windows render in software, and macOS uses the runner's
-# virtual GPU. windows-scene-parity.yml covers a real Windows GPU.
+# virtual GPU. Chrome renders the reference in software on all of them.
+# windows-scene-parity.yml covers a real Windows GPU.
 on:
   pull_request:
     paths:
@@ -29,10 +30,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, api: Vulkan, browser: -software }
-          - { runner: macos-15, api: Metal, browser: '' }
-          - { runner: macos-15-intel, api: Metal, browser: '' }
-          - { runner: windows-2025, api: D3D12, browser: -software }
+          - { runner: ubuntu-24.04, api: Vulkan }
+          - { runner: macos-15, api: Metal }
+          - { runner: macos-15-intel, api: Metal }
+          - { runner: windows-2025, api: D3D12 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
 
@@ -67,7 +68,7 @@ jobs:
         shell: bash
         env:
           NATIVE_ARGS: -allow-cpu
-          BROWSER_ARGS: ${{ matrix.browser }}
+          BROWSER_ARGS: -software
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             # Without a window manager X11 ignores a request to minimize.

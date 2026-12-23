@@ -146,6 +146,12 @@ const reportComparisonError = message => {
   void fetch("/probe/error", { method: "POST", body: String(message).slice(0, 1000) }).catch(() => {});
 };
 window.addEventListener("error", event => reportComparisonError(event.message || event.target?.src || "resource error"), true);
+setTimeout(async () => {
+  const adapter = await navigator.gpu?.requestAdapter().catch(error => error);
+  const backend = document.querySelector("[data-gosx-scene3d-backend]")?.getAttribute("data-gosx-scene3d-backend");
+  reportComparisonError("after 20 s: WebGPU adapter " + (adapter?.info ? adapter.info.vendor + " " + adapter.info.architecture : adapter) +
+    ", Scene3D backend " + backend + ", page " + document.readyState);
+}, 20000);
 window.addEventListener("unhandledrejection", event => reportComparisonError(event.reason));
 document.addEventListener("gosx:scene3d:first-complete-frame", function (event) {
   const mount = event.target;

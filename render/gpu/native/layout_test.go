@@ -4,9 +4,12 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gogpu/gputypes"
+	"github.com/gogpu/naga/backend"
+	"github.com/gogpu/naga/hlsl"
 	"github.com/gogpu/naga/ir"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/render/gpu"
@@ -68,14 +71,14 @@ fn scaled(i : u32) -> f32 { return source[i] * scale.x; }
 	}
 }
 
-// metalLayoutDevice checks the Metal layout of every pipeline it creates.
-type metalLayoutDevice struct {
+// pipelineCheckDevice checks every pipeline it creates for Metal and Direct3D 12.
+type pipelineCheckDevice struct {
 	*Device
 	t       *testing.T
 	widened int
 }
 
-func (d *metalLayoutDevice) check(label string, stages ...shaderStage) {
+func (d *pipelineCheckDevice) check(label string, stages ...shaderStage) {
 	d.t.Helper()
 	groups, err := layoutEntries(stages...)
 	if err != nil {
@@ -95,9 +98,24 @@ func (d *metalLayoutDevice) check(label string, stages ...shaderStage) {
 			}
 		}
 	}
+	for _, stage := range stages {
+		source, _, err := hlsl.Compile(stage.shader.module, hlsl.Options{
+			EntryPoint: &backend.EntryPointSelector{Stage: stage.stage, Name: stage.entry},
+		})
+		if err != nil {
+			d.t.Errorf("%s: %s: %v", label, stage.entry, err)
+		}
+		// GoGPU writes this for a vector condition, but Direct3D's own
+		// compiler, which targets shader model 5.1, does not have it.
+		for line := range strings.Lines(source) {
+			if strings.Contains(line, "select(") {
+				d.t.Errorf("%s: %s: Direct3D 12 cannot compile %s", label, stage.entry, strings.TrimSpace(line))
+			}
+		}
+	}
 }
 
-func (d *metalLayoutDevice) CreateRenderPipeline(desc gpu.RenderPipelineDesc) (gpu.RenderPipeline, error) {
+func (d *pipelineCheckDevice) CreateRenderPipeline(desc gpu.RenderPipelineDesc) (gpu.RenderPipeline, error) {
 	stages := []shaderStage{{desc.Vertex.Module.(*shader), desc.Vertex.EntryPoint, ir.StageVertex, gputypes.ShaderStageVertex}}
 	if fragment, ok := desc.Fragment.Module.(*shader); ok {
 		stages = append(stages, shaderStage{fragment, desc.Fragment.EntryPoint, ir.StageFragment, gputypes.ShaderStageFragment})
@@ -106,15 +124,16 @@ func (d *metalLayoutDevice) CreateRenderPipeline(desc gpu.RenderPipelineDesc) (g
 	return d.Device.CreateRenderPipeline(desc)
 }
 
-func (d *metalLayoutDevice) CreateComputePipeline(desc gpu.ComputePipelineDesc) (gpu.ComputePipeline, error) {
+func (d *pipelineCheckDevice) CreateComputePipeline(desc gpu.ComputePipelineDesc) (gpu.ComputePipeline, error) {
 	d.check(desc.Label, shaderStage{desc.Module.(*shader), desc.EntryPoint, ir.StageCompute, gputypes.ShaderStageCompute})
 	return d.Device.CreateComputePipeline(desc)
 }
 
 // The lit pipeline reads its light list only in the fragment stage, which
 // GoGPU's Metal backend refuses unless reserveMetalSizes widens the layout.
-func TestMetalAcceptsEveryBundlePipeline(t *testing.T) {
-	device := &metalLayoutDevice{Device: softwareDevice(t, 16, 16), t: t}
+// Direct3D 12 needs shaders that shader model 5.1 can express.
+func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
+	device := &pipelineCheckDevice{Device: softwareDevice(t, 16, 16), t: t}
 	renderer, err := bundle.New(bundle.Config{Device: device, Surface: device.Surface()})
 	if err != nil {
 		t.Fatal(err)
