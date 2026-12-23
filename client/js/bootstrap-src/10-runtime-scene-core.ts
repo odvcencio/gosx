@@ -2587,6 +2587,7 @@
       arms: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "arms", 0))),
       wind: sceneNumberOrCSSVar(item.wind, sceneNumber(current.wind, 0)),
       scatter: Math.max(0, sceneFallbackNumber(item, current, "scatter", 0)),
+      once: sceneBoolFallback(item, current, "once", false),
     };
   }
 
@@ -2599,7 +2600,7 @@
       x: sceneFallbackNumber(item, current, "x", 0),
       y: sceneFallbackNumber(item, current, "y", 0),
       z: sceneFallbackNumber(item, current, "z", 0),
-      frequency: sceneFallbackNumber(item, current, "frequency", 0),
+      frequency: sceneFallbackNumber(item, current, "frequency", 1),
       id: current.id || ("scene-force-" + index),
     };
   }
@@ -2645,7 +2646,7 @@
       "computeWGSL", "computeEntry", "computeBackend", "computeWGSLRef",
       "renderVertex", "renderFragment", "renderVertexWGSL", "renderFragmentWGSL",
       "renderVertexRef", "renderFragmentRef", "renderVertexWGSLRef", "renderFragmentWGSLRef",
-      "renderShaderBackend",
+      "renderShaderBackend", "renderSpecularFragment", "renderSpecularFragmentWGSL",
     ].forEach(function(field) {
       normalized[field] = typeof item[field] === "string" ? item[field] : (typeof current[field] === "string" ? current[field] : "");
     });

@@ -344,7 +344,7 @@
 
   function scenePBRStartTextureLoad(gl: any, record: any) {
     const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
-    const key = record.src, target = record.target, texture = record.texture;
+    const key = record.src, target = record.target, texture = record.texture; if (key.indexOf("elio-synth:") === 0) return; // the synthesizer fills it
     if (scenePBRTextureLooksHDR(key) && scenePBRLoadHDRTexture(gl, key, texture, record)) return;
     if (record.descriptor[basisKey]) {
       scenePBRUploadBasisTexture(gl, record);

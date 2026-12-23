@@ -34,9 +34,17 @@ interface ElioVFXCreateOptions {
   depthView?: any;
   sdfTextureView?: any;
   velocityFieldView?: any;
+  cloth?: any;
 }
 
 interface ElioVFXFrameInput {
+  rate?: number;
+  depthCollision?: boolean;
+  floor?: number | null;
+  color?: [number, number, number, number];
+  indirectCulling?: boolean;
+  bundle?: any;
+  sdfCollision?: boolean;
   dt?: number;
   time?: number;
   emitCount?: number;
@@ -93,6 +101,9 @@ interface ElioVFXStats {
 interface ElioVFXSystem {
   step: (encoder: any, frame?: ElioVFXFrameInput) => boolean;
   render: (passOrEncoder: any, frame?: ElioVFXFrameInput) => boolean;
+  // updateDistanceField rebuilds the collision volume when the meshes change,
+  // a few milliseconds of it in each call.
+  updateDistanceField: (bundle: any, time: number) => void;
   buffers: () => {
     particles: any;
     aliveA: any;
@@ -151,11 +162,17 @@ interface ElioVFXLiveStepResult {
     "    dtTimeEmitRestitution: vec4f,", // x=dt, y=time, z=emitCount, w=restitution
     "    gravityFriction: vec4f,",       // xyz=gravity, w=friction
     "    emitterPosRadius: vec4f,",      // xyz=emitterPos, w=emitterRadius
-    "    counts: vec4u,",                // x=maxParticles, y=ribbonSegments, z=clothVertices, w=clothConstraints
+    "    counts: vec4u,",                // x=maxParticles, y=ribbon trails, z=clothVertices, w=clothConstraints
     "    viewProj: mat4x4f,",
     "    invViewProj: mat4x4f,",
     "    cameraPos: vec4f,",             // xyz=cameraPos, w=fluidDissipation
     "    fluidParams: vec4f,",           // xyz=fluidBoundsScale, w=fluidBuoyancy
+    "    color: vec4f,",
+    "    flags: vec4f,",                 // x=depthCollision, y=floor height, z=hasFloor, w=indirectCulling
+    "    sdfMin: vec4f,",                // xyz=corner of the distance volume, w=its band; 0 = none
+    "    sdfScale: vec4f,",              // xyz=1/size of the distance volume
+    "    clothColor: vec4f,",
+    "    extra: vec4f,",                 // x=cloth columns, y=cloth rows, z=keep a ribbon sample, w=cloth row spacing
     "};",
     "struct Particle {",
     "    posAge: vec4f,",
@@ -167,7 +184,7 @@ interface ElioVFXLiveStepResult {
     "    aliveCount: atomic<u32>,",
     "    deadCount: atomic<u32>,",
     "    postSimAliveCount: atomic<u32>,",
-    "    pad: u32,",
+    "    visibleCount: atomic<u32>,",
     "};",
     "struct DispatchIndirectArgs {",
     "    x: atomic<u32>,",
@@ -180,10 +197,6 @@ interface ElioVFXLiveStepResult {
     "    instanceCount: u32,",
     "    firstVertex: u32,",
     "    firstInstance: u32,",
-    "};",
-    "struct RibbonVertex {",
-    "    posWidth: vec4f,",
-    "    tangentAge: vec4f,",
     "};",
   ].join("\n");
 
@@ -202,6 +215,7 @@ interface ElioVFXLiveStepResult {
     "        atomicStore(&counters.aliveCount, 0u);",
     "        atomicStore(&counters.deadCount, u.counts.x);",
     "        atomicStore(&counters.postSimAliveCount, 0u);",
+    "        atomicStore(&counters.visibleCount, 0u);",
     "        atomicStore(&dispatchArgs.x, 0u);",
     "        dispatchArgs.y = 1u; dispatchArgs.z = 1u; dispatchArgs.pad = 0u;",
     "        drawArgs = DrawIndirectArgs(6u, 0u, 0u, 0u);",
@@ -234,7 +248,7 @@ interface ElioVFXLiveStepResult {
     "    let r = hashU32(seed + 1u) * u.emitterPosRadius.w;",
     "    let pos = u.emitterPosRadius.xyz + vec3f(cos(angle) * r, 0.2, sin(angle) * r);",
     "    let vel = vec3f((hashU32(seed + 2u) - 0.5) * 2.0, 2.0 + hashU32(seed + 3u) * 3.0, (hashU32(seed + 4u) - 0.5) * 2.0);",
-    "    particles[pid] = Particle(vec4f(pos, 0.0), vec4f(vel, 2.0 + hashU32(seed + 5u) * 2.0), vec4f(1.0, 0.7, 0.3, 1.0), vec4f(0.15, f32(seed), 1.0, 0.0));",
+    "    particles[pid] = Particle(vec4f(pos, 0.0), vec4f(vel, 2.0 + hashU32(seed + 5u) * 2.0), u.color, vec4f(0.15, f32(seed), 1.0, 0.0));",
     "    let aliveSlot = atomicAdd(&counters.aliveCount, 1u);",
     "    if (aliveSlot < u.counts.x) { aliveIn[aliveSlot] = pid; }",
     "    let newAlive = min(aliveSlot + 1u, u.counts.x);",
@@ -253,6 +267,21 @@ interface ElioVFXLiveStepResult {
     "@group(0) @binding(6) var sdfField: texture_3d<f32>;",
     "@group(0) @binding(7) var depthTex: texture_depth_2d;",
     "@group(0) @binding(8) var velocityField: texture_3d<f32>;",
+    "@group(0) @binding(9) var<storage, read_write> history: array<vec4f>;",
+    "@group(0) @binding(10) var<storage, read_write> visible: array<u32>;",
+    // The point of the scene's surface that the depth picture shows at a pixel.
+    "fn surfaceAt(px: vec2i) -> vec3f {",
+    "    let dims = vec2i(textureDimensions(depthTex, 0));",
+    "    let at = clamp(px, vec2i(0), dims - vec2i(1));",
+    "    let uv = (vec2f(at) + 0.5) / vec2f(dims);",
+    "    let world = u.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, textureLoad(depthTex, at, 0), 1.0);",
+    "    return world.xyz / world.w;",
+    "}",
+    "fn bounce(vel: vec3f, n: vec3f) -> vec3f {",
+    "    let vn = dot(vel, n);",
+    "    if (vn >= 0.0) { return vel; }",
+    "    return (vel - (1.0 + u.dtTimeEmitRestitution.w) * vn * n) * max(0.0, 1.0 - u.gravityFriction.w);",
+    "}",
     "@compute @workgroup_size(64, 1, 1)",
     "fn main(@builtin(global_invocation_id) gid: vec3u) {",
     "    let aliveN = atomicLoad(&counters.aliveCount);",
@@ -272,35 +301,64 @@ interface ElioVFXLiveStepResult {
     "    let gridVel = textureLoad(velocityField, vec3i(velUvw * velDims), 0).xyz;",
     "    var vel = p.velLife.xyz + (u.gravityFriction.xyz + gridVel) * dt;",
     "    var pos = p.posAge.xyz + vel * dt;",
-    "    // 3D SDF voxel field collision + floor plane fallback.",
-    "    let sdfDims = vec3f(textureDimensions(sdfField, 0));",
-    "    let uvw = clamp(pos * 0.05 + vec3f(0.5), vec3f(0.0), vec3f(0.999));",
-    "    let sdfVal = textureLoad(sdfField, vec3i(uvw * sdfDims), 0).r;",
-    "    if (sdfVal < 0.0 || pos.y < 0.0) {",
-    "        let n = select(vec3f(0.0, 1.0, 0.0), normalize(vec3f(0.0, 1.0, 0.0)), pos.y < 0.0);",
-    "        pos.y = max(pos.y, 0.0);",
-    "        let vn = dot(vel, n);",
-    "        if (vn < 0.0) {",
-    "            vel = vel - (1.0 + u.dtTimeEmitRestitution.w) * vn * n;",
-    "            vel *= max(0.0, 1.0 - u.gravityFriction.w);",
+    "    // Distance to the scene's meshes: negative just behind a face.",
+    "    if (u.sdfMin.w > 0.0) {",
+    "        let uvw = (pos - u.sdfMin.xyz) * u.sdfScale.xyz;",
+    "        if (all(uvw >= vec3f(0.0)) && all(uvw < vec3f(1.0))) {",
+    "            let cell = textureLoad(sdfField, vec3i(uvw * vec3f(textureDimensions(sdfField, 0))), 0);",
+    "            if (cell.a < 0.0) {",
+    "                let n = normalize(cell.xyz + vec3f(0.0, 1e-5, 0.0));",
+    "                pos -= n * cell.a * u.sdfMin.w;",
+    "                vel = bounce(vel, n);",
+    "            }",
     "        }",
     "    }",
-    "    // Screen-space depth buffer collision check.",
-    "    let clip = u.viewProj * vec4f(pos, 1.0);",
-    "    if (abs(clip.w) > 1e-4) {",
-    "        let ndc = clip.xyz / clip.w;",
-    "        let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
-    "        if (all(uv >= vec2f(0.0)) && all(uv < vec2f(1.0))) {",
-    "            let dDims = vec2f(textureDimensions(depthTex, 0));",
-    "            let sceneZ = textureLoad(depthTex, vec2i(uv * dDims), 0);",
-    "            if (ndc.z > sceneZ && ndc.z < sceneZ + 0.05) { vel.y = abs(vel.y) * u.dtTimeEmitRestitution.w; }",
+    "    if (u.flags.z > 0.5 && pos.y < u.flags.y) {",
+    "        pos.y = u.flags.y;",
+    "        vel = bounce(vel, vec3f(0.0, 1.0, 0.0));",
+    "    }",
+    "    // A particle that went behind the visible surface, within 0.5 units of it,",
+    "    // is put back on the surface and bounces off it.",
+    "    if (u.flags.x > 0.5) {",
+    "        let clip = u.viewProj * vec4f(pos, 1.0);",
+    "        let ndc = clip.xyz / max(clip.w, 1e-4);",
+    "        if (clip.w > 1e-4 && all(abs(ndc.xy) < vec2f(1.0))) {",
+    "            let px = vec2i(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * vec2f(textureDimensions(depthTex, 0)));",
+    "            if (textureLoad(depthTex, px, 0) < 1.0) {",
+    "                let at = surfaceAt(px);",
+    "                var n = normalize(cross(surfaceAt(px + vec2i(1, 0)) - at, surfaceAt(px + vec2i(0, 1)) - at));",
+    "                if (dot(n, u.cameraPos.xyz - at) < 0.0) { n = -n; }",
+    "                let behind = dot(at - pos, n);",
+    "                if (behind > 0.0 && behind < 0.5) {",
+    "                    pos = at + n * 0.01;",
+    "                    vel = bounce(vel, n);",
+    "                }",
+    "            }",
     "        }",
+    "    }",
+    // Eight samples of each particle's path, newest first.
+    "    if (pid < u.counts.y) {",
+    "        let first = pid * 8u;",
+    "        if (p.posAge.w <= 0.0) {",
+    "            for (var k = 0u; k < 8u; k++) { history[first + k] = vec4f(pos, 1.0); }",
+    "        } else if (u.extra.z > 0.5) {",
+    "            for (var k = 7u; k > 0u; k--) { history[first + k] = history[first + k - 1u]; }",
+    "        }",
+    "        history[first] = vec4f(pos, 1.0);",
     "    }",
     "    p.posAge = vec4f(pos, age);",
     "    p.velLife = vec4f(vel, life);",
     "    particles[pid] = p;",
     "    let outIdx = atomicAdd(&counters.postSimAliveCount, 1u);",
     "    if (outIdx < u.counts.x) { aliveOut[outIdx] = pid; }",
+    "    if (u.flags.w > 0.5) {",
+    "        let clip = u.viewProj * vec4f(pos, 1.0);",
+    "        let margin = clip.w + p.sizeSeedFlags.x * 4.0;",
+    "        if (clip.w > 0.0 && abs(clip.x) <= margin && abs(clip.y) <= margin) {",
+    "            let slot = atomicAdd(&counters.visibleCount, 1u);",
+    "            if (slot < u.counts.x) { visible[slot] = pid; }",
+    "        }",
+    "    }",
     "}",
   ].join("\n");
 
@@ -309,37 +367,18 @@ interface ElioVFXLiveStepResult {
     "@group(0) @binding(0) var<storage, read_write> counters: Counters;",
     "@group(0) @binding(1) var<storage, read_write> dispatchArgs: DispatchIndirectArgs;",
     "@group(0) @binding(2) var<storage, read_write> drawArgs: DrawIndirectArgs;",
+    "@group(0) @binding(3) var<storage, read_write> ribbonDrawArgs: DrawIndirectArgs;",
+    "@group(0) @binding(4) var<uniform> u: SimUniforms;",
     "@compute @workgroup_size(1, 1, 1)",
     "fn main() {",
     "    let alive = atomicExchange(&counters.postSimAliveCount, 0u);",
     "    atomicStore(&counters.aliveCount, alive);",
     "    atomicStore(&dispatchArgs.x, (alive + 63u) / 64u);",
     "    dispatchArgs.y = 1u; dispatchArgs.z = 1u; dispatchArgs.pad = 0u;",
-    "    drawArgs = DrawIndirectArgs(6u, alive, 0u, 0u);",
-    "}",
-  ].join("\n");
-
-  const WGSL_RIBBON_TRAIL = [
-    WGSL_COMMON_STRUCTS,
-    "@group(0) @binding(0) var<uniform> u: SimUniforms;",
-    "@group(0) @binding(1) var<storage, read> particles: array<Particle>;",
-    "@group(0) @binding(2) var<storage, read> aliveOut: array<u32>;",
-    "@group(0) @binding(3) var<storage, read_write> counters: Counters;",
-    "@group(0) @binding(4) var<storage, read_write> ribbonVerts: array<RibbonVertex>;",
-    "@group(0) @binding(5) var<storage, read_write> ribbonDrawArgs: DrawIndirectArgs;",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn main(@builtin(global_invocation_id) gid: vec3u) {",
-    "    let segs = u.counts.y;",
-    "    if (gid.x >= segs) { return; }",
-    "    let alive = atomicLoad(&counters.aliveCount);",
-    "    if (alive == 0u) { if (gid.x == 0u) { ribbonDrawArgs = DrawIndirectArgs(0u, 1u, 0u, 0u); } return; }",
-    "    let pid = aliveOut[gid.x % alive];",
-    "    let p = particles[pid];",
-    "    let t = f32(gid.x) / max(f32(segs - 1u), 1.0);",
-    "    let width = p.sizeSeedFlags.x * (1.0 - t);",
-    "    let dir = normalize(p.velLife.xyz + vec3f(1e-5, 0.0, 0.0));",
-    "    ribbonVerts[gid.x] = RibbonVertex(vec4f(p.posAge.xyz, width), vec4f(dir, p.posAge.w));",
-    "    if (gid.x == 0u) { ribbonDrawArgs = DrawIndirectArgs(segs * 2u, 1u, 0u, 0u); }",
+    "    let visibleN = atomicExchange(&counters.visibleCount, 0u);",
+    "    let drawn = select(alive, visibleN, u.flags.w > 0.5);",
+    "    drawArgs = DrawIndirectArgs(6u, drawn, 0u, 0u);",
+    "    ribbonDrawArgs = DrawIndirectArgs(16u, select(0u, drawn, u.counts.y > 0u), 0u, 0u);",
     "}",
   ].join("\n");
 
@@ -359,9 +398,11 @@ interface ElioVFXLiveStepResult {
     "    let dt = max(u.dtTimeEmitRestitution.x, 1e-4);",
     "    let cur = pos[gid.x].xyz;",
     "    let prev = prevPos[gid.x].xyz;",
-    "    let vel = (cur - prev) / dt + u.gravityFriction.xyz * dt;",
+    "    let vel = (cur - prev) / dt * 0.99 + u.gravityFriction.xyz * dt;",
     "    prevPos[gid.x] = vec4f(cur, 1.0);",
-    "    pos[gid.x] = vec4f(cur + vel * dt, 1.0);",
+    "    var next = cur + vel * dt;",
+    "    if (u.flags.z > 0.5) { next.y = max(next.y, u.flags.y); }",
+    "    pos[gid.x] = vec4f(next, 1.0);",
     "}",
     "@compute @workgroup_size(64, 1, 1)",
     "fn solve(@builtin(global_invocation_id) gid: vec3u) {",
@@ -370,6 +411,7 @@ interface ElioVFXLiveStepResult {
     "    let ownWeight = invMass[vertex];",
     "    if (ownWeight <= 0.0) { return; }",
     "    var totalCorrection = vec3f(0.0);",
+    "    var linked = 0.0;",
     "    let dt = max(u.dtTimeEmitRestitution.x, 1e-4);",
     "    for (var i = 0u; i < u.counts.w; i++) {",
     "        let c = constraints[i];",
@@ -385,12 +427,24 @@ interface ElioVFXLiveStepResult {
     "                let alpha = c.compliance / (dt * dt);",
     "                let lambda = -(len - c.restLen) / (wSum + alpha);",
     "                let corr = (delta / len) * lambda;",
+    "                linked += 1.0;",
     "                if (isFirst) { totalCorrection += corr * ownWeight; }",
     "                else { totalCorrection -= corr * ownWeight; }",
     "            }",
     "        }",
     "    }",
-    "    pos[vertex] = vec4f(pos[vertex].xyz + totalCorrection, 1.0);",
+    // Each constraint is solved alone, so a share of each keeps the sum stable.
+    "    var next = pos[vertex].xyz + totalCorrection * (1.5 / max(linked, 1.5));",
+    // A few link passes stretch a tall sheet like rubber, so no point of a
+    // sheet may hang farther from the top of its column than the cloth reaches.
+    "    let cols = u32(u.extra.x);",
+    "    if (cols > 0u) {",
+    "        let top = pos[vertex % cols].xyz;",
+    "        let reach = f32(vertex / cols) * u.extra.w;",
+    "        let far = length(next - top);",
+    "        if (far > reach) { next = top + (next - top) * (reach / far); }",
+    "    }",
+    "    pos[vertex] = vec4f(next, 1.0);",
     "}",
   ].join("\n");
 
@@ -483,30 +537,212 @@ interface ElioVFXLiveStepResult {
   const WGSL_RIBBON_RENDER = [
     WGSL_COMMON_STRUCTS,
     "@group(0) @binding(0) var<uniform> u: SimUniforms;",
-    "@group(0) @binding(1) var<storage, read> ribbonVerts: array<RibbonVertex>;",
+    "@group(0) @binding(1) var<storage, read> history: array<vec4f>;",
+    "@group(0) @binding(2) var<storage, read> drawn: array<u32>;",
+    "@group(0) @binding(3) var<storage, read> particles: array<Particle>;",
     "struct RibbonVSOut {",
     "    @builtin(position) clipPos: vec4f,",
-    "    @location(0) alpha: f32,",
+    "    @location(0) color: vec4f,",
     "};",
     "@vertex",
-    "fn vs_main(@builtin(vertex_index) vid: u32) -> RibbonVSOut {",
-    "    let seg = vid / 2u;",
-    "    let side = select(-1.0, 1.0, (vid & 1u) != 0u);",
-    "    let rv = ribbonVerts[seg];",
-    "    let toCam = normalize(u.cameraPos.xyz - rv.posWidth.xyz + vec3f(0.0, 0.0, 1e-4));",
-    "    let tangent = normalize(rv.tangentAge.xyz + vec3f(1e-5, 0.0, 0.0));",
-    "    let perp = normalize(cross(toCam, tangent) + vec3f(1e-5, 0.0, 0.0));",
-    "    let worldPos = rv.posWidth.xyz + perp * (side * rv.posWidth.w);",
+    "fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> RibbonVSOut {",
+    "    let pid = drawn[iid];",
     "    var out: RibbonVSOut;",
-    "    out.clipPos = u.viewProj * vec4f(worldPos, 1.0);",
-    "    out.alpha = clamp(1.0 - rv.tangentAge.w * 0.25, 0.0, 1.0);",
+    "    if (pid >= u.counts.y) { out.clipPos = vec4f(0.0, 0.0, 2.0, 1.0); return out; }",
+    "    let p = particles[pid];",
+    "    let k = vid / 2u;",
+    "    let side = select(-1.0, 1.0, (vid & 1u) != 0u);",
+    "    let here = history[pid * 8u + k].xyz;",
+    "    let along = history[pid * 8u + max(k, 1u) - 1u].xyz - history[pid * 8u + min(k + 1u, 7u)].xyz;",
+    "    let toCam = normalize(u.cameraPos.xyz - here + vec3f(0.0, 0.0, 1e-4));",
+    "    let tangent = normalize(along + vec3f(1e-5, 0.0, 0.0));",
+    "    let perp = normalize(cross(toCam, tangent) + vec3f(1e-5, 0.0, 0.0));",
+    "    let taper = 1.0 - f32(k) / 7.0;",
+    "    out.clipPos = u.viewProj * vec4f(here + perp * (side * p.sizeSeedFlags.x * 0.35 * taper), 1.0);",
+    "    let ageFrac = clamp(p.posAge.w / max(p.velLife.w, 1e-3), 0.0, 1.0);",
+    "    out.color = vec4f(p.color.rgb, p.color.a * taper * (1.0 - ageFrac));",
     "    return out;",
     "}",
     "@fragment",
     "fn fs_main(in: RibbonVSOut) -> @location(0) vec4f {",
-    "    return vec4f(0.95, 0.72, 0.35, in.alpha);",
+    "    return in.color;",
     "}",
   ].join("\n");
+
+  const WGSL_CLOTH_RENDER = [
+    WGSL_COMMON_STRUCTS,
+    "@group(0) @binding(0) var<uniform> u: SimUniforms;",
+    "@group(0) @binding(1) var<storage, read> pos: array<vec4f>;",
+    "struct ClothVSOut {",
+    "    @builtin(position) clipPos: vec4f,",
+    "    @location(0) normal: vec3f,",
+    "    @location(1) world: vec3f,",
+    "};",
+    "@vertex",
+    "fn vs_main(@builtin(vertex_index) vid: u32) -> ClothVSOut {",
+    "    var corners = array<vec2u, 6>(vec2u(0u, 0u), vec2u(0u, 1u), vec2u(1u, 0u), vec2u(1u, 0u), vec2u(0u, 1u), vec2u(1u, 1u));",
+    "    let cols = u32(u.extra.x); let rows = u32(u.extra.y);",
+    "    let quad = vid / 6u;",
+    "    let at = vec2u(quad % (cols - 1u), quad / (cols - 1u)) + corners[vid % 6u];",
+    "    let x0 = max(at.x, 1u) - 1u; let x1 = min(at.x + 1u, cols - 1u);",
+    "    let y0 = max(at.y, 1u) - 1u; let y1 = min(at.y + 1u, rows - 1u);",
+    "    var out: ClothVSOut;",
+    "    out.world = pos[at.y * cols + at.x].xyz;",
+    "    out.normal = cross(pos[y1 * cols + at.x].xyz - pos[y0 * cols + at.x].xyz, pos[at.y * cols + x1].xyz - pos[at.y * cols + x0].xyz);",
+    "    out.clipPos = u.viewProj * vec4f(out.world, 1.0);",
+    "    return out;",
+    "}",
+    "@fragment",
+    "fn fs_main(in: ClothVSOut) -> @location(0) vec4f {",
+    "    var n = normalize(in.normal + vec3f(0.0, 0.0, 1e-6));",
+    "    if (dot(n, u.cameraPos.xyz - in.world) < 0.0) { n = -n; }",
+    "    let light = 0.35 + 0.65 * max(dot(n, normalize(vec3f(0.3, 0.8, 0.5))), 0.0);",
+    "    return vec4f(u.clothColor.rgb * light, 1.0);",
+    "}",
+  ].join("\n");
+
+  // particleColor reads any CSS color the rest of the scene accepts.
+  function particleColor(value: any, fallback: [number, number, number, number]): [number, number, number, number] {
+    const parse = (window as any).__gosx_scene3d_api?.sceneColorRGBA;
+    return value && parse ? parse(value, fallback) : fallback;
+  }
+
+  // clothSheet lays out a sheet that hangs from its top edge: columns by rows
+  // points, with structural and shear links.
+  function clothSheet(config: any): { columns: number; rows: number; positions: Float32Array; invMass: Float32Array; links: ArrayBuffer; linkCount: number; spacing: number } {
+    const columns = clampInt(config.columns || 16, 16, 2, 32), rows = clampInt(config.rows || 16, 16, 2, 32);
+    const width = Number(config.width) || 2, height = Number(config.height) || 2;
+    const at = config.position || {}, top = [Number(at.x) || 0, Number(at.y) || 0, Number(at.z) || 0];
+    const positions = new Float32Array(columns * rows * 4), invMass = new Float32Array(columns * rows);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        const i = y * columns + x, fall = y / (rows - 1);
+        // A slight lean lets gravity swing the sheet instead of hanging rigid.
+        positions.set([top[0]! + (x / (columns - 1) - 0.5) * width, top[1]! - fall * height * 0.9, top[2]! + fall * height * 0.4, 1], i * 4);
+        invMass[i] = y === 0 ? 0 : 1;
+      }
+    }
+    const pairs: number[] = [], dx = width / (columns - 1), dy = height / (rows - 1), diagonal = Math.hypot(dx, dy);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        const i = y * columns + x;
+        if (x + 1 < columns) pairs.push(i, i + 1, dx);
+        if (y + 1 < rows) pairs.push(i, i + columns, dy);
+        if (x + 1 < columns && y + 1 < rows) pairs.push(i, i + columns + 1, diagonal, i + 1, i + columns, diagonal);
+      }
+    }
+    const linkCount = pairs.length / 3, links = new ArrayBuffer(linkCount * 16);
+    const ints = new Uint32Array(links), floats = new Float32Array(links);
+    for (let i = 0; i < linkCount; i++) {
+      ints[i * 4] = pairs[i * 3]!;
+      ints[i * 4 + 1] = pairs[i * 3 + 1]!;
+      floats[i * 4 + 2] = pairs[i * 3 + 2]!;
+      floats[i * 4 + 3] = 1e-7;
+    }
+    return { columns, rows, positions, invMass, links, linkCount, spacing: dy };
+  }
+
+  // meshCorners lists the world-space corners of the scene's triangles. A mesh
+  // that keeps its geometry on the GPU carries it with a model matrix; the rest
+  // share the world-space buffer. Instanced copies are left out.
+  function meshCorners(bundle: any): number[] {
+    const corners: number[] = [], shared = bundle?.worldMeshPositions || [];
+    for (const object of bundle?.meshObjects || []) {
+      if (!object || object.instanceMatrices) continue;
+      const own = object.directVertices ? object.vertices : null;
+      const source = own ? own.positions : shared, indices = own?.indices, m = own ? object.modelMatrix : null;
+      const first = own ? 0 : object.vertexOffset || 0, count = indices ? indices.length : object.vertexCount || 0;
+      for (let v = 0; v < count - count % 3; v++) {
+        const i = (indices ? indices[v] : first + v) * 3, x = source[i], y = source[i + 1], z = source[i + 2];
+        if (m) corners.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]);
+        else corners.push(x, y, z);
+      }
+    }
+    return corners;
+  }
+
+  interface ElioVFXDistanceField { min: number[]; scale: number[]; band: number; data: Int8Array }
+
+  // distanceFieldSteps voxelizes triangles into a narrow band of signed
+  // distances: each texel holds the nearest face's normal and, in alpha, the
+  // distance over the band, negative behind the face. It pauses every few
+  // thousand cells, so that a frame can spend only a few milliseconds on it.
+  function* distanceFieldSteps(positions: number[], size: number): Generator<void, ElioVFXDistanceField | null> {
+    let count = Math.floor(positions.length / 9);
+    if (count === 0) return null;
+    if (count > 100000) {
+      console.warn("[gosx] elioVFX: SDF collision uses the first 100000 of " + count + " triangles");
+      count = 100000;
+    }
+    const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+    for (let v = 0; v < count * 3; v += 3) {
+      for (let i = 0; i < 9; i++) {
+        const value = positions[v * 3 + i];
+        low[i % 3] = Math.min(low[i % 3]!, value);
+        high[i % 3] = Math.max(high[i % 3]!, value);
+      }
+    }
+    const longest = Math.max(high[0]! - low[0]!, high[1]! - low[1]!, high[2]! - low[2]!, 1e-3);
+    const band = longest / size * 3;
+    const min = low.map((value) => value - band);
+    const step = high.map((value, axis) => (value + band - min[axis]!) / size);
+    const data = new Int8Array(size * size * size * 4), nearest = new Float32Array(size * size * size).fill(band);
+    const stride = [1, size, size * size];
+    let visited = 0;
+    for (let v = 0; v < count * 3; v += 3) {
+      const a = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]];
+      const ab = [positions[v * 3 + 3] - a[0], positions[v * 3 + 4] - a[1], positions[v * 3 + 5] - a[2]];
+      const ac = [positions[v * 3 + 6] - a[0], positions[v * 3 + 7] - a[1], positions[v * 3 + 8] - a[2]];
+      const n = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+      const length = Math.hypot(n[0]!, n[1]!, n[2]!);
+      if (!(length > 0)) continue;
+      for (let i = 0; i < 3; i++) n[i]! /= length;
+      const d00 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2], d11 = ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2];
+      const d01 = ab[0] * ac[0] + ab[1] * ac[1] + ab[2] * ac[2], denominator = d00 * d11 - d01 * d01;
+      const from = [0, 0, 0], to = [0, 0, 0];
+      for (let axis = 0; axis < 3; axis++) {
+        const lo = Math.min(a[axis], a[axis] + ab[axis], a[axis] + ac[axis]) - band;
+        const hi = Math.max(a[axis], a[axis] + ab[axis], a[axis] + ac[axis]) + band;
+        from[axis] = Math.max(0, Math.floor((lo - min[axis]!) / step[axis]!));
+        to[axis] = Math.min(size - 1, Math.floor((hi - min[axis]!) / step[axis]!));
+      }
+      // Only cells within the band of the triangle's plane can be in reach, so
+      // walk the two flatter axes and, along the third, that slab alone. A large
+      // slanted triangle would otherwise visit the whole volume.
+      const k = Math.abs(n[0]!) > Math.abs(n[1]!) ? (Math.abs(n[0]!) > Math.abs(n[2]!) ? 0 : 2) : (Math.abs(n[1]!) > Math.abs(n[2]!) ? 1 : 2);
+      const i = (k + 1) % 3, j = (k + 2) % 3, half = band / Math.abs(n[k]!), p = [0, 0, 0];
+      for (let cj = from[j]!; cj <= to[j]!; cj++) {
+        p[j] = min[j]! + (cj + 0.5) * step[j]! - a[j]!;
+        for (let ci = from[i]!; ci <= to[i]!; ci++) {
+          p[i] = min[i]! + (ci + 0.5) * step[i]! - a[i]!;
+          const onPlane = a[k]! - (n[i]! * p[i]! + n[j]! * p[j]!) / n[k]! - min[k]!;
+          const end = Math.min(to[k]!, Math.ceil((onPlane + half) / step[k]! - 0.5));
+          for (let ck = Math.max(from[k]!, Math.floor((onPlane - half) / step[k]! - 0.5)); ck <= end; ck++) {
+            if (++visited % 2048 === 0) yield;
+            p[k] = min[k]! + (ck + 0.5) * step[k]! - a[k]!;
+            // The nearest point of the triangle, from barycentric coordinates.
+            const d20 = p[0]! * ab[0] + p[1]! * ab[1] + p[2]! * ab[2], d21 = p[0]! * ac[0] + p[1]! * ac[1] + p[2]! * ac[2];
+            let s = Math.max(0, (d11 * d20 - d01 * d21) / denominator), t = Math.max(0, (d00 * d21 - d01 * d20) / denominator);
+            if (s + t > 1) { const sum = s + t; s /= sum; t /= sum; }
+            const distance = Math.hypot(p[0]! - ab[0] * s - ac[0] * t, p[1]! - ab[1] * s - ac[1] * t, p[2]! - ab[2] * s - ac[2] * t);
+            const cell = ci * stride[i]! + cj * stride[j]! + ck * stride[k]!;
+            if (distance >= nearest[cell]!) continue;
+            nearest[cell] = distance;
+            const signed = p[0]! * n[0]! + p[1]! * n[1]! + p[2]! * n[2]! < 0 ? -distance : distance;
+            data.set([Math.round(n[0]! * 127), Math.round(n[1]! * 127), Math.round(n[2]! * 127), Math.round(signed / band * 127)], cell * 4);
+          }
+        }
+      }
+    }
+    return { min, scale: step.map((value) => 1 / (value * size)), band, data };
+  }
+
+  function meshDistanceField(bundle: any, size: number): ElioVFXDistanceField | null {
+    const steps = distanceFieldSteps(meshCorners(bundle), size);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
 
   function clampInt(val: number | undefined, def: number, min: number, max: number): number {
     const n = Number(val);
@@ -535,7 +771,7 @@ interface ElioVFXLiveStepResult {
     return entry.ready === true ? (entry.pipeline || handle) : null;
   }
 
-  function createRenderPipeline(device: any, host: ElioVFXHost | undefined, label: string, wgsl: string, format: string, sampleCount: number, topology: string, depthFormat = ""): any {
+  function createRenderPipeline(device: any, host: ElioVFXHost | undefined, label: string, wgsl: string, format: string, sampleCount: number, topology: string, depthFormat = "", opaque = false): any {
     if (!device || typeof device.createRenderPipeline !== "function") return null;
     const module = device.createShaderModule({ label: label + "-mod", code: wgsl });
     const desc: Record<string, unknown> = {
@@ -547,7 +783,7 @@ interface ElioVFXLiveStepResult {
         entryPoint: "fs_main",
         targets: [{
           format,
-          blend: {
+          blend: opaque ? undefined : {
             color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
             alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
           },
@@ -557,7 +793,7 @@ interface ElioVFXLiveStepResult {
       multisample: sampleCount > 1 ? { count: sampleCount } : undefined,
     };
     if (depthFormat) {
-      desc.depthStencil = { format: depthFormat, depthWriteEnabled: false, depthCompare: "less-equal" };
+      desc.depthStencil = { format: depthFormat, depthWriteEnabled: opaque, depthCompare: "less-equal" };
     }
     if (host && typeof host.create === "function") {
       return host.create(device, "render", desc);
@@ -569,9 +805,10 @@ interface ElioVFXLiveStepResult {
     if (!device) throw new Error("elio-vfx: WebGPU device is required");
     const prefix = opts.labelPrefix || "gosx-elio-vfx-";
     const maxParticles = clampInt(opts.maxParticles, 4096, 64, 1048576);
-    const ribbonSegments = clampInt(opts.ribbonSegments, 256, 0, 65536);
-    const clothVertices = clampInt(opts.clothVertices, 0, 0, 65536);
-    const clothConstraints = clampInt(opts.clothConstraints, clothVertices > 0 ? clothVertices * 2 : 0, 0, 262144);
+    const ribbonSegments = Math.min(maxParticles, clampInt(opts.ribbonSegments, 256, 0, 16384));
+    const cloth = opts.cloth || null;
+    const clothVertices = cloth ? cloth.columns * cloth.rows : clampInt(opts.clothVertices, 0, 0, 65536);
+    const clothConstraints = cloth ? cloth.linkCount : clampInt(opts.clothConstraints, clothVertices > 0 ? clothVertices * 2 : 0, 0, 262144);
     const clothSubsteps = clampInt(opts.clothSubsteps, 4, 1, 256);
     const wgSize = clampInt(opts.workgroupSize, DEFAULT_WORKGROUP_SIZE, 1, 256);
     const maxPassesPerCB = clampInt(opts.maxPassesPerCB, METAL_MAX_COMPUTE_PASSES_PER_CB, 1, 63);
@@ -598,7 +835,7 @@ interface ElioVFXLiveStepResult {
     const counters = device.createBuffer({ label: prefix + "counters", size: 16, usage: STORAGE_RW });
     const indirectDispatch = device.createBuffer({ label: prefix + "indirect-dispatch", size: 16, usage: INDIRECT_RW });
     const indirectDraw = device.createBuffer({ label: prefix + "indirect-draw", size: 16, usage: INDIRECT_RW });
-    const uniforms = device.createBuffer({ label: prefix + "uniforms", size: 224, usage: UNIFORM_USAGE });
+    const uniforms = device.createBuffer({ label: prefix + "uniforms", size: 320, usage: UNIFORM_USAGE });
     owned.push(particles, aliveA, aliveB, deadList, counters, indirectDispatch, indirectDraw, uniforms);
 
     // Fallback 1x1x1 SDF, 1x1x1 velocity, and 1x1 depth textures when caller supplies none.
@@ -645,13 +882,11 @@ interface ElioVFXLiveStepResult {
       fluidVelocityViews = [fluidVelocityA.createView({ dimension: "3d" }), fluidVelocityB.createView({ dimension: "3d" })];
     }
 
-    let ribbonBuf: any = null;
-    let ribbonIndirectDraw: any = null;
-    if (ribbonSegments > 0) {
-      ribbonBuf = device.createBuffer({ label: prefix + "ribbon", size: ribbonSegments * 32, usage: STORAGE_RW | GPUBufferUsage.VERTEX });
-      ribbonIndirectDraw = device.createBuffer({ label: prefix + "ribbon-indirect", size: 16, usage: INDIRECT_RW });
-      owned.push(ribbonBuf, ribbonIndirectDraw);
-    }
+    // Eight positions for each particle that trails a ribbon.
+    const history = device.createBuffer({ label: prefix + "ribbon", size: Math.max(1, ribbonSegments) * 128, usage: STORAGE_RW });
+    const ribbonIndirectDraw = device.createBuffer({ label: prefix + "ribbon-indirect", size: 16, usage: INDIRECT_RW });
+    const visible = device.createBuffer({ label: prefix + "visible", size: maxParticles * 4, usage: STORAGE_RW });
+    owned.push(history, ribbonIndirectDraw, visible);
 
     let clothPos: any = null;
     let clothPrev: any = null;
@@ -663,6 +898,12 @@ interface ElioVFXLiveStepResult {
       clothInvMass = device.createBuffer({ label: prefix + "cloth-invmass", size: clothVertices * 4, usage: STORAGE_RW });
       clothConstraintBuf = device.createBuffer({ label: prefix + "cloth-constraints", size: clothConstraints * 16, usage: STORAGE_RW });
       owned.push(clothPos, clothPrev, clothInvMass, clothConstraintBuf);
+      if (cloth) {
+        device.queue.writeBuffer(clothPos, 0, cloth.positions);
+        device.queue.writeBuffer(clothPrev, 0, cloth.positions);
+        device.queue.writeBuffer(clothInvMass, 0, cloth.invMass);
+        device.queue.writeBuffer(clothConstraintBuf, 0, cloth.links);
+      }
     }
 
     const pInit = createComputePipeline(device, host, prefix + "init", WGSL_INIT, "main");
@@ -670,17 +911,68 @@ interface ElioVFXLiveStepResult {
     const pSim = createComputePipeline(device, host, prefix + "sim-compact", WGSL_SIM_COMPACT, "main");
     const pFinalize = createComputePipeline(device, host, prefix + "finalize-args", WGSL_FINALIZE_ARGS, "main");
     const pFluid = fluidDensityA ? createComputePipeline(device, host, prefix + "fluid-advect", WGSL_FLUID_ADVECT, "main") : null;
-    const pRibbon = ribbonSegments > 0 ? createComputePipeline(device, host, prefix + "ribbon", WGSL_RIBBON_TRAIL, "main") : null;
     const pClothPredict = clothVertices > 0 ? createComputePipeline(device, host, prefix + "cloth-predict", WGSL_XPBD_CLOTH, "predict") : null;
     const pClothSolve = clothVertices > 0 ? createComputePipeline(device, host, prefix + "cloth-solve", WGSL_XPBD_CLOTH, "solve") : null;
 
     let pBillboardRender: any = null;
     let pRibbonRender: any = null;
+    let pClothRender: any = null;
+    let culling = false;
+    let sinceSample = 0;
+    let owed = 0;
+    let distanceTex: any = null;
+    let distanceView: any = null;
+    let distanceBox: { min: number[]; scale: number[]; band: number } | null = null;
+    let distanceKey = "";
+    let distanceTime = -Infinity;
+
+    // A build runs on over later frames from its own copy of the corners, so a
+    // mesh that keeps moving cannot restart it. The last volume serves meanwhile.
+    let distanceBuild: Generator<void, ElioVFXDistanceField | null> | null = null;
+
+    function updateDistanceField(bundle: any, time: number): void {
+      if (!distanceBuild) startDistanceField(bundle, time);
+      if (!distanceBuild) return;
+      const until = performance.now() + 3;
+      let step = distanceBuild.next();
+      while (!step.done && performance.now() < until) step = distanceBuild.next();
+      if (!step.done) return;
+      distanceBuild = null;
+      uploadDistanceField(step.value);
+    }
+
+    function startDistanceField(bundle: any, time: number): void {
+      const positions = bundle?.worldMeshPositions || [], objects = bundle?.meshObjects;
+      if (!objects || time - distanceTime < 0.25) return;
+      let sum = 0;
+      for (let i = 0; i < positions.length; i += 97) sum += positions[i];
+      for (const object of objects) {
+        const m = object?.modelMatrix;
+        sum += (object?.vertexCount || 0) + (m ? m[0] + m[5] * 3 + m[10] * 5 + m[12] * 7 + m[13] * 11 + m[14] * 13 : 0);
+      }
+      const key = positions.length + ":" + objects.length + ":" + sum;
+      if (key === distanceKey) return;
+      distanceKey = key;
+      distanceTime = time;
+      distanceBuild = distanceFieldSteps(meshCorners(bundle), 64);
+    }
+
+    function uploadDistanceField(field: ElioVFXDistanceField | null): void {
+      const size = 64;
+      distanceBox = field;
+      if (!field) return;
+      if (!distanceTex) {
+        distanceTex = device.createTexture({ label: prefix + "distance-field", dimension: "3d", size: [size, size, size], format: "rgba8snorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        distanceView = distanceTex.createView({ dimension: "3d" });
+        owned.push(distanceTex);
+      }
+      device.queue.writeTexture({ texture: distanceTex }, field.data, { bytesPerRow: size * 4, rowsPerImage: size }, [size, size, size]);
+    }
     let renderFormat = targetFormat;
     let renderSamples = sampleCount;
     let renderDepthFormat = "";
 
-    const uniformBytes = new ArrayBuffer(224);
+    const uniformBytes = new ArrayBuffer(320);
     const uniformF32 = new Float32Array(uniformBytes);
     const uniformU32 = new Uint32Array(uniformBytes);
     // Identity viewProj & invViewProj defaults.
@@ -735,7 +1027,10 @@ interface ElioVFXLiveStepResult {
 
       const dt = Number.isFinite(frame.dt) ? Math.max(0, Number(frame.dt)) : 1 / 60;
       const time = Number.isFinite(frame.time) ? Number(frame.time) : 0;
-      const emitCount = clampInt(frame.emitCount, 0, 0, maxParticles);
+      // A rate is spread over frames; fractions carry to the next one.
+      owed = frame.emitCount === undefined ? Math.min(owed + Math.max(0, Number(frame.rate) || 0) * Math.min(dt, 0.1), maxParticles) : 0;
+      const emitCount = frame.emitCount === undefined ? Math.floor(owed) : clampInt(frame.emitCount, 0, 0, maxParticles);
+      if (frame.emitCount === undefined) owed -= emitCount;
       const restitution = Number.isFinite(frame.restitution) ? Number(frame.restitution) : 0.45;
       const friction = Number.isFinite(frame.friction) ? Number(frame.friction) : 0.15;
       const gravity = frame.gravity || [0, -9.81, 0];
@@ -773,11 +1068,22 @@ interface ElioVFXLiveStepResult {
       uniformF32[53] = 0.05;
       uniformF32[54] = 0.05;
       uniformF32[55] = Number.isFinite(frame.fluidBuoyancy) ? Number(frame.fluidBuoyancy) : 1.5;
+      culling = frame.indirectCulling === true;
+      sinceSample += dt;
+      const sample = sinceSample >= 1 / 30;
+      if (sample) sinceSample %= 1 / 30;
+      const floor = Number.isFinite(frame.floor) ? Number(frame.floor) : null;
+      uniformF32.set(frame.color || [1.0, 0.7, 0.3, 1.0], 56);
+      uniformF32.set([frame.depthCollision === true && (frame.depthView || opts.depthView) ? 1 : 0, floor || 0, floor === null ? 0 : 1, culling ? 1 : 0], 60);
+      const box = frame.sdfCollision === true ? distanceBox : null;
+      uniformF32.set(box ? [...box.min, box.band, ...box.scale, 0] : [0, 0, 0, 0, 0, 0, 0, 0], 64);
+      uniformF32.set(cloth?.color || [0.8, 0.3, 0.25, 1], 72);
+      uniformF32.set([cloth?.columns || 0, cloth?.rows || 0, sample ? 1 : 0, cloth?.spacing || 0], 76);
       device.queue.writeBuffer(uniforms, 0, uniformBytes);
 
       const aliveIn = parity % 2 === 0 ? aliveA : aliveB;
       const aliveOut = parity % 2 === 0 ? aliveB : aliveA;
-      const sdfView = frame.sdfTextureView || opts.sdfTextureView || fallbackSDFView;
+      const sdfView = distanceView || frame.sdfTextureView || opts.sdfTextureView || fallbackSDFView;
       const depthView = frame.depthView || opts.depthView || fallbackDepthView;
       const velSrcIdx = parity % 2;
       const velDstIdx = (parity + 1) % 2;
@@ -857,6 +1163,8 @@ interface ElioVFXLiveStepResult {
         { binding: 6, resource: sdfView },
         { binding: 7, resource: depthView },
         { binding: 8, resource: velView },
+        { binding: 9, resource: { buffer: history } },
+        { binding: 10, resource: { buffer: visible } },
       ], [sdfView, depthView, velView]);
       ops.push((enc, allowTS) => {
         const cp = enc.beginComputePass(makePassDesc(prefix + "sim-compact", !allowTS, frame.timestampWrites));
@@ -875,6 +1183,8 @@ interface ElioVFXLiveStepResult {
         { binding: 0, resource: { buffer: counters } },
         { binding: 1, resource: { buffer: indirectDispatch } },
         { binding: 2, resource: { buffer: indirectDraw } },
+        { binding: 3, resource: { buffer: ribbonIndirectDraw } },
+        { binding: 4, resource: { buffer: uniforms } },
       ]);
       ops.push((enc, allowTS) => {
         const cp = enc.beginComputePass(makePassDesc(prefix + "finalize-args", !allowTS, frame.timestampWrites));
@@ -883,27 +1193,6 @@ interface ElioVFXLiveStepResult {
         cp.dispatchWorkgroups(1, 1, 1);
         cp.end();
       });
-
-      if (pRibbon && ribbonSegments > 0 && ribbonBuf && ribbonIndirectDraw) {
-        const pipeRib = resolvePipeline(host, pRibbon);
-        if (pipeRib) {
-          const bgRib = cachedBindGroup("ribbon-" + (parity % 2), pipeRib, [
-            { binding: 0, resource: { buffer: uniforms } },
-            { binding: 1, resource: { buffer: particles } },
-            { binding: 2, resource: { buffer: aliveOut } },
-            { binding: 3, resource: { buffer: counters } },
-            { binding: 4, resource: { buffer: ribbonBuf } },
-            { binding: 5, resource: { buffer: ribbonIndirectDraw } },
-          ]);
-          ops.push((enc, allowTS) => {
-            const cp = enc.beginComputePass(makePassDesc(prefix + "ribbon", !allowTS, frame.timestampWrites));
-            cp.setPipeline(pipeRib);
-            cp.setBindGroup(0, bgRib);
-            cp.dispatchWorkgroups(Math.ceil(ribbonSegments / wgSize), 1, 1);
-            cp.end();
-          });
-        }
-      }
 
       if (pClothPredict && pClothSolve && clothVertices > 0 && clothPos && clothPrev && clothInvMass && clothConstraintBuf) {
         const pipeCP = resolvePipeline(host, pClothPredict);
@@ -933,7 +1222,7 @@ interface ElioVFXLiveStepResult {
               const cp = enc.beginComputePass(makePassDesc(prefix + "cloth-solve-" + sub, !allowTS, frame.timestampWrites));
               cp.setPipeline(pipeCS);
               cp.setBindGroup(0, bgClothSolve);
-              cp.dispatchWorkgroups(Math.ceil(clothConstraints / wgSize), 1, 1);
+              cp.dispatchWorkgroups(Math.ceil(clothVertices / wgSize), 1, 1);
               cp.end();
             });
           }
@@ -979,8 +1268,11 @@ interface ElioVFXLiveStepResult {
       renderSamples = samples;
       renderDepthFormat = depthFmt;
       pBillboardRender = createRenderPipeline(device, host, prefix + "billboard-render", WGSL_BILLBOARD_RENDER, fmt, samples, "triangle-list", depthFmt);
-      if (ribbonSegments > 0 && ribbonBuf) {
+      if (ribbonSegments > 0) {
         pRibbonRender = createRenderPipeline(device, host, prefix + "ribbon-render", WGSL_RIBBON_RENDER, fmt, samples, "triangle-strip", depthFmt);
+      }
+      if (cloth) {
+        pClothRender = createRenderPipeline(device, host, prefix + "cloth-render", WGSL_CLOTH_RENDER, fmt, samples, "triangle-list", depthFmt, true);
       }
     }
 
@@ -1010,12 +1302,23 @@ interface ElioVFXLiveStepResult {
       }
       if (!pass) return false;
 
+      const pipeCloth = pClothRender && resolvePipeline(host, pClothRender);
+      if (pipeCloth) {
+        pass.setPipeline(pipeCloth);
+        pass.setBindGroup(0, cachedBindGroup("cloth-render", pipeCloth, [
+          { binding: 0, resource: { buffer: uniforms } },
+          { binding: 1, resource: { buffer: clothPos } },
+        ]));
+        pass.draw((cloth.columns - 1) * (cloth.rows - 1) * 6, 1, 0, 0);
+      }
+
       const lastParity = parity > 0 ? (parity - 1) % 2 : 0;
-      const aliveRender = lastParity === 0 ? aliveB : aliveA;
-      const bgBill = cachedBindGroup("billboard-render-" + lastParity, pipeBill, [
+      const drawList = culling ? visible : lastParity === 0 ? aliveB : aliveA;
+      const listKey = culling ? "visible" : lastParity;
+      const bgBill = cachedBindGroup("billboard-render-" + listKey, pipeBill, [
         { binding: 0, resource: { buffer: uniforms } },
         { binding: 1, resource: { buffer: particles } },
-        { binding: 2, resource: { buffer: aliveRender } },
+        { binding: 2, resource: { buffer: drawList } },
       ]);
       pass.setPipeline(pipeBill);
       pass.setBindGroup(0, bgBill);
@@ -1026,22 +1329,22 @@ interface ElioVFXLiveStepResult {
       }
       renderDrawCalls++;
 
-      if (pRibbonRender && ribbonBuf && ribbonIndirectDraw && ribbonSegments > 0) {
-        const pipeRibR = resolvePipeline(host, pRibbonRender);
-        if (pipeRibR) {
-          const bgRibR = cachedBindGroup("ribbon-render", pipeRibR, [
-            { binding: 0, resource: { buffer: uniforms } },
-            { binding: 1, resource: { buffer: ribbonBuf } },
-          ]);
-          pass.setPipeline(pipeRibR);
-          pass.setBindGroup(0, bgRibR);
-          if (typeof pass.drawIndirect === "function") {
-            pass.drawIndirect(ribbonIndirectDraw, 0);
-          } else {
-            pass.draw(ribbonSegments * 2, 1, 0, 0);
-          }
-          renderDrawCalls++;
+      const pipeRibR = pRibbonRender && resolvePipeline(host, pRibbonRender);
+      if (pipeRibR) {
+        const bgRibR = cachedBindGroup("ribbon-render-" + listKey, pipeRibR, [
+          { binding: 0, resource: { buffer: uniforms } },
+          { binding: 1, resource: { buffer: history } },
+          { binding: 2, resource: { buffer: drawList } },
+          { binding: 3, resource: { buffer: particles } },
+        ]);
+        pass.setPipeline(pipeRibR);
+        pass.setBindGroup(0, bgRibR);
+        if (typeof pass.drawIndirect === "function") {
+          pass.drawIndirect(ribbonIndirectDraw, 0);
+        } else {
+          pass.draw(16, ribbonSegments, 0, 0);
         }
+        renderDrawCalls++;
       }
 
       if (ownPass && typeof pass.end === "function") {
@@ -1063,6 +1366,7 @@ interface ElioVFXLiveStepResult {
     return {
       step,
       render,
+      updateDistanceField,
       buffers: () => ({
         particles,
         aliveA,
@@ -1071,7 +1375,7 @@ interface ElioVFXLiveStepResult {
         counters,
         indirectDispatch,
         indirectDraw,
-        ribbon: ribbonBuf,
+        ribbon: ribbonSegments > 0 ? history : null,
         ribbonIndirectDraw,
         clothPositions: clothPos,
         clothConstraints: clothConstraintBuf,
@@ -1101,6 +1405,8 @@ interface ElioVFXLiveStepResult {
   }
 
   const deviceSystems = new WeakMap<object, ElioVFXSystem>();
+  // A changed setting needs new buffers, so each system remembers what made it.
+  const systemKeys = new WeakMap<ElioVFXSystem, string>();
 
   function resolveCamPos(cam: ElioVFXLiveContext["camera"], fallback?: [number, number, number]): [number, number, number] {
     if (fallback) return fallback;
@@ -1168,17 +1474,27 @@ interface ElioVFXLiveStepResult {
     }
 
     const resolvedColorFormat = ctx.targetFormat ?? ctx.colorFormat ?? "bgra8unorm";
+    const cfg: any = typeof envCfg === "object" && envCfg ? envCfg : {};
+    const maxParticles = ctx.maxParticles ?? cfg.maxParticles ?? 4096;
+    const settings = {
+      maxParticles,
+      ribbonSegments: ctx.ribbonSegments ?? cfg.ribbonSegments ?? (cfg.ribbonTrails ? maxParticles : 0),
+      clothVertices: ctx.clothVertices ?? cfg.clothVertices ?? 0,
+      clothConstraints: ctx.clothConstraints ?? cfg.clothConstraints,
+      clothSubsteps: ctx.clothSubsteps ?? cfg.clothSubsteps ?? (cfg.xpbdCloth ? 8 : 4),
+      sheet: cfg.xpbdCloth ? cfg.cloth || {} : null,
+      fluidAdvect: ctx.fluidAdvect ?? cfg.fluidAdvect ?? true,
+      fluidGridSize: ctx.fluidGridSize ?? cfg.fluidGridSize ?? [16, 16, 16],
+      sdfCollision: cfg.sdfCollision === true,
+    };
+    const key = JSON.stringify(settings);
     let sys = deviceSystems.get(ownerKey);
+    if (sys && systemKeys.get(sys) !== key) sys.dispose();
     if (!sys || sys.stats().disposed) {
-      const cfg = typeof envCfg === "object" && envCfg ? envCfg : {};
+      const sheet = settings.sheet ? Object.assign(clothSheet(settings.sheet), { color: particleColor(settings.sheet.color, [0.8, 0.3, 0.25, 1]) }) : null;
       sys = createSystem(ctx.device, {
-        maxParticles: ctx.maxParticles ?? cfg.maxParticles ?? 4096,
-        ribbonSegments: ctx.ribbonSegments ?? cfg.ribbonSegments ?? 256,
-        clothVertices: ctx.clothVertices ?? cfg.clothVertices ?? 64,
-        clothConstraints: ctx.clothConstraints ?? cfg.clothConstraints ?? 128,
-        clothSubsteps: ctx.clothSubsteps ?? cfg.clothSubsteps ?? 4,
-        fluidAdvect: ctx.fluidAdvect ?? cfg.fluidAdvect ?? true,
-        fluidGridSize: ctx.fluidGridSize ?? cfg.fluidGridSize ?? [16, 16, 16],
+        ...settings,
+        cloth: sheet,
         targetFormat: resolvedColorFormat,
         sampleCount: ctx.sampleCount ?? 1,
         host: ctx.host,
@@ -1187,7 +1503,9 @@ interface ElioVFXLiveStepResult {
         velocityFieldView: ctx.velocityFieldView,
       });
       deviceSystems.set(ownerKey, sys);
+      systemKeys.set(sys, key);
     }
+    if (settings.sdfCollision) sys.updateDistanceField(ctx.bundle, Number(ctx.time) || 0);
 
     const camPos = resolveCamPos(ctx.camera, ctx.cameraPos);
     const resolvedViewProj = (ctx.viewProj && ctx.viewProj.length >= 16)
@@ -1198,15 +1516,21 @@ interface ElioVFXLiveStepResult {
     const frameInput: ElioVFXFrameInput = {
       dt: ctx.dt,
       time: ctx.time,
-      emitCount: ctx.emitCount ?? (typeof envCfg === "object" && envCfg ? envCfg.emitCount : undefined) ?? 64,
-      gravity: ctx.gravity,
+      emitCount: ctx.emitCount ?? cfg.emitCount,
+      rate: cfg.rate ?? 3840,
+      color: particleColor(cfg.color, [1.0, 0.7, 0.3, 1.0]),
+      depthCollision: cfg.depthCollision === true,
+      sdfCollision: settings.sdfCollision,
+      indirectCulling: cfg.indirectCulling === true,
+      floor: cfg.floor,
+      gravity: ctx.gravity ?? (cfg.gravity && (cfg.gravity.x || cfg.gravity.y || cfg.gravity.z) ? [cfg.gravity.x || 0, cfg.gravity.y || 0, cfg.gravity.z || 0] : undefined),
       restitution: ctx.restitution,
       friction: ctx.friction,
       viewProj: resolvedViewProj,
       invViewProj: ctx.invViewProj,
       cameraPos: camPos,
-      emitterPos: ctx.emitterPos,
-      emitterRadius: ctx.emitterRadius,
+      emitterPos: ctx.emitterPos ?? (cfg.position ? [cfg.position.x || 0, cfg.position.y || 0, cfg.position.z || 0] : undefined),
+      emitterRadius: ctx.emitterRadius ?? cfg.radius,
       fluidAdvect: ctx.fluidAdvect ?? true,
       fluidBuoyancy: ctx.fluidBuoyancy,
       fluidDissipation: ctx.fluidDissipation,
@@ -1261,6 +1585,7 @@ interface ElioVFXLiveStepResult {
     WGSL_FLUID_ADVECT,
     WGSL_BILLBOARD_RENDER,
     WGSL_RIBBON_RENDER,
+    meshDistanceField,
     createSystem,
     stepAndRenderVFX,
     disposeDevice,

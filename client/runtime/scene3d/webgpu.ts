@@ -3443,7 +3443,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // forever with a poisoned post-FX target.
     bundle = sceneAtmosphereBundle(bundle, frameMeta);
     var postEffects = (Array.isArray(bundle.postEffects) ? bundle.postEffects : []).filter(function(effect: any) { return !pipelineGuard.disabled.has(effect.kind); });
-    postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgpu", hasWorldLines || hasScreenLines || hasSurfaces || hasPointsData || hasWaterData || !!(bundle.environment && bundle.environment.ocean) || sceneWebGPUCloudsEnabled(bundle.environment, frameMeta), s.canvas.parentNode);
+    postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgpu", hasWorldLines || hasScreenLines || hasSurfaces || bundle.points?.length > 0 || hasWaterData || !!(bundle.environment && bundle.environment.ocean) || sceneWebGPUCloudsEnabled(bundle.environment, frameMeta), s.canvas.parentNode);
     var authoredPostEffects = postEffects.length > 0;
     var hasTransmission = sceneTransmissionPresent(bundle);
     var transmissionSettings = sceneTransmissionSettings(frameMeta, s.canvas.parentNode);

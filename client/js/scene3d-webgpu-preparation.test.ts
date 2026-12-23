@@ -240,6 +240,10 @@ test("buildAuthoredParticleOrPointsPipelineAsync reuses one shader module when v
     sceneShaderModuleError: async () => null,
     wgpuBlendState: () => undefined,
     WGPU_POINTS_INSTANCE_VERTEX_LAYOUT: [],
+    wgpuAuthoredFragment: (entry: { customFragmentWGSL: string }) => ({ wgsl: entry.customFragmentWGSL, specular: false }),
+    wgpuDropSpecular: () => {},
+    sceneWebGPUColorTarget: () => [],
+    sceneWebGPUColorFragment: (module: unknown) => ({ module }),
   });
   const drawState = {
     pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1 },

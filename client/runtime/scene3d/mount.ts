@@ -262,6 +262,7 @@
       if (renderer?.kind === "webgpu" && particles && particles.enabled === true && particles.speed !== 0) return { wants: true, reason: "selena-effect" };
       if (Array.isArray(sceneState.deformables) && sceneState.deformables.some((d: any) => d && d.enabled !== false)) return { wants: true, reason: "deformable" }; if (sceneState.environment && sceneState.environment.ocean) return { wants: true, reason: "ocean" };
       if (sceneState.environment?.crowds?.length) return { wants: true, reason: "crowd" }; // crowd fans animate on the scene clock (crowd*.ts)
+      if (renderer?.kind === "webgpu" && sceneState.environment?.elioVFX?.enabled) return { wants: true, reason: "elio-vfx" };
       if (Array.isArray(sceneState.waterSystems) && sceneState.waterSystems.length > 0) {
         if (sceneWaterSystemsPaused(sceneState)) {
           return { wants: false, reason: "water-paused" };

@@ -28,6 +28,7 @@ The table shows whether each renderer draws a feature. A supported feature can u
 | --- | --- | --- | --- |
 | clustered-lighting | supported | unsupported | unsupported |
 | compute-particles | supported | unsupported | unsupported |
+| elio-vfx | supported | unsupported | unsupported |
 | environment-map | supported | supported | unsupported |
 | environment-probes | supported | unsupported | unsupported |
 | gpu-cull | supported | unsupported | unsupported |

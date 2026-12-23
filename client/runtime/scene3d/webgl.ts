@@ -8129,7 +8129,7 @@
       // --- Main Render Pass ---
 
       var postEffects = Array.isArray(bundle.postEffects) ? bundle.postEffects : [];
-      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || hasPointsData || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
+      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
       var hasTransmission = sceneTransmissionPresent(bundle);
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
       if (views) postEffects = sceneViewsKeepPost(canvas, bundle, postEffects, hasTransmission && transmissionSettings.screen);
@@ -8329,7 +8329,7 @@
         // "post-authored=1, post-dispatched=0" must never look alike.
         webglRenderTruthStats.postChain = [];
       }
-      sweepWebGLDirectMeshBuffers();
+      sweepWebGLDirectMeshBuffers(); window.__gosx_scene3d_elio_synth_api?.fillTextures(gl, textureCache, bundle.environment?.elioSynth);
       publishWebGLRenderTruth(bundle);
 
       if (perfEnabled) {
@@ -9406,9 +9406,9 @@
 
     function ensurePointsAuthoredGLProgram(entry: any, layerID: any) {
       var vertSrc = typeof entry.customVertex === "string" ? entry.customVertex.trim() : "";
-      var fragSrc = typeof entry.customFragment === "string" ? entry.customFragment.trim() : "";
+      var fragSrc = typeof entry.customFragment === "string" ? entry.customFragment.trim() : ""; var specular = entry.specularFragment && selectiveBloom ? entry.specularFragment : ""; if (specular) fragSrc = String(specular).trim();
       if (!vertSrc || !fragSrc) return null; var cacheKey = layerID + "\x00" + vertSrc + "\x00" + fragSrc, cached = pointsAuthoredGLPrograms.get(cacheKey);
-      if (cached) return cached.failed ? null : scenePBRUsableProgramInfo(cached);
+      if (cached) { var usable = cached.failed ? null : scenePBRUsableProgramInfo(cached); if (!usable && specular) sceneSpecularBloomEffects.failed.add(specular); return usable; } // a broken specular variant turns its bloom off
       var vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, sceneWebGLNormalizeCustomShaderSource(vertSrc));
       if (!vs) return failPointsAuthoredGLProgram(cacheKey, "vertex shader");
       var fs = scenePBRCompileShader(gl, gl.FRAGMENT_SHADER, sceneWebGLNormalizeCustomShaderSource(fragSrc));
@@ -9722,7 +9722,7 @@
       sceneWebGLDisposeDetail(gl, detailResources);
       sceneWebGLDisposePBRLobeResources(gl, lobeResources);
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
-      if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
+      if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); window.__gosx_scene3d_elio_synth_api?.disposeDevice(gl); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
       transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl); window.__gosx_scene3d_splat_api?.dispose?.(canvas?.parentNode?.id || canvas?.id || "");
       softParticles.dispose(); exposureGL.dispose();

@@ -552,7 +552,7 @@
   }
   function wgpuStartTextureLoad(device: any, record: any) {
     var descriptor = record.descriptor, key = record.basisFallbackURL || record.src;
-    var cube = descriptor.view === "cube";
+    var cube = descriptor.view === "cube"; if (key.indexOf("elio-synth:") === 0) return record; // the synthesizer fills it
     if (typeof wgpuLoadHDRTexture === "function" && wgpuLoadHDRTexture(device, record)) return record;
     var skipBasis = !!record.basisFallbackAttempted;
     if (typeof wgpuStartBasisOrKTX2Load === "function" ? wgpuStartBasisOrKTX2Load(device, record) : (!skipBasis && typeof wgpuStartKTX2Load === "function" && wgpuStartKTX2Load(device, record))) return record;

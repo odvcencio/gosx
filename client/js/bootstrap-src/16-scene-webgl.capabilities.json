@@ -21,5 +21,6 @@
   "transmission": true,
   "many-lights": false,
   "temporal-upscale": false,
-  "mip-streaming": false
+  "mip-streaming": false,
+  "elio-vfx": false
 }

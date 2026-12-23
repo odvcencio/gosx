@@ -43,7 +43,7 @@ const SCENE_POINTS_SOFT_FRAGMENT_SOURCE = [
   "    float sceneDepth = texelFetch(u_softDepth, ivec2(gl_FragCoord.xy), 0).r * 2.0 - 1.0;",
   "    float spriteDepth = gl_FragCoord.z * 2.0 - 1.0;",
   "    float gap = softParticleViewDistance(sceneDepth) - softParticleViewDistance(spriteDepth);",
-  "    float r2 = dot(gl_PointCoord - 0.5, gl_PointCoord - 0.5); float core = exp(-r2 * 18.0); float halo = exp(-r2 * 4.0) * 0.18; return clamp(gap * u_softInverse, 0.0, 1.0) * (core + halo);",
+  "    return clamp(gap * u_softInverse, 0.0, 1.0);",
   "}",
   "void main() { vec4 shaded = pointsShade(); fragColor = vec4(shaded.rgb, shaded.a * softParticleFade()); }",
 ].join("\n");

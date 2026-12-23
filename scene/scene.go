@@ -914,11 +914,16 @@ type MeshInstance struct {
 
 // ComputeParticles declares a GPU-computed particle system.
 type ComputeParticles struct {
-	ID         string
-	Count      int
-	Emitter    ParticleEmitter
-	Forces     []ParticleForce
-	Material   ParticleMaterial
+	ID string
+	// Count is the number of particles. WebGPU simulates them on the GPU. The
+	// other backends simulate on the CPU and stop at 10000.
+	Count    int
+	Emitter  ParticleEmitter
+	Forces   []ParticleForce
+	Material ParticleMaterial
+	// Bounds is the farthest a particle may travel from the emitter, in world
+	// units. A particle that leaves it ends (Emitter.Once) or starts again.
+	// Zero, the default, sets no limit.
 	Bounds     float64
 	Transition Transition
 	InState    *ComputeParticlesProps
@@ -1197,23 +1202,35 @@ type WaterObjectDisplacementEvent struct {
 }
 
 type ParticleEmitter struct {
-	Kind     string // "point", "sphere", "disc", "spiral"
+	// Kind is "point" (the default), "sphere", "disc" or "spiral". The browser
+	// treats another word as "point" and logs a warning.
+	Kind     string
 	Position Vector3
 	Rotation Euler
 	Spin     Euler // procedural rotation (radians per second)
 	Radius   float64
 	Rate     float64
 	Lifetime float64
-	Arms     int
-	Wind     float64
-	Scatter  float64
-	Once     bool
+	// Arms is the number of spiral arms.
+	Arms int
+	// Wind twists the arms of a "spiral" emitter, in radians from centre to rim.
+	Wind float64
+	// Scatter jitters each birth position by up to half of Scatter times Radius
+	// on every axis (times 1 when Radius is zero). A "spiral" scales the jitter
+	// by the particle's own distance from the centre. Zero, the default, adds none.
+	Scatter float64
+	// Once lets each particle live a single time instead of starting again.
+	Once bool
 }
 
 type ParticleForce struct {
-	Kind      string // "gravity", "wind", "turbulence", "orbit", "drag", "radial"/"eject"
+	// Kind is "gravity" (also the empty string), "wind", "turbulence", "orbit",
+	// "drag" or "radial"/"eject", or a kind registered in the browser. Another
+	// word acts as gravity and logs a warning.
+	Kind      string
 	Strength  float64
 	Direction Vector3
+	// Frequency sets how fine the "turbulence" pattern is. Zero means 1.
 	Frequency float64
 }
 
@@ -1496,13 +1513,14 @@ type Model struct {
 // renderer surface is a thin alpha-blended plane so decals work across WebGL
 // and canvas fallbacks without introducing a geometry clipping pass.
 type Decal struct {
-	ID         string
-	Src        string
-	Color      string
-	Position   Vector3
-	Rotation   Euler
-	Width      float64
-	Height     float64
+	ID       string
+	Src      string
+	Color    string
+	Position Vector3
+	Rotation Euler
+	Width    float64
+	Height   float64
+	// Opacity is 0..1; zero means 1. scene.Zero hides the decal.
 	Opacity    float64
 	Pickable   *bool
 	DepthWrite *bool
@@ -1836,6 +1854,7 @@ type CustomMaterial struct {
 	VertexWGSL        string
 	FragmentWGSL      string
 	// SpecularFragment variants preserve coverage while writing color0/specular1.
+	// The WGSL one names its entry point fragmentMainSpecular.
 	SpecularFragmentGLSL string
 	SpecularFragmentWGSL string
 	Uniforms             map[string]any
@@ -2069,6 +2088,7 @@ type graphLowerer struct {
 	anchors              map[string]worldTransform
 	nextObjectID         int
 	nextLabelID          int
+	nextRibbonID         int
 	nextSpriteID         int
 	nextInteractiveOrder int
 	nextHTMLID           int
@@ -5542,6 +5562,8 @@ func applyMaterialToComputeParticlesIR(record *ComputeParticlesIR, m CustomMater
 	record.RenderFragment = strings.TrimSpace(m.FragmentGLSL)
 	record.RenderVertexWGSL = strings.TrimSpace(m.VertexWGSL)
 	record.RenderFragmentWGSL = strings.TrimSpace(m.FragmentWGSL)
+	record.RenderSpecularFragment = strings.TrimSpace(m.SpecularFragmentGLSL)
+	record.RenderSpecularFragmentWGSL = strings.TrimSpace(m.SpecularFragmentWGSL)
 	record.RenderUniforms = cloneSceneAnyMap(m.Uniforms)
 	record.RenderShaderBackend = strings.TrimSpace(m.ShaderBackend)
 	record.RenderShaderLayout = cloneSceneAnyMap(m.ShaderLayout)

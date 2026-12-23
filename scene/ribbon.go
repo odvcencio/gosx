@@ -44,6 +44,8 @@ const (
 // A Ribbon ignores the transform of its parent: its points already are in world
 // space.
 type Ribbon struct {
+	// ID names the ribbon for updates. An empty ID gets "scene-ribbon-1",
+	// "scene-ribbon-2" and so on in scene order.
 	ID string
 	// Capacity is the most points the ribbon can show, 2..256. Zero means 8.
 	Capacity int
@@ -231,7 +233,7 @@ func finiteVector3(v Vector3) bool {
 }
 
 // ribbonIR lowers a Ribbon to its wire record. It reports false for a ribbon
-// with no ID.
+// with no ID; the graph lowerer generates one before it gets here.
 func ribbonIR(r Ribbon) (RibbonIR, bool) {
 	id := strings.TrimSpace(r.ID)
 	if id == "" {
@@ -288,6 +290,10 @@ func finiteOrZero(v float64) float64 {
 }
 
 func (l *graphLowerer) lowerRibbon(r Ribbon) {
+	if strings.TrimSpace(r.ID) == "" {
+		l.nextRibbonID++
+		r.ID = "scene-ribbon-" + intString(l.nextRibbonID)
+	}
 	if record, ok := ribbonIR(r); ok {
 		l.ribbons = append(l.ribbons, record)
 	}
