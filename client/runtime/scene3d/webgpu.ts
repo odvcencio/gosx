@@ -246,6 +246,14 @@
           });
           guard[kind + "PassPrototype"] = prototype;
         }
+        // A pass before the first canvas pass cannot touch the canvas, so it runs natively. The
+        // canvas texture is acquired only in finish(), after every pass encoded: a frame that
+        // stops on a pending pipeline never acquires it, so it cannot present a blank canvas.
+        if (pass) {
+          var nativeEnd = pass.end; guard.framePass = pass;
+          pass.end = function() { if (guard.framePass === pass) guard.framePass = null; return nativeEnd.apply(pass, arguments); };
+          return pass;
+        }
         var record: any = { pass: pass, canvas: canvasPass };
         if (state.recording) commands.push(record, key, [descriptor], null);
         return wgpuFramePassProxy(record, prototype, guard, commands, state, kind);
@@ -2113,6 +2121,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     // check. Resize replaces the texture views, which invalidates naturally.
     var postBindGroupOwners = { blit: {}, effects: new Map() };
     function postCachedBindGroup(owner, layout, entries) {
+      if (typeof owner === "string") owner = postBindGroupOwners.effects.get(owner) || postBindGroupOwners.effects.set(owner, {}).get(owner); // a string names one call site
       var cache = owner.bgCache;
       if (cache && cache.layout === layout && cache.ids.length === entries.length) {
         var match = true;
@@ -2427,14 +2436,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     }
 
     function copyPostTexture(encoder, pipeline, inputView, outputView) {
-      var blitBG = device.createBindGroup({
-        layout: getPostBlitLayout(),
-        entries: [
-          { binding: 0, resource: inputView },
-          { binding: 1, resource: linearSampler },
-        ],
-      });
-      fullscreenPass(encoder, pipeline, blitBG, outputView, { markTruth: false });
+      fullscreenPass(encoder, pipeline, postCachedBindGroup("copy", getPostBlitLayout(), [{ binding: 0, resource: inputView }, { binding: 1, resource: linearSampler }]), outputView, { markTruth: false });
     }
 
     // Resolve covered MSAA depth before a depth-reading post pass.
@@ -2540,18 +2542,16 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         const runPostParamPass = (name: string, src: string, data: any, inV: any, outV: any, outF?: any, key = name) => {
           var buf = getParamBuffer(key, 16);
           device.queue.writeBuffer(buf, 0, data instanceof Float32Array ? data : new Float32Array(data));
-          fullscreenPass(encoder, getPipeline(name, src, getPostParamsLayout(), outF), device.createBindGroup({
-            layout: getPostParamsLayout(),
-            entries: [{ binding: 0, resource: inV }, { binding: 1, resource: linearSampler }, { binding: 2, resource: { buffer: buf } }],
-          }), outV, null);
+          fullscreenPass(encoder, getPipeline(name, src, getPostParamsLayout(), outF), postCachedBindGroup("param:" + key, getPostParamsLayout(), [
+            { binding: 0, resource: inV }, { binding: 1, resource: linearSampler }, { binding: 2, resource: { buffer: buf } },
+          ]), outV, null);
         };
         const runPostDepthPass = (name: string, src: string, data: any, outV: any, key = name, sz = 32) => {
           var buf = getParamBuffer(key, sz);
           device.queue.writeBuffer(buf, 0, data instanceof Float32Array ? data : new Float32Array(data));
-          fullscreenPass(encoder, getPipeline(name, src, getSSAOLayout()), device.createBindGroup({
-            layout: getSSAOLayout(),
-            entries: [{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: depthTexView }, { binding: 3, resource: { buffer: buf } }],
-          }), outV, null);
+          fullscreenPass(encoder, getPipeline(name, src, getSSAOLayout()), postCachedBindGroup("depth:" + key, getSSAOLayout(), [
+            { binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: depthTexView }, { binding: 3, resource: { buffer: buf } },
+          ]), outV, null);
           currentTexView = outV;
         };
 
@@ -2589,10 +2589,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
               runPostParamPass("blur", blurSrc, [0.0, 1.0, radius, 0], bloomB, bloomA, undefined, "bloomBlurV");
               var compBuf = getParamBuffer("bloomComposite", 16);
               device.queue.writeBuffer(compBuf, 0, new Float32Array([intensity, 0, 0, 0]));
-              fullscreenPass(encoder, getPipeline("bloomComposite", WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, getBloomCompositeLayout()), device.createBindGroup({
-                layout: getBloomCompositeLayout(),
-                entries: [{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: bloomA }, { binding: 3, resource: linearSampler }, { binding: 4, resource: { buffer: compBuf } }],
-              }), outputView, null);
+              fullscreenPass(encoder, getPipeline("bloomComposite", WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, getBloomCompositeLayout()), postCachedBindGroup("bloomComposite", getBloomCompositeLayout(), [
+                { binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: bloomA }, { binding: 3, resource: linearSampler }, { binding: 4, resource: { buffer: compBuf } },
+              ]), outputView, null);
               currentTexView = outputView;
               break;
             }
@@ -2607,10 +2606,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
               stats.postDOFPasses += 1; break;
             case "taa":
             case SCENE_POST_FXAA: {
-              fullscreenPass(encoder, getPipeline("fxaa", postUsesF16 ? WGSL_POST_FXAA_FRAGMENT_F16 : WGSL_POST_FXAA_FRAGMENT, getPostBlitLayout(), outputFormat), device.createBindGroup({
-                layout: getPostBlitLayout(),
-                entries: [{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }],
-              }), outputView, null);
+              fullscreenPass(encoder, getPipeline("fxaa", postUsesF16 ? WGSL_POST_FXAA_FRAGMENT_F16 : WGSL_POST_FXAA_FRAGMENT, getPostBlitLayout(), outputFormat), postCachedBindGroup("fxaa", getPostBlitLayout(), [
+                { binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler },
+              ]), outputView, null);
               currentTexView = outputView; break;
             }
             case SCENE_POST_VIGNETTE:
@@ -3996,14 +3994,6 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     }
   }
 
-  function sceneSelenaWGPUFormat(type) {
-    switch (sceneSelenaAttributeComponents(type)) {
-    case 2: return "float32x2";
-    case 4: return "float32x4";
-    default: return "float32x3";
-    }
-  }
-
   function selenaPipelineFrontFace(options) {
     return options?.frontFace === "cw" ? "cw" : "ccw";
   }
@@ -4162,7 +4152,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   }
-  function wgpuIsPackedInstanceColors(data: any, count: number): boolean { return data instanceof Float32Array && data.length >= count * 4; }
   function wgpuShadowFrameBindGroup(device: any, groups: any[], layout: any, buffer: any) {
     var cached = groups[0];
     if (!cached || cached.buffer !== buffer) {

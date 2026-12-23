@@ -3,6 +3,7 @@
 function wgpuCreateBuiltinSelenaPost(host: any) {
   const layouts: any[] = [];
   const uploads = new Map<string, { buffer: any; values: number[] }>();
+  const groups = new Map<string, { bgl: any; input: any; buffer: any; group: any }>(); // one bind group per pass name
   function layout(compose: boolean) {
     const index = compose ? 1 : 0;
     return layouts[index] || (layouts[index] = host.device.createBindGroupLayout({
@@ -29,7 +30,9 @@ function wgpuCreateBuiltinSelenaPost(host: any) {
     // Browser bloom is already composed. Bind a valid sampled input to
     // Selena's bloom slots with intensity zero; no dummy texture needed.
     if (compose) entries.push({ binding: 5, resource: inV }, { binding: 6, resource: host.sampler });
-    host.fullscreenPass(encoder, host.getPipeline(name, src, bgl, format), host.device.createBindGroup({ layout: bgl, entries }), outV, { vertexCount: 3 });
+    let cached = groups.get(name);
+    if (!cached || cached.bgl !== bgl || cached.input !== inV || cached.buffer !== buf) groups.set(name, cached = { bgl, input: inV, buffer: buf, group: host.device.createBindGroup({ layout: bgl, entries }) });
+    host.fullscreenPass(encoder, host.getPipeline(name, src, bgl, format), cached.group, outV, { vertexCount: 3 });
   }
   return { layout, run };
 }

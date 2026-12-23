@@ -166,6 +166,17 @@
 
 ### Changed
 
+- WebGPU frames that defer canvas commands (sky, instanced meshes, TAA and
+  other lazy features) no longer wrap every pass in a proxy. Passes before the
+  first canvas pass run on the native pass object. Only the canvas pass records
+  and replays, and the canvas texture is still acquired only after the whole
+  frame encoded, so a frame that stops on a pending pipeline never presents a
+  blank canvas. The post chain keeps one bind group per tone mapping, vignette,
+  bloom bright, bloom blur, bloom composite, FXAA, copy and depth-pass call site
+  while its input views stay the same. Measured on an RTX 5070 Ti (Chrome,
+  960x540, sky + 400 instances + TAA + bloom + tone mapping + vignette + FXAA):
+  createBindGroup per frame 11 to 4, with render() time within run-to-run noise.
+  `scripts/scene3d-webgpu-frame-overhead-bench.mts` reproduces the run.
 - No JavaScript bundle is committed under `client/js`: the 76 bundles, their
   source maps and their `.gz` and `.br` sidecars (300 files, 26.7 MB) are gone.
   `gosx build` and `gosx dev` compile them into a cache, and
