@@ -191,6 +191,10 @@ jobs:
           mkdir -p artifacts/desktop-macos
           CGO_ENABLED=0 go test -count=1 -short ./desktop ./desktop/sidecar 2>&1 | tee artifacts/desktop-macos/short.log
 
+      - name: Check baked beacon assets on Apple Silicon
+        if: matrix.runner == 'macos-15'
+        run: go test -count=1 ./examples/gosx-docs/app/demos/beacon ./examples/gosx-docs/internal/beachgen
+
       # The race detector requires cgo; the shipped GUI binary below does not.
       - name: Safe desktop and sidecar race tests
         shell: bash

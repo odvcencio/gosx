@@ -156,11 +156,11 @@ func terrainHeight(n noiseField, x, z float64) float64 {
 	case shore < 0:
 		h = math.Max(-6, .12*shore)
 	case shore <= 18:
-		h = .055*shore + .65*smoothstep(4, 18, shore)
+		h = float64(.055*shore) + float64(.65*smoothstep(4, 18, shore))
 	default:
 		h = 1.64 + 2.1*smoothstep(18, 50, shore) + n.fbm(x/12, z/12, 4)*smoothstep(18, 28, shore)
 	}
-	sand := n.fbm(x*.17+19, z*.17-7, 4) * .08
+	sand := float64(n.fbm(x*.17+19, z*.17-7, 4) * .08)
 	h += sand
 	zGate := smoothstep(-40, -30, z)
 	// Spurs, coves and narrow drainage cuts change the outline at several

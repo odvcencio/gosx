@@ -159,7 +159,9 @@ func encodePositions(values []float64) ([]byte, float64, []float64) {
 		extent = 1
 	}
 	step := extent / 65534
-	scale := step * 32767
+	// Round before adding the scale to each minimum; otherwise arm64 may fuse
+	// the multiplication with the translation and change the JSON bits.
+	scale := float64(step * 32767)
 	translation := []float64{low[0] + scale, low[1] + scale, low[2] + scale}
 	out := make([]byte, len(values)*2)
 	for i := 0; i+2 < len(values); i += 3 {
