@@ -577,6 +577,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_splat_api",
 		// Parts split out of the core and WebGPU chunks: camera controls, pointer input, the WebGPU post chain and the GPU-driven host.
 		"__gosx_scene3d_controls_api", "__gosx_scene3d_input_api", "__gosx_scene3d_webgpu_post_api", "__gosx_scene3d_gpu_driven_host_api",
+		// Transitions, clip poses and animated materials after the first frame.
+		"__gosx_scene3d_motion_api",
 		// Frame graph reuse for Selena post chains, and the Selena effect chunk that draws them.
 		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
 		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.

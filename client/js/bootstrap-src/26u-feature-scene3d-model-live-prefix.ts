@@ -4,7 +4,7 @@
 let {
   appendSceneObjectToBundle, ensureAnimationFeatureLoaded, gosxSceneEmit,
   hydrateSceneStateModels, publishSceneModelHydrationStatus, sceneAffineDeterminant,
-  sceneAffineNormalMatrix, sceneApplyModelObjectHiddenState, sceneBool,
+  sceneAffineNormalMatrix, sceneApplyModelObjectHiddenState, sceneApplyRigidModelPose, sceneBool,
   sceneBoundsDepthMetrics, sceneBundleMaterialIndex, sceneCloneHydrationModel,
   sceneCloneModelAnimations, sceneCloneModelMeshIndices, sceneCommitImportedModelPose,
   sceneCrowdBatchParentObject, sceneDestroyStagedModelHydrations, sceneGetRetainedBinaryPoseBindings,

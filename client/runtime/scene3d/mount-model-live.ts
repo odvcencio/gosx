@@ -147,7 +147,6 @@
     }
   }
 
-
   function sceneRegisterModelAnimationRecord(state: any, record: any) {
     if (!state || !record || (!record.mixer && !record.wasmMixerActive && !record.clipSampler)) {
       return;
@@ -388,6 +387,7 @@
       if (!object || !object.vertices || !local || !local.positions) {
         continue;
       }
+      if (local === object.vertices && (changed = sceneApplyRigidModelPose(object, record.model, modelMatrix))) continue; // shared geometry
       object.vertices.positions = sceneModelTransformMeshFloats(local.positions, 3, function(x: any, y: any, z: any) {
         return sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, true);
       });
@@ -740,7 +740,7 @@
         continue;
       }
       const patch = sceneModelLivePatchForRecord(record, payload);
-      changed = sceneApplyModelLivePatch(state, record, patch) || changed;
+      changed = (window as any).__gosx_scene3d_motion_api?.modelUpdate(state, record, patch) || sceneApplyModelLivePatch(state, record, patch) || changed; // eased, with update timing
       changed = Boolean(record.animationApi && record.animationApi.applyModelAnimation(record, patch)) || changed;
     }
     return changed;

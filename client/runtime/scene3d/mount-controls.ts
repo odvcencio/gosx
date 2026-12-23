@@ -71,37 +71,18 @@
     return ["x", "y", "z", "fov", "near", "far", "zoom", "rotationX", "rotationY", "rotationZ"].includes(field) ? field : "";
   }
 
-  function sceneMotionObjects() {
+  // sceneMotionPose poses the scene for one frame (scene-motion.ts) and returns
+  // the function that moves a record list.
+  function sceneMotionPose(state: any, clock: any): (kind: string, list: any) => any {
+    return (window as any).__gosx_scene3d_motion_api?.poser(state, clock) || ((_kind: string, list: any) => list);
+  }
+
+  // sceneMotionObjects moves meshes before their bounds are baked, so that the
+  // renderer and physics see the same world pose.
+  function sceneMotionObjects(list: any, state: any, clock: any, pose?: any) {
     const motion = window.__gosx && window.__gosx.motion;
-    let objects = arguments[0];
-    const state = arguments[1], clock = arguments[2];
-    // Direct mounts bypass the VM clip sampler. Resolve translations before
-    // baking bounds so the renderer and physics see the same world pose.
-    if (Number.isFinite(clock) && state?.animations?.length) {
-      for (const clip of state.animations) {
-        const time = clip.duration > 0 ? clock % clip.duration : clock;
-        for (const channel of clip.channels) {
-          const { property, interpolation, times, values, targetID } = channel;
-          if (property !== "translation" || (interpolation !== "LINEAR" && interpolation !== "STEP") ||
-              !times.length || values.length !== 3 * times.length) continue;
-          const index = typeof targetID === "number" ? targetID : objects.findIndex((object = { id: "" }) => object.id === targetID);
-          const base = arguments[0][index];
-          if (!base) continue;
-          let lo = 0, hi = times.length;
-          while (lo < hi) {
-            const mid = (lo + hi) >>> 1;
-            if (times[mid] <= time) lo = mid + 1;
-            else hi = mid;
-          }
-          const a = Math.max(0, lo - 1), b = Math.min(lo, times.length - 1);
-          const mix = interpolation === "STEP" || a === b ? 0 : (time - times[a]) / (times[b] - times[a]);
-          const offset = (axis = 0) => values[3 * a + axis] + mix * (values[3 * b + axis] - values[3 * a + axis]);
-          if (objects === arguments[0]) objects = objects.slice();
-          objects[index] = { ...base, x: base.x + offset(0), y: base.y + offset(1), z: base.z + offset(2) };
-        }
-      }
-    }
-    return motion && motion._sceneObjects ? motion._sceneObjects(objects, state) : objects;
+    const objects = (pose || sceneMotionPose(state, clock))("object", list);
+    return motion && typeof motion._sceneObjects === "function" ? motion._sceneObjects(objects, state) : objects;
   }
 
   function applyMotionBindingsToRuntimeBundle() {
@@ -141,6 +122,9 @@
         const layers = sceneState._gosxMotionRuntimeBindings || (sceneState._gosxMotionRuntimeBindings = new Map());
         let entries = layers.get(programToken);
         if (!entries) { entries = new Map(); layers.set(programToken, entries); }
+        if (binding.target === "sceneNode") {
+          (window as any).__gosx_scene3d_api?.loadMotionFor?.(sceneState, binding.node, [binding.property])?.then(() => scheduleRender("motion"));
+        }
         if ((binding.target === "sceneNode" || binding.target === "camera") && ["position", "scale", "rotation"].includes(binding.property)) {
           if (!Array.isArray(value) || value.length !== (binding.property === "rotation" ? 4 : 3) || value.some(component => !Number.isFinite(component))) return;
           let components = value;

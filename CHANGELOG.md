@@ -24,6 +24,11 @@
   - `scene.VisBufferConfig` no longer writes or reads `hiZOcclusion` and `forwardFallback`, which have no effect.
   - `scene.ElioSynthConfig` always writes `generateMips`, `normalMap` and `ormMap`, also when they are false. The browser turns a missing one on.
   - `scene.FloatingOriginConfig` always writes `shiftThreshold`, `hysteresis` and `snapToCell`, also when they are zero or false. The browser uses its own default for a missing one.
+- **Motion settings (`motion`, `scene`):**
+  - `motion.Track` has the new field `Loop`, so unkeyed literals no longer compile.
+  - In a transition state, a `Position`, `Rotation`, `Spin` or `Drift` that you set now replaces all three components. Before, a zero component kept the node's value. In `Scale`, zero still keeps it.
+  - `scene.Spin` with a `Speed` and no `Period` now loops after one full turn instead of after 4 seconds.
+  - Rotation tracks of animation clips are written with four quaternion values per key. Three Euler values are still read.
 
 ### Added
 
@@ -49,6 +54,8 @@
 - **Elio VFX and Elio Synth (`scene`):**
   - `scene.ElioVFXConfig` has the new fields `Position`, `Radius`, `Rate`, `Color`, `Gravity`, `Floor` and `Cloth`. Elio VFX needs WebGPU; a page on WebGL2 logs that it is missing.
   - `scene.SynthTexture(recipe)` uses an Elio Synth recipe as a material texture on WebGPU and WebGL2.
+- **Material animation that repeats (`motion`, `scene`):**
+  - `motion.Track.Loop` repeats one track. `scene.MaterialUniformAnim.Loop` and `Duration`, which had no effect, use it, and material animation now works on built-in materials: color, glow, roughness, metalness and opacity.
 
 ### Changed
 
@@ -66,6 +73,12 @@
   - The browser dropped eleven scene settings without a message: `Foliage`, `WaterWakes`, `GPUDriven`, `SWRaster`, `RadianceCascades`, `Optics`, `StudioIBL`, `PlanarReflector`, `SelenaEffect`, `SelenaPostChain` and `FrameGraph`. They now take effect, on WebGPU only; a page that falls back to WebGL2 draws the scene without them. A scene that already sets one of them can look different.
   - `GPUDriven.Batches` now sets level of detail, occlusion and moving transforms per batch. An invalid batch is logged and left out. A device that cannot draw this way keeps the ordinary path.
   - The visibility buffer (`VisBuffer`, `SWRaster`) smooths edges like ordinary drawing, and small triangles leave no holes. With four samples it takes about 64 more bytes of GPU memory per pixel, about 130 MB at 1920x1080.
+- **3D motion settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - A node, light or environment that leaves the scene plays its `Transition.Out` and `OutState`. Entry transitions play for nodes that a command adds, and models have transitions too.
+  - Rotation and scale clips, `Spin`, `FloatBehavior` and `OrbitAround` move their targets: meshes, groups, models, points, instanced meshes, labels, sprites and lights. Tweens and timelines move and fade all of these too.
+  - `LODGroup` works with every kind of node. The children of a mesh move and turn with it.
+  - Live commands clear fog, ambient light and instanced-mesh settings that a new state leaves out, and patch static models.
+  - Scenes that use this load one more file, `bootstrap-feature-scene3d-motion.js`.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.

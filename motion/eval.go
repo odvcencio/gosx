@@ -167,6 +167,9 @@ func evalTrack(track *Track, t, start float64, policy Policy, out *WriteBuf) {
 
 	localT := t - start
 	keys := track.Keys
+	if period := keys[len(keys)-1].T; track.Loop && period > 0 && localT > 0 {
+		localT = math.Mod(localT, period)
+	}
 
 	var scratch [4]float64
 

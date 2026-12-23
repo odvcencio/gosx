@@ -310,6 +310,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/mount-viewport.ts"),
 			sourceFile("../runtime/scene3d/overlay-dom.ts"),
 			sourceFile("../runtime/scene3d/mount-controls.ts"),
+			sourceFile("../runtime/scene3d/scene-motion.ts"),
 			sourceFile("../runtime/scene3d/controls-runtime.ts"),
 			sourceFile("../runtime/scene3d/mount-scene-focus.ts"),
 			sourceFile("../runtime/scene3d/frame-owner.ts"),

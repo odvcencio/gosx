@@ -891,7 +891,8 @@ Recent additions for custom looks and richer materials:
   prefix: `post:<name>`, `instanced:<id>`, `points:<id>`, `particles:<id>`,
   `model:<id>` and `material:<name>`; a plain mesh ID resolves the mesh
   itself. Animation through any of these targets edits that target's live
-  uniforms bag.
+  uniforms; on a built-in material it sets `color`, `emissive`, `roughness`,
+  `metalness` or `opacity`.
 - **Scene transition commands.** `CommandTransition` accepts command kinds
   `0`–`19`, interpolating numeric values and `#rrggbb` hex colors on any
   non-discrete key (for example `groundColor` or `emissiveColor`); identity

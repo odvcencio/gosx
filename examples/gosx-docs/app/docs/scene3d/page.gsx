@@ -928,6 +928,13 @@ func Page() Node {
 				<span class="inline-code">OutState</span>
 				are partial prop bags of pointer fields, so an unset field means "do not change this".
 			</p>
+			<p>
+				A node enters from its
+				<span class="inline-code">InState</span>
+				when the scene mounts or a command creates it, and plays to its
+				<span class="inline-code">OutState</span>
+				when a command removes it. Without a state, a timed phase fades the node; a light dims instead.
+			</p>
 			{CodeBlock("go", data.sample024)}
 			<p>
 				<span class="inline-code">Live</span>
