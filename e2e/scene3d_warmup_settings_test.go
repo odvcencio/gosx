@@ -207,6 +207,7 @@ func TestScene3DWarmupCounts(t *testing.T) {
 	decals.warm.PostEffects = decals.cold.PostEffects
 	for _, backend := range []string{"webgl", "webgpu"} {
 		t.Run(backend, func(t *testing.T) {
+			t.Parallel() // most of a case is waiting for the scene to settle
 			for _, c := range cases {
 				t.Run(c.name, func(t *testing.T) { c.run(t, backend) })
 			}

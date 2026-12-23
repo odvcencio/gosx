@@ -145,13 +145,15 @@ test("ShaderWarmup PostEffects and Particles pre-warm post-dof, post-depth-resol
     scenePBRObjectRenderPass: () => "opaque",
     sceneWebGPUObjectReflected: () => false,
     sceneTransmissionDepthWrite: () => true,
+    sceneTransmissionEffects: (effects: unknown[]) => effects,
+    sceneSpecularBloomRequested: () => false,
     renderTruth: () => ({ enabled: () => false, implementation: () => "mock", shaderCounts: () => ({ messages: 0, errors: 0 }), events: () => [] }),
   });
   ctx.globalThis = ctx;
   vm.runInContext(warmupSrc, ctx);
   vm.runInContext(wgpuSrc, ctx);
 
-  const fakeMount = { setAttribute() {} };
+  const fakeMount = { setAttribute() {}, isConnected: true };
   const fakeRenderer = { kind: "webgpu", shaderPrograms: () => ({ total: 1, pending: 1, failed: 0 }) };
   const warmupBundle = fakeWindow.__gosx_scene3d_warmup_api!.frame(fakeMount, {
     shaderWarmup: {
@@ -170,7 +172,7 @@ test("ShaderWarmup PostEffects and Particles pre-warm post-dof, post-depth-resol
     gpuRes: { textureCache: new Map(), defaultMaterialOwner: {} },
     selenaState: { frame: { time: 1 } },
     telemetryState: { presentationFormat: "bgra8unorm" },
-    pipeState: { targetFormat: "rgba16float", activeSampleCount: 4, postEffectsSignature: "", warmupPreparedSignature: "", selectiveBloom: false, pbrShadowsActive: false },
+    pipeState: { targetFormat: "bgra8unorm", activeSampleCount: 4, postEffectsSignature: "", warmupPreparedSignature: "", selectiveBloom: false, pbrShadowsActive: false },
     preparedPipelineKey: "",
     initialPipelinesPrepared: false,
     postProcessor: {
@@ -186,7 +188,7 @@ test("ShaderWarmup PostEffects and Particles pre-warm post-dof, post-depth-resol
       prepare(blends: string[]) { touched.softPrepared = blends.slice(); },
     },
   };
-  ctx.getPointsPipeline = (_ps: unknown, _d: unknown, blend: string) => { touched.pointsBlends.push(blend); return {}; };
+  ctx.getPointsPipeline = (ps: { targetFormat: string }, _d: unknown, blend: string) => { touched.pointsBlends.push(blend + " " + ps.targetFormat); return {}; };
   fakeWindow.__gosx_scene3d_api.sceneWarmupComputeParticleBuiltin = (dev: unknown) => {
     assert.equal(dev, rawDevice);
     touched.computeWarmed = true;
@@ -226,7 +228,8 @@ test("ShaderWarmup PostEffects and Particles pre-warm post-dof, post-depth-resol
   ctx.prepareBundlePipelines(s, rawDevice, { materials: [], meshObjects: [], instancedMeshes: [], lights: [] }, basePrepared, [], false, warmupBundle);
   assert.equal(touched.postSamples, 4);
   assert.deepEqual(Array.from(touched.postWarmed), ["dof", "taa"]);
-  assert.deepEqual(Array.from(touched.pointsBlends), ["alpha"]);
+  // The scene draws to the canvas until an effect runs, so both targets are ready.
+  assert.deepEqual(Array.from(touched.pointsBlends), ["alpha bgra8unorm", "alpha rgba16float"]);
   assert.equal(touched.taaParticleMask, true);
   assert.deepEqual(Array.from(touched.softPrepared), ["alpha"]);
   assert.equal(touched.computeWarmed, true);
@@ -258,4 +261,5 @@ test("ShaderWarmup PostEffects and Particles pre-warm post-dof, post-depth-resol
   assert.equal(diag.frameShadersCreated, 3);
   assert.equal(diag.framePipelinesCreated, 2);
   assert.ok(counts().shaderCount >= 0);
+  fakeMount.isConnected = false; // ends the warm-up's poll, which would keep this process alive for two minutes
 });

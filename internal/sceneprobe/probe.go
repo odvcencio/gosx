@@ -1187,9 +1187,12 @@ const warmupCullMinInstances = 256
 // GPU-culled instanced draw, which the WebGPU renderer builds from the compute
 // chunk.
 func (w *WarmupProbe) WarmsCompute() bool {
-	if w.Culled {
-		return true
-	}
+	return w.Culled || w.WarmsComputeParticle()
+}
+
+// WarmsComputeParticle reports whether the warmup lists a compute particle
+// variant.
+func (w *WarmupProbe) WarmsComputeParticle() bool {
 	for _, particle := range w.Particles {
 		if particle.Compute {
 			return true
