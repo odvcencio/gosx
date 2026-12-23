@@ -1,8 +1,11 @@
 package route
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
+	"strings"
+
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/exprvalue"
 )
@@ -27,8 +30,66 @@ import (
 // fileExprFunc evaluates one lowered expression against a render environment.
 type fileExprFunc func(env fileRenderEnv) any
 
-// nilFileExpr answers nil for expression shapes the evaluator does not support.
+// nilFileExpr answers the literal nil. Only the `nil` identifier uses it. An
+// expression shape the evaluator cannot run no longer lowers to nil: it lowers
+// to unsupportedFileExpr, which fails the render with a source position.
 func nilFileExpr(fileRenderEnv) any { return nil }
+
+// fileExprUnsupportedError reports an expression the file router cannot
+// evaluate. The renderer wraps it in a *RenderError that carries the file,
+// line and column of the hole.
+type fileExprUnsupportedError struct {
+	Reason string
+}
+
+func (e *fileExprUnsupportedError) Error() string {
+	return "unsupported expression: " + e.Reason
+}
+
+// unsupportedFileExpr returns a closure that panics with a
+// *fileExprUnsupportedError when it runs. writeNode adds the source position
+// as the panic unwinds, and renderFileProgramHTML turns it into the returned
+// error. It replaces the old silent nil answer.
+func unsupportedFileExpr(reason string) fileExprFunc {
+	return func(fileRenderEnv) any {
+		panic(&fileExprUnsupportedError{Reason: reason})
+	}
+}
+
+// fileUnsupportedBuiltins are Go builtins that file expressions do not
+// evaluate. Calling one with no registered function of that name used to
+// render empty.
+var fileUnsupportedBuiltins = map[string]bool{
+	"append": true, "cap": true, "clear": true, "copy": true, "delete": true,
+	"make": true, "new": true,
+}
+
+// fileIslandMethods are the method names the island expression parser
+// (ir/exprparse.go) lowers to bytecode. Go values do not have them, so a call
+// that resolves to nothing is an island-only construct used on a file route.
+var fileIslandMethods = map[string]bool{
+	"toupper": true, "tolower": true, "trim": true, "tostring": true,
+	"toint": true, "tofloat": true, "split": true, "join": true,
+	"replace": true, "substring": true, "startswith": true, "endswith": true,
+	"contains": true, "append": true, "slice": true, "map": true,
+	"filter": true, "find": true,
+}
+
+// unresolvedCallReason names why a call whose target is not callable cannot
+// be evaluated, or returns "" when the old nil answer is still the contract.
+func unresolvedCallReason(fun ast.Expr) string {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		if fileUnsupportedBuiltins[f.Name] {
+			return "the file router does not implement the " + f.Name + " builtin"
+		}
+	case *ast.SelectorExpr:
+		if fileIslandMethods[strings.ToLower(f.Sel.Name)] {
+			return "." + f.Sel.Name + "(...) is an island-only method; the file router cannot call it on this value"
+		}
+	}
+	return ""
+}
 
 // lowerFileExpr compiles a parsed expression into a closure tree.
 func lowerFileExpr(expr ast.Expr) fileExprFunc {
@@ -120,9 +181,18 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 		for i, arg := range node.Args {
 			args[i] = lowerFileExpr(arg)
 		}
+		reason := unresolvedCallReason(node.Fun)
+		call := func(target any, values []any) any {
+			if reason != "" {
+				if _, callable := callableValue(target); !callable {
+					panic(&fileExprUnsupportedError{Reason: reason})
+				}
+			}
+			return callValue(target, values)
+		}
 		if len(args) == 0 {
 			return func(env fileRenderEnv) any {
-				return callValue(fn(env), nil)
+				return call(fn(env), nil)
 			}
 		}
 		return func(env fileRenderEnv) any {
@@ -130,11 +200,11 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 			for i, arg := range args {
 				values[i] = arg(env)
 			}
-			return callValue(fn(env), values)
+			return call(fn(env), values)
 		}
 
 	default:
-		return nilFileExpr
+		return unsupportedFileExpr(fileExprShapeName(expr) + " is not supported by the file router")
 	}
 }
 
@@ -157,4 +227,23 @@ func applyFileBinaryOp(op token.Token, left, right any) any {
 }
 func applyFileUnaryOp(op token.Token, value any) any {
 	return exprsem.Unary(op.String(), exprvalue.Scalar(value)).Native()
+}
+
+// fileExprShapeName names an expression node kind for a diagnostic.
+func fileExprShapeName(expr ast.Expr) string {
+	switch expr.(type) {
+	case *ast.CompositeLit:
+		return "a composite literal"
+	case *ast.FuncLit:
+		return "a function literal"
+	case *ast.SliceExpr:
+		return "a slice expression"
+	case *ast.StarExpr:
+		return "a pointer dereference"
+	case *ast.TypeAssertExpr:
+		return "a type assertion"
+	case *ast.IndexListExpr:
+		return "a generic instantiation"
+	}
+	return fmt.Sprintf("%T", expr)
 }

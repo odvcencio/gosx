@@ -22,12 +22,16 @@ func TestSupportMatrixMatchesExprcheck(t *testing.T) {
 		if err != nil {
 			continue
 		}
+		// hasMethodCall also covers constructs a scalar-operator check cannot
+		// see: calls to builtins the router lacks (append) and composite
+		// literals.
 		hasMethodCall := false
 		ast.Inspect(expr, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if _, method := call.Fun.(*ast.SelectorExpr); method {
-					hasMethodCall = true
-				}
+			switch n.(type) {
+			case *ast.CallExpr:
+				hasMethodCall = true
+			case *ast.CompositeLit:
+				hasMethodCall = true
 			}
 			return true
 		})

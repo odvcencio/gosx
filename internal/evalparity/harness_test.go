@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"m31labs.dev/gosx/route"
 )
 
 // outcome is one backend's result for one case: exactly one of text or err
@@ -112,6 +114,16 @@ func checkBackend(t *testing.T, sum *summary, c Case, b Backend, res outcome) {
 			t.Errorf("%s: expected unsupported (%s), but it ran and produced %q", b, reason, res.text)
 			sum.unexpected = append(sum.unexpected, fmt.Sprintf("%s/%s: expected unsupported, got %q", c.ID, b, res.text))
 			return
+		}
+		// The router must report an unsupported case as a located render
+		// error, never as empty text.
+		if b == Route {
+			var located *route.RenderError
+			if !errors.As(res.err, &located) || located.Span.StartLine == 0 || located.Span.StartCol == 0 {
+				t.Errorf("%s: unsupported error has no source position: %v", b, res.err)
+				sum.unexpected = append(sum.unexpected, fmt.Sprintf("%s/%s: unsupported error lacks file position", c.ID, b))
+				return
+			}
 		}
 		sum.unsupported[b]++
 		return

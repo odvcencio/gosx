@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed
+
+- File routes (`router.AddDir`) no longer render empty text for a `.gsx`
+  expression they cannot evaluate. A composite literal, function literal, slice
+  expression, `append`/`make`/`new`/`cap`/`copy`/`delete`/`clear` call with no
+  registered function of that name, island-only method call (`.ToUpper()`,
+  `.map(...)`, `.Join(...)` and the rest of the island method set) on a value
+  with no such method, or an unparseable hole now fails the render with a
+  `*route.RenderError` that carries file, line and column. Pages that relied on
+  the silent empty value now return an error. The expression support matrix
+  counts these 24 cases as unsupported with a positioned error instead of
+  diverging.
+
 ### Added
 
 - `physics.RagdollDirector`: a generic ragdoll director on top of

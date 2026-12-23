@@ -2,6 +2,7 @@ package route
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
@@ -76,6 +77,21 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 		renderErr = locateRenderError(renderErr, comp.Span, component)
 		if renderErr != nil && opts.SourceFile != "" {
 			renderErr = renderErrorFile(renderErr, opts.SourceFile)
+		}
+	}()
+	// An expression the router cannot evaluate panics with a located
+	// *fileExprUnsupportedError (see unsupportedFileExpr). Return it as an
+	// error and write no partial output. Any other panic keeps unwinding.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if err, ok := recovered.(error); ok {
+				var unsupported *fileExprUnsupportedError
+				if errors.As(err, &unsupported) {
+					output, replaced, renderErr = "", renderer.replaced, err
+					return
+				}
+			}
+			panic(recovered)
 		}
 	}()
 	entryEnv := opts.EvalEnv

@@ -138,7 +138,6 @@ var exprLowerCases = []string{
 	`data.items`,
 	`data.lookup`,
 	`^data.count`,
-	`func() {}`,
 	// v0.42 strict-surface shapes: concatenation and cond's `== false` idiom.
 	// These are not new evaluator shapes — applyFileBinaryOp already handled
 	// ADD's string branch and EQL's reflect.DeepEqual comparison — but the

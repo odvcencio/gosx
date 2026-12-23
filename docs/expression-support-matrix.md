@@ -19,7 +19,7 @@ Each row is one case from `internal/evalparity`'s differential test table (`case
 | Backend | Agrees | Diverges | Unsupported | Total |
 |---|---|---|---|---|
 | transpile | 90 | 0 | 39 | 129 |
-| route | 105 | 24 | 0 | 129 |
+| route | 105 | 0 | 24 | 129 |
 | client-vm | 128 | 0 | 1 | 129 |
 
 ## numeric
@@ -146,16 +146,16 @@ Notes:
 | `string_empty_concat` | `"" + "x"` | agrees: `x` | agrees: `x` | agrees: `x` |
 | `string_len_builtin` | `len(props.S)` | agrees: `5` | agrees: `5` | agrees: `5` |
 | `string_concat_three_literals` | `"a" + "b" + "c"` | agrees: `abc` | agrees: `abc` | agrees: `abc` |
-| `string_to_upper` | `props.S.ToUpper()` | unsupported | diverges: `(empty)` | agrees: `GOSX` |
-| `string_to_lower` | `props.S.ToLower()` | unsupported | diverges: `(empty)` | agrees: `gosx` |
-| `string_trim` | `props.S.Trim()` | unsupported | diverges: `(empty)` | agrees: `GoSX` |
-| `string_replace` | `props.S.Replace("an", "X")` | unsupported | diverges: `(empty)` | agrees: `bXXa` |
-| `string_substring` | `props.S.Substring(1, 4)` | unsupported | diverges: `(empty)` | agrees: `sla` |
-| `string_starts_with` | `props.S.StartsWith("Go")` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `string_ends_with` | `props.S.EndsWith("SX")` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `string_contains` | `props.S.Contains("oS")` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `string_split` | `props.S.Split(",")[1]` | unsupported | diverges: `(empty)` | agrees: `b` |
-| `string_split_join` | `props.S.Split(",").Join(":")` | unsupported | diverges: `(empty)` | agrees: `a:b:c` |
+| `string_to_upper` | `props.S.ToUpper()` | unsupported | unsupported | agrees: `GOSX` |
+| `string_to_lower` | `props.S.ToLower()` | unsupported | unsupported | agrees: `gosx` |
+| `string_trim` | `props.S.Trim()` | unsupported | unsupported | agrees: `GoSX` |
+| `string_replace` | `props.S.Replace("an", "X")` | unsupported | unsupported | agrees: `bXXa` |
+| `string_substring` | `props.S.Substring(1, 4)` | unsupported | unsupported | agrees: `sla` |
+| `string_starts_with` | `props.S.StartsWith("Go")` | unsupported | unsupported | agrees: `true` |
+| `string_ends_with` | `props.S.EndsWith("SX")` | unsupported | unsupported | agrees: `true` |
+| `string_contains` | `props.S.Contains("oS")` | unsupported | unsupported | agrees: `true` |
+| `string_split` | `props.S.Split(",")[1]` | unsupported | unsupported | agrees: `b` |
+| `string_split_join` | `props.S.Split(",").Join(":")` | unsupported | unsupported | agrees: `a:b:c` |
 
 Notes:
 
@@ -170,34 +170,34 @@ Notes:
 - `string_concat_three_literals`: chained + associates left to right the same way everywhere
 - `string_to_upper`: island uppercase method
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_to_lower`: island lowercase method
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_trim`: trim removes leading and trailing whitespace
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_replace`: replace changes every occurrence
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_substring`: substring uses start-inclusive, end-exclusive bounds
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_starts_with`: prefix match
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_ends_with`: suffix match
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_contains`: substring membership
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_split`: split yields indexable fields
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `string_split_join`: split and join compose with different literal separators
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 
 ## comparison
 
@@ -367,67 +367,67 @@ Notes:
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
-| `collection_join` | `props.Items.Join(":")` | unsupported | diverges: `(empty)` | agrees: `a:b:c` |
-| `collection_slice` | `props.Items.Slice(1, 3)[0]` | unsupported | diverges: `(empty)` | agrees: `20` |
-| `collection_contains` | `props.Items.Contains(20)` | unsupported | diverges: `(empty)` | agrees: `true` |
-| `collection_map` | `props.Items.map(_item * 2)[1]` | unsupported | diverges: `(empty)` | agrees: `40` |
-| `collection_filter` | `props.Items.filter(_item > 15)[0]` | unsupported | diverges: `(empty)` | agrees: `20` |
-| `collection_find` | `props.Items.find(_item > 15)` | unsupported | diverges: `(empty)` | agrees: `20` |
-| `collection_find_missing` | `props.Items.find(_item > 30)` | unsupported | diverges: `(empty)` | agrees: `0` |
-| `collection_append` | `append(props.Items, 40, 50)[4]` | agrees: `50` | diverges: `(empty)` | agrees: `50` |
-| `collection_append_empty` | `len(append(props.Items, 7))` | agrees: `1` | diverges: `0` | agrees: `1` |
-| `collection_composite_slice` | `len([]int{2, 4, 6})` | agrees: `3` | diverges: `0` | agrees: `3` |
+| `collection_join` | `props.Items.Join(":")` | unsupported | unsupported | agrees: `a:b:c` |
+| `collection_slice` | `props.Items.Slice(1, 3)[0]` | unsupported | unsupported | agrees: `20` |
+| `collection_contains` | `props.Items.Contains(20)` | unsupported | unsupported | agrees: `true` |
+| `collection_map` | `props.Items.map(_item * 2)[1]` | unsupported | unsupported | agrees: `40` |
+| `collection_filter` | `props.Items.filter(_item > 15)[0]` | unsupported | unsupported | agrees: `20` |
+| `collection_find` | `props.Items.find(_item > 15)` | unsupported | unsupported | agrees: `20` |
+| `collection_find_missing` | `props.Items.find(_item > 30)` | unsupported | unsupported | agrees: `0` |
+| `collection_append` | `append(props.Items, 40, 50)[4]` | agrees: `50` | unsupported | agrees: `50` |
+| `collection_append_empty` | `len(append(props.Items, 7))` | agrees: `1` | unsupported | agrees: `1` |
+| `collection_composite_slice` | `len([]int{2, 4, 6})` | agrees: `3` | unsupported | agrees: `3` |
 
 Notes:
 
 - `collection_join`: join inserts a separator between string elements
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `collection_slice`: slice retains the requested interval
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `collection_contains`: slice membership compares element values
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `collection_map`: map binds _item and evaluates its transform for each element
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `collection_filter`: filter binds _item and retains matching elements
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `collection_find`: find returns the first matching element
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `collection_find_missing`: find returns the VM zero when no element matches
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `collection_append`: Go append lowers to OpAppend and preserves appended elements
-  - route diverges: Route does not implement the append builtin, so indexing its unresolved result renders empty text.
+  - route unsupported: Route does not implement the append builtin; it reports a positioned render error instead of an empty result.
 - `collection_append_empty`: append grows an empty slice
-  - route diverges: Route does not implement append; len of its unresolved result is zero.
+  - route unsupported: Route does not implement the append builtin; it reports a positioned render error instead of an empty result.
 - `collection_composite_slice`: typed slice literal materializes all elements
-  - route diverges: Route does not evaluate composite literals; len of its unresolved result is zero.
+  - route unsupported: Route does not evaluate composite literals; it reports a positioned render error instead of an empty result.
 
 ## conversion
 
 | Case | Expression | transpile | route | client-vm |
 |---|---|---|---|---|
-| `conversion_to_string` | `props.N.ToString()` | unsupported | diverges: `(empty)` | agrees: `42` |
-| `conversion_string_to_int` | `props.S.ToInt()` | unsupported | diverges: `(empty)` | agrees: `-12` |
-| `conversion_float_to_int` | `props.N.ToInt()` | unsupported | diverges: `(empty)` | agrees: `-3` |
-| `conversion_to_float` | `props.S.ToFloat()` | unsupported | diverges: `(empty)` | agrees: `3.25` |
+| `conversion_to_string` | `props.N.ToString()` | unsupported | unsupported | agrees: `42` |
+| `conversion_string_to_int` | `props.S.ToInt()` | unsupported | unsupported | agrees: `-12` |
+| `conversion_float_to_int` | `props.N.ToInt()` | unsupported | unsupported | agrees: `-3` |
+| `conversion_to_float` | `props.S.ToFloat()` | unsupported | unsupported | agrees: `3.25` |
 
 Notes:
 
 - `conversion_to_string`: integer-to-decimal-string conversion
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `conversion_string_to_int`: parse a signed decimal integer
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `conversion_float_to_int`: float-to-int truncates toward zero
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.
 - `conversion_to_float`: parse a decimal floating-point value
   - transpile unsupported: The island DSL method or closure is not valid Go on this prop type.
-  - route diverges: Route does not implement island DSL methods; unresolved calls render empty text.
+  - route unsupported: Route does not implement island DSL methods; it reports a positioned render error instead of an empty result.

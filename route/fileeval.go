@@ -410,7 +410,12 @@ func evalFileExpr(expr string, env fileRenderEnv) any {
 	// safe.
 	lowered := compiledFileExpr(expr)
 	if lowered == nil {
-		return nil
+		if strings.TrimSpace(expr) == "" {
+			return nil
+		}
+		// A hole that neither go/parser nor the ternary fallback can parse
+		// used to render empty. Fail the render instead; writeNode locates it.
+		panic(&fileExprUnsupportedError{Reason: "cannot parse expression"})
 	}
 	return lowered(env)
 }
