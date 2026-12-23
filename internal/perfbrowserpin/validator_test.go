@@ -893,7 +893,7 @@ func TestAggregateDomainSkips(t *testing.T) {
 		{"wasm-tests", []string{"WASM"}}, {"wire-gates", []string{"JS_CLIENT", "WASM", "BROWSER"}},
 		{"go-nested-modules", []string{"NESTED_MODS"}},
 		{"browser-tests", []string{"BROWSER_E2E"}}, {"browser-tests-b", []string{"BROWSER_E2E"}},
-		{"browser-tests-c", []string{"BROWSER_E2E"}},
+		{"browser-tests-c", []string{"BROWSER_E2E"}}, {"browser-tests-d", []string{"BROWSER_E2E"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.job, func(t *testing.T) {
@@ -1332,6 +1332,16 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "browser-tests-c job is missing",
 		},
 		{
+			name:   "browser-tests-d repeats shard 2",
+			mutate: replaceJobOnce("browser-tests-d", "E2E_SHARD=3", "E2E_SHARD=2"),
+			want:   "browser docs E2E gate.run",
+		},
+		{
+			name:   "browser-tests-d job removed",
+			mutate: removeJobAndSlot("browser-tests-d", "BROWSER_TESTS_D_RESULT"),
+			want:   "browser-tests-d job is missing",
+		},
+		{
 			name:   "js-tests-b repeats the runtime group",
 			mutate: replaceJobOnce("js-tests-b", "NODE_TEST_GROUP=other", "NODE_TEST_GROUP=runtime"),
 			want:   "js-tests-b job shard step.run",
@@ -1474,6 +1484,11 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		{
 			name:   "aggregate drops browser-tests-c",
 			mutate: removeAggregateSlot("browser-tests-c", "BROWSER_TESTS_C_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
+			name:   "aggregate drops browser-tests-d",
+			mutate: removeAggregateSlot("browser-tests-d", "BROWSER_TESTS_D_RESULT"),
 			want:   "aggregate test job.needs",
 		},
 		{

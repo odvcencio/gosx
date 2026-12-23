@@ -185,6 +185,7 @@ var baseAggregateNeeds = []string{
 	"browser-tests",
 	"browser-tests-b",
 	"browser-tests-c",
+	"browser-tests-d",
 	// water-webgpu-certification is opt-in on a self-hosted GPU runner and
 	// only runs on main/master pushes; the aggregate assertion accepts its
 	// skip only while the runner is disabled or the ref cannot run it.
@@ -215,8 +216,8 @@ var jsShardJobs = []struct{ name, step, run, timeout, domain string }{
 
 // browserShardJobs are the e2e browser lanes in citest shard order. The first
 // is the governed browser-tests job, which also owns the perf and media steps.
-// All three run on pushes and on ready PRs in the browser_e2e domain.
-var browserShardJobs = []string{browserJobName, "browser-tests-b", "browser-tests-c"}
+// All four run on pushes and on ready PRs in the browser_e2e domain.
+var browserShardJobs = []string{browserJobName, "browser-tests-b", "browser-tests-c", "browser-tests-d"}
 
 // Validate checks a complete GitHub Actions workflow document.
 func Validate(source []byte) error {
@@ -1309,7 +1310,7 @@ for result in \
           js-tests-scene3d|js-tests-scene3d-b|shader-validation|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
           wasm-tests) [ "$WASM" = false ] && continue ;;
           wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
-          browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;
+          browser-tests|browser-tests-b|browser-tests-c|browser-tests-d) [ "$BROWSER_E2E" = false ] && continue ;;
           go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
           go-race-cli|go-runtime-without-bundles) continue ;;
         esac

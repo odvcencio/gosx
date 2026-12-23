@@ -111,7 +111,7 @@ func TestBrowserPartsRunTheirOwnTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The fake lists no unpinned tests, and every test below is pinned.
-	const nightlyTest, pullTest = "TestScene3DWaterWakesModels", "TestScene3DGPUDrivenPixels"
+	const nightlyTest, pullTest = "TestScene3DWaterWakesModels", "TestScene3DViewsPixels"
 	for _, test := range []struct {
 		run               func([]string, string, io.Writer, io.Writer) error
 		timeout, has, not string

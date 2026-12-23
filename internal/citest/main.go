@@ -687,44 +687,56 @@ var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[strin
 }}
 
 // browserLayout: shard 0 also runs the Ouroboros media smoke, the perf driver
-// tests and the perf budget gate (about 270s), so it takes the smaller share.
+// tests and the perf budget gate (about 530s), so it takes the smaller share.
 //
-// Pins spread the seven tests that each take 88-260s; the hash put all of them
-// but two in one shard (run 37906534414: shards ran 63s, 423s and over 1000s of
-// tests). Seconds are measured durations from runs 37906534414 and 37910090971.
-var browserLayout = shardLayout{name: "browser", cutoffs: []int{21, 61}, pins: map[string]int{
-	"TestDocsHomeSceneCanvasesStayBounded":                0, // 257s
-	"TestPlaygroundDirectLoadMetadataAndMobileHeader":     1, // 197s
-	"TestPlaygroundCounterHydratesAndUpdates":             1, // 196s
-	"TestDocsSiteServes":                                  1, //  88s
-	"TestProductionBuildHydratesStrictIsland":             2, // 168s
-	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM": 2, // 182s
-	"TestPrefixedProductionBuild":                         2, // 148s
+// Seconds are the longest of CI runs of 22 and 23 December 2026. The cutoffs and
+// pins bring each job to about 22 minutes of tests; the limit is 30. Tests of
+// startProductionDocsApp stay in one shard, because the first of them in a job
+// builds the production docs, which takes 4 to 5.5 minutes.
+var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pins: map[string]int{
+	"TestProductionBuildHydratesStrictIsland": 0, // 116s
+	"TestScene3DLightSettings":                0, // 108s
+	"TestScene3DViewsPixels":                  0, // 87s
+	"TestScene3DOffscreenWorkerPixels":        0, // 60s
+	"TestScene3DObjectBatchPixels":            0, // 33s
+	"TestScene3DVisBufferShadowPixels":        0, // 18s
+	"TestScene3DSWRasterPixels":               0, // 14s
+	"TestScene3DRadianceCascadesLampPixels":   0, // 14s
 
-	// The new picture tests, spread by browserPictureSeconds: about 2.5
-	// minutes of software rendering in each shard. Shard 2 is already the
-	// slowest (run of 22 December 2026: 1590s), so it takes the least.
-	"TestScene3DGPUDrivenPixels":       0,
-	"TestScene3DVisBufferMeshPixels":   0,
-	"TestScene3DVisBufferShadowPixels": 0,
-	"TestScene3DStudioProbePixels":     0,
-	"TestScene3DViewsPixels":           0,
+	"TestDocsGalleryInitializesPageOwnedDemoScripts":      1, // 340s with the docs build
+	"TestScene3DFoliagePixelsOnWebGPU":                    1, // 144s
+	"TestDocsRendererBenchControlsRemainVisible":          1, // 121s
+	"TestScene3DEffectSettings":                           1, // 111s
+	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 1, // 87s
+	"TestDocsSiteServes":                                  1, // 71s
+	"TestScene3DXRSkyPixels":                              1, // 21s
+	"TestScene3DMirrorGlassPixels":                        1, // 16s
+	"TestDocsHomeSceneCanvasesStayBounded":                1, // 12s after it
+	"TestScene3DSharpenPixels":                            1, // 10s
+	"TestPlaygroundDirectLoadMetadataAndMobileHeader":     1, // 8s after it
+	"TestPlaygroundCounterHydratesAndUpdates":             1, // 3s after it
+	"TestMotionMaterialProgramShips":                      1, // 2s after it
 
-	"TestScene3DFoliagePixelsOnWebGPU": 1,
-	"TestScene3DOffscreenWorkerPixels": 1,
-	"TestScene3DObjectBatchPixels":     1,
-	"TestScene3DMirrorGlassPixels":     1,
+	"TestPrefixedProductionBuild":                          2, // 151s
+	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM":  2, // 138s
+	"TestProductionBuildLoadsNavigationAndRuntimeOnDemand": 2, // 115s
+	"TestDocsRoomsDemoPlaysAFullRoundWithABot":             2, // 90s
+	"TestScene3DInstancedShadowFacePixels":                 2, // 74s
+	"TestScene3DGPUDrivenPixels":                           2, // 49s
+	"TestScene3DXRStereoPixels":                            2, // 20s
+	"TestScene3DSelenaPostChainHighlightPixels":            2, // 15s
+	"TestScene3DVisBufferMeshPixels":                       2, // 14s
 
-	"TestScene3DWaterWakesRoundedPool":          2,
-	"TestScene3DXRSkyPixels":                    2,
-	"TestScene3DRadianceCascadesLampPixels":     2,
-	"TestScene3DSelenaPostChainHighlightPixels": 2,
-	"TestScene3DSWRasterPixels":                 2,
-	"TestScene3DOpticsAgXPixels":                2,
-	"TestScene3DXRStereoPixels":                 2,
-	"TestScene3DSharpenPixels":                  2,
-	"TestScene3DSelenaParticlesOnlyPixels":      2,
-	"TestScene3DGPUDrivenControllerOnDevice":    2,
+	"TestScene3DShadowSettings":                     3, // 318s
+	"TestProductionBuildHydratesIslandsAcrossFiles": 3, // 136s
+	"TestScene3DLazyPixels":                         3, // 105s
+	"TestScene3DLazyFeaturesOnWebGPU":               3, // 77s
+	"TestScene3DShadowsMatchAfterLiveUpdate":        3, // 74s
+	"TestScene3DWaterWakesRoundedPool":              3, // 35s
+	"TestScene3DStudioProbePixels":                  3, // 17s
+	"TestScene3DOpticsAgXPixels":                    3, // 14s
+	"TestScene3DSelenaParticlesOnlyPixels":          3, // 5s
+	"TestScene3DGPUDrivenControllerOnDevice":        3, // 2s
 }}
 
 const (

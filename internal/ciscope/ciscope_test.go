@@ -508,7 +508,7 @@ func TestBrowserShardsGateRendererChanges(t *testing.T) {
 	if domainCovers(paths, "docs/intro.md") {
 		t.Error("guide edits should not require the full browser suite")
 	}
-	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c"} {
+	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c", "browser-tests-d"} {
 		block := jobBlock(t, raw, job)
 		if !strings.Contains(block, "github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')") {
 			t.Errorf("%s must run on pushes and relevant ready PRs", job)
@@ -519,7 +519,7 @@ func TestBrowserShardsGateRendererChanges(t *testing.T) {
 	}
 	test := jobBlock(t, raw, "test")
 	if !strings.Contains(test, "BROWSER_E2E: ${{ needs.changes.outputs.browser_e2e }}") ||
-		!strings.Contains(test, `browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;`) ||
+		!strings.Contains(test, `browser-tests|browser-tests-b|browser-tests-c|browser-tests-d) [ "$BROWSER_E2E" = false ] && continue ;;`) ||
 		!strings.Contains(jobBlock(t, raw, "changes"), "browser_e2e: ${{ steps.paths.outputs.browser_e2e }}") {
 		t.Error("the test aggregate must treat a skipped required Chrome shard as a failure")
 	}
