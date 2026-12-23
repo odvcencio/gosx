@@ -249,6 +249,12 @@ test("a half-written PipelineWarmup GLSL entry is reported", () => {
   api.pipelines({}, [{ label: "half-v", vertexGLSL: "v" }, { label: "half-f", fragmentGLSL: "f" }]);
   assert.equal(warned.length, 2);
   assert.match(warned[0], /"half-v".*vertexGLSL and fragmentGLSL/);
+
+  const sandbox: any = { console: { warn: (text: string) => warned.push(text) }, JSON, scenePBRPrepareBundlePrograms() {} };
+  runScript("client/runtime/scene3d/webgl-warmup.ts", sandbox);
+  sandbox.sceneWebGLPrepareWarmup({}, { pipelines: [{ label: "half", fragmentGLSL: "f" }, { label: "wgsl", wgsl: "w" }] }, {});
+  assert.equal(warned.length, 3, "WebGL2 reports the half entry and leaves the WebGPU one alone");
+  assert.match(warned[2], /"half".*vertexGLSL and fragmentGLSL/);
 });
 
 test("caches that share a page store what all of them compiled", async () => {
@@ -288,12 +294,19 @@ test("caches that share a page store what all of them compiled", async () => {
   assert.equal(webgl.length, 2, "both contexts' programs");
 });
 
-test("decal lighting reads rgb() colours", () => {
-  const sandbox: any = { console, __gosx_scene3d_api: { sceneColorRGBA: (text: string, fallback: number[]) => (text === "rgb(255, 0, 0)" ? [1, 0, 0, 1] : fallback) } };
+test("decal lighting reads the colours every scene field accepts", () => {
+  const math = fs.readFileSync(path.join(root, "client/js/bootstrap-src/11-scene-math.ts"), "utf8");
+  const parser = math.slice(math.indexOf("function sceneColorRGBA"), math.indexOf("function sceneMixRGBA"));
+  const sceneColorRGBA = vm.runInNewContext("(" + parser + ")", { clamp01: (v: number) => Math.min(1, Math.max(0, v)) });
+  const sandbox: any = { console, __gosx_scene3d_api: { sceneColorRGBA } };
   runScript("client/runtime/scene3d/depthfx.ts", sandbox);
-  for (const [text, want] of [["rgb(255, 0, 0)", [1, 0, 0]], ["no-such-colour", [0.5, 0.5, 0.5]]] as [string, number[]][]) {
+  for (const [text, want] of [
+    ["rgb(255, 0, 0)", [1, 0, 0]], ["#f00", [1, 0, 0]], ["#ff000080", [1, 0, 0]], ["00ff00", [0, 1, 0]],
+    ["#abcde", [0.5, 0.5, 0.5]], ["no-such-colour", [0.5, 0.5, 0.5]], [undefined, [0.5, 0.5, 0.5]],
+  ] as [string, number[]][]) {
     const out = new Float32Array(3);
     sandbox.__gosx_scene3d_depthfx_api.parseColor(text, out, 0, 0.5);
-    assert.deepEqual([...out], want, text);
+    assert.deepEqual([...out], want, String(text));
   }
+
 });

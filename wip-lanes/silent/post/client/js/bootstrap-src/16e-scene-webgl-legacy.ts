@@ -211,9 +211,10 @@
     if (camLoc) gl.uniform4f?.(camLoc, camera.x, camera.y, camera.z, camera.fov);
     if (rotLoc) gl.uniform3f?.(rotLoc, camera.rotationX, camera.rotationY, camera.rotationZ);
     if (aspLoc) gl.uniform1f?.(aspLoc, aspect);
-    // TAA moves the frame by part of a pixel, and the lines move with it.
-    const jitter = canvas.clipJitter;
-    if (jitter && (jitter[0] || jitter[1])) gl.uniform2f(gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM), "u_jitter"), jitter[0], jitter[1]);
+    // TAA moves the frame by part of a pixel, and the lines move with it. A
+    // uniform keeps its value, so it is written when there is no shift too.
+    const jitter = canvas.clipJitter || [0, 0];
+    if (gl.uniform2f && gl.getParameter) gl.uniform2f(gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM), "u_jitter"), jitter[0] || 0, jitter[1] || 0);
     if (modeLoc) gl.uniform1f?.(modeLoc, camera.kind === "orthographic" ? 1 : 0);
     if (orthoLoc && gl.uniform4f) {
       const b = sceneOrthographicBounds(camera, canvas.width, canvas.height);

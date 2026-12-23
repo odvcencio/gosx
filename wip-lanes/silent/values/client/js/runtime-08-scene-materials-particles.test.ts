@@ -1121,5 +1121,14 @@ test("Scene3D normalizers keep authored numbers and fill only unset ones", async
     ["invisible HTML", [html.opacity, html.anchorX, html.anchorY], [zero, zero, zero]],
     ["mirror-smooth material", api.normalizeSceneObject({ kind: "cube", roughness: zero }, 0, null).roughness, zero],
   ];
+  const unlit = (fields: object) => api.normalizeSceneObject({ kind: "cube", ...fields }, 0, null).unlit;
+  const instances = scene({ instancedMeshes: [{ id: "i", count: 1, kind: "cube", materialKind: "flat" }] }).instancedMeshes;
+  rows.push(
+    ["perspective shadow bias", ["spot", "point"].map(kind => light({ kind, castShadow: true }).shadowBias), [0.00002, 0.00002]],
+    ["authored spot bias", light({ kind: "spot", shadowBias: 0.002 }).shadowBias, 0.002],
+    ["flat material is unlit", [unlit({ materialKind: "flat" }), [...instances.values()][0].unlit], [true, true]],
+    ["no material, and flat asked to be lit", [unlit({}), unlit({ materialKind: "flat", unlit: false })], [false, false]],
+    ["image lighting without products", api.normalizeSceneEnvironment({ ibl: {} }, null).ibl, null],
+  );
   for (const [name, got, want] of rows) assert.equal(JSON.stringify(got), JSON.stringify(want), name);
 });

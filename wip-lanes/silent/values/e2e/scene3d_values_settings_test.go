@@ -65,6 +65,22 @@ func TestScene3DValueSettings(t *testing.T) {
 		return ball(sunlight(func(l *scene.DirectionalLight) { l.CastShadow, l.ShadowSize, l.ShadowBias = true, size, bias }))
 	}
 
+	// A spot or point light over the ball, the sun off.
+	lit := func(lamp scene.Node, atlas bool) scene.Props {
+		p := ball(sunlight(func(l *scene.DirectionalLight) { l.Intensity = zero }))
+		p.Shadows.Atlas = atlas
+		p.Graph.Nodes = append(p.Graph.Nodes, lamp)
+		return p
+	}
+	spot := func(cast bool) scene.Props {
+		return lit(scene.SpotLight{ID: "spot", Color: "#ffffff", Intensity: 60, Position: scene.Vector3{X: 2.5, Y: 3, Z: 1},
+			Direction: scene.Vector3{X: -2.5, Y: -3.5, Z: -1}, Angle: 0.7, Range: 14, CastShadow: cast}, false)
+	}
+	point := func(cast bool) scene.Props {
+		return lit(scene.PointLight{ID: "lamp", Color: "#ffffff", Intensity: 60, Position: scene.Vector3{X: 2.5, Y: 3, Z: 1},
+			Range: 14, CastShadow: cast}, true)
+	}
+
 	// From straight above, a camera whose Z is 0 must not be moved to 6.
 	above := func(z float64) scene.Props {
 		p := ball()
@@ -81,6 +97,12 @@ func TestScene3DValueSettings(t *testing.T) {
 				scene.Mesh{ID: "line", Geometry: scene.LinesGeometry{Points: []scene.Vector3{{X: 0.4, Y: -1}, {X: 1.2, Y: 1}, {X: 2, Y: -1}}, Segments: [][2]int{{0, 1}, {1, 2}}}, Material: scene.FlatMaterial{Color: "#40ff80"}},
 			),
 		}
+	}
+
+	lamplit := func(material scene.Material) scene.Props {
+		p := solid(material)
+		p.Environment = scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.25}
+		return p
 	}
 
 	floorSeenFromAbove := func(shadow *scene.ContactShadowOptions) scene.Props {
@@ -184,6 +206,10 @@ func TestScene3DValueSettings(t *testing.T) {
 		{name: "light-above-6", without: lamp(6), with: lamp(60), check: brighterBy(8)},
 		{name: "light-zero", without: ball(sunlight(func(l *scene.DirectionalLight) { l.Intensity = 0 })), with: ball(sunlight(func(l *scene.DirectionalLight) { l.Intensity = zero })), check: darkerBy(8)},
 		{name: "shadow-defaults", without: shadows(1024, 0.005), with: shadows(0, 0), check: samePicture},
+		{name: "spot-shadow-unset", without: spot(false), with: spot(true), check: castsShadow},
+		{name: "point-shadow-unset", backends: webgpu, without: point(false), with: point(true), check: castsShadow},
+		// A flat material shows its authored colour, whatever lights the scene.
+		{name: "flat-material-unlit", without: lamplit(scene.MatteMaterial{Color: "#e08040"}), with: lamplit(scene.FlatMaterial{Color: "#e08040"}), check: authoredColour},
 		{name: "environment-above-4", without: ball(dim, environment(func(e *scene.Environment) { e.AmbientColor, e.AmbientIntensity = "#404040", 4 })),
 			with: ball(dim, environment(func(e *scene.Environment) { e.AmbientColor, e.AmbientIntensity = "#404040", 9 })), check: brighterBy(8)},
 		{name: "mirror-roughness", without: ball(surface(func(m *scene.StandardMaterial) { m.Roughness, m.Metalness = 0, 1 })),
@@ -358,6 +384,35 @@ func redRightBlueTop(without, with image.Image) error {
 	top, bottom := gain(cx, cy-35, 2), gain(cx, cy+35, 2)
 	if right < left+15 || top < bottom+15 {
 		return fmt.Errorf("red rises by %d right and %d left, blue by %d on top and %d below; want red from the right and blue from above", right, left, top, bottom)
+	}
+	return nil
+}
+
+// castsShadow wants one patch of the floor darker and nothing else changed:
+// stripes of self-shadowing would darken most of it.
+func castsShadow(without, with image.Image) error {
+	b := with.Bounds()
+	darker := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if brightness(pixel8(without, x, y))-brightness(pixel8(with, x, y)) > 8 {
+				darker++
+			}
+		}
+	}
+	if darker < 500 || darker > 12000 {
+		return fmt.Errorf("%d pixels are darker with CastShadow, want one shadow of 500 to 12000", darker)
+	}
+	return nil
+}
+
+// authoredColour looks at the middle of the left box, which must show #e08040.
+func authoredColour(_, with image.Image) error {
+	got := pixel8(with, 102, 120)
+	for i, want := range [3]int{0xe0, 0x80, 0x40} {
+		if got[i] < want-4 || got[i] > want+4 {
+			return fmt.Errorf("the flat box is %v, want the authored 224 128 64", got)
+		}
 	}
 	return nil
 }

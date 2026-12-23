@@ -4021,7 +4021,6 @@
   }
 
   function sceneWebGLDepthFxPass(state: any, effect: any, i: number, ...rest: any[]) { var api = effect.kind === "smaa" ? window.__gosx_scene3d_smaa_api : window.__gosx_scene3d_depthfx_api; return api ? api.webglRun(state, effect, i, ...rest) : rest[0]; } // decals, motion blur (depthfx.ts) and SMAA (smaa.ts)
-  function sceneWebGLDepthFxPrepare(state: any, effects: any) { for (const effect of effects || []) { window.__gosx_scene3d_smaa_api?.prepare?.(state, effect); window.__gosx_scene3d_warmup_api?.effect?.(window.__gosx_scene3d_depthfx_api?.webgl, state, effect); } }
   function sceneWebGLDepthFxDispose(state: any) { window.__gosx_scene3d_smaa_api?.dispose(state); window.__gosx_scene3d_depthfx_api?.dispose(state); }
   // The WebGL2 post chain's tone mapping name to u_toneMapMode (no closure state).
   function scenePostToneMapMode(mode: any) {
@@ -4351,7 +4350,7 @@
 
     return {
       preparePrograms: function(effects: any) {
-        blitProg = scenePBRPreparePostPrograms(gl, effects, programs, customPostPrograms, customPostCompileFailed, blitProg); sceneWebGLDepthFxPrepare(depthFx, effects);
+        blitProg = scenePBRPreparePostPrograms(gl, effects, programs, customPostPrograms, customPostCompileFailed, blitProg); sceneWebGLWarmPost(gl, effects, programs, depthFx);
       },
       // Prepare the offscreen FBO for the main scene render. Takes the canvas
       // backing-store dimensions and the postfx maxPixels cap from the bundle.
@@ -5837,25 +5836,14 @@
   }
 
   function scenePBRPrepareBundlePrograms(gl: WebGL2RenderingContext, bundle: any, hooks: any) {
-    // Listed variants also need the programs a live draw asks for when it first draws.
-    const materialsToPrepare = bundle.materials || [], listed = Boolean(bundle.warmupState), shadows = listed && (bundle.lights || []).some((l: any) => l?.castShadow);
+    const materialsToPrepare = bundle.materials || [];
     for (const obj of bundle.meshObjects || []) {
       if (!obj) continue;
       const material = materialsToPrepare[obj.materialIndex] || null, skinned = objectIsSkinned(obj);
       const selena = hooks.ensureSelenaProgram(material, skinned);
-      if (!selena) { hooks.ensureSelenaSurface?.(material, skinned); if (skinned) hooks.ensureSkinnedProgram(); else hooks.ensureCustomProgram(material); if (listed) hooks.ensureDetail?.(material, skinned); }
-      if (shadows && obj.castShadow) hooks.ensureShadow?.(material, skinned ? "skinned" : "static");
+      if (!selena) { hooks.ensureSelenaSurface?.(material, skinned); if (skinned) hooks.ensureSkinnedProgram(); else hooks.ensureCustomProgram(material); }
     }
     if ((bundle.instancedMeshes || []).length) { hooks.ensureInstancedProgram(); if (hooks.ensureSelenaSurface) for (const inst of bundle.instancedMeshes) if (inst && materialsToPrepare[inst.materialIndex]) hooks.ensureSelenaSurface(materialsToPrepare[inst.materialIndex], "instanced"); }
-    for (const inst of listed ? bundle.instancedMeshes || [] : []) {
-      const material = materialsToPrepare[inst.materialIndex] || null;
-      hooks.ensureInstancedDetail?.(material);
-      if (shadows && inst.castShadow) hooks.ensureShadow?.(material, "instanced");
-    }
-    for (const particle of bundle.warmupParticles || []) { hooks.ensurePointsProgram(); if (particle.soft) hooks.ensureSoftParticles?.(); }
-    for (const entry of bundle.pipelines?.splice(0) || []) { // Props.pipelineWarmup
-      if (entry.vertexGLSL && entry.fragmentGLSL) scenePBRCreateProgramInfo(gl, entry.vertexGLSL, entry.fragmentGLSL, "PipelineWarmup " + (entry.label || ""), () => ({}));
-    }
     for (const [i, entry] of (bundle.points || []).entries()) {
       const authored = hooks.ensurePointsAuthoredGLProgram(entry, entry.id || "points-" + i);
       if (!authored) hooks.ensurePointsProgram();
@@ -5879,14 +5867,6 @@
       }
       if (bundle.postEffects?.length) hooks.postProcessor.preparePrograms(bundle.postEffects);
     }
-  }
-
-  // The depth programs a first shadow caster of this kind would compile.
-  function scenePBRWarmShadow(gl: WebGL2RenderingContext, state: any, material: any, kind: string) {
-    if (kind === "skinned" && state.skinnedProgram === undefined) state.skinnedProgram = createSceneSkinnedShadowProgram(gl) || null;
-    if (!(material?.alphaCutoff > 0)) return;
-    const masks = state.masks ||= {};
-    if (masks[kind] === undefined) masks[kind] = sceneCreateCutoutShadowProgram(gl, kind) || null;
   }
 
   function scenePBRPrepareBatchPrograms(gl: WebGL2RenderingContext, batches: any, programs: any) {
@@ -5918,19 +5898,6 @@
         case "sharpen": scenePBRGetPostProgram(gl, programs, "sharpen", sceneWebGLPostfxRCASSource()); break;
         case SCENE_POST_DOF: scenePBRGetPostProgram(gl, programs, "dof", sceneWebGLPostfxDOFSource()); break;
         case SCENE_POST_FXAA: scenePBRGetPostProgram(gl, programs, "fxaa", SCENE_POST_FXAA_SOURCE); break;
-        case "contactShadows": scenePBRGetPostProgram(gl, programs, "contactShadows", SCENE_POST_CONTACT_SHADOWS_SOURCE); break;
-        case "atmosphere":
-          scenePBRGetPostProgram(gl, programs, "atmosphere:" + sceneAtmospherePostKey(effect), sceneAtmospherePostGLSL(effect, false));
-          if (effect.rays) scenePBRGetPostProgram(gl, programs, "atmosphere:rays", sceneAtmospherePostGLSL({ rays: effect.rays }, true));
-          break;
-        case "taa": {
-          const api = window.__gosx_scene3d_postfx_webgl_api;
-          api?.warmMotion?.(gl, sceneWebGLPostfxHelpers()); // first: it binds what the resolve source reads
-          if (api?.taaSource) scenePBRGetPostProgram(gl, programs, "taa", api.taaSource());
-          scenePBRGetPostProgram(gl, programs, "fxaa", SCENE_POST_FXAA_SOURCE); // drawn until history is valid
-          break;
-        }
-        case "motionBlur": window.__gosx_scene3d_postfx_webgl_api?.warmMotion?.(gl, sceneWebGLPostfxHelpers()); break;
         case SCENE_POST_CUSTOM_POST: {
           const name = effect.name || "custom", vertex = typeof effect.vertexGLSL === "string" ? effect.vertexGLSL.trim() : "", fragment = typeof effect.fragmentGLSL === "string" ? effect.fragmentGLSL.trim() : "";
           const cacheKey = name + "\x00" + vertex + "\x00" + fragment;
@@ -6889,9 +6856,7 @@
     var frameLinear = false;
     const programPreparation: ScenePBRPreparationHooks = { ensureSelenaProgram, ensureSelenaSurface: (m: any, s: any) => sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, m, s),
       ensureSkinnedProgram, ensureCustomProgram, ensureInstancedProgram, ensurePointsAuthoredGLProgram, ensurePointsProgram, skyResources,
-      textureCache: null, placeholder: null, resolveUniform: selenaUniformValue, postProcessor: null,
-      ensureDetail: selectDetailLobeProgram, ensureInstancedDetail: selectInstancedDetailLobeProgram, ensureSoftParticles: () => softParticles.prepare(),
-      ensureShadow: (m: any, kind: string) => { if (kind === "instanced") rigidShadowProgram ||= createSceneShadowProgram(gl, true, false); scenePBRWarmShadow(gl, shadowState, m, kind); } };
+      textureCache: null, placeholder: null, resolveUniform: selenaUniformValue, postProcessor: null, ensureDetail: selectDetailLobeProgram, ensureInstancedDetail: selectInstancedDetailLobeProgram, ensureSoftParticles: () => softParticles.prepare(), ensureShadow: (m: any, kind: string) => { if (kind === "instanced") rigidShadowProgram ||= createSceneShadowProgram(gl, true, false); sceneWebGLWarmShadow(gl, shadowState, m, kind); } };
 
     // Per-frame shadow state, shared between render() and drawPBRObjectList().
     // Light matrices now live on the per-cascade objects in shadowSlots[s];
@@ -7971,7 +7936,7 @@
       sceneWebGLPrepareDetailFrame(gl, detailResources, bundle.materials, textureCache);
 
       programPreparation.textureCache = textureCache; programPreparation.placeholder = selenaPlaceholderTexture; window.__gosx_scene3d_pipeline_idb_cache_api?.watchGL?.(gl, bundle.environment?.pipelineIDBCache);
-      scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(bundle, frameMeta, canvas.parentNode), programPreparation); if (frameMeta?.warmup && (frameMeta.warmup.taken = true)) scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(Object.assign({}, frameMeta.warmup, { postEffects: sceneAtmosphereEffects(frameMeta.warmup.postEffects || [], bundle.environment, frameMeta) }), frameMeta, canvas.parentNode), programPreparation);
+      scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(bundle, frameMeta, canvas.parentNode), programPreparation); if (frameMeta?.warmup && (frameMeta.warmup.taken = true)) sceneWebGLPrepareWarmup(gl, scenePBRPreparationBundle(Object.assign({}, frameMeta.warmup, { postEffects: sceneAtmosphereEffects(frameMeta.warmup.postEffects || [], bundle.environment, frameMeta) }), frameMeta, canvas.parentNode), programPreparation);
       postProcessor = programPreparation.postProcessor;
       if (!scenePBRFrameProgramsReady(gl, program)) return "pending";
       frameInput.preparedScene = preparedScene; frameInput.views = views;
@@ -9839,8 +9804,7 @@
         textureCacheEntries: textureCache.size, loadedTextures, failedTextures,
         ibl: Object.assign({ requested: false, active: false, state: "not-requested", reason: "", radianceMipLevels: 0 }, uniforms._gosxIBLDiagnostics || {}),
         textureVariantContext: { backend: textureVariantContext.backend, uploadReady: textureVariantContext.uploadReady, tokens: textureVariantContext.tokens.slice() },
-        retainedGeometry: webGLRetainedMeshBufferStats(),
-        selenaSurfaces: sceneWebGLSelenaSurfaceStats(selenaSurfacePrograms),
+        retainedGeometry: webGLRetainedMeshBufferStats(), selenaSurfaceStats: sceneWebGLSelenaSurfaceStats(selenaSurfacePrograms),
         postProcessing: postProcessor?.diagnostics?.() || { linearSceneInput: true, hdrIntermediate: false, intermediateFormat: "unallocated", degraded: false, degradationReason: "" },
       };
     }

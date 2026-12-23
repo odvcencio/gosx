@@ -397,7 +397,7 @@
       // the first frame waits for it; every other effect may arrive later.
       for (var effect of effects) wgpuDeferPipelines(device.__gosxPipelineGuard, effect.kind === SCENE_POST_TONE_MAPPING || (effect.kind === "atmosphere" && effect.agx) ? "" : effect.kind === "taa" ? "fxaa" : effect.kind, () => prepareEffect(effect, pb, pp, sl, wgpuNeedsDepthResolve(effects, samples) ? 1 : samples));
     }
-    function prepareEffect(effect: any, pb: any, pp: any, sl: any, depthSamples: number) { wgpuDepthFxPrepare(depthFx, effect, [targetFormat, presentationFormat]);
+    function prepareEffect(effect: any, pb: any, pp: any, sl: any, depthSamples: number) { for (var fx of [window.__gosx_scene3d_smaa_api, window.__gosx_scene3d_depthfx_api]) fx?.prepare?.(depthFx, effect, [targetFormat, presentationFormat]);
         if (wgpuIsVolumetricEffect(effect)) volumetricsPost.prepare(targetFormat);
         if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat); if (effect.kind === "atmosphere") atmospherePost.prepare?.(effect, depthSamples);
         if (effect.kind === SCENE_POST_BLOOM) {

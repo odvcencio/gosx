@@ -46,7 +46,7 @@ function sceneWebGPUHookSource(source: any, name: string, signature: string, poi
 
 // Uniforms are declared by the shape of their value, as for GLSL. The hook
 // reads each by its own name, which the PBR module may use too ("material",
-// "frame"), so sceneWebGPUHookRename prefixes it in the hook's code.
+// "frame"), so it is prefixed in the hook's code.
 function sceneWebGPUHookUniforms(values: any, group: number): { decl: string; load: string; fields: any[]; size: number } {
   const fields: any[] = [];
   let size = 0;
@@ -64,10 +64,6 @@ function sceneWebGPUHookUniforms(values: any, group: number): { decl: string; lo
     "};\n@group(" + group + ") @binding(0) var<uniform> gosxCustom: GosxCustomUniforms;\n" +
     fields.map((f) => "var<private> gosxU_" + f.name + ": " + f.type + ";\n").join("");
   return { decl, load: fields.map((f) => "gosxU_" + f.name + " = gosxCustom.gosxU_" + f.name + "; ").join(""), fields, size: Math.ceil(size / 16) * 16 };
-}
-
-function sceneWebGPUHookRename(code: string, fields: any[]): string {
-  return fields.reduce((out, f) => out.replace(new RegExp("(?<![.\\w])" + f.name + "\\b", "g"), "gosxU_" + f.name), code);
 }
 
 function sceneWebGPUHookFragment(source: string, hook: string, uniforms: { decl: string; load: string }): string {
@@ -110,10 +106,11 @@ function sceneWebGPUSelenaWBOITSource(source: string): string {
 function sceneWebGPUHookCode(device: any, material: any, uniforms: any, detail: boolean): { fragment: string; vertex: string } {
   const fragment = sceneWebGPUHookSource(material.customFragmentWGSL, "gosxApplyCustomFragment", SCENE_WEBGPU_FRAGMENT_HOOK, ["color", "opacity"]);
   const vertex = sceneWebGPUHookSource(material.customVertexWGSL, "gosxApplyCustomVertex", SCENE_WEBGPU_VERTEX_HOOK, ["position", "normal", "uv"]);
+  const rename = (code: string) => uniforms.fields.reduce((out: string, f: any) => out.replace(new RegExp("(?<![.\\w])" + f.name + "\\b", "g"), "gosxU_" + f.name), code);
   const compact = (device.limits?.maxSampledTexturesPerShaderStage ?? 17) < 17;
   return {
-    fragment: sceneWebGPUDetailFragment(sceneWebGPUHookFragment(WGSL_PBR_FRAGMENT, sceneWebGPUHookRename(fragment, uniforms.fields) || SCENE_WEBGPU_FRAGMENT_HOOK + " {}", uniforms), detail, compact),
-    vertex: vertex ? sceneWebGPUHookVertex(WGSL_PBR_VERTEX, sceneWebGPUHookRename(vertex, uniforms.fields), uniforms) : "",
+    fragment: sceneWebGPUDetailFragment(sceneWebGPUHookFragment(WGSL_PBR_FRAGMENT, rename(fragment) || SCENE_WEBGPU_FRAGMENT_HOOK + " {}", uniforms), detail, compact),
+    vertex: vertex ? sceneWebGPUHookVertex(WGSL_PBR_VERTEX, rename(vertex), uniforms) : "",
   };
 }
 
@@ -126,13 +123,6 @@ function sceneWebGPUWhenCompiled(modules: any[], ready: () => void): void {
     if (error) console.warn("[gosx] CustomMaterial WGSL hooks do not compile; drawing the standard material: " + error.message);
     else ready();
   });
-}
-
-function sceneWebGPUPackHookUniforms(out: Float32Array, fields: any[], values: any): void {
-  for (const field of fields) {
-    const value = values?.[field.name];
-    for (let i = 0; i < field.length; i++) out[field.offset / 4 + i] = Number(field.length === 1 ? value : value?.[i]) || 0;
-  }
 }
 
 function sceneWebGPUHasMaterialHooks(material: any): boolean {
@@ -182,7 +172,10 @@ function sceneWebGPUMaterialParams(device: any, resources: any, material: any, v
     material._gosxWGPUHooks = state;
     resources.states.add(state);
   }
-  sceneWebGPUPackHookUniforms(state.upload.data, variant.uniforms.fields, material.customUniforms);
+  for (const field of variant.uniforms.fields) {
+    const value = material.customUniforms?.[field.name];
+    for (let i = 0; i < field.length; i++) state.upload.data[field.offset / 4 + i] = Number(field.length === 1 ? value : value?.[i]) || 0;
+  }
   wgpuWriteChangedFloats(device, state.buffer, state.upload);
   return state.group;
 }

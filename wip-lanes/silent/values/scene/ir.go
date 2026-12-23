@@ -86,7 +86,8 @@ type IRConstraint struct {
 }
 
 // IRCamera describes the camera used to prepare a scene. Its position and
-// rotation are always written, so a 0 moves or turns a camera back.
+// rotation are always written, so a 0 moves or turns a camera back. To change
+// one value of a mounted camera, send a map with only that key.
 type IRCamera struct {
 	Kind         string  `json:"kind,omitempty"`
 	X            float64 `json:"x"`

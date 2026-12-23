@@ -138,12 +138,14 @@ test('a day cycle scales what the scene authored', () => {
   cycle.advance(0); cycle.advance(1); cycle.advance(1);
   return { state, cycle };
  };
- const plain = run({ envIntensity: 1, sky: { mode: 'physical', intensity: 1, turbidity: 0, rayleigh: 0 }, volumetricFog: { sunColor: [1, .95, .85], sunIntensity: 2.5 } }, { color: '#f3fbff' });
+ const plain = run({ envIntensity: 1, sky: { mode: 'physical', intensity: 1, turbidity: 0, rayleigh: 0 }, volumetricFog: { sunIntensity: 2.5 } }, { color: '#f3fbff' });
  const own = run({ envIntensity: 2, fogColor: '#ff0000', sky: { mode: 'physical', intensity: 2, turbidity: 8, rayleigh: 3 }, volumetricFog: { sunColor: [.5, 0, 0], sunIntensity: 5 } }, { color: '#ff0000' });
  const near = (a: number, b: number, name: string) => assert.ok(Math.abs(a - b) < 1e-9, `${name}: ${a} != ${b}`);
  const a = plain.state.environment, b = own.state.environment;
  for (const [name, got, want] of [['sky', a.sky.intensity, .65], ['turbidity', a.sky.turbidity, 3.5], ['rayleigh', a.sky.rayleigh, 1.2], ['env', a.envIntensity, .85], ['fog sun', a.volumetricFog.sunIntensity, 2.5]] as const) near(got, want, name);
  assert.equal(a.fogColor, '#99b3b8');
+ // Go sends a fog sun colour only when the scene authored one.
+ for (const [i, want] of [1, 244 / 255, 230 / 255].entries()) near(a.volumetricFog.sunColor[i], want, 'the cycle sun colour');
  for (const [name, got, want] of [['authored sky', b.sky.intensity, 1.3], ['authored turbidity', b.sky.turbidity, 8], ['authored rayleigh', b.sky.rayleigh, 3], ['authored env', b.envIntensity, 1.7], ['authored fog sun', b.volumetricFog.sunIntensity, 5], ['authored fog sun red', b.volumetricFog.sunColor[0], .5]] as const) near(got, want, name);
  assert.equal(b.fogColor, '#ff0000');
  assert.equal(plain.state.lights.get('sun').color, '#fff4e6');

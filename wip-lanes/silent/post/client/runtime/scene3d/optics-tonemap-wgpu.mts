@@ -84,18 +84,24 @@ fn opticsGlareTap(uv: vec2f, offset: vec2f, threshold: f32, chromatic: f32) -> v
   return opticsSoftKneeHighlight(textureSampleLevel(inputTex, inputSamp, uv + offset, 0.0).rgb, threshold, chromatic);
 }
 fn opticsGlare(uv: vec2f, center: vec3f, texelSize: vec2f, strength: f32, chromatic: f32, anamorphic: f32, paperWhite: f32) -> vec3f {
-  let spread = texelSize * vec2f(max(anamorphic, 0.05), 1.0) * 3.0;
+  // A stretched kernel is averaged over several widths, or the taps show as copies of the source.
+  let width = clamp(anamorphic, 0.05, 16.0);
+  let widths = i32(ceil(width));
   let threshold = max(paperWhite, 1e-4);
-  let tap1 = opticsGlareTap(uv, spread * vec2f(1.0, 0.0), threshold, chromatic);
-  let tap2 = opticsGlareTap(uv, spread * vec2f(-1.0, 0.0), threshold, chromatic);
-  let tap3 = opticsGlareTap(uv, spread * vec2f(2.0, 0.0), threshold, chromatic);
-  let tap4 = opticsGlareTap(uv, spread * vec2f(-2.0, 0.0), threshold, chromatic);
-  let tap5 = opticsGlareTap(uv, spread * vec2f(1.0, 1.0), threshold, chromatic);
-  let tap6 = opticsGlareTap(uv, spread * vec2f(-1.0, 1.0), threshold, chromatic);
-  let tap7 = opticsGlareTap(uv, spread * vec2f(1.0, -1.0), threshold, chromatic);
-  let tap8 = opticsGlareTap(uv, spread * vec2f(-1.0, -1.0), threshold, chromatic);
-  let glare = (tap1 + tap2 + tap3 + tap4) * 0.14 + (tap5 + tap6 + tap7 + tap8) * 0.11;
-  return opticsSafeRadiance(center + glare * max(strength, 0.0));
+  var glare = vec3f(0.0);
+  for (var i = 1; i <= widths; i++) {
+    let spread = texelSize * vec2f(width * f32(i) / f32(widths), 1.0) * 3.0;
+    let tap1 = opticsGlareTap(uv, spread * vec2f(1.0, 0.0), threshold, chromatic);
+    let tap2 = opticsGlareTap(uv, spread * vec2f(-1.0, 0.0), threshold, chromatic);
+    let tap3 = opticsGlareTap(uv, spread * vec2f(2.0, 0.0), threshold, chromatic);
+    let tap4 = opticsGlareTap(uv, spread * vec2f(-2.0, 0.0), threshold, chromatic);
+    let tap5 = opticsGlareTap(uv, spread * vec2f(1.0, 1.0), threshold, chromatic);
+    let tap6 = opticsGlareTap(uv, spread * vec2f(-1.0, 1.0), threshold, chromatic);
+    let tap7 = opticsGlareTap(uv, spread * vec2f(1.0, -1.0), threshold, chromatic);
+    let tap8 = opticsGlareTap(uv, spread * vec2f(-1.0, -1.0), threshold, chromatic);
+    glare += (tap1 + tap2 + tap3 + tap4) * 0.14 + (tap5 + tap6 + tap7 + tap8) * 0.11;
+  }
+  return opticsSafeRadiance(center + glare / f32(widths) * max(strength, 0.0));
 }
 `;
 

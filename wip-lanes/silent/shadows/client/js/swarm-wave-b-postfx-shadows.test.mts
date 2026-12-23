@@ -602,3 +602,33 @@ test("skinned and morphed casters cut their shadows by the material's alpha cuto
     assert.equal(drawn, want.want, want.name);
   }
 });
+
+test("a disposed WebGL2 renderer frees its shadow programs, stream buffers and atlas block", () => {
+  const deleted: unknown[] = [], freed: unknown[] = [];
+  const gl: any = new Proxy({
+    createBuffer: () => ({ made: "buffer" }), deleteBuffer: (buffer: unknown) => deleted.push(buffer), getAttribLocation: () => 0,
+  } as Record<string, unknown>, { get: (target, key: string) => key in target ? target[key] : () => null });
+  const ctx: any = vm.createContext({ WeakMap, Float32Array, Array, JSON, window: { __gosx_scene3d_shadows_api: {} } });
+  for (const file of ["webgl-shadow-atlas", "shadow-authored-gl"]) vm.runInContext(transpile("client/runtime/scene3d/" + file + ".ts"), ctx);
+  const nothing = () => null, info = { program: "authored" };
+  const kit = [[], () => "", nothing, nothing, nothing, nothing, "", "", "", "", () => info, () => true, () => false, nothing, nothing, nothing, nothing, () => false, () => 1, (v: number) => v];
+  const authored = ctx.window.__gosx_scene3d_shadows_api.createSceneWebGLAuthoredShadows(gl, {
+    hasHooks: () => true, isSelena: () => false, customVertex: () => "void main() {}", customUniforms: nothing, indices: () => 0, dispose: (program: unknown) => freed.push(program),
+  }, kit);
+  const material = { customVertex: "p.y += 1.0;" }, bundle = { materials: [material], worldMeshPositions: new Float32Array(9) };
+  assert.equal(authored.object({ materialIndex: 0, vertexOffset: 0, vertexCount: 3 }, bundle, new Float32Array(16)), true);
+  authored.dispose();
+  assert.deepEqual(freed, [info]);
+  assert.ok(deleted.length > 0, "the baked stream buffers are deleted");
+  const atlas = ctx.createSceneWebGLShadowAtlas(gl), before = deleted.length;
+  ctx.sceneWebGLShadowAtlasBuffer(gl);
+  atlas.dispose();
+  assert.equal(deleted.length, before + 1, "the atlas block's buffer is deleted");
+});
+
+test("fog lights take the exact sRGB curve", () => {
+  const ctx: any = vm.createContext({ sceneNumber: (value: any, fallback: number) => Number.isFinite(value) ? value : fallback, sceneColorRGBA: () => [0.5, 0.02, 1, 1] });
+  vm.runInContext(transpile("client/js/bootstrap-src/15a2-scene-shadow-atlas-plan.ts"), ctx);
+  const [light] = ctx.sceneFogLights({}, [{ kind: "point", color: "#80050a" }]);
+  assert.deepEqual(Array.from(light.color as number[], (value) => value.toFixed(5)), ["0.21404", "0.00155", "1.00000"]);
+});

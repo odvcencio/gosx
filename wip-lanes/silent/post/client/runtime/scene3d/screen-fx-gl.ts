@@ -217,10 +217,16 @@ vec3 highlight(vec2 offset) {
 }
 void main() {
   vec4 color = texture(u_texture, v_uv);
-  vec2 s = vec2(max(u_params.z, 0.05), 1.0) * 3.0 / vec2(textureSize(u_texture, 0));
-  vec3 glare = (highlight(s * vec2(1.0, 0.0)) + highlight(s * vec2(-1.0, 0.0)) + highlight(s * vec2(2.0, 0.0)) + highlight(s * vec2(-2.0, 0.0))) * 0.14 +
-    (highlight(s) + highlight(s * vec2(-1.0, 1.0)) + highlight(s * vec2(1.0, -1.0)) + highlight(-s)) * 0.11;
-  fragColor = vec4(color.rgb + glare * max(u_params.x, 0.0), color.a);
+  // A stretched kernel is averaged over several widths, or the taps show as copies of the source.
+  float width = clamp(u_params.z, 0.05, 16.0);
+  int widths = int(ceil(width));
+  vec3 glare = vec3(0.0);
+  for (int i = 1; i <= widths; i++) {
+    vec2 s = vec2(width * float(i) / float(widths), 1.0) * 3.0 / vec2(textureSize(u_texture, 0));
+    glare += (highlight(s * vec2(1.0, 0.0)) + highlight(s * vec2(-1.0, 0.0)) + highlight(s * vec2(2.0, 0.0)) + highlight(s * vec2(-2.0, 0.0))) * 0.14 +
+      (highlight(s) + highlight(s * vec2(-1.0, 1.0)) + highlight(s * vec2(1.0, -1.0)) + highlight(-s)) * 0.11;
+  }
+  fragColor = vec4(color.rgb + glare / float(widths) * max(u_params.x, 0.0), color.a);
 }`;
 
   // program compiles one fullscreen pass; null when the driver refuses it.

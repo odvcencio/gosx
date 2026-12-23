@@ -274,12 +274,9 @@ declare function sceneSelenaReplaceMarkedRegion(source: string, beginMarker: str
 declare function sceneSelenaInsertAtMarker(source: string, marker: string, snippet: string, fallbackAnchor: string): string;
 declare function sceneLinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number];
 declare function sceneLinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, number];
-declare function sceneIBLRecordValid(record: any, descriptor: any, brdfModel: any): boolean;
-declare function sceneIBLRoughnessMappingValid(ibl: any, mipLevels: any): boolean;
 declare function sceneInstancedTypedArrayEqual(a: any, b: any): boolean;
-declare function sceneSelenaMaterialLayout(material: any): any;
-declare function sceneSelenaFloatCount(type: any): number;
-declare function sceneSelenaUniformDefault(layout: any, name: any): any;
+declare function sceneSRGBChannelToLinear(value: any): number;
+declare function sceneDielectricF0(ior: any): number;
 declare var sceneDataTextureView: any;
 declare var sceneDataTextureSampler: any;
 declare var sceneDataTextureBind: any;

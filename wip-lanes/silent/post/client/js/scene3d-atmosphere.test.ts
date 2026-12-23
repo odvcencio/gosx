@@ -12,6 +12,8 @@ test("haze/post contracts keep browser defaults, replace flat fog, fuse shafts a
  const zero=a.sceneAtmosphereEffects([{kind:"godRays",intensity:0},{kind:"grain",intensity:0}],{sky:{mode:"physical"},haze:{density:0}},{});assert.equal(zero.length,0);
  const clamped=a.sceneAtmosphereEffects([{kind:"godRays",intensity:3,decay:2,density:3,samples:128},{kind:"grain",intensity:1}],{sky:{mode:"physical"},haze:{}},{});assert.deepEqual([clamped[0].rays.intensity,clamped[0].rays.decay,clamped[0].rays.density,clamped[0].rays.samples,clamped[1].grain],[2,1,2,64,0.1]);assert.deepEqual([clamped[0].haze.density,clamped[0].haze.heightFalloff,clamped[0].haze.sunScatter],[0.0015,0.04,0.25]);
  const old=makePointsBundle(null);assert.equal(a.sceneAtmosphereBundle(old,{}),old);
+ old.environment={optics:{enabled:true,glare:true}};assert.equal(a.sceneAtmosphereBundle(old,{}),old);
+ assert.equal(a.sceneAtmosphereBundle(old,{postFXSuppressed:true}).environment.optics.glare,false,"suppression drops lens glare");assert.equal(old.environment.optics.glare,true);
  const state=a.createSceneState({scene:{environment:{haze:{density:0.003}}}});assert.equal(state.environment.haze.density,0.003);h.renderer.dispose();
 });
 test("WebGPU atmosphere uses reduced shafts and depth bindings, stable shader keys, and quality disposal",async()=>{

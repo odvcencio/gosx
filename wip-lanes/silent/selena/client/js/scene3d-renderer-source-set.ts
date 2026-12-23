@@ -276,8 +276,9 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   // The pure helpers both renderers call close the backend shim of each chunk.
   // The rest of the shim stays out, so that a test can stub the data textures.
   let helpers = "";
-  if (!options.root && !options.contract) {
-    const shim = readSource("bootstrap-src/16c3-scene-data-texture-shims.ts");
+  const given = options as { root?: string; contract?: unknown };
+  if (!given.root && !given.contract) {
+    const shim = String(readSource("bootstrap-src/16c3-scene-data-texture-shims.ts"));
     helpers = "\n" + shim.slice(shim.indexOf("// Pure helpers of both renderers"));
   }
   const source = sources.map(readSource).join("\n") + helpers;

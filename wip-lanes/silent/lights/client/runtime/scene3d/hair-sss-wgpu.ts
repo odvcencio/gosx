@@ -1051,6 +1051,17 @@ interface HairSSSIntegrationDescriptor {
     return { program, u, strands: null, count: 0, vao: gl.createVertexArray(), buffers: [gl.createBuffer(), gl.createBuffer(), gl.createBuffer()] };
   }
 
+  // The renderer calls this when it is disposed, also for a lost context, whose
+  // restored successor is the same gl object with none of these objects in it.
+  function disposeHairWebGL(gl: any): void {
+    const hair = webglHair.get(gl);
+    webglHair.delete(gl);
+    if (!hair?.program) return;
+    gl.deleteProgram(hair.program);
+    gl.deleteVertexArray(hair.vao);
+    hair.buffers.forEach((buffer: any) => gl.deleteBuffer(buffer));
+  }
+
   function drawHairWebGL(gl: any, o: any): void {
     const config = o.config;
     if (!config || !config.enabled || config.hairMarschner === false || !config.strands?.length) return;
@@ -1120,22 +1131,36 @@ interface HairSSSIntegrationDescriptor {
     "@group(0) @binding(10) var shadowMap1: texture_depth_2d_array;",
     "@group(0) @binding(11) var shadowSamp: sampler_comparison;",
     "@group(0) @binding(12) var<uniform> shadowMatrices: array<mat4x4f, 2>;",
-    // Lit share of a 5x5 percentage-closer filter; points outside the map are lit.
+    // The filter of the forward pass's shadows at softness 0.5: a blocker search,
+    // then a penumbra that grows with the gap, so both renderers look alike.
+    "fn ltcShadowTap(uv: vec2f, size: vec2f, turn: f32, i: i32, radius: f32) -> vec2f {",
+    "    let a = turn + f32(i) * 2.39996323;",
+    "    return clamp(uv + vec2f(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / 8.0) * radius / size, vec2f(0.0), vec2f(1.0));",
+    "}",
+    "fn ltcShadowMap(map: texture_depth_2d_array, uv: vec2f, receiver: f32) -> f32 {",
+    "    let size = vec2f(textureDimensions(map));",
+    "    let turn = fract(sin(dot(floor(uv * size), vec2f(12.9898, 78.233))) * 43758.5453) * 6.2831853;",
+    "    var blocker = 0.0; var blockers = 0.0;",
+    "    for (var i = 0; i < 8; i++) {",
+    "        let at = min(ltcShadowTap(uv, size, turn, i, 16.0) * size, size - vec2f(1.0));",
+    "        let d = textureLoad(map, vec2i(at), 0, 0);",
+    "        if (receiver > d) { blocker += d; blockers += 1.0; }",
+    "    }",
+    "    if (blockers < 1.0) { return 1.0; }",
+    "    let radius = clamp((receiver - blocker / blockers) * 64.0, 1.0, 48.0);",
+    "    var lit = 0.0;",
+    "    for (var i = 0; i < 8; i++) { lit += textureSampleCompareLevel(map, shadowSamp, ltcShadowTap(uv, size, turn, i, radius), 0, receiver); }",
+    "    return lit / 8.0;",
+    "}",
+    // Points outside the map are lit.
     "fn ltcShadow(slot: u32, P: vec3f) -> f32 {",
     "    let p = shadowMatrices[slot] * vec4f(P, 1.0);",
     "    if (p.w <= 0.0) { return 1.0; }",
     "    let ndc = p.xyz / p.w;",
     "    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
     "    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || ndc.z > 1.0) { return 1.0; }",
-    "    var lit = 0.0;",
-    "    for (var x = -2; x <= 2; x++) {",
-    "        for (var y = -2; y <= 2; y++) {",
-    "            let at = uv + vec2f(f32(x), f32(y)) * 0.004;",
-    "            if (slot == 0u) { lit += textureSampleCompareLevel(shadowMap0, shadowSamp, at, 0, ndc.z - 0.00008); }",
-    "            else { lit += textureSampleCompareLevel(shadowMap1, shadowSamp, at, 0, ndc.z - 0.00008); }",
-    "        }",
-    "    }",
-    "    return lit / 25.0;",
+    "    if (slot == 0u) { return ltcShadowMap(shadowMap0, uv, ndc.z - 0.0001); }",
+    "    return ltcShadowMap(shadowMap1, uv, ndc.z - 0.0001);",
     "}",
     "fn ltcReconstructWorld(uv: vec2f, depth: f32, invVP: mat4x4f) -> vec3f {",
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
@@ -1314,11 +1339,20 @@ interface HairSSSIntegrationDescriptor {
     for (let i = 0; i < packed.count; i++) {
       if (!areaLights[i]!.castShadow) continue;
       const b = packed.buffer.subarray(i * 16, i * 16 + 16);
-      out.push({ kind: "spot", id: "area-shadow:" + i, areaLight: i, x: b[0], y: b[1], z: b[2],
+      out.push({ kind: "spot", id: "area-shadow:" + i, areaLight: i, name: areaLights[i]!.id || "area light " + i, x: b[0], y: b[1], z: b[2],
         directionX: b[4], directionY: b[5], directionZ: b[6], angle: 1.35, intensity: 0, color: "#000000",
         range: 0, decay: 2, castShadow: true, shadowSize: 1024, shadowSoftness: 0.5, shadowBias: 0.0001 });
     }
     return out;
+  }
+
+  // An area light in the shadow list that has no map while others do lost it to
+  // them. slots holds the light index of each shadow map, or -1.
+  function warnAreaShadows(lights: any[], slots: number[]): void {
+    if (!slots.some((index) => index >= 0)) return;
+    lights.forEach((light, index) => {
+      if (light?.areaLight >= 0 && !slots.includes(index)) areaLightWarn("CastShadow of " + light.name + " is dropped: other lights hold the shadow maps");
+    });
   }
 
   const ownerLTCCache = new WeakMap<object, { tex: any; view: any; samp: any }>();
@@ -2084,7 +2118,9 @@ interface HairSSSIntegrationDescriptor {
     buildHairRibbonMesh,
     packAreaLights,
     areaShadowLights,
+    warnAreaShadows,
     drawHairWebGL,
+    disposeHairWebGL,
     createHairSSSController,
     renderHairSSSFrame,
     disposeHairSSSResources,

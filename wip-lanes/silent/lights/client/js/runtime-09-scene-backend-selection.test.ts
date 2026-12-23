@@ -1756,6 +1756,9 @@ test("Scene3D lights keep the reach and falloff the author asked for", () => {
     ] as const) {
       const light = api.normalizeSceneLight({ kind, ...authored }, 0, null);
       assert.deepEqual([light.range, light.decay], [range, decay], `${kind} ${JSON.stringify(authored)}`);
+      // Canvas2D has its own falloff for a light without a Decay, live updates included.
+      const again = api.normalizeSceneLight({ kind }, 0, light);
+      assert.deepEqual([light.decaySet, again.decaySet], ["decay" in authored, "decay" in authored], `${kind} ${JSON.stringify(authored)}`);
     }
   }
 });

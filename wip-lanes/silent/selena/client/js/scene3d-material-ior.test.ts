@@ -548,8 +548,7 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
   runFragment(context, [
     sliceBetween(readBootstrapSource("15a1-scene-texture-budget.ts"),
       "var SCENE_TEXTURE_UNIT_MATERIALS", "var SCENE_TEXTURE_UNIT_FIRST_SHARED"),
-    sliceBetween(source, "function scenePBRSRGBChannelToLinear", "const SCENE_PBR_VERTEX_SOURCE"),
-    sliceBetween(source, "function scenePBRDielectricF0", "function scenePBRCacheBaseUniforms"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
     sliceBetween(source, "function scenePBRBindMaterialTextures", "function sceneWebGLBindDataTextureSlot"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
     sliceBetween(source, "function scenePBRUploadLegacyMaterial", "function sceneWebGLObjectReflected"),
@@ -601,7 +600,7 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
   const uploadedF90 = (iorLiteral) => uploadWithIor(iorLiteral).f90;
 
   // The production numeric helper implements the contract end to end.
-  const f0 = (expression) => callIn(context, "scenePBRDielectricF0(" + expression + ")");
+  const f0 = (expression) => callIn(context, "sceneDielectricF0(" + expression + ")");
   const defaultF0 = ((1.5 - 1) / (1.5 + 1)) ** 2;
   const close = (actual, expected) => Math.abs(actual - expected) <= 1e-9;
 
@@ -718,8 +717,7 @@ test("WebGPU material uniform packing carries the effective specular factors wit
   const context = createSceneCoreContext();
   runFragment(context, [
     bufferDecls,
-    sliceBetween(source, "function sceneWebGPUSRGBChannelToLinear", "var WGSL_COMMON_CONSTANTS"),
-    sliceBetween(source, "function sceneWebGPUDielectricF0", "function webGPUObjectVertexCount"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
     sliceBetween(source, "function materialUniformData", "function wgpuCachedBindGroup"),
   ].join("\n"), "webgpu-material-extract.js");
 
@@ -804,8 +802,7 @@ test("WebGPU materialUniformData packs an authored emissive colour and rim term"
   const context = createSceneCoreContext();
   runFragment(context, [
     bufferDecls,
-    sliceBetween(source, "function sceneWebGPUSRGBChannelToLinear", "var WGSL_COMMON_CONSTANTS"),
-    sliceBetween(source, "function sceneWebGPUDielectricF0", "function webGPUObjectVertexCount"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
     sliceBetween(source, "function materialUniformData", "function wgpuCachedBindGroup"),
   ].join("\n"), "webgpu-material-extract-emissive.js");
 

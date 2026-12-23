@@ -82,13 +82,6 @@
 
   // --- PBR Shader Sources ---
 
-  function scenePBRSRGBChannelToLinear(value: any) {
-    var channel = Math.max(0, Math.min(1, sceneNumber(value, 0)));
-    return channel <= 0.04045
-      ? channel / 12.92
-      : Math.pow((channel + 0.055) / 1.055, 2.4);
-  }
-
   // Joint palette for skinned vertex shaders. Rigs of up to 64 joints use the
   // u_jointMatrices uniform array. Larger rigs (up to SCENE_MAX_SKIN_JOINTS)
   // set u_jointTexCount > 0 and read the palette from a float texture, four
@@ -4601,26 +4594,6 @@
 
   // --- Shader Program ---
 
-  // Normal-incidence dielectric Fresnel for an authored material IOR:
-  // F0 = ((ior-1)/(ior+1))^2. Total function — missing, null, invalid,
-  // non-finite, negative and 0<ior<1 inputs fall back to the default ior
-  // 1.5 (F0 0.04); the glTF explicit-zero compatibility mode maps to a
-  // Fresnel of exactly 1. The (ior-1)/(ior+1) form stays stable for huge
-  // finite inputs and the result always fits float32 for upload.
-  function scenePBRDielectricF0(ior: any) {
-    var value = typeof ior === "number"
-      ? ior
-      : (typeof ior === "string" && ior.trim() !== "" ? Number(ior) : NaN);
-    if (!(Number.isFinite(value) && (value >= 1 || value === 0))) {
-      value = 1.5;
-    }
-    if (value === 0) {
-      return 1;
-    }
-    var t = (value - 1) / (value + 1);
-    return t * t;
-  }
-
   // Effective dielectric specular factors from the authored KHR-style
   // specularIntensity / specularColor factors. The intensity contract is a
   // finite number in [0, 1] — an explicit 0 is valid, an omitted value means
@@ -4663,7 +4636,7 @@
     var mat = material || {}, intensity = mat.specularIntensity;
     if (!(typeof intensity === "number" && Number.isFinite(intensity) && intensity >= 0 && intensity <= 1)) intensity = 1;
     var color = scenePBRValidRGB(mat.specularColor) ? mat.specularColor : [1, 1, 1];
-    var iorF0 = scenePBRDielectricF0(mat.ior);
+    var iorF0 = sceneDielectricF0(mat.ior);
     return {
       f0: [Math.min(iorF0 * color[0], 1) * intensity, Math.min(iorF0 * color[1], 1) * intensity, Math.min(iorF0 * color[2], 1) * intensity],
       f90: intensity,
@@ -4679,7 +4652,7 @@
   // colour arrays fall back to white, matching scenePBRSpecularFactors.
   function scenePBRSpecularColorLogs(material: any) {
     var mat = material || {}, color = mat.specularColor, valid = scenePBRValidRGB(color);
-    var iorF0 = scenePBRDielectricF0(mat.ior), out = [0, 0, 0];
+    var iorF0 = sceneDielectricF0(mat.ior), out = [0, 0, 0];
     for (var j = 0; j < 3; j++) {
       var c = valid ? color[j] : 1;
       out[j] = (iorF0 > 0 && c > 0) ? Math.log2(iorF0) + Math.log2(c) : -1e30;
@@ -5063,6 +5036,14 @@
     }, linked);
   }
 
+  function sceneSelenaMaterialLayout(material: any) {
+    var layout = material && material.shaderLayout;
+    if (!layout || typeof layout !== "object") return null;
+    if (!layout.uniformBlock || typeof layout.uniformBlock !== "object") return null;
+    if (!Array.isArray(layout.uniformBlock.fields)) return null;
+    return layout;
+  }
+
   function sceneSelenaIsMaterial(material: any) {
     return Boolean(
       material &&
@@ -5075,8 +5056,21 @@
     );
   }
 
+  function sceneSelenaFloatCount(type: any) { return ({ float: 1, vec2: 2, vec3: 3, vec4: 4, mat3: 9, mat4: 16 } as any)[String(type || "")] || 1; }
 // webgpu.ts carries an identical copy of this helper; each renderer backend chunk loads on its own, so this file must not depend on the other for a small pure function
   function sceneWebGLSelenaAttributeComponents(type: any) { return ({ float: 1, vec2: 2, vec3: 3, vec4: 4 } as any)[String(type || "")] || 0; }
+
+  function sceneSelenaUniformDefault(layout: any, name: any) {
+    var defaults = layout && layout.uniformBlock && Array.isArray(layout.uniformBlock.defaults)
+      ? layout.uniformBlock.defaults
+      : [];
+    for (var i = 0; i < defaults.length; i++) {
+      if (defaults[i] && defaults[i].name === name) {
+        return defaults[i].values;
+      }
+    }
+    return undefined;
+  }
 
   // Upload one resolved Selena uniform value by its DECLARED type (not by the
   // JS shape of the value): a `vec3` param given a bare number must still go
@@ -6150,7 +6144,7 @@
   }
 
   // Environment.LightModel "physical": light and environment colours decode from sRGB to linear.
-  function scenePBRLightColor(cache: any, color: any, fallback: any, physical: any) { var c = scenePBRCachedLightColor(cache, color, fallback); return physical ? [scenePBRSRGBChannelToLinear(c[0]), scenePBRSRGBChannelToLinear(c[1]), scenePBRSRGBChannelToLinear(c[2]), c[3]] : c; }
+  function scenePBRLightColor(cache: any, color: any, fallback: any, physical: any) { var c = scenePBRCachedLightColor(cache, color, fallback); return physical ? [sceneSRGBChannelToLinear(c[0]), sceneSRGBChannelToLinear(c[1]), sceneSRGBChannelToLinear(c[2]), c[3]] : c; }
   function scenePBRUploadLightModel(gl: any, uniforms: any, environment: any) { const physical = String((environment && environment.lightModel) || "").trim().toLowerCase() === "physical"; if (uniforms.lightModel && !uniforms._hasFrameUBO && !uniforms._hasLightsUBO) gl.uniform1i(uniforms.lightModel, physical ? 1 : 0); return physical; }
 
   function scenePBRUploadLights(gl: any, uniforms: any, lights: any, environment: any, precomputedHash: any) {
@@ -6381,6 +6375,30 @@
     return descriptor;
   }
 
+  function scenePBRIBLRecordValid(record: any, descriptor: any, brdfModel: any) {
+    if (!record || !record.loaded || record.failed) return false;
+    if (!descriptor || descriptor.width <= 0 || descriptor.height <= 0 || descriptor.faces <= 0 || descriptor.mipLevels <= 0) return false;
+    var metadata = record.keyValues || {};
+    if (metadata.GoSXiblRole !== descriptor.role) return false;
+    if (metadata.GoSXColorSpace !== "linear") return false;
+    if (brdfModel && metadata.GoSXiblModel !== brdfModel) return false;
+    var expectedVKFormat = descriptor.format === "rgba16f" ? 97 : (descriptor.format === "rg16f" ? 83 : 0);
+    if (!expectedVKFormat || record.vkFormat !== expectedVKFormat) return false;
+    if (record.width !== descriptor.width || record.height !== descriptor.height) return false;
+    if (record.faces !== descriptor.faces || record.levels !== descriptor.mipLevels) return false;
+    return true;
+  }
+
+  function scenePBRIBLRoughnessMappingValid(ibl: any, mipLevels: any) {
+    var mapping = ibl && Array.isArray(ibl.roughnessPerLevel) ? ibl.roughnessPerLevel : [];
+    if (mipLevels <= 0 || mapping.length !== mipLevels) return false;
+    for (var i = 0; i < mapping.length; i++) {
+      var expected = mipLevels <= 1 ? 0 : i / (mipLevels - 1);
+      if (!Number.isFinite(mapping[i]) || Math.abs(mapping[i] - expected) > 0.000001) return false;
+    }
+    return true;
+  }
+
   function sceneWebGLSelenaEnvironmentSlot(material: any, texture: any) {
     const values = material && material.customUniforms;
     let ref = values && texture && values[texture.name];
@@ -6471,7 +6489,7 @@
       } else if (model !== SCENE_IBL_BRDF_MODEL) {
         iblStatus.state = "unsupported";
         iblStatus.reason = "brdf-model:" + (model || "missing");
-      } else if (!sceneIBLRoughnessMappingValid(ibl, radianceDescriptor.mipLevels)) {
+      } else if (!scenePBRIBLRoughnessMappingValid(ibl, radianceDescriptor.mipLevels)) {
         iblStatus.state = "unsupported";
         iblStatus.reason = "roughness-mip-mapping";
       } else if (!layout || !layout.ibl) {
@@ -6482,9 +6500,9 @@
         var irradianceRecord = scenePBRLoadTexture(gl, irradianceDescriptor.uri, textureCache, irradianceDescriptor);
         var brdfRecord = scenePBRLoadTexture(gl, brdfDescriptor.uri, textureCache, brdfDescriptor);
         var failed = [radianceRecord, irradianceRecord, brdfRecord].some(function(record) { return record && record.failed; });
-        var active = sceneIBLRecordValid(radianceRecord, radianceDescriptor, model) &&
-          sceneIBLRecordValid(irradianceRecord, irradianceDescriptor, "lambert-sh9") &&
-          sceneIBLRecordValid(brdfRecord, brdfDescriptor, model) &&
+        var active = scenePBRIBLRecordValid(radianceRecord, radianceDescriptor, model) &&
+          scenePBRIBLRecordValid(irradianceRecord, irradianceDescriptor, "lambert-sh9") &&
+          scenePBRIBLRecordValid(brdfRecord, brdfDescriptor, model) &&
           radianceRecord.target === gl.TEXTURE_CUBE_MAP &&
           irradianceRecord.target === gl.TEXTURE_CUBE_MAP &&
           brdfRecord.target === gl.TEXTURE_2D;
@@ -6539,7 +6557,7 @@
     const specularFactors = scenePBRSpecularFactors(mat), specularColorLogs = scenePBRSpecularColorLogs(mat), em = scenePBREmissiveColor(mat), rim = scenePBRRimColor(mat), aa = mat.specularAA || {};
     const alphaCutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
     const cutoffValue = (typeof alphaCutoff === "number" && Number.isFinite(alphaCutoff) && alphaCutoff >= 0) ? (alphaCutoff <= 1 ? Math.fround(alphaCutoff) : 2) : (["alpha", "additive"].includes(mat.renderPass || mat.blendMode) ? -2 : -1);
-    gl.uniform3f(uniforms.albedo, scenePBRSRGBChannelToLinear(albedoRGBA[0]), scenePBRSRGBChannelToLinear(albedoRGBA[1]), scenePBRSRGBChannelToLinear(albedoRGBA[2]));
+    gl.uniform3f(uniforms.albedo, sceneSRGBChannelToLinear(albedoRGBA[0]), sceneSRGBChannelToLinear(albedoRGBA[1]), sceneSRGBChannelToLinear(albedoRGBA[2]));
     gl.uniform1f(uniforms.roughness, sceneNumber(mat.roughness, 0.5));
     gl.uniform1f(uniforms.metalness, sceneNumber(mat.metalness, 0));
     gl.uniform1f(uniforms.clearcoat, clamp01(sceneNumber(mat.clearcoat, 0)));

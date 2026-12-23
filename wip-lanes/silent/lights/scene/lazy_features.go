@@ -475,7 +475,8 @@ type AreaLight struct {
 	Intensity float64 `json:"intensity,omitempty"`
 	// CastShadow lets shadow-casting meshes block the light. The shadow is cast
 	// from the centre of the light, within 77 degrees of where it faces, and
-	// takes one of the two shadow maps that directional and spot lights share.
+	// takes one of the two shadow maps that directional and spot lights share;
+	// when they hold both, the browser console reports the dropped shadow.
 	CastShadow bool `json:"castShadow,omitempty"`
 	// TwoSided lights both sides of a rect or disk. A tube shines all around.
 	TwoSided bool `json:"twoSided,omitempty"`

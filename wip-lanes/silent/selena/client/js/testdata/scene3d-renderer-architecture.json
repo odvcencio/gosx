@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 3631,
-    "actualGovernanceLinesAtReview": 3578,
+    "actualGovernanceLinesAtReview": 3586,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 63 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -762,7 +762,7 @@
     "../runtime/scene3d/webgl-selena-surface.ts": 423,
     "../runtime/scene3d/webgpu-brdf.ts": 560,
     "../runtime/scene3d/webgpu-selena-surface.ts": 666,
-    "../runtime/scene3d/webgpu-material-hooks.ts": 208,
+    "../runtime/scene3d/webgpu-material-hooks.ts": 201,
     "../runtime/scene3d/webgl-postfx.ts": 338,
     "../runtime/scene3d/webgpu-postfx.ts": 354,
     "../runtime/scene3d/webgpu-probes.ts": 124,
@@ -868,7 +868,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createSceneWaterSimWebGL@2288:3",
+      "name": "createSceneWaterSimWebGL@2281:3",
       "lines": 252,
       "cyclomatic": 76,
       "cognitive": 82,
@@ -877,7 +877,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createSceneWaterRendererWebGL@2938:3",
+      "name": "createSceneWaterRendererWebGL@2931:3",
       "lines": 1186,
       "cyclomatic": 313,
       "cognitive": 388,
@@ -886,7 +886,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "waterShadowSignature@3095:5",
+      "name": "waterShadowSignature@3088:5",
       "lines": 11,
       "cyclomatic": 4,
       "cognitive": 4,
@@ -895,7 +895,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "applyWaterQualityProfile@3403:5",
+      "name": "applyWaterQualityProfile@3396:5",
       "lines": 100,
       "cyclomatic": 58,
       "cognitive": 68,
@@ -904,7 +904,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderMeshTextureTarget@3516:5",
+      "name": "renderMeshTextureTarget@3509:5",
       "lines": 32,
       "cyclomatic": 7,
       "cognitive": 6,
@@ -913,7 +913,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawFrame@3546:5",
+      "name": "drawFrame@3539:5",
       "lines": 408,
       "cyclomatic": 109,
       "cognitive": 141,
@@ -922,7 +922,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createScenePostProcessor@4036:3",
+      "name": "createScenePostProcessor@4029:3",
       "lines": 574,
       "cyclomatic": 159,
       "cognitive": 224,
@@ -931,7 +931,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "anonymous@4420:14",
+      "name": "anonymous@4413:14",
       "lines": 153,
       "cyclomatic": 40,
       "cognitive": 87,
@@ -940,7 +940,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "scenePBRUploadEnvironmentMap@6481:3",
+      "name": "scenePBRUploadEnvironmentMap@6454:3",
       "lines": 125,
       "cyclomatic": 52,
       "cognitive": 98,
@@ -949,7 +949,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createScenePBRRenderer@6815:3",
+      "name": "createScenePBRRenderer@6788:3",
       "lines": 3308,
       "cyclomatic": 1101,
       "cognitive": 1673,
@@ -958,7 +958,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "uploadCustomUniforms@7773:5",
+      "name": "uploadCustomUniforms@7746:5",
       "lines": 24,
       "cyclomatic": 21,
       "cognitive": 31,
@@ -967,7 +967,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderFrame@7967:5",
+      "name": "renderFrame@7940:5",
       "lines": 346,
       "cyclomatic": 119,
       "cognitive": 170,
@@ -976,7 +976,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "prepareRigidMeshBatches@8769:5",
+      "name": "prepareRigidMeshBatches@8742:5",
       "lines": 148,
       "cyclomatic": 86,
       "cognitive": 198,
@@ -985,7 +985,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPBRObjectList@9131:5",
+      "name": "drawPBRObjectList@9104:5",
       "lines": 258,
       "cyclomatic": 88,
       "cognitive": 207,
@@ -994,7 +994,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPointsEntries@9442:5",
+      "name": "drawPointsEntries@9415:5",
       "lines": 187,
       "cyclomatic": 59,
       "cognitive": 120,
@@ -1003,7 +1003,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawInstancedMeshes@9617:5",
+      "name": "drawInstancedMeshes@9590:5",
       "lines": 171,
       "cyclomatic": 55,
       "cognitive": 109,
@@ -1012,7 +1012,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-textures.ts",
-      "name": "wgpuStartTextureLoad@553:3",
+      "name": "wgpuStartTextureLoad@552:3",
       "lines": 97,
       "cyclomatic": 39,
       "cognitive": 83,
@@ -1022,7 +1022,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuCreateSceneColorPipeline@1256:3",
+      "name": "wgpuCreateSceneColorPipeline@1249:3",
       "lines": 26,
       "cyclomatic": 2,
       "cognitive": 1,
@@ -1051,7 +1051,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPUPicker@1638:3",
+      "name": "createSceneWebGPUPicker@1631:3",
       "lines": 404,
       "cyclomatic": 116,
       "cognitive": 172,
@@ -1060,7 +1060,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "queuePick@1800:5",
+      "name": "queuePick@1793:5",
       "lines": 31,
       "cyclomatic": 9,
       "cognitive": 18,
@@ -1069,7 +1069,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@4052:3",
+      "name": "createSceneWebGPURenderer@4034:3",
       "lines": 622,
       "cyclomatic": 64,
       "cognitive": 73,
@@ -1079,7 +1079,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-helpers.ts",
-      "name": "sceneSelenaPipelineAttributes@322:3",
+      "name": "sceneSelenaPipelineAttributes@298:3",
       "lines": 57,
       "cyclomatic": 28,
       "cognitive": 59,
@@ -1133,7 +1133,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "render@3357:3",
+      "name": "render@3339:3",
       "lines": 731,
       "cyclomatic": 267,
       "cognitive": 327,
@@ -1183,7 +1183,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-textures.ts",
-      "name": "wgpuLoadMipStream@254:3",
+      "name": "wgpuLoadMipStream@253:3",
       "lines": 45,
       "cyclomatic": 21,
       "cognitive": 39,
@@ -1273,7 +1273,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderSceneShadowPass@1575:3",
+      "name": "renderSceneShadowPass@1568:3",
       "lines": 109,
       "cyclomatic": 50,
       "cognitive": 80,

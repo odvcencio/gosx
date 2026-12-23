@@ -822,7 +822,7 @@ func Page() Node {
 				</li>
 				<li>
 					<span class="inline-code">Environment.Optics.Glare</span>
-					— lens glare around surfaces brighter than paper white, on WebGPU and WebGL2 (<span class="inline-code">GlareStrength</span>, <span class="inline-code">ChromaticGlare</span>, <span class="inline-code">AnamorphicGlare</span>).
+					— lens glare around surfaces brighter than paper white, on WebGPU and WebGL2 (<span class="inline-code">GlareStrength</span>, <span class="inline-code">ChromaticGlare</span>, <span class="inline-code">AnamorphicGlare</span>). Adaptive quality drops it with the post effects, and the native Go renderer draws a bloom in its place.
 				</li>
 				<li>
 					<span class="inline-code">ColorGrade</span>, <span class="inline-code">Vignette</span>, <span class="inline-code">Grain</span>, and <span class="inline-code">CustomPost</span>

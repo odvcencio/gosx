@@ -97,30 +97,6 @@ function sceneLinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, nu
   return [r, green, (p3b - e * r - f * green) / g];
 }
 
-function sceneIBLRecordValid(record: any, descriptor: any, brdfModel: any) {
-  if (!record || !record.loaded || record.failed) return false;
-  if (!descriptor || descriptor.width <= 0 || descriptor.height <= 0 || descriptor.faces <= 0 || descriptor.mipLevels <= 0) return false;
-  var metadata = record.keyValues || {};
-  if (metadata.GoSXiblRole !== descriptor.role) return false;
-  if (metadata.GoSXColorSpace !== "linear") return false;
-  if (brdfModel && metadata.GoSXiblModel !== brdfModel) return false;
-  var expectedVKFormat = descriptor.format === "rgba16f" ? 97 : (descriptor.format === "rg16f" ? 83 : 0);
-  if (!expectedVKFormat || record.vkFormat !== expectedVKFormat) return false;
-  if (record.width !== descriptor.width || record.height !== descriptor.height) return false;
-  if (record.faces !== descriptor.faces || record.levels !== descriptor.mipLevels) return false;
-  return true;
-}
-
-function sceneIBLRoughnessMappingValid(ibl: any, mipLevels: any) {
-  var mapping = ibl && Array.isArray(ibl.roughnessPerLevel) ? ibl.roughnessPerLevel : [];
-  if (mipLevels <= 0 || mapping.length !== mipLevels) return false;
-  for (var i = 0; i < mapping.length; i++) {
-    var expected = mipLevels <= 1 ? 0 : i / (mipLevels - 1);
-    if (!Number.isFinite(mapping[i]) || Math.abs(mapping[i] - expected) > 0.000001) return false;
-  }
-  return true;
-}
-
 function sceneInstancedTypedArrayEqual(a: any, b: any): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
@@ -128,18 +104,29 @@ function sceneInstancedTypedArrayEqual(a: any, b: any): boolean {
   return true;
 }
 
-function sceneSelenaMaterialLayout(material) {
-  var layout = material && material.shaderLayout;
-  return layout && typeof layout === "object" && layout.uniformBlock && typeof layout.uniformBlock === "object" && Array.isArray(layout.uniformBlock.fields) ? layout : null;
+function sceneSRGBChannelToLinear(value: any) {
+  var channel = Math.max(0, Math.min(1, sceneNumber(value, 0)));
+  return channel <= 0.04045
+    ? channel / 12.92
+    : Math.pow((channel + 0.055) / 1.055, 2.4);
 }
 
-function sceneSelenaFloatCount(type) {
-  return ({ float: 1, vec2: 2, vec3: 3, vec4: 4, mat3: 9, mat4: 16 } as any)[String(type || "")] || 1;
-}
-
-function sceneSelenaUniformDefault(layout, name) {
-  if (!layout) return undefined;
-  var map = layout._gosxDefMap;
-  if (!map || !(map instanceof Map)) { map = new Map(); var defaults = (layout.uniformBlock && Array.isArray(layout.uniformBlock.defaults)) ? layout.uniformBlock.defaults : []; for (var i = 0; i < defaults.length; i++) if (defaults[i] && defaults[i].name && !map.has(defaults[i].name)) map.set(defaults[i].name, defaults[i].values); try { layout._gosxDefMap = map; } catch (e) {} }
-  return map.get(name);
+// Normal-incidence dielectric Fresnel for an authored material IOR:
+// F0 = ((ior-1)/(ior+1))^2. Total function — missing, null, invalid,
+// non-finite, negative and 0<ior<1 inputs fall back to the default ior
+// 1.5 (F0 0.04); the glTF explicit-zero compatibility mode maps to a
+// Fresnel of exactly 1. The (ior-1)/(ior+1) form stays stable for huge
+// finite inputs and the result always fits float32 for upload.
+function sceneDielectricF0(ior: any) {
+  var value = typeof ior === "number"
+    ? ior
+    : (typeof ior === "string" && ior.trim() !== "" ? Number(ior) : NaN);
+  if (!(Number.isFinite(value) && (value >= 1 || value === 0))) {
+    value = 1.5;
+  }
+  if (value === 0) {
+    return 1;
+  }
+  var t = (value - 1) / (value + 1);
+  return t * t;
 }

@@ -366,7 +366,7 @@ function sceneTerrainGPUPipeline(res: any, o: any): any {
     label: "gosx-terrain",
     layout: device.createPipelineLayout({ bindGroupLayouts: [o.frameLayout, o.materialLayout, res.layout] }),
     vertex: { module: res.vertexModule, entryPoint: "vertexMain", constants: stageConsts.vertex, buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }] },
-    fragment: { module: res.fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", constants: stageConsts.fragment, targets, ...(o.stage && { entryPoint: o.stage.entryPoint, targets: o.stage.targets }) },
+    fragment: { module: res.fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", constants: stageConsts.fragment, targets, ...o.stage },
     primitive: { topology: "triangle-list", cullMode: "none" },
     multisample: { count: Math.max(1, o.samples | 0) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },

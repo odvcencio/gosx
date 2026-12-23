@@ -1592,7 +1592,8 @@ type PointLight struct {
 	Decay      float64
 	CastShadow bool
 	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
-	// 0.005; scene.Zero turns the offset off.
+	// 0.00002; scene.Zero turns the offset off. This light's shadow depth is
+	// perspective, so an offset that suits a DirectionalLight loses the shadow.
 	ShadowBias float64
 	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset
 	// (0) means 1024.
@@ -1619,7 +1620,8 @@ type SpotLight struct {
 	Decay      float64
 	CastShadow bool
 	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
-	// 0.005; scene.Zero turns the offset off.
+	// 0.00002; scene.Zero turns the offset off. This light's shadow depth is
+	// perspective, so an offset that suits a DirectionalLight loses the shadow.
 	ShadowBias float64
 	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset
 	// (0) means 1024.

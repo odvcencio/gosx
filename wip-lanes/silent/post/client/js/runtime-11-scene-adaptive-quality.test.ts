@@ -370,14 +370,30 @@ test("Scene3D adaptive controller falls back to the mount's chain when the rende
 test("Scene3D adaptive quality counts every costly post effect", () => {
   const tone = { kind: "toneMapping" };
   for (const kind of ["gtao", "ssr", "wboit", "sharpen", "volumetricFog"]) {
+    // Alone beside tone mapping, so that only this kind's own weight can shed it.
+    assert.deepEqual(kinds(overBudget([{ kind }, tone]).sceneState.postEffects), ["toneMapping"], `${kind} sheds under suppression`);
     const effects = [{ kind }, { kind: "vignette" }, tone];
-    assert.deepEqual(kinds(overBudget(effects, undefined, undefined).sceneState.postEffects), ["toneMapping"], `${kind} sheds under suppression`);
     const { api, context } = loadSceneAdaptiveQualityAPI();
     installRealPostFXPublisher(context);
     const state = api.createSceneAdaptiveQualityState({ adaptiveQuality: true, qualityTier: "balanced" }, {}, { tier: "full" });
     const sceneState = { postEffects: effects, _adaptiveSourcePostEffects: effects };
     api.scenePrimeAdaptiveQuality(state, {}, new FakeElement("div", null), sceneState);
     assert.deepEqual(kinds(sceneState.postEffects), ["vignette", "toneMapping"], `${kind} is left out on a balanced tier`);
+  }
+});
+
+// Glare is no entry of the chain: the renderers add it from the environment.
+test("Scene3D adaptive quality sheds lens glare", () => {
+  const cases = [
+    { optics: { enabled: true, glare: true }, want: true },
+    { optics: { enabled: true }, want: false },
+    { optics: { enabled: false, glare: true }, want: false },
+  ];
+  for (const { optics, want } of cases) {
+    const h = suppressionHarness([{ kind: "toneMapping" }]);
+    h.sceneState.environment = { optics };
+    for (let i = 0; i < 80; i++) h.sample(20);
+    assert.equal(h.state.postFXSuppressed, want, JSON.stringify(optics));
   }
 });
 

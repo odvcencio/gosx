@@ -251,7 +251,7 @@ func ContactShadow(opts ContactShadowOptions) Mesh {
 	}
 }
 
-// contactShadowTexture is a 32x32 PNG, black, 0.91 opaque at the centre pixels and
+// contactShadowTexture is a 32x32 PNG, black, 0.99 opaque at the centre pixels and
 // clear at the rim of the inscribed circle. It is stored, not encoded, because
 // js/wasm builds do not link a PNG encoder.
 const contactShadowTexture = "data:image/png;base64," +

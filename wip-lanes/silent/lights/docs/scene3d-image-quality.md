@@ -95,7 +95,8 @@ scene.Environment{AreaLights: []scene.AreaLight{{
 `Color` is a hex or `rgb()` colour. An unknown colour or shape is reported in
 the console. `CastShadow` casts from the centre of the light, within 77 degrees
 of where it faces, and takes one of the two shadow maps that directional and
-spot lights share. Terrain and crowds receive area lights too.
+spot lights share. When those lights hold both, the area light casts no shadow
+and the console says so. Terrain and crowds receive area lights too.
 
 ## Draw hair strands
 

@@ -1,5 +1,5 @@
 // The WebGL2 shadow atlas draw: the tiles of one depth texture, which the
-// surface shader (webgl-shadow-atlas.ts) reads. Part of the planner's chunk, so
+// surface shader of the renderer chunk reads. Part of the planner's chunk, so
 // only a page with atlas lights carries it.
 
 // sceneWebGLPlanShadowAtlas places the lights' tiles and fits their matrices.

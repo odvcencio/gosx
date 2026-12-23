@@ -65,8 +65,7 @@ function sceneWebGLAreaLightSource(gl: any, source: string): string {
   return source.replace("#define GOSX_AREA_CAP 32", "#define GOSX_AREA_CAP 8");
 }
 
-// The lights that fill shadow maps: the scene's own, then one for each
-// shadow-casting area light.
+// The scene's lights, then one for each shadow-casting area light.
 function sceneWebGLShadowLights(bundle: any): any[] {
   const lights = Array.isArray(bundle.lights) ? bundle.lights : [];
   return (window as any).__gosx_scene3d_hair_sss_wgpu_api?.areaShadowLights(lights, bundle.environment?.areaLights) || lights;
@@ -85,6 +84,7 @@ function sceneWebGLUploadAreaLights(gl: any, uniforms: any, environment: any, sh
   const data: Float32Array = packed.buffer;
   const kinds = new Uint32Array(data.buffer);
   for (let i = 0; i < count; i++) data[i * 16 + 11] = kinds[i * 16 + 11]!;
+  api.warnAreaShadows(lights, shadowLightIndices);
   shadowLightIndices.forEach((index, slot) => {
     const light = lights[index]?.areaLight;
     if (light >= 0 && light < count) data[light * 16 + 15]! += 2 * (slot + 1);

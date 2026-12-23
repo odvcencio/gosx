@@ -370,13 +370,6 @@
     return WEBGPU_RENDER_TRUTH_NOOP;
   }
 
-  function sceneWebGPUSRGBChannelToLinear(value: any) {
-    var channel = Math.max(0, Math.min(1, sceneNumber(value, 0)));
-    return channel <= 0.04045
-      ? channel / 12.92
-      : Math.pow((channel + 0.055) / 1.055, 2.4);
-  }
-
   // WGSL Shader Sources
 
   var WGSL_COMMON_CONSTANTS = "const PI: f32 = 3.14159265359;";
@@ -2600,7 +2593,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     default: return "";
     }
   }
-//
+
   function sceneSelenaAttributeComponents(type: any) {
     switch (String(type || "")) {
     case "vec2": return 2;
@@ -2608,9 +2601,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     case "vec4": return 4;
     // float scalars bind one component. Unknown declared types are invalid
     // descriptor metadata: report 0 so program creation fails closed instead
-    // of silently widening a scalar stream to a vec3 fetch. Kept in sync with
-    // webgl.ts's copy: in the monolith bundle both files share one scope, and
-    // the later-concatenated function declaration silently shadows the other.
+    // of silently widening a scalar stream to a vec3 fetch.
     case "float": return 1;
     default: return 0;
     }

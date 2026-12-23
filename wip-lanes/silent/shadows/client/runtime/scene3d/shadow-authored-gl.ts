@@ -4,7 +4,7 @@
 // with the light as the camera and no colour output.
 
 // kit is what the WebGL2 renderer chunk lends, in the order of
-// sceneWebGLAuthoredShadowKit (webgl-shadow-atlas.ts).
+// sceneWebGLAuthoredShadowKit, its atlas source.
 function sceneWebGLAuthoredShadows(kit: any[]) {
 const [SCENE_WEBGL_SELENA_SURFACE_SLOTS, sceneWebGLSelenaSurfaceHook, sceneWebGLSelenaSurfaceVertexHook, sceneWebGLSelenaEmitOverrides, sceneWebGLSelenaSurfaceVertex, sceneWebGLSelenaSurfaceTextures, SCENE_SHADOW_FRAGMENT_SOURCE, SCENE_PBR_VERTEX_SOURCE, SCENE_PBR_INSTANCED_VERTEX_SOURCE, SCENE_PBR_SKINNED_VERTEX_SOURCE, scenePBRCreateShaderProgram, scenePBRPassReady, scenePBRProgramFailed, scenePBRLoadTexture, scenePBRBindTexture, sceneSelenaUploadUniform, sceneUploadSkinJoints, objectIsSkinned, sceneAffineDeterminant, clamp01] = kit;
 

@@ -102,8 +102,8 @@ fn gosxLocalImageLight(base: GosxLit, P: vec3f, N: vec3f, V: vec3f, NoV: f32, al
   const wgpuProbeInputs = {
     capacity: SCENE_WEBGPU_PROBES, words: SCENE_WEBGPU_PROBE_WORDS, offset: SCENE_WEBGPU_ENV_BYTES,
     product: webGPUIBLProduct, isKTX2: wgpuIsKTX2URL, model: () => SCENE_WEBGPU_IBL_BRDF_MODEL,
-    roughnessValid: sceneIBLRoughnessMappingValid, load: wgpuLoadTexture,
-    recordValid: sceneIBLRecordValid, report: (reason: string) => renderTruth().record("environment-probe-failed", reason),
+    roughnessValid: webGPUIBLRoughnessMappingValid, load: wgpuLoadTexture,
+    recordValid: webGPUIBLRecordValid, report: (reason: string) => renderTruth().record("environment-probe-failed", reason),
   };
 
   function wgpuGlobalCubeArrayView(record: any, fallback: any) {

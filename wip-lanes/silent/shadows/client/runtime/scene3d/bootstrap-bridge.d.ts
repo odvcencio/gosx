@@ -376,3 +376,5 @@ interface GPUDevice {
   createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout;
   createPipelineLayout(desc: GPUPipelineLayoutDescriptor): GPUPipelineLayout;
 }
+
+declare function sceneFogLights(config: any, lights: any): any[];

@@ -4690,16 +4690,19 @@ function wgpuShadowLights(bundle: any): any[] {
   return window.__gosx_scene3d_hair_sss_wgpu_api?.areaShadowLights?.(lights, bundle.environment?.areaLights) || lights;
 }
 function wgpuAreaShadows(slots: any[], lightIndices: number[], lights: any[]): any[] {
+  window.__gosx_scene3d_hair_sss_wgpu_api?.warnAreaShadows?.(lights, [0, 1].map((i) => slots[i] ? lightIndices[i]! : -1));
   return slots.slice(0, 2).map((slot, i) => ({ areaLight: lights[lightIndices[i]!]?.areaLight, view: slot?.view, matrix: slot?.cascades?.[0]?.lightMatrix }))
     .filter((shadow) => shadow.areaLight >= 0 && shadow.view);
 }
 // Terrain and crowds draw outside the draw lists. The albedo consumers (area
 // lights and bounce light) need them in the prepass too.
 function wgpuPrepassDraws(s: any, bundle: any, wantAlb: boolean): boolean {
-  return wantAlb && Boolean(bundle.environment?.terrain || webGPUCrowdHost(s.drawState, s.device).present(bundle));
+  var env = bundle.environment;
+  return wantAlb && Boolean(env?.terrain || env?.crowds?.length || webGPUCrowdHost(s.drawState, s.device).present(bundle));
 }
 function wgpuPrepassEnvironment(s: any, pass: any, f: any, wantSSS: boolean): void {
   var stage = wgpuPBRFragmentStage(null, { diffuseAlbedo: true, sssMask: wantSSS }, "opaque", "back");
+  delete stage.module; // each draw keeps its own fragment module
   wgpuDrawActiveEnv(s, pass, f.bundle, f.cam, f.scaledH, 1, f.frameGroup, stage);
   webGPUCrowdHost(s.drawState, s.device).drawColor(pass, f.frameGroup, f.materials, stage);
 }

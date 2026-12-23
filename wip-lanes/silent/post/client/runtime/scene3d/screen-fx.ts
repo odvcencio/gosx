@@ -42,10 +42,13 @@
     api.release?.(state.gl);
   }
 
-  // Lens glare spreads scene light, so it runs before the tone curve.
-  function chain(effects: any[], environment: any): any[] {
+  // Lens glare spreads scene light, so it runs before the tone curve. A scene
+  // with no post effects is tone mapped by its mesh shaders; glare moves them to
+  // linear light, so the chain takes the tone curve over.
+  function chain(authored: any[], environment: any): any[] {
     const optics = environment && environment.optics;
-    if (!optics || optics.glare !== true || optics.enabled === false) return effects;
+    if (!optics || optics.glare !== true || optics.enabled === false) return authored;
+    const effects = authored.length ? authored : [{ kind: "toneMapping", mode: environment.toneMapping || "aces", exposure: Number(environment.exposure) || 1 }];
     let at = effects.findIndex((e: any) => e && (e.kind === "toneMapping" || e.agx));
     if (at < 0) at = effects.length;
     return effects.slice(0, at).concat({ kind: "glare", glare: optics }, effects.slice(at));

@@ -316,12 +316,12 @@ test("shadowMaxPixels caps each light in the atlas, not the atlas as a whole", a
   const h = await cascadeHarness();
   try {
     const api = h.env.context.__gosx_scene3d_api;
-    const spot = (id, x) => ({ id, kind: "spot", castShadow: true, x, y: 4, z: 0, directionX: 0, directionY: -1, directionZ: 0, angle: 0.6, range: 10, shadowSize: 1024 });
-    h.renderer.render(cascadeBundle(api, [spot("a", -2), spot("b", 2)], { shadowAtlas: true, shadowMaxPixels: 1024 * 1024 }), { width: 64, height: 64 }, { nowMS: 0, active: true });
-    const write = h.fake.state.writeBufferCalls.filter((call) => call.buffer.desc?.label === "gosx-shadow-atlas-uniforms").at(-1);
+    const spot = (id: string, x: number) => ({ id, kind: "spot", castShadow: true, x, y: 4, z: 0, directionX: 0, directionY: -1, directionZ: 0, angle: 0.6, range: 10, shadowSize: 1024 });
+    h.renderer.render(cascadeBundle(api, [spot("a", -2), spot("b", 0), spot("c", 2)], { shadowAtlas: true, shadowMaxPixels: 1024 * 1024 }), { width: 64, height: 64 }, { nowMS: 0, active: true });
+    const write = h.fake.state.writeBufferCalls.filter((call: any) => call.buffer.size === 6672).at(-1);
     const block = new Float32Array(write.data);
     // A tile's last word is one over its side.
-    assert.deepEqual([0, 1].map((tile) => Math.round(1 / block[4 + 128 + tile * 24 + 23])), [1024, 1024]);
+    assert.deepEqual([0, 1, 2].map((tile: number) => Math.round(1 / block[4 + 128 + tile * 24 + 23])), [1024, 1024, 1024]);
   } finally { h.renderer.dispose(); }
 });
 
@@ -350,4 +350,22 @@ test("the one-map directional fit keeps the whole scene inside the light's clip 
     // Depth grows away from the light, so a caster above the ground is nearer.
     assert.ok(project(m, [0, 3, 0])[2] < project(m, [0, 0, 0])[2], "the caster is nearer the light than its receiver");
   }
+});
+
+test("a skinned surface caster casts its authored shape, from the skinned streams", () => {
+  const bound: string[] = [], draws: number[] = [];
+  const context: any = { Float32Array, Array, Object, Math };
+  vm.createContext(context);
+  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "webgpu-shadow-authored.ts"), "utf8");
+  vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  Object.assign(context, {
+    webGPUObjectIsSkinned: () => true, sceneWebGPUObjectReflected: () => false, wgpuShadowArenaSet: () => {}, webGPUBindRetainedMeshIndexBuffer: () => 6,
+    webGPUBindPBRObjectAttribute: (_state: unknown, _device: unknown, _pass: unknown, _buffers: unknown, attr: any) => { bound.push(attr.source); return true; },
+    wgpuShadowAuthoredKind: () => "surface", wgpuShadowAuthoredSurface: () => true,
+  });
+  const pass = { setBindGroup() {}, drawIndexed: (count: number) => draws.push(count), draw: (count: number) => draws.push(count) };
+  const drawn = context.wgpuDrawAuthoredShadowCaster({ gpuRes: {}, shadowFrameBufferStride: 256, meshState: {} }, {}, pass, {}, { vertexOffset: 0, vertexCount: 4 }, { matrixSlot: 0, lightMatrix: new Float32Array(16) });
+  assert.equal(drawn, 1);
+  assert.deepEqual(bound, ["positions", "normals", "uvs"]);
+  assert.deepEqual(draws, [6]);
 });

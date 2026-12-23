@@ -1282,14 +1282,17 @@ interface PipelineIDBCache {
   // One table per device or context. made shares one pipeline between equal
   // requests, whether the warm-up or the renderer asks first; used is what the
   // renderer asked for, which is what gets stored.
-  interface PipelineWatch { made: Map<string, any>; used: Map<string, any>; save: (() => unknown) | null; timer: any; }
+  interface PipelineWatch { made: Map<string, any>; used: Map<string, any>; shared: Map<string, any> | null; save: (() => unknown) | null; timer: any; }
   const watches = new WeakMap<object, PipelineWatch>();
   const warming = new WeakSet<object>();
   const sourceIDs = new Map<string, number>();
+  // One list per stored set: scenes on one page add to it instead of replacing
+  // each other's.
+  const sharedLists = new Map<string, Map<string, any>>();
 
   function watchOf(target: object): PipelineWatch {
     let watched = watches.get(target);
-    if (!watched) watches.set(target, watched = { made: new Map(), used: new Map(), save: null, timer: 0 });
+    if (!watched) watches.set(target, watched = { made: new Map(), used: new Map(), shared: null, save: null, timer: 0 });
     return watched;
   }
 
@@ -1303,7 +1306,18 @@ interface PipelineIDBCache {
   function use(watched: PipelineWatch, key: string, value: unknown): void {
     if (watched.used.has(key)) return;
     watched.used.set(key, value);
+    watched.shared?.set(key, value);
     scheduleSave(watched);
+  }
+
+  // share joins watched to the set stored as name and returns how to read it.
+  function share(watched: PipelineWatch, name: string, maxEntries: number): () => any[] {
+    let list = sharedLists.get(name);
+    if (!list) sharedLists.set(name, list = new Map());
+    for (const [key, value] of watched.used) list.set(key, value);
+    watched.shared = list;
+    const limit = maxEntries > 0 ? maxEntries : DEFAULT_MAX_ENTRIES;
+    return () => Array.from(list!.values()).slice(0, limit);
   }
 
   // Equal pipelines have equal shapes: the same WGSL, layout entries and state.
@@ -1384,8 +1398,8 @@ interface PipelineIDBCache {
   // and returns the cache that holds them.
   function watch(device: object, setting: any, key: string): PipelineIDBCache {
     const cache = watchedCache(setting), watched = watchOf(device);
-    const limit = setting.maxEntries > 0 ? setting.maxEntries : DEFAULT_MAX_ENTRIES;
-    watched.save = () => cache.recordPipelines(key, Array.from(watched.used.values()).slice(0, limit));
+    const list = share(watched, (setting.dbName || "") + " " + key, setting.maxEntries);
+    watched.save = () => cache.recordPipelines(key, list());
     scheduleSave(watched);
     return cache;
   }
@@ -1394,14 +1408,14 @@ interface PipelineIDBCache {
 
   // watchGL is watch for a WebGL2 context, and links the stored programs. The
   // browser then finds them compiled when the renderer links the same source.
-  function watchGL(gl: any, setting: any): void {
+  function watchGL(gl: any, setting: any): PipelineIDBCache | undefined {
     if (!setting || !(setting === true || setting.enabled) || watchedContexts.has(gl)) return;
     watchedContexts.add(gl);
     const cache = watchedCache(setting), watched = watchOf(gl);
-    const limit = setting.maxEntries > 0 ? setting.maxEntries : DEFAULT_MAX_ENTRIES;
     const path = typeof location === "object" && location.pathname || "";
     const key = "gosx-scene3d-glsl" + path;
-    watched.save = () => cache.set({ key, kind: "wgsl", label: key, descriptor: Array.from(watched.used.values()).slice(0, limit) });
+    const list = share(watched, (setting.dbName || "") + " " + key, setting.maxEntries);
+    watched.save = () => cache.set({ key, kind: "wgsl", label: key, descriptor: list() });
     scheduleSave(watched);
     void cache.get(key).then((record) => {
       for (const pair of record ? JSON.parse(record.descriptorJson) : []) {
@@ -1419,6 +1433,7 @@ interface PipelineIDBCache {
         watched.made.set(pair.join("\u0000"), program);
       }
     });
+    return cache;
   }
 
   let defaultCache: PipelineIDBCache | null = null;

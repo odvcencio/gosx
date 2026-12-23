@@ -812,7 +812,7 @@
     } else if (model !== SCENE_WEBGPU_IBL_BRDF_MODEL) {
       diag.state = "unsupported";
       diag.reason = "brdf-model:" + (model || "missing");
-    } else if (!sceneIBLRoughnessMappingValid(ibl, radiance.mipLevels)) {
+    } else if (!webGPUIBLRoughnessMappingValid(ibl, radiance.mipLevels)) {
       diag.state = "unsupported";
       diag.reason = "roughness-mip-mapping";
     } else if (!wgpuKTX2API()) {
@@ -826,7 +826,7 @@
         for (const [k, d] of [["radiance", radiance], ["irradiance", irradiance], ["brdfLUT", brdf]] as [string, any][]) iblR[k] = (wgpuLoadTexture as any)(device, d.uri, gpuRes.textureCache, d);
       }
       var recs = [iblR.radiance, iblR.irradiance, iblR.brdfLUT], failed = recs.some((r) => r?.failed);
-      var active = sceneIBLRecordValid(recs[0], radiance, model) && sceneIBLRecordValid(recs[1], irradiance, "lambert-sh9") && sceneIBLRecordValid(recs[2], brdf, model);
+      var active = webGPUIBLRecordValid(recs[0], radiance, model) && webGPUIBLRecordValid(recs[1], irradiance, "lambert-sh9") && webGPUIBLRecordValid(recs[2], brdf, model);
       if (active) {
         diag.active = true; diag.state = "active";
         diag.radianceMipLevels = Math.max(1, recs[0].levels || radiance.mipLevels || 1);
@@ -910,9 +910,9 @@
     // Stable material fields retain their ABI; model transforms use the frame arena.
     var f = uniformState._materialUniformF;
     var u = uniformState._materialUniformU;
-    f[0] = sceneWebGPUSRGBChannelToLinear(albedoRGBA[0]);
-    f[1] = sceneWebGPUSRGBChannelToLinear(albedoRGBA[1]);
-    f[2] = sceneWebGPUSRGBChannelToLinear(albedoRGBA[2]);
+    f[0] = sceneSRGBChannelToLinear(albedoRGBA[0]);
+    f[1] = sceneSRGBChannelToLinear(albedoRGBA[1]);
+    f[2] = sceneSRGBChannelToLinear(albedoRGBA[2]);
     f[3] = sceneNumber(mat.roughness, 0.5);
     f[4] = sceneNumber(mat.metalness, 0);
     f[5] = sceneNumber(mat.emissive, 0);
@@ -932,7 +932,7 @@
     if (thin) for (let j = 0; j < 3; j++) f[36 + j] = clamp01(sceneNumber(thin[j], 1));
     else f[36] = f[37] = f[38] = 1;
     f[39] = mat.normalUVScale ? sceneNumber(mat.normalUVScale[0], 1) : 1; // modelScaleSigns.w: normal-map U scale
-    f[40] = sceneWebGPUDielectricF0(mat.ior);
+    f[40] = sceneDielectricF0(mat.ior);
     f[41] = 0; // hasSpecularIntensityMap, set by createMaterialBindGroup
     var alphaCutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
     f[42] = (typeof alphaCutoff === "number" && Number.isFinite(alphaCutoff) && alphaCutoff >= 0)

@@ -137,11 +137,17 @@ function sceneAtmosphereSun(lights) {
 function sceneAtmosphereBundle(bundle,meta) {
   const env=bundle.environment||{},effects=bundle.postEffects||[];
   const volFog=env.volumetricFog && typeof env.volumetricFog==="object" && env.volumetricFog.enabled!==false;
-  if(!env.haze && !volFog && !effects.some(e=>e.kind==="godRays" || e.kind==="grain" || e.mode==="agx"))return bundle;
+  // Lens glare is a post pass the mount's chain does not list, so suppression drops it here.
+  const glare=meta && meta.postFXSuppressed && env.optics && env.optics.glare;
+  if(!glare && !env.haze && !volFog && !effects.some(e=>e.kind==="godRays" || e.kind==="grain" || e.mode==="agx"))return bundle;
   let next=env;
-  if(env.haze) {
-    const haze=sceneHaze(env.haze),enabled=sceneAtmosphereQuality(meta).haze && haze.density>0;
-    next=Object.assign({},env,{fogDensity:enabled?0:(env.fogDensity||haze.density)});
+  if(env.haze || glare) {
+    next=Object.assign({},env);
+    if(env.haze) {
+      const haze=sceneHaze(env.haze),enabled=sceneAtmosphereQuality(meta).haze && haze.density>0;
+      next.fogDensity=enabled?0:(env.fogDensity||haze.density);
+    }
+    if(glare)next.optics=Object.assign({},env.optics,{glare:false});
     next._envHash=hashEnvironmentContent(next);
   }
   return Object.assign({},bundle,{environment:next,postEffects:sceneAtmosphereEffects(effects,next,meta,bundle.lights)});

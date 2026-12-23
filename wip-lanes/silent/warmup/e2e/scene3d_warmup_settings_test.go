@@ -184,6 +184,10 @@ func TestScene3DWarmupCounts(t *testing.T) {
 		post("smaa", scene.SMAA{}),
 		post("motion blur", scene.MotionBlur{}),
 		post("taa", scene.TAA{}),
+		// Every listed variant of one effect, not only the first.
+		{name: "motion blur variants", effects: tone,
+			warm:  &scene.ShaderWarmup{PostEffectVariants: []scene.PostEffect{scene.MotionBlur{Quality: scene.MotionBlurLow}, scene.MotionBlur{Quality: scene.MotionBlurHigh}}},
+			later: warmScene(with(scene.MotionBlur{Quality: scene.MotionBlurHigh}))},
 		// AgX draws in the pass grain and haze share; a slow device sheds those
 		// two, so they cannot be counted on every machine.
 		{name: "agx", effects: tone, warm: &scene.ShaderWarmup{PostEffectVariants: []scene.PostEffect{agx}},

@@ -331,3 +331,12 @@ test('the WebGPU hook marks the render-truth chain only when a pass drew', () =>
   assert.equal(marks.length, 1, 'a pass that drew nothing stays unmarked');
   assert.equal(fx.webgpuRun(state, { kind: 'decals' }, 3, 0, input, output, '', 0, 1, 1, {}, null), input);
 });
+
+test('preparing a WebGL decal pass that already drew compiles nothing again', () => {
+  const fx = load();
+  const { gl, calls } = mockGL();
+  const pass = fx.webgl.decals(gl);
+  pass.prepare();
+  pass.prepare();
+  assert.equal(calls.filter((call: any) => call[0] === 'createProgram').length, 2);
+});

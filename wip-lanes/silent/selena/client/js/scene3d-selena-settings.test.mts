@@ -124,7 +124,7 @@ test("a data texture entry binds the texture param of the same name", () => {
 
 test("a hook uniform may carry a name the PBR module already uses", () => {
   const names = ["sceneWebGPUHookCode", "sceneWebGPUHookSource", "sceneWebGPUHookFragment", "sceneWebGPUHookVertex", "sceneWebGPUHookUniforms"];
-  const context = load("webgpu", [...names, "sceneWebGPUHookRename"], {
+  const context = load("webgpu", names, {
     SCENE_WEBGPU_VERTEX_HOOK: "fn gosxApplyCustomVertex(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, uv: ptr<function, vec2f>)",
     SCENE_WEBGPU_FRAGMENT_HOOK: "fn gosxApplyCustomFragment(color: ptr<function, vec3f>, opacity: ptr<function, f32>, normal: vec3f, worldPosition: vec3f, uv: vec2f)",
     WGSL_PBR_FRAGMENT: "fn gosxPBRColor(in: VertexOutput) -> vec4f { if (u) { gosxLastDiffuseAlbedo = vec4f(albedo, 1.0); return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); } return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }",

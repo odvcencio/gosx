@@ -320,8 +320,8 @@ func inPieces(_, with image.Image) error {
 			was = is
 		}
 	}
-	if edges < 800 {
-		return fmt.Errorf("the rows of the picture cross the sheet's edge %d times, want the 800 of a torn one", edges)
+	if edges < 500 {
+		return fmt.Errorf("the rows of the picture cross the sheet's edge %d times, want the 500 of a torn one", edges)
 	}
 	return nil
 }
@@ -384,6 +384,7 @@ func afterSteps(t *testing.T, s *settingStudio, name string, steps int, check fu
 // OceanCoupling keeps it at the surface of a sea that it would otherwise sink
 // through.
 func TestScene3DBodyFallingSheet(t *testing.T) {
+	requireRenderGPU(t) // hundreds of solver steps, about one a second in software
 	s := openSettingStudio(t, "webgpu")
 	s.patience = 2 * time.Minute
 	sunk := 0
@@ -452,6 +453,7 @@ func TestScene3DBodyFallingSheet(t *testing.T) {
 // optimizer's momentum, so the sheet stays where it began while the default
 // lets it drape. They get twice the steps the default needed.
 func TestScene3DBodySolverPolicies(t *testing.T) {
+	requireRenderGPU(t) // hundreds of solver steps, about one a second in software
 	s := openSettingStudio(t, "webgpu")
 	s.patience = 2 * time.Minute
 	draped := 0

@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 3631,
-    "actualGovernanceLinesAtReview": 3625,
+    "actualGovernanceLinesAtReview": 3611,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 63 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -387,6 +387,7 @@
     {"file": "client/js/swarm-wave-b-postfx-shadows.test.mts", "source": "webgl-shadow-atlas.ts", "count": 1},
     {"file": "internal/runtimebundle/main.go", "source": "webgl-shadow-atlas.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgl-shadow-atlas.ts", "count": 1},
+    {"file": "client/js/scene3d-webgpu-csm.test.ts", "source": "webgpu-shadow-authored.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-shadow-authored.ts", "count": 2},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-vsm-forward.ts", "count": 2},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-shadow-atlas.ts", "count": 2},

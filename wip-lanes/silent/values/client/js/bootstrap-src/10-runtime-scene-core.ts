@@ -970,6 +970,15 @@
   // Provenance for the color-only fast path; eligibility is checked at patch time.
   const sceneColorPatchProvenance = new WeakSet();
 
+  // FlatMaterial draws its colour unlit. A mesh without a material normalizes to
+  // kind "flat" too and stays lit, so only an authored kind counts.
+  function sceneMaterialUnlit(item, current) {
+    const kind = sceneObjectMaterialKindValue(item);
+    const flat = Boolean(kind) && normalizeSceneMaterialKind(kind) === "flat";
+    const kept = sceneBool(current.unlit, false) && !(kind && current.materialKind === "flat");
+    return sceneBool(sceneObjectMaterialValue(item, "unlit"), flat || kept);
+  }
+
   function normalizeSceneObject(object, index, fallback, primitives) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(object) ? object : {};
@@ -985,7 +994,7 @@
     const materialColor = sceneObjectMaterialHasValue(item, "color") ? sceneObjectMaterialValue(item, "color") : current.color;
     const textureValue = sceneObjectMaterialHasValue(item, "texture") ? sceneObjectMaterialValue(item, "texture") : current.texture;
     const texture = typeof textureValue === "string" ? textureValue.trim() : "";
-    const unlit = sceneBool(sceneObjectMaterialValue(item, "unlit"), sceneBool(current.unlit, false));
+    const unlit = sceneMaterialUnlit(item, current);
     const opacity = sceneClampNumberOrCSSVar(sceneObjectMaterialValue(item, "opacity"), sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)), 0, 1);
     const numericOpacity = sceneNumber(opacity, sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)));
     const maskCutoff = sceneNormalizeMaterialAlphaCutoff(
@@ -1255,8 +1264,9 @@
       coefficients: Array.isArray(item.coefficients) ? item.coefficients.slice() : (Array.isArray(current.coefficients) ? current.coefficients.slice() : []),
       castShadow: sceneBoolFallback(item, current, "castShadow", false),
       // Go leaves out an unset bias and size, so 0 asks for the defaults here:
-      // the renderers cannot tell it from an authored value.
-      shadowBias: sceneFallbackNumber(item, current, "shadowBias", 0) || 0.005,
+      // the renderers cannot tell it from an authored value. A spot or point
+      // map's depth is perspective, where 0.005 spans metres and loses the shadow.
+      shadowBias: sceneFallbackNumber(item, current, "shadowBias", 0) || (kind === "spot" || kind === "point" ? 0.00002 : 0.005),
       shadowSize: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "shadowSize", 0))) || (sceneBoolFallback(item, current, "castShadow", false) ? 1024 : 0),
       shadowCascades: kind === "directional"
         ? Math.max(0, Math.min(4, Math.floor(sceneFallbackNumber(item, current, "shadowCascades", 0))))
@@ -2403,7 +2413,7 @@
     const mv = (k) => sceneObjectMaterialValue(item, k), mh = (k) => sceneObjectMaterialHasValue(item, k);
     const materialKind = normalizeSceneMaterialKind(sceneObjectMaterialKindValue(item) || current.materialKind);
     const opacity = sceneClampNumberOrCSSVar(mv("opacity"), sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)), 0, 1);
-    const unlit = sceneBool(mv("unlit"), sceneBool(current.unlit, false));
+    const unlit = sceneMaterialUnlit(item, current);
     const numericOpacity = sceneNumber(opacity, sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)));
     const maskCutoff = sceneNormalizeMaterialAlphaCutoff(mv("alphaCutoff"), current.alphaCutoff);
     const maskOpaque = sceneMaterialMaskActive(maskCutoff) && !sceneMaterialHasDirectAuthoredShaderValues(sceneEffectiveShaderValues(item, current, false));
@@ -3326,7 +3336,7 @@
         ? sceneCloneData(source.sphericalHarmonics)
         : [],
     };
-    return out.radiance || out.irradiance || out.brdfLUT || out.source || out.sphericalHarmonics ? out : null;
+    return out.radiance || out.irradiance || out.brdfLUT || out.source || out.sphericalHarmonics.length ? out : null;
   }
 
   function normalizeSceneSky(raw) {

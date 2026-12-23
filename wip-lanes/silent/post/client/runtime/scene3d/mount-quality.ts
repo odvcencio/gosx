@@ -319,7 +319,7 @@
   // three. Occlusion, reflections, depth of field and contact shadows take many
   // samples, god rays and volumetric fog march a ray, weighted transparency adds
   // targets and a resolve, and a custom pass is unknown, so each weighs three.
-  // Sharpening is one small pass, and SMAA three.
+  // Sharpening is one small pass, and SMAA three. Lens glare weighs three.
   // A kind the renderers do not dispatch on is never drawn, so it weighs nothing.
   // The WebGL2 renderer fuses haze, god rays, grain and AgX tone mapping into one
   // "atmosphere" effect. Haze comes from the environment and stays under
@@ -366,6 +366,9 @@
       before += sceneAdaptivePostFXCost(running[i]);
       if (running[i] && running[i].kind === "atmosphere" && running[i].haze) haze = true;
     }
+    // Suppression also drops lens glare, which the renderers add from the environment.
+    const optics = sceneState?.environment?.optics;
+    if (optics?.glare === true && optics.enabled !== false) before += 3;
     const source = sceneAdaptivePostFXSource(sceneState);
     let tone = false, fxaa = false, taa = false, smaa = false, after = 0;
     for (let i = 0; i < source.length; i += 1) {

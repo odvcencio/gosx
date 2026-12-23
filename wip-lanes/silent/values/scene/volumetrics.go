@@ -69,7 +69,7 @@ type VolumetricFogConfig struct {
 	Albedo           [3]float64 `json:"albedo,omitempty"`
 	AmbientColor     [3]float64 `json:"ambientColor,omitempty"`
 	AmbientIntensity float64    `json:"ambientIntensity,omitempty"`
-	SunColor         [3]float64 `json:"sunColor,omitempty"`
+	SunColor         [3]float64 `json:"sunColor,omitzero"`
 	// SunDirection points toward the sun that lights the fog. Unset, a physical
 	// Sky's sun is used.
 	SunDirection     [3]float64        `json:"sunDirection,omitempty"`
@@ -284,6 +284,11 @@ func normalizeEnvironmentVolumetricFog(v *VolumetricFogConfig, sky *Sky) *Volume
 		lit.SunDirection = [3]float64{sky.SunDirection.X, sky.SunDirection.Y, sky.SunDirection.Z}
 	}
 	norm := lit.Normalized()
+	// The browser has the same default, and a DayCycle must be able to tell an
+	// authored sun colour from none.
+	if v.SunColor == ([3]float64{}) {
+		norm.SunColor = [3]float64{}
+	}
 	return &norm
 }
 

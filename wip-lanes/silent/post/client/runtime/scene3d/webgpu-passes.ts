@@ -1480,7 +1480,7 @@
   }
   // Get or create a points pipeline for the given blend mode.
   function getPointsPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any) {
-    return wgpuCachedPipe(pipeState, "points", blendMode, depthWrite, () => wgpuCreatePointsPipeline(device, pipeState.pointsPipelineLayout, pipeState.pointsVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, pipeState.targetFormat, pipeState.activeSampleCount));
+    return wgpuCachedPipe(pipeState, pipeState.selectiveBloom ? "points-specular" : "points", blendMode, depthWrite, () => wgpuCreatePointsPipeline(device, pipeState.pointsPipelineLayout, pipeState.pointsVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, wgpuParticleTargets(pipeState, blendMode), pipeState.activeSampleCount));
   }
   function getPointsVertexPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any) {
     return wgpuCachedPipe(pipeState, "points-vertex", blendMode, depthWrite, () => wgpuCreatePointsVertexPipeline(device, pipeState.pointsVertexPipelineLayout, pipeState.pointsInstancedVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, pipeState.targetFormat, pipeState.activeSampleCount));
@@ -2298,7 +2298,7 @@
     var source = entry[key];
     return typeof source === "string" ? source : "";
   }
-  // Selective bloom adds a specular attachment, which an authored shader leaves empty.
+  // Selective bloom adds a specular attachment, which particles leave empty.
   function wgpuParticleTargets(pipeState: any, blendMode: any): any[] {
     const color = { format: pipeState.targetFormat, blend: wgpuBlendState(blendMode) };
     return pipeState.selectiveBloom ? [color, { format: "rgba16float", writeMask: 0 }] : [color];

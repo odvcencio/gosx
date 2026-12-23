@@ -4642,7 +4642,7 @@ async function createBoardWebGPUHarness(options) {
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(scene3DSource, env.context, "bootstrap-feature-scene3d.js");
-  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-shadows", {}) : readBuilt("bootstrap-feature-scene3d-shadows.js"), env.context, "bootstrap-feature-scene3d-shadows.js");
+  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-shadows", undefined) : readBuilt("bootstrap-feature-scene3d-shadows.js"), env.context, "bootstrap-feature-scene3d-shadows.js", undefined);
   if ((opts as any).modelChunk) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-model-hydration", undefined) : readBuilt("bootstrap-feature-scene3d-model-hydration.js"), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
   // The GPU instanced cull moved to bootstrap-feature-scene3d-compute.js. Any
   // board scene here carries instanced meshes, so the mount would fetch the

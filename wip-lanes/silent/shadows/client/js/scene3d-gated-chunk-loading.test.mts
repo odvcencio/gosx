@@ -98,7 +98,7 @@ test("the shadows chunk is fetched once, and only by a scene that needs it", () 
   assert.ok(from >= 0 && to > from);
   let loads = 0;
   const feature = new Function("window", "ensureSceneGatedFeatureLoaded", body.slice(from, to) + "\nreturn sceneShadowsFeature;")({}, () => { loads++; return Promise.resolve(); });
-  const lights = (...list) => new Map(list.map((light, i) => [i, light]));
+  const lights = (...list: unknown[]) => new Map(list.map((light, i) => [i, light]));
   for (const state of [{}, { lights: lights({ kind: "directional" }, { kind: "point" }) }, { environment: {} }]) {
     assert.equal(feature(state), null);
   }

@@ -1397,7 +1397,6 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       SCENE_POST_VIGNETTE, SCENE_POST_FXAA, "smaa"].includes(effect.kind);
   }
   function wgpuDepthFxPass(state: any, effect: any, i: number, ...rest: any[]) { var api = effect.kind === "smaa" ? window.__gosx_scene3d_smaa_api : window.__gosx_scene3d_depthfx_api; return api ? api.webgpuRun(state, effect, i, ...rest) : rest[1]; } // decals, motion blur (depthfx.ts) and SMAA (smaa.ts)
-  function wgpuDepthFxPrepare(state: any, effect: any, formats: string[]) { window.__gosx_scene3d_smaa_api?.prepare?.(state, effect, formats); window.__gosx_scene3d_warmup_api?.effect?.(window.__gosx_scene3d_depthfx_api?.webgpu, state, effect, formats); }
   function wgpuDepthFxDispose(state: any) { window.__gosx_scene3d_smaa_api?.dispose(state); window.__gosx_scene3d_depthfx_api?.dispose(state); }
   function wgpuPostPipelineName(name: string, canvasVariant: boolean) { return canvasVariant && name !== "present" ? "canvas-" + name : name; }
 
@@ -4044,7 +4043,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       shaderDiagnostics: truthApi.shaderCounts?.() ?? { messages: 0, errors: 0 },
       uniformTime: selenaState.frame.time,
       textureVariantContext: { backend: s.textureVariantContext.backend, uploadReady: s.textureVariantContext.uploadReady, tokens: s.textureVariantContext.tokens.slice() },
-      retainedGeometry: webGPURetainedMeshBufferStats(meshState), selenaSurfaces: sceneWebGPUSelenaSurfaceStats(pipeState.selenaSurfaces),
+      retainedGeometry: webGPURetainedMeshBufferStats(meshState), selenaSurfaceStats: sceneWebGPUSelenaSurfaceStats(pipeState.selenaSurfaces),
     });
     wgpuAssignDiagnosticsPassMetrics(out, telemetryState.lastWebGPUFrameStats, pipelineGuard);
     out.ibl = Object.assign({}, uniformState.iblResources.diagnostics);
@@ -4675,7 +4674,7 @@ function wgpuPostChainHelpers() {
     wgpuCanvasPostShader, wgpuCreateBloomCompositeBindGroupLayout, wgpuCreateBuiltinSelenaPost,
     wgpuCreatePostBindGroupLayout, wgpuCreatePostColors, wgpuCreatePostPipeline,
     wgpuCreatePostRenderGraphManager, wgpuCreatePostWithParamsBindGroupLayout, wgpuCreateSSAOBindGroupLayout,
-    wgpuCreateValidatedPipeline, wgpuDeferPipelines, wgpuDepthFxDispose, wgpuDepthFxPass, wgpuDepthFxPrepare,
+    wgpuCreateValidatedPipeline, wgpuDeferPipelines, wgpuDepthFxDispose, wgpuDepthFxPass,
     wgpuIsBuiltinSelenaPost, wgpuIsVolumetricEffect, wgpuMakePostStats, wgpuPopScopedErrorScope,
     wgpuPostBlitBindGroup, wgpuPostBloomScale, wgpuPostCachedBindGroup, wgpuPostCanPresent, wgpuPostKeyOwner,
     wgpuPostOutput, wgpuPostParamScratch, wgpuPostPipelineName, wgpuPostfxDOFFragment, wgpuPostfxDOFParams,

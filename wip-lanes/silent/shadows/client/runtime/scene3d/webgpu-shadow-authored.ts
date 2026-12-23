@@ -186,17 +186,15 @@ function wgpuDrawAuthoredShadowInstances(drawState: any, device: any, pass: any,
 
 // Environment.Terrain casts too.
 function wgpuShadowGround(drawState: any, device: any, bundle: any): any {
-  const environment = bundle.environment;
-  if (!environment?.terrain || !drawState.terrainResources) return null;
+  const environment = bundle.environment; if (!environment?.terrain || !drawState.terrainResources) return null;
   return window.__gosx_scene3d_shadows_api?.terrainShadowGPU(drawState.terrainResources, Object.assign({ device, environment,
     shadowLayout: drawState.pipeState.shadowBindGroupLayout, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline }, drawState.terrainView)) || null;
 }
 
 function wgpuDrawShadowGround(drawState: any, device: any, pass: any, bundle: any, shadowBG: any, offset: number): number {
   const ground = wgpuShadowGround(drawState, device, bundle);
-  if (!ground) return 0;
-  ground.draw(pass, shadowBG, offset);
-  return 1;
+  ground?.draw(pass, shadowBG, offset);
+  return ground ? 1 : 0;
 }
 
 // An authored shape may move every frame: a cached map that holds one is stale

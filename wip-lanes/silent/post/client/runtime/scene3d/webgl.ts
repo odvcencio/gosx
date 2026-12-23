@@ -5847,8 +5847,10 @@
   };
 
   function scenePBRPreparationBundle(bundle: any, frameMeta: any, mount: any) {
-    if (!sceneTransmissionSettings(frameMeta, mount).screen || !sceneTransmissionPresent(bundle)) return bundle;
-    return Object.assign({}, bundle, { postEffects: sceneTransmissionEffects(bundle.postEffects || [], bundle.environment) });
+    // The chain the frame will draw: screen transmission and lens glare add passes the scene does not list.
+    const authored = bundle.postEffects || [], transmits = sceneTransmissionSettings(frameMeta, mount).screen && sceneTransmissionPresent(bundle);
+    const effects = sceneWebGLScreenChain(transmits ? sceneTransmissionEffects(authored, bundle.environment) : authored, bundle.environment);
+    return effects === authored ? bundle : Object.assign({}, bundle, { postEffects: effects });
   }
 
   function scenePBRPrepareBundlePrograms(gl: WebGL2RenderingContext, bundle: any, hooks: any) {
@@ -8164,12 +8166,12 @@
       postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || hasPointsData || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
       var hasTransmission = sceneTransmissionPresent(bundle);
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
-      if (views) postEffects = sceneViewsKeepPost(canvas, bundle, postEffects, hasTransmission && transmissionSettings.screen);
+      if (views) postEffects = sceneViewsKeepPost(canvas, bundle, sceneWebGLScreenChain(postEffects, bundle.environment), hasTransmission && transmissionSettings.screen);
       lastPostEffects = postEffects; selectiveBloom = sceneSpecularBloomRequested(postEffects);
       var authoredPostEffects = postEffects.length > 0;
       var postFXMaxPixels = typeof bundle.postFXMaxPixels === "number" ? bundle.postFXMaxPixels : 0;
       transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !views;
-      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, sceneWebGLScreenChain(transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects, bundle.environment));
+      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects); if (!views) postEffects = sceneWebGLScreenChain(postEffects, bundle.environment);
       const canvasFXAAFallback = !views && scenePBRPostCanvasAntialiasFallback.has(gl) && postEffects.length === 0;
       if (canvasFXAAFallback) {
         postEffects = scenePBRCanvasFXAAEffects;
@@ -8243,12 +8245,12 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer); sceneViewsSetRect(gl, renderTarget, renderW, renderH);
 
       // Clear — "transparent" clears to fully transparent for alpha compositing.
-      var implicitOutput = frameLinear && !authoredPostEffects;
-      var bg = sceneRenderBackground(bundle.background, implicitOutput && renderTarget.hdrSupported ? postEffects[0] : null);
+      var implicitOutput = frameLinear && !authoredPostEffects && postEffects.find(function(effect) { return effect.kind === "toneMapping"; });
+      var bg = sceneRenderBackground(bundle.background, implicitOutput && renderTarget.hdrSupported ? implicitOutput : null);
       // RGBA8 cannot store the inverse HDR clear. Mark untouched pixels with
       // zero alpha and restore the authored background in the output pass.
       if (implicitOutput && !renderTarget.hdrSupported) {
-        postEffects[0].background = bg.slice();
+        implicitOutput.background = bg.slice();
         bg[3] = 0;
       }
 
@@ -9873,7 +9875,7 @@
       getFrameTiming: frameTimer.snapshot,
       pollPerformanceSample: frameTimer.sample,
       getPerformanceTimingStatus: frameTimer.timingStatus,
-      suppressedPostFXAddsFXAA: function(kept: boolean) { return scenePBRSuppressedFXAA(gl, kept === true); },
+      suppressedPostFXAddsFXAA: function(kept: boolean) { return scenePBRSuppressedFXAA(gl, kept === true); }, screenFX: sceneWebGLScreenFX(), // whether the mesh shaders were built with its outputs
       // The chain the last frame drew from the author's effects, after the atmosphere tier and the draw path dropped what they cannot run.
       // The mount weighs it, not its own chain, to decide whether suppression takes work off the frame. Null before the first frame.
       drawnPostEffects: function() { return lastPostEffects; },

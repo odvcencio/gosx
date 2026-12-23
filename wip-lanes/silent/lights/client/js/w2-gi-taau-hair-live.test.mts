@@ -1025,3 +1025,17 @@ test("S3D-50 gi-wgpu albedoSource diagnostics report gbuffer, fallback, and miss
     gi.disposeGIResources(mock.device);
   }
 });
+
+test("a shadow-casting area light that loses its shadow map is reported", () => {
+  const ctx = loadWave2AndPostfxSandbox();
+  const hair = ctx.__gosx_scene3d_hair_sss_wgpu_api;
+  const warned: string[] = [];
+  ctx.console = { ...console, warn: (message: string) => warned.push(message) };
+  const lights = hair.areaShadowLights([{ kind: "directional" }, { kind: "directional" }], [{ id: "softbox", castShadow: true }]);
+  hair.warnAreaShadows(lights, [-1, -1]); // no shadow pass yet
+  hair.warnAreaShadows(lights, [0, 2]);
+  assert.deepEqual(warned, []);
+  hair.warnAreaShadows(lights, [0, 1]);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0]!, /CastShadow of softbox is dropped/);
+});

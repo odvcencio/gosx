@@ -73,23 +73,13 @@
     return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   }
 
-  // Parse "#rgb", "#rrggbb" or "rgb()" (sRGB) into linear rgb written at out[at..at+2].
+  // Writes the sRGB colour text as linear rgb at out[at..at+2].
   function parseColor(text: any, out: Float32Array | number[], at: number, fallback: number): void {
-    let r = fallback, g = fallback, b = fallback;
-    if (typeof text === "string") {
-      const hex = text.trim().replace(/^#/, "");
-      if (/^[0-9a-f]{3}$/i.test(hex)) {
-        r = parseInt(hex[0] + hex[0], 16) / 255; g = parseInt(hex[1] + hex[1], 16) / 255; b = parseInt(hex[2] + hex[2], 16) / 255;
-      } else if (/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex)) {
-        r = parseInt(hex.slice(0, 2), 16) / 255; g = parseInt(hex.slice(2, 4), 16) / 255; b = parseInt(hex.slice(4, 6), 16) / 255;
-      } else {
-        const rgba = w.__gosx_scene3d_api?.sceneColorRGBA?.(text, [-1, -1, -1, 1]);
-        if (!rgba || rgba[0] < 0) return setRGB(out, at, fallback, fallback, fallback);
-        r = rgba[0]; g = rgba[1]; b = rgba[2];
-      }
-      return setRGB(out, at, toLinear(r), toLinear(g), toLinear(b));
-    }
-    setRGB(out, at, r, g, b);
+    // The shared parser wants "#" and has no alpha digits.
+    const hex = typeof text === "string" ? text.trim().replace(/^#?([0-9a-f]{6}|[0-9a-f]{3}(?![0-9a-f]))([0-9a-f]{2})?$/i, "#$1") : text;
+    const c = w.__gosx_scene3d_api?.sceneColorRGBA?.(hex, [-1, -1, -1, 1]);
+    if (!c || c[0] < 0) return setRGB(out, at, fallback, fallback, fallback);
+    setRGB(out, at, toLinear(c[0]), toLinear(c[1]), toLinear(c[2]));
   }
   function setRGB(out: Float32Array | number[], at: number, r: number, g: number, b: number): void {
     out[at] = r; out[at + 1] = g; out[at + 2] = b;
@@ -163,9 +153,28 @@
     let entry = state[index];
     if (!entry || entry.kind !== effect.kind) {
       if (entry) entry.pass.dispose();
-      entry = state[index] = { kind: effect.kind, pass: make(state.device || state.gl) };
+      const warm = state["warm " + effect.kind];
+      entry = state[index] = { kind: effect.kind, pass: warm && warm.pass || make(state.device || state.gl) };
+      if (warm) warm.pass = null; // the slot owns it now
     }
     return entry.pass;
+  }
+
+  // Builds what effect draws with before a frame needs it, on the pass the slot
+  // of its kind uses or will take. formats are the WebGPU output formats.
+  function prepare(state: any, effect: any, formats?: string[]): void {
+    const make = (state.device ? api.webgpu : api.webgl)[effect.kind];
+    if (!make) return;
+    try {
+      const held: any = Object.values(state).find((e: any) => e && e.kind === effect.kind && e.pass)
+        || (state["warm " + effect.kind] = { kind: effect.kind, pass: make(state.device || state.gl) });
+      const seen = held.seen || (held.seen = new Set()); // quality picks the programs
+      if (seen.has(effect.quality)) return;
+      seen.add(effect.quality);
+      held.pass.prepare?.(effect, formats);
+    } catch (error: any) {
+      console.warn("[gosx] " + effect.kind + " warm-up:", error && error.message || error);
+    }
   }
 
   // WebGPU hook: draws the effect from input into output and returns the view
@@ -201,7 +210,7 @@
     mul, invert, frustumPlanes, sphereVisible, parseColor, lightSummary, qualityTier, loadBitmap,
     // Kinds this chunk draws.
     handles: (kind: string): boolean => kind === "decals" || kind === "motionBlur",
-    webgpuRun, webglRun, dispose: disposeState,
+    webgpuRun, webglRun, prepare, dispose: disposeState,
     // Counters for tests and diagnostics: frames each pass drew, and for motion blur whether mover velocity was bound.
     stats: { decals: { frames: 0, visible: 0 }, motionBlur: { frames: 0, moverFrames: 0 } },
     webgpu: {} as any,
