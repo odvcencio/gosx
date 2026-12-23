@@ -408,7 +408,7 @@ test("a still scene draws the frames TAA needs after each change, and then stops
     // Draws a frame for a change, then every frame that was asked for.
     const drawn = (reason: string) => {
       const equal: number[] = [];
-      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); }
+      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); assert.equal(c.state._settling, now === "temporal-settle"); }
       return equal;
     };
     for (const change of ["camera", "resize"]) {

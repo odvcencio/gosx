@@ -726,6 +726,26 @@ test("Scene3D tier and rung governors shed sustained CPU work even with fast GPU
   }
 });
 
+test("Scene3D keeps its quality while a still picture settles", () => {
+  for (const make of [() => createAdaptiveQualityHarness({ qualityTier: "full" }),
+    () => createQualityLadderHarness(THREE_RUNG_LADDER, { qualityStartRung: 2 })]) {
+    for (const settling of [true, false]) {
+      const h = make();
+      const level = () => h.state.mode === "ladder" ? h.state.rungIndex : h.state.activeTier;
+      const initial = level(), counted = h.state.frameCount;
+      h.sceneState._settling = settling;
+      for (let i = 0; i < 80; i++) {
+        h.clock.now += 120;
+        h.renderer.sample = { source: "gpu-timestamp", durationMS: 120, atMS: h.clock.now };
+        h.api.sceneUpdateAdaptiveQuality(h.state, h.mount, h.sceneState, {}, h.clock.now - 3, h.clock.now, h.renderer);
+      }
+      assert.equal(level() === initial, settling, h.state.mode + (settling ? ": nothing moves, so slow frames cost nothing" : ": slow frames of a moving scene shed quality"));
+      assert.equal(h.state.rendererSample.durationMS, 120, "the frame meter still gets the measurement");
+      assert.equal(h.state.frameCount === counted, settling, "settling does not use up the warm-up");
+    }
+  }
+});
+
 test("Scene3D adaptiveBudget gpu keeps quality on CPU-bound frames and still sheds GPU-bound ones", () => {
   for (const h of [createAdaptiveQualityHarness({ qualityTier: "full", adaptiveBudget: "gpu" }),
     createQualityLadderHarness(THREE_RUNG_LADDER, { qualityStartRung: 2, adaptiveBudget: "gpu" })]) {
