@@ -104,6 +104,11 @@ type RouteContext struct {
 	entryProps        any
 	handlerErr        error
 	pattern           string
+	// Where an error answer goes back to. See failed_part.go.
+	lastMark    loadMark
+	layoutMarks []loadMark
+	styled      styledFiles
+	decoratedBy *Router
 	server.PageState
 }
 
@@ -521,6 +526,7 @@ func (r *Router) renderPage(w http.ResponseWriter, ctx *RouteContext, layouts []
 		ctx.SetStatus(defaultStatus)
 	}
 	r.decoratePageContext(ctx)
+	ctx.decoratedBy = r
 	ctx.PrepareCache(ctx.Request)
 
 	requestNonce := ctx.Nonce()
@@ -616,6 +622,8 @@ func (r *Router) renderError(w http.ResponseWriter, ctx *RouteContext, layouts [
 	if ctx.StatusCode() == 0 {
 		ctx.SetStatus(http.StatusInternalServerError)
 	}
+	ctx.decoratedBy = nil // renderPage decorates the error answer
+	ctx.dropFailedPage()
 
 	var node gosx.Node
 	if errorHandler != nil {

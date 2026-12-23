@@ -1021,7 +1021,7 @@ func (a *App) renderPage(w http.ResponseWriter, ctx *Context, pattern string, bo
 		Status:             ctx.status,
 		Headers:            ctx.Header(),
 		Node:               renderedPage,
-		Deferred:           ctx.deferred,
+		Deferred:           ctx.responseDeferred(),
 		Request:            ctx.Request,
 		Cache:              ctx.cache,
 		Revalidator:        a.Revalidator(),

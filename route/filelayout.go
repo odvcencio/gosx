@@ -309,6 +309,7 @@ func buildFileLayout(file string, page FilePage, module FileModule, opts FileLay
 		if err != nil {
 			log.Printf("[gosx] file layout render error on %s: %v", file, err)
 			ctx.SetStatus(http.StatusInternalServerError)
+			ctx.dropFailedLayout(file)
 			return defaultFileRouteError(err)
 		}
 		return node

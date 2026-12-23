@@ -499,7 +499,20 @@ func (s *PageState) DeferredRegistry() *DeferredRegistry {
 	if s.deferred == nil {
 		s.deferred = NewDeferredRegistry()
 	}
+	// Contexts copy the state, so note the one in use now.
+	if s.deferred.page != s {
+		s.deferred.page = s
+	}
 	return s.deferred
+}
+
+// responseDeferred is the registry for the response, or nil when the page has
+// neither sections nor a runtime.
+func (s *PageState) responseDeferred() *DeferredRegistry {
+	if s.deferred == nil && s.runtime == nil {
+		return nil
+	}
+	return s.DeferredRegistry()
 }
 
 // CacheState returns the page-scoped cache state.

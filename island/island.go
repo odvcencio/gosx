@@ -49,6 +49,7 @@ type Renderer struct {
 	basePath                              string
 	manifest                              *hydrate.Manifest
 	counter                               int
+	engineIDs                             map[string]int // engines with an element, by ID
 	bundleID                              string
 	releaseManifestText                   bool
 	programDir                            string // directory where island programs are stored
@@ -1787,9 +1788,21 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 		cfg.Scene3DProbe = sceneProbe(entry)
 	}
 
+	last := len(r.manifest.Engines) - 1
+	entry := &r.manifest.Engines[last]
+	_, entry.InMarkup = cfg.MountAttrs[htmlattr.EngineInMarkup]
 	if !engine.KindNeedsMount(cfg.Kind) {
-		return gosx.Text("")
+		if !entry.InMarkup {
+			return gosx.Text("")
+		}
+		// Nothing to mount on, so a comment shows where the tag stood.
+		return gosx.RawHTML(htmlattr.EngineMark + strconv.Itoa(last) + "-->")
 	}
+	if r.engineIDs == nil {
+		r.engineIDs = make(map[string]int)
+	}
+	entry.Copies = r.engineIDs[id]
+	r.engineIDs[id]++
 
 	attrs := []any{
 		gosx.Attr("id", mountID),
@@ -1799,6 +1812,9 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 		gosx.Attr("data-gosx-enhance", enhancementKindForEngine(cfg)),
 		gosx.Attr("data-gosx-enhance-layer", "runtime"),
 		gosx.Attr("data-gosx-fallback", enhancementFallbackForNode(fallback, "none")),
+	}
+	if entry.Copies > 0 {
+		attrs = slices.Insert(attrs, 3, any(gosx.Attr("data-gosx-engine-copy", entry.Copies)))
 	}
 	// A Scene3D poster paints while WebAssembly and the renderer boot. It has
 	// to reach the mount element before any other style, and its own style must
@@ -1827,7 +1843,7 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 			continue
 		}
 		switch name {
-		case "id", "data-gosx-engine", "data-gosx-engine-id", "data-gosx-engine-kind", "data-gosx-engine-capabilities", "data-gosx-engine-required-capabilities", "data-gosx-engine-capability-state", "data-gosx-engine-missing-capabilities":
+		case "id", "data-gosx-engine", "data-gosx-engine-id", "data-gosx-engine-copy", "data-gosx-engine-kind", htmlattr.EngineInMarkup, "data-gosx-engine-capabilities", "data-gosx-engine-required-capabilities", "data-gosx-engine-capability-state", "data-gosx-engine-missing-capabilities":
 			continue
 		case "style":
 			mountStyle = strings.TrimSpace(fmt.Sprint(value))

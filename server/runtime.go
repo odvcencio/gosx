@@ -336,7 +336,7 @@ func (r *PageRuntime) ManagedScript(src string, opts ManagedScriptOptions, args 
 	if src == "" {
 		return
 	}
-	key := normalizeManagedScriptRole(opts.Role) + "\x00" + AssetURL(src)
+	key := managedScriptKey(src, opts)
 	if r.scripts == nil {
 		r.scripts = make(map[string]struct{})
 	}
@@ -347,6 +347,10 @@ func (r *PageRuntime) ManagedScript(src string, opts ManagedScriptOptions, args 
 	r.head = append(r.head, pageRuntimeHeadEntry{script: &pageRuntimeManagedScript{
 		src: src, opts: opts, args: append([]any(nil), args...),
 	}})
+}
+
+func managedScriptKey(src string, opts ManagedScriptOptions) string {
+	return normalizeManagedScriptRole(opts.Role) + "\x00" + AssetURL(src)
 }
 
 // LifecycleScript appends a page lifecycle helper script after the shared
