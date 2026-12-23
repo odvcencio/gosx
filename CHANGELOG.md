@@ -4,6 +4,15 @@
 
 ### Added
 
+- `scene.InstanceStreamQuantizedTRS` (GSXI kind 3): a 20-byte-per-instance
+  instance stream for massive instancing. Positions are 16-bit fixed point in a
+  per-frame cell, rotations smallest-three quaternions, scales float16, colors
+  RGBA8. `InstanceStreamFrame.SetQuantizedTRS` encodes (deterministic, bounded
+  error) and `QuantizedTRS` decodes. On WebGPU with `Props.GPUDriven` the host
+  keeps 24-byte instance records and expands them in WGSL instead of the
+  96-byte record; other renderers expand on the CPU as Kind 0. Guide:
+  `docs/browser-services.md`. Bench:
+  `scripts/scene3d-quantized-instancing-bench.mts`.
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip

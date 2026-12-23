@@ -45,7 +45,10 @@
 
   var MAGIC0 = 0x47, MAGIC1 = 0x53, MAGIC2 = 0x58, MAGIC3 = 0x49; // "GSXI"
   var HEADER_BYTES = 24;
-  var STRIDE_BY_KIND: Record<string, any> = { 0: 16, 1: 20, 2: 18 };
+  var STRIDE_BY_KIND: Record<string, any> = { 0: 16, 1: 20, 2: 18, 3: 5 };
+  // Kind 3 (quantized TRS) carries a 24-byte cell (origin xyz, step xyz, float32 LE)
+  // before its payload of 5 uint32 words per instance. See scene/instance_stream_quant.go.
+  var QUANTIZED_KIND = 3, QUANTIZED_CELL_BYTES = 24;
   var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
 
   function align4(n: any) {
@@ -106,6 +109,7 @@
     var batchId = decodeID(view, HEADER_BYTES, idEnd);
     var payloadOffset = HEADER_BYTES + align4(idLen);
     var floatCount = count * stride;
+    if (kind === QUANTIZED_KIND) return decodeQuantizedFrame(view, dv, batchId, revision, count, payloadOffset);
     if (payloadOffset + floatCount * 4 !== view.byteLength) return null;
     var data;
     try {
@@ -122,6 +126,157 @@
       for (var i = 0; i < floatCount; i++) data[i] = dv.getFloat32(payloadOffset + i * 4, true);
     }
     return { batchId: batchId, revision: revision, kind: kind, stride: stride, count: count, data: data };
+  }
+
+  // decodeQuantizedFrame reads an InstanceStreamQuantizedTRS frame: a cell and
+  // count*5 words. Like the float kinds, words is a zero-copy view when the
+  // source is 4-byte aligned and a copy otherwise.
+  function decodeQuantizedFrame(view: any, dv: any, batchId: any, revision: any, count: number, cellOffset: number) {
+    var wordCount = count * 5;
+    var payloadOffset = cellOffset + QUANTIZED_CELL_BYTES;
+    if (payloadOffset + wordCount * 4 !== view.byteLength) return null;
+    var origin = [dv.getFloat32(cellOffset, true), dv.getFloat32(cellOffset + 4, true), dv.getFloat32(cellOffset + 8, true)];
+    var step = [dv.getFloat32(cellOffset + 12, true), dv.getFloat32(cellOffset + 16, true), dv.getFloat32(cellOffset + 20, true)];
+    var words;
+    try {
+      words = new Uint32Array(view.buffer, view.byteOffset + payloadOffset, wordCount);
+    } catch (_err) {
+      words = new Uint32Array(wordCount);
+      for (var i = 0; i < wordCount; i++) words[i] = dv.getUint32(payloadOffset + i * 4, true);
+    }
+    return { batchId: batchId, revision: revision, kind: QUANTIZED_KIND, stride: 5, count: count, cell: { origin: origin, step: step }, words: words, data: words };
+  }
+
+  // --- quantized TRS (kind 3) -------------------------------------------
+  //
+  // The batch keeps the packed words and the cell as its source of truth
+  // (entry._quantizedTRS). The GPU-driven instancing host reads them directly
+  // and expands them in WGSL. Everything else (WebGL2, classic WebGPU draws,
+  // picking, shadows of non-owned batches, group parents) reads
+  // entry.transforms and entry.colors, which here are lazy accessors that
+  // expand the words to column-major matrices on the CPU once per frame
+  // revision. That is the documented fallback to Kind 0 expansion.
+  var cpuExpansions = 0;
+
+  function half(h: number) {
+    var e = (h >> 10) & 0x1f, m = h & 0x3ff, sign = (h & 0x8000) ? -1 : 1;
+    if (e === 0) return sign * m * 5.960464477539063e-8;
+    if (e === 31) return sign * Infinity;
+    return sign * (1 + m / 1024) * Math.pow(2, e - 15);
+  }
+
+  // expandQuantized fills matrices (16 floats) and colors (4 floats) for every
+  // instance. The math mirrors the WGSL decode in indirect-instancing.ts and
+  // the Go reference in scene.InstanceStreamFrame.QuantizedTRS.
+  function expandQuantized(q: any) {
+    var n = q.count, w = q.words, o = q.origin, st = q.step;
+    var m = new Float32Array(n * 16), c = new Float32Array(n * 4);
+    var K = 0.7071067811865476, S = 2 / 1023 * K;
+    var a = [0, 0, 0, 0];
+    for (var i = 0; i < n; i++) {
+      var b = i * 5, w0 = w[b], w1 = w[b + 1], w2 = w[b + 2], w3 = w[b + 3], w4 = w[b + 4];
+      var px = Math.fround(Math.fround((w0 & 0xffff) * st[0]) + o[0]);
+      var py = Math.fround(Math.fround((w0 >>> 16) * st[1]) + o[1]);
+      var pz = Math.fround(Math.fround((w1 & 0xffff) * st[2]) + o[2]);
+      var sx = half(w1 >>> 16), sy = half(w2 & 0xffff), sz = half(w2 >>> 16);
+      var idx = w3 & 3, sum = 0, slot = 0;
+      for (var k = 0; k < 4; k++) {
+        if (k === idx) continue;
+        var v = ((w3 >>> (2 + slot * 10)) & 1023) * S - K;
+        a[k] = v; sum += v * v; slot++;
+      }
+      a[idx] = Math.sqrt(Math.max(0, 1 - sum));
+      var x = a[0], y = a[1], z = a[2], ww = a[3];
+      var xx = x * x, yy = y * y, zz = z * z, xy = x * y, xz = x * z, yz = y * z, wx = ww * x, wy = ww * y, wz = ww * z;
+      var t = i * 16;
+      m[t] = (1 - 2 * (yy + zz)) * sx; m[t + 1] = 2 * (xy + wz) * sx; m[t + 2] = 2 * (xz - wy) * sx; m[t + 3] = 0;
+      m[t + 4] = 2 * (xy - wz) * sy; m[t + 5] = (1 - 2 * (xx + zz)) * sy; m[t + 6] = 2 * (yz + wx) * sy; m[t + 7] = 0;
+      m[t + 8] = 2 * (xz + wy) * sz; m[t + 9] = 2 * (yz - wx) * sz; m[t + 10] = (1 - 2 * (xx + yy)) * sz; m[t + 11] = 0;
+      m[t + 12] = px; m[t + 13] = py; m[t + 14] = pz; m[t + 15] = 1;
+      var u = i * 4;
+      c[u] = (w4 & 255) / 255; c[u + 1] = ((w4 >>> 8) & 255) / 255; c[u + 2] = ((w4 >>> 16) & 255) / 255; c[u + 3] = (w4 >>> 24) / 255;
+    }
+    cpuExpansions++;
+    (window as any).__gosx_scene3d_quantized_cpu_expansions = cpuExpansions;
+    return { revision: q.revision, matrices: m, colors: c };
+  }
+
+  function quantizedExpanded(q: any) {
+    if (!q.expanded || q.expanded.revision !== q.revision || q.expanded.matrices.length !== q.count * 16) q.expanded = expandQuantized(q);
+    return q.expanded;
+  }
+
+  // attachQuantizedAccessors gives an entry that holds entry._quantizedTRS the
+  // lazy transforms and colors accessors. They are not enumerable, so the
+  // planner's Object.assign copy does not expand anything; the planner calls
+  // this again on the copy. A later plain assignment (a group parent composing
+  // transforms) replaces the accessor with a data property.
+  function attachQuantizedAccessors(entry: any) {
+    function replace(name: string, get: any) {
+      Object.defineProperty(entry, name, {
+        configurable: true, enumerable: false,
+        get: get,
+        set: function(this: any, value: any) { Object.defineProperty(this, name, { value: value, writable: true, configurable: true, enumerable: true }); },
+      });
+    }
+    replace("transforms", function(this: any) { var q = this._quantizedTRS; return q ? quantizedExpanded(q).matrices : null; });
+    replace("colors", function(this: any) { var q = this._quantizedTRS; return q ? quantizedExpanded(q).colors : null; });
+  }
+
+  window.__gosx_scene3d_quantized_attach = attachQuantizedAccessors;
+  window.__gosx_scene3d_quantized_expand = function(q: any) { return quantizedExpanded(q); };
+
+  function applyQuantizedTRS(entry: any, frame: any, revisions: any, scheduleRender: any, mount: any) {
+    var cell = frame.cell;
+    for (var axis = 0; axis < 3; axis++) {
+      if (!Number.isFinite(cell.origin[axis]) || !Number.isFinite(cell.step[axis]) || !(cell.step[axis] > 0)) {
+        return reportFailure(mount, "invalid quantized instance cell", frame.batchId);
+      }
+    }
+    var words = frame.words;
+    // Half-precision infinities and NaNs in a scale field would put a
+    // non-finite matrix on the GPU. Reject the whole frame before publishing.
+    var maxBits = 0;
+    for (var n = 0; n < frame.count; n++) {
+      var b = n * 5, w1 = words[b + 1], w2 = words[b + 2];
+      var sx = (w1 >>> 16) & 0x7fff, sy = w2 & 0x7fff, sz = (w2 >>> 16) & 0x7fff;
+      if (sx >= 0x7c00 || sy >= 0x7c00 || sz >= 0x7c00) {
+        return reportFailure(mount, "non-finite quantized instance scale", frame.batchId);
+      }
+      if (sx > maxBits) maxBits = sx;
+      if (sy > maxBits) maxBits = sy;
+      if (sz > maxBits) maxBits = sz;
+    }
+    var q = entry._quantizedTRS;
+    if (!q || !q.store || q.store.length < frame.count * 5) {
+      var capacity = Math.max(frame.count, q && q.store ? q.store.length / 5 * 2 : 0);
+      q = { store: new Uint32Array(capacity * 5), words: null, count: 0, origin: new Float32Array(3), step: new Float32Array(3), revision: 0, expanded: null };
+    }
+    q.words = q.store.subarray(0, frame.count * 5);
+    q.words.set(words);
+    q.count = frame.count;
+    q.origin[0] = cell.origin[0]; q.origin[1] = cell.origin[1]; q.origin[2] = cell.origin[2];
+    q.step[0] = cell.step[0]; q.step[1] = cell.step[1]; q.step[2] = cell.step[2];
+    q.revision = frame.revision;
+    q.expanded = null;
+    // The cell is the exact AABB of the instance origins, and maxScale bounds
+    // every axis scale: enough for shadow bounds without expanding the stream.
+    q.maxScale = half(maxBits);
+    q.bounds = {
+      minX: q.origin[0], minY: q.origin[1], minZ: q.origin[2],
+      maxX: q.origin[0] + 65535 * q.step[0], maxY: q.origin[1] + 65535 * q.step[1], maxZ: q.origin[2] + 65535 * q.step[2],
+    };
+    entry._quantizedTRS = q;
+    entry._cachedTransforms = null;
+    entry._cachedInstanceColors = null;
+    entry._instanceStreamBuffer = null;
+    entry._instanceStreamColorStorage = null;
+    attachQuantizedAccessors(entry);
+    entry.count = frame.count;
+    entry._instanceStreamRevision = frame.revision;
+    revisions.set(entry, frame.revision);
+    scheduleRender("instance-stream");
+    return { applied: true, revision: frame.revision };
   }
 
   // --- apply (called through mount.ts's handle.applyInstanceStream) ---
@@ -141,7 +296,7 @@
   // targetCollection names which sceneState collection a wire Kind updates.
   // Skinned poses retain their single owner on the GSP2 channel.
   function targetCollection(sceneState: any, kind: any) {
-    return kind === 0 || kind === 1 ? sceneState.instancedMeshes || [] : null;
+    return kind === 0 || kind === 1 || kind === 3 ? sceneState.instancedMeshes || [] : null;
   }
 
   // applyInstanceStreamFrame writes bytes into the mounted InstancedMesh
@@ -178,7 +333,9 @@
     if (frame.kind === 0 && frame.count !== entry.count) {
       return reportFailure(mount, "instance-stream count " + frame.count + " does not match mounted batch count " + entry.count, frame.batchId);
     }
+    if (frame.kind !== 3 && entry._quantizedTRS) entry._quantizedTRS = null;
     if (frame.kind === 1) return applyTransformColors(entry, frame, revisions, scheduleRender, mount);
+    if (frame.kind === 3) return applyQuantizedTRS(entry, frame, revisions, scheduleRender, mount);
     var floatsNeeded = frame.count * 16;
     if (!(entry._instanceStreamBuffer instanceof Float32Array) || entry._instanceStreamBuffer.length !== floatsNeeded) {
       entry._instanceStreamBuffer = new Float32Array(floatsNeeded);

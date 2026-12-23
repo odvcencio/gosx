@@ -44,6 +44,7 @@ function loadInstanceStream(documentStub) {
     decode: window.__gosx_scene3d_instance_stream_bridge.decode,
     apply: window.__gosx_scene3d_instance_stream_apply,
     dispatchInstanceStream: window.__gosx_scene3d_instance_stream_bridge.dispatchInstanceStream,
+    window,
   };
 }
 
@@ -58,6 +59,7 @@ function goFixtureFrames() {
   const byName = {};
   for (const entry of entries) {
     byName[entry.name] = new Uint8Array(Buffer.from(entry.bytes, "base64"));
+    if (entry.decoded) byName[entry.name + ":decoded"] = entry.decoded;
   }
   return byName;
 }
@@ -423,4 +425,94 @@ test("same-count color edits retain views and transform-only frames use the curr
   bytes[5] = 0; new DataView(bytes.buffer).setUint32(8, 6, true);
   assert.equal(apply(state, bytes, () => {}, makeMount()).applied, true);
   assert.equal(entry.transforms, transforms); assert.equal(entry._cachedTransforms, transforms); assert.equal(entry.colors, colors);
+});
+
+test("a real Go-encoded quantized TRS frame decodes and expands to the Go reference matrices", () => {
+  const { decode, apply, window } = loadInstanceStream();
+  const frames = goFixtureFrames();
+  const frame = decode(frames["quantized-trs"]);
+  assert.ok(frame, "expected a decoded frame");
+  assert.equal(frame.kind, 3);
+  assert.equal(frame.count, 3);
+  assert.equal(frame.words.length, 15);
+  assert.ok(frame.cell.step.every((v) => v > 0));
+
+  const entry = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const sceneState = { instancedMeshes: [entry] };
+  const scheduled = [];
+  const result = apply(sceneState, frames["quantized-trs"], (reason) => scheduled.push(reason), null);
+  assert.deepEqual(result, { applied: true, revision: 4 });
+  assert.equal(entry.count, 3);
+  assert.equal(entry._instanceStreamRevision, 4);
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, undefined, "apply must not expand on the CPU");
+
+  const expected = frames["quantized-trs:decoded"];
+  const matrices = entry.transforms;
+  const colors = entry.colors;
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
+  assert.equal(entry.transforms, matrices, "one expansion per revision");
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
+  expected.forEach((inst, n) => {
+    const [x, y, z, w] = inst.Rotation;
+    const [sx, sy, sz] = inst.Scale;
+    const col0 = [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + w * z) * sx, 2 * (x * z - w * y) * sx];
+    const col1 = [2 * (x * y - w * z) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + w * x) * sy];
+    const col2 = [2 * (x * z + w * y) * sz, 2 * (y * z - w * x) * sz, (1 - 2 * (x * x + y * y)) * sz];
+    const want = [...col0, 0, ...col1, 0, ...col2, 0, ...inst.Position, 1];
+    for (let k = 0; k < 16; k++) {
+      assert.ok(Math.abs(matrices[n * 16 + k] - want[k]) <= 1e-5 * Math.max(1, Math.abs(want[k])), `instance ${n} element ${k}: ${matrices[n * 16 + k]} vs ${want[k]}`);
+    }
+    for (let k = 0; k < 4; k++) assert.ok(Math.abs(colors[n * 4 + k] - inst.Color[k]) < 1e-6);
+  });
+
+  // The planner's Object.assign copy must not expand; the copy gets its own accessors.
+  const copy = Object.assign({}, entry);
+  assert.equal(Object.hasOwn(copy, "transforms"), false);
+  window.__gosx_scene3d_quantized_attach(copy);
+  assert.equal(copy.transforms, matrices, "the copy shares the cached expansion");
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
+  // A plain assignment (a group parent composing transforms) replaces the accessor.
+  const composed = new Float32Array(48);
+  copy.transforms = composed;
+  assert.equal(copy.transforms, composed);
+});
+
+test("a later float frame replaces a quantized batch's packed storage", () => {
+  const { apply, window } = loadInstanceStream();
+  const frames = goFixtureFrames();
+  const entry = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const sceneState = { instancedMeshes: [entry] };
+  apply(sceneState, frames["quantized-trs"], () => {}, null);
+  assert.ok(entry._quantizedTRS);
+  // Kind 0, revision 9, three instances, id "swarm" (5 bytes, padded to 8), identity matrices.
+  const floats = new Uint8Array(24 + 8 + 3 * 64);
+  const view = new DataView(floats.buffer);
+  floats.set([0x47, 0x53, 0x58, 0x49, 1, 0, 0, 0]);
+  view.setUint32(8, 9, true);
+  view.setUint32(16, 3, true);
+  view.setUint16(20, 5, true);
+  floats.set(new TextEncoder().encode("swarm"), 24);
+  for (let n = 0; n < 3; n++) for (let k = 0; k < 4; k++) view.setFloat32(32 + n * 64 + k * 20, 1, true);
+  const result = apply(sceneState, floats, () => {}, null);
+  assert.equal(result.applied, true, JSON.stringify(result));
+  assert.equal(entry._quantizedTRS, null);
+  assert.equal(entry.count, 3);
+  assert.equal(entry.transforms.length, 48);
+  assert.equal(entry.transforms[0], 1);
+});
+
+test("quantized frames with a bad cell or a non-finite half scale are rejected whole", () => {
+  const { apply } = loadInstanceStream();
+  const frames = goFixtureFrames();
+  const good = frames["quantized-trs"];
+  const entry = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const sceneState = { instancedMeshes: [entry] };
+  const badCell = good.slice();
+  new DataView(badCell.buffer).setFloat32(24 + 8 + 12, 0, true); // step x = 0 (id "swarm" pads to 8)
+  assert.equal(apply(sceneState, badCell, () => {}, null).applied, false);
+  const badScale = good.slice();
+  new DataView(badScale.buffer).setUint32(24 + 8 + 24 + 4, 0x7c00 << 16 | 0x3c00, true); // scale x = +Inf
+  assert.equal(apply(sceneState, badScale, () => {}, null).applied, false);
+  assert.equal(entry._quantizedTRS, undefined);
+  assert.equal(apply(sceneState, good, () => {}, null).applied, true);
 });

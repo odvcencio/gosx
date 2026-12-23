@@ -2832,11 +2832,13 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
       plan.instancedBases[i] = 0;
       var mesh = instanced[i];
       if (!mesh || !sceneWebGPUPickAllowsObject(mesh)) continue;
-      var transforms = mesh.transforms;
-      if (!transforms || typeof transforms.length !== "number") continue;
+      // A quantized stream keeps packed words; reading transforms here would expand it every frame.
+      var packed = mesh._quantizedTRS && !mesh.parentNode ? mesh._quantizedTRS : null;
+      var transforms = packed ? null : mesh.transforms;
+      if (!packed && (!transforms || typeof transforms.length !== "number")) continue;
       var count = Math.min(
         Math.max(0, Math.floor(sceneNumber(mesh.count, 0))),
-        Math.floor(transforms.length / 16)
+        packed ? packed.count : Math.floor(transforms.length / 16)
       );
       if (count <= 0) continue;
       plan.instancedBases[i] = plan.nextID;

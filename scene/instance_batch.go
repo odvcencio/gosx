@@ -1,6 +1,10 @@
 package scene
 
-import "m31labs.dev/gosx/det"
+import (
+	"errors"
+
+	"m31labs.dev/gosx/det"
+)
 
 // InstanceBatch streams one InstancedMesh's instances each frame: it keeps
 // the frame's data, the batch's revision and its StreamWriter, so a game
@@ -61,6 +65,9 @@ func (b *InstanceBatch) Color(i int, rgba [4]float64) {
 // Send streams the batch to the renderer. It reports false, sending nothing,
 // while the renderer is not ready; the next Send tries again.
 func (b *InstanceBatch) Send() (bool, error) {
+	if b.Kind == InstanceStreamQuantizedTRS {
+		return false, errors.New("scene: InstanceBatch does not stream InstanceStreamQuantizedTRS; build frames with InstanceStreamFrame.SetQuantizedTRS")
+	}
 	if !b.writer.Prepare() {
 		return false, nil
 	}

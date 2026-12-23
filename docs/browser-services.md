@@ -351,6 +351,62 @@ starts a new revision lifetime and drops frames queued during codec loading.
 Until `Prepare` succeeds or when `Apply` returns false, retain the normal
 declaration fallback. Skinned models continue to use `PoseFrame`.
 
+### Massive instancing: quantized TRS streams
+
+A batch of tens of thousands of moving instances can use
+`InstanceStreamQuantizedTRS` (kind 3). Each instance is 20 bytes on the wire,
+against 64 for `InstanceStreamTransform` and 80 for `InstanceStreamTransformColor`:
+
+| Field | Encoding |
+| --- | --- |
+| Position | 16 bits per axis, fixed point inside one stream-level cell (origin and step per axis) |
+| Rotation | smallest-three quaternion, 10 bits per component and a 2-bit index |
+| Scale | three float16 values |
+| Color | RGBA, 8 bits per channel |
+
+```go
+frame := scene.InstanceStreamFrame{BatchID: "swarm", Revision: nextRevision}
+err := frame.SetQuantizedTRS([]scene.InstanceTRS{{
+    Position: [3]float32{12, 0.5, -4},
+    Rotation: [4]float32{0, 0.38, 0, 0.92}, // x, y, z, w; normalized for you
+    Scale:    [3]float32{0.3, 0.3, 0.3},
+    Color:    [4]float32{1, 0.5, 0.2, 1},
+}})
+applied, err := writer.Apply(frame)
+```
+
+`SetQuantizedTRS` fits the cell to the positions of that frame, so it follows
+a moving swarm. It rounds each step up, so the largest position never falls off
+the lattice. The error bounds, pinned by `scene/instance_stream_quant_test.go`:
+
+- position: at most half a step per axis (the step is the cell extent divided by
+  65,535, so a 100-metre cell resolves about 0.8 mm);
+- rotation: at most 5e-3 radians (0.29 degrees; random rotations peak near
+  0.19 degrees);
+- scale: at most 2^-11 relative, for magnitudes from 2^-14 to 65,504;
+- color: at most half of 1/255.
+
+Count semantics match `InstanceStreamTransformColor`: each frame replaces the
+count, poses and colors, and a zero count hides the batch. Use it where a
+batch is large and 0.2-degree rotation steps are invisible; keep
+`InstanceStreamTransformColor` for batches that need exact float matrices
+(shear, non-uniform parent scale, exact picking).
+
+On WebGPU with `Props.GPUDriven`, the GPU-driven instancing host keeps the
+packed records in a 24-byte-per-instance buffer (five wire words and a mesh
+index) instead of the 96-byte record, and expands them in WGSL: one `fma` per
+position axis, the quaternion to a matrix, float16 scale and unorm color. The
+cull kernel and the draw shaders read the same expansion, so shadows and
+culling see the same poses. The host picks one record layout per frame from the
+first eligible batch; batches of the other layout take the classic path.
+
+Everywhere else the batch falls back to Kind 0 behaviour on the CPU. WebGL2,
+classic WebGPU draws, picking and batches with a `parentNode` read `transforms`
+and `colors`, which expand the packed words to matrices once per revision.
+`window.__gosx_scene3d_quantized_cpu_expansions` counts those expansions; it
+stays at zero while the GPU host owns the batch. `InstanceBatch` does not
+stream kind 3; build the frames with `SetQuantizedTRS`.
+
 ## Build only the application module
 
 Configure standard Go/WASM packages in `gosx.config.json`:

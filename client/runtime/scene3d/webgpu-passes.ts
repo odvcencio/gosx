@@ -2508,7 +2508,9 @@
       var mesh = meshes[i];
       if (!mesh || mesh.viewCulled) continue;
       if (instancedMeshCount(mesh) <= 0) continue;
-      if (!instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
+      // A quantized stream holds its records packed; the GPU-driven host reads
+      // them directly, and any other path expands them on first read.
+      if (!(mesh._quantizedTRS && !mesh.parentNode) && !instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
       var mat = instancedMeshMaterial(mesh, materials);
       var pass = scenePBRObjectRenderPass(mesh, mat);
       if (pass === "alpha") alpha.push(mesh);
@@ -2524,7 +2526,7 @@
     for (var i = 0; i < meshList.length; i++) {
       var mesh = meshList[i];
       var instanceCount = instancedMeshCount(mesh);
-      var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
+      var transformData: any = (mesh._quantizedTRS && !mesh.parentNode && webGPUGPUDrivenHost(drawState, device).owns(mesh)) || instancedMeshTransformData(drawState, device, mesh, instanceCount);
       if (!transformData) continue;
 
       var geom = getInstancedGeometry(drawState, device, mesh);
@@ -2538,6 +2540,7 @@
       if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
       else wgpuBindInstancedSurfaceGroup(pass, device, drawState.pipeState.selenaSurfaces, mat, surface, drawState.selenaState.frame);
       if (gpuDriven.drawMesh(pass, mesh, meshDepthWrite)) continue;
+      if (transformData === true) { transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount); if (!transformData) continue; }
 
       // Indirect draw via GPU cull (D3: ready cull record → drawIndirect;
       // not-ready / no kernel / capability absent → draw-all).
@@ -2578,6 +2581,14 @@
       var mesh = meshes[i];
       if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled)) continue;
       var count = instancedMeshCount(mesh);
+      if (mesh._quantizedTRS && !mesh.parentNode && mesh._quantizedTRS.bounds) {
+        // Cell AABB padded by the local bounds at the largest scale: no CPU expansion.
+        var qb = mesh._quantizedTRS, lb = instancedLocalBounds(mesh);
+        var reach = Math.max(Math.abs(lb.minX), Math.abs(lb.maxX), Math.abs(lb.minY), Math.abs(lb.maxY), Math.abs(lb.minZ), Math.abs(lb.maxZ)) * 1.7320508075688772 * qb.maxScale;
+        bounds = expandBoundsPoint(bounds, qb.bounds.minX - reach, qb.bounds.minY - reach, qb.bounds.minZ - reach);
+        bounds = expandBoundsPoint(bounds, qb.bounds.maxX + reach, qb.bounds.maxY + reach, qb.bounds.maxZ + reach);
+        continue;
+      }
       var transforms = instancedMeshTransformData(drawState, device, mesh, count);
       if (!transforms) continue;
       bounds = expandInstancedBounds(bounds, mesh, transforms, count);
