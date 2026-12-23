@@ -7958,7 +7958,7 @@
     }
     // The upload finds out which environment images have arrived, so it comes
     // before the frame block that reports them: a still scene has no next frame.
-    function uploadMeshFrame(bundle: any, view: Float32Array, proj: Float32Array, hasMeshes: boolean) {
+    function uploadMeshFrame(bundle: any, view: any, proj: any, hasMeshes: boolean) {
       if (!hasMeshes && !uniforms._uboEnv && !bundle.environment?.ibl && !bundle.environment?.envMap) return;
       gl.useProgram(program);
       uploadSceneFrameTo(uniforms, bundle, view, proj, true);

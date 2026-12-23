@@ -1630,7 +1630,7 @@
     "client/runtime/scene3d/webgl-vao-ubo.ts": "441103de3393c5d1ea4f38c492810ca6536ed85c9985d28c69e9f25f8a78d35c",
     "client/runtime/scene3d/webgl-views.ts": "5f3e941b4fbcdc47cde986cecfd6b873e72ece31bbd018fe4e12ef1760ee6be8",
     "client/runtime/scene3d/webgl-volumetric-fog.ts": "548a1160be9b2cc0eb878db1b1bb79b6cac719caf0933c00ef31df2c2655b296",
-    "client/runtime/scene3d/webgl.ts": "8dd0a2725e731e8da7bbb599d9cb6ded53fd95b6726381a8cccc0babea2d9a0e",
+    "client/runtime/scene3d/webgl.ts": "1740ff1b5e69006ad88989682f7e2c6b0b74cd1aa75c4115c466ea3a6086d822",
     "client/runtime/scene3d/webgpu-atmosphere.ts": "15da0ddf3e34faadd0f78475bad4021da600694840bddf4d190e279ea4251f16",
     "client/runtime/scene3d/webgpu-bloom-bright-shader.ts": "aad3da01af5dcccab7a040fc20cf0adf3c7f24d660bc37ba576994796b312726",
     "client/runtime/scene3d/webgpu-bloom.ts": "32acaf5062969ece685adc2ad52d0d4316a998226b3be3eeaafc6d690f85409b",
