@@ -15,7 +15,7 @@ import (
 
 func TestInstancedCullKernelOnGPU(t *testing.T) {
 	if !gpuRunnerAvailable() {
-		t.Skip("needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
+		skipNoGPU(t, "needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/compute.js" {

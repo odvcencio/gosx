@@ -61,7 +61,7 @@ func TestNativeGPUShaderParity(t *testing.T) {
 	var probe struct{ Reason, Adapter string }
 	browser.eval(t, `nativeGPUProbe()`, &probe)
 	if probe.Reason != "" {
-		t.Skipf("needs a GPU-capable Chrome: %s", probe.Reason)
+		skipNoGPU(t, "needs a GPU-capable Chrome: %s", probe.Reason)
 	}
 	t.Logf("native WebGPU adapter: %s", probe.Adapter)
 

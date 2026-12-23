@@ -15,7 +15,7 @@ var scene3DHiZReference string
 
 func TestGPUDrivenHiZMatchesDepthReference(t *testing.T) {
 	if !gpuRunnerAvailable() {
-		t.Skip("needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
+		skipNoGPU(t, "needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
 	}
 	html := []byte(`<!doctype html><script>window.__gosx_scene3d_api={}</script>
 		<script src="/gosx/bootstrap-feature-scene3d-compute.js"></script>`)

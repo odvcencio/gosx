@@ -1,0 +1,58 @@
+# Tests `make gpu-gate` runs under GOSX_REQUIRE_GPU=1, one per line.
+# `!Name reason` is a GPU-dependent test the gate reviewed and does not run.
+# TestGPUGateListNamesEveryGPUTest fails when a test that needs a GPU is in neither form.
+
+TestGPUGateNamesARealGPUBrowser
+TestBeaconFrameCost
+TestBeaconTowerShadowBand
+TestCrowdFigureCost
+TestCrowdFigurePictures
+TestCrowdFigureTiersMatch
+TestCrowdGPUCullingKeepsTheWebGPUDevice
+TestCrowdStadiumOnTheGPU
+TestDOFGatherOnGPU
+TestDecalsFrameCost
+TestDecalsPaintTheSlopeOnTheGPU
+TestFirstCompleteFrameOnGPU
+TestGPUDrivenHiZMatchesDepthReference
+TestGameStressBenchmark
+TestGameStressSmoke
+TestInstancedCullKernelOnGPU
+TestInstancedShadowFrameCost
+TestInstancedShadowOnTheGPU
+TestLit2DPassRowOrder
+TestLit2DPresentRoundTrip
+TestLit2DUnlitPresentWithClasses
+TestLit2DUnlitSnapEqualsGo
+TestMotionBlurCameraSweepOnTheGPU
+TestMotionBlurFrameCost
+TestMotionBlurMovingObjectOnWebGPU
+TestNativeGPUShaderParity
+TestPostEffectParamsForAMissingEffectOnGPU
+TestPostEffectParamsFrameCostOnGPU
+TestPostEffectParamsMoveTheFocusOnGPU
+TestPostFXChunkLoadsOnlyForScenesThatDeclareIt
+TestSMAAEdgesOnTheGPU
+TestSMAAFrameCost
+TestSMAAMovingLinesOnTheGPU
+TestScene3DLazyPixels
+TestSelenaTextureAnisotropy
+TestShadowFrameCost
+TestShadowParityOnTheGPU
+TestShadowUnitBudgetOnWebGL
+TestSkinnedRigBeyond64JointsOnTheGPU
+TestStandardMaterialShadowOnGPU
+TestTAAInstancedReadbackMatchesTheMotionOnTheGPU
+TestTAAInstancedTrailsAndOffIdentityOnGPU
+TestTerrainOnTheGPU
+TestUV1MapsReadTheSecondUVSetOnTheGPU
+TestWaterFrameOnTheGPU
+TestWaterProbeFramesOnTheGPU
+TestWaterProbeOnTheGPU
+TestWaterRendererLifecycle
+TestWebGLTAAMotionVectorsOnGPU
+TestWebGPUDeviceLossFallsBackWithoutReload
+TestWebGPUTAAReconstructsSubpixelDetail
+TestWebGPUTemporalUpscale
+!TestWaterPixelParitySnapshot driven by the parity comparison script (GOSX_WATER_PARITY_OUT), not by go test
+!TestWaterUnsupportedHonesty forces every GPU API to fail on purpose; it needs no GPU

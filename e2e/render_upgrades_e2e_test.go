@@ -50,7 +50,7 @@ func renderUpgradeBackends() []string {
 func requireRenderGPU(t *testing.T) {
 	t.Helper()
 	if !e2eWindowsRelay() && os.Getenv("GOSX_WATER_E2E_REQUIRE_WEBGPU") != "1" && os.Getenv("GPU_CHROME_ENDPOINT") == "" {
-		t.Skip("needs a GPU-capable Chrome")
+		skipNoGPU(t, "needs a GPU-capable Chrome")
 	}
 }
 
@@ -393,7 +393,7 @@ func TestBeaconFrameCost(t *testing.T) {
 // Node mount tests, because no page API produces a genuine GPU loss.
 func TestWebGPUDeviceLossFallsBackWithoutReload(t *testing.T) {
 	if !e2eWindowsRelay() && os.Getenv("GOSX_WATER_E2E_REQUIRE_WEBGPU") != "1" {
-		t.Skip("needs a real WebGPU adapter")
+		skipNoGPU(t, "needs a real WebGPU adapter")
 	}
 	root := e2eRepoRoot(t)
 	yes, no := true, false

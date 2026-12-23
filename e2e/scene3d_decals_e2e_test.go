@@ -291,7 +291,7 @@ func diffShots(a, b *image.NRGBA, roi image.Rectangle, threshold int) decalDiff 
 
 func decalBackends(t *testing.T) []string {
 	if !waterRequireWebGPU() {
-		t.Skip("needs a real GPU: set GOSX_WATER_E2E_REQUIRE_WEBGPU=1 on a GPU runner (go test -tags e2e -run TestDecals ./e2e)")
+		skipNoGPU(t, "needs a real GPU: set GOSX_WATER_E2E_REQUIRE_WEBGPU=1 on a GPU runner (go test -tags e2e -run TestDecals ./e2e)")
 	}
 	return []string{"webgpu", "webgl2"}
 }

@@ -33,7 +33,7 @@ if (window.GPUAdapter) {
 //	mac-gpu-run <worktree> go test -tags e2e -run CrowdGPUCulling ./e2e
 func TestCrowdGPUCullingKeepsTheWebGPUDevice(t *testing.T) {
 	if !gpuRunnerAvailable() {
-		t.Skip("needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
+		skipNoGPU(t, "needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
 	}
 	base := startStressServer(t)
 	for _, mode := range []struct{ name, query string }{{"frustum", ""}, {"occlusion", "&occlusion=1"}} {

@@ -243,7 +243,7 @@ func partialShare(shots []image.Image) float64 {
 
 func TestMotionBlurMovingObjectOnWebGPU(t *testing.T) {
 	if !waterRequireWebGPU() {
-		t.Skip("needs a real GPU: set GOSX_WATER_E2E_REQUIRE_WEBGPU=1 on a GPU runner (go test -tags e2e -run TestMotionBlur ./e2e)")
+		skipNoGPU(t, "needs a real GPU: set GOSX_WATER_E2E_REQUIRE_WEBGPU=1 on a GPU runner (go test -tags e2e -run TestMotionBlur ./e2e)")
 	}
 	sharpShots := motionBlurShots(t, "webgpu", false, true, 8)
 	blurShots := motionBlurShots(t, "webgpu", true, true, 8)

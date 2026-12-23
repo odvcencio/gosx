@@ -113,7 +113,7 @@ func crowdFigureReady(backend string) string {
 //	mac-gpu-run <worktree> go test -tags e2e -run CrowdFigurePictures -timeout 30m ./e2e
 func TestCrowdFigurePictures(t *testing.T) {
 	if !gpuRunnerAvailable() {
-		t.Skip("needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
+		skipNoGPU(t, "needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
 	}
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
@@ -185,7 +185,7 @@ func median(v []float64) float64 {
 //	mac-gpu-run <worktree> go test -tags e2e -run CrowdFigureCost -timeout 40m ./e2e
 func TestCrowdFigureCost(t *testing.T) {
 	if !gpuRunnerAvailable() {
-		t.Skip("needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
+		skipNoGPU(t, "needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
 	}
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
@@ -281,7 +281,7 @@ func crowdMaskStats(img, empty image.Image) (n int, mean [3]float64) {
 //	gpu-chrome.sh run -- go test -tags e2e -run CrowdFigureTiersMatch -v ./e2e
 func TestCrowdFigureTiersMatch(t *testing.T) {
 	if !gpuRunnerAvailable() {
-		t.Skip("needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
+		skipNoGPU(t, "needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
 	}
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)

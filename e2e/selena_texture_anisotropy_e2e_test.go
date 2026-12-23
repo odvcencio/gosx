@@ -101,7 +101,7 @@ func TestSelenaTextureAnisotropy(t *testing.T) {
 		t.Logf("%s far-stripe contrast (mean row-to-row change, 0 to 255): %.2f", backend, contrast[backend])
 	}
 	if contrast["webgl"] == 0 || contrast["webgpu"] == 0 {
-		t.Skip("needs both backends (a real GPU: GPU_CHROME_ENDPOINT)")
+		skipNoGPU(t, "needs both backends (a real GPU: GPU_CHROME_ENDPOINT)")
 	}
 	if contrast["webgl"] < 3 {
 		t.Fatalf("the WebGL reference shows no stripes (%.2f): the scene is not what the test needs", contrast["webgl"])

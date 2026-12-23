@@ -270,7 +270,7 @@ var crowdViews = []crowdView{
 //	mac-gpu-run <worktree> go test -tags e2e -run CrowdStadium -timeout 20m ./e2e
 func TestCrowdStadiumOnTheGPU(t *testing.T) {
 	if !gpuRunnerAvailable() {
-		t.Skip("needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
+		skipNoGPU(t, "needs a real GPU: use gpu-chrome.sh run -- or mac-gpu-run")
 	}
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)

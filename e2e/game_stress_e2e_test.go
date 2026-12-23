@@ -362,6 +362,7 @@ func summarize(spec stressSpec, raw stressRaw) stressSummary {
 // probes input-to-display latency.
 func runStress(t *testing.T, base string, spec stressSpec) (stressSummary, stressRaw) {
 	t.Helper()
+	requireGPUBrowser(t) // under GOSX_REQUIRE_GPU a SwiftShader fallback is a failure
 	chrome := e2eChromePath(t)
 	timeout := time.Duration(spec.Warmup+spec.Seconds)*time.Second + 4*time.Minute
 	flags := map[string]any{"enable-unsafe-webgpu": true, "ignore-gpu-blocklist": true, "autoplay-policy": "no-user-gesture-required"}

@@ -40,6 +40,7 @@ func lit2DBackends(t *testing.T) []string {
 		}
 		return []string{backend}
 	}
+	requireGPUBrowser(t) // under GOSX_REQUIRE_GPU, no SwiftShader fallback
 	if !gpuRunnerAvailable() {
 		t.Log("lit2d: no GPU runner, so WebGPU is skipped and WebGL2 runs on SwiftShader; use mac-gpu-run for both")
 		return []string{"webgl2"}
