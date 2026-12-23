@@ -1,0 +1,15 @@
+# Accepted incompatible changes to stable packages since the release below.
+#
+# `make test-api` fails on every incompatible change that this file does not
+# list, and on every entry that matches no change. Tiers are in
+# scripts/pkgmap/layers.txt; see docs/STABILITY.md. An entry is three fields
+# separated by single tab characters:
+#
+#   <exact apidiff line><TAB><#pull request or pending><TAB><upgrade note>
+#
+# The gate prints the first field for you. Mention the symbol in backticks in
+# the Unreleased part of CHANGELOG.md too. After a release, set the baseline to
+# the new tag and delete the entries that the gate then calls stale.
+#
+# Baseline: v0.69.1
+- MinGoVersion: value changed from "1.26" to "1.26.0"	pending	gosx.MinGoVersion now reads 1.26.0, the go directive the module needs. Update a string comparison with "1.26".

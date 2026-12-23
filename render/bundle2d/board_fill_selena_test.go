@@ -1,3 +1,5 @@
+//go:build !js
+
 package bundle2d_test
 
 import (

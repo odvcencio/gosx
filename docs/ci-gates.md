@@ -2,16 +2,19 @@
 
 What each check proves, how to run it on your machine, and where it runs. A
 pull request needs the hosted `test` check, which waits for the jobs below.
+A maintainer also starts one more required check, and the branch must be up to
+date with `main`.
 
-A draft pull request runs only the fast jobs (`release-gate`, `go-tests`, `go-desktop-fuzz` and the
-four `js-tests*` jobs). The `test` check fails on purpose for a draft, so it
-reads as red until you mark the pull request ready for review.
+A draft pull request runs only the fast jobs: `release-gate`, `static-analysis`,
+`dependencies`, `api-gate`, `go-tests`, `go-desktop-fuzz`, the four `js-tests*`
+jobs and `shader-validation`. The `test` check fails on purpose for a
+draft, so it reads as red until you mark the pull request ready for review.
 
 ## Hosted jobs and their Make targets
 
 Run a gate locally with `make <target>`. Between them the gates need TinyGo,
-Binaryen, Chrome, Node, `naga`, `glslangValidator`, `jq`, `curl`, `python3` and
-`openssl`. The size gates
+Binaryen, Chrome, Node, `naga`, `glslangValidator`, `danmuji`, OSMesa, `jq`,
+`curl`, `python3` with numpy and `openssl`. The size gates
 (`wasm-size-budget`, `wire-gate`) can also fail on your machine only because
 your Go patch version differs from the one CI uses; compare against the CI
 version before you chase the number. A page's compressed HTML also moves by a
@@ -21,8 +24,13 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 
 | Job (`.github/workflows/ci.yml`) | Make targets | What it proves |
 |---|---|---|
-| `release-gate` | `release-gate` | Release metadata, tag ancestry, the perf-budget wrapper and the module-zip smoke test are consistent. |
-| `go-tests` | `fmt-check`, `lint-deterministic`, `verify-danmuji`, `test-ci-partitions`, `test-unit`, `test-telemetry`, `test-island-aot`, `test-wasmgen`, `test-editor` | Formatting; deterministic packages use no non-deterministic APIs; generated Danmuji tests are fresh; every package is in a test partition; the unit tests, including the package map freshness test; telemetry; AOT islands; wasm generation; the `editor` module. |
+| `release-gate` | `release-gate` | Release metadata, tag ancestry, the perf-budget wrapper and the module-zip smoke test are consistent. No tracked file is build output, a plan, a report, notes or raw evidence by name; none is over 1 MB and no name is new at the top of the repository without a line in `scripts/repo-hygiene-allowlist.txt`. New lines there are shown as warnings for the reviewer. Every workflow pins its actions and images. |
+| `static-analysis` | `test-static` | No staticcheck finding (SA, S1, U1000) in any Go module beyond `scripts/staticgate/baseline.txt`, and the baseline does not grow. Every package and its tests type-check for js/wasm and Windows. |
+| `dependencies` | `test-deps` | Every Go module is tidy and verified and replaces only modules of this repository. Each direct or tool dependency has a written reason in `scripts/depgate/dependencies.txt`. The change adds no known vulnerability on linux/amd64, js/wasm, windows/amd64 or darwin/arm64. |
+| `api-gate` | `test-api` | Every break of the exported Go API since the last release that the gate can see, on Linux and js/wasm builds, is written down as its package tier requires. It does not see declarations built only for other platforms. Needs full history and tags. See [STABILITY.md](STABILITY.md). |
+| `commits-build` | `test-pr-gates`, `check-commits-build` | Each commit of a pull request builds on Linux, and `go vet` passes on the packages it changes and the packages that import them, nested modules included. A change to TypeScript or the bundle builder still builds the browser bundles. A failure that the parent commit already has does not count. |
+| `prove-fix` | `prove-fix` (the job runs `scripts/provefix` with the pull request's title and labels) | For a title that says it is a fix (`fix`, `fixes`, `fixed`, `fixing`, `bugfix`, `bug fix`, `hotfix`), a test fails on the base commit and passes with the change, unless a maintainer added the label `no-regression-test`. |
+| `go-tests` | `fmt-check`, `lint-deterministic`, `verify-danmuji`, `test-ci-partitions`, `test-unit`, `test-telemetry`, `test-island-aot`, `test-wasmgen`, `test-editor` | Formatting; deterministic packages use no non-deterministic APIs; generated Danmuji tests are fresh; every package is in a test partition; the Scene3D v1 corpus contract; the unit tests, including the package map freshness test; telemetry; AOT islands; wasm generation; the `editor` module. |
 | `go-desktop-fuzz` | `test-fuzz-smoke`, `test-desktop` | Short fuzz runs; Windows desktop tests and cross-compile; the Azure Artifact Signing fake-tool test. |
 | `go-nested-modules` | `test-nested-modules` | Every nested Go module (each `go.mod` below the root, found from the tree) passes `go vet` and `go test`. A module with no packages is skipped. |
 | `desktop-macos` | none (runs `go test` natively on macOS runners) | The macOS desktop backend works on arm64 and amd64. |
@@ -31,21 +39,92 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `go-cli-tests`, `-b`, `-c` | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. |
 | `go-runtime-without-bundles` (pushes only) | `test-without-bundles` | The tests that read runtime output pass in a copy of the tree with the committed bundles deleted, so they read built output only. |
 | `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b` | `test-js`, `test-js-node NODE_TEST_GROUP=...`, `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. |
-| `shader-validation` | `test-shaders` | Every test that uses `naga` or `glslangValidator` runs with both installed. The other jobs lack them, so there those shader checks skip or pass unchecked. |
-| `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
-| `wire-gates` | `wire-gate` | The wire-size budgets for pages and runtime chunks. |
+| `shader-validation` | `test-shaders`, `test-temporal-metrics` | With `naga` and `glslangValidator` installed, it runs the Node tests that name either one, and the Go tests with `Naga` in their name. The other jobs lack the tools, so there those checks skip or pass unchecked. It also tests the temporal reference image metrics. |
+| `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package of the root module builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
+| `wire-gates` | `wire-gate` (and `node perf/memory/run.mts --software`) | The wire-size budgets for pages and runtime chunks, and the page memory limits over repeated mounts. |
 | `scene3d-v1-browser-renderer-proof`, `scene3d-v1-adapter-proof` | none (inline steps) | The Scene3D v1 contract in [scene3d-v1-support.md](scene3d-v1-support.md) holds in a real browser renderer and in the adapters. |
-| `browser-tests`, `-b`, `-c` (pushes only) | `test-e2e E2E_SHARD=0\|1\|2`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
+| `browser-tests`, `-b`, `-c` (ready pull requests that touch browser paths, and pushes) | `test-e2e E2E_SHARD=0\|1\|2`, `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. |
 | `water-webgpu-certification` | none (runs `go test -tags e2e -run TestWater ./e2e`) | Water renders on a hardware WebGPU runner. Runs only when the repository sets `WATER_WEBGPU_RUNNER`. |
-| `test` | none | The aggregate that branch protection requires. It passes only when every job above passed. |
+| `test` | none | The aggregate that branch protection requires. It passes when every job above has passed, or was skipped because it does not apply to the change. |
 
 ## Other workflows
 
 | Workflow | When it runs | What it proves |
 |---|---|---|
-| `corpus.yml` | Pull requests | The public consumer games still build and pass against this checkout. See `scripts/corpus/README.md`. |
+| `pull-request.yml` | Every pull request, and when its title, text or labels change | The template is filled in (check `description`). A red check does not block a merge until the repository requires it. |
+| `corpus.yml` | Pull requests that change Go or client files, or by hand | The public consumer games still build and pass against this checkout. See `scripts/corpus/README.md`. |
 | `determinism-arm64.yml` | When a deterministic package changes | The deterministic packages give the same results on arm64. |
+| `windows-scene-parity.yml` | Pushes to `main` that touch rendering, desktop or client paths, or by hand | The Scene3D pictures match on a Windows GPU host. |
 | `release-governed.yml` | Manual (`ferrous-wheel run scripts/release.fw`) | Builds and publishes a release tag and release assets. A new tag needs a passing `ci` run on its commit and a passing newest `determinism-arm64` run on `main` (`scripts/check-release-ci.sh`). Fresh docs performance receipt verification is opt-in (`require_fresh_receipt`). |
+
+## Limits of the pull request checks
+
+**`static-analysis`**
+
+- It does not analyze files behind the tags `race`, `ignore`, `forcedred`,
+  `gosx_devinspector`, `water_smoke`, `docs_tutorial`, `chrome` and
+  `scene_webview`. TinyGo and browser runtime tags are applied only to
+  `client/wasm` and what it imports, and the Go type checker reads them, not
+  TinyGo.
+- `//lint:file-ignore` is refused. Only the files in
+  `scripts/staticgate/generated.txt` may carry a "Code generated" line or a
+  `//line` directive.
+- After you rename a folder, commit or stage the move, then run
+  `make test-static-update`. If the package holds a deprecated function, its
+  accepted uses count as new.
+- A helper with a TinyGo variant that only a test calls is reported as unused.
+  Put `//lint:ignore U1000 <reason>` on it.
+- An upgrade of staticcheck can add a function that it leaves without a caller
+  to the baseline. A compile error does not say which system it came from.
+
+**`dependencies`**
+
+- A failure that says `this change is not at fault` means that the network, the
+  machine or the scanner failed. Run the job again.
+- It does not scan npm packages, test files, build tags other than the browser
+  runtimes', or linux/arm64, darwin/amd64 and windows/arm64.
+- Known vulnerabilities in the standard library do not fail it.
+  `go run ./scripts/depgate -scheduled` reports them.
+- An old finding stays old in its own folder or after a folder move. Splitting or
+  merging modules shows it as new, and a move also excuses the same finding in
+  another new module.
+
+**`commits-build`**
+
+- It uses the default build tags on Linux. Code that only js/wasm, Windows, macOS
+  or `-tags e2e` compiles is not checked for each commit, and neither is a test
+  that is two or more imports away from the change.
+- Over 20 commits, it checks the newest 20 and names the others in a warning.
+
+**`prove-fix`**
+
+- A change to documentation, comments, CI files, tools or tests only passes
+  without a proof.
+- A Go test that was red and now passes counts even if the change does not edit
+  it. A Node test counts only if the change edits its file. A test that only fails
+  to build on the base is no proof.
+- A new JavaScript helper reached through `import * as` can look like a proof, so
+  the reviewer checks it.
+- Browser tests run only when nothing else proves the fix, for at most 5 minutes.
+  A test that hangs on the base costs up to 4 minutes, and the job stops at 30.
+
+**`description`**
+
+- It checks that the text is filled in, not that it is true. A reason of several
+  lines counts once for each line, so it can explain that many boxes.
+- It reads code blocks, code spans, comments and `<pre>` as GitHub does. It reads
+  other HTML blocks, such as `<div>`, as Markdown, and HTML that shows nothing on
+  the page, such as `<br>`, as text.
+- Only `dependabot[bot]` skips it.
+
+**Files and workflows** (in `release-gate` and `go-tests`)
+
+- The repository check reads names and sizes only. An evidence file under a new
+  name inside an existing folder can pass, and the total size of a change is left
+  to the reviewer.
+- The workflow rules do not read the Dockerfile of a local docker action or the
+  images that a `run:` script pulls. They have no network, so they cannot tell
+  whether a pinned commit is the release its comment names.
 
 ## What a green `test` check does not prove
 
@@ -61,8 +140,10 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 
 ## Running everything locally
 
-`make ci` runs every Make target in the table above except `test-unit` and
-`test-race-pr`, which are subsets of `test` and `test-race`. It does not run
+`make ci` runs every Make target in the table above except `test-unit`,
+`test-race-pr` and `test-without-bundles`, `test-race-cli`, `prove-fix` and
+`check-commits-build`. The first two are subsets of `test` and `test-race`, and
+the last two judge a pull request. It does not run
 the native macOS desktop job, the Scene3D v1 proofs, the water WebGPU
 certification or the docs tutorial end-to-end test. It runs the
 unsharded forms: `test` covers the CLI tests, and one `test-e2e` and one

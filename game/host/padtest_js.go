@@ -43,8 +43,6 @@ type padTestPage struct {
 	funcs   []js.Func
 }
 
-var padTestActive *padTestPage
-
 // connectPadTest reads the page URL. Without the query field it does nothing.
 // With it, it installs the test source in the GamepadReader first (from then
 // on the reader never reads the navigator) and connects to the loopback server
@@ -72,7 +70,6 @@ func connectPadTest() {
 	src := NewPadTestSource()
 	p := &padTestPage{src: src}
 	padHook.Store(&padHooks{source: src, begin: func() { src.BeginFrame() }, end: p.endFrame})
-	padTestActive = p
 	if workerClock().Truthy() || !js.Global().Get("document").Truthy() {
 		p.teardown("failed", "the pad test adapter runs on the main thread only; it refuses an engine worker")
 		return
