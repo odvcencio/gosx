@@ -1345,7 +1345,19 @@
     if (!state) return 0;
     const generation = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0))) + 1;
     state._modelHydrationGeneration = generation;
+    sceneReleaseCrowdWaiters(state, false);
     return generation;
+  }
+
+  // The renderer keeps the pose palette of a crowd, and a cached or small file
+  // can be ready before the renderer is. Such a model waits, because without a
+  // palette its instances become separate figures without their own colours.
+  // Later models need not wait once the renderer exists (done).
+  function sceneReleaseCrowdWaiters(state: any, done: boolean) {
+    const waiting = state._crowdWaiters;
+    if (!waiting) return;
+    state._crowdWaiters = done ? null : [];
+    for (const go of waiting) go();
   }
 
   function publishSceneModelAssetStatus(mount: any, status: any, asset: any, cached: any, error: any, meta?: any) {

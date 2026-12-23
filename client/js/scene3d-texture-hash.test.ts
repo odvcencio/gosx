@@ -568,7 +568,7 @@ test("rigid declarations omit pose metadata while explicit empty clips retain bi
 });
 
 
-test("default opaque instanced batch reaches crowd staging with its resolved material override", async () => {
+function crowdStageFixture() {
   const api = runtime();
   vm.runInContext(ts.transpileModule(readSceneMountWebGLSource(), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, api);
   const batch = api.normalizeSceneInstancedGLBMeshEntry({id:'mite',src:'/mite.glb',blendMode:'opaque',instances:[{id:'10000',animation:'Idle',animationTime:.3,animationLoop:true}]}, 0, null);
@@ -589,15 +589,50 @@ test("default opaque instanced batch reaches crowd staging with its resolved mat
   vm.runInContext(transpileScene3DSource("../runtime/scene3d/model-looks.ts"), api);
   api.sceneModelHydrationIsCurrent=()=>true;
   api.ensureAnimationFeatureLoaded=async()=>({buildCrowdAtlas:()=>atlas,crowdPoseRows:()=>new Float32Array([1,2,.3])});
-  const state={_crowdWebGLRequested:true,_crowdRenderer:{prepareCrowdAtlas:()=>prepares++}};
+  return { api, model, atlas, asset, shared, renderer: { prepareCrowdAtlas: () => prepares++ }, prepares: () => prepares };
+}
+
+test("default opaque instanced batch reaches crowd staging with its resolved material override", async () => {
+  const { api, model, atlas, asset, shared, renderer, prepares } = crowdStageFixture();
+  const state={_crowdWebGLRequested:true,_crowdRenderer:renderer};
   const result=await api.sceneModelHydrationAPI().stage(state,model,0,1);
   assert.equal(result.ok,true, result.error);
-  assert.equal(prepares,1);
+  assert.equal(prepares(),1);
   assert.equal(result.staged.objects[0]._crowdSkin.atlas,atlas);
   assert.equal(result.staged.objects[0].vertices,shared);
   assert.equal(result.staged.modelSkins.length,0);
   assert.equal(api.sceneCrowdPrimitiveMaterialEligible(asset.objects[0],{materialOverride:{opacity:.5}}),false);
   assert.equal(api.sceneCrowdPrimitiveMaterialEligible(asset.objects[0],{materialOverride:{materialKind:'custom'}}),false);
+});
+
+test("a crowd whose file is ready before the renderer waits for it and still draws as a crowd", async () => {
+  const { api, model, atlas, renderer, prepares } = crowdStageFixture();
+  const state: any = { _crowdWebGLRequested: true, _crowdWaiters: [] };
+  let settled = false;
+  const staging = api.sceneModelHydrationAPI().stage(state, model, 0, 1).then((result: any) => { settled = true; return result; });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(settled, false, "staging waits for the renderer");
+  state._crowdRenderer = renderer;
+  api.sceneReleaseCrowdWaiters(state, true);
+  const result = await staging;
+  assert.equal(result.ok, true, result.error);
+  assert.equal(prepares(), 1);
+  assert.equal(result.staged.objects[0]._crowdSkin.atlas, atlas);
+  assert.equal(state._crowdWaiters, null, "later crowds do not wait");
+});
+
+test("a crowd that waits for the renderer gives up when the scene is replaced or closed", async () => {
+  const { api, model, prepares } = crowdStageFixture();
+  const state: any = { _crowdWebGLRequested: true, _crowdWaiters: [], _modelHydrationGeneration: 1 };
+  api.sceneModelHydrationIsCurrent = (meta: any) => meta.generation === state._modelHydrationGeneration;
+  const staging = api.sceneModelHydrationAPI().stage(state, model, 0, 1);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  api.invalidateSceneModelHydration(state);
+  const result = await staging;
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.staged.objects.length, 0);
+  assert.equal(prepares(), 0);
+  assert.deepEqual([...state._crowdWaiters], [], "the next generation can wait again");
 });
 
 test("CSS hot schemas match uncached hashing across replacements and in-place changes", () => {
