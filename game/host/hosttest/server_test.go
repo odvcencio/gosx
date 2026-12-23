@@ -337,10 +337,16 @@ func TestClosedConnectionFailsPendingAndLaterOperations(t *testing.T) {
 	if err := srv.WaitReady(ctx); err != nil {
 		t.Errorf("WaitReady after a ready page was lost: %v", err)
 	}
-	// Single use: no new page connects.
+	// Single use: no new page connects. A page that dials before the listener
+	// has closed is told why, and is closed for good.
 	if c, _, err := websocket.DefaultDialer.Dial(host.PadTestWebSocketURL(srv.port), nil); err == nil {
-		c.Close()
-		t.Error("a second page connected after the first was lost")
+		defer c.Close()
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, _, err := c.ReadMessage()
+		var ce *websocket.CloseError
+		if !errors.As(err, &ce) || ce.Code != websocket.ClosePolicyViolation || ce.Text != "server finished" {
+			t.Errorf("a second page after the first was lost read %v, want close 1008 \"server finished\"", err)
+		}
 	}
 }
 
