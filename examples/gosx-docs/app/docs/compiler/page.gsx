@@ -39,7 +39,7 @@ func Page() Node {
 		<CodeBlock lang="gosx" source={data.strictSample} />
 		<CodeBlock lang="gosx" source={data.legacySample} />
 		<p>
-			The two spellings lower into the same component and node representation. Existing legacy source remains valid, but new code should declare
+			The two spellings lower into the same component and node representation. Legacy source with one return remains valid, but new code should declare
 			<span class="inline-code">component Name(props: Type)</span>
 			instead. Strict callers use named fields checked against the Go props type. A legacy caller may pass one typed spread source, which the renderer checks at that boundary.
 		</p>

@@ -45,7 +45,7 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | Dependencies | `make test-deps` | Every pull request (job `dependencies`): checks dependencies, including known vulnerabilities. |
 | Proof of a fix | `make prove-fix BASE=origin/main` | Ready for review (job `prove-fix`), when the title says it is a fix: a test must fail on the base commit and pass with the fix. |
 | Every commit builds | `make check-commits-build BASE=origin/main` | Ready for review (job `commits-build`). |
-| Pull request gate tests | `make test-pr-gates` | Changes to `scripts/provefix`, `scripts/prtext` or `scripts/check-commits-build.sh`. |
+| Pull request gate tests | `make test-pr-gates` | Ready for review (job `commits-build`). Run it when you change `scripts/provefix`, `scripts/prtext` or `scripts/check-commits-build.sh`. |
 | Pull request text | `make check-pr-text BODY=<file with your text>` | Every pull request (check `description`): each template section and box is filled in. |
 | Race tests | `make test-race-pr` | Ready for review. |
 | `gosx` command tests | `make test-cli CLI_SHARD=0`, then `1` and `2` | Ready for review. Needs TinyGo. |
@@ -58,11 +58,11 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | Other Node tests | `make test-js-node NODE_TEST_GROUP=other` | The same paths. |
 | 3D Node tests | `make test-js-node NODE_TEST_GROUP=scene3d`, then `scene3d-b` and `scene3d-c`; `node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts` | `scene`, the Scene3D runtime, `engine`, `assetpipe`, `vessel`, `motion`, `physics`. |
 | Shaders | `make test-shaders` | The same 3D paths. Needs naga and glslangValidator. |
-| WebAssembly | `make build-wasm-all test-wasm test-wasm-islands test-telemetry-wasm` | Ready: `client/wasm`, `client/vm`, `ir`, `island`, `cmd/gosx`, `game`, `crdt`, `hub`, `netplay`, `motion`, `physics`, `det`. |
+| WebAssembly | `make build-wasm-all test-wasm test-wasm-islands test-telemetry-wasm` | Ready: `client/wasm`, `client/vm`, `client/runtime/wasm`, `client/js/*parity*`, `ir`, `island`, `cmd/gosx`, `game`, `crdt`, `hub`, `netplay`, `motion`, `physics`, `det`, `vessel`. |
 | Same results on every target | `make test-motion-parity test-physics-parity test-vm-parity` | The same WebAssembly paths. |
 | WebAssembly size and heap | `make wasm-size-budget wasm-heap-gate` | The same WebAssembly paths. Needs TinyGo. |
 | Production water page | `make test-water-prod` | The same WebAssembly paths. |
-| Network budgets | `make wire-gate` | Ready: browser runtime, WebAssembly, `route`, `router`, `session`, `auth`, `scene`, `examples`. Needs TinyGo and Binaryen. |
+| Network budgets | `make wire-gate` | Ready: browser runtime, WebAssembly, `route`, `router`, `server`, `session`, `auth`, `form`, `scene`, `examples`. Needs TinyGo and Binaryen. |
 | Browser tests | `GOSX_REQUIRE_CHROME=1 make test-e2e E2E_SHARD=0`, then `1` to `4` | Ready: the Scene3D and host runtimes, the bundle builder, `scene`, `e2e`, `island`, `hydrate`. Needs Chrome and TinyGo; without the variable a missing Chrome is a skip. |
 | Perf driver and budgets | `make test-perf-browser perf-budget-ci` | The same paths. Needs Chrome. |
 | Page memory probe | `node --test perf/memory/*.test.mts` | With network budgets. CI also runs `perf/memory/run.mts` with a pinned Chromium. |

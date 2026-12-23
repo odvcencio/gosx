@@ -14,7 +14,7 @@ import (
 func TestCompiledPagesMatchOnUnsupportedExpressions(t *testing.T) {
 	handler := fixtureHandler(t)
 	for _, env := range []string{"development", "production"} {
-		for _, path := range []string{"/exprblank", "/exprhelper", "/exprupper", "/exprslice"} {
+		for _, path := range []string{"/exprblank", "/exprhelper", "/exprupper", "/exprslice", "/exprimport"} {
 			t.Run(env+path, func(t *testing.T) {
 				t.Setenv("GOSX_ENV", env)
 				serve := func(mode string) (int, string) {

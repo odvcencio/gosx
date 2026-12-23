@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         A small reproduction is the fastest path to a fix. For a picture that draws wrong, use the rendering report instead.
-        For a security problem, do not open an issue: follow SECURITY.md.
+        For a security problem, do not use this form: follow SECURITY.md.
 
   - type: dropdown
     id: area

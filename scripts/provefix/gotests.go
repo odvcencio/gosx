@@ -79,6 +79,10 @@ type goPackage struct {
 
 func (p *goPackage) browser() bool { return slices.Contains(p.tags, "e2e") }
 
+// tinygo reports whether only TinyGo is meant to build these tests. The gate has
+// only the standard compiler, so here a pass can show a fix and a failure shows nothing.
+func (p *goPackage) tinygo() bool { return slices.Contains(p.tags, "tinygo") }
+
 func (p *goPackage) label(name string) string { return testLabel(p.rel, name) }
 
 func testLabel(dir, name string) string {
@@ -95,6 +99,7 @@ func target(dir, name string, preferJS bool) (js bool, tags []string, ok bool) {
 	if err != nil {
 		return false, nil, false
 	}
+	tinygo := false
 	for _, line := range strings.Split(string(src), "\n") {
 		if !constraint.IsGoBuild(line) {
 			continue
@@ -105,6 +110,8 @@ func target(dir, name string, preferJS bool) (js bool, tags []string, ok bool) {
 		}
 		expr.Eval(func(tag string) bool {
 			switch tag {
+			case "tinygo":
+				tinygo = true
 			case "race", "cgo", "ignore", "js", "wasm", "unix", "windows", "darwin", "linux", "amd64", "arm64":
 			default:
 				tags = append(tags, tag)
@@ -114,7 +121,11 @@ func target(dir, name string, preferJS bool) (js bool, tags []string, ok bool) {
 	}
 	native, wasm := build.Default, build.Default
 	wasm.GOOS, wasm.GOARCH, wasm.CgoEnabled = "js", "wasm", false
-	for _, set := range [][]string{nil, tags} { // first without tags, as most files build
+	sets := [][]string{nil, tags} // first without tags, as most files build
+	if tinygo {
+		sets = append(sets, append(slices.Clone(tags), "tinygo"))
+	}
+	for _, set := range sets {
 		native.BuildTags, wasm.BuildTags = set, set
 		onNative, _ := native.MatchFile(dir, name)
 		onJS, _ := wasm.MatchFile(dir, name)
