@@ -889,6 +889,7 @@ func TestAggregateDomainSkips(t *testing.T) {
 		{"go-desktop-fuzz", []string{"DESKTOP", "FUZZ"}}, {"desktop-macos", []string{"DESKTOP"}},
 		{"js-tests", []string{"JS_CLIENT"}}, {"js-tests-b", []string{"JS_CLIENT"}},
 		{"js-tests-scene3d", []string{"SCENE3D"}}, {"js-tests-scene3d-b", []string{"SCENE3D"}},
+		{"js-tests-scene3d-c", []string{"SCENE3D"}},
 		{"scene3d-v1-browser-renderer-proof", []string{"SCENE3D"}}, {"scene3d-v1-adapter-proof", []string{"SCENE3D"}},
 		{"wasm-tests", []string{"WASM"}}, {"wire-gates", []string{"JS_CLIENT", "WASM", "BROWSER"}},
 		{"go-nested-modules", []string{"NESTED_MODS"}},
@@ -1445,6 +1446,21 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		{
 			name:   "aggregate drops js-tests-scene3d-b",
 			mutate: removeAggregateSlot("js-tests-scene3d-b", "JS_TESTS_SCENE3D_B_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
+			name:   "js-tests-scene3d-c repeats the second scene3d group",
+			mutate: replaceJobOnce("js-tests-scene3d-c", "NODE_TEST_GROUP=scene3d-c", "NODE_TEST_GROUP=scene3d-b"),
+			want:   "js-tests-scene3d-c job shard step.run",
+		},
+		{
+			name:   "js-tests-scene3d-c job removed",
+			mutate: removeJobAndSlot("js-tests-scene3d-c", "JS_TESTS_SCENE3D_C_RESULT"),
+			want:   "js-tests-scene3d-c job is missing",
+		},
+		{
+			name:   "aggregate drops js-tests-scene3d-c",
+			mutate: removeAggregateSlot("js-tests-scene3d-c", "JS_TESTS_SCENE3D_C_RESULT"),
 			want:   "aggregate test job.needs",
 		},
 		{

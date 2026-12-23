@@ -700,7 +700,6 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99},
 	"TestScene3DObjectBatchPixels":            0, // 33s
 	"TestScene3DVisBufferShadowPixels":        0, // 18s
 	"TestScene3DSWRasterPixels":               0, // 14s
-	"TestScene3DRadianceCascadesLampPixels":   0, // 14s
 
 	"TestDocsGalleryInitializesPageOwnedDemoScripts":      1, // 340s with the docs build
 	"TestScene3DFoliagePixelsOnWebGPU":                    1, // 144s
@@ -709,8 +708,6 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99},
 	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 1, // 87s
 	"TestDocsSiteServes":                                  1, // 71s
 	"TestScene3DPostSettingsLive":                         1, // 24s on a development host
-	"TestScene3DXRSkyPixels":                              1, // 21s
-	"TestScene3DMirrorGlassPixels":                        1, // 16s
 	"TestDocsHomeSceneCanvasesStayBounded":                1, // 12s after it
 	"TestScene3DOutputSettings":                           1, // 55s on a development host
 	"TestScene3DOutputShadowCadence":                      1, // 23s on a development host
@@ -727,11 +724,11 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99},
 	"TestScene3DInstancedShadowFacePixels":                 2, // 74s
 	"TestScene3DGPUDrivenPixels":                           2, // 49s
 	"TestScene3DXRStereoPixels":                            2, // 20s
-	"TestScene3DSelenaPostChainHighlightPixels":            2, // 15s
-	"TestScene3DVisBufferMeshPixels":                       2, // 14s
 
 	"TestProductionBuildHydratesIslandsAcrossFiles": 3, // 136s
 	"TestScene3DLazyPixels":                         3, // 105s
+	"TestScene3DLightSettings":                      3, // 108s
+	"TestScene3DValueSettings":                      3, // 113s on a development host
 	"TestScene3DLazyFeaturesOnWebGPU":               3, // 77s
 	"TestScene3DShadowsMatchAfterLiveUpdate":        3, // 74s
 	"TestScene3DWaterWakesRoundedPool":              3, // 35s
@@ -743,18 +740,20 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99},
 	"TestScene3DSelenaParticlesOnlyPixels":          3, // 5s
 	"TestScene3DGPUDrivenControllerOnDevice":        3, // 2s
 
-	// Shard 4 holds the tests with a page load per setting. The hash sends it
-	// about one other test in a hundred.
-	"TestScene3DShadowSettings":     4, // 318s
-	"TestScene3DValueSettings":      4, // 113s on a development host
-	"TestScene3DEffectSettings":     4, // 111s
-	"TestScene3DLightSettings":      4, // 108s
-	"TestScene3DPostSettings":       4, // 115s on a development host
-	"TestScene3DWarmupCounts":       4, // 324s on a development host
-	"TestScene3DPipelineIDBCache":   4, // 48s on a development host
-	"TestScene3DWarmupDecalPools":   4, // 10s on a development host
-	"TestScene3DPipelineWarmup":     4, // 10s on a development host
-	"TestScene3DWarmupDecalColours": 4, // 10s on a development host
+	// The hash sends shard 4 about one other test in a hundred.
+	"TestScene3DShadowSettings":                 4, // 318s
+	"TestScene3DEffectSettings":                 4, // 111s
+	"TestScene3DPostSettings":                   4, // 115s on a development host
+	"TestScene3DWarmupCounts":                   4, // 170s on a development host
+	"TestScene3DPipelineIDBCache":               4, // 48s on a development host
+	"TestScene3DRadianceCascadesLampPixels":     4, // 14s
+	"TestScene3DXRSkyPixels":                    4, // 21s
+	"TestScene3DMirrorGlassPixels":              4, // 16s
+	"TestScene3DVisBufferMeshPixels":            4, // 14s
+	"TestScene3DSelenaPostChainHighlightPixels": 4, // 15s
+	"TestScene3DWarmupDecalPools":               4, // 10s on a development host
+	"TestScene3DPipelineWarmup":                 4, // 10s on a development host
+	"TestScene3DWarmupDecalColours":             4, // 10s on a development host
 }}
 
 const (

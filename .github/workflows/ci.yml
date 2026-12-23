@@ -851,10 +851,11 @@ jobs:
         run: make test-js-node NODE_TEST_GROUP=other
 
   # The combined non-runtime lane exceeded 10 minutes on two hosted runs, and
-  # the single renderer lane did too, so the renderer contracts run in two
-  # required lanes split by file name (NODE_TEST_GROUP=scene3d takes
-  # scene3d-[a-o]*, scene3d-b takes every other scene3d-* file). Both lanes
-  # also run on drafts that change Scene3D paths.
+  # the single renderer lane and its second half did too, so the renderer
+  # contracts run in three required lanes split by file name
+  # (NODE_TEST_GROUP=scene3d takes scene3d-[a-k]*, scene3d-b takes
+  # scene3d-[l-s]*, scene3d-c takes every other scene3d-* file). The lanes also
+  # run on drafts that change Scene3D paths.
   js-tests-scene3d:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
@@ -904,6 +905,40 @@ jobs:
         with:
           node-version: '22.23.4'
 
+      - name: Set up Go for typed scene fixtures
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install CPU rasterizer for TAA shader regression
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libosmesa6
+
+      - name: Install runtime test dependencies
+        run: cd client/runtime && npm ci
+
+      - name: Studio and browser benchmark tests
+        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts
+
+      - name: Scene3D renderer contract tests (second third)
+        run: make test-js-node NODE_TEST_GROUP=scene3d-b
+
+  js-tests-scene3d-c:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.4'
+
       # scene3d-transmission.test.ts runs `go run ./scene/testdata/volume-command`
       # with a 60 s limit. Without this step the runner's own Go fetches the
       # go.mod toolchain and every module inside that limit.
@@ -923,11 +958,8 @@ jobs:
       - name: Install runtime test dependencies
         run: cd client/runtime && npm ci
 
-      - name: Studio and browser benchmark tests
-        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts
-
-      - name: Scene3D renderer contract tests (second half)
-        run: make test-js-node NODE_TEST_GROUP=scene3d-b
+      - name: Scene3D renderer contract tests (last third)
+        run: make test-js-node NODE_TEST_GROUP=scene3d-c
 
   # shader-validation: the tests that check shader source with naga or
   # glslangValidator (make test-shaders). js-tests and go-tests run the same
@@ -1512,6 +1544,7 @@ jobs:
       - js-tests-b
       - js-tests-scene3d
       - js-tests-scene3d-b
+      - js-tests-scene3d-c
       - shader-validation
       - wire-gates
       - wasm-tests
@@ -1551,6 +1584,7 @@ jobs:
           JS_TESTS_B_RESULT: ${{ needs.js-tests-b.result }}
           JS_TESTS_SCENE3D_RESULT: ${{ needs.js-tests-scene3d.result }}
           JS_TESTS_SCENE3D_B_RESULT: ${{ needs.js-tests-scene3d-b.result }}
+          JS_TESTS_SCENE3D_C_RESULT: ${{ needs.js-tests-scene3d-c.result }}
           SHADER_VALIDATION_RESULT: ${{ needs.shader-validation.result }}
           WIRE_GATES_RESULT: ${{ needs.wire-gates.result }}
           WASM_TESTS_RESULT: ${{ needs.wasm-tests.result }}
@@ -1602,6 +1636,7 @@ jobs:
             "js-tests-b=$JS_TESTS_B_RESULT" \
             "js-tests-scene3d=$JS_TESTS_SCENE3D_RESULT" \
             "js-tests-scene3d-b=$JS_TESTS_SCENE3D_B_RESULT" \
+            "js-tests-scene3d-c=$JS_TESTS_SCENE3D_C_RESULT" \
             "shader-validation=$SHADER_VALIDATION_RESULT" \
             "wire-gates=$WIRE_GATES_RESULT" \
             "wasm-tests=$WASM_TESTS_RESULT" \
@@ -1623,7 +1658,7 @@ jobs:
                     go-desktop-fuzz) [ "$DESKTOP" = false ] && [ "$FUZZ" = false ] && continue ;;
                     water-webgpu-certification) continue ;;
                     js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
-                    js-tests-scene3d|js-tests-scene3d-b|shader-validation|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
+                    js-tests-scene3d|js-tests-scene3d-b|js-tests-scene3d-c|shader-validation|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
                     wasm-tests) [ "$WASM" = false ] && continue ;;
                     wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
                     browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|browser-tests-e) [ "$BROWSER_E2E" = false ] && continue ;;

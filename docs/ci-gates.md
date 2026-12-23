@@ -6,7 +6,7 @@ A maintainer also starts one more required check, and the branch must be up to
 date with `main`.
 
 A draft pull request runs only the fast jobs: `release-gate`, `static-analysis`,
-`dependencies`, `api-gate`, `go-tests`, `go-desktop-fuzz`, the four `js-tests*`
+`dependencies`, `api-gate`, `go-tests`, `go-desktop-fuzz`, the five `js-tests*`
 jobs and `shader-validation`. The `test` check fails on purpose for a
 draft, so it reads as red until you mark the pull request ready for review.
 
@@ -38,7 +38,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `go-race-cli` (pushes only) | `test-race-cli CLI_SHARD=0\|1\|2` | The `gosx` CLI tests under the race detector, in the same three shards. `test-race` leaves `cmd/gosx` to this job. |
 | `go-cli-tests`, `-b`, `-c` | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. |
 | `go-runtime-without-bundles` (pushes only) | `test-without-bundles` | The tests that read runtime output pass in a copy of the tree with the committed bundles deleted, so they read built output only. |
-| `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b` | `test-js`, `test-js-node NODE_TEST_GROUP=...`, `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. |
+| `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b`, `js-tests-scene3d-c` | `test-js`, `test-js-node NODE_TEST_GROUP=...`, `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. |
 | `shader-validation` | `test-shaders`, `test-temporal-metrics` | With `naga` and `glslangValidator` installed, it runs the Node tests that name either one, and the Go tests with `Naga` in their name. The other jobs lack the tools, so there those checks skip or pass unchecked. It also tests the temporal reference image metrics. |
 | `wasm-tests` | `build-wasm-all`, `test-wasm`, `test-telemetry-wasm`, `test-wasm-islands`, `test-motion-parity`, `test-physics-parity`, `test-vm-parity`, `wasm-size-budget`, `wasm-heap-gate`, `test-water-prod` | Every package of the root module builds for js/wasm; wasm tests; the same bits on wasm and native; the wasm size and heap budgets; the production water smoke test. |
 | `wire-gates` | `wire-gate` (and `node perf/memory/run.mts --software`) | The wire-size budgets for pages and runtime chunks, and the page memory limits over repeated mounts. |

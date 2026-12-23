@@ -383,19 +383,21 @@ test-js:
 # NODE_TEST_GROUP splits the suite by file name, so a test's CI job never
 # moves when files are added: `runtime` is the client/js/runtime-NN-*.test.*
 # suites (js-tests runs it after the checks above), `scene3d` is the
-# scene3d-[a-o]*.test.* renderer contracts, `scene3d-b` is every other
-# scene3d-*.test.* file (names from p on, and any name outside a-o), and
-# `other` is every remaining file. The last three run in separate required CI
-# jobs. The scene3d split is by first letter after "scene3d-" because that
-# balanced the two jobs (about 250 s and 270 s of test time when measured file
-# by file, 9 November 2026). Unset, run all tests.
+# scene3d-[a-k]*.test.* renderer contracts, `scene3d-b` is scene3d-[l-s]*,
+# `scene3d-c` is every other scene3d-*.test.* file (names from t on, and any
+# name outside a-s), and `other` is every remaining file. The last four run in
+# separate required CI jobs. The scene3d split is by first letter after
+# "scene3d-" because that balanced the three jobs (about 380 s, 430 s and 450 s
+# of test time when measured file by file, 23 December 2026). Unset, run all
+# tests.
 # The file set matches the original shell globs, where `**` matched one level.
 JS_NODE_TEST_EXTENSIONS := js mjs ts mts
 JS_NODE_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/*.test.$(ext) client/runtime/*/*.test.$(ext) scripts/*.test.$(ext)))
 JS_NODE_RUNTIME_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/runtime-[0-9]*.test.$(ext)))
 JS_NODE_SCENE3D_ALL_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-*.test.$(ext)))
-JS_NODE_SCENE3D_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[a-o]*.test.$(ext)))
-JS_NODE_SCENE3D_B_TESTS := $(filter-out $(JS_NODE_SCENE3D_TESTS),$(JS_NODE_SCENE3D_ALL_TESTS))
+JS_NODE_SCENE3D_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[a-k]*.test.$(ext)))
+JS_NODE_SCENE3D_B_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[l-s]*.test.$(ext)))
+JS_NODE_SCENE3D_C_TESTS := $(filter-out $(JS_NODE_SCENE3D_TESTS) $(JS_NODE_SCENE3D_B_TESTS),$(JS_NODE_SCENE3D_ALL_TESTS))
 # This file measures elapsed frame tails across async waits. Run it alone so
 # unrelated Node files and their Go subprocesses cannot consume its CPU budget.
 JS_NODE_TIMING_TESTS := client/js/w1-gpu-wireup.test.mts
@@ -427,11 +429,13 @@ else ifeq ($(NODE_TEST_GROUP),scene3d)
 	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_TESTS)
 else ifeq ($(NODE_TEST_GROUP),scene3d-b)
 	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_B_TESTS)
+else ifeq ($(NODE_TEST_GROUP),scene3d-c)
+	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_C_TESTS)
 else ifeq ($(NODE_TEST_GROUP),other)
 	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
 	$(JS_TEST_NODE) --test $(JS_NODE_OTHER_TESTS)
 else
-	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b or other; got $(NODE_TEST_GROUP))
+	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b, scene3d-c or other; got $(NODE_TEST_GROUP))
 endif
 
 # test-shaders runs every test that checks shader source with naga or

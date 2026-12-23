@@ -56,7 +56,7 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | Bundles current | `go run -tags "grammar_subset grammar_subset_typescript" ./cmd/buildbootstrap --check` | Browser runtime sources. Fix with `make build-bootstrap` and commit the result. |
 | Browser runtime | `make test-js NODE_TEST_GROUP=runtime`, `make test-perf-graph`, `go test -count=1 ./perf/budgets` | `client`, `island`, `server`, `hydrate`, `perf` and the bundle builder. |
 | Other Node tests | `make test-js-node NODE_TEST_GROUP=other` | The same paths. |
-| 3D Node tests | `make test-js-node NODE_TEST_GROUP=scene3d`, then `scene3d-b`; `node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts` | `scene`, the Scene3D runtime, `engine`, `assetpipe`, `vessel`, `motion`, `physics`. |
+| 3D Node tests | `make test-js-node NODE_TEST_GROUP=scene3d`, then `scene3d-b` and `scene3d-c`; `node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts` | `scene`, the Scene3D runtime, `engine`, `assetpipe`, `vessel`, `motion`, `physics`. |
 | Shaders | `make test-shaders` | The same 3D paths. Needs naga and glslangValidator. |
 | WebAssembly | `make build-wasm-all test-wasm test-wasm-islands test-telemetry-wasm` | Ready: `client/wasm`, `client/vm`, `ir`, `island`, `cmd/gosx`, `game`, `crdt`, `hub`, `netplay`, `motion`, `physics`, `det`. |
 | Same results on every target | `make test-motion-parity test-physics-parity test-vm-parity` | The same WebAssembly paths. |

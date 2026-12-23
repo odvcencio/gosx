@@ -179,6 +179,7 @@ var baseAggregateNeeds = []string{
 	"js-tests-b",
 	"js-tests-scene3d",
 	"js-tests-scene3d-b",
+	"js-tests-scene3d-c",
 	"shader-validation",
 	"wire-gates",
 	"wasm-tests",
@@ -199,19 +200,21 @@ var baseAggregateNeeds = []string{
 var cliShardJobs = []string{"go-cli-tests", "go-cli-tests-b", "go-cli-tests-c"}
 
 // jsShardJobs are the Node suite lanes. js-tests runs the runtime-NN suites
-// after its other checks, js-tests-scene3d and js-tests-scene3d-b run the
-// renderer contracts in two halves split by file name, and js-tests-b runs the
+// after its other checks, js-tests-scene3d, js-tests-scene3d-b and
+// js-tests-scene3d-c run the renderer contracts in three parts split by file
+// name, and js-tests-b runs the
 // remaining files (NODE_TEST_GROUP in the Makefile). Each runs exactly one group, so a lane that is missing,
 // renamed, or pointed at another group silently drops JavaScript tests from
 // CI. All run on draft pull requests that change their domain. timeout pins
 // each lane's timeout-minutes; every suite lane has 10, and the
-// scene3d split exists so that each half stays well under that. shader-validation
+// scene3d split exists so that each part stays well under that. shader-validation
 // reruns the files that need a shader validator, with the validators installed.
 var jsShardJobs = []struct{ name, step, run, timeout, domain string }{
 	{"js-tests", "JavaScript runtime contract tests", "make test-js NODE_TEST_GROUP=runtime", "10", "js_client"},
 	{"js-tests-b", "JavaScript runtime contract tests (other suites)", "make test-js-node NODE_TEST_GROUP=other", "10", "js_client"},
 	{"js-tests-scene3d", "Scene3D renderer contract tests", "make test-js-node NODE_TEST_GROUP=scene3d", "10", "scene3d"},
-	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second half)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10", "scene3d"},
+	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second third)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10", "scene3d"},
+	{"js-tests-scene3d-c", "Scene3D renderer contract tests (last third)", "make test-js-node NODE_TEST_GROUP=scene3d-c", "10", "scene3d"},
 	{"shader-validation", "Validate shaders with naga and glslangValidator", "make test-shaders", "15", "scene3d"},
 }
 
@@ -1308,7 +1311,7 @@ for result in \
           go-desktop-fuzz) [ "$DESKTOP" = false ] && [ "$FUZZ" = false ] && continue ;;
           water-webgpu-certification) continue ;;
           js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
-          js-tests-scene3d|js-tests-scene3d-b|shader-validation|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
+          js-tests-scene3d|js-tests-scene3d-b|js-tests-scene3d-c|shader-validation|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
           wasm-tests) [ "$WASM" = false ] && continue ;;
           wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
           browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|browser-tests-e) [ "$BROWSER_E2E" = false ] && continue ;;
