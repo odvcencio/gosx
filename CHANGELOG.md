@@ -66,6 +66,11 @@
 
 ### Changed
 
+- **Faster pull request CI (`.github/workflows/ci.yml`, `internal/citest`, `Makefile`):**
+  - Heavy suites (`go-desktop-fuzz`, `desktop-macos`, `go-race-tests`, `go-cli-tests` shards, `wasm-tests`, `wire-gates`, Scene3D v1 browser proofs, and `browser-tests` shards) now skip on pull requests and run on every push to `main` and manual dispatch, keeping release gating (`scripts/check-release-ci.sh`) intact.
+  - Non-CLI unit tests (`make test-unit`) support 3-way sharding via `UNIT_SHARD=0|1|2`, and `go-tests` uses a shallow `fetch-depth: 2` checkout with `BASE_SHA=HEAD^1`.
+  - Node test groups support deterministic sharding via `NODE_TEST_SHARD=<index>/<total>`, used in a 2-way matrix for `js-tests-scene3d` and `js-tests-scene3d-b`.
+  - `make test-perf-browser` runs only packages containing `//go:build browser` tests (`./perf`, `./perf/perftest`, and the browser tests in `./perf/ouroboros`) instead of re-running non-browser tests in `./perf/budget` and `./perf/ouroboros`.
 - **Page rendering (`route`, `markup`):**
   - Unknown methods and unsupported expressions fail in development with the file and line. In production they are logged once where the value is only shown, and fail the page where it decides something. A server without `GOSX_ENV` counts as development.
   - `route.RenderProgramComponent` runs `actionPath`, `asset`, `flashValue`, `len` and `stylesheet` without a binding. Before, they rendered nothing there.
