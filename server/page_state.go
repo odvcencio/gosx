@@ -361,16 +361,16 @@ func (s *PageState) Head() gosx.Node {
 			hostProvided = true
 		}
 	}
-	if s.runtime != nil && !s.runtimeDisabled {
-		if runtimeHead := s.runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
+	if runtime := s.RuntimeState(); runtime != nil && !s.runtimeDisabled {
+		if runtimeHead := runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
 			nodes = append(nodes, runtimeHead)
 		}
-	} else if s.runtime != nil {
-		if developmentErrorsEnabled() && s.runtime.active {
+	} else if runtime != nil {
+		if developmentErrorsEnabled() && runtime.Active() {
 			safeRoot := strings.ReplaceAll(s.runtimeRoot, "--", "- -")
 			nodes = append(nodes, gosx.RawHTML(`<!-- gosx: no runtime build under `+safeRoot+`; islands, engines, Scene3D, soft navigation and runtime scripts are off. Run "gosx dev" or "gosx build-runtime build", or call SetRuntimeRoot. -->`))
 		}
-		if unbuiltHead := s.runtime.unbuiltHeadWithNonce(s.nonce); !unbuiltHead.IsZero() {
+		if unbuiltHead := runtime.unbuiltHeadWithNonce(s.nonce); !unbuiltHead.IsZero() {
 			nodes = append(nodes, unbuiltHead)
 		}
 	}
@@ -396,6 +396,10 @@ func (s *PageState) Runtime() *PageRuntime {
 	if s == nil {
 		return nil
 	}
+	if s.deferred != nil {
+		s.deferred.mu.Lock()
+		defer s.deferred.mu.Unlock()
+	}
 	if s.runtime == nil {
 		s.runtime = NewPageRuntime()
 		s.runtime.renderer.SetBasePath(s.basePath)
@@ -407,6 +411,10 @@ func (s *PageState) Runtime() *PageRuntime {
 func (s *PageState) RuntimeState() *PageRuntime {
 	if s == nil {
 		return nil
+	}
+	if s.deferred != nil {
+		s.deferred.mu.Lock()
+		defer s.deferred.mu.Unlock()
 	}
 	return s.runtime
 }
@@ -499,7 +507,22 @@ func (s *PageState) DeferredRegistry() *DeferredRegistry {
 	if s.deferred == nil {
 		s.deferred = NewDeferredRegistry()
 	}
+	// Contexts copy the state, so note the one in use now.
+	s.deferred.mu.Lock()
+	defer s.deferred.mu.Unlock()
+	if s.deferred.page != s {
+		s.deferred.page = s
+	}
 	return s.deferred
+}
+
+// responseDeferred is the registry for the response, or nil when the page has
+// neither sections nor a runtime.
+func (s *PageState) responseDeferred() *DeferredRegistry {
+	if s.deferred == nil && s.RuntimeState() == nil {
+		return nil
+	}
+	return s.DeferredRegistry()
 }
 
 // CacheState returns the page-scoped cache state.

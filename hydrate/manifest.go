@@ -170,6 +170,14 @@ type EngineEntry struct {
 	// Scene3DProbe holds server decisions for this immutable props snapshot.
 	Scene3DProbe *sceneprobe.Probe `json:"-"`
 
+	// InMarkup says that a tag of the page declared this engine, so the server
+	// sends the entry only when that markup is part of the answer.
+	InMarkup bool `json:"-"`
+
+	// Copies counts the earlier engines with the same ID. Their elements
+	// differ by this number.
+	Copies int `json:"-"`
+
 	// ID is the DOM anchor ID (e.g., "gosx-engine-0").
 	ID string `json:"id"`
 
