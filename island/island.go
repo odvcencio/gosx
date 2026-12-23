@@ -2673,8 +2673,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"ocean-fft", r.bootstrapFeatureScene3dOceanFFTPath, r.scene3DNeedsOceanFFTChunk()},
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
-		// A command may give a light a shadow, so every page lists the planner.
-		{"shadows", r.requiredFeaturePath("scene3d-shadows"), true},
+		{"shadows", r.requiredFeaturePath("scene3d-shadows"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShadowAtlas)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
 		{"splat", r.requiredFeaturePath("scene3d-splat"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats)},
 		{"ribbon", r.requiredFeaturePath("scene3d-ribbon"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons)},

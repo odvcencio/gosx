@@ -86,9 +86,9 @@ test("a chunk that loads its API resolves without an issue", async () => {
   assert.deepEqual(page.errors, []);
 });
 
-test("no shipped bundle hard-codes an unversioned terrain, crowd or shadows chunk URL", () => {
+test("no shipped bundle hard-codes an unversioned terrain or crowd chunk URL", () => {
   for (const bundle of ["bootstrap-feature-scene3d.js", "bootstrap.js"]) {
-    assert.doesNotMatch(readBuilt(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd|shadows)\.js/, bundle);
+    assert.doesNotMatch(readBuilt(bundle), /\/gosx\/bootstrap-feature-scene3d-(terrain|crowd)\.js/, bundle);
   }
 });
 
@@ -96,8 +96,12 @@ test("the shadows chunk is fetched once, and only by a scene that needs it", () 
   const body = readSceneMountSrc();
   const from = body.indexOf("var sceneShadowsLoad"), to = body.indexOf("function requestSceneOceanFFTIfNeeded");
   assert.ok(from >= 0 && to > from);
-  let loads = 0;
-  const feature = new Function("window", "ensureSceneGatedFeatureLoaded", body.slice(from, to) + "\nreturn sceneShadowsFeature;")({}, () => { loads++; return Promise.resolve(); });
+  let loads = 0, address = "";
+  const load = (_kind: string, _key: string, fallback: string, _required: boolean, listedOnly?: boolean) => {
+    assert.ok(!listedOnly, "a page that does not list the file finds it through its index");
+    loads++; address = fallback; return Promise.resolve();
+  };
+  const feature = new Function("window", "ensureSceneGatedFeatureLoaded", body.slice(from, to) + "\nreturn sceneShadowsFeature;")({}, load);
   const lights = (...list: unknown[]) => new Map(list.map((light, i) => [i, light]));
   const sun = lights({ kind: "directional", castShadow: true }), layout = { shaderLayout: {} };
   // A sun over plain meshes, or a caster with nothing to cast, draws with the renderer's own maps.
@@ -113,4 +117,6 @@ test("the shadows chunk is fetched once, and only by a scene that needs it", () 
   assert.equal(feature({ lights: sun }, [{ color: "#fff" }]), null);
   assert.notEqual(feature({ lights: sun }, [layout]), null);
   assert.equal(loads, 1);
+  // Fog and atlas shadows came with the renderer once: a page that writes its own script tags keeps them.
+  assert.equal(address, "/gosx/bootstrap-feature-scene3d-shadows.js");
 });

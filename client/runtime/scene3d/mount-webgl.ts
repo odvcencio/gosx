@@ -1201,7 +1201,7 @@
       if (!casting.length || !(state.environment?.terrain || casting.some((light: any) => light.kind === "point") ||
         (materials || [state.objects, state.instancedMeshes, state.models, state.materials].flatMap(list)).some(sceneMovesVertices))) return null;
     }
-    return sceneShadowsLoad = sceneShadowsLoad || ensureSceneGatedFeatureLoaded("shadows", "gosxScene3dShadowsUrl", "", true).catch((): any => null);
+    return sceneShadowsLoad = sceneShadowsLoad || ensureSceneGatedFeatureLoaded("shadows", "gosxScene3dShadowsUrl", "/gosx/bootstrap-feature-scene3d-shadows.js", true).catch((): any => null);
   }
 
   // A Selena shader or a custom vertex hook can move vertices.

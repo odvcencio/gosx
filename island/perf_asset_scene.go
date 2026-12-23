@@ -187,6 +187,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["warmup"] = gates["warmup"] || p.NeedsShaderWarmup()
 		gates["text-atlas"] = gates["text-atlas"] || p.NeedsTextAtlases()
 		gates["terrain"] = gates["terrain"] || p.NeedsTerrain()
+		gates["shadows"] = gates["shadows"] || p.NeedsShadowAtlas()
 		gates["crowd"] = gates["crowd"] || p.NeedsCrowds()
 		gates["gpu-driven-host"] = gates["gpu-driven-host"] || p.NeedsGPUDrivenHost()
 		gates["splat"] = gates["splat"] || p.NeedsSplats()
