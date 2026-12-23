@@ -1698,9 +1698,9 @@
 	      target.addEventListener("gosx:scene3d:resource-ready", onSceneResourceReady);
 	    }
 
-	    function onSceneResourceReady() {
+	    function onSceneResourceReady(event?: any) {
 	      if (!disposed) {
-	        scheduleRender("resource-ready");
+	        scheduleRender(event?.detail === "converging" ? "temporal-settle" : "resource-ready");
 	      }
 	    }
 

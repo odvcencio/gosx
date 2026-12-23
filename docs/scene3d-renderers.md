@@ -31,6 +31,8 @@ The table shows whether each renderer draws a feature. A supported feature can u
 | elio-vfx | supported | unsupported | unsupported |
 | environment-map | supported | supported | unsupported |
 | environment-probes | supported | unsupported | unsupported |
+| global-illumination | supported | unsupported | unsupported |
+| gpu-bvh | supported | unsupported | unsupported |
 | gpu-cull | supported | unsupported | unsupported |
 | gpu-picking | supported | supported | unsupported |
 | ibl | supported | supported | unsupported |
@@ -39,6 +41,7 @@ The table shows whether each renderer draws a feature. A supported feature can u
 | many-lights | supported | unsupported | unsupported |
 | mip-streaming | supported | unsupported | unsupported |
 | ocean | supported | supported | unsupported |
+| path-tracing | supported | unsupported | unsupported |
 | rect-area-light | supported | supported | unsupported |
 | rect-area-specular | supported | supported | unsupported |
 | skinning | supported | supported | unsupported |

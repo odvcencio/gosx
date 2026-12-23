@@ -274,8 +274,10 @@ for (const file of files) {
   }
   const context = browserContext(file);
   try {
-    if (basename === "splat-relight-wgsl.ts") {
-      const helperFile = path.join(path.dirname(file), "ml-shader-wgpu.ts");
+    // These files take part of their shaders from another file's API.
+    const helperName = { "splat-relight-wgsl.ts": "ml-shader-wgpu.ts", "gi-wgpu.ts": "gpu-bvh-wgpu.ts", "pathtracer-wgpu.ts": "gpu-bvh-wgpu.ts" }[basename];
+    if (helperName) {
+      const helperFile = path.join(path.dirname(file), helperName);
       const helperSource = fs.readFileSync(helperFile, "utf8");
       const helper = ts.transpileModule(helperSource, {
         fileName: helperFile,

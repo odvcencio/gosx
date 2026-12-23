@@ -4223,6 +4223,9 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureRectAreaLight,
 	capability.FeatureRectAreaSpecular,
 	capability.FeatureLightProbeSH,
+	capability.FeaturePathTracing,
+	capability.FeatureGlobalIllumination,
+	capability.FeatureGPUBVH,
 }
 
 func waterSystemUsesObjectTexturePass(w WaterSystemIR) bool {
@@ -4323,6 +4326,15 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	}
 	if ir.Environment.ClusteredLighting {
 		seen[capability.FeatureClusteredLighting] = true
+	}
+	if ir.Environment.PathTracer.IsEnabled() {
+		seen[capability.FeaturePathTracing] = true
+	}
+	if ir.Environment.GI.IsEnabled() {
+		seen[capability.FeatureGlobalIllumination] = true
+	}
+	if ir.Environment.GPUBVH.IsEnabled() {
+		seen[capability.FeatureGPUBVH] = true
 	}
 
 	if skyRaisesEnvironmentFeature(ir.Environment.Sky) {

@@ -746,6 +746,7 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99},
 	"TestScene3DPostSettings":                   4, // 115s on a development host
 	"TestScene3DWarmupCounts":                   4, // 170s on a development host
 	"TestScene3DPipelineIDBCache":               4, // 48s on a development host
+	"TestScene3DTracedSettings":                 4, // 140s on a development host
 	"TestScene3DRadianceCascadesLampPixels":     4, // 14s
 	"TestScene3DXRSkyPixels":                    4, // 21s
 	"TestScene3DMirrorGlassPixels":              4, // 16s

@@ -76,6 +76,10 @@ const (
 	// FeatureVirtualShadowMaps is Environment.VSM. Its page marking runs in
 	// compute shaders; WebGL2 draws ordinary shadow maps instead.
 	FeatureVirtualShadowMaps Feature = "virtual-shadow-maps"
+	// The traced features run in compute shaders.
+	FeaturePathTracing        Feature = "path-tracing"
+	FeatureGlobalIllumination Feature = "global-illumination"
+	FeatureGPUBVH             Feature = "gpu-bvh"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
@@ -160,6 +164,11 @@ var Matrix = map[Feature]map[Backend]bool{
 	// The ad hoc (1.0 - roughness * 0.65) legacy equirect-tap response —
 	// unrelated to this row — lives under FeatureEnvironmentMap below.
 	FeatureIBL: {BackendWebGPU: true, BackendWebGL: true},
+	// Ray tracing against a triangle tree needs storage buffers and compute.
+	// WebGL2 draws the rasterized scene.
+	FeaturePathTracing:        {BackendWebGPU: true, BackendWebGL: false},
+	FeatureGlobalIllumination: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureGPUBVH:             {BackendWebGPU: true, BackendWebGL: false},
 	// Local PBR lighting uses WebGPU cubemap arrays. WebGL2 keeps its scene environment.
 	FeatureEnvironmentProbes: {BackendWebGPU: true, BackendWebGL: false},
 	// WebGPU uses per-view storage lists. WebGL2 evaluates its forward lights.

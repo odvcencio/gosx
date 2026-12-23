@@ -29,6 +29,9 @@ var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureIBL:                       "Image-based lighting",
 	capability.FeatureEnvironmentProbes:         "Local environment probes",
 	capability.FeatureClusteredLighting:         "Clustered lighting",
+	capability.FeaturePathTracing:               "Path tracing",
+	capability.FeatureGlobalIllumination:        "Global illumination",
+	capability.FeatureGPUBVH:                    "Triangle tree for tracing",
 	capability.FeatureEnvironmentMap:            "Environment map",
 	capability.FeatureGPUPicking:                "GPU picking",
 	capability.FeatureLineDashed:                "Dashed lines",
@@ -69,6 +72,21 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGPU:   "Lit materials blend box-local irradiance and parallax-corrected radiance from cubemap arrays.",
 		capability.BackendWebGL:    "Lit materials keep the scene-wide environment or ambient fill.",
 		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces to receive local environment lighting.",
+	},
+	capability.FeaturePathTracing: {
+		capability.BackendWebGPU:   "Compute passes trace the meshes, lights and materials of the scene.",
+		capability.BackendWebGL:    "WebGL2 draws the rasterized scene.",
+		capability.BackendCanvas2D: "Canvas2D has no compute stage.",
+	},
+	capability.FeatureGlobalIllumination: {
+		capability.BackendWebGPU:   "Compute passes add light that bounces between surfaces.",
+		capability.BackendWebGL:    "WebGL2 draws the scene without bounced light.",
+		capability.BackendCanvas2D: "Canvas2D has no compute stage.",
+	},
+	capability.FeatureGPUBVH: {
+		capability.BackendWebGPU:   "The traced features share one triangle tree in GPU buffers.",
+		capability.BackendWebGL:    "WebGL2 has no traced features to use a tree.",
+		capability.BackendCanvas2D: "Canvas2D has no compute stage.",
 	},
 	capability.FeatureClusteredLighting: {
 		capability.BackendWebGPU:   "The renderer builds per-view light lists for screen tiles and depth slices.",
