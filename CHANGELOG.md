@@ -82,6 +82,8 @@
 
 ### Fixed
 
+- **Damaged compressed data (`scene`):**
+  - `scene.DecompressFloat64Array` checks how much data a chunk holds before it reserves memory. Before, two bytes that claimed 134 million values reserved 1 GB on a server and ended a WebAssembly program.
 - **Blank expressions on server pages (`route`, `internal/exprmethod`):**
   - String, collection and conversion methods, such as `{data.name.ToUpper()}`, rendered nothing outside islands.
 - **Excluded folders in public files (`cmd/gosx`):**
