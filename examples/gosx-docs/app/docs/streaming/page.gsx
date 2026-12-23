@@ -42,6 +42,9 @@ func Page() Node {
 			, GoSX writes and flushes the initial shell, runs registered resolvers in separate goroutines, and writes each chunk in completion order. A slow region does not hold a faster sibling behind it.
 		</p>
 		<p>
+			On an ordinary page, a resolver runs only when its placeholder is in the document that is sent. A component receives its children already rendered and may leave them out. A section that it leaves out never runs, and an island or engine that it leaves out is not listed in the runtime manifest. If something was left out while other sections are pending, the manifest follows after the last section, and the islands of the page start then.
+		</p>
+		<p>
 			Each chunk contains a template and a small replacement script. The runtime facade performs the managed fragment replacement when available, with a native DOM replacement fallback. Go's HTTP server and middleware determine the actual transfer framing; applications should not depend on a hard-coded
 			<span class="inline-code">Transfer-Encoding</span>
 			claim.
