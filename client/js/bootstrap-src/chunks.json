@@ -1008,6 +1008,7 @@
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/splat-ply.ts",
+        "../runtime/scene3d/splat-settings.ts",
         "../runtime/scene3d/residency.ts",
         "../runtime/scene3d/splat-segments.ts",
         "../runtime/scene3d/splat-stream.ts",

@@ -292,6 +292,64 @@
     return out;
   }
 
+  function sceneSplatParent(splat) {
+    return splat.parentNode || splat.transform && splat.transform.parentNode;
+  }
+
+  // A splat under a parent node carries the node's world matrix, which the
+  // splat chunk draws it through.
+  function sceneSplatsInParents(splats, objects, timeSeconds, hierarchy) {
+    if (!Array.isArray(splats)) return [];
+    return splats.map(function(splat) {
+      const id = sceneSplatParent(splat);
+      if (!id) return splat;
+      const retained = hierarchy && hierarchy.get(id);
+      const node = retained ? null : sceneCrowdBatchParentObject(objects, id);
+      const world = retained || (node ? sceneObjectModelMatrix(node, timeSeconds) : null);
+      return world ? Object.assign({}, splat, { parentWorld: Array.from(world) }) : splat;
+    });
+  }
+
+  // For a frame that was not built from the scene state.
+  function sceneStateSplats(state, timeSeconds) {
+    const splats = state.splats || [];
+    if (!splats.some(sceneSplatParent)) return splats;
+    const hierarchy = state.groups && state.groups.length ? sceneGroupMatrices(state, timeSeconds) : null;
+    return sceneSplatsInParents(state.splats, Array.from(state.objects.values()), timeSeconds, hierarchy);
+  }
+
+  // The splat chunk changes the splat list. A command that arrives before it
+  // waits for it, and an id it creates counts as a splat meanwhile.
+  function sceneSplatCommand(state, verb, objectID, data) {
+    const id = String(objectID);
+    const created = state._createdSplats || (state._createdSplats = new Set());
+    if (verb === "create") created.add(id);
+    if (verb === "remove") created.delete(id);
+    const run = function() { return window.__gosx_scene3d_splat_api?.command(state, verb, id, data); };
+    if (window.__gosx_scene3d_splat_api) return run();
+    // The loader reports a chunk that fails; the other commands still apply.
+    return ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).then(run, function() {});
+  }
+
+  function sceneHasSplat(state, objectID) {
+    const id = String(objectID);
+    return Boolean(state._createdSplats?.has(id)) ||
+      (state.splats || []).some(function(splat) { return splat.id === id; });
+  }
+
+  // The picture a splat names covers the scene until the splat chunk draws the
+  // splat and takes the picture away. A splat that is never drawn keeps it.
+  function sceneShowSplatPoster(mount, splats) {
+    const splat = (splats || []).find(function(entry) { return entry.fallbackPosterUrl && entry.visible !== false; });
+    if (!splat) return;
+    const image = document.createElement("img");
+    image.setAttribute("data-gosx-scene3d-splat-poster", splat.id);
+    image.setAttribute("alt", "");
+    image.setAttribute("src", splat.fallbackPosterUrl);
+    image.setAttribute("style", "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none");
+    mount.appendChild(image);
+  }
+
   function sceneDeformables(props) { const s = sceneProps(props); return (s && Array.isArray(s.deformables) ? s.deformables : (props && Array.isArray(props.deformables) ? props.deformables : [])).map(sceneCloneData); }
 
   function applySceneRibbonPointsCommand(state, objectID, data) {
@@ -4725,6 +4783,7 @@
         applySceneCreateCommand(state, command.objectId, command.data);
         return;
       case SCENE_CMD_REMOVE_OBJECT:
+        if (sceneHasSplat(state, command.objectId)) return sceneSplatCommand(state, "remove", command.objectId);
         state.objects.delete(sceneObjectKey(command.objectId));
         state.labels.delete(sceneObjectKey(command.objectId));
         state.sprites.delete(sceneObjectKey(command.objectId));
@@ -4737,6 +4796,7 @@
           for (const group of state.groups) group._spinProgramInvalidated=true;
         });
       case SCENE_CMD_SET_TRANSFORM:
+        if (sceneHasSplat(state, command.objectId)) return sceneSplatCommand(state, "transform", command.objectId, command.data);
         if (window.__gosx_scene3d_hierarchy_api?.patch(state,command.objectId,command.data)) return;
         const modelResult = applySceneModelTransformCommand(state, command.objectId, command.data);
         if (modelResult !== false) return modelResult;
@@ -4788,7 +4848,7 @@
         applyScenePatchUniformsCommand(state, command.data);
         return;
       case SCENE_CMD_PATCH_SPLAT:
-        return window.__gosx_scene3d_splat_api?.patch?.(state, command.data);
+        return sceneSplatCommand(state, "patch", command.objectId, command.data);
       default:
         return;
     }
@@ -5346,10 +5406,7 @@
       return;
     }
     if (payload.kind === "splat") {
-      if (typeof window !== "undefined" && !window.__gosx_scene3d_splat_api && typeof ensureSceneGatedFeatureLoaded === "function") {
-        ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).catch(function() {});
-      }
-      return window.__gosx_scene3d_splat_api?.create?.(state, objectID, payload);
+      return sceneSplatCommand(state, "create", objectID, payload);
     }
     if (payload.kind === "label") {
       const label = sceneLabelFromPayload(objectID, payload, state.labels.get(sceneObjectKey(objectID)));
@@ -6120,7 +6177,7 @@
       instancedMeshes: [],
       computeParticles: Array.isArray(computeParticles) ? computeParticles : [],
       waterSystems: Array.isArray(waterSystems) ? waterSystems : [],
-      splats: Array.isArray(splats) ? splats : [],
+      splats: sceneSplatsInParents(splats, objects, timeSeconds, hierarchy),
       computeGraphs: Array.isArray(hierarchyState && hierarchyState.computeGraphs) ? hierarchyState.computeGraphs : [],
       positions: [],
       colors: [],

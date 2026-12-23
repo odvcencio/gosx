@@ -98,6 +98,16 @@ In server-driven scenes, `scene.AudioCue{Clip: "door", Bus: "sfx"}` plays a
 clip through `window.__gosx.audio`; `Bus` names the mixer bus. Without `Bus`,
 clips play on `master`.
 
+`Preload` fetches the clip's bytes when the manifest is registered. A
+`ContentType` that the browser says it cannot play stops the fetch and the play,
+with one console warning.
+
+A scene that mounts again registers its manifest again. A bus volume or mute that
+the manifest leaves out keeps the value the player set.
+
+An `AudioCue` repeats a clip with `Loop`, and plays a looping clip once with
+`NoLoop`. With neither, the clip's own `Loop` decides.
+
 ## Sound effects
 
 `audio.SFX` is a pooled one-shot player. It reuses its per-voice gain and panner
@@ -168,6 +178,10 @@ another listener (a first-person body, say) calls
 - `scene.AudioCue` synth cues and `SynthPatch` voices (the arcade synth) now play
   on the shared context through the `sfx` bus, or the bus the cue names with
   `Bus`. The synth keeps its 28-voice limit.
+- A synth layer's `Envelope` (`scene.ADSR`) shapes its loudness, and a tone's
+  `DelayMS` moves the whole envelope. `Rate` is cut off to `0.05..4`.
+- A synth cue's `Depth` (`-0.75..0.75`) makes it louder when positive, and
+  quieter and duller when negative.
 - A clip that cannot be decoded plays through an `<audio>` element. The mixer
   captures that element into its bus, so a streamed track obeys the same volume,
   mute and duck state. The clip's own volume still applies to the element.

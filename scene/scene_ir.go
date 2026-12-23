@@ -1394,6 +1394,7 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Deformables = deformablesSceneIR(p.Deformables)
 	if len(p.Splats) > 0 {
 		ir.Splats = append([]SplatIR(nil), p.Splats...)
+		anchorSplatGroups(&ir, p.Graph)
 	}
 	ir.GPUDriven = gpuDrivenMode(p.GPUDriven, ir.Environment.GPUDriven).sceneIR()
 	ir.QualityLadder = qualityLadderSceneIR(p.QualityLadder)

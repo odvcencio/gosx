@@ -316,6 +316,7 @@ func specs() []Spec {
 				"../runtime/scene3d/ribbon.ts"),
 			chunk("splat", "__gosx_scene3d_splat_api", "", "splats", 0, 0, true,
 				"../runtime/scene3d/splat-ply.ts",
+				"../runtime/scene3d/splat-settings.ts",
 				"../runtime/scene3d/residency.ts",
 				"../runtime/scene3d/splat-segments.ts",
 				"../runtime/scene3d/splat-stream.ts",
