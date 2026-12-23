@@ -1,6 +1,7 @@
 package route
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/gsxexpr"
+	"m31labs.dev/gosx/internal/pageexpr"
 )
 
 // Built-in expression methods on ordinary pages. internal/exprmethod holds the
@@ -30,10 +32,15 @@ func lowerFileMethodCall(sel *ast.SelectorExpr, argExprs []ast.Expr) fileExprFun
 	method, builtin := exprmethod.Lookup(name)
 	var predicate *filePredicate
 	if builtin && method.Predicate && len(argExprs) == 1 {
-		predicate = lowerFilePredicate(argExprs[0])
+		predicate = lowerFilePredicate(argExprs[0], method.Op != exprmethod.Map)
 	}
-	root := rootIdent(sel.X)
+	root, member := pageexpr.Root(sel)
+	unbound := fmt.Sprintf("%s is not bound on this page, so %s() cannot run: a page cannot call Go packages; use a built-in method such as x.%s(), or compute the value in Load", root, name, name)
 	return func(env fileRenderEnv) any {
+		if env.readsPackage(root, member) {
+			env.reportExpr(unbound)
+			return nil
+		}
 		recv := target(env)
 		member, ok := lookupMember(recv, name)
 		if !ok && builtin {
@@ -44,23 +51,24 @@ func lowerFileMethodCall(sel *ast.SelectorExpr, argExprs []ast.Expr) fileExprFun
 			return env.call(name, member, args)
 		}
 		if recv == nil && root != "" && !env.isBound(root) {
-			env.reportExpr(name, fmt.Sprintf("%s is not bound on this page, so %s() cannot run: a page cannot call Go packages; use a built-in method such as x.%s(), or compute the value in Load", root, name, name))
+			env.reportExpr(unbound)
 			return nil
 		}
 		if !builtin {
 			if recv != nil {
-				env.reportExpr(name, fmt.Sprintf("unknown method %s() on %T: it is neither a Go method or field nor a built-in expression method", name, recv))
+				env.reportExpr(fmt.Sprintf("unknown method %s() on %T: it is neither a Go method or field nor a built-in expression method", name, recv))
 			}
 			return nil
 		}
 		if len(args) != method.Arity {
-			env.reportExpr(name, fmt.Sprintf("built-in method %s() takes %d arguments, got %d", name, method.Arity, len(args)))
+			env.reportExpr(fmt.Sprintf("built-in method %s() takes %d arguments, got %d", name, method.Arity, len(args)))
 			return nil
 		}
 		if method.Predicate {
 			return predicate.apply(method.Op, recv, env)
 		}
 		var argv [2]any
+		env.shown = false // x.contains("") is true
 		for i, arg := range args {
 			argv[i] = arg(env)
 		}
@@ -73,15 +81,15 @@ func lowerFileCall(name string, fn fileExprFunc, args []fileExprFunc) fileExprFu
 	pageFunc := pageFuncs[name]
 	return func(env fileRenderEnv) any {
 		value := fn(env)
-		if value == nil && !env.isBound(name) {
-			if pageFunc == nil {
-				env.reportExpr(name, unboundCallMessage(name))
+		if value == nil {
+			switch {
+			case env.isBound(name), env.goNames.declares(name), env.goNames.kind(name) == pageexpr.Import:
+				return nil // missing, or reported by fn
+			case pageFunc == nil:
+				env.reportExpr(unboundCallMessage(name))
 				return nil
 			}
 			value = pageFunc
-		}
-		if value == nil {
-			return nil
 		}
 		return env.call(name, value, args)
 	}
@@ -97,26 +105,6 @@ func unboundCallMessage(name string) string {
 		return name + "() is not available in a page; use x.ToFloat()"
 	}
 	return name + "() is not bound on this page; bind it in the page's module, or compute the value in Load"
-}
-
-// rootIdent is the name an access chain such as a.b[0].c starts from, or "".
-func rootIdent(expr ast.Expr) string {
-	switch node := expr.(type) {
-	case *ast.Ident:
-		if node.Name == "nil" || node.Name == "true" || node.Name == "false" {
-			return ""
-		}
-		return node.Name
-	case *ast.SelectorExpr:
-		return rootIdent(node.X)
-	case *ast.IndexExpr:
-		return rootIdent(node.X)
-	case *ast.ParenExpr:
-		return rootIdent(node.X)
-	case *ast.CallExpr:
-		return rootIdent(node.Fun)
-	}
-	return ""
 }
 
 func (env fileRenderEnv) isBound(name string) bool {
@@ -136,12 +124,17 @@ type filePredicate struct {
 // lowerFilePredicate accepts an expression over _item and _index, or a one
 // parameter closure whose body is one expression. Islands accept the untyped
 // form func(x){ return x }, which go/parser reads as a parameter of type x.
-func lowerFilePredicate(expr ast.Expr) *filePredicate {
+// Decides is set for filter and find, which use the result as a condition.
+func lowerFilePredicate(expr ast.Expr, decides bool) *filePredicate {
+	lower := lowerFileExpr
+	if decides {
+		lower = lowerFileCondition
+	}
 	lit, ok := expr.(*ast.FuncLit)
 	if !ok {
-		return &filePredicate{body: lowerFileExpr(expr)}
+		return &filePredicate{body: lower(expr)}
 	}
-	out := &filePredicate{body: nilFileExpr}
+	out := &filePredicate{body: reportFileExpr(pageexpr.BadPredicate)}
 	params := lit.Type.Params.List
 	if len(params) != 1 || len(params[0].Names) > 1 || len(lit.Body.List) != 1 {
 		return out
@@ -154,10 +147,10 @@ func lowerFilePredicate(expr ast.Expr) *filePredicate {
 	switch stmt := lit.Body.List[0].(type) {
 	case *ast.ReturnStmt:
 		if len(stmt.Results) == 1 {
-			out.body = lowerFileExpr(stmt.Results[0])
+			out.body = lower(stmt.Results[0])
 		}
 	case *ast.ExprStmt:
-		out.body = lowerFileExpr(stmt.X)
+		out.body = lower(stmt.X)
 	}
 	return out
 }
@@ -382,49 +375,82 @@ func appendMethod(recv, item any) any {
 
 var loggedMethodErrors sync.Map
 
-// reportExpr fails the render with the position of the expression in
-// development. In production the hole stays blank and the problem is logged
-// once.
-func (env fileRenderEnv) reportExpr(name, message string) {
-	err := fmt.Errorf("%s", message)
-	r := env.renderer
-	if r != nil {
-		err = locateRenderError(err, r.currentSpan, r.expression())
-	}
-	if r != nil && !filepolicy.Immutable() {
-		r.renderError(err)
+// reportExpr handles an expression that cannot run. The render fails with its
+// position. Only a value that is merely shown stays blank in production, where
+// the problem is logged once.
+func (env fileRenderEnv) reportExpr(message string) {
+	err := env.locate(errors.New(message))
+	if env.renderer != nil && (!env.shown || !filepolicy.Immutable()) {
+		env.renderer.renderError(err)
 		return
 	}
-	if _, seen := loggedMethodErrors.LoadOrStore(err.Error(), struct{}{}); !seen {
+	logOnce(err.Error(), err)
+}
+
+// reportCall handles the error that a bound function returned. That is no
+// mistake in the page, so a value that is merely shown stays blank in
+// development too.
+func (env fileRenderEnv) reportCall(name string, err error) {
+	err = env.locate(fmt.Errorf("%s() failed: %w", name, err))
+	if env.renderer != nil && !env.shown {
+		env.renderer.renderError(err)
+		return
+	}
+	// The error's text may differ on every call.
+	where := name
+	if r := env.renderer; r != nil {
+		where = fmt.Sprintf("%s %v %s", r.opts.SourceFile, r.currentSpan, name)
+	}
+	logOnce(where, err)
+}
+
+func (env fileRenderEnv) locate(err error) error {
+	err = refusedRender{err}
+	if r := env.renderer; r != nil {
+		err = locateRenderError(err, r.currentSpan, r.expression())
+	}
+	return err
+}
+
+func logOnce(key string, err error) {
+	if _, seen := loggedMethodErrors.LoadOrStore(key, struct{}{}); !seen {
 		log.Printf("[gosx] %s", strings.ReplaceAll(err.Error(), "\n", " "))
 	}
 }
 
-// call runs fn with args. A call that cannot be made is reported; missing data
-// among the arguments is not.
+// call runs fn with args, and reports a call that cannot be made. Missing data
+// among the arguments is the zero value of its parameter.
 func (env fileRenderEnv) call(name string, fn any, args []fileExprFunc) any {
 	if fn == nil {
 		return nil
 	}
 	rv, ok := callableValue(fn)
 	if !ok {
-		env.reportExpr(name, fmt.Sprintf("%s() cannot run: %s is a %T, not a function or method", name, name, fn))
+		env.reportExpr(fmt.Sprintf("%s() cannot run: %s is a %T, not a function or method", name, name, fn))
 		return nil
 	}
 	values := make([]any, len(args))
-	missing := false
+	// fn decides what its arguments mean, so none of them is merely shown.
+	shown := env.shown
+	env.shown = false
 	for i, arg := range args {
 		values[i] = arg(env)
-		missing = missing || values[i] == nil
+	}
+	env.shown = shown
+	if env.renderer != nil && env.renderer.err != nil {
+		return nil // a failed render must not run fn on arguments it lacks
 	}
 	callArgs, ok := buildCallArgs(rv.Type(), values)
 	if !ok {
-		if !missing || !rv.Type().IsVariadic() && len(values) != rv.Type().NumIn() {
-			env.reportExpr(name, fmt.Sprintf("%s() cannot be called with these %d arguments: it is a %s", name, len(values), rv.Type()))
-		}
+		env.reportExpr(fmt.Sprintf("%s() cannot be called with these %d arguments: it is a %s", name, len(values), rv.Type()))
 		return nil
 	}
-	value, _ := callWithArgs(rv, callArgs)
+	results := rv.Call(callArgs)
+	if err := callError(results); err != nil {
+		env.reportCall(name, err)
+		return nil
+	}
+	value, _ := unwrapCallResults(results)
 	return value
 }
 
@@ -456,11 +482,11 @@ func (env fileRenderEnv) missingMember(target any, name string) any {
 		switch target.(type) {
 		case csrfBinding, gosx.Node, *gosx.Node:
 		default:
-			env.reportExpr(name, fmt.Sprintf("%T has no field or method %s; names are case-sensitive", target, name))
+			env.reportExpr(fmt.Sprintf("%T has no field or method %s; names are case-sensitive", target, name))
 		}
 	default:
 		if _, builtin := exprmethod.Lookup(name); builtin {
-			env.reportExpr(name, fmt.Sprintf("%s is a method; call it, as in x.%s()", name, name))
+			env.reportExpr(fmt.Sprintf("%s is a method; call it, as in x.%s()", name, name))
 		}
 	}
 	return nil

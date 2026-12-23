@@ -1,130 +1,130 @@
 {
   "engine/js": {
-    "jsSettledBytes": 9701708,
-    "jsPeakBytes": 11321364,
+    "jsSettledBytes": 7289460,
+    "jsPeakBytes": 8996476,
     "wasmPeakBytes": 0,
     "gpuInitialBytes": 82852,
     "gpuPeakBytes": 104932,
-    "combinedPeakBytes": 11321368
+    "combinedPeakBytes": 9035872
   },
   "engine/shared": {
-    "jsSettledBytes": 2587540,
-    "jsPeakBytes": 3226284,
+    "jsSettledBytes": 1871704,
+    "jsPeakBytes": 3024576,
     "wasmPeakBytes": 8847360,
     "gpuInitialBytes": 0,
     "gpuPeakBytes": 0,
-    "combinedPeakBytes": 12008108
+    "combinedPeakBytes": 10741712
   },
   "enhanced": {
-    "jsSettledBytes": 2973100,
-    "jsPeakBytes": 3405948,
+    "jsSettledBytes": 2093260,
+    "jsPeakBytes": 3239576,
     "wasmPeakBytes": 0,
     "gpuInitialBytes": 0,
     "gpuPeakBytes": 0,
-    "combinedPeakBytes": 3405948
+    "combinedPeakBytes": 3239576
   },
   "game/js-webgl2": {
-    "jsSettledBytes": 39382908,
-    "jsPeakBytes": 39382908,
+    "jsSettledBytes": 10691568,
+    "jsPeakBytes": 15647116,
     "wasmPeakBytes": 0,
     "gpuInitialBytes": 82852,
     "gpuPeakBytes": 174052,
-    "combinedPeakBytes": 39382908
+    "combinedPeakBytes": 15821168
   },
   "game/js-webgpu": {
-    "jsSettledBytes": 43095060,
-    "jsPeakBytes": 43095060,
+    "jsSettledBytes": 13138220,
+    "jsPeakBytes": 18312168,
     "wasmPeakBytes": 0,
     "gpuInitialBytes": 1131456,
     "gpuPeakBytes": 1520752,
-    "combinedPeakBytes": 43632772
+    "combinedPeakBytes": 19570776
   },
   "game/shared-webgl2": {
-    "jsSettledBytes": 38327936,
-    "jsPeakBytes": 38327936,
+    "jsSettledBytes": 10820604,
+    "jsPeakBytes": 16407768,
     "wasmPeakBytes": 2228224,
     "gpuInitialBytes": 82852,
     "gpuPeakBytes": 174052,
-    "combinedPeakBytes": 38327936
+    "combinedPeakBytes": 18744508
   },
   "game/shared-webgpu": {
-    "jsSettledBytes": 49448156,
-    "jsPeakBytes": 49448156,
+    "jsSettledBytes": 13547852,
+    "jsPeakBytes": 17825688,
     "wasmPeakBytes": 2228224,
     "gpuInitialBytes": 1131456,
     "gpuPeakBytes": 1520752,
-    "combinedPeakBytes": 49920332
+    "combinedPeakBytes": 21509128
   },
   "go-wasm": {
-    "jsSettledBytes": 2998308,
-    "jsPeakBytes": 3522292,
+    "jsSettledBytes": 2192068,
+    "jsPeakBytes": 3277196,
     "wasmPeakBytes": 12058624,
     "gpuInitialBytes": 0,
     "gpuPeakBytes": 0,
-    "combinedPeakBytes": 15580916
+    "combinedPeakBytes": 14422728
   },
   "island": {
-    "jsSettledBytes": 5852368,
-    "jsPeakBytes": 5852368,
+    "jsSettledBytes": 4246920,
+    "jsPeakBytes": 5779128,
     "wasmPeakBytes": 262144,
     "gpuInitialBytes": 0,
     "gpuPeakBytes": 0,
-    "combinedPeakBytes": 6114512
+    "combinedPeakBytes": 6041272
   },
   "preview": {
-    "jsSettledBytes": 5092724,
-    "jsPeakBytes": 5092724,
+    "jsSettledBytes": 3615880,
+    "jsPeakBytes": 5056256,
     "wasmPeakBytes": 7602176,
     "gpuInitialBytes": 0,
     "gpuPeakBytes": 0,
-    "combinedPeakBytes": 12694900
+    "combinedPeakBytes": 11176752
   },
   "scene3d/js-webgl2": {
-    "jsSettledBytes": 9663404,
-    "jsPeakBytes": 11267644,
+    "jsSettledBytes": 7281460,
+    "jsPeakBytes": 8088736,
     "wasmPeakBytes": 0,
     "gpuInitialBytes": 82852,
     "gpuPeakBytes": 104932,
-    "combinedPeakBytes": 11267648
+    "combinedPeakBytes": 8128132
   },
   "scene3d/js-webgpu": {
-    "jsSettledBytes": 14739004,
-    "jsPeakBytes": 14739004,
+    "jsSettledBytes": 9290792,
+    "jsPeakBytes": 10424952,
     "wasmPeakBytes": 0,
     "gpuInitialBytes": 1131456,
     "gpuPeakBytes": 1275376,
-    "combinedPeakBytes": 15948844
+    "combinedPeakBytes": 11634792
   },
   "scene3d/shared-webgl2": {
-    "jsSettledBytes": 12703496,
-    "jsPeakBytes": 13745456,
+    "jsSettledBytes": 7425692,
+    "jsPeakBytes": 8185404,
     "wasmPeakBytes": 2228224,
     "gpuInitialBytes": 82852,
     "gpuPeakBytes": 104932,
-    "combinedPeakBytes": 15908148
+    "combinedPeakBytes": 10453024
   },
   "scene3d/shared-webgpu": {
-    "jsSettledBytes": 15093488,
-    "jsPeakBytes": 15093488,
+    "jsSettledBytes": 9507668,
+    "jsPeakBytes": 10588596,
     "wasmPeakBytes": 2228224,
     "gpuInitialBytes": 1131456,
     "gpuPeakBytes": 1275376,
-    "combinedPeakBytes": 18466016
+    "combinedPeakBytes": 14026660
   },
   "static": {
-    "jsSettledBytes": 2237468,
-    "jsPeakBytes": 2237468,
+    "jsSettledBytes": 1115724,
+    "jsPeakBytes": 2108644,
     "wasmPeakBytes": 0,
     "gpuInitialBytes": 0,
     "gpuPeakBytes": 0,
-    "combinedPeakBytes": 2237468
+    "combinedPeakBytes": 2108644
   },
   "video": {
-    "jsSettledBytes": 5793064,
-    "jsPeakBytes": 5793064,
+    "jsSettledBytes": 3899452,
+    "jsPeakBytes": 5717436,
     "wasmPeakBytes": 35258368,
     "gpuInitialBytes": 0,
     "gpuPeakBytes": 0,
-    "combinedPeakBytes": 41051432
+    "combinedPeakBytes": 40975804
   }
 }

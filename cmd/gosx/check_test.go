@@ -365,6 +365,65 @@ func Page(data any) Node {
 	}
 }
 
+func TestRunCheckAndRenderRejectLegacyEarlyReturnAndDefaults(t *testing.T) {
+	t.Run("early return", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "page.gsx")
+		writeTempFile(t, dir, "page.gsx", `package page
+
+import "m31labs.dev/gosx"
+
+func Page() gosx.Node {
+	if data.signedIn {
+		return <p>Secret</p>
+	}
+	return <p>Sign in</p>
+}
+`)
+		for _, tc := range []struct {
+			name string
+			fn   func() error
+		}{
+			{"check", func() error { return runCheck(path, &bytes.Buffer{}) }},
+			{"render", func() error { return runRender(path, "", &bytes.Buffer{}) }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := tc.fn()
+				if err == nil || !strings.Contains(err.Error(), "conditional or early return") {
+					t.Fatalf("error = %v, want conditional or early return error", err)
+				}
+				if !strings.Contains(err.Error(), ":6:") {
+					t.Fatalf("error = %v, want line 6", err)
+				}
+			})
+		}
+	})
+
+	t.Run("pre-return default", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "page.gsx")
+		writeTempFile(t, dir, "page.gsx", `package page
+
+import "m31labs.dev/gosx"
+
+type Props struct {
+	Title string
+}
+
+func Page(props Props) gosx.Node {
+	if props.Title == "" {
+		props.Title = "Default Title"
+	}
+	return <p>{props.Title}</p>
+}
+`)
+		err := runCheck(path, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "statement before return") {
+			t.Fatalf("error = %v, want statement before return error", err)
+		}
+	})
+}
+
 func TestRunCheckAcceptsDocsAppPages(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", "..", "examples", "gosx-docs", "app"))
 	if err != nil {

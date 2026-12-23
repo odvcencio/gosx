@@ -5,10 +5,12 @@ import (
 	"go/ast"
 	"go/token"
 	"reflect"
+	"strings"
 
 	"m31labs.dev/gosx/internal/exprsem"
 	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/gsxexpr"
+	"m31labs.dev/gosx/internal/pageexpr"
 )
 
 // Ahead-of-time lowering of `.gsx` `{expr}` holes.
@@ -31,8 +33,21 @@ import (
 // fileExprFunc evaluates one lowered expression against a render environment.
 type fileExprFunc func(env fileRenderEnv) any
 
-// nilFileExpr answers nil for expression shapes the evaluator does not support.
+// nilFileExpr is the literal nil.
 func nilFileExpr(fileRenderEnv) any { return nil }
+
+// unsupportedFileExpr reports expr where it would run. A silent nil would make
+// its negation true.
+func unsupportedFileExpr(expr ast.Expr) fileExprFunc {
+	return reportFileExpr(pageexpr.Unsupported(expr))
+}
+
+func reportFileExpr(message string) fileExprFunc {
+	return func(env fileRenderEnv) any {
+		env.reportExpr(message)
+		return nil
+	}
+}
 
 // lowerFileExpr compiles a parsed expression into a closure tree.
 func lowerFileExpr(expr ast.Expr) fileExprFunc {
@@ -59,6 +74,9 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 		}
 		// Fold the literal now. The decoded value never changes.
 		value := evalBasicLit(node)
+		if value == nil {
+			return unsupportedFileExpr(node)
+		}
 		return func(fileRenderEnv) any { return value }
 
 	case *ast.Ident:
@@ -76,23 +94,47 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 		return func(env fileRenderEnv) any { return evalIdent(name, env) }
 
 	case *ast.BinaryExpr:
+		op := node.Op
+		if op == token.LAND || op == token.LOR {
+			left, right := lowerFileCondition(node.X), lowerFileCondition(node.Y)
+			return func(env fileRenderEnv) any {
+				if fileLogicalTruth(left(env)) == (op == token.LOR) {
+					return op == token.LOR
+				}
+				return fileLogicalTruth(right(env))
+			}
+		}
 		left := lowerFileExpr(node.X)
 		right := lowerFileExpr(node.Y)
-		op := node.Op
 		switch op {
-		case token.LAND:
-			return func(env fileRenderEnv) any { return fileLogicalTruth(left(env)) && fileLogicalTruth(right(env)) }
-		case token.LOR:
-			return func(env fileRenderEnv) any { return fileLogicalTruth(left(env)) || fileLogicalTruth(right(env)) }
+		case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+			withNil := isNilExpr(node.X) || isNilExpr(node.Y)
+			return func(env fileRenderEnv) any {
+				env.shown = false
+				a, b := left(env), right(env)
+				if !withNil && (isFunc(a) || isFunc(b)) {
+					env.reportExpr("a function can only be compared with nil; call it, as in x.Ready()")
+					return nil
+				}
+				return applyFileBinaryOp(op, a, b)
+			}
+		case token.ADD, token.SUB, token.MUL, token.QUO, token.REM:
+			return func(env fileRenderEnv) any { return applyFileBinaryOp(op, left(env), right(env)) }
 		}
-		return func(env fileRenderEnv) any { return applyFileBinaryOp(op, left(env), right(env)) }
+		return unsupportedFileExpr(node)
 
 	case *ast.UnaryExpr:
-		operand := lowerFileExpr(node.X)
 		op := node.Op
-		return func(env fileRenderEnv) any {
-			return applyFileUnaryOp(op, operand(env))
+		operand := lowerFileExpr
+		switch op {
+		case token.NOT:
+			operand = lowerFileCondition
+		case token.ADD, token.SUB:
+		default:
+			return unsupportedFileExpr(node)
 		}
+		value := operand(node.X)
+		return func(env fileRenderEnv) any { return applyFileUnaryOp(op, value(env)) }
 
 	case *ast.ParenExpr:
 		return lowerFileExprTyped(node.X, expected)
@@ -100,6 +142,15 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 	case *ast.SelectorExpr:
 		target := lowerFileExpr(node.X)
 		name := gsxexpr.SelectorName(node.Sel.Name)
+		if root, ok := node.X.(*ast.Ident); ok {
+			return func(env fileRenderEnv) any {
+				if env.readsPackage(root.Name, name) {
+					env.reportExpr(goNameMessage(root.Name))
+					return nil
+				}
+				return env.selectMember(target(env), name)
+			}
+		}
 		return func(env fileRenderEnv) any {
 			return env.selectMember(target(env), name)
 		}
@@ -109,7 +160,10 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 		index := lowerFileExpr(node.Index)
 		return func(env fileRenderEnv) any {
 			value := target(env)
-			key := index(env)
+			// The key chooses what is shown.
+			keyEnv := env
+			keyEnv.shown = false
+			key := index(keyEnv)
 			if env.propsFrame == propsFrameStrict {
 				if values, ok := value.(map[string]string); ok {
 					if name, ok := key.(string); ok {
@@ -118,7 +172,7 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 				}
 			}
 			if rv, ok := indirectValueOf(value); ok && rv.Kind() == reflect.Struct {
-				env.reportExpr("[]", fmt.Sprintf("a %T cannot be indexed; read a field as x.Name", value))
+				env.reportExpr(fmt.Sprintf("a %T cannot be indexed; read a field as x.Name", value))
 				return nil
 			}
 			return indexValue(value, key)
@@ -133,11 +187,11 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 			sliceType = expected
 		}
 		if sliceType == nil {
-			return nilFileExpr
+			return unsupportedFileExpr(node)
 		}
 		for _, element := range node.Elts {
 			if _, keyed := element.(*ast.KeyValueExpr); keyed {
-				return nilFileExpr
+				return unsupportedFileExpr(node)
 			}
 		}
 		elements := make([]fileExprFunc, len(node.Elts))
@@ -153,6 +207,9 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 		}
 
 	case *ast.CallExpr:
+		if _, literal := node.Fun.(*ast.FuncLit); literal || node.Ellipsis.IsValid() {
+			return unsupportedFileExpr(node)
+		}
 		// len(x) is a language builtin on every other evaluator — transpile
 		// compiles to Go's real len(), and the island DSL's own parser
 		// (ir/exprparse.go) lowers it to OpLen — never a registered
@@ -168,36 +225,39 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 		// docs/expression-support-matrix.md pinned as string_len_builtin.
 		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "len" && len(node.Args) == 1 {
 			arg := lowerFileExpr(node.Args[0])
+			own := lowerFileCall(id.Name, lowerFileExpr(id), lowerFileExprs(node.Args))
 			return func(env fileRenderEnv) any {
+				if env.goNames.declares("len") {
+					return own(env)
+				}
+				env.shown = false // a missing list has the length 0
 				return fileEvalLen(arg(env))
 			}
 		}
 		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == gsxexpr.IfCall && len(node.Args) == 3 {
-			cond, yes, no := lowerFileExpr(node.Args[0]), lowerFileExpr(node.Args[1]), lowerFileExpr(node.Args[2])
-			return func(env fileRenderEnv) any {
-				if truthy(cond(env)) {
-					return yes(env)
-				}
-				return no(env)
-			}
+			return lowerFileTernary(lowerFileCondition(node.Args[0]), lowerFileExpr(node.Args[1]), lowerFileExpr(node.Args[2]))
 		}
-		if sel, ok := node.Fun.(*ast.SelectorExpr); ok && !node.Ellipsis.IsValid() {
+		if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
 			return lowerFileMethodCall(sel, node.Args)
 		}
 		fn := lowerFileExpr(node.Fun)
 		args := lowerFileExprs(node.Args)
-		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "append" && len(args) > 0 && !node.Ellipsis.IsValid() {
+		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "append" && len(args) > 0 {
 			if elemType := staticAppendElemType(node.Args[0]); elemType != nil {
 				for i := 1; i < len(node.Args); i++ {
 					args[i] = lowerFileExprTyped(node.Args[i], elemType)
 				}
 			}
+			own := lowerFileCall(id.Name, fn, args)
 			return func(env fileRenderEnv) any {
+				if env.goNames.declares("append") {
+					return own(env)
+				}
 				if value, exists := env.lookupValue("append"); exists {
-					return callFileExpr(value, args, env)
+					return env.call("append", value, args)
 				}
 				if value, exists := env.funcs["append"]; exists {
-					return callFileExpr(value, args, env)
+					return env.call("append", value, args)
 				}
 				return appendFileSlice(args[0](env), args[1:], env)
 			}
@@ -210,7 +270,48 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 		}
 
 	default:
-		return nilFileExpr
+		return unsupportedFileExpr(expr)
+	}
+}
+
+// lowerFileCondition lowers an operand that decides something. A silent nil
+// there would make its negation true.
+func lowerFileCondition(expr ast.Expr) fileExprFunc {
+	return deciding(lowerFileExpr(expr), isCallExpr(expr))
+}
+
+// deciding wraps such an operand. Called says that its value comes from a call.
+func deciding(operand fileExprFunc, called bool) fileExprFunc {
+	return func(env fileRenderEnv) any {
+		env.shown = false
+		return env.answer(operand(env), called)
+	}
+}
+
+func isCallExpr(expr ast.Expr) bool {
+	_, ok := ast.Unparen(expr).(*ast.CallExpr)
+	return ok
+}
+
+// isCallSource is isCallExpr for source text. A ternary has no Go form, and its
+// branches may be calls.
+func isCallSource(src string) bool {
+	expr, err := gsxexpr.ParseExpr(strings.TrimSpace(src))
+	return err != nil || isCallExpr(expr)
+}
+
+func isNilExpr(expr ast.Expr) bool {
+	id, ok := ast.Unparen(expr).(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
+// lowerFileTernary builds cond ? yes : no.
+func lowerFileTernary(cond, yes, no fileExprFunc) fileExprFunc {
+	return func(env fileRenderEnv) any {
+		if truthy(cond(env)) {
+			return yes(env)
+		}
+		return no(env)
 	}
 }
 
@@ -220,14 +321,6 @@ func lowerFileExprs(exprs []ast.Expr) []fileExprFunc {
 		out[i] = lowerFileExpr(expr)
 	}
 	return out
-}
-
-func callFileExpr(fn any, args []fileExprFunc, env fileRenderEnv) any {
-	values := make([]any, len(args))
-	for i, arg := range args {
-		values[i] = arg(env)
-	}
-	return callValue(fn, values)
 }
 
 func fileSliceType(expr ast.Expr) reflect.Type {
@@ -251,7 +344,11 @@ func fileSliceType(expr ast.Expr) reflect.Type {
 
 func appendFileSlice(value any, elements []fileExprFunc, env fileRenderEnv) any {
 	src := reflect.ValueOf(value)
-	if !src.IsValid() || src.Kind() != reflect.Slice {
+	if !src.IsValid() {
+		return nil
+	}
+	if src.Kind() != reflect.Slice {
+		env.reportExpr(fmt.Sprintf("append() needs a slice, got a %T", value))
 		return nil
 	}
 	if len(elements) == 0 {
@@ -311,15 +408,20 @@ func fillFileSlice(dst reflect.Value, elements []fileExprFunc, env fileRenderEnv
 			}
 		}
 		if value.IsValid() && value.Type().ConvertibleTo(elemType) && !value.CanConvert(elemType) {
-			return false
+			return badFileElement(raw, elemType, env)
 		}
 		value, ok := reflectValue(raw, elemType)
 		if !ok {
-			return false
+			return badFileElement(raw, elemType, env)
 		}
 		dst.Index(i).Set(value)
 	}
 	return true
+}
+
+func badFileElement(raw any, elemType reflect.Type, env fileRenderEnv) bool {
+	env.reportExpr(fmt.Sprintf("a %T cannot be an element of a []%s", raw, elemType))
+	return false
 }
 
 // Logical operands use the same text conversion as other binary operators.
