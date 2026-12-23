@@ -140,7 +140,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: citest verify | cli <0|1|2> | cli-race <0|1|2> | browser <0|1|2> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
+		return errors.New("usage: citest verify | unit <0|1|2> | cli <0|1|2> | cli-race <0|1|2> | browser <0|1|2> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
 	}
 
 	goBinary := os.Getenv("GOSX_CI_GO")
@@ -168,10 +168,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return errors.New("verify takes no arguments")
 		}
 		printPlan(stdout, plan)
+		if err := verifyUnitShards(plan, stdout); err != nil {
+			return err
+		}
 		if err := verifyCLIShardPins(stdout); err != nil {
 			return err
 		}
 		return verifyBrowserShards(stdout)
+	case "unit":
+		return runUnitShard(plan, args[1:], goBinary, stdout, stderr)
 	case "list":
 		if len(args) != 2 {
 			return errors.New("usage: citest list <unit|cli|race|full-race>")
@@ -661,6 +666,110 @@ func (l shardLayout) split(names []string) ([][]string, error) {
 	return shards, nil
 }
 
+// splitPackages assigns every package path to exactly one shard. Unlike
+// split, it allows "/" inside package paths. It fails on duplicate, empty, or
+// whitespace-containing names, a pin that names no current package or an
+// out-of-range shard, and an empty shard.
+func (l shardLayout) splitPackages(names []string) ([][]string, error) {
+	for i, cutoff := range l.cutoffs {
+		if cutoff <= 0 || cutoff >= 100 || (i > 0 && cutoff <= l.cutoffs[i-1]) {
+			return nil, fmt.Errorf("%s shard cutoffs %v must ascend within (0, 100)", l.name, l.cutoffs)
+		}
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if name == "" || strings.ContainsAny(name, " \t") || seen[name] {
+			return nil, fmt.Errorf("invalid or duplicate %s package name %q", l.name, name)
+		}
+		seen[name] = true
+	}
+	if err := l.validatePins(seen); err != nil {
+		return nil, err
+	}
+	shards := make([][]string, l.count())
+	for _, name := range names {
+		shard := l.shardOf(name)
+		shards[shard] = append(shards[shard], name)
+	}
+	for i := range shards {
+		if len(shards[i]) == 0 {
+			return nil, fmt.Errorf("%s shard %d contains no packages", l.name, i)
+		}
+		sort.Strings(shards[i])
+	}
+	return shards, nil
+}
+
+// unitLayout spreads the non-CLI unit packages across three CI runners.
+// Shard 0 also runs fmt-check, lint-deterministic, verify-danmuji,
+// test-ci-partitions, TestV1CorpusContract, test-telemetry, test-island-aot,
+// test-wasmgen, and test-editor (~95s), so it gets a smaller cutoff and keeps
+// scripts/pkgmap (which checks BASE_SHA) without taking a 4-minute package.
+// Measured in CI run 51259520274: perf/ouroboros 239s, perf/budget 236s,
+// scripts/provefix 139s.
+var unitLayout = shardLayout{name: "unit", cutoffs: []int{24, 62}, pins: map[string]int{
+	"scripts/pkgmap":   0,
+	"perf/ouroboros":   1,
+	"scripts/provefix": 1,
+	"perf/budget":      2,
+}}
+
+func splitUnitPackages(plan testPlan) ([][]string, error) {
+	relNames := make([]string, len(plan.unit))
+	for i, pkg := range plan.unit {
+		if pkg.ImportPath == plan.modulePath {
+			relNames[i] = "."
+		} else {
+			relNames[i] = strings.TrimPrefix(pkg.ImportPath, plan.modulePath+"/")
+		}
+	}
+	relShards, err := unitLayout.splitPackages(relNames)
+	if err != nil {
+		return nil, err
+	}
+	shards := make([][]string, len(relShards))
+	for i, relShard := range relShards {
+		shards[i] = make([]string, len(relShard))
+		for j, rel := range relShard {
+			if rel == "." {
+				shards[i][j] = plan.modulePath
+			} else {
+				shards[i][j] = plan.modulePath + "/" + rel
+			}
+		}
+	}
+	return shards, nil
+}
+
+func runUnitShard(plan testPlan, args []string, goBinary string, stdout, stderr io.Writer) error {
+	index, err := shardIndex(args, unitLayout)
+	if err != nil {
+		return err
+	}
+	shards, err := splitUnitPackages(plan)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stderr, "citest: running unit shard %d/%d across %d packages\n", index, len(shards), len(shards[index]))
+	if err := runGoTest(goBinary, shards[index], stdout, stderr); err != nil {
+		return fmt.Errorf("unit shard %d: %w", index, err)
+	}
+	return nil
+}
+
+func verifyUnitShards(plan testPlan, w io.Writer) error {
+	shards, err := splitUnitPackages(plan)
+	if err != nil {
+		return err
+	}
+	sizes := make([]string, len(shards))
+	for i, shard := range shards {
+		sizes[i] = strconv.Itoa(len(shard))
+	}
+	fmt.Fprintf(w, "citest: unit shards verified packages=%d shards=%s\n", len(plan.unit), strings.Join(sizes, "/"))
+	return nil
+}
+
 // cliLayout: lane 0 also runs the documentation example tests, the tutorial
 // build and the docs-site compile (about 160s), so it takes the smaller share.
 //
@@ -789,7 +898,7 @@ func runShard(layout shardLayout, split func([]string) ([][]string, error), inde
 }
 
 // Discover runnable tests with the same Go tool and build tags used to execute
-// them, including examples and fuzz seed corpora. Both jobs run all subtests.
+// them, including examples and fuzz seed corpora. All three jobs run all subtests.
 func runCLIShard(args []string, goBinary string, stdout, stderr io.Writer) error {
 	index, err := shardIndex(args, cliLayout)
 	if err != nil {
