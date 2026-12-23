@@ -141,14 +141,14 @@ function sceneWebGPUHookVariant(pipeState: any, gpuRes: any, device: any, materi
   const key = "hooks\n" + Boolean(detail) + uniforms.decl + material.customVertexWGSL + "\n" + material.customFragmentWGSL;
   let variant = resources.variants.get(key);
   if (!variant) {
-    variant = sceneWebGPUBuildHookVariant(gpuRes, device, material, uniforms, "hooks" + resources.variants.size, pipeState.pipelineGuard, detail);
+    variant = sceneWebGPUBuildHookVariant(gpuRes, device, material, uniforms, "hooks" + resources.variants.size, pipeState, detail);
     resources.variants.set(key, variant);
   }
   return variant.ready ? variant : null;
 }
 
-// A hook that does not compile leaves the standard material on screen.
-function sceneWebGPUBuildHookVariant(gpuRes: any, device: any, material: any, uniforms: any, key: string, guard: any, detail: any): any {
+// A hook that does not compile leaves the standard material on screen. hooksReady is in the pipeline key: a ready hook gets its pipeline before the next frame draws.
+function sceneWebGPUBuildHookVariant(gpuRes: any, device: any, material: any, uniforms: any, key: string, pipeState: any, detail: any): any {
   const code = sceneWebGPUHookCode(device, material, uniforms, Boolean(detail));
   const group = uniforms.fields.length ? device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] }) : null;
   const groups = [gpuRes.frameBindGroupLayout, (detail && gpuRes.detailPackedLayout) || gpuRes.materialBindGroupLayout, detail && detail.layout, group].filter(Boolean);
@@ -158,7 +158,7 @@ function sceneWebGPUBuildHookVariant(gpuRes: any, device: any, material: any, un
     fragment: device.createShaderModule({ label: "gosx-custom-hooks-frag", code: code.fragment }),
     vertex: code.vertex ? device.createShaderModule({ label: "gosx-custom-hooks-vert", code: code.vertex }) : null,
   };
-  sceneWebGPUWhenCompiled([variant.fragment, variant.vertex], () => { variant.ready = true; guard?.changed(); });
+  sceneWebGPUWhenCompiled([variant.fragment, variant.vertex], () => { variant.ready = true; pipeState.hooksReady = (pipeState.hooksReady || 0) + 1; device.__gosxPipelineGuard?.changed(); });
   return variant;
 }
 
