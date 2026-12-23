@@ -816,6 +816,17 @@ test("Scene3D adaptive controller is hysteretic, cooldown-safe, and recovers one
   assert.equal(severe.state.activeTier, "survival", "three >2x samples must severe-downshift");
 });
 
+test("Scene3D both governors demote after the BadFrames and SevereFrames of the scene", () => {
+  for (const [governor, frameMS, frames] of [[{ badFrames: 5 }, 20, 5], [{ severeFrames: 5 }, 40, 5], [{ severeFrames: 1 }, 40, 1]] as const) {
+    const tier = createAdaptiveQualityHarness({ autoQualityGovernor: governor });
+    const ladder = createQualityLadderHarness(THREE_RUNG_LADDER, { qualityStartRung: 2, autoQualityGovernor: governor });
+    for (let i = 0; i < frames - 1; i++) { tier.sample(frameMS); ladder.sample(frameMS); }
+    assert.deepEqual([tier.state.activeTier, ladder.state.rungIndex], ["balanced", 2], `early demotion for ${JSON.stringify(governor)}`);
+    tier.sample(frameMS); ladder.sample(frameMS);
+    assert.deepEqual([tier.state.activeTier, ladder.state.rungIndex], ["survival", 1], JSON.stringify(governor));
+  }
+});
+
 test("Scene3D adaptive controller sheds postFX last and bounds DOM telemetry", () => {
   const harness = createAdaptiveQualityHarness({ qualityTier: "full" });
   let writes = 0;
@@ -916,6 +927,7 @@ test("Scene3D QualityLadder: DEMOTE on the dprCap-tier controller's sustained-mi
   assert.equal(state.rungIndex, 0, "20th sustained-bad frame must demote exactly one rung");
   assert.equal(state.rungReason, "sustained");
   assert.equal(state.rungRevision, 1);
+  assert.equal(sceneState.postToneMappingDenied, true, "a raw rung also holds back the pass made for Environment.ToneMapping");
   // .length check, not deepEqual against a literal [] — the empty-admission
   // branch constructs its array literal inside the vm-sandboxed harness
   // realm (a real cross-realm artifact of THIS test harness only; the
@@ -1151,6 +1163,8 @@ test("Scene3D QualityLadder: PointBudgetScale keeps every admitted layer and sam
   assert.equal(scaled.qualityPointDrawInstances, 6);
   assert.equal(scaled.qualityPointBudgetScaledEntries, 2);
   assert.strictEqual(api.sceneApplyPointBudgetScale([core], 1)[0], core, "scale=1 leaves entries untouched");
+  const none = api.sceneApplyPointBudgetScale([core, detail], 1e-30);
+  assert.deepEqual([none[0].count, none[1].count, core.count], [0, 0, 8], "a budget of none draws no points");
 });
 
 test("Scene3D QualityLadder: PointBudgetScale refreshes mutable typed-array samples", () => {
@@ -1327,4 +1341,95 @@ test("Scene3D publishes the renderer's image-lighting result for page checks", (
   for (let i = 0; i < 31; i++) h.sample(5);
   assert.equal(h.mount.getAttribute("data-gosx-scene3d-ibl-state"), "failed");
   assert.equal(h.mount.getAttribute("data-gosx-scene3d-ibl-reason"), "product-upload");
+});
+
+test("Scene3D governor settings and rung budgets reach the quality state", () => {
+  const { api } = loadSceneAdaptiveQualityAPI();
+  const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+    [{}, { targetFrameMS: 16.7, cooldownMS: 1500, severeCooldownMS: 750, badFramesNeeded: 20, severeFramesNeeded: 3, tierPromoteFrames: 300, rungPromoteFrames: 120, rungPromoteThreshold: 0.7 }],
+    [{ autoQualityGovernor: { targetFrameMS: 100, severeFrameMS: 200, cooldownMS: 8000, severeCooldownMS: 60, badFrames: 7, severeFrames: 2, promoteFrames: 40, promoteThreshold: 0.5 } },
+      { targetFrameMS: 100, severeFrameMS: 200, cooldownMS: 8000, severeCooldownMS: 60, badFramesNeeded: 7, severeFramesNeeded: 2, tierPromoteFrames: 40, rungPromoteFrames: 40, promoteThreshold: 0.5, rungPromoteThreshold: 0.5 }],
+    [{ adaptiveTargetFrameMS: 4, adaptiveCooldownMS: 100, adaptiveSevereCooldownMS: 5000 }, { targetFrameMS: 4, cooldownMS: 100, severeCooldownMS: 100 }],
+  ];
+  for (const [props, want] of cases) {
+    const state = api.createSceneAdaptiveQualityState(props, {}, { tier: "full" });
+    for (const key of Object.keys(want)) assert.equal(state[key], want[key], `${key} for ${JSON.stringify(props)}`);
+  }
+  const { ladder } = api.createSceneAdaptiveQualityState({ qualityLadder: [
+    { computeBudgetScale: 1e-30, pointBudgetScale: 1e-30, auxiliaryScale: 0.5, msaaSampleCap: 2, selectiveSpecular: false }, {},
+  ] }, {}, { tier: "full" });
+  assert.deepEqual([ladder[0].computeBudgetScale, ladder[0].pointBudgetScale, ladder[0].auxiliaryScale, ladder[0].msaaSampleCap, ladder[0].selectiveSpecular], [1e-30, 1e-30, 0.5, 2, false]);
+  assert.deepEqual([ladder[1].computeBudgetScale, ladder[1].pointBudgetScale, ladder[1].auxiliaryScale, ladder[1].msaaSampleCap], [1, 1, 1, undefined]);
+});
+
+// Loads one top-level function of a runtime source into its own realm.
+function runtimeFunctions(text: string, names: string[], scope: Record<string, any>) {
+  const fs = require("node:fs"), ts = require("../runtime/node_modules/typescript");
+  const source = ts.transpileModule(/\.ts$/.test(text) ? fs.readFileSync(path.join(__dirname, "..", text), "utf8") : text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = vm.createContext(scope);
+  for (const name of names) {
+    const match = new RegExp(`\\n([ \\t]*)function ${name}\\([\\s\\S]*?\\n\\1\\}`).exec(source);
+    assert.ok(match, name);
+    vm.runInContext(match![0], context);
+  }
+  return context as any;
+}
+
+test("Scene3D quality, environment and curve settings act where they are read", () => {
+  const webgl = runtimeFunctions(require("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgl"), ["sceneWebGLShadowHeld", "sceneWebGLPostSamples", "sceneWebGLSpecularUnsupported"], { Event, scenePBRPostSamples: new Map([["gl", 4]]) });
+  for (const [cadence, want] of [[0, 8], [1, 8], [3, 3], [100, 1]]) {
+    const slot = {};
+    let drawn = 0;
+    for (let frame = 0; frame < 8; frame++) if (!webgl.sceneWebGLShadowHeld(slot, cadence, {})) drawn++;
+    assert.equal(drawn, want, `shadow redraws in 8 frames at cadence ${cadence}`);
+  }
+  // A still scene must be asked to draw on until the kept map is due; a moving one draws anyway.
+  for (const [wants, want] of [["false", 2], ["true", 0]] as const) {
+    let asked = 0;
+    const slot = {}, canvas = { parentNode: { getAttribute: () => wants }, dispatchEvent: () => asked++ };
+    for (let frame = 0; frame < 3; frame++) webgl.sceneWebGLShadowHeld(slot, 8, canvas);
+    assert.equal(asked, want, `frames asked for with wants-animation ${wants}`);
+  }
+  for (const [args, want] of [[[null, false, {}], 4], [[[1], false, {}], 1], [[null, true, {}], 1], [[null, false, { postFXSuppressed: true }], 1]] as const) {
+    assert.equal(webgl.sceneWebGLPostSamples("gl", ...args), want, JSON.stringify(args));
+  }
+  const gl = { getExtension: () => ({}) };
+  assert.equal(webgl.sceneWebGLSpecularUnsupported(gl, {}), false);
+  assert.equal(webgl.sceneWebGLSpecularUnsupported(gl, { qualityOptions: { selectiveSpecular: false } }), true);
+
+  const core = runtimeFunctions("js/bootstrap-src/10-runtime-scene-core.ts", ["sceneEnvironmentPostEffects"], { sceneNumber: (v: unknown, f: number) => Number.isFinite(Number(v)) && v != null ? Number(v) : f });
+  const passes = (effects: any[], environment: any, heldBack = false) => JSON.parse(JSON.stringify(core.sceneEnvironmentPostEffects(effects, environment, heldBack)));
+  const lowered = { kind: "toneMapping", mode: "aces", exposure: 1, environment: true };
+  assert.deepEqual(passes([lowered], { toneMapping: "reinhard", exposure: 2 }), [{ ...lowered, mode: "reinhard", exposure: 2 }]);
+  assert.deepEqual(passes([{ kind: "toneMapping", mode: "aces" }], { toneMapping: "reinhard" }), [{ kind: "toneMapping", mode: "aces" }], "an authored pass keeps its values");
+  assert.deepEqual(passes([], { toneMapping: "agx" }), [{ kind: "toneMapping", mode: "agx", exposure: 1 }]);
+  assert.deepEqual(passes([], { toneMapping: "aces" }), []);
+  assert.deepEqual(passes([], { toneMapping: "gt" }, true), [], "a held-back chain stays empty");
+
+  const warnings: string[] = [];
+  const optics = runtimeFunctions("runtime/scene3d/optics-tonemap-bridge.ts", ["reportUnknownOpticsCurve"], { unknownOpticsCurves: new Set(), console: { warn: (m: string) => warnings.push(m) } });
+  for (const name of ["agx", "PBR_Neutral", "", "vivid", "vivid"]) optics.reportUnknownOpticsCurve(name);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /vivid/);
+});
+
+test("Scene3D live governor settings and the compute budget of a graph apply to what is running", () => {
+  const quality = runtimeFunctions("runtime/scene3d/mount-quality.ts", ["sceneApplyGovernorSettings"], { sceneNumber: (v: unknown, f: number) => Number.isFinite(Number(v)) && v != null ? Number(v) : f });
+  const state: Record<string, number> = {};
+  quality.sceneApplyGovernorSettings(state, {});
+  quality.sceneApplyGovernorSettings(state, { adaptiveCooldownMS: 8000, autoQualityGovernor: { badFrames: 4 } });
+  assert.deepEqual([state.cooldownMS, state.severeCooldownMS, state.badFramesNeeded], [8000, 750, 4]);
+  for (const [props, want] of [[{ autoQualityGovernor: { targetFrameMS: 100 } }, 100], [{ adaptiveTargetFrameMS: 25 }, 25], [{}, 16.7]] as const) {
+    quality.sceneApplyGovernorSettings(state, props);
+    assert.deepEqual([state.targetFrameMS, state.cpuRAFBudgetMS], [want, Math.max(want, 1000 / 60)], `live target of ${JSON.stringify(props)}`);
+  }
+
+  let runs = 0;
+  const set: number[] = [];
+  const runner = { hasParam: (k: string) => k === "computeBudgetScale", setValue: (_k: string, v: number) => set.push(v), run: () => { runs++; }, exports: () => ({ a: 1 }) };
+  const elio = runtimeFunctions("runtime/scene3d/elio-graph.ts", ["syncSceneGraphs"], { create: () => runner });
+  const owner = {}, graphs = [{ id: "sim", module: {} }];
+  for (const budget of [undefined, 0.5, 1e-30]) assert.ok(elio.syncSceneGraphs(owner, graphs, "webgl2", {}, { computeBudgetScale: budget }).sim);
+  assert.deepEqual(set, [1, 0.5, 1e-30]);
+  assert.equal(runs, 2, "a budget of none runs no graph and keeps its exports");
 });

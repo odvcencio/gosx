@@ -128,6 +128,7 @@ func specs() []Spec {
 				"../runtime/scene3d/webgpu-vsm-forward.ts",
 				"../runtime/scene3d/webgpu-shadow-atlas.ts",
 				"../runtime/scene3d/webgpu-helpers.ts",
+				"../runtime/scene3d/webgpu-present.ts",
 				"../runtime/scene3d/webgpu-inspector.ts",
 				"../runtime/scene3d/webgpu-timing.ts",
 				"../runtime/scene3d/webgpu-passes.ts",

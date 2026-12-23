@@ -354,7 +354,11 @@ or `pending`. No second pass runs while the mirror is outside the view.
 tone-mapping steps that ask for AgX or Neutral. An authored ACES or Filmic
 `Tonemap` keeps its curve unless `Optics` is enabled. A flat background colour
 shows as authored, and a transparent canvas stays transparent. It uses the
-post-processing path, with the memory that costs.
+post-processing path, with the memory that costs. The constants are
+`scene.OpticsAgX` and `scene.OpticsPBRNeutral`; any other name draws AgX and is
+reported once in the console. `EDRHeadroom` sets how far highlights may pass
+standard white when `Props.WebGPUToneMapping` is `"extended"` on a
+high-dynamic-range screen (zero means 4).
 
 ### Selena particles, post chain and frame graph
 

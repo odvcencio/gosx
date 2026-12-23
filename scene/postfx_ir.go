@@ -149,6 +149,9 @@ type TonemapIR struct {
 	Mode     string  // "aces" | "reinhard" | "filmic" | "agx" | "gt"
 	Exposure float64 // multiplier applied before the curve
 	Contrast float64 // "gt" only: the slope of the straight middle; zero means 1
+	// Environment marks the pass made from Environment.ToneMapping and Exposure,
+	// which the browser keeps in step with them.
+	Environment bool
 }
 
 func (ir TonemapIR) legacyProps() map[string]any {
@@ -163,6 +166,9 @@ func (ir TonemapIR) legacyProps() map[string]any {
 	}
 	if ir.Contrast != 0 {
 		out["contrast"] = ir.Contrast
+	}
+	if ir.Environment {
+		out["environment"] = true
 	}
 	return out
 }
@@ -186,6 +192,9 @@ func (ir TonemapIR) MarshalJSON() ([]byte, error) {
 	if ir.Contrast != 0 {
 		b.WriteString(`,"contrast":`)
 		b.WriteString(strconv.FormatFloat(ir.Contrast, 'f', -1, 64))
+	}
+	if ir.Environment {
+		b.WriteString(`,"environment":true`)
 	}
 	b.WriteByte('}')
 	return []byte(b.String()), nil

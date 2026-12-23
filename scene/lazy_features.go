@@ -135,7 +135,9 @@ func (c *RadianceCascadesConfig) IsEnabled() bool {
 
 // OpticsConfig opts a Scene3D into the WebGPU optics and tonemapping pipeline.
 type OpticsConfig struct {
-	Enabled     bool   `json:"enabled,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// ToneMapping is OpticsAgX (the default) or OpticsPBRNeutral. The browser
+	// reports an unknown name once in the console and draws AgX.
 	ToneMapping string `json:"toneMapping,omitempty"`
 	// Glare spreads the light of surfaces brighter than paper white, on WebGPU
 	// and WebGL2. It is off by default. The native Go renderer draws a bloom of
@@ -150,7 +152,18 @@ type OpticsConfig struct {
 	// (default 1, round); larger values give horizontal streaks. Values above 16
 	// draw as 16.
 	AnamorphicGlare float64 `json:"anamorphicGlare,omitempty"`
+	// EDRHeadroom is how far above standard white highlights may reach on a
+	// high-dynamic-range screen, when WebGPUToneMapping is "extended". Values
+	// run from above 1 to 16; 1 or less keeps standard range, and zero means
+	// the default of 4.
+	EDRHeadroom float64 `json:"edrHeadroom,omitempty"`
 }
+
+// The curves OpticsConfig.ToneMapping accepts.
+const (
+	OpticsAgX        = "agx"
+	OpticsPBRNeutral = "pbr-neutral"
+)
 
 // IsEnabled reports whether c explicitly opts into the optics pipeline.
 func (c *OpticsConfig) IsEnabled() bool {
@@ -272,13 +285,25 @@ func (c *VSMConfig) IsEnabled() bool {
 }
 
 // TAAUConfig opts a Scene3D into compute FSR2-class Temporal Anti-Aliasing
-// Upscaling with reactive masks.
+// Upscaling with reactive masks. It needs compute shaders, so only the WebGPU
+// renderer runs it; the scene reports temporal-upscale as degraded on WebGL2.
 type TAAUConfig struct {
-	Enabled       bool    `json:"enabled,omitempty"`
-	RenderScale   float64 `json:"renderScale,omitempty"`
-	ReactiveMask  bool    `json:"reactiveMask,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// RenderScale is the size the scene is drawn at, as a fraction of the
+	// output, from 0.5 to 1. Zero means 1: temporal anti-aliasing without
+	// upscaling. TAAU needs a perspective camera; a scene with an orthographic
+	// camera draws at full size without it.
+	RenderScale float64 `json:"renderScale,omitempty"`
+	// ReactiveMask also keeps less history where alpha-blended and additive
+	// meshes are drawn, so moving glass and glows do not smear. Particles and
+	// fast brightness changes are handled with or without it.
+	ReactiveMask bool `json:"reactiveMask,omitempty"`
+	// HistoryWeight is how much of the previous frame a pixel keeps. Zero
+	// means the default of 0.92; scene.Zero keeps none.
 	HistoryWeight float64 `json:"historyWeight,omitempty"`
-	Sharpness     float64 `json:"sharpness,omitempty"`
+	// Sharpness is the strength of the sharpening after upscaling, 0 to 1. Zero
+	// means the default of 0.6; scene.Zero turns sharpening off.
+	Sharpness float64 `json:"sharpness,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into compute TAAU.

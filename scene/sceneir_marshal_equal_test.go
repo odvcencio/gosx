@@ -60,6 +60,8 @@ import (
 // primitives become filled surfaces while raw SceneIR that omits the field
 // keeps the browser runtime's historical compatibility default.
 // Regenerated for WebGL2 IBL support: remove the ibl degradation from GPU scenes.
+// Regenerated for the live environment tonemap: the pass made from
+// Environment.ToneMapping and Exposure now carries "environment":true.
 const sceneIRGoldenPath = "testdata/sceneir_marshal_golden.json"
 
 // sceneIRGoldenCases is the number of generated scenes in the corpus.

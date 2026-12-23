@@ -489,7 +489,7 @@ func migrateEnvironmentTonemap(env Environment, existing []PostEffectIR) PostEff
 	if exposure == 0 {
 		exposure = 1.0
 	}
-	return TonemapIR{Mode: mode, Exposure: exposure}
+	return TonemapIR{Mode: mode, Exposure: exposure, Environment: true}
 }
 
 // GodRays adds depth-occluded radial sun scattering before bloom and tonemap.

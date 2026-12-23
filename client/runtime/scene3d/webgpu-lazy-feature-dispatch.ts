@@ -269,18 +269,6 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   wgpuLazyFrameGraphTelemetry(s, f, env);
   return active;
 }
-function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocityView: any): any {
-  const env = f?.bundle?.environment;
-  if (!wgpuLazyFlag(env?.taau)) return null;
-  const api = wgpuLazyGlobal("taau_wgpu_api");
-  if (!api || typeof api.renderTAAUFrame !== "function") return null;
-  try {
-    return api.renderTAAUFrame(wgpuLazyCtx(s, encoder, env, f, colorView, {
-      config: env.taau, renderWidth: f.scaledW || f.width, renderHeight: f.scaledH || f.height,
-      outputWidth: f.width, outputHeight: f.height, velocityView, applyJitter: false,
-    }));
-  } catch (_err) { return null; }
-}
 function wgpuLazyCameraBeforeJitter(env: any, uniforms: any): any {
   if (!env || !(wgpuEnvUsesHDR(env) || wgpuLazyFlag(env.vsm))) return null;
   const viewProj: Float32Array = uniforms.scratchSelenaViewProjection;

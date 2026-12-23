@@ -186,8 +186,12 @@ type Props struct {
 	// OffscreenWorker draws the scene in a web worker. The page keeps controls,
 	// picking and DOM layers; scenes whose renderer needs the page, and browsers
 	// without OffscreenCanvas, draw on the main thread as before.
-	OffscreenWorker      *bool  `json:"offscreenWorker,omitempty"`
-	UnsupportedMessage   string `json:"unsupportedMessage,omitempty"`
+	OffscreenWorker    *bool  `json:"offscreenWorker,omitempty"`
+	UnsupportedMessage string `json:"unsupportedMessage,omitempty"`
+	// CanvasAlpha lets the page show through the canvas where the scene draws
+	// nothing. Bool(false) makes the canvas opaque on both backends. Nil (the
+	// default) is transparent on WebGPU, and on WebGL2 only when Background is
+	// "transparent".
 	CanvasAlpha          *bool  `json:"canvasAlpha,omitempty"`
 	DragToRotate         *bool  `json:"dragToRotate,omitempty"`
 	PointerLock          *bool  `json:"pointerLock,omitempty"`
@@ -335,23 +339,22 @@ type Props struct {
 	// resolution and effects. Empty (default): the slower of CPU and GPU time.
 	AdaptiveBudget string `json:"adaptiveBudget,omitempty"`
 	// AdaptiveCooldownMS is the sustained-demotion/promotion cooldown for
-	// the auto quality governor, in milliseconds. Zero (the default)
-	// resolves to 1500 ms — the old hard 5000 ms floor is gone, so a scene
-	// running 47-70 ms GPU frames converges down the ladder in about a
-	// second per rung instead of five. Positive values are honored as
-	// authored (clamped by AutoQualityGovernor.Resolve), never raised to a
-	// floor. See AutoQualityGovernor in scene/quality_ladder.go.
+	// the auto quality governor, in milliseconds. Zero (the default) keeps
+	// the browser's default: 1500 ms with a QualityLadder. Positive values are
+	// clamped to 100..10000. See AutoQualityGovernor in scene/quality_ladder.go.
 	AdaptiveCooldownMS float64 `json:"adaptiveCooldownMS,omitempty"`
 	// AdaptiveSevereCooldownMS gates consecutive severe-miss demotions
-	// (frames over the severe threshold, 50 ms by default). Zero resolves
-	// to 750 ms. Severe demotions bypass AdaptiveCooldownMS entirely.
+	// (frames over the severe threshold, 50 ms by default). Zero keeps the
+	// browser's default of 750 ms, never above AdaptiveCooldownMS; positive
+	// values are clamped to 50..10000. Severe demotions bypass
+	// AdaptiveCooldownMS.
 	AdaptiveSevereCooldownMS float64 `json:"adaptiveSevereCooldownMS,omitempty"`
 	// AutoQualityGovernor optionally carries the full governor config
 	// (target, severe threshold, frame counts, promote threshold). Its
 	// fields override the Adaptive* props above field by field; a zero
-	// TargetFrameMS falls back to AdaptiveTargetFrameMS, then to the
-	// 33.3 ms Auto budget. Nil (the default) emits nothing on the wire and
-	// the client runtime's own defaults — the same values — apply.
+	// TargetFrameMS falls back to AdaptiveTargetFrameMS. Without a target,
+	// severe threshold, promote count or promote threshold, the browser's own
+	// default for that field applies.
 	AutoQualityGovernor *AutoQualityGovernor `json:"-"`
 	// GeometryAssets, when set, takes immutable mesh vertex data of at least
 	// GeometryAssetMinBytes out of the page: the scene carries a verticesURL
@@ -361,11 +364,23 @@ type Props struct {
 	// it serves under /gosx/geometry/. A scene made of large procedural meshes
 	// otherwise writes every vertex into the HTML.
 	GeometryAssets *GeometryAssets `json:"-"`
-	// MSAASamples selects the geometry sample count. One disables multisampling.
-	// Zero uses the backend's default.
-	MSAASamples           int    `json:"msaaSamples,omitempty"`
-	WebGPUAlphaMode       string `json:"webgpuAlphaMode,omitempty"`
-	WebGPUColorSpace      string `json:"webgpuColorSpace,omitempty"`
+	// MSAASamples selects the geometry sample count, with or without post
+	// effects. One disables multisampling. Zero (the default) multisamples on
+	// capable devices. WebGPU draws 4 samples for any larger value; WebGL2
+	// uses the value up to the GPU's limit.
+	MSAASamples int `json:"msaaSamples,omitempty"`
+	// WebGPUAlphaMode is "premultiplied" (the default) or "opaque", and
+	// overrides CanvasAlpha on WebGPU.
+	WebGPUAlphaMode string `json:"webgpuAlphaMode,omitempty"`
+	// WebGPUColorSpace is "srgb" (the default) or "display-p3", the color space
+	// of the WebGPU canvas. The tone-mapping pass converts to it, so authored
+	// colors look the same. A frame without that pass holds only sRGB colors and
+	// keeps the sRGB canvas, as WebGL2 does, which shows the same colors.
+	WebGPUColorSpace string `json:"webgpuColorSpace,omitempty"`
+	// WebGPUToneMapping is "standard" (the default) or "extended". Extended lets
+	// highlights pass above standard white on a high-dynamic-range screen (see
+	// OpticsConfig.EDRHeadroom). Standard-range screens and WebGL2 keep the
+	// standard picture.
 	WebGPUToneMapping     string `json:"webgpuToneMapping,omitempty"`
 	WebGPUPowerPreference string `json:"webgpuPowerPreference,omitempty"`
 	Camera                PerspectiveCamera
@@ -2506,11 +2521,11 @@ func (p Props) legacyBaseProps() map[string]any {
 	setBool(out, "adaptivePostFX", p.AdaptivePostFX)
 	setString(out, "adaptiveBudget", p.AdaptiveBudget)
 	if p.autoQualityGovernorAuthored() {
-		gov := p.autoQualityGovernorConfig()
+		gov := autoQualityGovernorSceneIR(p.autoQualityGovernorConfig())
 		setNumeric(out, "adaptiveCooldownMS", gov.CooldownMS)
 		setNumeric(out, "adaptiveSevereCooldownMS", gov.SevereCooldownMS)
 		setNumeric(out, "autoQualityTargetFrameMS", gov.TargetFrameMS)
-		out["autoQualityGovernor"] = autoQualityGovernorSceneIR(gov).legacyProps()
+		out["autoQualityGovernor"] = gov.legacyProps()
 	}
 	setInt(out, "msaaSamples", p.MSAASamples)
 	setString(out, "webgpuAlphaMode", p.WebGPUAlphaMode)

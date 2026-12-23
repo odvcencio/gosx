@@ -137,10 +137,10 @@ func TestNewFlagshipShowroomDeterministicAndComplete(t *testing.T) {
 }
 
 // The glare settings reach the optics pipeline, which then carries the glare in
-// place of bloom.
+// place of bloom. The headroom for bright displays is the preset's own.
 func TestFlagshipGlareSettings(t *testing.T) {
 	props := New().WithFlagshipPipeline(WithFlagshipGlare(0.4, 0.5, 1)).Props()
-	want := OpticsConfig{Enabled: true, ToneMapping: "agx", Glare: true, GlareStrength: 0.4, ChromaticGlare: 0.5, AnamorphicGlare: 4}
+	want := OpticsConfig{Enabled: true, ToneMapping: "agx", Glare: true, GlareStrength: 0.4, ChromaticGlare: 0.5, AnamorphicGlare: 4, EDRHeadroom: 1.5}
 	if got := props.Environment.Optics; got == nil || *got != want {
 		t.Errorf("optics = %+v, want %+v", got, want)
 	}

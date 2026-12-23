@@ -257,6 +257,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-vsm-forward.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
+			sourceFile("../runtime/scene3d/webgpu-present.ts"),
 			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-inspector.ts"),

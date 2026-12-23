@@ -2918,22 +2918,24 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function wgpuEnvUsesHDR(env: any): boolean {
     return wgpuHasEnvAny(env, ["taau", "gi", "pathTracer", "hairSSS", "elioVFX", "wboit", "visBuffer", "swRaster", "radianceCascades", "selenaPostChain", "optics"]) || Boolean(env?.areaLights?.length);
   }
-  function wgpuLazyOutputEffects(effects: any[], env: any): any[] {
+  function wgpuLazyOutputEffects(effects: any[], env: any, extended = false): any[] {
     // An AgX atmosphere pass already tone-maps and encodes; treat it as the
     // output transform so lazy HDR frames are not tone-mapped twice.
-    if (!wgpuEnvUsesHDR(env) || effects.some(e => (e.kind === SCENE_POST_TONE_MAPPING || (e.kind === "atmosphere" && e.agx)) && e.enabled !== false)) return effects;
-    return effects.concat(sceneTransmissionEffects([], env));
+    if (effects.some(e => e.enabled !== false && (e.kind === SCENE_POST_TONE_MAPPING || (e.kind === "atmosphere" && e.agx)))) return effects;
+    // Light above standard white leaves through the tone-mapping pass, so an extended-range canvas needs one.
+    return extended || wgpuEnvUsesHDR(env) ? effects.concat(sceneTransmissionEffects([], env)) : effects;
   }
   function wgpuComputeFrameScaling(s: any, bundle: any, postEffects: any[], width: number, height: number) {
     var env = bundle && bundle.environment;
     var hasPostFX = postEffects.length > 0 || wgpuEnvUsesHDR(env);
     var usePost = hasPostFX && !s.postFXForceDisabled && !s.pipelineGuard.disabled.has("post");
     var taauCfg = s.viewTarget ? null : env?.taau?.enabled ? env.taau : postEffects.find((e: any) => e && e.kind === "taau" && e.enabled !== false);
-    var rs = taauCfg && typeof taauCfg.renderScale === "number" && Number.isFinite(taauCfg.renderScale) && taauCfg.renderScale > 0 ? Math.max(0.5, Math.min(1, taauCfg.renderScale)) : 1;
+    var notOrtho = bundle.camera?.kind !== "orthographic" && bundle.camera?.mode !== "ortho2d";
+    // Temporal upscaling needs a perspective camera; any other draws at full size.
+    var rs = notOrtho && taauCfg && typeof taauCfg.renderScale === "number" && Number.isFinite(taauCfg.renderScale) && taauCfg.renderScale > 0 ? Math.max(0.5, Math.min(1, taauCfg.renderScale)) : 1;
     var postFXMaxPixels = typeof bundle.postFXMaxPixels === "number" ? bundle.postFXMaxPixels : 0;
     var postfxFactor = usePost ? resolvePostFXFactor(postFXMaxPixels, width * height) * rs : 1;
     var scaledW = Math.max(1, Math.floor(width * postfxFactor)), scaledH = Math.max(1, Math.floor(height * postfxFactor));
-    var notOrtho = bundle.camera?.kind !== "orthographic" && bundle.camera?.mode !== "ortho2d";
     var taaUpscale = postEffects.some((e: any) => e && e.kind === "taa" && e.upscale === true) && postEffects.every(wgpuPostSupportsTemporalUpscale);
     var temporalUpscale = usePost && (scaledW < width || scaledH < height) && notOrtho && (Boolean(taauCfg) || taaUpscale);
     return { usePostProcessing: usePost, scaledW, scaledH, temporalUpscale };
@@ -3058,12 +3060,9 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var hdrColor = wgpuCompositeFrameTransparency(pp, encoder, lazyColor, f);
       screenView = wgpuDeferredCanvasView(s.pipelineGuard, s.viewTarget || s.gpuCtx);
       var effects = f.postEffects.filter((e: any) => e.kind !== "wboit");
-      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });
+      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, drawList: f.drawList, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });
       if (chain !== effects || ta.stats?.()?.taaActive) wgpuRecordPass(s.telemetryState, "taa");
       var rec = ta.reconstructedView();
-      // One TAAU history would blend the eyes, so a view skips it.
-      var lazyTAAU = s.viewTarget ? null : wgpuLazyTAAUFrame(s, encoder, f, hdrColor, ta.velocityView());
-      if (lazyTAAU?.rendered !== false && lazyTAAU?.outputView) rec = lazyTAAU.outputView;
       // Upscaled TAA history stays in its own texture. Native TAA already
       // copied history into HDR, which exposure can multiply in place.
       var expT = { colorView: rec || hdrColor, outputColorView: rec && b.environment?.autoExposure ? pp.nextColorTarget(rec, f.width, f.height) : null };
@@ -3072,7 +3071,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         if (expT.outputColorView) rec = expT.outputColorView;
       }
       var inlineTiming = Boolean(s.timingState?.gpuTiming && !s.timingState.gpuFrameTimerUnusable), sr = s.skyResources?.renderer;
-      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, shadowAtlas: s.shadowAtlasBinding, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
+      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, presentation: Object.assign({ edrHeadroom: b.environment?.optics?.edrHeadroom }, s.activePresentation), optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, shadowAtlas: s.shadowAtlasBinding, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
         delete postStats.postExecutedPasses;
@@ -3421,11 +3420,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       performance.mark("scene3d-render-start");
     }
 
-    // Reconfigure the context ONLY if the surface actually changed (see
-    // configureWebGPUCanvas: an unconditional configure() here was a per-frame
-    // swapchain re-creation and a hard stall on Metal).
-    configureWebGPUCanvas(telemetryState, s.device, s.canvas);
-
     // Determine post-processing. postFXForceDisabled (set by
     // disablePostProcessing(), the frame-error resilience "demote" step)
     // permanently overrides the authored post-FX chain for this renderer
@@ -3439,10 +3433,15 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var transmissionSettings = sceneTransmissionSettings(frameMeta, s.canvas.parentNode);
     transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !s.postFXForceDisabled && !pipelineGuard.disabled.has("post");
     if (transmissionSettings.screen) postEffects = sceneTransmissionEffects(postEffects, bundle.environment);
-    postEffects = wgpuLazyOutputEffects(postEffects, bundle.environment);
+    postEffects = wgpuLazyOutputEffects(postEffects, bundle.environment, s.activePresentation.toneMappingMode === "extended");
     postEffects = wgpuViewEffects(s, postEffects, bundle.environment);
     var scaleRes = wgpuComputeFrameScaling(s, bundle, postEffects, width, height);
     var usePostProcessing = scaleRes.usePostProcessing, scaledW = scaleRes.scaledW, scaledH = scaleRes.scaledH, temporalUpscale = scaleRes.temporalUpscale;
+    s.activePresentation.colorSpace = sceneWebGPUFrameColorSpace(s.colorSpace, usePostProcessing, postEffects);
+    // Reconfigure the context ONLY if the surface actually changed (see
+    // configureWebGPUCanvas: an unconditional configure() here was a per-frame
+    // swapchain re-creation and a hard stall on Metal).
+    configureWebGPUCanvas(telemetryState, s.device, s.canvas);
     // Nothing is submitted without the pass the scene needs.
     if (usePostProcessing && !s.postProcessor && !wgpuPostChainReady()) return sceneWebGPURequestLeaf(s, "webgpu-post");
     pipeState.targetFormat = usePostProcessing ? "rgba16float" : s.presentationFormat;
@@ -3485,7 +3484,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment);
 
     var lazyCamera = wgpuLazyCameraBeforeJitter(bundle.environment, uniformState);
-    if (s.temporalAA.beginFrame(postEffects, { postProcessing: usePostProcessing, perspective: !!cam && cam.kind !== "orthographic" && !(bundle.camera && bundle.camera.mode === "ortho2d"), width: scaledW, height: scaledH,
+    if (s.temporalAA.beginFrame(postEffects, { views: s.viewTarget, postProcessing: usePostProcessing, perspective: !!cam && cam.kind !== "orthographic" && !(bundle.camera && bundle.camera.mode === "ortho2d"), width: scaledW, height: scaledH,
       outputWidth: temporalUpscale ? width : scaledW, outputHeight: temporalUpscale ? height : scaledH, bundle: bundle, samples: sampleCount,
       view: uniformState.scratchViewMatrix, projection: uniformState._frameUniformF, projectionOffset: 16, viewProjection: uniformState.scratchSelenaViewProjection, now: performance.now() })) { s.device.queue.writeBuffer(gpuRes.frameUniformBuffer, 64, uniformState._frameUniformF, 16, 16); sceneMat4MultiplyInto(uniformState.scratchSelenaViewProjection, uniformState._frameUniformF.subarray(16, 32), uniformState.scratchViewMatrix); }
 
@@ -4070,7 +4069,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var presentationOptions = rendererOptions.presentation && typeof rendererOptions.presentation === "object" ? rendererOptions.presentation : {};
     var probeOptions = probe.probeOptions && typeof probe.probeOptions === "object" ? probe.probeOptions : {};
     s.activePowerPreference = sceneWebGPUCanvasPowerPreference(probeOptions.powerPreference);
-    s.activePresentation = { alphaMode: sceneWebGPUCanvasAlphaMode(presentationOptions.alphaMode), colorSpace: sceneWebGPUCanvasColorSpace(presentationOptions.colorSpace), toneMappingMode: sceneWebGPUCanvasToneMappingMode(presentationOptions.toneMappingMode) };
+    s.activePresentation = { alphaMode: sceneWebGPUCanvasAlphaMode(presentationOptions.alphaMode), colorSpace: sceneWebGPUCanvasColorSpace(presentationOptions.colorSpace), toneMappingMode: sceneWebGPUDisplayToneMappingMode(presentationOptions.toneMappingMode) };
+    s.colorSpace = s.activePresentation.colorSpace;
+    // Values above 1 need a float canvas.
+    if (s.activePresentation.toneMappingMode === "extended") s.presentationFormat = presentationFormat = "rgba16float";
 
     // GPU resources (initialized after device is ready).
     var gpuRes: any = { frameBindGroupLayout: undefined, materialBindGroupLayout: undefined, frameUniformBuffer: null, lightStorageBuffer: null, fogUniformBuffer: null, envUniformBuffer: null, shadowUniformBuffer: null, linearSampler: null, comparisonSampler: null, envMapSampler: null, dummyShadowArrayView: null, dummyShadowView: null, placeholderView: undefined, placeholderCubeView: null, defaultMaterialOwner: {}, textureCache: new Map() };
@@ -4663,7 +4665,7 @@ function wgpuPostChainHelpers() {
     createSceneAtmospherePostWebGPU, createSceneWebGPUMipBloom, renderTruth, sceneNumber,
     scenePostDOMRegionPixelBounds, sceneReportPipelineFailure, sceneShaderModuleError,
     sceneWebGPUContactUniforms, sceneWebGPUPostFrameContext, sceneWebGPUPostPrecisionMode,
-    sceneWebGPUSSAOUniforms, sceneWebGPUToneMapMode, wgpuAlignUp, wgpuBGL, wgpuBuildSelenaPostEntries,
+    sceneWebGPUSSAOUniforms, sceneWebGPUToneMapMode, wgpuPostfxPresent, wgpuAlignUp, wgpuBGL, wgpuBuildSelenaPostEntries,
     wgpuCanvasPostShader, wgpuCreateBloomCompositeBindGroupLayout, wgpuCreateBuiltinSelenaPost,
     wgpuCreatePostBindGroupLayout, wgpuCreatePostColors, wgpuCreatePostPipeline,
     wgpuCreatePostRenderGraphManager, wgpuCreatePostWithParamsBindGroupLayout, wgpuCreateSSAOBindGroupLayout,

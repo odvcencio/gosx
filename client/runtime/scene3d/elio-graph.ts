@@ -493,6 +493,9 @@
       return null;
     }
     const active: any = Object.create(null), out: any = Object.create(null);
+    // The quality rung's compute budget. A graph that declares a computeBudgetScale
+    // parameter scales its own work; at zero no graph runs and exports keep their values.
+    const budget = typeof frame?.computeBudgetScale === "number" ? frame.computeBudgetScale : 1;
     for (let i = 0; i < graphs.length; i++) {
       const g = graphs[i];
       if (!g || g.enabled === false || !g.module) continue;
@@ -510,7 +513,8 @@
       if (g.nodes) r.setNodes(g.nodes);
       if (typeof g.tween === "number" && Number.isFinite(g.tween)) r.setTween(g.tween);
       if (g.params) for (const k of Object.keys(g.params)) if (r.hasParam(k)) r.setValue(k, g.params[k]);
-      r.run(frame);
+      if (r.hasParam("computeBudgetScale")) r.setValue("computeBudgetScale", budget);
+      if (budget > 1e-9) r.run(frame);
       if (!r.failed) out[id] = r.exports();
     }
     for (const k of Object.keys(bag)) if (!active[k]) { bag[k].runner?.dispose?.(); delete bag[k]; }

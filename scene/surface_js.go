@@ -340,8 +340,8 @@ func (s *Surface) Update(options SurfaceOptions) (err error) {
 		partial["adaptiveSevereCooldownMS"] = v
 	}
 	if options.AutoQualityGovernor != nil {
-		gov := options.AutoQualityGovernor.Resolve()
-		partial["autoQualityGovernor"] = autoQualityGovernorSceneIR(gov).legacyProps()
+		gov := autoQualityGovernorSceneIR(*options.AutoQualityGovernor)
+		partial["autoQualityGovernor"] = gov.legacyProps()
 		partial["adaptiveCooldownMS"] = gov.CooldownMS
 		partial["adaptiveSevereCooldownMS"] = gov.SevereCooldownMS
 	}

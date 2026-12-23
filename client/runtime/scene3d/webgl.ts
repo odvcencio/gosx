@@ -1824,6 +1824,13 @@
     "return clamp(toe * w0 + (vec3(0.22) + a * (cx - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
     "}",
     "",
+    // As compose-present.sel agxCurve.
+    "vec3 agx(vec3 color) {",
+    "vec3 a = max(color, vec3(0.0)); vec3 c = vec3(dot(vec3(0.8425, 0.0784, 0.0792), a), dot(vec3(0.0423, 0.8785, 0.0792), a), dot(vec3(0.0424, 0.0784, 0.8791), a));",
+    "vec3 x = clamp((log2(max(c, vec3(1e-4))) + 12.47393) / 16.5, 0.0, 1.0); vec3 y = ((((15.5 * x - 40.14) * x + 31.96) * x - 6.868) * x + 0.4298) * x * x + 0.1191 * x - 0.0023;",
+    "vec3 o = vec3(dot(vec3(1.1969, -0.0980, -0.0990), y), dot(vec3(-0.0529, 1.1519, -0.0990), y), dot(vec3(-0.0530, -0.0980, 1.1511), y)); return pow(max(o, vec3(0.0)), vec3(2.2));",
+    "}",
+    "",
     "void main() {",
     "vec4 texColor = texture(u_texture, v_uv);",
     "if (u_background.a >= 0.0 && texColor.a == 0.0) { fragColor = u_background; return; }",
@@ -1835,6 +1842,8 @@
     "color = reinhard(color);",
     "} else if (u_toneMapMode == 3) {",
     "color = filmic(color);",
+    "} else if (u_toneMapMode == 6) {",
+    "color = agx(color);",
     "} else if (u_toneMapMode == 5) {",
     "color = gtCurve(color, max(u_toneContrast, 0.01));",
     "color = gosxEncodeSRGB(color);",
@@ -4046,6 +4055,7 @@
       if (normalized === "reinhard") return 2;
       if (normalized === "filmic") return 3;
       if (normalized === "gt") return 5;
+      if (normalized === "agx") return 6;
     }
     return 1;
   }
@@ -4058,6 +4068,9 @@
     var auxFBO: any = null;
     var scratchFBO: any = null;
     var pingPong: any = null;
+    // The canvas cannot antialias a scene drawn offscreen, so the scene draws into multisampled buffers that resolve into sceneFBO.
+    var msaa = createSceneWebGLMSAAResolveHelper(gl);
+    const resolveScene = () => { msaa.resolve(sceneFBO, true, false); return sceneFBO.fbo; };
     var atmospherePost = createSceneAtmospherePostWebGL({ gl, quad, getProgram, beginPostPass });
     var mipBloom = createSceneWebGLMipBloom({ gl: gl, quad: quad, getProgram: getProgram, beginPostPass: beginPostPass, compositeSource: SCENE_POST_BLOOM_COMPOSITE_SOURCE });
     function postFrameContext(projection: any, view: any, lights: any) { return projection && projection.projection ? projection : { projection: projection, view: view, lights: lights }; }
@@ -4373,7 +4386,7 @@
       // Returns { width, height, factor } — the scaled render target dims plus
       // the scale factor applied. Callers must use these dims for gl.viewport,
       // uniforms like u_viewportHeight, and the apply() call.
-	      begin: function(canvasW: any, canvasH: any, maxPixels: any, selective = false, linearInput = true) {
+	      begin: function(canvasW: any, canvasH: any, maxPixels: any, selective = false, linearInput = true, samples = 1, meta?: any) {
         currentLinearInput = linearInput;
         var factor = resolvePostFXFactor(maxPixels, canvasW * canvasH);
         var sw = Math.max(1, Math.floor(canvasW * factor));
@@ -4401,8 +4414,10 @@
 	        clearPostTextureBindings();
 	        gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
             gl.drawBuffers(sceneFBO.specularTex ? [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0]);
+        const multi = msaa.ensure(sw, sh, samples, sceneFBO.hdrSupported, selective, meta?.qualityOptions);
+        if (multi) gl.bindFramebuffer(gl.FRAMEBUFFER, multi.framebuffer);
 	        return {
-            framebuffer: sceneFBO.fbo, colorTexture: sceneFBO.colorTex, width: sw,
+            framebuffer: multi ? multi.framebuffer : sceneFBO.fbo, resolve: multi ? resolveScene : null, resolved: sceneFBO.fbo, colorTexture: sceneFBO.colorTex, width: sw,
             height: sh,
             factor: factor,
             hdrSupported: sceneFBO.hdrSupported,
@@ -4418,7 +4433,7 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
         return temporalEnabled;
       },
-      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { return temporal?.motion(bundle, helpers, sceneFBO); },
+      resetTemporal: function() { if (temporal) { temporal.dispose(); temporal = null; } temporalEnabled = false; }, temporalMotion: function(bundle: any, helpers: any) { resolveScene(); return temporal?.motion(bundle, helpers, sceneFBO); },
       diagnostics: function() {
         var hdrSupported = Boolean(sceneFBO && sceneFBO.hdrSupported);
         return {
@@ -4597,7 +4612,7 @@
 
       // Release all post-processing GPU resources.
       dispose: function() {
-        mipBloom.dispose(); atmospherePost.dispose(); sceneWebGLDepthFxDispose(depthFx);
+        mipBloom.dispose(); atmospherePost.dispose(); sceneWebGLDepthFxDispose(depthFx); msaa.dispose();
         if (temporal) temporal.dispose();
         for (const f of [sceneFBO, auxFBO, scratchFBO, pingPong?.a, pingPong?.b]) if (f) disposeScenePostFBO(gl, f);
         sceneFBO = auxFBO = scratchFBO = pingPong = null;
@@ -8120,11 +8135,10 @@
             shadowLightIndices[candIdx] = -1;
             continue;
           }
-          if (!shadowSlots[candIdx]) {
-            shadowSlots[candIdx] = createSceneShadowSlot(gl, candidateSize, effectiveCascades, staticLayers === 1);
-          }
+          shadowSlots[candIdx] = sceneWebGLShadowSlot(gl, shadowSlots[candIdx], candidateSize, effectiveCascades, staticLayers);
 
           shadowLightIndices[candIdx] = candidate.lightIndex;
+          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence, canvas)) continue;
 
           // Fit per-cascade matrices for the EFFECTIVE count: the full
           // camera range (near..far) is re-split into N ranges, and a single
@@ -8163,7 +8177,7 @@
       // --- Main Render Pass ---
 
       var postEffects = Array.isArray(bundle.postEffects) ? bundle.postEffects : [];
-      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
+      postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || sceneWebGLSpecularUnsupported(gl, frameMeta), canvas.parentNode);
       var hasTransmission = sceneTransmissionPresent(bundle);
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
       if (views) postEffects = sceneViewsKeepPost(canvas, bundle, sceneWebGLScreenChain(postEffects, bundle.environment), hasTransmission && transmissionSettings.screen);
@@ -8189,7 +8203,7 @@
 
       if (usePostProcessing) {
         textureCache._sceneTextureEpoch++;
-        var scaled = postProcessor.begin(canvas.width, canvas.height, postFXMaxPixels, selectiveBloom, frameLinear);
+        var scaled = postProcessor.begin(canvas.width, canvas.height, postFXMaxPixels, selectiveBloom, frameLinear, sceneWebGLPostSamples(gl, views, canvasFXAAFallback, frameMeta), frameMeta);
         renderW = scaled.width;
         renderH = scaled.height;
         renderTarget = Object.assign({}, scaled, { linear: frameLinear });
@@ -8290,7 +8304,7 @@
       } // end if (hasPBRData)
       const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg)); screenSurfaces(usePostProcessing && !views, postEffects, renderW, renderH, { drawList, bundle, materials, view: viewMatrix, projection: projMatrix });
-      const oceanReflection = views ? null : sceneOceanWebGLCapture(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneOceanWebGLLoaded().drawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
+      const oceanReflection = views ? null : sceneOceanWebGLCapture(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, resolve: renderTarget.resolve, draw: (v = viewMatrix,p = projMatrix) => sceneOceanWebGLLoaded().drawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLFrame(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
         meta: frameMeta, aspect, linear: frameLinear, reuseSimulation: viewIndex > 0, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
@@ -9906,7 +9920,27 @@
 
   var scenePBRPostCanvasAntialiasFallback = new WeakSet();
   var scenePBRMultisampleCanvas = new WeakSet();
+  // The samples per pixel of the post chain's scene target, where the scene is antialiased.
+  var scenePBRPostSamples = new WeakMap<object, number>();
   const scenePBRCanvasFXAAEffects = [{ kind: "fxaa" }];
+  // One sample where FXAA stands in for the canvas, or the governor has kept only its cheaper FXAA pass.
+  function sceneWebGLPostSamples(gl: any, views: any, fxaaFallback: any, meta: any) {
+    return views || fxaaFallback || meta?.postFXSuppressed || meta?.compositeOverWater ? 1 : scenePBRPostSamples.get(gl) || 1;
+  }
+  function sceneWebGLSpecularUnsupported(gl: any, meta: any) {
+    return !gl.getExtension("EXT_color_buffer_float") || meta?.qualityOptions?.selectiveSpecular === false;
+  }
+  function sceneWebGLShadowSlot(gl: any, slot: any, size: number, cascades: number, staticLayers: number) {
+    return slot || createSceneShadowSlot(gl, size, cascades, staticLayers === 1);
+  }
+  // A quality rung may redraw shadow maps every Nth frame only. A kept map keeps the matrices it was drawn with.
+  // A still scene draws no further frame by itself, so ask for one until the map is due, or it stays behind its casters.
+  function sceneWebGLShadowHeld(slot: any, cadence: number, canvas: any) {
+    slot.frame = (slot.frame | 0) + 1;
+    const held = slot.frame > 1 && (slot.frame - 1) % Math.max(1, Math.min(8, Math.floor(cadence || 1))) !== 0;
+    if (held && canvas.parentNode?.getAttribute("data-gosx-scene3d-render-loop-wants-animation") === "false") canvas.dispatchEvent(new Event("gosx:scene3d:program-ready", { bubbles: true }));
+    return held;
+  }
   function scenePBRCanvasAntialias(props: any, capability: any, ignorePost = false) {
     const caps = capability || {};
     const requestedSamples = Math.max(0, Math.floor(sceneNumber(props && props.msaaSamples, 0)));
@@ -9948,7 +9982,10 @@
         // Made for the headset's GPU from the start, so entering XR never has to lose the context.
         ...(props?.xr ? { xrCompatible: true } : null),
       });
-      if (gl && scenePBRCanvasAntialias(props, caps, true)) (antialias ? scenePBRMultisampleCanvas : scenePBRPostCanvasAntialiasFallback).add(gl);
+      if (gl && scenePBRCanvasAntialias(props, caps, true)) {
+        (antialias ? scenePBRMultisampleCanvas : scenePBRPostCanvasAntialiasFallback).add(gl);
+        scenePBRPostSamples.set(gl, Math.floor(sceneNumber(props && props.msaaSamples, 0)) || 4);
+      }
       return gl;
     } catch (_error) {
       return null;
@@ -10108,7 +10145,7 @@
     if (size === 4) gl.uniform4fv(loc, data); else if (size === 3) gl.uniform3fv(loc, data); else if (size === 2) gl.uniform2fv(loc, data); else gl.uniform1fv(loc, data);
   }
   function sceneWebGLCachedUniformLocation(gl: any, p: any, n: any) { var l = p._customUniformLocs || (p._customUniformLocs = Object.create(null)); return n in l ? l[n] : (l[n] = gl.getUniformLocation(p.program, n)); }
-  function sceneWebGLSyncElioGraphs(gl: any, owner: any, bundle: any, cam: any, tc: any, time: any, disposeOnly: any) { var bag = tc ? (tc._gosxElioExports = Object.create(null)) : null, api = window.__gosx_elio_graph; if (disposeOnly || !api?.syncSceneGraphs) { if (owner) owner._gosxElioLastTime = null; api?.syncSceneGraphs?.(owner, null, "webgl2", null, null, true); return; } var prev = owner && owner._gosxElioLastTime, clock = typeof prev === "number" ? Math.max(0, time - prev) : 0, dt = Math.min(0.25, clock); if (owner) owner._gosxElioLastTime = time; var nodePose = function(id: any) { var reg = window.__gosx_scene3d_node_poses; return reg && reg[id] ? reg[id] : null; }; if (bag) Object.assign(bag, api.syncSceneGraphs(owner, bundle?.computeGraphs, "webgl2", { gl: gl, caps: typeof sceneWaterGLFloatCaps !== "undefined" ? sceneWaterGLFloatCaps : null, textureCache: tc, nodePose: nodePose }, { time: time, dt: dt, accumulateDt: clock, cameraX: cam ? Number(cam.x) || 0 : 0, cameraY: cam ? Number(cam.y) || 0 : 0, cameraZ: cam ? Number(cam.z) || 0 : 0, nodePose: nodePose }) || {}, owner?.fft?.exports?.() ? { ocean: owner.fft.exports() } : {}); }
+  function sceneWebGLSyncElioGraphs(gl: any, owner: any, bundle: any, cam: any, tc: any, time: any, disposeOnly: any) { var bag = tc ? (tc._gosxElioExports = Object.create(null)) : null, api = window.__gosx_elio_graph; if (disposeOnly || !api?.syncSceneGraphs) { if (owner) owner._gosxElioLastTime = null; api?.syncSceneGraphs?.(owner, null, "webgl2", null, null, true); return; } var prev = owner && owner._gosxElioLastTime, clock = typeof prev === "number" ? Math.max(0, time - prev) : 0, dt = Math.min(0.25, clock); if (owner) owner._gosxElioLastTime = time; var nodePose = function(id: any) { var reg = window.__gosx_scene3d_node_poses; return reg && reg[id] ? reg[id] : null; }; if (bag) Object.assign(bag, api.syncSceneGraphs(owner, bundle?.computeGraphs, "webgl2", { gl: gl, caps: typeof sceneWaterGLFloatCaps !== "undefined" ? sceneWaterGLFloatCaps : null, textureCache: tc, nodePose: nodePose }, { computeBudgetScale: bundle?.computeBudgetScale, time: time, dt: dt, accumulateDt: clock, cameraX: cam ? Number(cam.x) || 0 : 0, cameraY: cam ? Number(cam.y) || 0 : 0, cameraZ: cam ? Number(cam.z) || 0 : 0, nodePose: nodePose }) || {}, owner?.fft?.exports?.() ? { ocean: owner.fft.exports() } : {}); }
   function sceneWebGLBindElioUrl(gl: any, unit: any, samplerLoc: any, hasLoc: any, url: any, tc: any, ph: any, status = false) { var trimmed = typeof url === "string" ? url.trim() : "", parts = trimmed.startsWith("gosx:elio:") ? trimmed.slice(10).split(":") : trimmed.startsWith("elio:") ? trimmed.slice(5).split(":") : null; if (!parts || parts.length < 2) return false; var exp = tc?._gosxElioExports?.[parts[0]]?.[parts.slice(1).join(":")]; if (hasLoc != null) gl.uniform1i(hasLoc, exp && exp.tex ? 1 : 0); scenePBRBindTexture(gl, unit, (exp && exp.tex) || ph, gl.TEXTURE_2D); if (samplerLoc != null) gl.uniform1i(samplerLoc, unit); return status ? (exp && exp.tex ? 1 : -1) : true; }
   function sceneWebGLBindElioTexture(gl: any, unit: any, loc: any, mat: any, tex: any, tc: any, ph: any) { var n = tex && tex.name, val = typeof sceneSelenaMaterialValue === "function" ? sceneSelenaMaterialValue(mat, n) : (mat?.customUniforms?.[n] ?? mat?.[n]), raw = typeof val === "string" ? val : val && (val.resource || val.ref || val.sceneResource); return sceneWebGLBindElioUrl(gl, unit, loc, null, raw, tc, ph); }
   function sceneWebGLSafeInvalidateVAOBuffer(gl: WebGL2RenderingContext, buffer: WebGLBuffer | null, byteLength?: number): void {
