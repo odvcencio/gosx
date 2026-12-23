@@ -1,3 +1,5 @@
+import { liveRig, liveWorld, makeRigMesh, makeSplatPLY, makeTilePayloads, residentTiles, updateRigs, joints } from './scenes.mts';
+
 export const workloads = [
   { id: 'cold-start-first-frame', kind: 'cold', count: 1, lightCount: 0, shadowCount: 0 },
   { id: '1k-unique-meshes', kind: 'unique', count: 1_000, lightCount: 0, shadowCount: 0 },
@@ -10,6 +12,12 @@ export const workloads = [
   { id: '1k-lights', kind: 'lights', count: 256, lightCount: 1_000, shadowCount: 0 },
   { id: '100-shadow-lights', kind: 'shadow', count: 256, lightCount: 100, shadowCount: 100 },
   { id: 'fast-camera', kind: 'camera', count: 1_000, lightCount: 0, shadowCount: 0 },
+  { id: '500-skinned-rigs', kind: 'skinned', count: 500, lightCount: 0, shadowCount: 0 },
+  { id: 'post-bloom-aces', kind: 'post', count: 420, lightCount: 0, shadowCount: 0, effects: ['bloom', 'tonemap'] },
+  { id: 'post-ssao-bloom-aces', kind: 'post', count: 420, lightCount: 0, shadowCount: 0, effects: ['ssao', 'bloom', 'tonemap'] },
+  { id: '100k-splats', kind: 'splats', count: 100_000, lightCount: 0, shadowCount: 0 },
+  { id: '1m-splats', kind: 'splats', count: 1_000_000, lightCount: 0, shadowCount: 0 },
+  { id: 'streamed-world', kind: 'stream', count: residentTiles, lightCount: 0, shadowCount: 0 },
 ];
 
 const palette = [0xff4d4d, 0xffb84d, 0xffed4d, 0x65e572, 0x4dd9e8, 0x4d78ff, 0xb34dff, 0xff4dc4];
@@ -112,8 +120,39 @@ export function updateAgents(fixture, frame, out) {
   return out;
 }
 
+// The post-effect scene is unlit so that every engine feeds the same linear
+// colours into its chain. Every ninth box is bright enough to bloom.
+export const postScene = { wall: 0x68788c, wallZ: -.9, wallSize: [40, 24, .2], glow: 3, isBright: i => i % 9 === 4,
+  bloom: { threshold: 1, strength: .4, radius: .5 }, ssao: { radius: .6, intensity: 1 } };
+
+// Engine bundles leave out the code of scenes that they do not draw.
+export const sceneKind = spec => ['skinned', 'post', 'splats', 'stream'].includes(spec.kind) ? spec.kind : 'base';
+export const captureFrames = spec => ['animated', 'agents', 'camera', 'skinned', 'splats', 'stream'].includes(spec.kind) ? [0, 15, 30] : [0];
+
+// How close an engine's picture must be to the GoSX picture. Bloom, occlusion,
+// tone curves and splat filters are each engine's own, so those scenes have a
+// wider limit. Coverage counts pixels unlike the corner, which says nothing
+// about a scene whose wall fills the view.
+const exact = { name: 'exact', mae: 1.5, ssim: .98, coverage: .005, temporal: 2 };
+export const visualLimits = spec => ({
+  post: { name: 'similar', mae: 16, ssim: .75, coverage: 1, temporal: 2 },
+  splats: { name: 'similar', mae: 12, ssim: .8, coverage: .05, temporal: 6 },
+}[spec.kind] ?? exact);
+
+// Everything that decides what a workload draws, for the fixture hash.
+export function fixtureArrays(spec) {
+  const arrays = Object.values(makeFixture(spec));
+  if (spec.kind === 'skinned') arrays.push(...Object.values(makeRigMesh()),
+    updateRigs(spec.count, 15, new Float32Array(spec.count * joints.length * 4)));
+  if (spec.kind === 'splats') arrays.push(makeSplatPLY(spec.count));
+  if (spec.kind === 'stream') arrays.push(makeTilePayloads());
+  return arrays;
+}
+
 export function liveFixture(spec) {
   const fixture = makeFixture(spec);
+  if (spec.kind === 'skinned') fixture.rig = liveRig(spec.count);
+  if (spec.kind === 'stream') fixture.world = liveWorld();
   if (spec.kind === 'agents') {
     const count = spec.count * partsPerAgent;
     const transforms = new Float32Array(count * 16);

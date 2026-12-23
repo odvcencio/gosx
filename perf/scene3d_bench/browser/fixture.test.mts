@@ -10,6 +10,8 @@ test('prescribed workload specs', () => {
     ['10k-animated-objects', 10_000, 0, 0],
     ['dense-pbr', 2_500, 0, 0], ['1k-lights', 256, 1_000, 0],
     ['100-shadow-lights', 256, 100, 100], ['fast-camera', 1_000, 0, 0],
+    ['500-skinned-rigs', 500, 0, 0], ['post-bloom-aces', 420, 0, 0], ['post-ssao-bloom-aces', 420, 0, 0],
+    ['100k-splats', 100_000, 0, 0], ['1m-splats', 1_000_000, 0, 0], ['streamed-world', 156, 0, 0],
   ]);
   assert.deepEqual(specFor('fast-camera', 800, 600, 'webgl2'), {
     id: 'fast-camera', kind: 'camera', count: 1_000, lightCount: 0, shadowCount: 0,

@@ -15,6 +15,8 @@ use raw_window_handle::{
 };
 use wasm_bindgen::prelude::*;
 
+mod scenes;
+
 // wgpu resolves WebWindowHandle through the data-raw-handle attribute on the
 // page's one HTMLCanvasElement. No winit RAF loop may race the test clock.
 struct Canvas;
@@ -106,6 +108,10 @@ fn setup(
                 Transform::from_xyz(xyz[0], xyz[1], xyz[2]),
             ));
         }
+    }
+    // The page adds these objects itself, through the calls in scenes.rs.
+    if matches!(bench.kind.as_str(), "skinned" | "post" | "stream") {
+        return;
     }
     let unit = meshes.add(Cuboid::new(1., 1., 1.));
     let mut palette = std::collections::HashMap::new();

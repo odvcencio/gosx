@@ -1,5 +1,5 @@
 // A fresh document drives exactly one backend, scene and measured run.
-import { liveFixture } from './fixture.mts';
+import { captureFrames, liveFixture } from './fixture.mts';
 import { installMeter } from './gpu-meter.mts';
 import { installTimer } from './gpu-timer.mts';
 import { summarize } from './measure.mts';
@@ -34,6 +34,12 @@ function hasGeometry(data) {
     if (Math.abs(data[i] - data[0]) + Math.abs(data[i+1] - data[1]) + Math.abs(data[i+2] - data[2]) > 24) return true;
   }
   return false;
+}
+
+function meanDifference(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) sum += Math.abs(a[i] - b[i]) + Math.abs(a[i+1] - b[i+1]) + Math.abs(a[i+2] - b[i+2]);
+  return sum / (a.length * .75);
 }
 
 function encode(data) {
@@ -97,7 +103,10 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
       await adapter.frame(i);
       if ((i + 1) % 8 === 0) await idle();
     }
-    await idle();
+    // A streamed scene goes back to its start here, so that the timed loop has
+    // only the tile changes of a moving camera.
+    const rewind = async () => { if (spec.kind === 'stream') await adapter.frame(0); await idle(); };
+    await rewind();
     const initial = meter.snapshot();
     if (mode === 'presented') await tick();
     const start = performance.now();
@@ -161,6 +170,7 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
     const final = meter.snapshot();
     if (gpu && final.submissions === initial.submissions) throw new Error('No measured GPU submissions');
     if (timer) {
+      await rewind();
       // Use the same deterministic frame indices without charging query
       // allocation and marker recording to the engine's CPU measurements.
       for (let j=0; j<Math.min(frames,120); j++) {
@@ -174,11 +184,39 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
     }
     const stamps = timer ? await timer.resolve() : { ms:null, reason:gpu ? 'timing disabled' : 'WebGL2', passCount:0 };
     const captures = [];
-    for (const index of ['animated','agents','camera'].includes(spec.kind) ? [0, 15, 30] : [0]) {
+    // Splat engines may sort after the frame that asked for it. Draw the same
+    // frame until the picture stops changing.
+    async function still(index) {
       await adapter.frame(index);
-      const data = capture(canvas);
+      let data = capture(canvas);
+      if (spec.kind !== 'splats') return data;
+      for (let same = 0, tries = 0, change = 0; same < 3; tries++) {
+        if (tries > 120) throw new Error('Splat order did not settle, last change ' + change);
+        await pause(150);
+        await adapter.frame(index);
+        const next = capture(canvas);
+        change = meanDifference(data, next);
+        same = change < .02 ? same + 1 : 0;
+        data = next;
+      }
+      return data;
+    }
+    for (const index of captureFrames(spec)) {
+      const data = await still(index);
       if (!hasGeometry(data)) throw new Error('Blank verification frame');
       captures.push(encode(data));
+    }
+    // Turn each effect off once. An effect that changes nothing is not running.
+    const effects = {};
+    if (spec.effects) {
+      const full = capture(canvas);
+      for (const name of spec.effects) {
+        adapter.setEffect(name, false);
+        await adapter.frame(0);
+        effects[name] = meanDifference(full, capture(canvas));
+        adapter.setEffect(name, true);
+        if (!(effects[name] > .05)) throw new Error('Effect ' + name + ' did not change the image: ' + effects[name]);
+      }
     }
     await idle();
     const errors = meter.snapshot();
@@ -189,7 +227,7 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
         vendor:final.vendor,architecture:final.architecture,description:final.description,fallback:final.fallback
       } : glInfo(gl), frames:i, cpu:summarize(cpu), frame:summarize(frame), gpu:stamps.ms ? summarize(stamps.ms) : null,
       gpuReason:stamps.reason, gpuSubmissionsTimed:stamps.passCount, selectedBackend:adapter.backend, elapsedMs, fps:i*1000/elapsedMs,
-      handledErrors:errors.handledErrors, importMs:imported-begin, initMs:ready-imported, firstFrameMs, retries,
+      handledErrors:errors.handledErrors, ...(spec.effects ? { effects } : {}), importMs:imported-begin, initMs:ready-imported, firstFrameMs, retries,
       submissions:final.submissions-initial.submissions, gpuAllocations:final.allocations-initial.allocations,
       peakBytes:final.peakBytes, liveBytes:final.liveBytes, residencyEstimate:final.estimate,
       compilerWaitMs:final.compilerWaitMs, pipelines:final.pipelines,

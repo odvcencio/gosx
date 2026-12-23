@@ -15,11 +15,11 @@ export async function create(canvas, spec, fixture) {
   }
 
   let renderer;
-  if (spec.backend === 'webgpu') {
+  if (spec.backend === 'webgpu' || BENCH_KIND === 'splats') {
     const { WebGPURenderer } = await import('three/webgpu');
-    renderer = new WebGPURenderer({ canvas, antialias: false, forceWebGL: false });
+    renderer = new WebGPURenderer({ canvas, antialias: false, forceWebGL: spec.backend !== 'webgpu' });
     await renderer.init();
-    if (!renderer.backend?.isWebGPUBackend) {
+    if (spec.backend === 'webgpu' && !renderer.backend?.isWebGPUBackend) {
       renderer.dispose();
       throw unsupported('WebGPU backend was not selected');
     }
@@ -49,6 +49,10 @@ export async function create(canvas, spec, fixture) {
       ? new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.1 })
       : new THREE.MeshBasicMaterial({ color });
   };
+  if (BENCH_KIND !== 'base') {
+    const { build } = await import('./three-scenes.mts');
+    return build({ renderer, scene, camera, spec, fixture, materialFor, device: spec.backend === 'webgpu' ? renderer.backend.device : null });
+  }
   if (lit) {
     scene.add(new THREE.AmbientLight(0xffffff, 0.3));
     const directional = new THREE.DirectionalLight(0xffffff, 1.2);

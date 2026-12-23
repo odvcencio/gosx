@@ -62,6 +62,11 @@ export async function create(canvas, spec, fixture) {
     palette.set(w,m);
     return m;
   }
+  if (BENCH_KIND !== 'base') {
+    mesh.dispose();
+    const { build } = await import("./babylon-scenes.mts");
+    return build({ engine, scene, camera, spec, fixture, materialFor });
+  }
   if (fixture.pose) {
     mesh.thinInstanceSetBuffer("matrix", fixture.pose.transforms, 16, false);
     mesh.material = materialFor(fixture.colors[0]);

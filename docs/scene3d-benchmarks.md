@@ -25,6 +25,54 @@ node perf/scene3d_bench/browser/run.mts --software \
 
 `--software` uses SwiftShader and cannot be combined with a shared CDP browser. Never compare software results as hardware performance.
 
+## Compare engines on real hardware
+
+One command runs five trials for each engine and writes `engine-comparison-YYYY-MM-DD.md` next to `report.json`. Finish the setup above first. Close other programs, connect a laptop to power, and leave the browser window visible.
+
+```sh
+make bench-engines BENCH_ARGS="--bevy=perf/scene3d_bench/bevy/pkg --out=engine-comparison"
+```
+
+Without Make, for example on Windows, run the script itself.
+
+```sh
+node perf/scene3d_bench/browser/compare-engines.mts --bevy=perf/scene3d_bench/bevy/pkg --out=engine-comparison
+```
+
+The script takes every option of `run.mts`. Its defaults are the five scenes below, WebGPU, both modes and 1280 by 720. Add `--backends=webgpu,webgl2` to run WebGL2 too. Add `--engines=gosx,three,babylon,playcanvas` to leave Bevy out. Use a new `--out` for each run.
+
+Bevy is a separate build. It needs Rust 1.97.1 or newer and `wasm-bindgen` 0.2.130.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cd perf/scene3d_bench/bevy
+cargo build --release --locked --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-name bevy --out-dir pkg target/wasm32-unknown-unknown/release/gosx_bench_bevy.wasm
+```
+
+| Scene | Work in each frame |
+|---|---|
+| `500-skinned-rigs` | 500 figures with 19 joints and 1,824 triangles each. Every figure has its own pose. |
+| `post-bloom-aces` | 421 boxes in a floating-point target, then bloom and an ACES tone curve. |
+| `post-ssao-bloom-aces` | The same with ambient occlusion before the bloom. |
+| `1m-splats` | One million Gaussian splats from one PLY file, seen from a camera that circles them. `100k-splats` is a smaller copy. |
+| `streamed-world` | 156 terrain tiles of 4,608 triangles around a moving camera. A row of 13 tiles is decoded, uploaded and dropped every 16 frames. |
+
+Every engine gets the same arrays or the same file. It computes its own joint matrices, sorts its own splats and uploads its own buffers. All scenes are unlit and have no antialiasing.
+
+| Not supported | Reason |
+|---|---|
+| Bevy, `1m-splats` and `100k-splats` | Bevy has no Gaussian splat renderer. |
+| Bevy, `post-ssao-bloom-aces` | Bevy's ambient occlusion does not run on WebGPU in a browser. |
+| Bevy, all scenes on WebGL2 | This Bevy build is for WebGPU. |
+
+The skinned and streamed scenes must match the GoSX picture almost exactly. Bloom, ambient occlusion, tone curves and splat filters differ between engines, so those scenes only need a similar picture. The report says which rule applied. Bloom strengths differ per engine to give a similar glow, which does not change the work. The runner also turns each effect off once and fails if the picture stays the same.
+
+Read splat results with care. An engine may sort less often than it draws, so its frames per second can be higher than its sorting rate. For Three.js, the splat scene uses `WebGPURenderer` on both backends, because its splats need it.
+
+A run with `--software` checks the scenes without a GPU. Its report has no timings.
+
 ## Matched hardware trials
 
 This command runs the same workload, backend, frame settings, modes and trial counts for each selected engine. Use a fresh output path for every run.
@@ -41,7 +89,7 @@ node perf/scene3d_bench/browser/summarize.mts scene3d-hardware-run/report.json
 
 Select `--backends=webgpu` or `--backends=webgl2` explicitly. Compare only matching backends, dimensions, fixtures, browser/device, quality and software/hardware conditions. GoSX must be built for its selected backend. Bevy is optional and WebGPU-only. Build its pinned wasm target and wasm-bindgen output in `perf/scene3d_bench/bevy` if including it, then pass `--bevy=...` or set `GOSX_BEVY_DIR`.
 
-`10k-animated-objects` moves ten thousand objects. `10k-animated-agents` updates six rigid parts for each of ten thousand agents. Each engine computes the same 60,000 transforms from a fixed 60 Hz clock and submits them for rendering. This includes pose generation, CPU updates and buffer uploads. Skinned rigs need separate workloads. The unique-mesh fixtures use independent copies of one shape. `100k-instances` and `1m-instances` reuse geometry across instances. Check each trial’s `status` and `reason` before comparing results.
+`10k-animated-objects` moves ten thousand objects. `10k-animated-agents` updates six rigid parts for each of ten thousand agents. Each engine computes the same 60,000 transforms from a fixed 60 Hz clock and submits them for rendering. This includes pose generation, CPU updates and buffer uploads. `500-skinned-rigs` covers skinned characters. The unique-mesh fixtures use independent copies of one shape. `100k-instances` and `1m-instances` reuse geometry across instances. Check each trial’s `status` and `reason` before comparing results.
 
 ## Profile static geometry
 
@@ -72,7 +120,7 @@ node perf/scene3d_bench/browser/matrix.mts scene3d-audited/report.json
 
 ## Measurements and cautions
 
-The runner defaults to five engines including Bevy, four fixtures, two modes, WebGPU, 1280 by 720, 60 warmup frames, 240 measured frames and three trials. Engine names are `gosx`, `three`, `babylon`, `playcanvas` and `bevy`. Unknown names and malformed options are rejected. Reserved names including `500-skinned-rigs`, `pbr-postfx-hero`, `10m-splats`, `streamed-world`, `dynamic-indoor-gi`, `vegetation-overdraw` and `ocean-weather` are reported unsupported because they have no fixture. Unsupported combinations are not performance results.
+The runner defaults to five engines including Bevy, four fixtures, two modes, WebGPU, 1280 by 720, 60 warmup frames, 240 measured frames and three trials. Engine names are `gosx`, `three`, `babylon`, `playcanvas` and `bevy`. Unknown names and malformed options are rejected. Reserved names including `pbr-postfx-hero`, `10m-splats`, `dynamic-indoor-gi`, `vegetation-overdraw` and `ocean-weather` are reported unsupported because they have no fixture. Unsupported combinations are not performance results.
 
 Normal trials retain every measured CPU and frame-time observation. `--soak-seconds=N` extends the trial to at least N seconds while retaining a bounded, paired reservoir of up to 8192 CPU/frame samples. Soak monitor records are separately bounded. Use identical soak lengths when comparing sustained runs.
 
@@ -82,6 +130,6 @@ During a soak the runner queries the browser version every 12 seconds over the e
 
 First-frame times include script loading, import, initialization and visibility checks. The runner counts requested local resources and estimates compressed sizes at Brotli quality 4. These sizes exclude the shared driver. The offline runner cannot measure network latency, caching or server compression.
 
-Use `--capture` to save captured RGBA frames under their content hashes in the output directory. Reports contain frame hashes and visual comparisons. Inspect the screenshots and `visualMatch` before interpreting performance. Moving workloads capture three points in their sequence. The animated-agent comparison requires three distinct poses. The runner rotates engine order by round to spread warm-cache effects. The summarizer pairs unlit trials without antialiasing only when the animation clock, fixture, hardware and browser match. It lists exclusions separately. A successful process does not mean every row is comparable.
+Use `--capture` to save captured RGBA frames under their content hashes in the output directory. Reports contain frame hashes and visual comparisons. Inspect the screenshots and `visualMatch` before interpreting performance. Moving workloads capture three points in their sequence. The animated-agent, skinned, splat and streamed comparisons require three distinct pictures. The runner rotates engine order by round to spread warm-cache effects. The summarizer pairs unlit trials without antialiasing only when the animation clock, fixture, hardware and browser match. It lists exclusions separately. A successful process does not mean every row is comparable.
 
 Record browser, OS, GPU, driver, selected backend, dimensions and operating conditions with comparisons. Do not combine browser builds, devices, backends, resolutions, fixture settings or software and hardware runs as though matched. Repeat trials and inspect distributions, outliers, exclusions and visual checks.

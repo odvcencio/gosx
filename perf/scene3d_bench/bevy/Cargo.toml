@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-bevy = { version = "=0.20.1", default-features = false, features = ["std","web","default_app","bevy_winit","bevy_pbr","bevy_core_pipeline","bevy_render","webgpu"] }
+bevy = { version = "=0.20.1", default-features = false, features = ["std","web","default_app","bevy_winit","bevy_pbr","bevy_core_pipeline","bevy_render","bevy_post_process","webgpu"] }
 wasm-bindgen = "=0.2.130"
 raw-window-handle = "=0.6.2"
 

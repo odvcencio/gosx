@@ -60,6 +60,8 @@
   - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
 - **Pages compiled to Go (`cmd/gosx`, `route`):**
   - With `build.pages.compile` set to `true`, `gosx build` turns file-routed pages and layouts into Go functions that write the same HTML, byte for byte. The build lists what stays interpreted, and why.
+- **Engine comparison (`perf/scene3d_bench`):**
+  - `make bench-engines` compares GoSX with Three.js, Babylon.js, PlayCanvas and Bevy and writes a dated report. New scenes cover skinned characters, post effects, one million splats and a streamed world.
 - **Pull request checks (`.github`, `scripts`):**
   - CI now refuses a pull request with an unexplained break of the exported API, a dependency without a reason, a new known vulnerability, new dead code, a commit that does not build, or a fix without a test that failed before.
   - There is a pull request template, and forms for bug and rendering reports. `CONTRIBUTING.md` has the setup and first steps, and `SECURITY.md` says how to report a vulnerability in private.

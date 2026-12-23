@@ -1,6 +1,9 @@
 export async function create(canvas, spec, fixture) {
   if (spec.backend !== 'webgpu') throw new Error('unsupported: Bevy is built with WebGPU only');
   if (spec.shadowCount) throw new Error('unsupported: this Bevy adapter has no point shadow configuration');
+  const scenes = BENCH_KIND === 'base' ? null : await import('./bevy-scenes.mts');
+  const reason = scenes?.missing(spec);
+  if (reason) throw new Error('unsupported: ' + reason);
   canvas.setAttribute('data-raw-handle', '1');
   const { default: init, Benchmark } = await import('/bevy/bevy.js');
   await init();
@@ -17,12 +20,14 @@ export async function create(canvas, spec, fixture) {
   }
   const device = globalThis.__benchDevice;
   if (!device || !canvas.getContext('webgpu')) throw new Error('Bevy WebGPU device unavailable');
+  const base = { backend: 'webgpu', device,
+    dispose() { app.free(); canvas.removeAttribute('data-raw-handle'); } };
+  if (scenes) return scenes.build({ app, spec, fixture, base });
   return {
-    backend: 'webgpu', device,
+    ...base,
     frame(index) {
       if (fixture.pose) app.frame_agents(index, fixture.pose.update(index));
       else app.frame(index);
     },
-    dispose() { app.free(); canvas.removeAttribute('data-raw-handle'); },
   };
 }

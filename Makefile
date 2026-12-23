@@ -210,6 +210,12 @@ test-telemetry-wasm:
 bench-telemetry:
 	GOWORK=off $(GO) test -run '^$$' -bench . -benchmem -count=5 ./telemetry/... ./hub ./sim
 
+# bench-engines compares GoSX with other 3D engines on this machine's GPU and
+# writes a dated report. See docs/scene3d-benchmarks.md for the setup.
+.PHONY: bench-engines
+bench-engines:
+	node perf/scene3d_bench/browser/compare-engines.mts $(BENCH_ARGS)
+
 .PHONY: test-netplay test-netplay-wasm bench-netplay test-netplay-webrtc test-netplay-browser
 # netplay/webrtc is its OWN module (pion stays out of the core go.mod); the
 # test-netplay target covers ./netplay/... of the core module only.

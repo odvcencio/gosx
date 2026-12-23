@@ -98,3 +98,12 @@ test('pairs animated agents only with three distinct captures at the same qualit
   zero.trials[0].gpu.p50 = 0;
   assert.ok(!summarize(zero).cases.some(c=>c.metric==='gpu.p50'));
 });
+
+test('pairs the skinned, post-effect, splat and streamed scenes', () => {
+  const summary = (workload, frameHashes) => summarize(report({mutate:t=>Object.assign(t,{workload,frameHashes})})).cases.length;
+  for (const workload of ['500-skinned-rigs','100k-splats','1m-splats','streamed-world']) {
+    assert.equal(summary(workload,['a','b','c']),6,workload);
+    assert.equal(summary(workload,['a','b','a']),0,workload);
+  }
+  for (const workload of ['post-bloom-aces','post-ssao-bloom-aces']) assert.equal(summary(workload,['a']),6,workload);
+});

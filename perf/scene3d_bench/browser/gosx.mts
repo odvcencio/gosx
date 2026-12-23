@@ -47,7 +47,7 @@ export async function create(canvas, spec, fixture) {
   return makeScene(target, null, spec, fixture, api);
 }
 
-function makeScene(target, device, spec, fixture, api) {
+async function makeScene(target, device, spec, fixture, api) {
   const { positions, colors, sizes } = fixture;
   const pbr = ['pbr','lights','shadow'].includes(spec.kind);
   const instanced = spec.kind === 'instances';
@@ -56,6 +56,12 @@ function makeScene(target, device, spec, fixture, api) {
   const objectsCount = spec.count;
   if (positions.length !== 3 * objectsCount || colors.length !== objectsCount || sizes.length !== objectsCount) throw new Error("Invalid fixture");
   const hex = (v) => `#${(v >>> 0).toString(16).padStart(6,'0').slice(-6)}`;
+  const camera = {x:0,y:0,z:18,rotationX:0,rotationY:0,fov:50,near:.1,far:200};
+  const viewport = {cssWidth:spec.width,cssHeight:spec.height,width:spec.width,height:spec.height};
+  if (BENCH_KIND !== 'base') {
+    const { build } = await import('./gosx-scenes.mts');
+    return build({ target, device, spec, fixture, api, camera, viewport, hex, boxGeometry: shared });
+  }
   let instanceEntry = null;
   if (fixture.pose) {
     instanceEntry = api.normalizeSceneInstancedMeshEntry({
@@ -89,8 +95,6 @@ function makeScene(target, device, spec, fixture, api) {
     if (!lp || lp.length < spec.lightCount*3) unsupported('point light positions unavailable');
     for (let i=0;i<spec.lightCount;i++) lights.push({id:`point-${i}`,kind:'point',x:lp[i*3],y:lp[i*3+1],z:lp[i*3+2],color:'#ffffff',range:6,intensity:2,castShadow:false});
   }
-  const camera = {x:0,y:0,z:18,rotationX:0,rotationY:0,fov:50,near:.1,far:200};
-  const viewport = {cssWidth:spec.width,cssHeight:spec.height,width:spec.width,height:spec.height};
   const rebuild = () => {
     const bundle = api.createSceneRenderBundle(spec.width,spec.height,'#101820',camera,objects,[],[],[],lights,{},0,[],instanceEntry ? [instanceEntry] : [],[],[],[],0,false,{retainedGeometry:true});
     bundle.lights = lights;

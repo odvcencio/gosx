@@ -20,7 +20,8 @@ export function summarize(report) {
   const reject = (trial, reason, extra = {}) => excluded.push({engine:trial?.engine ?? null, backend:trial?.backend ?? null,
     workload:trial?.workload ?? null, mode:trial?.mode ?? null, round:trial?.round ?? null, ...extra, reason});
   const audited = new Set(['cold-start-first-frame','1k-unique-meshes','10k-unique-meshes',
-    '100k-instances','1m-instances','10k-animated-objects','10k-animated-agents','fast-camera']);
+    '100k-instances','1m-instances','10k-animated-objects','10k-animated-agents','fast-camera',
+    '500-skinned-rigs','post-bloom-aces','post-ssao-bloom-aces','100k-splats','1m-splats','streamed-world']);
   const nonempty = x => typeof x === 'string' && x.trim() && x !== 'unknown';
   const positive = x => Number.isSafeInteger(x) && x > 0;
   for (const t of report.trials) {
@@ -40,14 +41,15 @@ export function summarize(report) {
         (report.frames && report.frames !== t.frames) || (report.repeats && t.round >= report.repeats)) {
       reject(t, 'incomplete trial specification'); continue;
     }
-    const agents = t.workload === '10k-animated-agents';
-    const moving = agents || ['10k-animated-objects','fast-camera'].includes(t.workload);
+    // Every capture of these scenes must differ from the others.
+    const distinct = ['10k-animated-agents','500-skinned-rigs','100k-splats','1m-splats','streamed-world'].includes(t.workload);
+    const moving = distinct || ['10k-animated-objects','fast-camera'].includes(t.workload);
     if (t.quality !== 'unlit-noaa' || !nonempty(t.animationHash)) {
       reject(t, 'unverified quality or animation clock'); continue;
     }
     if (t.matched !== true || t.visualMatch !== true || !Array.isArray(t.frameHashes) ||
         t.frameHashes.length !== (moving ? 3 : 1) || !t.frameHashes.every(nonempty) ||
-        (moving && new Set(t.frameHashes).size < (agents ? 3 : 2))) {
+        (moving && new Set(t.frameHashes).size < (distinct ? 3 : 2))) {
       reject(t, 'missing or incomparable captures'); continue;
     }
     const {backend,workload,width,height,mode,frames,warmup,fixtureHash,device,browserVersion,platform,browser} = t;

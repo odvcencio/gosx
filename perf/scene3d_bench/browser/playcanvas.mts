@@ -39,6 +39,10 @@ export async function create(canvas, spec, fixture) {
         farClip: 200
     });
     app.root.addChild(camera);
+    if (BENCH_KIND !== 'base') {
+        const { build } = await import('./playcanvas-scenes.mts');
+        return build({ app, camera, device, spec, fixture, backend: actualBackend });
+    }
 
     const lit = ['pbr', 'lights', 'shadow'].includes(spec.kind);
     const material = new StandardMaterial();
