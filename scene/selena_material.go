@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 
 	"m31labs.dev/gosx/engine"
@@ -20,8 +22,15 @@ type SelenaMaterialOptions struct {
 	// for selective browser bloom. Missing companions emit zero specular.
 	SpecularMRT bool
 	Material    string
-	Standard    StandardMaterial
-	Uniforms    map[string]any
+	// Standard carries the pipeline state of the material (opacity, blend mode,
+	// alpha cutoff, IOR and specular, rim light, wireframe). A surface-kind
+	// material takes its colour and other factors from its own code and rejects
+	// them here.
+	Standard StandardMaterial
+	// Uniforms overrides the material's params by name, and binds its textures:
+	// a URL string or a SelenaTexture (a surface material also takes a
+	// SelenaMipStream). A name the material does not declare is an error.
+	Uniforms map[string]any
 	// Targets adds artifacts to transport alongside the browser programs.
 	// Use result.AllTargets() to retain all programs for native adapters.
 	Targets []result.Target
@@ -75,7 +84,80 @@ func selenaSurfaceKind(layout any) (string, bool) {
 	return kind, kind != ""
 }
 
+// checkSelenaUniformNames rejects a value for a name the material does not
+// declare: it would be packed nowhere and the default would draw.
+func checkSelenaUniformNames(layout bindings.Layout, overrides map[string]any) error {
+	var declared []string
+	for _, field := range layout.UniformBlock.Fields {
+		declared = append(declared, field.Name)
+	}
+	for _, texture := range layout.Textures {
+		declared = append(declared, texture.Name)
+	}
+	for _, state := range layout.States {
+		declared = append(declared, state.Name)
+	}
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+	var unknown []string
+	//gosx:allow map-range the names are sorted before they are reported
+	for name := range overrides {
+		if _, found := slices.BinarySearch(declared, name); !found && strings.TrimSpace(name) != "" {
+			unknown = append(unknown, strconv.Quote(name))
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return fmt.Errorf("selena material %q does not declare %s; it declares %s",
+		layout.Material, strings.Join(unknown, ", "), strings.Join(declared, ", "))
+}
+
+// addSelenaPrograms puts the artifacts of every requested target into the layout.
+func addSelenaPrograms(layout map[string]any, res result.Result, opts SelenaMaterialOptions) {
+	if len(opts.Targets) == 0 {
+		return
+	}
+	programs := make(map[string]any, len(res.Artifacts))
+	for _, artifact := range res.Artifacts {
+		programs[string(artifact.Target)] = engine.ShaderProgram{
+			Source: artifact.Source, Vertex: artifact.Vertex, Fragment: artifact.Fragment,
+		}
+	}
+	layout["programs"] = programs
+}
+
+// bindSelenaMeshTextures replaces SelenaTexture values by their URL, which is
+// what the browser reads, and notes the colour space in the layout.
+func bindSelenaMeshTextures(material *CustomMaterial, textures []bindings.Texture) error {
+	entries, _ := material.ShaderLayout["textures"].([]any)
+	for i, texture := range textures {
+		switch material.Uniforms[texture.Name].(type) {
+		case SelenaTexture, *SelenaTexture:
+		case SelenaMipStream, *SelenaMipStream:
+			return fmt.Errorf("texture %s: only a surface material streams a SelenaMipStream", texture.Name)
+		default:
+			continue
+		}
+		binding, err := selenaSurfaceTexture(texture.Name, material.Uniforms[texture.Name])
+		if err != nil {
+			return err
+		}
+		material.Uniforms[texture.Name] = binding.URL
+		if i < len(entries) {
+			if entry, ok := entries[i].(map[string]any); ok {
+				entry["colorSpace"] = string(binding.ColorSpace)
+			}
+		}
+	}
+	return nil
+}
+
 func selenaCustomMaterial(res result.Result, opts SelenaMaterialOptions) (CustomMaterial, error) {
+	if err := checkSelenaUniformNames(res.Layout, opts.Uniforms); err != nil {
+		return CustomMaterial{}, err
+	}
 	for _, texture := range res.Layout.Textures {
 		ref, _ := opts.Uniforms[texture.Name].(string)
 		if err := validateSelenaDataTextureRef(texture, ref); err != nil {
@@ -116,14 +198,9 @@ func selenaCustomMaterial(res result.Result, opts SelenaMaterialOptions) (Custom
 		// Keep the GLES fragment, and supply the host's bottom-left quad contract.
 		material.VertexGLSL = selenaPostWebGL2Vertex
 	}
-	if len(opts.Targets) > 0 {
-		programs := make(map[string]any, len(res.Artifacts))
-		for _, artifact := range res.Artifacts {
-			programs[string(artifact.Target)] = engine.ShaderProgram{
-				Source: artifact.Source, Vertex: artifact.Vertex, Fragment: artifact.Fragment,
-			}
-		}
-		material.ShaderLayout["programs"] = programs
+	addSelenaPrograms(material.ShaderLayout, res, opts)
+	if err := bindSelenaMeshTextures(&material, res.Layout.Textures); err != nil {
+		return CustomMaterial{}, fmt.Errorf("selena material %q: %w", res.Material.Name, err)
 	}
 	if material.Wireframe == nil {
 		material.Wireframe = Bool(false)

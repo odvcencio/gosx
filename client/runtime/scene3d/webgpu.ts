@@ -370,13 +370,6 @@
     return WEBGPU_RENDER_TRUTH_NOOP;
   }
 
-  function sceneWebGPUSRGBChannelToLinear(value: any) {
-    var channel = Math.max(0, Math.min(1, sceneNumber(value, 0)));
-    return channel <= 0.04045
-      ? channel / 12.92
-      : Math.pow((channel + 0.055) / 1.055, 2.4);
-  }
-
   // WGSL Shader Sources
 
   var WGSL_COMMON_CONSTANTS = "const PI: f32 = 3.14159265359;";
@@ -2605,7 +2598,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     default: return "";
     }
   }
-//
+
   function sceneSelenaAttributeComponents(type: any) {
     switch (String(type || "")) {
     case "vec2": return 2;
@@ -2613,19 +2606,9 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     case "vec4": return 4;
     // float scalars bind one component. Unknown declared types are invalid
     // descriptor metadata: report 0 so program creation fails closed instead
-    // of silently widening a scalar stream to a vec3 fetch. Kept in sync with
-    // webgl.ts's copy: in the monolith bundle both files share one scope, and
-    // the later-concatenated function declaration silently shadows the other.
+    // of silently widening a scalar stream to a vec3 fetch.
     case "float": return 1;
     default: return 0;
-    }
-  }
-
-  function sceneSelenaWGPUFormat(type: any) {
-    switch (sceneSelenaAttributeComponents(type)) {
-    case 2: return "float32x2";
-    case 4: return "float32x4";
-    default: return "float32x3";
     }
   }
 
@@ -2792,7 +2775,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   }
-  function wgpuIsPackedInstanceColors(data: any, count: number): boolean { return data instanceof Float32Array && data.length >= count * 4; }
   function wgpuShadowFrameBindGroup(device: any, groups: any[], layout: any, buffer: any) {
     var cached = groups[0];
     if (!cached || cached.buffer !== buffer) {
@@ -2870,7 +2852,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     return { name: base, layout: plainLayout, fragment: pbrFragment(false) };
   }
   function wgpuBindInstancedSurfaceGroup(pass: any, device: any, resources: any, material: any, surface: any, frame: any) {
-    if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, resources, material, surface, frame));
+    if (surface && surface.groupLayout) pass.setBindGroup(surface.paramsSlot || 2, sceneWebGPUSelenaSurfaceGroup(device, resources, material, surface, frame));
   }
   function wgpuInstancedCullReady(cullSys: any, _surface: any) { return Boolean(cullSys && cullSys.isReady()); }
 
@@ -4610,7 +4592,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     for (var i = 0; i < source.length; i++) {
       var material = source[i] || {};
       if (sceneWebGPUIsSelenaMaterial(material) || sceneWebGPUSelenaSurfaceHook(material)) continue;
-      var hasWGSL = wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL);
+      if (sceneWebGPUHasMaterialHooks(material)) continue; var hasWGSL = wgpuTrim(material.customVertexWGSL) || wgpuTrim(material.customFragmentWGSL);
       var hasCustomUniforms = material.customUniforms && typeof material.customUniforms === "object" && Object.keys(material.customUniforms).length > 0;
       if (!hasWGSL && !hasCustomUniforms) continue;
       stats.customMaterialFallbacks += 1; if (hasWGSL) stats.customWGSLFallbacks += 1; if (hasCustomUniforms) stats.customUniformFallbacks += 1;

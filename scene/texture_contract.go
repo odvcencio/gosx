@@ -39,13 +39,16 @@ type TextureDescriptor struct {
 	URI        string            `json:"uri"`
 	Role       TextureRole       `json:"role"`
 	ColorSpace TextureColorSpace `json:"colorSpace"`
-	Channels   string            `json:"channels,omitempty"`
-	View       string            `json:"view,omitempty"`
-	Format     string            `json:"format,omitempty"`
-	MipLevels  int               `json:"mipLevels,omitempty"`
-	Width      int               `json:"width,omitempty"`
-	Height     int               `json:"height,omitempty"`
-	Faces      int               `json:"faces,omitempty"`
+	// Channels names the channel a map is read from. PNG, JPEG and WebP
+	// roughness, metalness and occlusion maps honor "r", "g", "b" or "a"; the
+	// default is the slot's own channel (g, b and r).
+	Channels  string `json:"channels,omitempty"`
+	View      string `json:"view,omitempty"`
+	Format    string `json:"format,omitempty"`
+	MipLevels int    `json:"mipLevels,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Faces     int    `json:"faces,omitempty"`
 }
 
 // IsZero supports json:",omitzero" on descriptor fields.

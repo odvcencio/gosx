@@ -1,6 +1,5 @@
 scene.CustomMaterial{
 	    StandardMaterial: scene.StandardMaterial{Color: "#8ecfff"},
-	    ShaderBackend:    "selena",
 	    VertexWGSL:       vertexWGSL,
 	    FragmentWGSL:     fragmentWGSL,
 	    VertexGLSL:       vertexGLSL,

@@ -9,8 +9,8 @@ function sceneWebGLPostfxHelpers() {
     drawSceneFullscreenQuad: drawSceneFullscreenQuad, objectIsSkinned: objectIsSkinned, sceneInvertOrthonormalView: sceneInvertOrthonormalView,
     scenePBRCreateProgramInfo: sceneWebGLMotionProgramInfo, scenePBRProgramReady: scenePBRProgramReady, scenePBRRenderTruth: scenePBRRenderTruth,
     sceneWaterUniformLocation: sceneWaterUniformLocation,
-    sceneWebGLLinearSRGBToDisplayP3: sceneWebGLLinearSRGBToDisplayP3,
-    sceneWebGLLinearDisplayP3ToSRGB: sceneWebGLLinearDisplayP3ToSRGB,
+    sceneLinearSRGBToDisplayP3: sceneLinearSRGBToDisplayP3,
+    sceneLinearDisplayP3ToSRGB: sceneLinearDisplayP3ToSRGB,
     sceneWebGLMapLinearDisplayP3Gamut: sceneWebGLMapLinearDisplayP3Gamut,
     sceneWebGLPostfxColorVector: sceneWebGLPostfxColorVector };
 }
@@ -88,32 +88,6 @@ function sceneWebGLPostfxDOFSource(): string {
   return api && api.dofSource || SCENE_POST_DOF_PASSTHROUGH;
 }
 
-// Linear-light color helpers shared with the postfx shader. The matrix rows
-// are normalized so neutral colors stay neutral despite rounded coefficients.
-function sceneWebGLLinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number] {
-  const r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
-  const g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
-  const b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
-  return [
-    (0.82259287 * r + 0.17753395 * g) / 1.00012682,
-    (0.03319951 * r + 0.96678350 * g) / 0.99998301,
-    (0.01708535 * r + 0.07239572 * g + 0.91030148 * b) / 0.99978255,
-  ];
-}
-
-function sceneWebGLLinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, number] {
-  const p3r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
-  const p3g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
-  const p3b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
-  const a = 0.82259287 / 1.00012682, b = 0.17753395 / 1.00012682;
-  const c = 0.03319951 / 0.99998301, d = 0.96678350 / 0.99998301;
-  const e = 0.01708535 / 0.99978255, f = 0.07239572 / 0.99978255, g = 0.91030148 / 0.99978255;
-  const determinant = a * d - b * c;
-  const r = (d * p3r - b * p3g) / determinant;
-  const green = (a * p3g - c * p3r) / determinant;
-  return [r, green, (p3b - e * r - f * green) / g];
-}
-
 function sceneWebGLNormalizeGamutMode(mode: unknown): number {
   return mode === 1 || mode === true || mode === "p3" || mode === "display-p3" ? 1 : 0;
 }
@@ -161,7 +135,7 @@ function sceneWebGLPostfxColorVector(rgb: ArrayLike<number>, gamutMode: unknown 
       Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0,
     ];
   }
-  return sceneWebGLMapLinearDisplayP3Gamut(sceneWebGLLinearSRGBToDisplayP3(rgb), edrHeadroom);
+  return sceneWebGLMapLinearDisplayP3Gamut(sceneLinearSRGBToDisplayP3(rgb), edrHeadroom);
 }
 var SCENE_POST_RCAS_SOURCE = [
   "#version 300 es",

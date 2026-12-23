@@ -130,17 +130,6 @@ function sceneCloudClamp(v: unknown, lo: number, hi: number, def: number): numbe
   if (!Number.isFinite(n)) return def;
   return Math.min(hi, Math.max(lo, n));
 }
-function sceneCloudHalton(index: number, base: number): number {
-  let f = 1;
-  let r = 0;
-  let i = Math.max(1, Math.floor(index) + 1);
-  while (i > 0) {
-    f /= base;
-    r += f * (i % base);
-    i = Math.floor(i / base);
-  }
-  return r;
-}
 function sceneCloudBayerJitter(frameIndex: number): [number, number] {
   const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
   const i = Math.max(0, Math.floor(Number.isFinite(frameIndex) ? frameIndex : 0)) % 16;

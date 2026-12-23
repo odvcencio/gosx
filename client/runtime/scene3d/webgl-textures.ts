@@ -303,7 +303,7 @@
       colorSpace: typeof descriptor.colorSpace === "string" && descriptor.colorSpace.trim()
         ? descriptor.colorSpace.trim().toLowerCase()
         : String(fallbackColorSpace || "linear"),
-      view: typeof descriptor.view === "string" && descriptor.view.trim() ? descriptor.view.trim().toLowerCase() : "2d",
+      view: typeof descriptor.view === "string" && descriptor.view.trim() ? descriptor.view.trim().toLowerCase() : "2d", channels: descriptor.channels,
       format: typeof descriptor.format === "string" ? descriptor.format.trim().toLowerCase() : "",
       mipLevels: Math.max(0, Math.floor(sceneNumber(descriptor.mipLevels, 0))),
       width: Math.max(0, Math.floor(sceneNumber(descriptor.width, 0))),
@@ -328,12 +328,12 @@
       scenePBRTextureKeyTables.set(cache, keys);
     }
     const old = keys.get(d.uri);
-    const basisID = d.basisID ?? "", basisContext = d.basisContextID ?? "", target = d.basisTarget || "";
-    if (old && old[1] === d.role && old[2] === d.colorSpace && old[3] === d.view &&
+    const basisID = d.basisID ?? "", basisContext = d.basisContextID ?? "", target = d.basisTarget || "", view = d.view + (d.channels || "");
+    if (old && old[1] === d.role && old[2] === d.colorSpace && old[3] === view &&
         old[4] === d.format && old[5] === d.width && old[6] === d.height && old[7] === d.faces &&
         old[8] === d.mipLevels && old[9] === d.wrapS && old[10] === d.wrapT &&
         old[11] === basisID && old[12] === basisContext && old[13] === target) return old[14];
-    const parts = [d.uri, d.role, d.colorSpace, d.view, d.format, d.width, d.height,
+    const parts = [d.uri, d.role, d.colorSpace, view, d.format, d.width, d.height,
       d.faces, d.mipLevels, d.wrapS, d.wrapT, basisID, basisContext, target];
     const key = parts.join("\u0000");
     if (keys.size >= 256 && !old) keys.clear();
@@ -360,7 +360,7 @@
       const image = new Image();
       record.image = image;
       image.onload = function() {
-        if (record.image === image) scenePBRUploadImageTexture(gl, record, image);
+        if (record.image === image) scenePBRUploadImageTexture(gl, record, typeof sceneTextureChannelSource === "function" ? sceneTextureChannelSource(image, record.descriptor) : image);
       };
       image.onerror = function() {
         if (record.image !== image || !scenePBRTextureLive(record)) return;

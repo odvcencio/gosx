@@ -18,6 +18,8 @@ const postfxPath = path.join(__dirname, "../runtime/scene3d/webgpu-postfx.ts");
 const selPath = path.join(__dirname, "../runtime/scene3d/post/compose-present.sel");
 
 const helpersSource = fs.readFileSync(helpersPath, "utf8");
+// The colour-space matrices are shared with WebGL2 in the backend shim.
+const sharedSource = fs.readFileSync(path.join(__dirname, "bootstrap-src/16c3-scene-data-texture-shims.ts"), "utf8");
 const postShadersSource = fs.readFileSync(postShadersPath, "utf8");
 const postfxSource = fs.readFileSync(postfxPath, "utf8");
 const selSource = fs.readFileSync(selPath, "utf8");
@@ -97,7 +99,7 @@ const runtime: Record<string, any> = {
     return Number.isFinite(n) ? n : fallback;
   },
 };
-vm.runInNewContext(transpileAndCheck(helpersSource, helpersPath, false), runtime, { filename: helpersPath });
+vm.runInNewContext(transpileAndCheck(sharedSource + "\n" + helpersSource, helpersPath, false), runtime, { filename: helpersPath });
 vm.runInNewContext(transpileAndCheck(postShadersSource, postShadersPath, false), runtime, { filename: postShadersPath });
 vm.runInNewContext(transpileAndCheck(postfxSource, postfxPath, false), runtime, { filename: postfxPath });
 
@@ -206,7 +208,7 @@ function evalComposePresent(input: Vec3, uniforms: number[]): Vec3 {
   mapped = mapped.map((v) => clamp(v, 0, isEDR ? edrHeadroom : 1)) as Vec3;
   if (gamutMode > 0.5) {
     mapped = runtime.sceneWebGPUMapLinearDisplayP3Gamut(
-      runtime.sceneWebGPULinearSRGBToDisplayP3(mapped),
+      runtime.sceneLinearSRGBToDisplayP3(mapped),
       edrHeadroom,
     );
   }
@@ -222,7 +224,10 @@ test("new HDR/EDR helpers and uniform packer are strict-TS clean (no implicit an
     "webgpu-helpers.ts",
     "function sceneWebGPUNormalizeGamutMode",
     "  // Environment.LightModel",
-    "declare function sceneWebGPUCanvasToneMappingMode(value: unknown): string;",
+    [
+      "declare function sceneWebGPUCanvasToneMappingMode(value: unknown): string;",
+      "declare function sceneLinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number];",
+    ].join("\n"),
   );
   checkNoImplicitAnySlice(
     postfxSource,
@@ -322,13 +327,13 @@ test("edrHeadroom > 1.0 preserves extended linear range up to headroom", () => {
 });
 
 test("Display-P3 matrix math preserves neutrals, round-trips, and gamut-maps safely", () => {
-  const convert = runtime.sceneWebGPULinearSRGBToDisplayP3;
+  const convert = runtime.sceneLinearSRGBToDisplayP3;
   assertVectorClose(convert([1, 0, 0]), [0.82259287 / 1.00012682, 0.03319951 / 0.99998301, 0.01708535 / 0.99978255]);
   assertVectorClose(convert([0, 1, 0]), [0.17753395 / 1.00012682, 0.96678350 / 0.99998301, 0.07239572 / 0.99978255]);
   assertVectorClose(convert([0, 0, 1]), [0, 0, 0.91030148 / 0.99978255]);
   assertVectorClose(convert([1, 1, 1]), [1, 1, 1]);
   assertVectorClose(convert([0.25, 0.25, 0.25]), [0.25, 0.25, 0.25]);
-  assertVectorClose(runtime.sceneWebGPULinearDisplayP3ToSRGB(convert([0.2, 0.4, 0.7])), [0.2, 0.4, 0.7]);
+  assertVectorClose(runtime.sceneLinearDisplayP3ToSRGB(convert([0.2, 0.4, 0.7])), [0.2, 0.4, 0.7]);
 
   const source: Vec3 = [1.2, -0.1, 0.4];
   const mapped: Vec3 = runtime.sceneWebGPUMapLinearDisplayP3Gamut(source, 1);
