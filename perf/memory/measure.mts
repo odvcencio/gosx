@@ -72,6 +72,9 @@ export async function measure(browser, profile, name, route = null) {
       window.__gosx_scene3d_force_webgl = ${name.endsWith("-webgl2")};
     ` });
     const samples: Reading[] = [];
+    // V8 decides on its own when to collect, so uncollected garbage differs
+    // from run to run. A collection after each reading keeps it from adding up.
+    const collect = () => cdp.send("HeapProfiler.collectGarbage");
     const sample = async () => {
       const [heap, meters] = await Promise.all([
         cdp.send("Runtime.getHeapUsage"),
@@ -86,6 +89,7 @@ export async function measure(browser, profile, name, route = null) {
         }),
       ]);
       samples.push({ js: heap.usedSize, ...meters });
+      await collect();
     };
     if (route) {
       await route(page, sample);
@@ -98,6 +102,8 @@ export async function measure(browser, profile, name, route = null) {
       }
     }
     await page.waitForTimeout(250);
+    // The settled reading holds live memory only, not the idle frames' garbage.
+    await collect();
     await sample();
     const gpu = await page.evaluate(() => window.meters.webgpu.snapshot());
     // The capabilities page explicitly destroys its temporary probe device.

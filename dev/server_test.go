@@ -2220,17 +2220,45 @@ func TestFSNotifyCoalescesRapidEditsWithinMaxDebounce(t *testing.T) {
 	}()
 
 	time.Sleep(40 * time.Millisecond)
-	writeTestFile(t, fileA, []byte("package main\n// edit 1\n"))
-	time.Sleep(5 * time.Millisecond)
-	writeTestFile(t, fileB, []byte("package main\n// edit 1\n"))
+	for try := 1; ; try++ {
+		text := []byte(fmt.Sprintf("package main\n// edit %d\n", try))
+		start := time.Now()
+		writeTestFile(t, fileA, text)
+		time.Sleep(5 * time.Millisecond)
+		writeTestFile(t, fileB, text)
+		gap := time.Since(start)
 
-	select {
-	case got := <-batches:
-		if !containsString(got, fileA) || !containsString(got, fileB) {
-			t.Fatalf("coalesced batch = %v, want both %s and %s", got, fileA, fileB)
+		var got []string
+		select {
+		case got = <-batches:
+		case <-time.After(2 * time.Second):
+			t.Fatal("fsnotify watcher did not emit coalesced batch")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("fsnotify watcher did not emit coalesced batch")
+		if containsString(got, fileA) && containsString(got, fileB) {
+			break
+		}
+		// A busy machine can pause this test between the two writes. Edits further apart than the quiet
+		// window rightly make two batches, so only edits that came within it count.
+		if gap < s.WatchDebounce || try == 20 {
+			t.Fatalf("edits %v apart: coalesced batch = %v, want both %s and %s", gap, got, fileA, fileB)
+		}
+		// Take what is left of this try, so the next one starts with nothing pending.
+		for wait := 2 * time.Second; wait > 0; {
+			select {
+			case late := <-batches:
+				if containsString(late, fileB) {
+					got = append(got, fileB)
+				}
+			case <-time.After(wait):
+				wait = 0
+			}
+			if wait > 0 && containsString(got, fileB) {
+				wait = 200 * time.Millisecond
+			}
+		}
+		if !containsString(got, fileB) {
+			t.Fatalf("edits %v apart: the second edit never arrived", gap)
+		}
 	}
 
 	// Continuous edits spaced below WatchDebounce must still flush once

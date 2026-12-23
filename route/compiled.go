@@ -298,10 +298,13 @@ func CompiledSourceHash(data []byte) string {
 // depends on. It changes when the compiler lowers the same source differently.
 func CompiledProgramDigest(prog *ir.Program) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%q %q\n", prog.Package, prog.Imports)
+	fmt.Fprintf(h, "%q %q %q\n", prog.Package, prog.Imports, prog.GoDecls)
+	for _, fn := range prog.Unrendered {
+		fmt.Fprintf(h, "U %q %t\n", fn.Name, fn.Entry)
+	}
 	for i := range prog.Components {
 		c := &prog.Components[i]
-		fmt.Fprintf(h, "C %q %d %t %t %t %q %d", c.Name, c.Syntax, c.IsIsland, c.IsEngine, c.AcceptsChildren, c.PropsType, c.Root)
+		fmt.Fprintf(h, "C %q %d %t %t %t %q %d %d %q", c.Name, c.Syntax, c.IsIsland, c.IsEngine, c.AcceptsChildren, c.PropsType, c.Root, len(c.UnexecutedBody), c.UnboundParams)
 		writeSortedDigest(h, c.PropsFields)
 	}
 	for i := range prog.Nodes {
@@ -396,8 +399,7 @@ func renderGSXProgram(path string, prog *ir.Program, component string, opts file
 	}
 	// The entry checks below mirror renderFileProgram. Whenever that function
 	// would refuse, hand it the render so the error is its own.
-	env := opts.EvalEnv
-	env.renderer = renderer
+	env := opts.EvalEnv.enterPage(renderer, comp)
 	strict := comp.Syntax == ir.ComponentSyntaxStrict
 	if strict && strings.TrimSpace(comp.PropsType) != "" {
 		if opts.EntryProps == nil {
@@ -544,11 +546,21 @@ func (w *PageWriter) AttrString(name, value string) {
 	}
 }
 
-// Eval evaluates an expression through the interpreter's evaluator.
-func (w *PageWriter) Eval(expr string) any { return evalFileExpr(expr, w.env) }
+// Eval evaluates an expression that is only shown, through the interpreter's
+// evaluator. Ident and Select are for shown values too; whatever decides
+// something goes through If, Each, Call or Node.
+func (w *PageWriter) Eval(expr string) any {
+	env := w.env
+	env.shown = true
+	return evalFileExpr(expr, env)
+}
 
 // Ident resolves a name in the current scope.
-func (w *PageWriter) Ident(name string) any { return evalIdent(name, w.env) }
+func (w *PageWriter) Ident(name string) any {
+	env := w.env
+	env.shown = true
+	return evalIdent(name, env)
+}
 
 // Select reads target.name.
 func (w *PageWriter) Select(target any, name string) any {
@@ -557,7 +569,9 @@ func (w *PageWriter) Select(target any, name string) any {
 			return value
 		}
 	}
-	return w.env.selectMember(target, name)
+	env := w.env
+	env.shown = true
+	return env.selectMember(target, name)
 }
 
 // Node interprets one node, children included.
@@ -595,10 +609,13 @@ func (w *PageWriter) Open(id ir.NodeID) {
 	w.OpenTag(tag, end)
 }
 
-// Unreplaced runs compiled unless the render replaces this node's tag, as a
-// layout does for <Slot />.
+// Unreplaced runs compiled unless this node's tag is not the built-in: the
+// render replaces it, as a layout does for <Slot />, or another file of the
+// package declares it.
 func (w *PageWriter) Unreplaced(id ir.NodeID, compiled func(*PageWriter)) {
-	if _, replaced := w.r.opts.ComponentReplacements[w.r.prog.Nodes[id].Tag]; replaced {
+	tag := w.r.prog.Nodes[id].Tag
+	_, replaced := w.r.opts.ComponentReplacements[tag]
+	if kind, err := w.r.siblingDeclares(tag); replaced || kind != 0 || err != nil {
 		w.Node(id)
 		return
 	}
@@ -608,10 +625,12 @@ func (w *PageWriter) Unreplaced(id ir.NodeID, compiled func(*PageWriter)) {
 // If renders <If>, <Show>, <When> and JSX conditionals.
 func (w *PageWriter) If(id ir.NodeID, body func(*PageWriter)) {
 	node := w.at(id)
-	if truthy(attrValue(node.Attrs, w.env, "when", "if", "cond", "test")) {
+	if w.env.condition(node.Attrs) {
 		body(w)
 	} else {
-		w.r.writeValue(w.b, attrValue(node.Attrs, w.env, "fallback", "else"))
+		env := w.env
+		env.shown = true
+		w.r.writeValue(w.b, attrValue(node.Attrs, env, "fallback", "else"))
 	}
 	w.check()
 }
@@ -619,7 +638,9 @@ func (w *PageWriter) If(id ir.NodeID, body func(*PageWriter)) {
 // Each renders <Each> and <For>. It mirrors writeEach.
 func (w *PageWriter) Each(id ir.NodeID, body func(*PageWriter)) {
 	node := w.at(id)
-	env := w.env
+	outer := w.env
+	env := outer
+	env.shown = true
 	collection := attrValue(node.Attrs, env, "of", "each", "items")
 	if collection == nil {
 		w.check()
@@ -646,10 +667,10 @@ func (w *PageWriter) Each(id ir.NodeID, body func(*PageWriter)) {
 		if entry.Key != nil {
 			scope = arena.push(scope, keyName, entry.Key)
 		}
-		w.env = env.withScope(scope)
+		w.env = outer.withScope(scope)
 		body(w)
 	}
-	w.env = env
+	w.env = outer
 }
 
 // childNode renders a call's children into a node the callee places. It mirrors
@@ -673,6 +694,17 @@ func (w *PageWriter) childNode(children func(*PageWriter)) gosx.Node {
 func (w *PageWriter) Call(id ir.NodeID, body, children func(*PageWriter)) {
 	node := w.at(id)
 	comp := w.r.components[node.Tag]
+	if _, replaced := w.r.opts.ComponentReplacements[node.Tag]; replaced && comp.Syntax != ir.ComponentSyntaxStrict {
+		w.Node(id) // the <Slot> of a layout
+		return
+	}
+	if err := w.env.depthError(comp); err != nil {
+		w.r.renderError(err)
+	}
+	if w.r.err != nil {
+		w.check()
+		return
+	}
 	childrenNode := w.childNode(children)
 	env := w.env
 	env.renderer = w.r
@@ -694,7 +726,7 @@ func (w *PageWriter) Call(id ir.NodeID, body, children func(*PageWriter)) {
 	if frame := env.sceneFrame(props); err == nil && frame.composition != nil {
 		binding = &scenePropsBinding{props: props, frame: *frame}
 	}
-	scope := env.withValue("props", binding)
+	scope := env.enter(w.r, comp, props, binding)
 	scope.spreadFrame = nil
 	scope = scope.withValue("children", childrenNode)
 	if env.islandPreloadHints != nil && comp.AcceptsSlot("PreloadHints") {
