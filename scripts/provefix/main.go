@@ -30,7 +30,9 @@ import (
 const waiverLabel = "no-regression-test"
 
 var (
-	fixTitle     = regexp.MustCompile(`(?i)^\s*(?:[\[(]?wip[\])]?:?\s*)?[\[(]?\s*(?:fix(?:es|ed|ing)?|bug[ -]?fix(?:es)?|hotfix(?:es)?)\b`)
+	fixTitle = regexp.MustCompile(`(?i)^\s*(?:[\[(]?wip[\])]?:?\s*)?[\[(]?\s*(?:fix(?:es|ed|ing)?|bug[ -]?fix(?:es)?|hotfix(?:es)?)(?:$|[^\w-])`)
+	// "Fixed timestep" names a part of an engine, not a repair.
+	fixedStep    = regexp.MustCompile(`(?i)^\W*(?:wip\W+)?fixed[ -]time[ -]?step`)
 	htmlComment  = regexp.MustCompile(`(?s)<!--.*?-->`)
 	waiverReason = regexp.MustCompile(`(?im)^[\s>*-]*no regression test:[ \t]*(.*)$`)
 )
@@ -124,7 +126,7 @@ func run(opts options, eventPath string, out io.Writer) (int, error) {
 // gate decides from the pull request whether there is anything to run.
 func gate(ev event) (done bool, code int, message string) {
 	pr := ev.PullRequest
-	if !fixTitle.MatchString(pr.Title) {
+	if !fixTitle.MatchString(pr.Title) || fixedStep.MatchString(pr.Title) {
 		return true, 0, `provefix: the title does not start with "fix:", so no proof is asked for. If it fixes a bug, start the title with "fix:".`
 	}
 	for _, label := range pr.Labels {

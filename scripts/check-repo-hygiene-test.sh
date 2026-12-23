@@ -354,6 +354,17 @@ expect_pass "$repo"
 write_allowlist "$repo" "top: proof  # a package of proofs" "top: gone  # no longer here"
 expect_fail stale-top "$repo" "nothing named gone at the top"
 
+# A listed file that was not added yet keeps its line.
+repo="$(make_fixture not-added)"
+printf '%s\n' "# New" >"$repo/NEWGUIDE.md"
+write_allowlist "$repo" "top: NEWGUIDE.md  # a new guide"
+expect_fail not-added-top "$repo" "NEWGUIDE.md is not in git yet; run git add 'NEWGUIDE.md'"
+head -c 1000001 /dev/zero >"$repo/assets/new.bin"
+write_allowlist "$repo" "assets/new.bin  # test fixture data"
+expect_fail not-added-file "$repo" "assets/new.bin is not in git yet; run git add 'assets/new.bin'"
+printf '%s\n' '/assets/new.bin' >>"$repo/.gitignore"
+expect_fail ignored-file "$repo" ".gitignore leaves out assets/new.bin; run git add -f 'assets/new.bin'"
+
 # The local docs build stays out of git.
 repo="$(make_fixture docs-build)"
 grep -v '^/examples/[*]/dist/$' "$repo/.gitignore" >"$repo/ignore" && mv "$repo/ignore" "$repo/.gitignore"

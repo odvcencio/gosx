@@ -114,10 +114,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Shallow checkout: the release gate only needs the checked-out
-          # tree. Exact event base/head commits missing from the shallow
-          # history are fetched individually by the whitespace-check step.
-          fetch-depth: 1
+          # Shallow checkout: the release gate needs the checked-out tree and,
+          # for HEAD^1, the parents of a pull request's merge commit. Other
+          # event base/head commits are fetched by the whitespace-check step.
+          fetch-depth: 2
 
       - name: Patch whitespace check
         # Manual runs have no event patch to check.
@@ -157,8 +157,8 @@ jobs:
       - name: Release gate
         env:
           # The repository check shows the reviewer each new allowlist line.
-          # The whitespace step above fetched this commit.
-          HYGIENE_BASE: ${{ github.event.pull_request.base.sha }}
+          # HEAD^1 is the base of a pull request's merge commit.
+          HYGIENE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: make release-gate
 
   # static-analysis, dependencies and api-gate are cheap and run on every push
@@ -172,6 +172,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # HEAD^1 is the base of a pull request's merge commit.
+          fetch-depth: 2
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
@@ -187,14 +190,9 @@ jobs:
             ~/.cache/staticcheck
           key: static-analysis-${{ runner.os }}-${{ github.sha }}
           restore-keys: static-analysis-${{ runner.os }}-
-      # The baseline may not grow past the base branch's copy.
-      - name: Fetch the base commit
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+      # On a pull request the baseline may not grow past the base branch's copy.
       - name: Static analysis
-        run: make test-static STATIC_BASE="${{ github.event.pull_request.base.sha }}"
+        run: make test-static STATIC_BASE="${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"
       - name: Save the static analysis cache
         if: github.event_name == 'push'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -586,8 +584,8 @@ jobs:
         run: make test-race-cli CLI_SHARD=${{ matrix.shard }}
 
   # The full CLI package approaches its unchanged 25-minute test timeout.
-  # Two exhaustive partitions assign tests by name, including examples and
-  # fuzz seeds. Both jobs are required; documentation gates run once in job 0.
+  # Three exhaustive partitions assign tests by name, including examples and
+  # fuzz seeds. All three jobs are required; documentation gates run once in job 0.
   go-cli-tests:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest

@@ -746,7 +746,7 @@ func runShard(layout shardLayout, index int, goBinary string, flags []string, pk
 }
 
 // Discover runnable tests with the same Go tool and build tags used to execute
-// them, including examples and fuzz seed corpora. Both jobs run all subtests.
+// them, including examples and fuzz seed corpora. All three jobs run all subtests.
 func runCLIShard(args []string, goBinary string, stdout, stderr io.Writer) error {
 	index, err := shardIndex(args, cliLayout)
 	if err != nil {
