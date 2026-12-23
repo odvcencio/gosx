@@ -143,7 +143,7 @@
 - **Zero, large and unset 3D values (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - A camera with a zero coordinate mounts where you put it; a `Z` of 0 became 6 before. An empty `scene.OrthographicCamera` selects the orthographic camera, and a presentation view applies its whole camera.
   - Hidden caps are gone: the intensity of a light stopped at 6, ambient, sky and ground light and the exposure at 4, and environment images at 8. Scenes that go above them get brighter. The `LightRig` presets keep their look: their fill and neon lights now have the 6 that was drawn.
-  - A shadow bias that you leave out is 0.005 for a sun and 0.00002 for a spot light. `ContactShadow` is visible and soft without settings, and particles without an end size or opacity keep their start values.
+  - A shadow bias that you leave out is 0.005 for a sun and 0.00002 for a spot light. `ContactShadow` is visible and soft without settings, and particles without an end size or opacity keep their start values. A live change of the start value leaves an end value that you set alone.
   - `FlatMaterial` shows its own color on WebGPU too, whatever the light.
   - A `DayCycle` scales the light, fog and sky values that you wrote instead of replacing them, and works without a physical sky.
   - `Environment.IBL.SphericalHarmonics` lights diffuse surfaces when the scene has no environment image.

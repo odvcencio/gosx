@@ -2636,17 +2636,18 @@
     const item = sceneIsPlainObject(raw) ? raw : {};
     const size = sceneClampNumberOrCSSVar(item.size, sceneNumber(current.size, 1), 0, Number.POSITIVE_INFINITY);
     const opacity = sceneClampNumberOrCSSVar(item.opacity, sceneNumber(current.opacity, 1), 0, 1);
-    // An unset end value keeps the start value for the whole life.
-    const sizeEnd = item.size === undefined ? current.sizeEnd ?? size : size;
-    const opacityEnd = item.opacity === undefined ? current.opacityEnd ?? opacity : opacity;
+    // An unset end value follows the start value, also when a live update
+    // changes it. An end value of its own stays until it is set again.
+    const sizeEnd = item.sizeEnd ?? (current.sizeEnd === current.size ? size : current.sizeEnd ?? size);
+    const opacityEnd = item.opacityEnd ?? (current.opacityEnd === current.opacity ? opacity : current.opacityEnd ?? opacity);
     return {
       color: typeof item.color === "string" && item.color ? item.color : (typeof current.color === "string" ? current.color : "#ffffff"),
       colorEnd: typeof item.colorEnd === "string" && item.colorEnd ? item.colorEnd : (typeof current.colorEnd === "string" ? current.colorEnd : ""),
       style: normalizeScenePointStyle(item.style, current.style),
       size,
-      sizeEnd: sceneClampNumberOrCSSVar(item.sizeEnd, sizeEnd, 0, Number.POSITIVE_INFINITY),
+      sizeEnd: sceneClampNumberOrCSSVar(sizeEnd, 1, 0, Number.POSITIVE_INFINITY),
       opacity,
-      opacityEnd: sceneClampNumberOrCSSVar(item.opacityEnd, opacityEnd, 0, 1),
+      opacityEnd: sceneClampNumberOrCSSVar(opacityEnd, 1, 0, 1),
       blendMode: normalizeSceneMaterialBlendMode(item.blendMode || current.blendMode, "flat", sceneFallbackNumber(item, current, "opacity", 1)),
       attenuation: sceneBoolFallback(item, current, "attenuation", false),
       minPixelSize: sceneClampNumberOrCSSVar(item.minPixelSize, sceneNumber(current.minPixelSize, 0), 0, Number.POSITIVE_INFINITY),
