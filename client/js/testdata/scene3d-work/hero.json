@@ -171,7 +171,8 @@
       {
         "kind": "toneMapping",
         "exposure": 1.2,
-        "mode": "aces"
+        "mode": "aces",
+        "environment": true
       }
     ],
     "postFXMaxPixels": 2073600,
