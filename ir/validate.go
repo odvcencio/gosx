@@ -1084,12 +1084,20 @@ func validateIslandExprs(prog *Program, comp *Component) []Diagnostic {
 	}
 	diagsBeforeLower := len(diags)
 	walk(comp.Root, []string{comp.Name})
-	if compIdx, ok := checker.componentIndex[comp.Name]; ok {
+	// An island that only drops a statement still compiles with its file, and
+	// is refused when it is rendered or lowered. A dropped return fails here.
+	refusedLater := len(comp.UnexecutedBody) > 0 && !comp.HasUnexecutedReturn
+	if compIdx, ok := checker.componentIndex[comp.Name]; ok && !refusedLater {
 		if _, err := LowerIsland(prog, compIdx); err != nil {
 			var expansionErr *islandExpansionError
 			var callbackErr *islandCallbackError
 			var inlineErr *islandInlineHandlerError
-			if errors.As(err, &inlineErr) {
+			var located *DiagnosticsError
+			if errors.As(err, &located) && (comp.HasUnexecutedReturn || located.Diagnostics[0].Code == islandGoNameCode) {
+				// Only lowering finds these: the walk above knows neither
+				// scopes nor statements. Each names its own line.
+				diags = append(diags, located.Diagnostics...)
+			} else if errors.As(err, &inlineErr) {
 				diags = append(diags, Diagnostic{Span: inlineErr.span, Message: inlineErr.Error()})
 			} else if errors.As(err, &expansionErr) || errors.As(err, &callbackErr) {
 				diags = append(diags, Diagnostic{Span: comp.Span, Message: err.Error()})
