@@ -498,9 +498,10 @@ test-wasm:
 	# break the browser build of game unnoticed.
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./game/...
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./client/browser ./internal/browserdom ./internal/jsreentry ./hub/socket ./engine/wasm ./netplay/client
-	# TestBakeShorelineTexelsMatchAcrossEncodings runs here to prove the browser's
-	# uncompressed shoreline PNG decodes to the same texels as the native one.
-	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./scene -run '^Test(InstanceStream|StreamWriter|CameraWriter|StartParticleBurst|Surface|FrameRejection|DecalPoolPublish|BakeShorelineTexels)'
+	# All of scene, about 20 seconds: a list of names here let worker tests break
+	# unnoticed. TestBakeShorelineTexelsMatchAcrossEncodings proves that the
+	# browser's uncompressed shoreline PNG decodes to the native one's texels.
+	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./scene
 
 test-wasm-islands:
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -tags='gosx_tiny_runtime gosx_tiny_islands_only' -exec="$(GO_WASM_EXEC)" ./client/wasm
