@@ -817,7 +817,11 @@ separate release-pinned hardware certification obligation in that contract.
   `MaterialFallbacks` in frame stats and `scene.native.custom_material_fallback`
   in preview diagnostics. `MaterialFallbacks` also carries the post-effect
   findings: `scene.native.custom_post_passthrough`,
-  `scene.native.custom_post_skipped` and `scene.native.specular_bloom_unsupported`.
+  `scene.native.custom_post_skipped`, `scene.native.specular_bloom_unsupported`,
+  `scene.native.post_effect_unsupported` and `scene.native.post_effect_repeated`.
+  `Unsupported` in the same stats lists everything else that the native renderer
+  did not draw. The [renderer reference](docs/scene3d-renderers.md) has the full
+  list of native gaps.
 
 - **Lights** — `AmbientLight`, `DirectionalLight`, `PointLight`, `SpotLight`, `HemisphereLight`, `RectAreaLight`, `LightProbe`; shadow maps on directional lights, with per-light `ShadowSize` and a scene-wide `Shadows.MaxPixels` cap; spot lights render their cone and penumbra but do not yet cast shadows on either browser backend
 - **Cameras** — perspective and orthographic cameras with orbit, first-person, fly, drag, pointer-lock, and transition hints plus picking and projection-aware sprites/labels

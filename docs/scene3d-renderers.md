@@ -23,31 +23,77 @@ WebGPU is the preferred browser backend when available; the renderer can fall ba
 
 The table shows whether each renderer draws a feature. A supported feature can use an approximation. See the material table for shading details. Hardware certification is separate.
 
-| Feature | WebGPU | WebGL2 | Canvas 2D |
-| --- | --- | --- | --- |
-| clustered-lighting | supported | unsupported | unsupported |
-| compute-particles | supported | unsupported | unsupported |
-| environment-map | supported | supported | unsupported |
-| environment-probes | supported | unsupported | unsupported |
-| gpu-cull | supported | unsupported | unsupported |
-| gpu-picking | supported | supported | unsupported |
-| ibl | supported | supported | unsupported |
-| light-probe-sh | supported | supported | unsupported |
-| line-dashed | unsupported | unsupported | supported |
-| many-lights | supported | unsupported | unsupported |
-| mip-streaming | supported | unsupported | unsupported |
-| ocean | supported | supported | unsupported |
-| rect-area-light | supported | supported | unsupported |
-| rect-area-specular | supported | supported | unsupported |
-| skinning | supported | supported | unsupported |
-| sky-environment | supported | supported | unsupported |
-| sky-gradient | supported | supported | unsupported |
-| sky-physical | supported | supported | unsupported |
-| temporal-upscale | supported | unsupported | unsupported |
-| transmission | supported | supported | unsupported |
-| water-object-mesh-shadow-pass | supported | unsupported | unsupported |
-| water-object-texture-pass | supported | supported | unsupported |
-| water-simulation | supported | supported | unsupported |
+Native is the Go renderer in `render/bundle`, which draws `scene/preview` images. Its column is tested on the CPU device. No GPU result is claimed.
+
+| Feature | WebGPU | WebGL2 | Canvas 2D | Native |
+| --- | --- | --- | --- | --- |
+| clustered-lighting | supported | unsupported | unsupported | unsupported |
+| compute-particles | supported | unsupported | unsupported | partial |
+| environment-map | supported | supported | unsupported | partial |
+| environment-probes | supported | unsupported | unsupported | unsupported |
+| gpu-cull | supported | unsupported | unsupported | partial |
+| gpu-picking | supported | supported | unsupported | supported |
+| ibl | supported | supported | unsupported | unsupported |
+| light-probe-sh | supported | supported | unsupported | unsupported |
+| line-dashed | unsupported | unsupported | supported | unsupported |
+| many-lights | supported | unsupported | unsupported | supported |
+| mip-streaming | supported | unsupported | unsupported | unsupported |
+| ocean | supported | supported | unsupported | unsupported |
+| rect-area-light | supported | supported | unsupported | unsupported |
+| rect-area-specular | supported | supported | unsupported | unsupported |
+| skinning | supported | supported | unsupported | partial |
+| sky-environment | supported | supported | unsupported | unsupported |
+| sky-gradient | supported | supported | unsupported | unsupported |
+| sky-physical | supported | supported | unsupported | unsupported |
+| temporal-upscale | supported | unsupported | unsupported | unsupported |
+| transmission | supported | supported | unsupported | partial |
+| water-object-mesh-shadow-pass | supported | unsupported | unsupported | unsupported |
+| water-object-texture-pass | supported | supported | unsupported | unsupported |
+| water-simulation | supported | supported | unsupported | partial |
+
+## Native renderer gaps
+
+The native renderer reports each gap that a scene meets. Read `Result.Bundle.Diagnostics` from `scene/preview`, or `FrameStats` from `render/bundle`.
+
+| Feature | Native | What happens |
+| --- | --- | --- |
+| clustered-lighting | unsupported | every light is shaded for every pixel, without light clusters |
+| compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes and alpha blending are ignored |
+| environment-map | partial | the program must register a KTX2 cube; other sources are replaced by colors made from the file name |
+| environment-probes | unsupported | no probe data is loaded or blended |
+| gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
+| ibl | unsupported | the prefiltered radiance, irradiance and BRDF images are not loaded |
+| light-probe-sh | unsupported | a light probe is shaded as flat ambient light without its coefficients |
+| line-dashed | unsupported | line objects draw nothing |
+| mip-streaming | unsupported | surface textures of custom materials are not loaded |
+| ocean | unsupported | no ocean surface is drawn |
+| rect-area-light | unsupported | the light adds nothing, because its width and height do not reach the renderer |
+| rect-area-specular | unsupported | the light adds nothing, because its width and height do not reach the renderer |
+| skinning | partial | a program can supply a skinned mesh and its bones; scenes cannot, because glTF models are not loaded |
+| sky-environment | unsupported | the background is one color |
+| sky-gradient | unsupported | the background is one color |
+| sky-physical | unsupported | the background is one color |
+| temporal-upscale | unsupported | there is no temporal pass |
+| transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
+| water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |
+| water-object-texture-pass | unsupported | objects are not refracted or reflected by the water |
+| water-simulation | partial | a fixed wave formula replaces the simulation, so drops and objects do not move the water |
+| custom materials and shaders | unsupported | standard shading replaces the authored shader |
+| decals | unsupported | there is no decal pass |
+| deformable bodies | unsupported | there is no deformable solver |
+| fog | unsupported | the material shader has no fog term |
+| glTF models | unsupported | model files are not loaded |
+| inline and generated mesh geometry | unsupported | only the built-in shapes are drawn |
+| orthographic camera in scene props | unsupported | previews always use the perspective camera |
+| per-instance colors and attributes | unsupported | every instance has the same color |
+| point clouds | unsupported | there is no point pipeline |
+| ribbons | unsupported | there is no ribbon pipeline |
+| screen-space reflections | unsupported | there is no SSR pass |
+| splats | unsupported | there is no Gaussian splat pipeline |
+| sprites, labels and HTML surfaces | unsupported | the renderer draws no images or text over the scene |
+| temporal anti-aliasing | unsupported | FXAA always runs instead |
+| terrain | unsupported | no terrain mesh is built |
+| wireframe, unlit and additive looks | unsupported | materials are filled, lit and alpha blended |
 
 ## Material fidelity
 
