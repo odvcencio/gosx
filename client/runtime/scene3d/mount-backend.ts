@@ -1065,14 +1065,14 @@ const SCENE_TEMPORAL_CLEAR_FRAMES = 8, SCENE_TEMPORAL_FRAMES = 40;
 // each frame's reason. It asks for another frame when content arrived late or the
 // anti-aliasing is unfinished, and returns how many equal frames are in the history.
 // Nothing moves in those frames, so they never lower the quality (_settling).
-function sceneStillFrames(sceneState: any, still: () => boolean, redraw: (reason: string) => void) {
+function sceneStillFrames(sceneState: any, effects: () => any[] | undefined, still: () => boolean, redraw: (reason: string) => void) {
   const redrawForLateContent = sceneLateContentRedraw(sceneState, redraw);
   let drawn = 0;
   return function(reason: any): number {
     redrawForLateContent();
     sceneState._settling = reason === "temporal-settle";
     drawn = sceneState._settling ? drawn + 1 : 0;
-    const temporal = sceneState.environment?.taau?.enabled || sceneState.postEffects?.some((e: any) => e.kind === "taa" || e.kind === "taau");
+    const temporal = sceneState.environment?.taau?.enabled || effects()?.some((e: any) => e.kind === "taa" || e.kind === "taau");
     if (!temporal || !still()) return 0;
     if (drawn < SCENE_TEMPORAL_FRAMES) redraw("temporal-settle");
     return Math.max(0, drawn - SCENE_TEMPORAL_CLEAR_FRAMES);

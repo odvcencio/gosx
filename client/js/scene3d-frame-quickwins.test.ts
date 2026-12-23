@@ -398,13 +398,14 @@ test("a still scene draws the frames TAA needs after each change, and then stops
     { name: "fxaa", state: { postEffects: [{ kind: "fxaa" }] }, want: 0 },
     { name: "no effects", state: {}, want: 0 },
     { name: "a scene that moves by itself", state: taa, moves: true, want: 0 },
+    { name: "taa switched off in the inspector", state: taa, drawn: [{ kind: "tonemap" }], want: 0 },
   ];
   for (const c of cases) {
     const ctx = sceneCore();
     ctx.sceneLateContentRedraw = () => () => {};
     sourceSection("../runtime/scene3d/mount-backend.ts", "const SCENE_TEMPORAL_CLEAR_FRAMES", "\n// A live event can switch on", ctx);
     let next = "";
-    const ask = ctx.sceneStillFrames(c.state, () => !c.moves, (reason: string) => { next = reason; });
+    const ask = ctx.sceneStillFrames(c.state, () => c.drawn || c.state.postEffects, () => !c.moves, (reason: string) => { next = reason; });
     // Draws a frame for a change, then every frame that was asked for.
     const drawn = (reason: string) => {
       const equal: number[] = [];
