@@ -282,7 +282,7 @@ async function sceneCreateWorkerHost(target: any, options: any, port: any) {
   function draw() {
     const { bundle, viewport } = last;
     const drawn = new Set<string>(), meta = sceneWorkerFrameMeta(last.meta, drawn);
-    requestSceneComputeFeatureIfNeeded(bundle);
+    requestSceneComputeFeatureIfNeeded(bundle, drawAgain, undefined, late);
     canvas.__gosxCSS = { width: viewport.cssWidth, height: viewport.cssHeight };
     if (canvas.width !== viewport.pixelWidth) canvas.width = viewport.pixelWidth;
     if (canvas.height !== viewport.pixelHeight) canvas.height = viewport.pixelHeight;
@@ -328,7 +328,8 @@ async function sceneCreateWorkerHost(target: any, options: any, port: any) {
   // A command can switch a setting on in a later frame. Its chunk has to load
   // in this worker, and a still scene is drawn again when it arrives.
   const late: any = {};
-  const loadEnvironmentChunks = sceneEnvironmentChunkLoader(late, canvas, function() {
+  const loadEnvironmentChunks = sceneEnvironmentChunkLoader(late, canvas, drawAgain);
+  function drawAgain() {
     if (disposed || !active) return;
     try {
       const next = draw();
@@ -337,7 +338,7 @@ async function sceneCreateWorkerHost(target: any, options: any, port: any) {
     } catch (error: any) {
       fail("frame", String(error?.message || error));
     }
-  });
+  }
 
   return {
     readyInfo: {

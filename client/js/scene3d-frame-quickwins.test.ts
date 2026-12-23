@@ -388,6 +388,39 @@ test("a still scene draws once more when its ribbon, crowd or splat file arrives
   }
 });
 
+test("a still scene draws once more when a file for terrain, waves, particles, shadows or batches arrives", async () => {
+  const lamp = new Map([["lamp", { kind: "point", castShadow: true }]]);
+  const cases: any[] = [
+    { name: "terrain", state: { environment: { terrain: {} } } },
+    { name: "ocean-fft", state: { environment: { ocean: { spectrum: {} } } } },
+    { name: "ocean-fft", state: { computeGraphs: [{}] } },
+    { name: "compute", state: { computeParticles: [{}] } },
+    { name: "compute", state: { instancedMeshes: [{}] } },
+    { name: "shadows", state: { lights: lamp } },
+    { name: "gpu-driven-host", state: { gpuDriven: true } },
+    { name: "", state: { environment: {} } },
+  ];
+  for (const c of cases) {
+    let land: any;
+    const file = new Promise((resolve) => { land = resolve; });
+    const redraws: string[] = [], fetched = new Set<string>();
+    const ctx = vm.createContext({
+      window: {},
+      ensureSceneGatedFeatureLoaded: (kind: string) => { fetched.add(kind); return file; },
+    });
+    sourceSection("../runtime/scene3d/mount-webgl.ts", "function ensureComputeFeatureLoaded", "// Props.shaderWarmup can list", ctx);
+    const ask = () => ctx.requestSceneComputeFeatureIfNeeded(c.state, (reason: string) => redraws.push(reason));
+    ask();
+    ask();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([...fetched], c.name ? [c.name] : [], c.name + ": asks for the file");
+    assert.deepEqual(redraws, [], c.name + ": no redraw before the file is there");
+    land({});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(redraws.length, c.name ? 1 : 0, c.name + ": one redraw");
+  }
+});
+
 test("a still scene draws the frames TAA needs after each change, and then stops", () => {
   const taa = { postEffects: [{ kind: "tonemap" }, { kind: "taa" }] };
   const cases: any[] = [

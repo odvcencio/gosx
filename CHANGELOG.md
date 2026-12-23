@@ -178,6 +178,7 @@
 ## v0.69.2
 - **Ribbons, crowds and splats in a still scene (`client/runtime/scene3d`):**
   - A ribbon, crowd or splat whose file arrives after the last frame is drawn now. Before, it stayed invisible in a scene that does not move, is paused or respects reduced motion.
+  - The same goes for terrain, wave spectra, compute graphs and compute particles that a command adds, on the page and in an offscreen worker.
   - A still scene with splats stops drawing once they are loaded. Before, it drew every frame for as long as the page was open.
 
 ### Changed
