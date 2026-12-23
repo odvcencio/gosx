@@ -893,7 +893,7 @@
       var rect = canvas.getBoundingClientRect();
       var px = ((event.clientX - rect.left) / Math.max(rect.width, 1)) * metrics.width;
       var py = ((event.clientY - rect.top) / Math.max(rect.height, 1)) * metrics.height;
-      return sceneScreenToRay(px, py, metrics.width, metrics.height, bundle.camera);
+      return sceneScreenToRay(px, py, metrics.width, metrics.height, bundle.camera, bundle.worldOrigin);
     }
 
     function payloadFor(phase) {

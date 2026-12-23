@@ -232,15 +232,14 @@
             }
           }
         }
-        if (entry.previewSizes && !entry.sizes) {
+        // Without progressive nothing upgrades a preview later, and only
+        // positions and transforms switch with distance: the rest decodes in full.
+        if (progressive && entry.previewSizes && !entry.sizes) {
           entry.sizes = sceneDecompressArray(entry.previewSizes);
           entry._pendingSizes = entry.compressedSizes;
           delete entry.previewSizes;
-        } else if (!entry.sizes && entry.compressedSizes) {
-          entry.sizes = sceneDecompressArray(entry.compressedSizes);
-          if (entry.sizes) {
-            delete entry.compressedSizes;
-          }
+        } else {
+          sceneDecompressPointsEntry(entry);
         }
         if (lod) {
           // Also decompress full-res for LOD switching
@@ -299,7 +298,7 @@
       var channels = clip && Array.isArray(clip.channels) ? clip.channels : [];
       for (var j = 0; j < channels.length; j++) {
         var channel = channels[j];
-        if (progressive || lod) {
+        if (progressive) {
           if (channel.previewTimes && !channel.times) {
             channel.times = sceneDecompressArray(channel.previewTimes);
             channel._pendingTimes = channel.compressedTimes;
@@ -320,10 +319,6 @@
             if (channel.values) {
               delete channel.compressedValues;
             }
-          }
-          if (!progressive) {
-            // Non-progressive (plain compress): decompress immediately
-            sceneDecompressAnimationChannel(channel);
           }
         } else {
           sceneDecompressAnimationChannel(channel);
@@ -421,22 +416,28 @@
     }
   }
 
-  // LOD: swap positions based on camera distance to object center.
-  // Called per-frame in the render loop for LOD-enabled scenes.
-  function sceneApplyLOD(entry, cameraX, cameraY, cameraZ) {
-    if (!entry._fullPositions || !entry._previewPositions) return;
-    var dx = (entry.x || 0) - cameraX;
-    var dy = (entry.y || 0) - cameraY;
-    var dz = (entry.z || 0) - cameraZ;
-    var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    var threshold = entry._lodThreshold || 20;
-    var wantFull = dist < threshold;
-    var hasFull = entry.positions === entry._fullPositions;
-    if (wantFull && !hasFull) {
-      entry.positions = entry._fullPositions;
-      delete entry._cachedPos; // force buffer rebuild
-    } else if (!wantFull && hasFull) {
-      entry.positions = entry._previewPositions;
-      delete entry._cachedPos;
+  // LOD: swap positions, or instance transforms, by the camera's distance to
+  // the layer or batch as it stands in the world. parent is the world matrix of
+  // its group.
+  function sceneApplyLOD(entry, cameraX, cameraY, cameraZ, parent) {
+    var points = entry._fullPositions;
+    var full = points || entry._fullTransforms;
+    var preview = points ? entry._previewPositions : entry._previewTransforms;
+    if (!full || !preview) return;
+    var at = points ? [entry.x || 0, entry.y || 0, entry.z || 0] : entry._lodCenter;
+    if (!at) {
+      // A batch has no position of its own: the middle of its instances.
+      at = entry._lodCenter = [0, 0, 0];
+      for (var i = 0; i < full.length; i++) if (i % 16 > 11 && i % 16 < 15) at[i % 16 - 12] += full[i] * 16 / full.length;
+    }
+    [entry.parentMatrix, parent].forEach(m => {
+      if (m) at = [0, 1, 2].map(i => m[i] * at[0] + m[i + 4] * at[1] + m[i + 8] * at[2] + m[i + 12]);
+    });
+    var near = Math.hypot(at[0] - cameraX, at[1] - cameraY, at[2] - cameraZ) < (entry._lodThreshold || 20);
+    var key = points ? "positions" : "transforms";
+    var wanted = near ? full : preview;
+    if (entry[key] !== wanted) {
+      entry[key] = wanted;
+      delete entry[points ? "_cachedPos" : "_cachedTransforms"]; // force buffer rebuild
     }
   }

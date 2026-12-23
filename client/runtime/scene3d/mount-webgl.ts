@@ -1840,7 +1840,8 @@
     const instancedGLBMeshes = Array.isArray(state && state.instancedGLBMeshes)
       ? state.instancedGLBMeshes
       : sceneInstancedGLBMeshes(props);
-    return models.concat(sceneInstancedGLBModelsFromBatches(instancedGLBMeshes));
+    // _worldModels are the models of the resident world cells (world-host.ts).
+    return models.concat(sceneInstancedGLBModelsFromBatches(instancedGLBMeshes), state?._worldModels || []);
   }
 
   function sceneClearHydratedModelRecords(state: any) {

@@ -1228,15 +1228,31 @@ func normalizeFloatingOriginConfig(cfg *FloatingOriginConfig) *FloatingOriginCon
 	if !cfg.IsEnabled() {
 		return nil
 	}
-	norm := cfg.Normalized()
+	norm := cfg.withUnsetDefaults().Normalized()
 	return &norm
+}
+
+// withUnsetDefaults reads an unset distance of a scene as its default. Zero
+// stays a request, because Zero is not equal to 0.
+func (cfg FloatingOriginConfig) withUnsetDefaults() FloatingOriginConfig {
+	if cfg.ShiftThreshold == 0 {
+		cfg.ShiftThreshold = DefaultOriginShiftThreshold
+	}
+	if cfg.Hysteresis == 0 {
+		cfg.Hysteresis = DefaultOriginHysteresis
+	}
+	return cfg
 }
 
 func normalizeWorldStreamConfig(cfg *WorldStreamConfig) *WorldStreamConfig {
 	if !cfg.IsEnabled() {
 		return nil
 	}
-	norm := cfg.Normalized()
+	out := *cfg
+	if out.FloatingOrigin.Enabled {
+		out.FloatingOrigin = out.FloatingOrigin.withUnsetDefaults()
+	}
+	norm := out.Normalized()
 	return &norm
 }
 
