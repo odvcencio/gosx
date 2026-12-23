@@ -31,6 +31,9 @@
   - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
 - **Pages compiled to Go (`cmd/gosx`, `route`):**
   - With `build.pages.compile` set to `true`, `gosx build` turns file-routed pages and layouts into Go functions that write the same HTML, byte for byte. The build lists what stays interpreted, and why.
+- **Pull request checks (`.github`, `scripts`):**
+  - CI now refuses a pull request with an unexplained break of the exported API, a dependency without a reason, a new known vulnerability, new dead code, a commit that does not build, or a fix without a test that failed before.
+  - There is a pull request template, and forms for bug and rendering reports. `CONTRIBUTING.md` has the setup and first steps, and `SECURITY.md` says how to report a vulnerability in private.
 - **WebXR (`scene`, `client/runtime/scene3d`):**
   - `scene.XR` adds a button that starts a VR or AR session, with controller and hand select events. Both renderers draw one view per eye. It is tested with simulated devices only, not yet with a headset. See `docs/scene3d-xr.md`.
 - **Scenes in a web worker (`scene`, `client/runtime/scene3d`):**
@@ -42,6 +45,14 @@
 
 ### Changed
 
+- **Page rendering (`route`, `markup`):**
+  - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
+  - `route.RenderProgramComponent` runs `actionPath`, `asset`, `flashValue`, `len` and `stylesheet` without a binding. Before, they rendered nothing there.
+  - A page with 100 items takes 37 allocations instead of 352.
+- **TypeScript only (`examples`, `editor`, `cmd/gosx`, `internal/repohygiene`):**
+  - Hand-written browser scripts are TypeScript now, and a test rejects new hand-written `.js` files.
+- **Scene3D frames (`client/runtime/scene3d`):**
+  - Scenes repeat less work between frames. After a slow frame with software rendering, drawing pauses so that input and game steps keep running.
 - **Smaller pages (`server`, `island`, `client/runtime/host`):**
   - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before, unless the script carries `data-gosx-standalone`: your word that it calls no GoSX API.
 - **3D settings that did nothing (`scene`, `client/js/bootstrap-src`):**
@@ -55,14 +66,6 @@
   - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
-- **Page rendering (`route`, `markup`):**
-  - Unknown methods and unsupported expressions fail in development with the file and line, and are logged once in production. A server without `GOSX_ENV` counts as development.
-  - `route.RenderProgramComponent` runs `actionPath`, `asset`, `flashValue`, `len` and `stylesheet` without a binding. Before, they rendered nothing there.
-  - A page with 100 items takes 37 allocations instead of 352.
-- **TypeScript only (`examples`, `editor`, `cmd/gosx`, `internal/repohygiene`):**
-  - Hand-written browser scripts are TypeScript now, and a test rejects new hand-written `.js` files.
-- **Scene3D frames (`client/runtime/scene3d`):**
-  - Scenes repeat less work between frames. After a slow frame with software rendering, drawing pauses so that input and game steps keep running.
 
 ### Fixed
 
@@ -72,16 +75,16 @@
   - Islands and page CSS from folders in `build.bundle.exclude` were still written to `dist/assets`, which is public. If you use the setting to hide pages, rebuild and deploy.
 - **Lost edits in shared documents (`client/bridge`):**
   - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
+- **WebAssembly start (`client/runtime`):**
+  - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
+- **Navigation from a small page to an island page (`client/runtime/host`):**
+  - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
   - On WebGPU, instanced meshes cast the same shadows as single meshes and as WebGL2 now, so existing scenes can look slightly different. A double-sided flat sheet that faces the light no longer casts a shadow when it is instanced.
 - **Neural splats (`client/runtime/scene3d`):**
   - The browser looked for the neural-splat file under a misspelled name, so it never used the address in the page.
 - **Shadowed instance batches (`client/runtime/scene3d`):**
   - On WebGPU, a batch of 4,096 or more instances that casts shadows skipped its culling step and could draw old data.
-- **Navigation from a small page to an island page (`client/runtime/host`):**
-  - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
-- **WebAssembly start (`client/runtime`):**
-  - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
 
 ## v0.69.2
 

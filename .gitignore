@@ -34,6 +34,10 @@ go.work.sum
 /gosx-docs
 /gosx-docs.exe
 
+# Production builds of the example sites. `make wire-gate`, `make test-water-prod`
+# and `gosx build` write them; their JavaScript is build output, not source.
+/examples/*/dist/
+
 # Compiled bootstrap helper. Build it from cmd/buildbootstrap when needed; do
 # not track the local binary.
 /cmd/buildbootstrap/buildbootstrap

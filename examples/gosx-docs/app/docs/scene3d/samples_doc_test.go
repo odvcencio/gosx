@@ -1,3 +1,5 @@
+//go:build !js
+
 // Compile guard for the Scene3D documentation samples.
 //
 // Every type, field, constant, and function named in a page.gsx code sample
