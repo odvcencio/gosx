@@ -499,7 +499,7 @@ func TestBrowserShardsGateRendererChanges(t *testing.T) {
 		"client/runtime/host/events.ts", "client/js/bootstrap-src/15b-scene-planner.ts",
 		"internal/runtimebundle/glsl.go", "internal/citest/main.go", "e2e/selena_surface_e2e_test.go",
 		"scene/scene.go", "examples/game-stress/web/page.go", "examples/gosx-docs/app/demos/playground/compile_handler.go",
-		"examples/gosx-docs/public/playground-editor.js",
+		"examples/gosx-docs/public/playground-editor.js", "island/island.go", "hydrate/manifest.go",
 	} {
 		if !domainCovers(paths, file) {
 			t.Errorf("%s must trigger Chrome on a ready PR", file)

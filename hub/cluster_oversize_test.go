@@ -87,13 +87,18 @@ func (c *oversizeCluster) describe(doc *crdt.Doc, state *crdtsync.State) crdtsyn
 }
 
 // misleadFilter adds changes to the second node's document until its Bloom
-// filter wrongly claims to hold the missing change.
+// filter wrongly claims to hold the missing change. It returns when the first
+// node has them all, because until then every digest is answered with the rest.
 func (c *oversizeCluster) misleadFilter(missing [32]byte) {
 	c.t.Helper()
 	state := crdtsync.NewState()
 	for i := range 5000 {
 		c.put(c.big[1], "other", strconv.Itoa(i))
 		if c.describe(c.big[1], state).Bloom.MaybeContains(missing) {
+			c.wait("the changes of the second node", func() bool {
+				value, _, _ := c.big[0].Lookup(crdt.Root, "other")
+				return value.Str == strconv.Itoa(i)
+			})
 			return
 		}
 	}

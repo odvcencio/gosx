@@ -153,6 +153,14 @@ var changeDomains = []string{"desktop", "js_client", "scene3d", "wasm", "browser
 var baseAggregateNeeds = []string{
 	"changes",
 	"release-gate",
+	// The pull request gates. The first three run on every event, drafts too;
+	// commits-build and prove-fix run on everything but drafts. None may be
+	// skipped.
+	"static-analysis",
+	"dependencies",
+	"api-gate",
+	"commits-build",
+	"prove-fix",
 	"go-tests",
 	"go-desktop-fuzz",
 	"go-race-tests",
@@ -628,7 +636,7 @@ func validateCheckout(node *yaml.Node) error {
 	}
 	return exactStrings(step, label, map[string]string{
 		"name": checkoutName,
-		"uses": "actions/checkout@v4",
+		"uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
 	})
 }
 
@@ -649,7 +657,7 @@ func validateGoSetupNamed(node *yaml.Node, label, name string) error {
 	}
 	if err := exactStrings(step, label, map[string]string{
 		"name": name,
-		"uses": "actions/setup-go@v5",
+		"uses": "actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16",
 	}); err != nil {
 		return err
 	}
@@ -709,7 +717,7 @@ func validateDocsUpload(node *yaml.Node, shard int) error {
 	if err := exactStrings(step, label, map[string]string{
 		"name": docsUploadName,
 		"if":   "always()",
-		"uses": "actions/upload-artifact@v4",
+		"uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
 	}); err != nil {
 		return err
 	}
@@ -767,7 +775,7 @@ func validateLatestSetup(node *yaml.Node) error {
 	return exactStrings(step, label, map[string]string{
 		"name": latestSetupName,
 		"id":   "chrome",
-		"uses": "browser-actions/setup-chrome@v1",
+		"uses": "browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce",
 	})
 }
 
@@ -802,7 +810,7 @@ func validateChromiumSetup(node *yaml.Node, lane, name string) error {
 	if err := exactStrings(step, label, map[string]string{
 		"name": name,
 		"id":   lane + "-chrome",
-		"uses": "browser-actions/setup-chrome@v2",
+		"uses": "browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4",
 	}); err != nil {
 		return err
 	}
@@ -911,7 +919,7 @@ func validateUpload(node *yaml.Node) error {
 	if err := exactStrings(step, label, map[string]string{
 		"name": uploadName,
 		"if":   "failure()",
-		"uses": "actions/upload-artifact@v4",
+		"uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
 	}); err != nil {
 		return err
 	}
@@ -938,7 +946,7 @@ func validateStableSetup(node *yaml.Node) error {
 	if err := exactStrings(step, label, map[string]string{
 		"name": stableSetupName,
 		"id":   "chrome",
-		"uses": "browser-actions/setup-chrome@v2",
+		"uses": "browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4",
 	}); err != nil {
 		return err
 	}
@@ -955,7 +963,7 @@ func validateStableNode(node *yaml.Node) error {
 	}
 	if err := exactStrings(step, label, map[string]string{
 		"name": stableNodeName,
-		"uses": "actions/setup-node@v4",
+		"uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
 	}); err != nil {
 		return err
 	}
@@ -1010,7 +1018,7 @@ func validateStableUpload(node *yaml.Node) error {
 	if err := exactStrings(step, label, map[string]string{
 		"name": stableUploadName,
 		"if":   "${{ failure() }}",
-		"uses": "actions/upload-artifact@v4",
+		"uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
 	}); err != nil {
 		return err
 	}
@@ -1076,7 +1084,7 @@ func validateAdapterSetup(node *yaml.Node) error {
 	if err := exactStrings(step, label, map[string]string{
 		"name": adapterSetupName,
 		"id":   "chrome",
-		"uses": "browser-actions/setup-chrome@v2",
+		"uses": "browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4",
 	}); err != nil {
 		return err
 	}
@@ -1112,7 +1120,7 @@ func validateAdapterUpload(node *yaml.Node) error {
 	if err := exactStrings(step, label, map[string]string{
 		"name": adapterUploadName,
 		"if":   "${{ failure() }}",
-		"uses": "actions/upload-artifact@v4",
+		"uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
 	}); err != nil {
 		return err
 	}

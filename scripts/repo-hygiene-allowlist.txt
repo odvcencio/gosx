@@ -1,0 +1,94 @@
+# Exceptions for check-repo-hygiene.sh. Each line ends in "  # reason" of at
+# least 3 words. A new line is shown to the reviewer as a warning.
+#
+# The check judges names and sizes, not contents. Other new names below an
+# existing folder, and the total size of a change, are left to the reviewer.
+#
+# A tracked file the check would reject: its path.
+editor/intelligenceassets/assets/gotreesitter.wasm  # embedded by the editor package, so go build needs it
+
+# What may sit at the top of the repository: "top: name". Root .go files need no
+# line.
+top: .canopyignore  # settings for code indexing
+top: .gitattributes  # marks the generated files
+top: .github  # workflows and templates
+top: .gitignore  # files git leaves out
+top: AGENTS.md  # rules for contributors and agents
+top: CHANGELOG.md  # what changed in each release
+top: CONTRIBUTING.md  # setup and first steps
+top: LICENSE  # the license of the project
+top: MODULES.md  # modules and dependency rules
+top: Makefile  # the build and check commands
+top: README.md  # what the project is
+top: SECURITY.md  # how to report a vulnerability
+top: THIRD_PARTY_NOTICES.md  # licenses of bundled code
+top: action  # events and actions of components
+top: assetpipe  # the asset build pipeline
+top: auth  # package for sign-in
+top: browser  # marker for island handlers
+top: browsertest  # helpers for browser tests
+top: build  # keeps build output out of the root module
+top: buildmanifest  # the manifest of a build
+top: client  # the browser runtime
+top: cmd  # the command line programs
+top: command  # package for page commands
+top: content  # Markdown content collections
+top: controller  # headless browser controller contract
+top: crdt  # shared documents that merge
+top: css  # package for style sheets
+top: deploy  # files for deployment
+top: desktop  # the desktop shell
+top: det  # same-result math on every platform
+top: dev  # the development server
+top: docs  # user guides and references
+top: e2e  # browser tests of whole apps
+top: editor  # the editor module
+top: engine  # runtime for engine components
+top: env  # package for environment settings
+top: examples  # example apps and the docs site
+top: field  # package for 3D vector fields
+top: format  # package for code formatting
+top: game  # package for game loops
+top: gameboy  # optional cartridge game engine
+top: go.mod  # the Go module file
+top: go.sum  # checksums of the dependencies
+top: gosx-grammar.blob  # the compiled GSX grammar
+top: highlight  # package for syntax highlighting
+top: hub  # package for realtime connections
+top: hydrate  # package that wakes islands
+top: imagepipe  # package for image processing
+top: internal  # packages not for import
+top: ir  # the compiler's intermediate form
+top: island  # package for interactive islands
+top: islandtest  # helpers for island tests
+top: lsp  # the language server
+top: markup  # package for HTML markup
+top: motion  # package for animation
+top: netplay  # package for networked play
+top: node_bench.dmj  # benchmarks of node rendering
+top: oceanspec  # package for ocean settings
+top: perf  # performance budgets and tools
+top: physics  # package for physics
+top: platform  # adapters for other platforms
+top: query  # package for data queries
+top: ratelimit  # package for request limits
+top: render  # package for native rendering
+top: rng  # package for random numbers
+top: room  # package for game rooms
+top: route  # package for page routing
+top: runtimetest  # helpers for runtime tests
+top: scene  # package for 3D scenes
+top: scheduled  # package for scheduled jobs
+top: scripts  # build and check scripts
+top: server  # the HTTP server
+top: session  # package for sessions
+top: signal  # package for reactive values
+top: sim  # server-run game simulation
+top: strictcheck  # package for strict template checks
+top: telemetry  # package for metrics and traces
+top: test  # shared test fixtures
+top: textlayout  # package for text layout
+top: transpile  # package that turns GSX into Go
+top: vessel  # model of large ships
+top: visual  # pixel comparison of pages
+top: webmcp  # Model Context Protocol server
