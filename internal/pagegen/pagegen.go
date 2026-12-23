@@ -4,7 +4,8 @@
 // same bytes. It backs build.pages.compile in gosx.config.json.
 //
 // A node the generator does not compile (most builtins, bound Go components,
-// components from other files and islands) is interpreted in place.
+// components from other files and islands) is interpreted in place. So is a tag
+// whose declaration the interpreter refuses, which fails the render.
 package pagegen
 
 import (
@@ -80,7 +81,7 @@ func Generate(packageName string, sources []Source) (map[string][]byte, []Report
 			}
 			continue
 		}
-		g := &generator{prog: prog, prefix: fmt.Sprintf("page%d", i), components: map[string]int{}, interpreted: map[string]int{}, functions: map[int]bool{}}
+		g := &generator{prog: prog, goNames: pageexpr.GoNames(prog), prefix: fmt.Sprintf("page%d", i), components: map[string]int{}, interpreted: map[string]int{}, functions: map[int]bool{}}
 		for c := range prog.Components {
 			g.components[prog.Components[c].Name] = c
 		}
@@ -93,6 +94,8 @@ func Generate(packageName string, sources []Source) (map[string][]byte, []Report
 			report.Reason = component + " is an island"
 		case comp.IsEngine:
 			report.Reason = component + " is an engine"
+		case len(comp.UnexecutedBody) > 0:
+			report.Reason = comp.UnexecutedBody[0].Message
 		default:
 			name := g.component(entry)
 			switch {
@@ -186,6 +189,7 @@ func sortedTags(tags map[string]int) []string {
 type generator struct {
 	prog        *ir.Program
 	prefix      string
+	goNames     map[string]pageexpr.NameKind // left to the interpreter
 	components  map[string]int
 	functions   map[int]bool
 	out         strings.Builder
@@ -198,8 +202,15 @@ type generator struct {
 type body struct {
 	code   strings.Builder
 	static strings.Builder
+	bodyScope
+}
+
+// bodyScope is what the code inside one component knows about it.
+type bodyScope struct {
 	// typed holds the props fields this scope may read from the struct p.
 	typed map[string]string
+	// comp is the component that the code belongs to.
+	comp *ir.Component
 }
 
 func (b *body) markup(s string) { b.static.WriteString(s) }
@@ -250,7 +261,7 @@ func (g *generator) component(index int) string {
 	}
 	g.functions[index] = true
 	comp := &g.prog.Components[index]
-	b := &body{typed: typedFields(comp)}
+	b := &body{bodyScope: bodyScope{typedFields(comp), comp}}
 	g.node(b, comp.Root)
 	code := b.String()
 
@@ -278,8 +289,8 @@ func (g *generator) component(index int) string {
 }
 
 // closure returns a function literal that renders children.
-func (g *generator) closure(typed map[string]string, children []ir.NodeID) string {
-	b := &body{typed: typed}
+func (g *generator) closure(scope bodyScope, children []ir.NodeID) string {
+	b := &body{bodyScope: scope}
 	for _, child := range children {
 		g.node(b, child)
 	}
@@ -320,7 +331,7 @@ func (g *generator) node(b *body, id ir.NodeID) {
 		if field, fieldType, ok := typedRead(b.typed, node.Text); ok && fieldType == "string" {
 			b.stmt("w.Text(p.%s)", field)
 		} else {
-			b.stmt("w.Value(%s)", expression(b.typed, node.Text))
+			b.stmt("w.Value(%s)", g.expression(b.typed, node.Text))
 		}
 	}
 }
@@ -365,7 +376,7 @@ func (g *generator) element(b *body, id ir.NodeID, node *ir.Node) {
 				b.stmt("w.AttrString(%q, p.%s)", attr.Name, field)
 				continue
 			}
-			b.stmt("w.Attr(%q, %s)", attr.Name, expression(b.typed, attr.Expr))
+			b.stmt("w.Attr(%q, %s)", attr.Name, g.expression(b.typed, attr.Expr))
 		}
 		if !started {
 			b.stmt("w.Start(%s)", strconv.Quote(start))
@@ -390,46 +401,59 @@ func (g *generator) element(b *body, id ir.NodeID, node *ir.Node) {
 func (g *generator) call(b *body, id ir.NodeID, node *ir.Node) {
 	if node.IsSyntheticConditional() {
 		g.compiled++
-		b.stmt("w.If(%d, %s)", id, g.closure(b.typed, node.Children))
+		b.stmt("w.If(%d, %s)", id, g.closure(b.bodyScope, node.Children))
 		return
 	}
-	index, local := g.components[node.Tag]
-	var comp *ir.Component
-	if local {
-		comp = &g.prog.Components[index]
-		local = !comp.IsIsland && !comp.IsEngine
-	}
-	if local && comp.Syntax == ir.ComponentSyntaxStrict {
-		g.localCall(b, id, node, index, false)
+	index, declared := g.components[node.Tag]
+	// Inside func Link, <Link> is the built-in. See fileRenderEnv.wrapsBuiltin.
+	if declared && pageexpr.Builtin(node.Tag) && b.comp == &g.prog.Components[index] && b.comp.Syntax != ir.ComponentSyntaxStrict {
+		declared = false
+	} else if g.refused(node.Tag) {
+		g.interpret(b, id, node.Tag)
 		return
+	}
+	if declared {
+		comp := &g.prog.Components[index]
+		switch {
+		case comp.IsIsland:
+			g.interpret(b, id, node.Tag)
+			return
+		case !comp.IsEngine:
+			g.localCall(b, id, node, index)
+			return
+		}
 	}
 	switch node.Tag {
 	case "If", "Show", "When":
 		g.compiled++
-		b.stmt("w.Unreplaced(%d, func(w *route.PageWriter) {\nw.If(%d, %s)\n})", id, id, g.closure(b.typed, node.Children))
+		b.stmt("w.Unreplaced(%d, func(w *route.PageWriter) {\nw.If(%d, %s)\n})", id, id, g.closure(b.bodyScope, node.Children))
 	case "Each", "For":
 		g.compiled++
 		// The loop may bind any name, props included, so no typed reads inside.
-		b.stmt("w.Unreplaced(%d, func(w *route.PageWriter) {\nw.Each(%d, %s)\n})", id, id, g.closure(nil, node.Children))
+		b.stmt("w.Unreplaced(%d, func(w *route.PageWriter) {\nw.Each(%d, %s)\n})", id, id, g.closure(bodyScope{comp: b.comp}, node.Children))
 	case "Link", "Form", "ActionForm":
 		g.compiled++
 		tag := "form"
 		if node.Tag == "Link" {
 			tag = "a"
 		}
-		b.stmt("w.Unreplaced(%d, func(w *route.PageWriter) {\nw.Open(%d)\n%s(w)\nw.CloseTag(%q)\n})", id, id, g.closure(b.typed, node.Children), tag)
-	case "Image", "Motion", "Video", "TextBlock", "Stylesheet", "Surface", "Worker", "Scene3D":
-		g.interpret(b, id, node.Tag)
+		b.stmt("w.Unreplaced(%d, func(w *route.PageWriter) {\nw.Open(%d)\n%s(w)\nw.CloseTag(%q)\n})", id, id, g.closure(b.bodyScope, node.Children), tag)
 	default:
-		if local {
-			g.localCall(b, id, node, index, true)
-			return
-		}
 		g.interpret(b, id, node.Tag)
 	}
 }
 
-func (g *generator) localCall(b *body, id ir.NodeID, node *ir.Node, index int, replaceable bool) {
+// refused reports whether the file declares tag as something the interpreter
+// does not render. The check comes before the built-in tags, as it does there.
+func (g *generator) refused(tag string) bool {
+	if index, ok := g.components[tag]; ok {
+		return len(g.prog.Components[index].UnexecutedBody) > 0
+	}
+	_, unrendered := g.prog.UnrenderedByName(tag)
+	return unrendered
+}
+
+func (g *generator) localCall(b *body, id ir.NodeID, node *ir.Node, index int) {
 	if len(node.Slots) > 0 {
 		g.interpret(b, id, node.Tag)
 		return
@@ -437,14 +461,9 @@ func (g *generator) localCall(b *body, id ir.NodeID, node *ir.Node, index int, r
 	g.compiled++
 	children := "nil"
 	if len(node.Children) > 0 {
-		children = g.closure(b.typed, node.Children)
+		children = g.closure(b.bodyScope, node.Children)
 	}
-	callee := g.component(index)
-	if replaceable {
-		b.stmt("w.Unreplaced(%d, func(w *route.PageWriter) {\nw.Call(%d, %s, %s)\n})", id, id, callee, children)
-		return
-	}
-	b.stmt("w.Call(%d, %s, %s)", id, callee, children)
+	b.stmt("w.Call(%d, %s, %s)", id, g.component(index), children)
 }
 
 // typedRead reports whether src reads one typed props field.
@@ -468,10 +487,11 @@ func typedRead(typed map[string]string, src string) (string, string, bool) {
 // expression returns the Go code that evaluates src. A name or a chain of
 // field reads compiles to direct calls; everything else goes to the
 // interpreter's evaluator.
-func expression(typed map[string]string, src string) string {
+func (g *generator) expression(typed map[string]string, src string) string {
 	// An unsupported construct is left to Eval, which reports it.
 	if parsed, err := parser.ParseExpr(strings.TrimSpace(src)); err == nil && len(pageexpr.Check(src)) == 0 {
-		if code, ok := selectorChain(typed, parsed); ok {
+		root, _ := pageexpr.Root(parsed)
+		if code, ok := selectorChain(typed, parsed); ok && g.goNames[root] == 0 {
 			return code
 		}
 	}
