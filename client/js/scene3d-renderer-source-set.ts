@@ -271,8 +271,9 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   const readSource = options.readSource || ((source) => fs.readFileSync(path.join(root, source), "utf8"));
   const governed = rendererBackendSources(backend, options);
   const asked = (options as { leaves?: string[] }).leaves;
-  const leaves = backend === "webgpu" && !options.root && !options.contract ? ["webgpu-post", ...(asked || [])] : asked; // the post chain is part of the renderer
-  const sources = leaves?.length ? orderedSceneSources(governed, leaves) : governed;
+  // The post chain and the ocean load beside a renderer and are part of it.
+  const leaves = [...(options.root || options.contract ? [] : backend === "webgpu" ? ["webgpu-post", "webgpu-ocean"] : ["webgl-ocean"]), ...(asked || [])];
+  const sources = leaves.length ? orderedSceneSources(governed, leaves) : governed;
   // The shadow atlas chunk loads beside a renderer and is part of it.
   const planner = (options as any).root || (options as any).contract ? [] : ["bootstrap-src/15a2-scene-shadow-atlas-plan.ts", "../runtime/scene3d/shadow-atlas-gl.ts", "../runtime/scene3d/volumetric-fog-gl.ts", "../runtime/scene3d/shadow-authored-gl.ts", "../runtime/scene3d/terrain-shadow.ts"];
   const source = [...planner, ...sources].map(readSource).join("\n");

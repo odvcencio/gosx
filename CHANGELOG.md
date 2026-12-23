@@ -105,6 +105,7 @@
 - **3D start-up (`island`, `client/runtime/scene3d`):**
   - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
+  - The open ocean of each renderer is a file of its own too, `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js`. A scene without an ocean downloads 5 KB less (Brotli). A scene that gains an ocean later shows it as soon as the file has arrived.
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
   - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js` and `bootstrap-feature-scene3d-gpu-driven-host.js` when a scene needs them. Serve both next to it.
 - **Deformable splats (`client/runtime/scene3d`):**

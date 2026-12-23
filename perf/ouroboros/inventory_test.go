@@ -583,6 +583,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_hair_sss_wgpu_api",
 		// The shadow atlas planner both renderers call.
 		"__gosx_scene3d_shadows_api",
+		// The open ocean of each renderer, which bootstrap.js carries inline.
+		"__gosx_scene3d_webgl_ocean_api",
+		"__gosx_scene3d_webgpu_ocean_api",
 		// Frame graph reuse for Selena post chains, and the Selena effect chunk that draws them.
 		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
 		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.

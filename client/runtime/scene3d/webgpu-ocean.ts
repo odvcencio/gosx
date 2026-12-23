@@ -7,7 +7,6 @@
 // alpha. Uniform layout: sceneOceanUniformData (16c).
 
 const WGSL_SCENE_OCEAN = [
-  WGSL_ENCODE_SRGB,
   "struct Ocean { viewProj: mat4x4f, p: array<vec4f, 35> };",
   "@group(0) @binding(0) var<uniform> ocean: Ocean;",
   "@group(0) @binding(1) var oceanSampler: sampler;",
@@ -165,7 +164,7 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
   const reflectLayout = reflections ? sceneReflectWebGPULayout(device) : null;
   const dummyReflection = reflections ? sceneReflectWebGPUFallback(device, placeholderView) : null;
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout].concat(reflections ? [reflectLayout] : [], fft ? [fft.layout] : []) });
-  const module = device.createShaderModule({ label: fft ? "gosx-ocean-fft-surface" : "gosx-ocean", code: (fft ? window.__gosx_scene3d_ocean_fft_surface.wgsl(WGSL_SCENE_OCEAN, reflections ? 2 : 1) : WGSL_SCENE_OCEAN)
+  const module = device.createShaderModule({ label: fft ? "gosx-ocean-fft-surface" : "gosx-ocean", code: WGSL_ENCODE_SRGB + "\n" + (fft ? window.__gosx_scene3d_ocean_fft_surface.wgsl(WGSL_SCENE_OCEAN, reflections ? 2 : 1) : WGSL_SCENE_OCEAN)
     .replace("//GOSX_REFLECTION", reflections ? sceneOceanReflectWGSL() : "")
     .replace("//GOSX_CLOUD_SOURCE", clouds ? sceneOceanCloudWGSL() : "")
     .replace("//GOSX_CLOUD_REFLECT", clouds ? "let c = gosxClouds(d,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); base = base*(1.0-c.a)+c.rgb;" : "")

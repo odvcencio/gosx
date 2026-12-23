@@ -128,6 +128,13 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			if gpu && !gl && props.NeedsWebGPUPost() { // a scene that allows WebGL2 fetches it from the mount
 				add(r.requiredFeaturePath("scene3d-webgpu-post"), "script")
 			}
+			if gpu != gl && props.NeedsOcean() {
+				if gpu {
+					add(r.requiredFeaturePath("scene3d-webgpu-ocean"), "script")
+				} else {
+					add(r.requiredFeaturePath("scene3d-webgl-ocean"), "script")
+				}
+			}
 			if props.WebGPU && props.NeedsGPUDrivenHost() {
 				add(r.requiredFeaturePath("scene3d-gpu-driven-host"), "script")
 			}

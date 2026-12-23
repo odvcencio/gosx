@@ -241,10 +241,10 @@ test("the shipped lazy WebGL chunk and the shipped ocean chunk agree on the glue
   const read = (name) => require("./built-runtime.ts").readBuilt(name);
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true });
   env.context.WebGL2RenderingContext = RecordingGL;
-  for (const name of ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-ocean-fft.js"]) runScript(read(name), env.context, name);
+  for (const name of ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgl-ocean.js", "bootstrap-feature-scene3d-ocean-fft.js"]) runScript(read(name), env.context, name);
   const glue = env.context.__gosx_scene3d_ocean_fft_gl_api;
   assert.deepEqual(Object.keys(glue).sort(), ["fail", "run"]);
-  const webgl = read("bootstrap-feature-scene3d-webgl.js");
+  const webgl = read("bootstrap-feature-scene3d-webgl-ocean.js");
   assert.ok(!/__gosx_scene3d_ocean_fft_gl_api[^;]{0,200}\.frame\(/.test(webgl), "the WebGL chunk must not call a method its minifier renames");
   assert.match(webgl, /__gosx_scene3d_ocean_fft_gl_api[,;][^;]{0,160}\.run\(/, "it calls run");
   for (const key of ["run", "fail"]) assert.ok(new RegExp("[{,]" + key + ":").test(read("bootstrap-feature-scene3d-ocean-fft.js")), key + " is published unmangled");
@@ -255,7 +255,7 @@ test("the shipped lazy chunks render a spectral ocean on WebGL2: the packed GLSL
   const read = (name) => require("./built-runtime.ts").readBuilt(name);
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
-  for (const name of ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-ocean-fft.js"]) runScript(read(name), env.context, name);
+  for (const name of ["bootstrap-runtime.js", "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-compute.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgl-ocean.js", "bootstrap-feature-scene3d-ocean-fft.js"]) runScript(read(name), env.context, name);
   const api = env.context.__gosx_scene3d_api;
   const backend = api.sceneBackendRegistry.select({ webgl: true, webgl2: true, webgpu: false, canvas: false, canvas2d: false });
   const canvas = env.document.createElement("canvas"); canvas.width = 320; canvas.height = 180;

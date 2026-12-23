@@ -41,4 +41,6 @@ const SCENE_LAZY_CHUNK_SPECS: readonly SceneLazyChunkSpec[] = [
   sceneChunkSpec("water-wakes"),
   sceneChunkSpec("webgpu-post"),
   sceneChunkSpec("xr-session"),
+  sceneChunkSpec("webgl-ocean"),
+  sceneChunkSpec("webgpu-ocean"),
 ];

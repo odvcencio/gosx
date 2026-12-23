@@ -161,9 +161,10 @@ function resolveLazyChunkMeta(spec: SceneLazyChunkSpec, opts?: SceneLazyLoadOpti
       if (url) return { url: String(url).trim(), integrity: String(integrity).trim() };
     }
   } catch (_e) {}
-  // The post chain was part of the WebGPU chunk, so it has a default address
-  // like that chunk: a page that writes its own script tags keeps its effects.
-  return { url: spec.key === "webgpu-post" && !sceneHasChunkIndex() ? "/gosx/bootstrap-feature-scene3d-webgpu-post.js" : "", integrity: "" };
+  // The post chain and the ocean were part of a renderer chunk, so they have a
+  // default address like those chunks: a page that writes its own script tags
+  // keeps its effects and its sea.
+  return { url: ["webgpu-post", "webgl-ocean", "webgpu-ocean"].includes(spec.key) && !sceneHasChunkIndex() ? "/gosx/bootstrap-feature-scene3d-" + spec.key + ".js" : "", integrity: "" };
 }
 
 function sceneHasChunkIndex(): boolean {
@@ -243,7 +244,7 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
       if (!found) throw new Error("scene3d-" + key + " chunk URL was not advertised");
       meta = found;
     }
-    const retries = ["webgpu-water", "webgpu-post", "webgpu-crowd", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
+    const retries = ["webgpu-water", "webgpu-post", "webgpu-crowd", "webgl-ocean", "webgpu-ocean", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
     for (let n = 0; ; n++) {
       try { return await attempt(); }
       catch (error) {
