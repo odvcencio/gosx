@@ -261,6 +261,32 @@ func NewRenderer(bundleID string) *Renderer {
 	return &r
 }
 
+// Fork returns a renderer with this renderer's runtime configuration and an
+// empty manifest whose entry IDs carry scope. The fork shares no mutable state
+// with the receiver, so another goroutine can register islands, engines, hubs
+// and controllers on it while the receiver keeps serving its own page. Marshal
+// the fork's manifest with ManifestJSON to get a delta the browser merges into
+// the page it already booted.
+func (r *Renderer) Fork(scope string) *Renderer {
+	f := *r
+	f.manifest = hydrate.NewManifest()
+	f.manifest.SetIDScope(scope)
+	f.manifest.Runtime = r.manifest.Runtime
+	f.manifest.Bundles = maps.Clone(r.manifest.Bundles)
+	f.counter = 0
+	f.engineIDs = nil
+	f.appProgramRefs = slices.Clone(r.appProgramRefs)
+	f.programAssets = maps.Clone(r.programAssets)
+	f.runtimeVariants = maps.Clone(r.runtimeVariants)
+	f.featureChunkPaths = maps.Clone(r.featureChunkPaths)
+	return &f
+}
+
+// HasManifestEntries reports whether anything was registered on the manifest.
+func (r *Renderer) HasManifestEntries() bool {
+	return r != nil && r.manifest.HasEntries()
+}
+
 func newRendererTemplate(manifest *buildmanifest.Manifest) *Renderer {
 	bundleID := ""
 	runtimeAssets := buildmanifest.RuntimeAssets{}
@@ -1744,7 +1770,7 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 
 	mountID := cfg.MountID
 	if engine.KindNeedsMount(cfg.Kind) && mountID == "" {
-		mountID = fmt.Sprintf("gosx-engine-mount-%d", len(r.manifest.Engines))
+		mountID = r.manifest.AutoMountID()
 	}
 
 	id, err := r.manifest.AddEngineWithRuntimeRequirements(

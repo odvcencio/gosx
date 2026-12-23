@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -20,7 +21,11 @@ import (
 // deferred section registers what it shows while the page body still does.
 type PageRuntime struct {
 	// mu guards every field below, and the renderer's manifest with them.
-	mu       sync.Mutex
+	mu sync.Mutex
+	// sealed is set once the page manifest is written, warned after the first
+	// warning about that.
+	sealed   bool
+	warned   bool
 	renderer *island.Renderer
 	active   bool
 	head     []pageRuntimeHeadEntry
@@ -145,6 +150,7 @@ func (r *PageRuntime) Engine(cfg engine.Config, fallback gosx.Node) gosx.Node {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	r.active = true
 	return r.renderer.RenderEngine(cfg, fallback)
 }
@@ -159,7 +165,18 @@ func (r *PageRuntime) Island(prog *islandprogram.Program, props any) gosx.Node {
 	return r.island(prog, props)
 }
 
+// noteLate logs, once for a page, that something was registered after the page
+// manifest was written. The caller holds r.mu.
+func (r *PageRuntime) noteLate() {
+	if !r.sealed || r.warned {
+		return
+	}
+	r.warned = true
+	log.Print("gosx: a streamed section registered an island, engine, hub, controller or command on the runtime of the page after the page manifest was sent, so the browser does not start it. Use ctx.DeferState or ctx.SuspenseState for this section.")
+}
+
 func (r *PageRuntime) island(prog *islandprogram.Program, props any) gosx.Node {
+	r.noteLate()
 	r.active = true
 	return r.renderer.RenderIslandFromProgram(prog, props)
 }
@@ -198,6 +215,7 @@ func (r *PageRuntime) ComputeIsland(cfg island.ComputeIslandConfig) string {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	id, err := r.renderer.RegisterComputeIsland(cfg)
 	if err != nil {
 		return ""
@@ -213,6 +231,7 @@ func (r *PageRuntime) BindHub(name, path string, bindings []hydrate.HubBinding) 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	r.active = true
 	return r.renderer.BindHub(name, path, bindings)
 }
@@ -225,6 +244,7 @@ func (r *PageRuntime) BindHubDocument(name, path string, config hydrate.HubDocum
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	id, err := r.renderer.BindHubDocument(name, path, config)
 	if err == nil {
 		r.active = true
@@ -240,6 +260,7 @@ func (r *PageRuntime) BindHubInput(name, path string, bindings []hydrate.HubBind
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	r.active = true
 	return r.renderer.BindHubInput(name, path, bindings, input)
 }
@@ -252,6 +273,7 @@ func (r *PageRuntime) BindHubWithRoundTrip(name, path string, bindings []hydrate
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	r.active = true
 	return r.renderer.BindHubWithRoundTrip(name, path, bindings, roundTrip)
 }
@@ -278,6 +300,7 @@ func (r *PageRuntime) Controller(config controller.Config) string {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	id := r.renderer.RegisterController(config)
 	if id != "" {
 		r.active = true
@@ -293,6 +316,7 @@ func (r *PageRuntime) Commands(cmds ...command.Command) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteLate()
 	if err := r.renderer.AddCommands(cmds...); err != nil {
 		return err
 	}
