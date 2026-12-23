@@ -66,6 +66,11 @@
 
 ### Changed
 
+- **Faster pull request CI (`.github/workflows/ci.yml`, `internal/citest`, `Makefile`):**
+  - Heavy suites (`go-desktop-fuzz`, `desktop-macos`, `go-race-tests`, `go-cli-tests` shards, `wasm-tests`, `wire-gates`, Scene3D v1 browser proofs, and `browser-tests` shards) now skip on pull requests and run on every push to `main` and manual dispatch, keeping release gating (`scripts/check-release-ci.sh`) intact.
+  - Non-CLI unit tests (`make test-unit`) support 3-way sharding via `UNIT_SHARD=0|1|2`, and `go-tests` uses a shallow `fetch-depth: 2` checkout with `BASE_SHA=HEAD^1`.
+  - Node test groups support deterministic sharding via `NODE_TEST_SHARD=<index>/<total>`, used in a 2-way matrix for `js-tests-scene3d` and `js-tests-scene3d-b`.
+  - `make test-perf-browser` runs only packages containing `//go:build browser` tests (`./perf`, `./perf/perftest`, and the browser tests in `./perf/ouroboros`) instead of re-running non-browser tests in `./perf/budget` and `./perf/ouroboros`.
 - **Page rendering (`route`, `markup`):**
   - Unknown methods and unsupported expressions fail in development with the file and line. In production they are logged once where the value is only shown, and fail the page where it decides something. A server without `GOSX_ENV` counts as development.
   - `route.RenderProgramComponent` runs `actionPath`, `asset`, `flashValue`, `len` and `stylesheet` without a binding. Before, they rendered nothing there.
@@ -77,12 +82,16 @@
 
 ### Fixed
 
+- **Damaged compressed data (`scene`):**
+  - `scene.DecompressFloat64Array` checks how much data a chunk holds before it reserves memory. Before, two bytes that claimed 134 million values reserved 1 GB on a server and ended a WebAssembly program.
 - **Blank expressions on server pages (`route`, `internal/exprmethod`):**
   - String, collection and conversion methods, such as `{data.name.ToUpper()}`, rendered nothing outside islands.
 - **Excluded folders in public files (`cmd/gosx`):**
   - Islands and page CSS from folders in `build.bundle.exclude` were still written to `dist/assets`, which is public. If you use the setting to hide pages, rebuild and deploy.
 - **Lost edits in shared documents (`client/bridge`):**
   - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
+- **Engines lost from streamed pages (`server`):**
+  - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
 - **Glass on WebGPU (`client/runtime/scene3d`):**
