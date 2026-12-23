@@ -536,7 +536,9 @@ type Mesh struct {
 	OutlineWidth  float64
 	CastShadow    bool
 	ReceiveShadow bool
-	DepthWrite    *bool // nil = default (true), false = no depth writes
+	// DoubleSided renders both faces of an open surface, including a deformable sheet.
+	DoubleSided bool
+	DepthWrite  *bool // nil = default (true), false = no depth writes
 	// Overlay draws this mesh after the opaque, alpha and additive passes
 	// so it stays visible through nearer geometry. See OverlayMode.
 	Overlay OverlayMode
@@ -3289,6 +3291,7 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	record.OutlineWidth = mesh.OutlineWidth
 	record.CastShadow = mesh.CastShadow
 	record.ReceiveShadow = mesh.ReceiveShadow
+	record.DoubleSided = mesh.DoubleSided
 	record.PlanarReflection = mesh.PlanarReflection
 	record.StaticShadow = mesh.StaticShadow
 	record.DepthWrite = mesh.DepthWrite

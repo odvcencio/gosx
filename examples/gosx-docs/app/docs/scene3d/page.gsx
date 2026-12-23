@@ -1503,6 +1503,9 @@ func Page() Node {
 			<h2>Physics and Audio</h2>
 			<h3>Physics</h3>
 			<p>
+				For cloth, soft bodies and thin shells, declare <span class="inline-code">Props.Deformables</span> and set <span class="inline-code">Solver.OptimizerModel</span> to a served EOS model. Try the live WebGPU materials in <a href="/demos/scene3d/cloth" data-gosx-native="true">Geometry Zoo</a>.
+			</p>
+			<p>
 				<span class="inline-code">Props.Physics</span>
 				declares a scene-wide rigid-body world. A zero value means physics is off. Attach a body to a mesh with
 				<span class="inline-code">Mesh.RigidBody</span>

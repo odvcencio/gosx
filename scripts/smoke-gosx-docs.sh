@@ -334,6 +334,24 @@ if [ "$wasm_magic" != "0061736d" ] || [ "$image_magic" != "89504e470d0a1a0a" ] |
 	exit 1
 fi
 
+# The default Scene3D scene and its deformable modes share a layout.
+fetch_exact "/demos/scene3d/" "$tmp_dir/geometry-zoo.html"
+grep -q 'Physical materials' "$tmp_dir/geometry-zoo.html"
+if grep -q '/models/nedo/gosx-nedo-32.mll' "$tmp_dir/geometry-zoo.html"; then
+	echo "gosx docs smoke: default Geometry Zoo unexpectedly embeds the deformable model" >&2
+	exit 1
+fi
+fetch_exact "/demos/scene3d/cloth?load=high" "$tmp_dir/geometry-zoo-cloth.html"
+grep -q 'Vermilion velvet' "$tmp_dir/geometry-zoo-cloth.html"
+grep -q 'High load' "$tmp_dir/geometry-zoo-cloth.html"
+grep -q '/models/nedo/gosx-nedo-32.mll' "$tmp_dir/geometry-zoo-cloth.html"
+fetch_exact "/models/nedo/gosx-nedo-32.mll" "$tmp_dir/nedo.mll"
+assert_min_size "$tmp_dir/nedo.mll" 1024 "EOS optimizer model"
+if [ "$(od -An -tx1 -N4 "$tmp_dir/nedo.mll" | tr -d '[:space:]')" != '4d4c4c00' ]; then
+	echo "gosx docs smoke: EOS optimizer model does not have the MLL file signature" >&2
+	exit 1
+fi
+
 grep -Fq "${site_origin}/docs/getting-started" "$tmp_dir/sitemap.xml"
 grep -Fq "${site_origin}/demos/playground" "$tmp_dir/sitemap.xml"
 if grep -q '/test/' "$tmp_dir/sitemap.xml"; then

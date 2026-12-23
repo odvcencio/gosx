@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "source": "GoSX Geometry Zoo softboxes",
+  "radiance": {
+    "uri": "/env/deformable/radiance.ktx2",
+    "role": "environment-radiance",
+    "colorSpace": "linear",
+    "channels": "rgba",
+    "view": "cube",
+    "format": "rgba16float",
+    "mipLevels": 6,
+    "width": 32,
+    "height": 32,
+    "faces": 6
+  },
+  "irradiance": {
+    "uri": "/env/deformable/irradiance.ktx2",
+    "role": "environment-irradiance",
+    "colorSpace": "linear",
+    "channels": "rgba",
+    "view": "cube",
+    "format": "rgba16float",
+    "mipLevels": 1,
+    "width": 16,
+    "height": 16,
+    "faces": 6
+  },
+  "brdfLUT": {
+    "uri": "/env/deformable/brdf.ktx2",
+    "role": "brdf-lut",
+    "colorSpace": "linear",
+    "channels": "rg",
+    "view": "2d",
+    "format": "rg16float",
+    "mipLevels": 1,
+    "width": 64,
+    "height": 64,
+    "faces": 1
+  },
+  "brdfModel": "ggx-split-sum/smith-schlick-k=alpha-over-2/schlick-fresnel",
+  "roughnessPerLevel": [
+    0,
+    0.2,
+    0.4,
+    0.6,
+    0.8,
+    1
+  ],
+  "sphericalHarmonics": [
+    [
+      0.7201107045595772,
+      0.6812275694816537,
+      0.7883408614348703
+    ],
+    [
+      0.4542684956766365,
+      0.39871074281599367,
+      0.3899773432588325
+    ],
+    [
+      0.1848261125587484,
+      0.15703986650677287,
+      0.013160617958186158
+    ],
+    [
+      -0.3129879247739156,
+      -0.16457913144668804,
+      0.054329499063877476
+    ],
+    [
+      -0.4361135413109127,
+      -0.3070264780856936,
+      -0.1319535385233679
+    ],
+    [
+      0.4735021288202587,
+      0.372736271955794,
+      0.22473508837161707
+    ],
+    [
+      0.12453160662339778,
+      0.022633655735807712,
+      -0.01569711121780112
+    ],
+    [
+      -0.34058564498164284,
+      -0.40961468896010234,
+      -0.5625577711295597
+    ],
+    [
+      -0.20152509163756388,
+      -0.11474223546896593,
+      0.025745892992120364
+    ]
+  ]
+}

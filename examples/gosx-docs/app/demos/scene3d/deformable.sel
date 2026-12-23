@@ -1,0 +1,48 @@
+material VermilionVelvet {
+    surface(g) -> Surface {
+        let uv = g.uv
+        let grain = 0.94 + 0.06 * sin(uv.x * 192.0) * sin(uv.y * 180.0)
+        let border = max(0.0, 1.0 - min(min(uv.x, 1.0 - uv.x), 1.0 - uv.y) * 38.0)
+        let weave = rgb(0.38, 0.021, 0.027) * grain
+        return withSheen(pbr(weave + rgb(0.15, 0.051, 0.021) * border, 0.76, 0.02), 0.68)
+    }
+}
+
+material CeladonGel {
+    surface(g) -> Surface {
+        let bands = 0.91 + 0.09 * sin(g.worldPos.y * 14.0 + g.worldPos.x * 3.0)
+        let body = pbr(rgb(0.04, 0.51, 0.29) * bands, 0.21, 0.04)
+        return withClearcoat(withTransmission(body, 0.42), 0.55, 0.15)
+    }
+}
+
+material DrawnBronze {
+    surface(g) -> Surface {
+        let brush = 0.96 + 0.025 * sin(g.uv.y * 236.0) + 0.015 * sin(g.uv.y * 141.0)
+        let alloy = pbr(rgb(0.82, 0.38, 0.125) * brush, 0.25, 0.78)
+        return withClearcoat(alloy, 0.22, 0.19)
+    }
+}
+
+material Porcelain {
+    surface(g) -> Surface {
+        let p = g.worldPos
+        let mineral = 0.96 + 0.025 * sin(p.x * 47.0 + p.z * 43.0) * sin(p.z * 51.0)
+        return withClearcoat(pbr(rgb(0.062, 0.101, 0.161) * mineral, 0.48, 0.15), 0.15, 0.35)
+    }
+}
+
+material SatinSteel {
+    surface(g) -> Surface {
+        let grain = 0.94 + 0.06 * sin(g.uv.y * 142.0)
+        return pbr(rgb(0.25, 0.31, 0.39) * grain, 0.39, 0.57)
+    }
+}
+
+material Cyclorama {
+    surface(g) -> Surface {
+        let p = g.worldPos
+        let falloff = 1.0 - 0.14 * clamp(length(vec2f(p.x, p.z)) * 0.15, 0.0, 1.0)
+        return pbr(rgb(0.011, 0.023, 0.041) * falloff, 0.91, 0.0)
+    }
+}

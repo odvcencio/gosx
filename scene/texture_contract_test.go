@@ -69,7 +69,7 @@ func TestSceneIRCarriesNormalizedHDRIBLProductsWithGPUCapabilities(t *testing.T)
 				Source: "/env/studio.hdr",
 				Radiance: TextureDescriptor{
 					URI:       " /env/studio.ibl.ktx2 ",
-					Format:    "rgba16f",
+					Format:    "rgba16float",
 					MipLevels: 9,
 				},
 				Irradiance: TextureDescriptor{
@@ -78,7 +78,7 @@ func TestSceneIRCarriesNormalizedHDRIBLProductsWithGPUCapabilities(t *testing.T)
 				},
 				BRDFLUT: TextureDescriptor{
 					URI:    "/env/studio.brdf-lut.ktx2",
-					Format: "rg16f",
+					Format: "rg16float",
 				},
 				BRDFModel:         "ggx-test",
 				RoughnessPerLevel: []float64{0, 0.5, 1},
@@ -96,12 +96,15 @@ func TestSceneIRCarriesNormalizedHDRIBLProductsWithGPUCapabilities(t *testing.T)
 	if compat.Radiance.View != "cube" || compat.Irradiance.View != "cube" || compat.BRDFLUT.View != "2d" {
 		t.Fatalf("unexpected IBL views: %#v", compat)
 	}
+	if compat.Radiance.Format != "rgba16f" || compat.Irradiance.Format != "rgba16f" || compat.BRDFLUT.Format != "rg16f" {
+		t.Fatalf("unexpected IBL formats: %#v", compat)
+	}
 	if compat.BRDFModel != "ggx-test" || len(compat.SphericalHarmonics) != 1 {
 		t.Fatalf("IBL convention metadata was lost: %#v", compat)
 	}
 
 	canonical := props.CanonicalIR().Environment.IBL
-	if canonical.Radiance.URI != compat.Radiance.URI || canonical.BRDFLUT.Role != TextureRoleBRDFLUT {
+	if canonical.Radiance != compat.Radiance || canonical.Irradiance != compat.Irradiance || canonical.BRDFLUT != compat.BRDFLUT {
 		t.Fatalf("canonical IBL contract drifted: %#v", canonical)
 	}
 

@@ -347,7 +347,7 @@ func TestCMSDemoRewrittenShape(t *testing.T) {
 
 // TestScene3DDemoCinematicShape verifies the scene3d demo was rewritten to a
 // cinematic PBR showcase with three-point lighting, ACES tonemapping, bloom,
-// editorial CSS tokens, and proper accessibility markup.
+// a shared material-study layout, and accessible renderer status.
 func TestScene3DDemoCinematicShape(t *testing.T) {
 	_, thisFile, _, _ := runtime.Caller(0)
 	sceneDir := filepath.Join(filepath.Dir(thisFile), "app", "demos", "scene3d")
@@ -382,47 +382,31 @@ func TestScene3DDemoCinematicShape(t *testing.T) {
 		t.Errorf("scene3d/program.go has %d distinct light types (DirectionalLight, PointLight, HemisphereLight); want at least 2 for three-point setup", found)
 	}
 
-	// -- page.css checks --
-	cssSource, err := os.ReadFile(filepath.Join(sceneDir, "page.css"))
+	cssSource, err := os.ReadFile(filepath.Join(sceneDir, "layout.css"))
 	if err != nil {
-		t.Fatalf("read scene3d/page.css: %v", err)
+		t.Fatalf("read Scene3D layout CSS: %v", err)
 	}
-	cssSrc := string(cssSource)
-
-	// Must wire to shell design tokens.
-	if !strings.Contains(cssSrc, "var(--demo-accent)") {
-		t.Error("scene3d/page.css missing var(--demo-accent) — theming must wire to shell tokens")
-	}
-
-	// Must NOT contain old geo-zoo class (renamed to scene3d-showcase).
-	if strings.Contains(cssSrc, ".geo-zoo") {
-		t.Error("scene3d/page.css still contains .geo-zoo class — must be renamed to .scene3d-showcase")
-	}
-
-	// -- page.gsx checks --
-	gsxSource, err := os.ReadFile(filepath.Join(sceneDir, "page.gsx"))
-	if err != nil {
-		t.Fatalf("read scene3d/page.gsx: %v", err)
-	}
-	gsxSrc := string(gsxSource)
-
-	// Must carry aria-label for accessibility.
-	if !strings.Contains(gsxSrc, "aria-label") {
-		t.Error("scene3d/page.gsx missing aria-label — accessibility required")
-	}
-	for _, proof := range []string{
-		"Material study / Scene3D",
-		"data-gosx-scene3d-status-scope",
-		`data-gosx-scene3d-status="renderer"`,
-		"What GoSX owns",
-		"View the typed scene source",
-	} {
-		if !strings.Contains(gsxSrc, proof) {
-			t.Errorf("scene3d/page.gsx missing framework proof %q", proof)
+	for _, variant := range []string{"cloth", "gel", "shell"} {
+		if !strings.Contains(string(cssSource), `[data-study="`+variant+`"]`) {
+			t.Errorf("Geometry Zoo is missing the %s material palette", variant)
 		}
 	}
-	if strings.Contains(gsxSrc, `scene3d-showcase__overlay" aria-hidden="true`) {
-		t.Error("scene3d teaching overlay must not be hidden from assistive technology")
+
+	gsxSource, err := os.ReadFile(filepath.Join(sceneDir, "layout.gsx"))
+	if err != nil {
+		t.Fatalf("read Scene3D layout: %v", err)
+	}
+	for _, marker := range []string{
+		`aria-labelledby="geometry-zoo-title"`,
+		`aria-label="Material studies"`,
+		`data-gosx-scene3d-status-scope`,
+		`data-gosx-scene3d-status="renderer"`,
+		`<Scene3D `,
+		`<Slot />`,
+	} {
+		if !strings.Contains(string(gsxSource), marker) {
+			t.Errorf("Geometry Zoo layout is missing %q", marker)
+		}
 	}
 }
 

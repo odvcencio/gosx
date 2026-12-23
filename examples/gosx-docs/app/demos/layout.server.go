@@ -86,6 +86,9 @@ func currentDemoForLayout(ctx *route.RouteContext, page route.FilePage) (DemoDef
 		return DemoDefinition{}, false
 	}
 	slug := strings.Trim(strings.TrimPrefix(currentPath, prefix), "/")
+	if strings.HasPrefix(slug, "scene3d/") {
+		return FindDemo("scene3d")
+	}
 	if slug == "" || strings.Contains(slug, "/") {
 		return DemoDefinition{}, false
 	}

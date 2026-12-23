@@ -214,5 +214,13 @@ func normalizeEnvironmentProduct(value TextureDescriptor, role TextureRole, view
 	if strings.TrimSpace(value.Channels) == "" {
 		value.Channels = channels
 	}
+	// The IBL baker uses WebGPU format names. Both browser backends use the
+	// shorter names when validating KTX2 products.
+	switch strings.ToLower(strings.TrimSpace(value.Format)) {
+	case "rgba16float":
+		value.Format = "rgba16f"
+	case "rg16float":
+		value.Format = "rg16f"
+	}
 	return value
 }

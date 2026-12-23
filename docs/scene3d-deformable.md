@@ -69,6 +69,10 @@ deformable requests it. The solver uses built-in weights if the URL is omitted
 or loading fails. The runtime also accepts compatible NeDO v1 and Newton v2
 checkpoints in EOS `.mll` or `.safetensors` format.
 
+The existing [Geometry Zoo demo](https://gosx.m31labs.dev/demos/scene3d/cloth)
+uses this route for cloth, gel, and shell. The default materials scene lets the
+browser choose its renderer and loads no NeDO weights.
+
 ### Solver Policy Enums
 
 `scene.DeformableSolverConfig` validates canonical policy fields in `scene/schema`:

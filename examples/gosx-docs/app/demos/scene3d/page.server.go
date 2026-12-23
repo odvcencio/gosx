@@ -6,12 +6,8 @@ import (
 )
 
 func init() {
-	docsapp.RegisterStaticDocsPage("Geometry Zoo", "Turn a material study built from typed Go scene data.", route.FileModuleOptions{
-		Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
-			docsapp.AddScenePosterPreload(ctx, "/demos/posters/scene3d.webp")
-			return map[string]any{
-				"scene": GeometryZooProgram(),
-			}, nil
-		},
-	})
+	const title = "Geometry Zoo"
+	const description = "Explore physical materials and live deformation in GoSX Scene3D."
+	docsapp.RegisterStaticDocsPage(title, description, route.FileModuleOptions{})
+	docsapp.RegisterDocsPageAt("demos/scene3d/[study]/page.gsx", title, description, route.FileModuleOptions{})
 }

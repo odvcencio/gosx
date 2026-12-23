@@ -119,13 +119,13 @@ var demoCatalog = []DemoDefinition{
 		Limitations: "The room is in memory with a 30 second round, a cap of 16 live rooms, and short idle and reconnect timers; there is no persistence, matchmaking beyond quick-match, or spectators. The client is a standard Go WASM build that loads only on this page.",
 	},
 	{
-		Slug: "scene3d", Title: "Geometry Zoo", Tag: "Physical PBR material study",
-		Promise: "Orbit a Physical PBR scene with typed geometry, lighting, and a roughness ladder.",
-		Lesson:  "Lights, Physical PBR materials, clearcoat, camera, tonemapping, and bloom lower from Go into the Scene3D RenderGraph.",
+		Slug: "scene3d", Title: "Geometry Zoo", Tag: "Physical materials and deformation",
+		Promise: "Orbit physical materials and change the load on cloth, gel, and bronze.",
+		Lesson:  "Typed GoSX Scene3D combines physical PBR, Selena materials, and live NeDO deformation.",
 		Accent:  "#5fb4ff", Facets: []string{"Scene3D", "Physical PBR", "PostFX"},
 		SourcePath: "examples/gosx-docs/app/demos/scene3d/page.gsx", Packages: []string{"scene", "route"},
 		Status: "live", RenderMode: "SSR + Scene3D GPU runtime",
-		Limitations: "Rendering capability and backend depend on the browser GPU stack.",
+		Limitations: "Live deformation requires WebGPU. Material previews are available on other browsers.",
 	},
 	{
 		Slug: "scene3d-bench", Title: "Scene3D Bench", Tag: "RenderGraph & clustered-light workloads",

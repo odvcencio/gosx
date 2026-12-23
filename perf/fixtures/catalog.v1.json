@@ -41,7 +41,7 @@
     {"id":"app/docs/css/app/demos/page.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/css/app/demos/playground/page.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/css/app/demos/scene3d-bench/page.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},
-    {"id":"app/docs/css/app/demos/scene3d/page.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},
+    {"id":"app/docs/css/app/demos/scene3d/layout.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/css/app/demos/showreel/page.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/css/app/demos/water/page.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/css/app/docs/auth/page.css","owner":"app","kind":"css","phase":"dormant","condition":"always","dependencies":[]},

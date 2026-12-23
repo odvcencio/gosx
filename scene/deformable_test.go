@@ -131,3 +131,34 @@ func TestDeformableDefaultKindAndRemountDiff(t *testing.T) {
 		t.Fatalf("DiffScene RemountFields = %v, want [Deformables]", diff.RemountFields)
 	}
 }
+
+func TestDoubleSidedMeshLowersToTheBrowser(t *testing.T) {
+	props := Props{
+		Graph: NewGraph(
+			Mesh{ID: "sheet", Geometry: PlaneGeometry{Width: 2, Height: 1}, DoubleSided: true},
+			Mesh{ID: "block", Geometry: CubeGeometry{Size: 1}},
+		),
+	}
+	ir := props.SceneIR()
+	if !ir.Objects[0].DoubleSided || ir.Objects[1].DoubleSided {
+		t.Fatalf("unexpected mesh face flags: %t, %t", ir.Objects[0].DoubleSided, ir.Objects[1].DoubleSided)
+	}
+	objects := ir.legacyProps()["objects"].([]map[string]any)
+	if objects[0]["doubleSided"] != true {
+		t.Fatalf("sheet wire record has doubleSided = %v", objects[0]["doubleSided"])
+	}
+	if _, present := objects[1]["doubleSided"]; present {
+		t.Fatal("a single-sided mesh must keep the default browser record")
+	}
+	raw, err := json.Marshal(ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded SceneIR
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.Objects[0].DoubleSided || decoded.Objects[1].DoubleSided {
+		t.Fatal("round trip lost the authored mesh face flags")
+	}
+}

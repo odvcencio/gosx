@@ -126,7 +126,7 @@ func TestDemoChromeQuietensStatusAndTechnicalLabels(t *testing.T) {
 	}
 }
 func TestScene3DShowcaseCSSHasNoOrphanedTail(t *testing.T) {
-	css := readDemoSource(t, "examples/gosx-docs/app/demos/scene3d/page.css")
+	css := readDemoSource(t, "examples/gosx-docs/app/demos/scene3d/layout.css")
 	if !strings.HasSuffix(strings.TrimSpace(css), "}") {
 		t.Fatal("Scene3D showcase CSS must end in a complete rule")
 	}

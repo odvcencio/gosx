@@ -275,6 +275,7 @@
           "type": "object",
           "additionalProperties": { "type": "string" }
         },
+        "doubleSided": { "type": "boolean" },
         "depthWrite": { "type": "boolean" },
         "roughness": { "type": "number" },
         "metalness": { "type": "number" },

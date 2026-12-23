@@ -31,7 +31,7 @@ func GeometryZooProgram() scene.Props {
 		Controls:              "orbit",
 		AutoRotate:            scene.Bool(true), // gentle turntable keeps the scene alive
 		Camera:                cinematicCamera(),
-		ControlTarget:         scene.Vec3(-0.75, 1.35, 0),
+		ControlTarget:         scene.Vec3(0, 0.95, 0),
 		Environment: scene.Environment{
 			AmbientColor:     "#dce8f2",
 			AmbientIntensity: 0.2,
@@ -46,7 +46,7 @@ func GeometryZooProgram() scene.Props {
 // cinematicCamera frames the whole material study.
 func cinematicCamera() scene.PerspectiveCamera {
 	return scene.PerspectiveCamera{
-		Position: scene.Vec3(0, 2.7, 8.3),
+		Position: scene.Vec3(0, 3.2, 9.4),
 		FOV:      48,
 		Near:     0.1,
 		Far:      200,

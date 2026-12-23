@@ -284,6 +284,7 @@ type ObjectIR struct {
 	OutlineWidth            float64              `json:"outlineWidth,omitempty"`
 	CastShadow              bool                 `json:"castShadow,omitempty"`
 	ReceiveShadow           bool                 `json:"receiveShadow,omitempty"`
+	DoubleSided             bool                 `json:"doubleSided,omitempty"`
 	PlanarReflection        *bool                `json:"planarReflection,omitempty"`
 	StaticShadow            bool                 `json:"staticShadow,omitempty"`
 	DepthWrite              *bool                `json:"depthWrite,omitempty"`
@@ -2319,6 +2320,9 @@ func (item ObjectIR) legacyProps() map[string]any {
 	}
 	if item.ReceiveShadow {
 		record["receiveShadow"] = true
+	}
+	if item.DoubleSided {
+		record["doubleSided"] = true
 	}
 	if item.PlanarReflection != nil {
 		record["planarReflection"] = *item.PlanarReflection
