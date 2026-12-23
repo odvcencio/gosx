@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -189,6 +190,46 @@ func TestSectionsRegisterWhileThePageIsWritten(t *testing.T) {
 	<-done
 	if got := w.Body.String(); !strings.Contains(got, "DONE") || !strings.Contains(got, `"n":"public"`) {
 		t.Fatal(got)
+	}
+}
+
+// Sections start before the body of a streamed page, so both register at once.
+// Each must keep what it registered, also when a section asks for the page
+// runtime first.
+func TestSectionsAndBodyKeepWhatTheyRegister(t *testing.T) {
+	const each = 400
+	state := server.NewPageState()
+	register := func() {
+		for range each {
+			_ = state.Engine(engine.Config{Name: "Chart", Kind: engine.KindSurface}, gosx.Text(""))
+			state.Runtime().ManagedScript("/chart.js", server.ManagedScriptOptions{})
+			_ = state.Defer(gosx.Text(""), func() (gosx.Node, error) { return gosx.Text(""), nil })
+		}
+	}
+	var together, done sync.WaitGroup
+	section := func() (gosx.Node, error) {
+		defer done.Done()
+		together.Done()
+		together.Wait()
+		register()
+		return gosx.Text("DONE"), nil
+	}
+	together.Add(3)
+	done.Add(2)
+	first, second := state.Defer(gosx.Text(""), section), state.Defer(gosx.Text(""), section)
+	server.WriteHTML(httptest.NewRecorder(), server.HTMLResponse{
+		StreamShell: true, Deferred: state.DeferredRegistry(), Shell: gosx.Fragment(first, second),
+		BodyFunc: func() gosx.Node {
+			together.Done()
+			together.Wait()
+			register()
+			head := state.Head() // beside the sections, as a layout does
+			done.Wait()
+			return head
+		},
+	})
+	if got := state.Runtime().Summary().Engines; got != 3*each {
+		t.Fatalf("the page lists %d engines, want %d", got, 3*each)
 	}
 }
 

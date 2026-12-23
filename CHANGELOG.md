@@ -83,6 +83,8 @@
   - Islands and page CSS from folders in `build.bundle.exclude` were still written to `dist/assets`, which is public. If you use the setting to hide pages, rebuild and deploy.
 - **Lost edits in shared documents (`client/bridge`):**
   - Browsers that loaded the same saved document used one author ID, so edits could overwrite each other. Each load now gets its own.
+- **Engines lost from streamed pages (`server`):**
+  - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
 

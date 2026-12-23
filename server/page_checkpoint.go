@@ -18,9 +18,11 @@ func (s *PageState) Checkpoint() PageCheckpoint {
 		return PageCheckpoint{}
 	}
 	c := PageCheckpoint{metadata: s.metadata, head: len(s.head), bodyAttrs: len(s.bodyAttrs)}
-	if s.runtime != nil {
-		manifest := s.runtime.renderer.Manifest()
-		c.runtimeHead = len(s.runtime.head)
+	if runtime := s.RuntimeState(); runtime != nil {
+		runtime.mu.Lock()
+		defer runtime.mu.Unlock()
+		manifest := runtime.renderer.Manifest()
+		c.runtimeHead = len(runtime.head)
 		c.engines = len(manifest.Engines)
 		c.computeIslands = len(manifest.ComputeIslands)
 		c.hubs = len(manifest.Hubs)
@@ -44,16 +46,19 @@ func (s *PageState) Restore(c PageCheckpoint) {
 	s.metadata = c.metadata
 	s.head = shorten(s.head, c.head)
 	s.bodyAttrs = shorten(s.bodyAttrs, c.bodyAttrs)
-	if s.runtime == nil {
+	runtime := s.RuntimeState()
+	if runtime == nil {
 		return
 	}
-	for i := c.runtimeHead; i < len(s.runtime.head); i++ {
-		if script := s.runtime.head[i].script; script != nil {
-			delete(s.runtime.scripts, managedScriptKey(script.src, script.opts))
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	for i := c.runtimeHead; i < len(runtime.head); i++ {
+		if script := runtime.head[i].script; script != nil {
+			delete(runtime.scripts, managedScriptKey(script.src, script.opts))
 		}
 	}
-	s.runtime.head = shorten(s.runtime.head, c.runtimeHead)
-	manifest := s.runtime.renderer.Manifest()
+	runtime.head = shorten(runtime.head, c.runtimeHead)
+	manifest := runtime.renderer.Manifest()
 	manifest.ComputeIslands = shorten(manifest.ComputeIslands, c.computeIslands)
 	manifest.Hubs = shorten(manifest.Hubs, c.hubs)
 	manifest.Controllers = shorten(manifest.Controllers, c.controllers)

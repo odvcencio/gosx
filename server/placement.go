@@ -67,15 +67,27 @@ func (r *DeferredRegistry) registered() bool {
 	if r.HasDeferred() {
 		return true
 	}
-	manifest := r.manifest()
-	return manifest != nil && len(manifest.Islands)+len(manifest.Engines) > 0
+	islands, engines := r.entries()
+	return len(islands)+len(engines) > 0
 }
 
-func (r *DeferredRegistry) manifest() *hydrate.Manifest {
-	if r == nil || r.page == nil || r.page.runtime == nil {
-		return nil
+// entries returns the islands and engines of the page so far. A running section
+// can add to them, which leaves these lists alone.
+func (r *DeferredRegistry) entries() ([]hydrate.IslandEntry, []hydrate.EngineEntry) {
+	if r == nil {
+		return nil, nil
 	}
-	return r.page.runtime.renderer.Manifest()
+	r.mu.Lock()
+	page := r.page
+	r.mu.Unlock()
+	runtime := page.RuntimeState()
+	if runtime == nil {
+		return nil, nil
+	}
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	manifest := runtime.renderer.Manifest()
+	return manifest.Islands, manifest.Engines
 }
 
 func (p *placement) addSections(r *DeferredRegistry) {
@@ -93,14 +105,9 @@ func (p *placement) addSections(r *DeferredRegistry) {
 	}
 }
 
-// addEntries takes the lists as they are now. Sections that run already may add
-// to them, which leaves these copies alone.
+// addEntries takes the lists as they are now.
 func (p *placement) addEntries(r *DeferredRegistry) {
-	manifest := r.manifest()
-	if manifest == nil {
-		return
-	}
-	islands, engines := manifest.Islands, manifest.Engines
+	islands, engines := r.entries()
 	if p.waitIslands == nil && len(islands)+len(engines) > 0 {
 		p.waitIslands = make(map[string]int, len(islands))
 		p.waitEngines = make(map[string]int, len(engines))
