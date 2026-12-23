@@ -59,6 +59,9 @@ type fileProgramRenderer struct {
 	// record tracks the builder being written. Renderers of other files that
 	// write into the same builder share it.
 	record *htmlRecord
+	// overlayEngines collects the comments of the workers inside the <Html> of
+	// the scene being rendered.
+	overlayEngines string
 	// ownRecord and root are the storage of a render's entry renderer, so that
 	// recording costs no allocation of its own.
 	ownRecord htmlRecord
@@ -1103,7 +1106,7 @@ func (r *fileProgramRenderer) renderVideo(node *ir.Node, env fileRenderEnv) stri
 		args = append(args, gosx.RawHTML(childrenHTML))
 	}
 	fallback := server.Video(props, args...)
-	return gosx.RenderHTML(env.engine(server.VideoEngineConfig(props), fallback))
+	return gosx.RenderHTML(env.engine(engineInMarkup(server.VideoEngineConfig(props)), fallback))
 }
 
 func (r *fileProgramRenderer) renderTextBlock(node *ir.Node, env fileRenderEnv) string {
@@ -1212,11 +1215,39 @@ func (r *fileProgramRenderer) renderScene3D(node *ir.Node, env fileRenderEnv) st
 }
 
 func (r *fileProgramRenderer) renderEngineComponent(node *ir.Node, env fileRenderEnv, kind engine.Kind, defaults fileEngineDefaults) string {
+	outer := r.overlayEngines
+	r.overlayEngines = ""
+	defer func() { r.overlayEngines = outer }()
 	cfg, fallback := r.engineComponentConfig(node, env, kind, defaults)
 	if r.err != nil {
 		return ""
 	}
-	return gosx.RenderHTML(env.engine(cfg, fallback))
+	return gosx.RenderHTML(env.engine(engineInMarkup(cfg), fallback)) + r.overlayEngines
+}
+
+// engineInMarkup says that a tag of the page declared the engine. The server
+// then sends it only with the markup in which the tag stands.
+func engineInMarkup(cfg engine.Config) engine.Config {
+	if cfg.MountAttrs == nil {
+		cfg.MountAttrs = make(map[string]any, 1)
+	}
+	cfg.MountAttrs[htmlattr.EngineInMarkup] = true
+	return cfg
+}
+
+// takeOverlayEngines moves the comments of the workers inside a scene's <Html>
+// next to the scene's element. The overlay travels in the scene's props, where
+// the server does not look for them.
+func (r *fileProgramRenderer) takeOverlayEngines(overlay string) string {
+	for {
+		before, rest, ok := strings.Cut(overlay, htmlattr.EngineMark)
+		if !ok {
+			return overlay
+		}
+		number, after, _ := strings.Cut(rest, "-->")
+		r.overlayEngines += htmlattr.EngineMark + number + "-->"
+		overlay = before + after
+	}
 }
 
 func normalizeScene3DScalarValues(props map[string]any) {
@@ -5696,7 +5727,7 @@ func (r *fileProgramRenderer) lowerScene3DComposableNode(child *ir.Node, env fil
 		if _, ok := attrs["html"]; !ok {
 			if _, ok := attrs["markup"]; !ok {
 				if _, ok := attrs["content"]; !ok {
-					if childrenHTML := strings.TrimSpace(r.renderChildren(child.Children, env)); childrenHTML != "" {
+					if childrenHTML := strings.TrimSpace(r.takeOverlayEngines(r.renderChildren(child.Children, env))); childrenHTML != "" {
 						attrs["html"] = childrenHTML
 					}
 				}

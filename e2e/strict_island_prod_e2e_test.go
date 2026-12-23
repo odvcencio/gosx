@@ -64,6 +64,7 @@ func TestProductionBuildHydratesStrictIsland(t *testing.T) {
 		t.Fatalf("root status = %d\n%s", resp.StatusCode, logs.String())
 	}
 
+	t.Run("left-out markup", func(t *testing.T) { checkLeftOutMarkup(t, chrome, baseURL+"/left-out") })
 	for _, delayed := range []bool{false, true} {
 		name, initScript := "normal", ""
 		if delayed {

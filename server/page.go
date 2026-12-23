@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -106,7 +107,10 @@ type DeferredOptions struct {
 }
 
 type deferredBlock struct {
-	id      string
+	id string
+	// copies counts the earlier sections with the same ID.
+	copies  int
+	index   int
 	resolve DeferredResolver
 }
 
@@ -114,6 +118,10 @@ type deferredBlock struct {
 type DeferredRegistry struct {
 	blocks []deferredBlock
 	nextID int
+	// custom is set once an app chose an ID, so two sections can share one.
+	custom bool
+	// page holds the islands and engines that go out with these sections.
+	page *PageState
 }
 
 // Context carries request-scoped page metadata, headers, and status.
@@ -446,6 +454,14 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 	if id == "" {
 		r.nextID++
 		id = "gosx-deferred-" + strconv.Itoa(r.nextID)
+	} else {
+		r.custom = true
+	}
+	copies := 0
+	for i := 0; r.custom && i < len(r.blocks); i++ {
+		if r.blocks[i].id == id {
+			copies++
+		}
 	}
 
 	tag := opts.Tag
@@ -455,15 +471,15 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 
 	r.blocks = append(r.blocks, deferredBlock{
 		id:      id,
+		copies:  copies,
 		resolve: resolve,
 	})
 
-	attrs := []any{
-		gosx.Attrs(
-			gosx.Attr("id", id),
-			gosx.BoolAttr("data-gosx-deferred"),
-		),
+	placeholder := gosx.Attrs(gosx.Attr("id", id), gosx.BoolAttr("data-gosx-deferred"))
+	if copies > 0 {
+		placeholder = slices.Insert(placeholder, 1, gosx.Attr("data-gosx-copy", copies))
 	}
+	attrs := []any{placeholder}
 	if boundary := strings.TrimSpace(opts.Boundary); boundary != "" {
 		attrs = append(attrs, gosx.Attrs(gosx.Attr("data-gosx-stream-boundary", boundary)))
 	}

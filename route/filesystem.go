@@ -386,6 +386,7 @@ func (r *fileRouteRegistrar) setNotFound(page FilePage) error {
 		if err != nil {
 			log.Printf("[gosx] not-found page render error on %s: %v", resolved.page.FilePath, err)
 			ctx.SetStatus(500)
+			ctx.dropFailedPage()
 			return defaultFileRouteError(err)
 		}
 		return node
@@ -447,6 +448,7 @@ func (r *fileRouteRegistrar) addScopedNotFound(scope FileRouteScope) error {
 			if err != nil {
 				log.Printf("[gosx] not-found page render error on %s: %v", resolved.page.FilePath, err)
 				ctx.SetStatus(500)
+				ctx.dropFailedPage()
 				return defaultFileRouteError(err)
 			}
 			return node
@@ -476,12 +478,14 @@ func (r *fileRouteRegistrar) setError(page FilePage) error {
 		if err := prepareFileRouteContext(ctx, resolved.page, resolved.module, resolved.dirModules); err != nil {
 			if ctx != nil {
 				ctx.SetStatus(500)
+				ctx.dropFailedPage()
 			}
 			return defaultFileRouteError(err)
 		}
 		node, err := renderFilePage(ctx, resolved.page, resolved.module, r.renderFn)
 		if err != nil {
 			log.Printf("[gosx] error page render error on %s: %v", resolved.page.FilePath, err)
+			ctx.dropFailedPage()
 			return defaultFileRouteError(err)
 		}
 		return node
@@ -508,12 +512,14 @@ func (r *fileRouteRegistrar) buildRoute(page FilePage) (Route, error) {
 			if err := prepareFileRouteContext(ctx, errorPage.page, errorPage.module, errorPage.dirModules); err != nil {
 				if ctx != nil {
 					ctx.SetStatus(500)
+					ctx.dropFailedPage()
 				}
 				return defaultFileRouteError(err)
 			}
 			node, err := renderFilePage(ctx, errorPage.page, errorPage.module, r.renderFn)
 			if err != nil {
 				log.Printf("[gosx] error page render error on %s: %v", errorPage.page.FilePath, err)
+				ctx.dropFailedPage()
 				return defaultFileRouteError(err)
 			}
 			return node
@@ -581,7 +587,7 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 	}
 	var forwarded any = ctx.Data
 	var forwardedProps any = ctx.Data
-	for _, lm := range page.layoutModules {
+	for i, lm := range page.layoutModules {
 		if ctx != nil {
 			if ctx.layoutParentProps == nil {
 				ctx.layoutParentProps = make(map[string]any)
@@ -599,6 +605,7 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 		// A successful loader can return nil. Only a missing key needs a load.
 		loaded, prepared := ctx.layoutData[lm.page.FilePath]
 		if !prepared {
+			ctx.markLoad(page.layoutModules, i)
 			var err error
 			loaded, err = lm.module.Load(ctx, lm.page)
 			if err != nil {
@@ -620,6 +627,7 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 			}
 		}
 	}
+	ctx.markLoad(page.layoutModules, len(page.layoutModules))
 	if module.Load != nil {
 		data, err := module.Load(ctx, page)
 		if err != nil {
@@ -634,6 +642,9 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 }
 
 func renderFilePage(ctx *RouteContext, page FilePage, module FileModule, renderFn FileRenderFunc) (gosx.Node, error) {
+	if ctx != nil {
+		ctx.styled = styledFiles{root: page.Root, page: page.FilePath, layouts: page.Layouts, assets: page.cssAssets}
+	}
 	addRouteFileCSSHead(ctx, page)
 	addFileMetadata(ctx, page.Layouts...)
 	addFileMetadata(ctx, page.FilePath)
