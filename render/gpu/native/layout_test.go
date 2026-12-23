@@ -8,9 +8,12 @@ import (
 	"testing"
 
 	"github.com/gogpu/gputypes"
+	"github.com/gogpu/naga"
 	"github.com/gogpu/naga/backend"
 	"github.com/gogpu/naga/hlsl"
 	"github.com/gogpu/naga/ir"
+	"github.com/gogpu/naga/valid"
+	"github.com/gogpu/naga/wgsl"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/render/gpu"
 )
@@ -75,6 +78,7 @@ fn scaled(i : u32) -> f32 { return source[i] * scale.x; }
 type pipelineCheckDevice struct {
 	*Device
 	t       *testing.T
+	sources map[*shader]string
 	widened int
 }
 
@@ -99,9 +103,7 @@ func (d *pipelineCheckDevice) check(label string, stages ...shaderStage) {
 		}
 	}
 	for _, stage := range stages {
-		source, _, err := hlsl.Compile(stage.shader.module, hlsl.Options{
-			EntryPoint: &backend.EntryPointSelector{Stage: stage.stage, Name: stage.entry},
-		})
+		source, err := d.direct3DSource(before, stage)
 		if err != nil {
 			d.t.Errorf("%s: %s: %v", label, stage.entry, err)
 		}
@@ -113,6 +115,54 @@ func (d *pipelineCheckDevice) check(label string, stages ...shaderStage) {
 			}
 		}
 	}
+}
+
+// direct3DSource writes a stage's HLSL as GoGPU's Direct3D 12 backend does: a
+// module with overrides is reduced to its entry point first, and a resource
+// that the pipeline layout does not hold is an error.
+func (d *pipelineCheckDevice) direct3DSource(groups []map[uint32]gputypes.BindGroupLayoutEntry, stage shaderStage) (string, error) {
+	module, _, err := wgsl.Parse(nativeSource(BackendD3D12, d.sources[stage.shader]), wgsl.ParseOptions{})
+	if err != nil {
+		return "", err
+	}
+	usage, err := valid.Validate(module, valid.Options{})
+	if err != nil {
+		return "", err
+	}
+	entry := &backend.EntryPointSelector{Stage: stage.stage, Name: stage.entry}
+	if len(module.Overrides) > 0 {
+		module, _, err = naga.ProcessOverrides(module, usage, naga.OverrideOptions{EntryPoint: entry})
+		if err != nil {
+			return "", err
+		}
+	}
+	options := hlsl.Options{
+		EntryPoint:              entry,
+		ShaderModel:             backend.ShaderModel{Major: 5, Minor: 1},
+		BindingMap:              make(map[ir.ResourceBinding]hlsl.BindTarget),
+		SamplerBufferBindingMap: make(map[uint32]hlsl.BindTarget),
+		SamplerHeapTargets:      &hlsl.SamplerHeapBindTargets{ComparisonSamplers: hlsl.BindTarget{Register: 2048}},
+		SpecialConstantsBinding: &hlsl.BindTarget{Space: 1},
+	}
+	var register uint32
+	for index, group := range groups {
+		for _, key := range slices.Sorted(maps.Keys(group)) {
+			options.BindingMap[ir.ResourceBinding{Group: uint32(index), Binding: key}] = hlsl.BindTarget{Register: register}
+			register++
+		}
+		options.SamplerBufferBindingMap[uint32(index)] = hlsl.BindTarget{Register: register}
+		register++
+	}
+	source, _, err := hlsl.Compile(module, options)
+	return source, err
+}
+
+func (d *pipelineCheckDevice) CreateShaderModule(desc gpu.ShaderDesc) (gpu.ShaderModule, error) {
+	module, err := d.Device.CreateShaderModule(desc)
+	if err == nil {
+		d.sources[module.(*shader)] = desc.SourceWGSL
+	}
+	return module, err
 }
 
 func (d *pipelineCheckDevice) CreateRenderPipeline(desc gpu.RenderPipelineDesc) (gpu.RenderPipeline, error) {
@@ -133,7 +183,7 @@ func (d *pipelineCheckDevice) CreateComputePipeline(desc gpu.ComputePipelineDesc
 // GoGPU's Metal backend refuses unless reserveMetalSizes widens the layout.
 // Direct3D 12 needs shaders that shader model 5.1 can express.
 func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
-	device := &pipelineCheckDevice{Device: softwareDevice(t, 16, 16), t: t}
+	device := &pipelineCheckDevice{Device: softwareDevice(t, 16, 16), t: t, sources: make(map[*shader]string)}
 	renderer, err := bundle.New(bundle.Config{Device: device, Surface: device.Surface()})
 	if err != nil {
 		t.Fatal(err)

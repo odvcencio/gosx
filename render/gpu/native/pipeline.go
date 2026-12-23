@@ -27,6 +27,17 @@ func (s *shader) Destroy() {
 	}
 }
 
+// nativeSource adds an unused override for Direct3D 12. GoGPU's HLSL holds every
+// resource that a module declares, and Direct3D 12 refuses those that the
+// pipeline layout leaves out. GoGPU removes what an entry point does not use
+// only from a module that has an override.
+func nativeSource(backend Backend, source string) string {
+	if backend != BackendD3D12 {
+		return source
+	}
+	return source + "\noverride gosx_keep_used_resources : bool = true;\n"
+}
+
 func (d *Device) CreateShaderModule(desc gpu.ShaderDesc) (gpu.ShaderModule, error) {
 	module, _, err := wgsl.Parse(desc.SourceWGSL, wgsl.ParseOptions{})
 	if err != nil {
@@ -37,7 +48,7 @@ func (d *Device) CreateShaderModule(desc gpu.ShaderDesc) (gpu.ShaderModule, erro
 		return nil, fmt.Errorf("validate shader %q: %w", desc.Label, err)
 	}
 	native, err := d.device.CreateShaderModule(&wgpu.ShaderModuleDescriptor{
-		Label: desc.Label, WGSL: desc.SourceWGSL,
+		Label: desc.Label, WGSL: nativeSource(d.backend, desc.SourceWGSL),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create shader %q: %w", desc.Label, err)
