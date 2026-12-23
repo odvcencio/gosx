@@ -1995,23 +1995,33 @@
     },
     {
       "source": "../runtime/scene3d/gpu-scene-wgpu.ts",
-      "name": "anonymous@108:2",
-      "lines": 910,
-      "cyclomatic": 155,
-      "cognitive": 181,
+      "name": "anonymous@124:2",
+      "lines": 739,
+      "cyclomatic": 75,
+      "cognitive": 95,
       "maxNesting": 4,
       "parameters": 8,
       "reason": "Wave 2 lazy module-scoping IIFE wrapper for GPUScene Hi-Z culling and drawIndexedIndirect."
     },
     {
       "source": "../runtime/scene3d/visbuffer-wgpu.ts",
-      "name": "anonymous@58:2",
-      "lines": 628,
-      "cyclomatic": 65,
-      "cognitive": 68,
+      "name": "anonymous@69:2",
+      "lines": 408,
+      "cyclomatic": 40,
+      "cognitive": 60,
       "maxNesting": 4,
       "parameters": 8,
       "reason": "Wave 2 lazy module-scoping IIFE wrapper for VisBuffer compute PBR and forward fallback."
+    },
+    {
+      "source": "../runtime/scene3d/visbuffer-wgpu.ts",
+      "name": "visBufferRenderFrame@1074:1",
+      "lines": 200,
+      "cyclomatic": 44,
+      "cognitive": 60,
+      "maxNesting": 4,
+      "parameters": 8,
+      "reason": "Packed-asset opt-in adds three guarded branches to the single entry point that turns a frame context into one visibility-buffer render."
     },
     {
       "source": "../runtime/scene3d/gpu-bvh-wgpu.ts",

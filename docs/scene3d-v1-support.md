@@ -223,6 +223,10 @@ without a jump:
 | `scene-p95-budget-route` | blocked | Add a dedicated corpus route and measured p95/p99 evidence. The Node tests in `client/js/w1-gpu-wireup.test.mts` and the Go test `TestV1SceneP95BudgetRouteProof` check the budget arithmetic on synthetic frame times; they are not measured frame evidence. |
 | `generic-adapter-command-envelope` | enforced | ABI 4 returns a strict versioned initial-command envelope; real WebGL2/WebGPU WASM mounts prove stale suppression, targeted hub application, and atomic remount rejection. |
 
+## Packed visibility-buffer assets
+
+`scene.VisBufferConfig.PackedAssetURL` draws a lattice-packed meshlet asset through the WebGPU visibility buffer. WebGL2 has no equivalent path: it draws the scene's ordinary meshes and skips the packed asset, and the mount does not substitute a lower detail level. `VisBufferConfig.NeedsWebGPU()` reports the need. Set `RequiredCapabilities: scene.RequireWebGPU()` on a scene that cannot do without the asset. The WebGPU path needs no optional device feature.
+
 ## Explicit non-goals
 
 The following are outside the Scene3D v1 contract unless a later decision adds

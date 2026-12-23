@@ -1,5 +1,7 @@
-// gpu-scene-wgpu.ts — Content-gated GPU-driven Scene & 2-pass Hi-Z meshlet culling host for WebGPU.
-// Uses <= 4 mega-packed storage buffers per shader stage (vertexPool, indexPool, meshlets, instancesMaterials).
+// gpu-scene-wgpu.ts — Content-gated GPU-driven Scene host for WebGPU: cluster culling against a
+// screen-space LOD cut, optional 2-pass Hi-Z, and compaction of the surviving triangles into ONE
+// core-legal drawIndirect per pass (vertex pulling, firstInstance 0, no primitive_index).
+// At most 6 storage buffers per shader stage (WebGPU core allows 8).
 // Exposed via window.__gosx_scene3d_gpu_scene_wgpu_api.
 
 interface GPUSceneMeshletInput {
@@ -24,6 +26,8 @@ interface GPUSceneInstanceInput {
   meshletCount: number;
   materialId: number;
   flags?: number;
+  latticeOrigin?: [number, number, number];
+  latticeStep?: number;
 }
 
 interface GPUSceneMaterialInput {
@@ -41,8 +45,14 @@ interface GPUSceneMaterialInput {
 }
 
 interface GPUSceneUploadInput {
-  vertexPool: Uint8Array | ArrayBuffer;
-  indexPool: Uint32Array | Uint8Array | ArrayBuffer;
+  // "legacy": 32-byte vertices plus a global uint32 index pool. "packed-lattice": a lattice-packed
+  // pool (assetpipe/meshlet PackedAsset) in pagePool, with the group table in groups.
+  geometryFormat?: "legacy" | "packed-lattice";
+  vertexPool?: Uint8Array | ArrayBuffer;
+  indexPool?: Uint32Array | Uint8Array | ArrayBuffer;
+  pagePool?: Uint32Array | Uint8Array | ArrayBuffer;
+  groups?: Uint8Array | ArrayBuffer;
+  maxVisibleTriangles?: number;
   meshlets: GPUSceneMeshletInput[] | Uint8Array | ArrayBuffer;
   meshletCount?: number;
   instances: GPUSceneInstanceInput[];
@@ -76,6 +86,8 @@ interface GPUSceneCullFrameInput {
   hasShadowMap?: boolean; hasVSM?: boolean; shadowStrength?: number; shadowBias?: number;
   viewportWidth: number;
   viewportHeight: number;
+  // Pixels per world unit at distance 1 (viewportHeight / 2 * projection[1][1]). Derived from viewProj when absent.
+  lodProjScale?: number;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
 }
@@ -86,13 +98,17 @@ interface GPUSceneHostController {
   syncScene: (input: GPUSceneUploadInput) => GPUSceneSyncResult;
   preparePipelines: () => void;
   ensureHiZ: (width: number, height: number) => void;
+  // Each dispatch clears its counters, culls clusters, and expands the survivors into a triangle list
+  // plus one drawIndirect argument block (see counts().drawArgsByteOffset).
   dispatchEarlyCull: (encoder: any, frame: GPUSceneCullFrameInput) => boolean;
   buildHiZ: (encoder: any, depthView: any, width: number, height: number, inlineTiming?: boolean) => boolean;
   dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => boolean;
-  buffers: () => { vertexPool: any; indexPool: any; meshlets: any; instancesMaterials: any; drawArgsAndVis: any; viewUniforms: any; viewUniformsLate: any; };
+  dispatchSingleCull: (encoder: any, frame: GPUSceneCullFrameInput) => boolean;
+  geometryFormat: () => "legacy" | "packed-lattice";
+  buffers: () => { vertexPool: any; indexPool: any; pagePool: any; clusters: any; groups: any; instancesMaterials: any; work: any; viewUniforms: any; viewUniformsLate: any; };
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
-  counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; };
+  counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxVisibleTriangles: number; drawArgsByteOffset: [number, number] };
   stats: () => Record<string, unknown>;
   dispose: () => void;
   isDisposed: () => boolean;
@@ -107,12 +123,15 @@ interface GPUSceneHostController {
 // Max 4 storage buffers bound in compute/vertex stages.
 (function () {
   const GPU_VERTEX_STRIDE_BYTES = 32;
-  const GPU_MESHLET_STRIDE_BYTES = 48;
+  const GPU_CLUSTER_STRIDE_BYTES = 48;
+  const GPU_GROUP_STRIDE_BYTES = 32;
+  const NO_GROUP = 0xffffffff;
   const GPU_INSTANCE_VEC4_STRIDE = 8; // 128 bytes
   const GPU_MATERIAL_VEC4_STRIDE = 4; // 64 bytes
   const INST_MAT_HEADER_VEC4S = 4; // 64 bytes header inside instancesMaterials
-  const DRAW_ARGS_HEADER_U32S = 16; // 64 bytes header inside drawArgsAndVis
-  const VIEW_UNIFORM_BYTES = 640; // 40 * vec4
+  const WORK_HEADER_U32S = 16; // 64 bytes of counters at the start of the work buffer
+  const MAX_VISIBLE_TRIANGLES_DEFAULT = 1 << 20;
+  const VIEW_UNIFORM_BYTES = 704; // 44 * vec4
 
   function floatToHalfBits(val: number): number {
     const f32 = new Float32Array(1);
@@ -198,12 +217,15 @@ interface GPUSceneHostController {
     return out;
   }
 
+  // Legacy meshlets are single level: no lod group, no parent group, so the cluster is always on the cut.
+  // Cluster record, 12 words: cullSphere(4), cone, lodGroup, parentGroup, counts, dataBase, minGxy, minGz|material<<15, level.
+  // counts: triangles in bits 0-7, vertices in 8-15. dataBase is the first index in the global index pool.
   function packGPUMeshletDescs(meshlets: GPUSceneMeshletInput[]): Uint8Array {
-    const out = new Uint8Array(meshlets.length * GPU_MESHLET_STRIDE_BYTES);
+    const out = new Uint8Array(meshlets.length * GPU_CLUSTER_STRIDE_BYTES);
     const dv = new DataView(out.buffer);
     for (let i = 0; i < meshlets.length; i++) {
       const m = meshlets[i]!;
-      const off = i * GPU_MESHLET_STRIDE_BYTES;
+      const off = i * GPU_CLUSTER_STRIDE_BYTES;
       dv.setFloat32(off + 0, m.boundsCenter[0], true);
       dv.setFloat32(off + 4, m.boundsCenter[1], true);
       dv.setFloat32(off + 8, m.boundsCenter[2], true);
@@ -213,12 +235,12 @@ interface GPUSceneHostController {
       const c2 = (m.coneAxisI8[2] & 0xff) >>> 0;
       const c3 = (m.coneAxisI8[3] & 0xff) >>> 0;
       dv.setUint32(off + 16, (c0 | (c1 << 8) | (c2 << 16) | (c3 << 24)) >>> 0, true);
-      dv.setUint32(off + 20, m.vertexOffset >>> 0, true);
-      dv.setUint32(off + 24, m.indexOffset >>> 0, true);
-      dv.setUint32(off + 28, (((m.vertexCount & 0xffff) << 16) | (m.triangleCount & 0xffff)) >>> 0, true);
-      dv.setFloat32(off + 32, m.lodError, true);
-      dv.setFloat32(off + 36, m.parentError, true);
-      dv.setUint32(off + 40, m.materialId >>> 0, true);
+      dv.setUint32(off + 20, NO_GROUP, true);
+      dv.setUint32(off + 24, NO_GROUP, true);
+      dv.setUint32(off + 28, (((m.vertexCount & 0xff) << 8) | (m.triangleCount & 0xff)) >>> 0, true);
+      dv.setUint32(off + 32, m.indexOffset >>> 0, true);
+      dv.setUint32(off + 36, 0, true);
+      dv.setUint32(off + 40, ((m.materialId >>> 0) << 15) >>> 0, true);
       dv.setUint32(off + 44, m.level >>> 0, true);
     }
     return out;
@@ -255,6 +277,12 @@ interface GPUSceneHostController {
       dv.setUint32(base + 84, inst.meshletCount >>> 0, true);
       dv.setUint32(base + 88, inst.materialId >>> 0, true);
       dv.setUint32(base + 92, (inst.flags || 0) >>> 0, true);
+      // vec4 #6: lattice origin xyz and step of the packed asset (zero for legacy geometry).
+      const lo = inst.latticeOrigin || [0, 0, 0];
+      dv.setFloat32(base + 96, lo[0], true);
+      dv.setFloat32(base + 100, lo[1], true);
+      dv.setFloat32(base + 104, lo[2], true);
+      dv.setFloat32(base + 108, inst.latticeStep || 0, true);
     }
 
     for (let m = 0; m < safeMats.length; m++) {
@@ -331,7 +359,7 @@ interface GPUSceneHostController {
     const hasFeature = (name: string): boolean =>
       Boolean(features && typeof features.has === "function" && features.has(name));
     const maxStage = typeof limits.maxStorageBuffersPerShaderStage === "number" ? limits.maxStorageBuffersPerShaderStage : 8;
-    const maxVertex = typeof limits.maxStorageBuffersInVertexStage === "number" ? limits.maxStorageBuffersInVertexStage : 4;
+    const maxVertex = typeof limits.maxStorageBuffersInVertexStage === "number" ? limits.maxStorageBuffersInVertexStage : maxStage;
     const indirectFirstInstance = hasFeature("indirect-first-instance");
 
     if (typeof deviceOrAdapter.createComputePipeline !== "function" || typeof deviceOrAdapter.createRenderPipeline !== "function") {
@@ -344,21 +372,21 @@ interface GPUSceneHostController {
         indirectFirstInstance,
       };
     }
-    if (maxStage < 4) {
+    if (maxStage < 5) {
       return {
         supported: false,
         mode: "forward-fallback",
-        reason: "maxStorageBuffersPerShaderStage<4",
+        reason: "maxStorageBuffersPerShaderStage<5",
         maxStorageBuffersPerShaderStage: maxStage,
         maxStorageBuffersInVertexStage: maxVertex,
         indirectFirstInstance,
       };
     }
-    if (maxVertex < 3) {
+    if (maxVertex < 5) {
       return {
         supported: false,
         mode: "forward-fallback",
-        reason: "maxStorageBuffersInVertexStage<3",
+        reason: "maxStorageBuffersInVertexStage<5",
         maxStorageBuffersPerShaderStage: maxStage,
         maxStorageBuffersInVertexStage: maxVertex,
         indirectFirstInstance,
@@ -374,7 +402,7 @@ interface GPUSceneHostController {
     };
   }
 
-  // WGSL shared structs for GPUScene + VisBuffer (<= 4 storage buffers per stage).
+  // WGSL shared structs for GPUScene + VisBuffer.
   const WGSL_GPU_SCENE_STRUCTS = [
     "struct GPUSceneViewUniforms {",
     "    viewProj: mat4x4f,",
@@ -392,6 +420,10 @@ interface GPUSceneHostController {
     "    groundColor: vec4f,",
     "    shadowParams: vec4f,",
     "    shadowMatrix: mat4x4f,",
+    "    lodParams: vec4f,",
+    "    work0: vec4u,",
+    "    work1: vec4u,",
+    "    work2: vec4u,",
     "};",
     "struct GPUVertex {",
     "    posX: f32,",
@@ -403,17 +435,22 @@ interface GPUSceneHostController {
     "    colorRGBA: u32,",
     "    materialId: u32,",
     "};",
-    "struct GPUMeshletDesc {",
-    "    boundSphere: vec4f,",
-    "    conePacked: u32,",
-    "    vertexOffset: u32,",
-    "    indexOffset: u32,",
+    "struct GPUCluster {",
+    "    cullSphere: vec4f,",
+    "    cone: u32,",
+    "    lodGroup: u32,",
+    "    parentGroup: u32,",
     "    counts: u32,",
-    "    lodError: f32,",
-    "    parentError: f32,",
-    "    materialId: u32,",
+    "    dataBase: u32,",
+    "    minGxy: u32,",
+    "    minGzMat: u32,",
     "    level: u32,",
     "};",
+    "struct GPUGroup {",
+    "    sphere: vec4f,",
+    "    error: vec4f,",
+    "};",
+    "const NO_GROUP: u32 = 0xffffffffu;",
     "fn decodeSnorm8(b: u32) -> f32 {",
     "    let s = i32(b << 24u) >> 24u;",
     "    return clamp(f32(s) / 127.0, -1.0, 1.0);",
@@ -428,14 +465,26 @@ interface GPUSceneHostController {
     "}",
   ].join("\n");
 
-  // 2-Pass Hi-Z Cluster Cull Compute (uses ONLY 3 storage buffers: meshlets, instancesMaterials, drawArgsAndVis).
+  // Cluster cull + expand. Four storage buffers: clusters, groups, instancesMaterials, work.
+  //
+  // work (u32 words): [0],[1] visible-cluster counters for phase 0 and 1; a persistent visibility
+  // bitset at work2.z; per phase an expand dispatch argument block, a drawIndirect argument block,
+  // a visible-cluster list and a triangle list (offsets in work0..work2).
+  //
+  // Phases (view.control.y): 0 early (clusters visible last frame), 1 late (the rest, Hi-Z tested),
+  // 2 single (no history, no Hi-Z).
+  //
+  // A cluster is on the LOD cut when its own group error projects to at most tau pixels and its
+  // parent group's error projects to more than tau pixels. Both groups carry one sphere and one
+  // error shared by every child and every parent of the group, so the cut never splits a group.
   const WGSL_GPU_SCENE_CULL_CS = [
     WGSL_GPU_SCENE_STRUCTS,
     "@group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;",
-    "@group(0) @binding(1) var<storage, read> meshlets: array<GPUMeshletDesc>;",
-    "@group(0) @binding(2) var<storage, read> instancesMaterials: array<vec4u>;",
-    "@group(0) @binding(3) var<storage, read_write> drawArgsAndVis: array<atomic<u32>>;",
-    "@group(0) @binding(4) var hizTex: texture_2d<f32>;",
+    "@group(0) @binding(1) var<storage, read> clusters: array<GPUCluster>;",
+    "@group(0) @binding(2) var<storage, read> groups: array<GPUGroup>;",
+    "@group(0) @binding(3) var<storage, read> instancesMaterials: array<vec4u>;",
+    "@group(0) @binding(4) var<storage, read_write> work: array<atomic<u32>>;",
+    "@group(0) @binding(5) var hizTex: texture_2d<f32>;",
     "",
     "fn hizTestSphere(center: vec3f, radius: f32) -> bool {",
     "    let vp = view.viewProj;",
@@ -487,6 +536,58 @@ interface GPUSceneHostController {
     "    return minZ <= farthest;",
     "}",
     "",
+    "fn sphereToWorld(model: mat4x4f, s: vec4f, k: f32) -> vec4f {",
+    "    return vec4f((model * vec4f(s.xyz, 1.0)).xyz, s.w * k);",
+    "}",
+    "",
+    "fn projectedPx(errorObj: f32, k: f32, s: vec4f) -> f32 {",
+    "    let d = distance(view.eyeAndMaxDist.xyz, s.xyz) - s.w;",
+    "    return errorObj * k * view.lodParams.x / max(d, 0.0001);",
+    "}",
+    "",
+    "// True when the whole cluster faces away from the eye. Conservative: the view direction to",
+    "// the cluster's nearest points can differ from the direction to its center by asin(r / d).",
+    "fn coneCulled(cl: GPUCluster, model: mat4x4f, center: vec3f, radius: f32) -> bool {",
+    "    let cone = decodeCone(cl.cone);",
+    "    if (cone.w >= 0.99) { return false; }",
+    "    let axisObj = cone.xyz;",
+    "    if (dot(axisObj, axisObj) < 1e-6) { return false; }",
+    "    let axisW = (model * vec4f(normalize(axisObj), 0.0)).xyz;",
+    "    let axisLen = length(axisW);",
+    "    if (axisLen < 1e-6) { return false; }",
+    "    let toC = center - view.eyeAndMaxDist.xyz;",
+    "    let d = length(toC);",
+    "    if (d <= radius) { return false; }",
+    "    let sinPhi = radius / d;",
+    "    let sinTheta = min(cone.w + 0.01, 0.999);",
+    "    let cosTheta = sqrt(max(0.0, 1.0 - sinTheta * sinTheta));",
+    "    if (sinPhi >= cosTheta) { return false; }",
+    "    let cosPhi = sqrt(max(0.0, 1.0 - sinPhi * sinPhi));",
+    "    let thresh = sinTheta * cosPhi + cosTheta * sinPhi;",
+    "    return dot(toC / d, axisW / axisLen) >= thresh;",
+    "}",
+    "",
+    "fn clusterOnView(cl: GPUCluster, model: mat4x4f, k: f32) -> bool {",
+    "    let tau = view.viewportAndLod.z;",
+    "    var lodPx = 0.0;",
+    "    if (cl.lodGroup != NO_GROUP) {",
+    "        let g = groups[cl.lodGroup];",
+    "        lodPx = projectedPx(g.error.x, k, sphereToWorld(model, g.sphere, k));",
+    "    }",
+    "    var parentPx = 3.0e38;",
+    "    if (cl.parentGroup != NO_GROUP) {",
+    "        let g = groups[cl.parentGroup];",
+    "        parentPx = projectedPx(g.error.x, k, sphereToWorld(model, g.sphere, k));",
+    "    }",
+    "    if (!(lodPx <= tau && parentPx > tau)) { return false; }",
+    "    let s = sphereToWorld(model, cl.cullSphere, k);",
+    "    for (var p = 0u; p < 6u; p = p + 1u) {",
+    "        let pl = view.planes[p];",
+    "        if (dot(pl.xyz, s.xyz) + pl.w < -s.w) { return false; }",
+    "    }",
+    "    return !coneCulled(cl, model, s.xyz, s.w);",
+    "}",
+    "",
     "@compute @workgroup_size(64, 1, 1)",
     "fn cullClusters(@builtin(global_invocation_id) gid: vec3u) {",
     "    let clusterSlot = gid.x;",
@@ -512,51 +613,84 @@ interface GPUSceneHostController {
     "    let instBase = view.offsets.x + instId * instStride;",
     "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase + 0u]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
     "    let instMeta = instancesMaterials[instBase + 5u];",
-    "    let m = meshlets[instMeta.x + localMeshlet];",
-    "    let wordIdx = clusterSlot >> 5u;",
-    "    let bitMask = 1u << (clusterSlot & 31u);",
-    "    let prevBitWordOff = 16u + wordIdx;",
-    "    let wasVisible = (atomicLoad(&drawArgsAndVis[prevBitWordOff]) & bitMask) != 0u;",
+    "    let globalCluster = instMeta.x + localMeshlet;",
+    "    let k = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));",
     "    let phase = view.control.y;",
+    "    let tracked = phase < 2u;",
+    "    let bitsOff = view.work2.z + (clusterSlot >> 5u);",
+    "    let bitMask = 1u << (clusterSlot & 31u);",
+    "    var wasVisible = false;",
+    "    if (tracked) { wasVisible = (atomicLoad(&work[bitsOff]) & bitMask) != 0u; }",
     "    if (phase == 0u && !wasVisible) { return; }",
-    "    if (phase == 1u && wasVisible) { return; }",
-    "",
-    "    // LOD DAG cut test: keep cluster if lodError <= threshold < parentError.",
-    "    let errThresh = view.viewportAndLod.z;",
-    "    if (m.lodError > errThresh || errThresh >= m.parentError) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
-    "",
-    "    let worldCenter = (model * vec4f(m.boundSphere.xyz, 1.0)).xyz;",
-    "    let sx = length(model[0].xyz);",
-    "    let sy = length(model[1].xyz);",
-    "    let sz = length(model[2].xyz);",
-    "    let worldRadius = m.boundSphere.w * max(sx, max(sy, sz));",
-    "",
-    "    // Frustum cull",
-    "    for (var p = 0u; p < 6u; p = p + 1u) {",
-    "        let pl = view.planes[p];",
-    "        if (dot(pl.xyz, worldCenter) + pl.w < -worldRadius) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
+    "    let cl = clusters[globalCluster];",
+    "    if (!clusterOnView(cl, model, k)) {",
+    "        if (tracked) { atomicAnd(&work[bitsOff], ~bitMask); }",
+    "        return;",
     "    }",
-    "    // Cone backface cull",
-    "    let cone = decodeCone(m.conePacked);",
-    "    if (cone.w < 0.99) {",
-    "        let worldAxis = normalize((model * vec4f(cone.xyz, 0.0)).xyz);",
-    "        let toCenter = normalize(worldCenter - view.eyeAndMaxDist.xyz);",
-    "        if (dot(toCenter, worldAxis) >= cone.w) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
-    "    }",
-    "    // Hi-Z occlusion & subpixel cull in Late pass (or Early pass against previous Hi-Z)",
-    "    if (!hizTestSphere(worldCenter, worldRadius)) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); return; }",
     "    if (phase == 1u) {",
-    "        atomicOr(&drawArgsAndVis[prevBitWordOff], bitMask);",
+    "        let s = sphereToWorld(model, cl.cullSphere, k);",
+    "        if (!hizTestSphere(s.xyz, s.w)) { atomicAnd(&work[bitsOff], ~bitMask); return; }",
+    "        if (wasVisible) { return; }",
+    "        atomicOr(&work[bitsOff], bitMask);",
     "    }",
-    "    let drawIdx = atomicAdd(&drawArgsAndVis[phase], 1u);",
-    "    if (drawIdx >= view.offsets.w) { return; }",
-    "    let argBase = view.offsets.z + (phase * view.offsets.w + drawIdx) * 5u;",
-    "    let triCount = m.counts & 0xffffu;",
-    "    atomicStore(&drawArgsAndVis[argBase + 0u], triCount * 3u);",
-    "    atomicStore(&drawArgsAndVis[argBase + 1u], 1u);",
-    "    atomicStore(&drawArgsAndVis[argBase + 2u], m.indexOffset);",
-    "    atomicStore(&drawArgsAndVis[argBase + 3u], 0u);",
-    "    atomicStore(&drawArgsAndVis[argBase + 4u], (instId << 14u) | (localMeshlet & 0x3fffu));",
+    "    let list = select(0u, 1u, phase == 1u);",
+    "    let idx = atomicAdd(&work[list], 1u);",
+    "    if (idx < view.work2.x) {",
+    "        let at = select(view.work0.x, view.work0.y, phase == 1u) + idx * 2u;",
+    "        atomicStore(&work[at], globalCluster);",
+    "        atomicStore(&work[at + 1u], instId);",
+    "    }",
+    "}",
+    "",
+    "// One thread: size the expand dispatch from the visible-cluster count and reset the draw arguments.",
+    "@compute @workgroup_size(1, 1, 1)",
+    "fn prepareExpand() {",
+    "    let late = view.control.y == 1u;",
+    "    let n = min(atomicLoad(&work[select(0u, 1u, late)]), view.work2.x);",
+    "    let ea = select(view.work1.x, view.work1.y, late);",
+    "    atomicStore(&work[ea + 0u], min(n, 65535u));",
+    "    atomicStore(&work[ea + 1u], max(1u, (n + 65534u) / 65535u));",
+    "    atomicStore(&work[ea + 2u], 1u);",
+    "    let da = select(view.work1.z, view.work1.w, late);",
+    "    atomicStore(&work[da + 0u], 0u);",
+    "    atomicStore(&work[da + 1u], 1u);",
+    "    atomicStore(&work[da + 2u], 0u);",
+    "    atomicStore(&work[da + 3u], 0u);",
+    "}",
+    "",
+    "// One workgroup per visible cluster. Each thread writes one triangle record: the global cluster",
+    "// index, and (instance << 8) | local triangle. The draw's vertex count is the running total.",
+    "var<workgroup> wgBase: u32;",
+    "@compute @workgroup_size(128, 1, 1)",
+    "fn expandClusters(@builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) nwg: vec3u, @builtin(local_invocation_index) li: u32) {",
+    "    let late = view.control.y == 1u;",
+    "    let n = min(atomicLoad(&work[select(0u, 1u, late)]), view.work2.x);",
+    "    let i = wid.x + wid.y * nwg.x;",
+    "    let valid = i < n;",
+    "    var g = 0u;",
+    "    var inst = 0u;",
+    "    var tris = 0u;",
+    "    if (valid) {",
+    "        let at = select(view.work0.x, view.work0.y, late) + i * 2u;",
+    "        g = atomicLoad(&work[at]);",
+    "        inst = atomicLoad(&work[at + 1u]);",
+    "        tris = clusters[g].counts & 0xffu;",
+    "    }",
+    "    if (li == 0u) {",
+    "        wgBase = 0u;",
+    "        if (valid) {",
+    "            wgBase = atomicAdd(&work[select(view.work1.z, view.work1.w, late)], tris * 3u) / 3u;",
+    "        }",
+    "    }",
+    "    workgroupBarrier();",
+    "    if (valid && li < tris) {",
+    "        let slot = wgBase + li;",
+    "        if (slot < view.work2.y) {",
+    "            let at = select(view.work0.z, view.work0.w, late) + slot * 2u;",
+    "            atomicStore(&work[at], g);",
+    "            atomicStore(&work[at + 1u], (inst << 8u) | li);",
+    "        }",
+    "    }",
     "}",
   ].join("\n");
 
@@ -619,11 +753,14 @@ interface GPUSceneHostController {
     const st: any = {
       resources,
       disposed: false,
+      geometryFormat: "legacy" as "legacy" | "packed-lattice",
       vertexPoolBuf: null,
       indexPoolBuf: null,
-      meshletsBuf: null,
+      pagePoolBuf: null,
+      clustersBuf: null,
+      groupsBuf: null,
       instancesMaterialsBuf: null,
-      drawArgsAndVisBuf: null,
+      workBuf: null,
       viewUniformBuf: null,
       viewUniformBufLate: null,
       hizTexture: null,
@@ -634,6 +771,8 @@ interface GPUSceneHostController {
       hizLevelList: [] as Array<{ x: number; y: number; w: number; h: number }>,
       cullLayout: null,
       cullPipeline: null,
+      prepPipeline: null,
+      expandPipeline: null,
       hizSeedLayout: null,
       hizSeedPipeline: null,
       hizDownLayout: null,
@@ -644,8 +783,10 @@ interface GPUSceneHostController {
       totalClusterDraws: 0,
       instVec4Offset: INST_MAT_HEADER_VEC4S,
       matVec4Offset: INST_MAT_HEADER_VEC4S,
-      drawArgsU32Offset: DRAW_ARGS_HEADER_U32S,
-      maxDrawArgs: 1024,
+      maxVisibleTriangles: MAX_VISIBLE_TRIANGLES_DEFAULT,
+      workLayout: null as any,
+      geometryBytes: 0,
+      scratchBytes: 0,
       cullDispatches: 0,
       hizBuilds: 0,
       lastGeomHash: null as string | null,
@@ -653,7 +794,7 @@ interface GPUSceneHostController {
       lastMatHash: null as string | null,
       lastInstCount: -1,
       lastMatCount: -1,
-      lastTotalClusterDraws: -1,
+      lastWorkKey: "",
       geometryUploads: 0,
       geometryCacheHits: 0,
       instanceUploads: 0,
@@ -666,8 +807,8 @@ interface GPUSceneHostController {
       WGSL_GPU_SCENE_HIZ_SEED_CS,
       WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS,
       VIEW_UNIFORM_BYTES,
-      GPU_MESHLET_STRIDE_BYTES,
-      DRAW_ARGS_HEADER_U32S,
+      GPU_CLUSTER_STRIDE_BYTES,
+      WORK_HEADER_U32S,
       packGPUMeshletDescs,
       packInstancesMaterialsBuffer,
       extractFrustumPlanes,
@@ -687,15 +828,19 @@ interface GPUSceneHostController {
       preparePipelines,
       ensureHiZ,
       dispatchEarlyCull: (encoder: any, frame: GPUSceneCullFrameInput) => gpuSceneRunCullPhase(st, encoder, frame, 0),
+      dispatchSingleCull: (encoder: any, frame: GPUSceneCullFrameInput) => gpuSceneRunCullPhase(st, encoder, frame, 2),
+      geometryFormat: () => st.geometryFormat,
       buildHiZ: (encoder: any, depthView: any, width: number, height: number, inlineTiming = false) =>
         gpuSceneBuildHostHiZ(st, encoder, depthView, width, height, inlineTiming),
       dispatchLateCull: (encoder: any, frame: GPUSceneCullFrameInput) => gpuSceneRunCullPhase(st, encoder, frame, 1),
       buffers: () => ({
         vertexPool: st.vertexPoolBuf,
         indexPool: st.indexPoolBuf,
-        meshlets: st.meshletsBuf,
+        pagePool: st.pagePoolBuf,
+        clusters: st.clustersBuf,
+        groups: st.groupsBuf,
         instancesMaterials: st.instancesMaterialsBuf,
-        drawArgsAndVis: st.drawArgsAndVisBuf,
+        work: st.workBuf,
         viewUniforms: st.viewUniformBuf,
         viewUniformsLate: st.viewUniformBufLate,
       }),
@@ -706,8 +851,8 @@ interface GPUSceneHostController {
         meshletCount: st.meshletCount,
         materialCount: st.materialCount,
         totalClusterDraws: st.totalClusterDraws,
-        maxDrawArgs: st.maxDrawArgs,
-        drawIndirectByteOffset: st.drawArgsU32Offset * 4,
+        maxVisibleTriangles: st.maxVisibleTriangles,
+        drawArgsByteOffset: st.workLayout ? [st.workLayout.drawArgs0 * 4, st.workLayout.drawArgs1 * 4] as [number, number] : [0, 0] as [number, number],
       }),
       stats: () => gpuSceneHostStats(st),
       dispose: () => gpuSceneDisposeHostState(st, host),
@@ -721,7 +866,9 @@ interface GPUSceneHostController {
 
   (window as any).__gosx_scene3d_gpu_scene_wgpu_api = {
     GPU_VERTEX_STRIDE_BYTES,
-    GPU_MESHLET_STRIDE_BYTES,
+    GPU_CLUSTER_STRIDE_BYTES,
+    GPU_GROUP_STRIDE_BYTES,
+    NO_GROUP,
     GPU_INSTANCE_VEC4_STRIDE,
     GPU_MATERIAL_VEC4_STRIDE,
     WGSL_GPU_SCENE_STRUCTS,
@@ -761,6 +908,26 @@ interface GPUSceneExtractedBundle {
   uploadInput: GPUSceneUploadInput | null;
   fallbackDraws: GPUSceneFallbackDraws;
   geometryHash: string;
+}
+
+const MAX_VISIBLE_TRIANGLES_DEFAULT_OUTER = 1 << 20;
+
+// Offsets, in u32 words, of the regions of the work buffer. See WGSL_GPU_SCENE_CULL_CS.
+function gpuSceneWorkLayout(slots: number, maxTrisWanted: number): any {
+  const n = Math.max(1, slots);
+  const maxTris = Math.max(128, Math.min(Math.floor(maxTrisWanted), n * 128));
+  const bitsetOff = 16;
+  const bitsetWords = Math.ceil(n / 32);
+  let at = bitsetOff + bitsetWords;
+  const expandArgs0 = at; at += 4;
+  const expandArgs1 = at; at += 4;
+  const drawArgs0 = at; at += 4;
+  const drawArgs1 = at; at += 4;
+  const visList0 = at; at += n * 2;
+  const visList1 = at; at += n * 2;
+  const triList0 = at; at += maxTris * 2;
+  const triList1 = at; at += maxTris * 2;
+  return { bitsetOff, bitsetWords, expandArgs0, expandArgs1, drawArgs0, drawArgs1, visList0, visList1, triList0, triList1, maxTris, maxClusters: n, totalBytes: at * 4, key: n + ":" + maxTris };
 }
 
 const gpuSceneActiveHostsByOwner = new WeakMap<object, GPUSceneHostController>();
@@ -819,16 +986,16 @@ function gpuScenePrepareHostPipelines(st: any): void {
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
         { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
         { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-        { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
       ],
     });
     const mod = device.createShaderModule({ label: "gosx-gpusecene-cull-wgsl", code: st.WGSL_GPU_SCENE_CULL_CS });
-    st.cullPipeline = device.createComputePipeline({
-      label: "gosx-gpusecene-cull-pipe",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [st.cullLayout] }),
-      compute: { module: mod, entryPoint: "cullClusters" },
-    });
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [st.cullLayout] });
+    st.cullPipeline = device.createComputePipeline({ label: "gosx-gpusecene-cull-pipe", layout, compute: { module: mod, entryPoint: "cullClusters" } });
+    st.prepPipeline = device.createComputePipeline({ label: "gosx-gpusecene-prep-pipe", layout, compute: { module: mod, entryPoint: "prepareExpand" } });
+    st.expandPipeline = device.createComputePipeline({ label: "gosx-gpusecene-expand-pipe", layout, compute: { module: mod, entryPoint: "expandClusters" } });
   }
   if (!st.hizSeedLayout) {
     st.hizSeedLayout = device.createBindGroupLayout({
@@ -947,35 +1114,63 @@ function gpuSceneHashMaterials(materials: GPUSceneMaterialInput[]): string {
   return materials.length + ":" + h.toString(16);
 }
 
+function gpuSceneBytesOf(v: any): Uint8Array {
+  if (v instanceof Uint8Array) return v;
+  if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  return new Uint8Array(v);
+}
+
+function gpuSceneAlignedSize(byteSize: number): number {
+  return Math.max(64, Math.ceil(byteSize / 16) * 16);
+}
+
 function gpuSceneSyncGeometry(st: any, device: any, input: GPUSceneUploadInput): { uploaded: boolean; bytes: number } {
   const force = input.force === true;
-  const vBytes = input.vertexPool instanceof Uint8Array ? input.vertexPool : new Uint8Array(input.vertexPool);
-  const iBytes = input.indexPool instanceof Uint32Array
-    ? new Uint8Array(input.indexPool.buffer, input.indexPool.byteOffset, input.indexPool.byteLength)
-    : input.indexPool instanceof Uint8Array ? input.indexPool : new Uint8Array(input.indexPool);
-  const mBytes = Array.isArray(input.meshlets)
-    ? st.packGPUMeshletDescs(input.meshlets)
-    : input.meshlets instanceof Uint8Array ? input.meshlets : new Uint8Array(input.meshlets);
+  const packed = input.geometryFormat === "packed-lattice";
+  const pool = gpuSceneBytesOf(packed ? input.pagePool : input.vertexPool);
+  const idx = packed ? new Uint8Array(0) : gpuSceneBytesOf(input.indexPool);
+  const groups = packed && input.groups ? gpuSceneBytesOf(input.groups) : new Uint8Array(0);
+  const mBytes = Array.isArray(input.meshlets) ? st.packGPUMeshletDescs(input.meshlets) : gpuSceneBytesOf(input.meshlets);
 
-  st.meshletCount = Array.isArray(input.meshlets) ? input.meshlets.length : input.meshletCount || Math.floor(mBytes.byteLength / st.GPU_MESHLET_STRIDE_BYTES);
-  const geomHash = input.geometryHash !== undefined
+  st.meshletCount = Array.isArray(input.meshlets) ? input.meshlets.length : input.meshletCount || Math.floor(mBytes.byteLength / st.GPU_CLUSTER_STRIDE_BYTES);
+  const geomHash = (packed ? "packed:" : "legacy:") + (input.geometryHash !== undefined
     ? String(input.geometryHash)
-    : gpuSceneFnv1aBytes(vBytes) + "|" + gpuSceneFnv1aBytes(iBytes) + "|" + gpuSceneFnv1aBytes(mBytes);
-  const geomClean = !force && input.geometryDirty !== true && Boolean(st.vertexPoolBuf && st.indexPoolBuf && st.meshletsBuf) &&
+    : gpuSceneFnv1aBytes(pool) + "|" + gpuSceneFnv1aBytes(idx) + "|" + gpuSceneFnv1aBytes(mBytes) + "|" + gpuSceneFnv1aBytes(groups));
+  const haveBufs = packed ? Boolean(st.pagePoolBuf && st.clustersBuf) : Boolean(st.vertexPoolBuf && st.indexPoolBuf && st.clustersBuf);
+  const geomClean = !force && input.geometryDirty !== true && haveBufs && st.geometryFormat === (packed ? "packed-lattice" : "legacy") &&
     (input.geometryDirty === false || geomHash === st.lastGeomHash);
   if (geomClean) {
     st.geometryCacheHits++;
     return { uploaded: false, bytes: 0 };
   }
-  st.vertexPoolBuf = gpuSceneEnsureStorageBuf(device, st.vertexPoolBuf, "gosx-gpusecene-vertex-pool", vBytes.byteLength);
-  st.indexPoolBuf = gpuSceneEnsureStorageBuf(device, st.indexPoolBuf, "gosx-gpusecene-index-pool", iBytes.byteLength, GPUBufferUsage.INDEX);
-  st.meshletsBuf = gpuSceneEnsureStorageBuf(device, st.meshletsBuf, "gosx-gpusecene-meshlets", mBytes.byteLength);
-  device.queue.writeBuffer(st.vertexPoolBuf, 0, vBytes);
-  device.queue.writeBuffer(st.indexPoolBuf, 0, iBytes);
-  device.queue.writeBuffer(st.meshletsBuf, 0, mBytes);
+  // Drop the other format's buffers: a scene holds one geometry format at a time.
+  for (const k of packed ? ["vertexPoolBuf", "indexPoolBuf"] : ["pagePoolBuf", "groupsBuf"]) {
+    gpuSceneDestroyBuf(st[k]);
+    st[k] = null;
+  }
+  st.geometryFormat = packed ? "packed-lattice" : "legacy";
+  st.clustersBuf = gpuSceneEnsureStorageBuf(device, st.clustersBuf, "gosx-gpusecene-clusters", mBytes.byteLength);
+  device.queue.writeBuffer(st.clustersBuf, 0, mBytes);
+  let geometryBytes = gpuSceneAlignedSize(mBytes.byteLength);
+  if (packed) {
+    st.pagePoolBuf = gpuSceneEnsureStorageBuf(device, st.pagePoolBuf, "gosx-gpusecene-page-pool", pool.byteLength);
+    st.groupsBuf = gpuSceneEnsureStorageBuf(device, st.groupsBuf, "gosx-gpusecene-groups", groups.byteLength);
+    device.queue.writeBuffer(st.pagePoolBuf, 0, pool);
+    if (groups.byteLength > 0) device.queue.writeBuffer(st.groupsBuf, 0, groups);
+    geometryBytes += gpuSceneAlignedSize(pool.byteLength) + gpuSceneAlignedSize(groups.byteLength);
+  } else {
+    // The shaders pull vertices from storage buffers; the index pool is not bound as an index buffer.
+    st.vertexPoolBuf = gpuSceneEnsureStorageBuf(device, st.vertexPoolBuf, "gosx-gpusecene-vertex-pool", pool.byteLength);
+    st.indexPoolBuf = gpuSceneEnsureStorageBuf(device, st.indexPoolBuf, "gosx-gpusecene-index-pool", idx.byteLength);
+    st.groupsBuf = gpuSceneEnsureStorageBuf(device, st.groupsBuf, "gosx-gpusecene-groups", 32);
+    device.queue.writeBuffer(st.vertexPoolBuf, 0, pool);
+    device.queue.writeBuffer(st.indexPoolBuf, 0, idx);
+    geometryBytes += gpuSceneAlignedSize(pool.byteLength) + gpuSceneAlignedSize(idx.byteLength);
+  }
+  st.geometryBytes = geometryBytes;
   st.lastGeomHash = geomHash;
   st.geometryUploads++;
-  return { uploaded: true, bytes: vBytes.byteLength + iBytes.byteLength + mBytes.byteLength };
+  return { uploaded: true, bytes: pool.byteLength + idx.byteLength + mBytes.byteLength + groups.byteLength };
 }
 
 function gpuSceneSyncInstancesMaterials(
@@ -1044,16 +1239,16 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
 
   const g = gpuSceneSyncGeometry(st, device, input);
   const im = gpuSceneSyncInstancesMaterials(st, device, input);
-  const bitsetWords = Math.max(1, Math.ceil(Math.max(1, st.totalClusterDraws) / 32));
-  st.drawArgsU32Offset = st.DRAW_ARGS_HEADER_U32S + bitsetWords;
-  st.maxDrawArgs = Math.max(64, st.totalClusterDraws);
-  const drawArgsBytes = (st.drawArgsU32Offset + st.maxDrawArgs * 2 * 5) * 4;
-  const needResetVis = !st.drawArgsAndVisBuf || st.drawArgsAndVisBuf.size < drawArgsBytes ||
-    g.uploaded || st.totalClusterDraws !== st.lastTotalClusterDraws || input.force === true;
-  st.drawArgsAndVisBuf = gpuSceneEnsureStorageBuf(device, st.drawArgsAndVisBuf, "gosx-gpusecene-draw-args-vis", drawArgsBytes, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+  const wl = gpuSceneWorkLayout(st.totalClusterDraws, input.maxVisibleTriangles || MAX_VISIBLE_TRIANGLES_DEFAULT_OUTER);
+  st.workLayout = wl;
+  st.maxVisibleTriangles = wl.maxTris;
+  const needResetVis = !st.workBuf || st.workBuf.size < wl.totalBytes || g.uploaded || st.lastWorkKey !== wl.key || input.force === true;
+  st.workBuf = gpuSceneEnsureStorageBuf(device, st.workBuf, "gosx-gpusecene-work", wl.totalBytes, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+  st.scratchBytes = gpuSceneAlignedSize(wl.totalBytes);
   if (needResetVis) {
-    device.queue.writeBuffer(st.drawArgsAndVisBuf, 0, new Uint32Array(st.drawArgsU32Offset));
-    st.lastTotalClusterDraws = st.totalClusterDraws;
+    // Zero the counters and the visibility bitset: history is meaningless after a geometry or layout change.
+    device.queue.writeBuffer(st.workBuf, 0, new Uint32Array(wl.expandArgs0));
+    st.lastWorkKey = wl.key;
   }
 
   const bytesUploaded = g.bytes + im.bytes;
@@ -1086,9 +1281,18 @@ function gpuSceneInvertMat4(m: ArrayLike<number>): Float32Array {
   return out;
 }
 
+function gpuSceneProjectionScale(frame: GPUSceneCullFrameInput): number {
+  if (typeof frame.lodProjScale === "number" && frame.lodProjScale > 0) return frame.lodProjScale;
+  // For viewProj = projection * rigid view, row 1 has length |projection[1][1]|: pixels per unit at distance 1.
+  const m = frame.viewProj;
+  const row1 = Math.hypot(m[1] || 0, m[5] || 0, m[9] || 0);
+  return Math.max(1, frame.viewportHeight) * 0.5 * row1;
+}
+
 function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase: number, targetBuf: any): void {
   const device = gpuSceneResolveDevice(st);
   if (!device || !targetBuf) return;
+  const wl = st.workLayout;
   const buf = new ArrayBuffer(st.VIEW_UNIFORM_BYTES);
   const f32 = new Float32Array(buf);
   const u32 = new Uint32Array(buf);
@@ -1097,14 +1301,15 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
   f32.set(frame.invViewProj || gpuSceneInvertMat4(frame.viewProj), 16);
   f32.set(st.extractFrustumPlanes(frame.viewProj), 32);
   f32[56] = frame.eye[0]; f32[57] = frame.eye[1]; f32[58] = frame.eye[2]; f32[59] = frame.maxDistance || 0;
+  // viewportAndLod: width, height, tau (pixels of tolerated LOD error), minimum screen extent (late phase only).
   f32[60] = Math.max(1, frame.viewportWidth); f32[61] = Math.max(1, frame.viewportHeight);
   f32[62] = frame.lodErrorThreshold ?? 0.0; f32[63] = frame.minScreenExtentPx ?? 1.0;
 
-  const bitsetWords = Math.max(1, Math.ceil(Math.max(1, st.totalClusterDraws) / 32));
+  const bitsetWords = wl.bitsetWords;
   u32[64] = st.totalClusterDraws >>> 0; u32[65] = phase >>> 0;
-  u32[66] = st.hizLevelList.length >>> 0; u32[67] = bitsetWords >>> 0;
+  u32[66] = (phase === 2 ? 0 : st.hizLevelList.length) >>> 0; u32[67] = bitsetWords >>> 0;
   u32[68] = st.instVec4Offset >>> 0; u32[69] = st.matVec4Offset >>> 0;
-  u32[70] = st.drawArgsU32Offset >>> 0; u32[71] = st.maxDrawArgs >>> 0;
+  u32[70] = 0; u32[71] = 0;
 
   const sd = frame.sunDir || [0.5, 0.8, 0.3], sc = frame.sunColor || [3.0, 2.85, 2.6], ac = frame.ambientColor || [0.18, 0.22, 0.28];
   f32.set([sd[0], sd[1], sd[2], 1.0, sc[0], sc[1], sc[2], 1.0, ac[0], ac[1], ac[2], 1.0], 72);
@@ -1116,44 +1321,66 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
   f32.set([sky[0], sky[1], sky[2], frame.iblStrength ?? 1.0, ground[0], ground[1], ground[2], frame.envIntensity ?? 1.0,
     frame.hasShadowMap ? 1.0 : 0.0, frame.shadowStrength ?? 1.0, frame.shadowBias ?? 0.002, frame.hasVSM ? 1.0 : 0.0], 132);
   for (let i = 0; i < 16; i++) f32[144 + i] = frame.shadowMatrix ? (frame.shadowMatrix[i] ?? (i % 5 === 0 ? 1 : 0)) : (i % 5 === 0 ? 1 : 0);
+  f32[160] = gpuSceneProjectionScale(frame); f32[161] = st.geometryFormat === "packed-lattice" ? 1 : 0;
+  u32.set([wl.visList0, wl.visList1, wl.triList0, wl.triList1], 164);
+  u32.set([wl.expandArgs0, wl.expandArgs1, wl.drawArgs0, wl.drawArgs1], 168);
+  u32.set([wl.maxClusters, wl.maxTris, wl.bitsetOff, 0], 172);
   device.queue.writeBuffer(targetBuf, 0, buf);
 }
 
+// phase 0: early (clusters visible last frame), 1: late (everything else, Hi-Z tested), 2: single (no history).
+// Cull, size the expand dispatch, then expand the surviving clusters into the triangle list.
 function gpuSceneRunCullPhase(st: any, encoder: any, frame: GPUSceneCullFrameInput, phase: number): boolean {
   if (st.disposed || !encoder || st.totalClusterDraws <= 0) return false;
   const device = gpuSceneResolveDevice(st);
-  if (!device || !st.cullPipeline || !st.drawArgsAndVisBuf) return false;
+  if (!device || !st.cullPipeline || !st.workBuf || !st.clustersBuf || !st.instancesMaterialsBuf) return false;
   gpuSceneEnsureHostHiZ(st, frame.viewportWidth, frame.viewportHeight);
   if (!st.hizFullView) return false;
+  const wl = st.workLayout;
 
-  device.queue.writeBuffer(st.drawArgsAndVisBuf, phase * 4, new Uint32Array([0]));
-  const phaseSliceU32Offset = st.drawArgsU32Offset + phase * st.maxDrawArgs * 5;
-  if (typeof encoder.clearBuffer === "function") {
-    encoder.clearBuffer(st.drawArgsAndVisBuf, phaseSliceU32Offset * 4, st.maxDrawArgs * 5 * 4);
-  } else {
-    device.queue.writeBuffer(st.drawArgsAndVisBuf, phaseSliceU32Offset * 4, new Uint32Array(st.maxDrawArgs * 5));
-  }
+  // Zero this phase's visible-cluster counter in encoder order (the late phase must not see early's count).
+  encoder.clearBuffer(st.workBuf, (phase === 1 ? 1 : 0) * 4, 4);
 
-  const uniformTarget = phase === 0 ? st.viewUniformBuf : st.viewUniformBufLate;
+  const uniformTarget = phase === 1 ? st.viewUniformBufLate : st.viewUniformBuf;
   gpuSceneWriteViewUniforms(st, frame, phase, uniformTarget);
   const bg = device.createBindGroup({
     label: "gosx-gpusecene-cull-bg-" + phase,
     layout: st.cullLayout,
     entries: [
       { binding: 0, resource: { buffer: uniformTarget } },
-      { binding: 1, resource: { buffer: st.meshletsBuf } },
-      { binding: 2, resource: { buffer: st.instancesMaterialsBuf } },
-      { binding: 3, resource: { buffer: st.drawArgsAndVisBuf } },
-      { binding: 4, resource: st.hizFullView },
+      { binding: 1, resource: { buffer: st.clustersBuf } },
+      { binding: 2, resource: { buffer: st.groupsBuf } },
+      { binding: 3, resource: { buffer: st.instancesMaterialsBuf } },
+      { binding: 4, resource: { buffer: st.workBuf } },
+      { binding: 5, resource: st.hizFullView },
     ],
   });
-  const passDesc: Record<string, unknown> = { label: phase === 0 ? "gosx-gpusecene-cull-early" : "gosx-gpusecene-cull-late" };
+  const tag = phase === 0 ? "early" : phase === 1 ? "late" : "single";
+  const passDesc: Record<string, unknown> = { label: "gosx-gpusecene-cull-" + tag };
   if (frame.timestampWrites && !frame.inlineTiming) passDesc.timestampWrites = frame.timestampWrites;
   const pass = encoder.beginComputePass(passDesc);
   pass.setPipeline(st.cullPipeline);
   pass.setBindGroup(0, bg);
   pass.dispatchWorkgroups(Math.ceil(st.totalClusterDraws / 64), 1, 1);
   pass.end();
+
+  const prep = encoder.beginComputePass({ label: "gosx-gpusecene-prep-" + tag });
+  prep.setPipeline(st.prepPipeline);
+  prep.setBindGroup(0, bg);
+  prep.dispatchWorkgroups(1, 1, 1);
+  prep.end();
+
+  // A buffer bound as writable storage cannot also be the indirect source in one pass, so the
+  // dispatch arguments are copied out of the work buffer into their own small buffer.
+  if (!st.expandArgsBuf) {
+    st.expandArgsBuf = device.createBuffer({ label: "gosx-gpusecene-expand-args", size: 32, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
+  }
+  encoder.copyBufferToBuffer(st.workBuf, (phase === 1 ? wl.expandArgs1 : wl.expandArgs0) * 4, st.expandArgsBuf, phase === 1 ? 16 : 0, 12);
+  const expand = encoder.beginComputePass({ label: "gosx-gpusecene-expand-" + tag });
+  expand.setPipeline(st.expandPipeline);
+  expand.setBindGroup(0, bg);
+  expand.dispatchWorkgroupsIndirect(st.expandArgsBuf, phase === 1 ? 16 : 0);
+  expand.end();
   st.cullDispatches++;
   return true;
 }
@@ -1192,18 +1419,21 @@ function gpuSceneBuildHostHiZ(st: any, encoder: any, depthView: any, width: numb
 
 function gpuSceneHostStats(st: any): Record<string, unknown> {
   return {
+    geometryFormat: st.geometryFormat,
     instanceCount: st.instanceCount, meshletCount: st.meshletCount, materialCount: st.materialCount,
     totalClusterDraws: st.totalClusterDraws, cullDispatches: st.cullDispatches, hizBuilds: st.hizBuilds,
     hizWidth: st.hizW, hizHeight: st.hizH, geometryUploads: st.geometryUploads, geometryCacheHits: st.geometryCacheHits,
     instanceUploads: st.instanceUploads, instanceCacheHits: st.instanceCacheHits, materialUploads: st.materialUploads,
     materialCacheHits: st.materialCacheHits, ssboBytesUploaded: st.ssboBytesUploaded, lastFrameUploadSkipped: st.lastFrameUploadSkipped,
+    // Resident geometry (pool, cluster table, group table) versus per-frame work buffers.
+    geometryBytes: st.geometryBytes, scratchBytes: st.scratchBytes, maxVisibleTriangles: st.maxVisibleTriangles,
   };
 }
 
 function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
   if (st.disposed) return;
   st.disposed = true;
-  for (const key of ["vertexPoolBuf", "indexPoolBuf", "meshletsBuf", "instancesMaterialsBuf", "drawArgsAndVisBuf", "viewUniformBuf", "viewUniformBufLate"]) {
+  for (const key of ["vertexPoolBuf", "indexPoolBuf", "pagePoolBuf", "clustersBuf", "groupsBuf", "instancesMaterialsBuf", "workBuf", "expandArgsBuf", "viewUniformBuf", "viewUniformBufLate"]) {
     gpuSceneDestroyBuf(st[key]);
     st[key] = null;
   }
@@ -1573,7 +1803,8 @@ function gpuSceneExtractFromMeshes(
 function gpuSceneExtractSceneForVisBuffer(ctx: any): GPUSceneExtractedBundle {
   const fallbackDraws: GPUSceneFallbackDraws = { alpha: [], additive: [], selena: [], nonIndexed: [], all: [], hasFallback: false, opaqueVisCount: 0 };
   if (!ctx) return { uploadInput: null, fallbackDraws, geometryHash: "empty" };
-  if (ctx.uploadInput && ctx.uploadInput.vertexPool && ctx.uploadInput.indexPool && ctx.uploadInput.meshlets) {
+  const pre = ctx.uploadInput;
+  if (pre && pre.meshlets && ((pre.vertexPool && pre.indexPool) || (pre.geometryFormat === "packed-lattice" && pre.pagePool))) {
     fallbackDraws.opaqueVisCount = Array.isArray(ctx.uploadInput.instances) ? ctx.uploadInput.instances.length : 0;
     return { uploadInput: ctx.uploadInput, fallbackDraws, geometryHash: String(ctx.uploadInput.geometryHash || ctx.geometryHash || "prepacked") };
   }

@@ -149,6 +149,12 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 		var nextFrontier []uint32
 		levelTrisBefore := 0
 		levelTrisAfter := 0
+		// One scratch table per level: entries are reset after each group, so a
+		// group costs O(its own vertices) instead of O(every vertex in the asset).
+		globalToLocal := make([]int32, currVertTotal)
+		for i := range globalToLocal {
+			globalToLocal[i] = -1
+		}
 
 		for _, gClusters := range grouped {
 			for _, cid := range gClusters {
@@ -160,10 +166,6 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 			groupID := int32(len(groups))
 
 			// Collect unique global vertices in deterministic sorted order.
-			globalToLocal := make([]int32, currVertTotal)
-			for i := range globalToLocal {
-				globalToLocal[i] = -1
-			}
 			var localToGlobal []uint32
 			var mergedTris []uint32
 			var maxChildErr float32
@@ -205,6 +207,9 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 
 			simpMesh, simpErr, vertBlends := simplifyDeterministicQEM(subPositions, mergedTris, subLocked, targetTris)
 			groupBounds := computeMeshletBounds(dagPositions, localToGlobal)
+			for _, gv := range localToGlobal {
+				globalToLocal[gv] = -1
+			}
 
 			// If simplification could not reduce any triangles and group has only 1 cluster, keep frontier leaf as-is.
 			if len(gClusters) == 1 && simpMesh.TriangleCount() >= len(mergedTris)/3 {
@@ -213,14 +218,23 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 				continue
 			}
 
-			// Append simplified vertices into DAG vertex pool cleanly (interpolating normals/UVs/tangents).
-			baseNewVert := uint32(len(dagPositions) / 3)
+			// Vertices the simplifier did not move keep their DAG vertex id, so a
+			// seam between two groups stays one shared vertex at every level and
+			// can be simplified once both sides sit in one group. Only a vertex
+			// that moved (an unlocked collapse) gets a new id, with interpolated
+			// attributes.
 			newVCount := simpMesh.VertexCount()
+			outIDs := make([]uint32, newVCount)
 			for nv := 0; nv < newVCount; nv++ {
 				b := vertBlends[nv]
+				if b.a == b.b || b.t == 1 {
+					outIDs[nv] = localToGlobal[b.b]
+					continue
+				}
 				ga := localToGlobal[b.a]
 				gb := localToGlobal[b.b]
 				t := float32(b.t)
+				outIDs[nv] = uint32(len(dagPositions) / 3)
 				dagPositions = append(dagPositions, simpMesh.Positions[nv*3+0], simpMesh.Positions[nv*3+1], simpMesh.Positions[nv*3+2])
 
 				nx := dagNormals[ga*3+0]*(1-t) + dagNormals[gb*3+0]*t
@@ -245,22 +259,22 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 				)
 			}
 
-			// Remap simplified mesh indices to global DAG vertex indices and re-cluster into parent meshlets.
-			globalParentIndices := make([]uint32, len(simpMesh.Indices))
-			for i, li := range simpMesh.Indices {
-				globalParentIndices[i] = baseNewVert + li
-			}
+			// Re-cluster the simplified group over its own compact vertex space,
+			// then map cluster vertices back to DAG ids.
 			parentMesh := Mesh{
-				Positions:  dagPositions,
-				Normals:    dagNormals,
-				UVs:        dagUVs,
-				Tangents:   dagTangents,
-				Indices:    globalParentIndices,
+				Positions:  simpMesh.Positions,
+				Indices:    simpMesh.Indices,
 				MaterialID: mesh.MaterialID,
 			}
 			parentRes, err := Build(parentMesh, o.MeshletOptions)
 			if err != nil {
 				return DAGResult{}, err
+			}
+			for pi := range parentRes.Meshlets {
+				pv := parentRes.Meshlets[pi].Vertices
+				for k, lv := range pv {
+					pv[k] = outIDs[lv]
+				}
 			}
 
 			// Ensure strictly monotonic error across levels: groupError > maxChildErr.
@@ -344,7 +358,7 @@ func ValidateDAG(dag DAGResult) error {
 		if int(n.ID) != i {
 			return fmt.Errorf("dag: node[%d] has mismatched ID %d", i, n.ID)
 		}
-		if int(n.Meshlet.VertexCount) > MaxVertices || int(n.Meshlet.TriangleCount) > MaxTriangles {
+		if int(n.Meshlet.VertexCount) > MaxClusterVertices || int(n.Meshlet.TriangleCount) > MaxTriangles {
 			return fmt.Errorf("dag: node %d exceeds limits (%d verts, %d tris)", n.ID, n.Meshlet.VertexCount, n.Meshlet.TriangleCount)
 		}
 		if n.LODError >= n.ParentError {

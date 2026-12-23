@@ -11,8 +11,11 @@ import (
 )
 
 const (
-	// MaxVertices is the hardware-friendly vertex cap per meshlet.
+	// MaxVertices is the default vertex cap per meshlet.
 	MaxVertices = 64
+	// MaxClusterVertices is the largest vertex cap Options accepts. The packed
+	// pool stores cluster-local indices in at most 7 bits.
+	MaxClusterVertices = 128
 	// MaxTriangles is the hardware-friendly triangle cap per meshlet (124*3 = 372 indices).
 	MaxTriangles = 124
 	// GPUMeshletStrideBytes is the byte size of one packed GPUMeshletDesc record (48 bytes).
@@ -39,15 +42,17 @@ func (m Mesh) TriangleCount() int { return len(m.Indices) / 3 }
 
 // Options configures meshlet partitioning.
 type Options struct {
-	MaxVertices  int     // defaults to MaxVertices (64), clamped to [3, 64]
+	MaxVertices  int     // defaults to MaxVertices (64), clamped to [3, MaxClusterVertices]
 	MaxTriangles int     // defaults to MaxTriangles (124), clamped to [1, 124]
 	ConeWeight   float32 // weight for normal-cone compactness during clustering (0..1)
 }
 
 func (o Options) normalized() Options {
 	out := o
-	if out.MaxVertices <= 0 || out.MaxVertices > MaxVertices {
+	if out.MaxVertices <= 0 {
 		out.MaxVertices = MaxVertices
+	} else if out.MaxVertices > MaxClusterVertices {
+		out.MaxVertices = MaxClusterVertices
 	}
 	if out.MaxVertices < 3 {
 		out.MaxVertices = 3
@@ -156,7 +161,7 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 		bx, by, bz := float64(mesh.Positions[i1*3+0]), float64(mesh.Positions[i1*3+1]), float64(mesh.Positions[i1*3+2])
 		cx, cy, cz := float64(mesh.Positions[i2*3+0]), float64(mesh.Positions[i2*3+1]), float64(mesh.Positions[i2*3+2])
 
-		mx, my, mz := (ax+bx+cx)/3.0, (ay+by+cz)/3.0, (az+bz+cz)/3.0
+		mx, my, mz := (ax+bx+cx)/3.0, (ay+by+cy)/3.0, (az+bz+cz)/3.0
 		if mx < minX {
 			minX = mx
 		}

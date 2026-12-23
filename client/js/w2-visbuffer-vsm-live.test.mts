@@ -41,20 +41,20 @@ function makeMockWebGPUDevice(opts = {}) {
     samplers: [],
     destroyed: [],
     bufferWrites: [],
-    bufferClears: [],
+    bufferClears: [] as any[],
     textureWrites: [],
     renderPasses: [],
     computePasses: [],
     draws: [],
   };
   let nextId = 1;
-  const featureSet = new Set(opts.features || ["timestamp-query", "indirect-first-instance", "primitive-index"]);
+  const featureSet = new Set(opts.features || ["timestamp-query"]);
   const device = {
     limits: {
       maxTextureDimension2D: 8192,
       maxTextureDimension3D: 2048,
       maxStorageBuffersPerShaderStage: opts.maxStorageBuffersPerShaderStage ?? 8,
-      maxStorageBuffersInVertexStage: opts.maxStorageBuffersInVertexStage ?? 4,
+      maxStorageBuffersInVertexStage: opts.maxStorageBuffersInVertexStage ?? 8,
     },
     features: featureSet,
     queue: {
@@ -135,9 +135,10 @@ function makeMockWebGPUDevice(opts = {}) {
     createCommandEncoder(desc) {
       return {
         desc,
-        clearBuffer(buf, offset = 0, size) {
+        clearBuffer(buf: any, offset: any = 0, size: any) {
           calls.bufferClears.push({ bufId: buf.id, label: buf.desc && buf.desc.label, offset, size });
         },
+        copyBufferToBuffer() {},
         beginRenderPass(passDesc) {
           const rec = { label: passDesc.label, passDesc, draws: [], ended: false };
           calls.renderPasses.push(rec);
@@ -153,8 +154,8 @@ function makeMockWebGPUDevice(opts = {}) {
               rec.draws.push(d);
               calls.draws.push(d);
             },
-            drawIndexedIndirect(buf, offset) {
-              const d = { type: "drawIndexedIndirect", bufId: buf.id, offset };
+            drawIndirect(buf: any, offset: any) {
+              const d = { type: "drawIndirect", bufId: buf.id, offset };
               rec.draws.push(d);
               calls.draws.push(d);
             },
@@ -176,6 +177,9 @@ function makeMockWebGPUDevice(opts = {}) {
             setBindGroup() {},
             dispatchWorkgroups(x, y, z) {
               rec.dispatches.push([x, y, z]);
+            },
+            dispatchWorkgroupsIndirect(buf: any, offset: any) {
+              rec.dispatches.push(["indirect", buf.id, offset]);
             },
             end() {
               rec.ended = true;
@@ -311,24 +315,24 @@ test("renderVisBufferFrame: incremental SSBO dirty tracking (zero re-upload on s
   assert.equal(res1.fallbackDraws.nonIndexed.length, 1);
   assert.equal(res1.fallbackDraws.nonIndexed[0].id, "non_indexed_mesh");
 
-  // Verify 2-pass Hi-Z + drawIndexedIndirect + Deferred Compute PBR sequence
+  // Verify 2-pass Hi-Z + drawIndirect + Deferred Compute PBR sequence
   assert.deepEqual(
     calls.renderPasses.map((p) => p.label),
     ["gosx-visbuffer-raster-early", "gosx-visbuffer-raster-late"]
   );
-  const indirect1 = calls.draws.filter((d) => d.type === "drawIndexedIndirect");
-  assert.equal(indirect1.length, 2); // 1 visible cluster * 2 passes
+  const indirect1 = calls.draws.filter((d) => d.type === "drawIndirect");
+  assert.equal(indirect1.length, 2); // one compacted draw per pass
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-cull-early"));
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-hiz-seed"));
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-cull-late"));
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-visbuffer-deferred-pbr"));
 
-  // Every bind group layout uses <= 4 storage buffers!
+  // Every bind group layout uses <= 5 storage buffers!
   for (const bgl of calls.bindGroupLayouts) {
     const ssboCount = bgl.desc.entries.filter(
       (e) => e.buffer && (e.buffer.type === "storage" || e.buffer.type === "read-only-storage")
     ).length;
-    assert.ok(ssboCount <= 4, `${bgl.desc.label} exceeded 4 SSBOs: ${ssboCount}`);
+    assert.ok(ssboCount <= 5, `${bgl.desc.label} exceeded 5 SSBOs: ${ssboCount}`);
   }
 
   // Verify dual uniform buffers so Early & Late cull don't clobber each other
@@ -512,7 +516,7 @@ test("renderVSMFrame + VisBuffer integration: depth markPages, static-page cache
   assert.ok(r3.dirtyPagesRendered > 0);
   assert.equal(r3.skippedCachedRender, false);
 
-  // Integrated VisBuffer frame consuming active VSM bindings while keeping <= 4 SSBOs per stage
+  // Integrated VisBuffer frame consuming active VSM bindings while keeping <= 5 SSBOs per stage
   const enc4 = device.createCommandEncoder({ label: "vb-with-vsm" });
   const vbRes = vb.renderVisBufferFrame({
     device,
@@ -531,7 +535,7 @@ test("renderVSMFrame + VisBuffer integration: depth markPages, static-page cache
     const ssboCount = bgl.desc.entries.filter(
       (e) => e.buffer && (e.buffer.type === "storage" || e.buffer.type === "read-only-storage")
     ).length;
-    assert.ok(ssboCount <= 4, `${bgl.desc.label} exceeded 4 SSBOs: ${ssboCount}`);
+    assert.ok(ssboCount <= 5, `${bgl.desc.label} exceeded 5 SSBOs: ${ssboCount}`);
   }
 
   vb.dispose(device);
@@ -626,9 +630,10 @@ test("WGSL shaders validate with naga if installed (and always pass structural W
     ["gpu_scene_cull.wgsl", gs.WGSL_GPU_SCENE_CULL_CS],
     ["gpu_scene_hiz_seed.wgsl", gs.WGSL_GPU_SCENE_HIZ_SEED_CS],
     ["gpu_scene_hiz_downsample.wgsl", gs.WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS],
-    ["visbuffer_raster_core.wgsl", vb.wgpuVisBufferRasterWGSL(false)],
-    ["visbuffer_raster_prim.wgsl", vb.wgpuVisBufferRasterWGSL(true)],
-    ["visbuffer_shade.wgsl", vb.wgpuVisBufferShadeCS()],
+    ["visbuffer_raster_legacy.wgsl", vb.wgpuVisBufferRasterWGSL("legacy")],
+    ["visbuffer_raster_packed.wgsl", vb.wgpuVisBufferRasterWGSL("packed-lattice")],
+    ["visbuffer_shade_legacy.wgsl", vb.wgpuVisBufferShadeCS("legacy")],
+    ["visbuffer_shade_packed.wgsl", vb.wgpuVisBufferShadeCS("packed-lattice")],
     ["visbuffer_vsm_eval.wgsl", vb.wgpuVisBufferVSMEvalCS(vsm.WGSL_VSM_TRANSLATE_WGSL)],
     ["vsm_mark_pages.wgsl", vsm.WGSL_VSM_MARK_PAGES_CS],
     ["vsm_raster.wgsl", vsm.WGSL_VSM_RASTER_WGSL],

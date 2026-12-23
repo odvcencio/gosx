@@ -492,3 +492,21 @@ func TestLazyTypedEnvironmentAndPropsSceneIRZeroOverheadAndRoundTrip(t *testing.
 		t.Fatal("expected LegacyProps().scene.environment to contain lowered Lazy fields")
 	}
 }
+
+func TestVisBufferPackedAssetNeedsWebGPU(t *testing.T) {
+	features := ParseLazyFeatures([]byte(`{"visBuffer":{"enabled":true,"packedAssetUrl":"/a.gvm","lodErrorPixels":2}}`))
+	if features.VisBuffer == nil || features.VisBuffer.PackedAssetURL != "/a.gvm" || features.VisBuffer.LODErrorPixels != 2 {
+		t.Fatalf("packed asset config not decoded: %+v", features.VisBuffer)
+	}
+	if !features.VisBuffer.NeedsWebGPU() {
+		t.Fatal("a packed asset needs WebGPU")
+	}
+	plain := ParseLazyFeatures([]byte(`{"visBuffer":true}`))
+	if plain.VisBuffer.NeedsWebGPU() {
+		t.Fatal("a visibility buffer without a packed asset must not claim to need WebGPU")
+	}
+	var none *VisBufferConfig
+	if none.NeedsWebGPU() {
+		t.Fatal("nil config needs nothing")
+	}
+}

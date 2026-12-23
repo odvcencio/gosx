@@ -4,6 +4,19 @@
 
 ### Added
 
+- Visibility buffer on core WebGPU, fed by a lattice-packed meshlet asset.
+  `assetpipe/meshlet` gains `PackDAG`, which snaps the DAG to one 15-bit
+  asset-wide lattice so seam vertices decode bit-identically in every cluster,
+  stores per-cluster integer minima, minimal bit widths, local indices and 8-bit
+  octahedral normals, and rounds bounds and errors outward. `PackedAsset`
+  marshals to a `GVMP` file. `meshlettest.DisplacedCubeSphere` builds a
+  deterministic test mesh. In the browser, the visibility buffer now culls
+  clusters on the GPU (frustum and normal cone, optional Hi-Z) and issues one
+  `drawIndirect` per phase, with the triangle id taken from `vertex_index / 3`.
+  It no longer needs `indirect-first-instance` or `primitive-index`.
+  `scene.VisBufferConfig` gains `PackedAssetURL` and `LODErrorPixels`
+  (WebGPU only; see `docs/lazy-scene3d-features.md`).
+
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip
@@ -128,6 +141,15 @@
 
 ### Breaking
 
+- `assetpipe/meshlet`: clusters may hold up to `MaxClusterVertices` (128)
+  vertices; the default stays 64. `BuildDAG` now welds unmoved vertices by id,
+  and `Options` clamps to the new limit. The centroid in `Build` had `by+cz`
+  where it needed `by+cy`; cluster order can change for some meshes.
+- Visibility buffer, browser runtime: the legacy cluster record and the
+  `wgpuVisBufferRasterWGSL` / `wgpuVisBufferShadeCS` signatures changed (they
+  take a geometry format), `lodErrorThreshold` is now in pixels, and the shade
+  pass no longer reads uv or tangent terms. Negotiation no longer asks for
+  `primitive-index` or `indirect-first-instance`.
 - `gosx build` now builds for production by default: TinyGo runtime when
   available, Brotli and gzip copies, compiled island programs and prerendered
   routes. Use `--dev` for development assets; `--prod` is still accepted and has

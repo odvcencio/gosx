@@ -907,16 +907,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-visbuffer.js",
-      "sha256": "281f22215eb134e18328ee3c9b8c0c55ddb67f388804194ce9c8e4b4b7e55e03",
-      "size": 91604,
+      "sha256": "81d3c4f8585978a03127c703ff3e3139a92781d9a6b88b14bec8bb52d861b950",
+      "size": 92193,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-visbuffer.js.map",
-      "sha256": "188afe4d996771caebada9396aa463437475107833914c4e0ebf761d4698ad63",
-      "size": 214587,
+      "sha256": "759597f230962ac5cbfac45da185ce746abb60f25f379c74ea3368ac5ddc735b",
+      "size": 231358,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

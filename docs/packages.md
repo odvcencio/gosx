@@ -58,6 +58,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `assetpipe/impostor` | experimental | yes | Provides deterministic octahedral impostor atlas projection, hemisphere and full-sphere direction encoding/decoding, quantized UV lookup, and baking metadata for distant 3D object rendering. |
 | `assetpipe/manifest` | experimental | yes | Defines the file `gosx assets build` writes and the runtime side reads. |
 | `assetpipe/meshlet` | experimental | yes | Builds deterministic 64-vertex / 124-triangle GPU meshlets, bounding sphere and backface-cull normal cones, packed GPU buffers, and hierarchical LOD cluster DAGs for GPU-driven rendering. |
+| `assetpipe/meshlet/meshlettest` | experimental | yes | Builds deterministic meshes for tests and GPU gates of the meshlet pipeline. |
 | `assetpipe/meshopt` | experimental | yes | Encodes glTF buffer views for EXT_meshopt_compression. |
 | `assetpipe/meshoptim` | experimental | yes | Reorders and merges mesh index and vertex data. |
 | `assetpipe/meshsimplify` | experimental | yes | Reduces triangle meshes with the quadric error metric of Garland and Heckbert. |

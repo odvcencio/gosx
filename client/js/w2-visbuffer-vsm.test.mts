@@ -30,6 +30,7 @@ function transpile(relPath) {
 function makeMockWebGPUDevice(opts = {}) {
   const calls = {
     shaderModules: [],
+    bufferClears: [] as any[],
     bindGroupLayouts: [],
     pipelineLayouts: [],
     bindGroups: [],
@@ -47,13 +48,13 @@ function makeMockWebGPUDevice(opts = {}) {
     scissors: [],
   };
   let nextId = 1;
-  const featureSet = new Set(opts.features || ["timestamp-query", "indirect-first-instance"]);
+  const featureSet = new Set(opts.features || ["timestamp-query"]);
   const device = {
     limits: {
       maxTextureDimension2D: 8192,
       maxTextureDimension3D: 2048,
       maxStorageBuffersPerShaderStage: opts.maxStorageBuffersPerShaderStage ?? 8,
-      maxStorageBuffersInVertexStage: opts.maxStorageBuffersInVertexStage ?? 4,
+      maxStorageBuffersInVertexStage: opts.maxStorageBuffersInVertexStage ?? 8,
     },
     features: featureSet,
     queue: {
@@ -133,6 +134,10 @@ function makeMockWebGPUDevice(opts = {}) {
     createCommandEncoder(desc) {
       return {
         desc,
+        clearBuffer(buf: any, offset: any = 0, size: any) {
+          calls.bufferClears.push({ bufId: buf.id, offset, size });
+        },
+        copyBufferToBuffer() {},
         beginRenderPass(passDesc) {
           const rec = { label: passDesc.label, passDesc, draws: [], ended: false };
           calls.renderPasses.push(rec);
@@ -152,8 +157,8 @@ function makeMockWebGPUDevice(opts = {}) {
               rec.draws.push(d);
               calls.draws.push(d);
             },
-            drawIndexedIndirect(buf, offset) {
-              const d = { type: "drawIndexedIndirect", bufId: buf.id, offset };
+            drawIndirect(buf: any, offset: any) {
+              const d = { type: "drawIndirect", bufId: buf.id, offset };
               rec.draws.push(d);
               calls.draws.push(d);
             },
@@ -176,6 +181,9 @@ function makeMockWebGPUDevice(opts = {}) {
             setBindGroup() {},
             dispatchWorkgroups(x, y, z) {
               rec.dispatches.push([x, y, z]);
+            },
+            dispatchWorkgroupsIndirect(buf: any, offset: any) {
+              rec.dispatches.push(["indirect", buf.id, offset]);
             },
             end() {
               rec.ended = true;
@@ -257,9 +265,10 @@ test("Wave 2 global APIs register cleanly and WGSL shaders are structurally vali
     ["WGSL_GPU_SCENE_CULL_CS", gs.WGSL_GPU_SCENE_CULL_CS],
     ["WGSL_GPU_SCENE_HIZ_SEED_CS", gs.WGSL_GPU_SCENE_HIZ_SEED_CS],
     ["WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS", gs.WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS],
-    ["visRasterCore", vb.wgpuVisBufferRasterWGSL(false)],
-    ["visRasterPrimId", vb.wgpuVisBufferRasterWGSL(true)],
-    ["visShadeCS", vb.wgpuVisBufferShadeCS()],
+    ["visRasterLegacy", vb.wgpuVisBufferRasterWGSL("legacy")],
+    ["visRasterPacked", vb.wgpuVisBufferRasterWGSL("packed-lattice")],
+    ["visShadeLegacy", vb.wgpuVisBufferShadeCS("legacy")],
+    ["visShadePacked", vb.wgpuVisBufferShadeCS("packed-lattice")],
     ["WGSL_VSM_MARK_PAGES_CS", vsm.WGSL_VSM_MARK_PAGES_CS],
     ["WGSL_VSM_RASTER_WGSL", vsm.WGSL_VSM_RASTER_WGSL],
     ["WGSL_TAAU_REACTIVE_MASK_CS", taau.WGSL_TAAU_REACTIVE_MASK_CS],
@@ -276,13 +285,19 @@ test("Wave 2 global APIs register cleanly and WGSL shaders are structurally vali
     assertBalancedBraces(src, name);
   }
 
-  assert.match(vb.wgpuVisBufferRasterWGSL(true), /enable primitive_index;/);
-  assert.doesNotMatch(vb.wgpuVisBufferRasterWGSL(false), /primitive_index/);
-  assert.match(vb.wgpuVisBufferShadeCS(), /computeBarycentrics/);
+  // The repaired path needs no optional device feature: no primitive_index in any stage.
+  for (const src of [
+    vb.wgpuVisBufferRasterWGSL("legacy"), vb.wgpuVisBufferRasterWGSL("packed-lattice"),
+    vb.wgpuVisBufferShadeCS("legacy"), vb.wgpuVisBufferShadeCS("packed-lattice"), gs.WGSL_GPU_SCENE_CULL_CS,
+  ]) {
+    assert.doesNotMatch(src, /primitive_index/);
+  }
+  assert.match(vb.wgpuVisBufferShadeCS("legacy"), /computeBarycentrics/);
+  assert.match(vb.wgpuVisBufferRasterWGSL("packed-lattice"), /vertex_index/);
   assert.match(taau.WGSL_TAAU_ACCUMULATE_CS, /var<workgroup> tileYCoCg: array<vec4f, 100>/);
 });
 
-test("GPUScene + VisBuffer enforces <= 4 storage buffers per stage, executes 2-pass Hi-Z + drawIndexedIndirect", () => {
+test("GPUScene + VisBuffer enforces <= 5 storage buffers per stage, executes 2-pass Hi-Z with one drawIndirect per pass", () => {
   const { ctx, device, calls } = loadWave2Context();
   const gs = ctx.__gosx_scene3d_gpu_scene_wgpu_api;
   const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
@@ -290,7 +305,7 @@ test("GPUScene + VisBuffer enforces <= 4 storage buffers per stage, executes 2-p
   const neg = vb.negotiateSupport(device);
   assert.equal(neg.supported, true);
   assert.equal(neg.mode, "visbuffer");
-  assert.equal(neg.storageBufferSlotsUsed, 4);
+  assert.equal(neg.storageBufferSlotsUsed, 5);
 
   const ctrl = vb.createVisBufferController({ device });
   const vBytes = gs.packGPUVertexPool(
@@ -357,14 +372,14 @@ test("GPUScene + VisBuffer enforces <= 4 storage buffers per stage, executes 2-p
   });
   assert.equal(ok, true);
 
-  // Check every bind group layout uses <= 4 storage buffers!
+  // Check every bind group layout uses <= 5 storage buffers!
   for (const bgl of calls.bindGroupLayouts) {
     const storageEntries = bgl.desc.entries.filter(
       (e) => e.buffer && (e.buffer.type === "storage" || e.buffer.type === "read-only-storage")
     );
     assert.ok(
-      storageEntries.length <= 4,
-      `BGL ${bgl.desc.label} exceeded 4 storage buffers: ${storageEntries.length}`
+      storageEntries.length <= 5,
+      `BGL ${bgl.desc.label} exceeded 5 storage buffers: ${storageEntries.length}`
     );
   }
 
@@ -374,8 +389,8 @@ test("GPUScene + VisBuffer enforces <= 4 storage buffers per stage, executes 2-p
   assert.equal(calls.renderPasses[1].label, "gosx-visbuffer-raster-late");
   assert.equal(calls.renderPasses[1].passDesc.depthStencilAttachment.depthLoadOp, "load");
 
-  const indirectDraws = calls.draws.filter((d) => d.type === "drawIndexedIndirect");
-  assert.equal(indirectDraws.length, 4); // 2 clusters * 2 passes
+  const indirectDraws = calls.draws.filter((d) => d.type === "drawIndirect");
+  assert.equal(indirectDraws.length, 2); // one compacted draw per pass, whatever the cluster count
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-cull-early"));
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-hiz-seed"));
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-cull-late"));
@@ -391,7 +406,7 @@ test("GPUScene + VisBuffer enforces <= 4 storage buffers per stage, executes 2-p
 
   const st = ctrl.stats();
   assert.equal(st.renderedFrames, 1);
-  assert.equal(st.indirectCalls, 4);
+  assert.equal(st.indirectCalls, 2);
 
   ctrl.dispose();
   assert.equal(ctrl.isDisposed(), true);
@@ -399,14 +414,14 @@ test("GPUScene + VisBuffer enforces <= 4 storage buffers per stage, executes 2-p
 });
 
 test("VisBuffer WebGPU feature negotiation triggers clean zero-allocation forward-fallback", () => {
-  // Case 1: maxStorageBuffersPerShaderStage < 4
+  // Case 1: maxStorageBuffersPerShaderStage < 5
   {
     const { ctx, device, calls } = loadWave2Context({ maxStorageBuffersPerShaderStage: 3 });
     const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
     const neg = vb.negotiateSupport(device);
     assert.equal(neg.supported, false);
     assert.equal(neg.mode, "forward-fallback");
-    assert.equal(neg.reason, "maxStorageBuffersPerShaderStage<4");
+    assert.equal(neg.reason, "maxStorageBuffersPerShaderStage<5");
 
     let fallbackCalled = 0;
     const ctrl = vb.createVisBufferController({ device }, { onForwardFallback: () => { fallbackCalled++; return true; } });
@@ -417,22 +432,23 @@ test("VisBuffer WebGPU feature negotiation triggers clean zero-allocation forwar
     assert.equal(ctrl.stats().fallbackFrames, 1);
   }
 
-  // Case 2: maxStorageBuffersInVertexStage < 3
+  // Case 2: maxStorageBuffersInVertexStage < 5
   {
-    const { ctx, device } = loadWave2Context({ maxStorageBuffersInVertexStage: 2 });
+    const { ctx, device } = loadWave2Context({ maxStorageBuffersInVertexStage: 4 });
     const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
     const neg = vb.negotiateSupport(device);
     assert.equal(neg.supported, false);
     assert.equal(neg.mode, "forward-fallback");
-    assert.equal(neg.reason, "maxStorageBuffersInVertexStage<3");
+    assert.equal(neg.reason, "maxStorageBuffersInVertexStage<5");
   }
 
-  // Case 3: primitive-index negotiation
+  // Case 3: a core device with no optional feature is enough.
   {
-    const { ctx, device } = loadWave2Context({ features: ["indirect-first-instance"] });
+    const { ctx, device } = loadWave2Context({ features: [] });
     const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
-    assert.equal(vb.negotiateSupport(device, { requirePrimitiveIndex: true }).mode, "forward-fallback");
-    assert.equal(vb.negotiateSupport(device, { requirePrimitiveIndex: false }).mode, "visbuffer");
+    const neg = vb.negotiateSupport(device);
+    assert.equal(neg.mode, "visbuffer");
+    assert.equal(neg.indirectFirstInstance, false);
   }
 });
 

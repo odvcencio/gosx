@@ -40,6 +40,23 @@ type VisBufferConfig struct {
 	MeshletMaxVertices  int  `json:"meshletMaxVertices,omitempty"`
 	MeshletMaxTriangles int  `json:"meshletMaxTriangles,omitempty"`
 	ForwardFallback     bool `json:"forwardFallback,omitempty"`
+	// PackedAssetURL names a lattice-packed meshlet asset (assetpipe/meshlet
+	// PackedAsset.MarshalBinary output). The visibility buffer draws it at its own
+	// origin, picking each cluster's level of detail on the GPU. Empty keeps the
+	// scene's ordinary meshes as the only visibility-buffer input.
+	PackedAssetURL string `json:"packedAssetUrl,omitempty"`
+	// LODErrorPixels is the screen-space error budget in pixels for the packed
+	// asset. Zero means one pixel.
+	LODErrorPixels float64 `json:"lodErrorPixels,omitempty"`
+}
+
+// NeedsWebGPU reports whether c asks for a packed asset. Only the WebGPU
+// visibility buffer draws one: a WebGL2 mount draws the scene's ordinary meshes
+// and skips the asset. Pair the config with RequiredCapabilities set to
+// RequireWebGPU when the asset is essential, so the mount reports the missing
+// capability instead of drawing without it.
+func (c *VisBufferConfig) NeedsWebGPU() bool {
+	return c != nil && c.Enabled && c.PackedAssetURL != ""
 }
 
 // IsEnabled reports whether c explicitly opts into visibility-buffer rendering.
