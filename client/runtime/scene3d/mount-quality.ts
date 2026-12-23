@@ -44,7 +44,7 @@
     const rafNow = Number.isFinite(Number(frameNowMS)) ? Number(frameNowMS) : now;
     const cpuDurationMS = Math.max(0, now - sceneNumber(frameStart, now));
     const rafIntervalMS = sceneAdaptiveCadence(state, rafNow, cpuDurationMS);
-    state.frameCount += 1;
+    if (!sceneState._settling) state.frameCount += 1; // warm-up is for frames that count
     const timingStatus = sceneAdaptiveRendererTimingStatus(renderer);
     const rendererTimingLocked = Boolean(timingStatus && (timingStatus.available === true || timingStatus.active === true));
     let sample = state.rendererSample = sceneAdaptiveRendererSample(renderer, now, cpuDurationMS, state.gpuBudget === true); // the frame meter takes it (frame-owner.ts)
@@ -63,7 +63,7 @@
         cpuDurationMS,
       };
     }
-    if (state.resumePending || state.frameCount <= state.warmupFrames || !sample) {
+    if (sceneState._settling || state.resumePending || state.frameCount <= state.warmupFrames || !sample) {
       state.resumePending = false;
       applySceneAdaptiveQualityState(mount, state, now, false);
       return false;
