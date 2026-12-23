@@ -2734,7 +2734,7 @@
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
     const sceneLoadEnvironmentChunks = sceneEnvironmentChunkLoader(sceneState, mount, () => { if (!disposed) scheduleRender("lazy-chunks"); });
-    const sceneAskForStillFrames = sceneStillFrames(sceneState, () => !sceneAnimationState().wants, scheduleRender);
+    const sceneDrawnEffects = () => inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects, sceneAskForStillFrames = sceneStillFrames(sceneState, sceneDrawnEffects, () => !sceneAnimationState().wants, scheduleRender);
     const sceneLoadScreenFX = sceneScreenFXLoader(sceneState, () => renderer, () => {
       if (disposed) return;
       // Both use one context: disposing the old renderer later would cancel the new one's shader links.
@@ -3314,7 +3314,7 @@
         pose("instanced", sceneStateInstancedMeshesWithMaterials(sceneState)),
         pose("compute", qualityScaledComputeParticles),
         sceneState.waterSystems,
-        inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects,
+        sceneDrawnEffects(),
         sceneState.postFXMaxPixels,
         sceneBool(props && Object.prototype.hasOwnProperty.call(props, "showGrid") ? props.showGrid : (props && props.debugGrid), false),
         {
