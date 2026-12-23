@@ -102,12 +102,14 @@ func TestEveryJobCanFailTheRequiredCheck(t *testing.T) {
 var gateLines = map[string]map[string][]string{
 	"ci.yml": {
 		"release-gate":    {"make release-gate"},
-		"static-analysis": {`make test-static STATIC_BASE="${{ github.event.pull_request.base.sha }}"`},
+		"static-analysis": {`make test-static STATIC_BASE="${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"`},
 		"dependencies":    {"make test-deps DEPGATE_BASE='HEAD^1'"},
 		"api-gate":        {"make test-api"},
 		"commits-build":   {"make test-pr-gates", `make check-commits-build BASE="origin/$BASE_REF" HEAD="$HEAD_SHA"`},
 		"prove-fix":       {`go run ./scripts/provefix -event "$RUNNER_TEMP/pull_request.json" -base "origin/$BASE_REF" -head "$HEAD_SHA"`},
 		"go-tests":        {"make fmt-check", "make lint-deterministic", "make verify-danmuji", "make test-ci-partitions", "make test-unit"},
+		"go-tests-b":      {"make test-unit"},
+		"go-tests-c":      {"make test-unit"},
 	},
 	"pull-request.yml": {"description": {`go run ./scripts/prtext -event "$GITHUB_EVENT_PATH"`}},
 }
@@ -140,16 +142,20 @@ func wiringProblems(files map[string]string) []string {
 			continue
 		}
 		for _, job := range slices.Sorted(maps.Keys(w.Jobs)) {
-			for _, step := range w.Jobs[job].Steps {
+			// A failure that is allowed to pass cannot block a merge.
+			if on(w.Jobs[job].Continue) {
+				add("%s job %s must not use continue-on-error", name, job)
+			}
+			for i, step := range w.Jobs[job].Steps {
+				if on(step.Continue) {
+					add("%s job %s step %d must not use continue-on-error", name, job, i+1)
+				}
 				if untrustedInRun.MatchString(step.Run) {
 					add("%s job %s writes text from the pull request into a script; pass it through env", name, job)
 				}
 			}
 		}
 		for job, lines := range gateLines[name] {
-			if on(w.Jobs[job].Continue) {
-				add("%s job %s must not use continue-on-error", name, job)
-			}
 			for _, want := range lines {
 				found := false
 				for _, step := range w.Jobs[job].Steps {
@@ -158,10 +164,11 @@ func wiringProblems(files map[string]string) []string {
 							continue
 						}
 						found = true
-						if on(step.Continue) {
-							add("%s job %s: the step that runs `%s` must not use continue-on-error", name, job, want)
-						}
-						if step.If != "" && step.If != "github.event_name == 'pull_request'" {
+						allowed := step.If == "" ||
+							step.If == "github.event_name == 'pull_request'" ||
+							step.If == "${{ github.event_name == 'pull_request' }}" ||
+							(job == "commits-build" && want == "make test-pr-gates" && step.If == "github.event_name == 'pull_request' && needs.changes.outputs.pr_gates == 'true'")
+						if !allowed {
 							add("%s job %s: the step that runs `%s` must not have the condition %q", name, job, want, step.If)
 						}
 					}
@@ -171,25 +178,27 @@ func wiringProblems(files map[string]string) []string {
 				}
 			}
 		}
-		switch name {
-		case "pull-request.yml":
-			event := w.On["pull_request"]
-			var trigger struct {
-				Types       []string  `yaml:"types"`
-				Paths       yaml.Node `yaml:"paths"`
-				PathsIgnore yaml.Node `yaml:"paths-ignore"`
-				Branches    yaml.Node `yaml:"branches"`
-			}
-			if err := event.Decode(&trigger); err != nil || on(trigger.Paths) || on(trigger.PathsIgnore) || on(trigger.Branches) {
-				add("%s must run on every pull request, without a path or branch filter", name)
-			}
-			for _, kind := range []string{"opened", "synchronize", "reopened", "ready_for_review", "edited"} {
-				if !slices.Contains(trigger.Types, kind) {
-					add("%s must run when a pull request is %s", name, kind)
-				}
-			}
+		event := w.On["pull_request"]
+		var trigger struct {
+			Types          []string  `yaml:"types"`
+			Paths          yaml.Node `yaml:"paths"`
+			PathsIgnore    yaml.Node `yaml:"paths-ignore"`
+			Branches       yaml.Node `yaml:"branches"`
+			BranchesIgnore yaml.Node `yaml:"branches-ignore"`
+		}
+		if err := event.Decode(&trigger); err != nil || on(trigger.Paths) || on(trigger.PathsIgnore) || on(trigger.Branches) || on(trigger.BranchesIgnore) {
+			add("%s must run on every pull request, without a path or branch filter", name)
+		}
+		kinds := []string{"opened", "synchronize", "reopened", "ready_for_review"}
+		if name == "pull-request.yml" {
+			kinds = append(kinds, "edited") // the text is what it judges
 			if w.Jobs["description"].If != "" {
 				add("%s job description must not have a condition", name)
+			}
+		}
+		for _, kind := range kinds {
+			if !slices.Contains(trigger.Types, kind) {
+				add("%s must run when a pull request is %s", name, kind)
 			}
 		}
 	}
@@ -212,7 +221,7 @@ func TestPullRequestGatesInCI(t *testing.T) {
 	w := loadAggregate(t)
 	// Cheap gates have no condition, so drafts and pushes run them and a skip
 	// is never a pass.
-	for _, job := range []string{"static-analysis", "dependencies", "api-gate"} {
+	for _, job := range []string{"static-analysis", "dependencies", "api-gate", "go-tests", "go-tests-b", "go-tests-c"} {
 		if got := w.Jobs[job].If; got != "" {
 			t.Errorf("job %s must run on every event; it has if: %s", job, got)
 		}
@@ -220,6 +229,34 @@ func TestPullRequestGatesInCI(t *testing.T) {
 			if out, err := runAggregate(t, w, map[string]string{job: "skipped", "EVENT_NAME": event}); err == nil {
 				t.Errorf("test passes when %s is skipped on %s\n%s", job, event, out)
 			}
+		}
+	}
+	// Heavy lanes skip on pull requests for fast feedback, but must never skip
+	// on pushes to main.
+	for _, job := range []string{
+		"go-desktop-fuzz",
+		"desktop-macos",
+		"go-race-tests",
+		"go-cli-tests",
+		"go-cli-tests-b",
+		"go-cli-tests-c",
+		"wasm-tests",
+		"wire-gates",
+		"scene3d-v1-browser-renderer-proof",
+		"scene3d-v1-adapter-proof",
+		"browser-tests",
+		"browser-tests-b",
+		"browser-tests-c",
+	} {
+		const pushOnly = "${{ github.event_name != 'pull_request' }}"
+		if got := w.Jobs[job].If; got != pushOnly {
+			t.Errorf("job %s if = %q, want %q", job, got, pushOnly)
+		}
+		if out, err := runAggregate(t, w, map[string]string{job: "skipped", "EVENT_NAME": "pull_request"}); err != nil {
+			t.Errorf("test fails when push-only job %s is skipped on pull_request: %v\n%s", job, err, out)
+		}
+		if out, err := runAggregate(t, w, map[string]string{job: "skipped", "EVENT_NAME": "push"}); err == nil {
+			t.Errorf("test passes when push-only job %s is skipped on push\n%s", job, out)
 		}
 	}
 	// The gates that judge a pull request's commits run on every ready pull
@@ -252,7 +289,20 @@ func TestWiringProblemsAreSeen(t *testing.T) {
 		"job may fail":        {"ci.yml", "  api-gate:\n", "  api-gate:\n    continue-on-error: true\n"},
 		"partitions removed":  {"ci.yml", "make test-ci-partitions\n", "true\n"},
 		"gate tests removed":  {"ci.yml", "make test-pr-gates\n", "true\n"},
-		"base of the ratchet": {"ci.yml", `make test-static STATIC_BASE="${{ github.event.pull_request.base.sha }}"`, "make test-static"},
+		"base of the ratchet": {"ci.yml", `make test-static STATIC_BASE="${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"`, "make test-static"},
+		"other job may fail":  {"ci.yml", "  go-race-tests:\n", "  go-race-tests:\n    continue-on-error: true\n"},
+		"other step may fail": {"ci.yml", "        run: make test-race\n", "        continue-on-error: true\n        run: make test-race\n"},
+		"pr-gates on push":    {"ci.yml", "      - if: github.event_name == 'pull_request' && needs.changes.outputs.pr_gates == 'true'\n", "      - if: github.event_name == 'push'\n"},
+		"text step may fail":  {"pull-request.yml", "        run: go run ./scripts/prtext", "        continue-on-error: false\n        run: go run ./scripts/prtext"},
+		"wrapped push only":   {"ci.yml", api, "        if: ${{ github.event_name == 'push' }}\n" + api},
+		"ci paths filter":     {"ci.yml", "  pull_request:\n", "  pull_request:\n    paths: ['docs/**']\n"},
+		"ci paths ignored":    {"ci.yml", "  pull_request:\n", "  pull_request:\n    paths-ignore: ['docs/**']\n"},
+		"ci branch filter":    {"ci.yml", "  pull_request:\n", "  pull_request:\n    branches: [main]\n"},
+		"ci branches ignored": {"ci.yml", "  pull_request:\n", "  pull_request:\n    branches-ignore: [main]\n"},
+		"ci no run on open":   {"ci.yml", "[opened, ", "["},
+		"ci no run on push":   {"ci.yml", " synchronize,", ""},
+		"ci no run on reopen": {"ci.yml", " reopened,", ""},
+		"ci no run on ready":  {"ci.yml", ", ready_for_review]", "]"},
 		"title in a script":   {"pull-request.yml", `run: go run ./scripts/prtext`, `run: echo "${{ github.event.pull_request.title }}"; go run ./scripts/prtext`},
 		"description removed": {"pull-request.yml", "  description:\n", "  renamed:\n"},
 		"paths filter":        {"pull-request.yml", "  pull_request:\n", "  pull_request:\n    paths: ['docs/**']\n"},
@@ -267,6 +317,12 @@ func TestWiringProblemsAreSeen(t *testing.T) {
 		if len(wiringProblems(files)) == 0 {
 			t.Errorf("%s: the wiring check sees nothing wrong", name)
 		}
+	}
+	// The wrapped form of the one allowed condition means the same.
+	wrapped := maps.Clone(clean)
+	wrapped["ci.yml"] = strings.Replace(wrapped["ci.yml"], api, "        if: ${{ github.event_name == 'pull_request' }}\n"+api, 1)
+	if got := wiringProblems(wrapped); len(got) != 0 {
+		t.Errorf("a harmless condition is refused: %q", got)
 	}
 	files := maps.Clone(clean)
 	delete(files, "pull-request.yml")

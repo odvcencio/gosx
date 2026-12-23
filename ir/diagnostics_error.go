@@ -40,3 +40,6 @@ func NewDiagnosticsError(phase string, diagnostics []Diagnostic) error {
 		Diagnostics: cloned,
 	}
 }
+
+// PublicMessage is what a visitor may see: diagnostics name source files.
+func (e *DiagnosticsError) PublicMessage() string { return "The server could not finish this section." }

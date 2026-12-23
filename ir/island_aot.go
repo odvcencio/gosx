@@ -23,6 +23,18 @@ func LowerIslandAOT(src *Program, index int) (aot.Unit, error) {
 // LowerIslandAOTWithProfile lowers component index using the requested AOT
 // profile (ScalarDOMV1 WASM or ESModuleV1 JS).
 func LowerIslandAOTWithProfile(src *Program, index int, profile aot.Profile) (aot.Unit, error) {
+	unit, err := proveIslandAOT(src, index, profile)
+	if err != nil {
+		return aot.Unit{}, err
+	}
+	// Nothing is admitted that the VM lowering refuses.
+	if _, err := LowerIsland(src, index); err != nil {
+		return aot.Unit{}, aotSourceError(src.Components[index], "source_graph", err.Error())
+	}
+	return unit, nil
+}
+
+func proveIslandAOT(src *Program, index int, profile aot.Profile) (aot.Unit, error) {
 	if src == nil || index < 0 || index >= len(src.Components) {
 		return aot.Unit{}, fmt.Errorf("invalid island component index")
 	}
@@ -48,7 +60,7 @@ func LowerIslandAOTWithProfile(src *Program, index int, profile aot.Profile) (ao
 	if err != nil {
 		return aot.Unit{}, aotSourceError(comp, "source_graph", err.Error())
 	}
-	graph, err := LowerIsland(src, index)
+	graph, err := lowerIsland(src, index, nil, false)
 	if err != nil {
 		return aot.Unit{}, aotSourceError(comp, "source_graph", err.Error())
 	}
@@ -81,7 +93,7 @@ func LowerIslandAOTWithProfile(src *Program, index int, profile aot.Profile) (ao
 	if err := evidence.validateSourceRoots(src, names); err != nil {
 		return aot.Unit{}, aotSourceError(comp, "source_type", err.Error())
 	}
-	p, err := lowerIslandWithEvidence(src, index, evidence.pair)
+	p, err := lowerIsland(src, index, evidence.pair, false)
 	if err != nil {
 		if aotHasIntegerDivMod(graph) && strings.Contains(err.Error(), "unsupported_operation") {
 			return lowerIslandScalarFallbackAOT(graph, identity, comp, checked, evidence.stateKinds)
@@ -513,7 +525,7 @@ func lowerIslandScalarFallbackAOT(p *program.Program, identity string, comp Comp
 
 func lowerIslandESModuleAOT(src *Program, index int, identity string) (aot.Unit, error) {
 	comp := src.Components[index]
-	p, err := LowerIsland(src, index)
+	p, err := lowerIsland(src, index, nil, false)
 	if err != nil {
 		return aot.Unit{}, aotSourceError(comp, "source_graph", err.Error())
 	}
