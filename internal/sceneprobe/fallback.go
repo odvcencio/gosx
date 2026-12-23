@@ -53,6 +53,7 @@ type legacyChunkProbe struct {
 		Particles []struct {
 			Compute bool `json:"compute"`
 		} `json:"particles"`
+		Materials []struct{ Instances float64 } `json:"materials"`
 	} `json:"shaderWarmup"`
 }
 
@@ -72,6 +73,11 @@ func (p *legacyChunkProbe) needsComputeChunk() bool {
 		return true
 	}
 	if p.ShaderWarmup != nil {
+		for _, material := range p.ShaderWarmup.Materials {
+			if material.Instances >= warmupCullMinInstances {
+				return true
+			}
+		}
 		for _, particle := range p.ShaderWarmup.Particles {
 			if particle.Compute {
 				return true

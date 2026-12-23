@@ -4380,7 +4380,7 @@
 
     return {
       preparePrograms: function(effects: any) {
-        blitProg = scenePBRPreparePostPrograms(gl, effects, programs, customPostPrograms, customPostCompileFailed, blitProg);
+        blitProg = scenePBRPreparePostPrograms(gl, effects, programs, customPostPrograms, customPostCompileFailed, blitProg); sceneWebGLWarmPost(gl, effects, programs, depthFx);
       },
       // Prepare the offscreen FBO for the main scene render. Takes the canvas
       // backing-store dimensions and the postfx maxPixels cap from the bundle.
@@ -6878,7 +6878,7 @@
     var frameLinear = false;
     const programPreparation: ScenePBRPreparationHooks = { ensureSelenaProgram, ensureSelenaSurface: (m: any, s: any) => sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, m, s),
       ensureSkinnedProgram, ensureCustomProgram, ensureInstancedProgram, ensurePointsAuthoredGLProgram, ensurePointsProgram, skyResources,
-      textureCache: null, placeholder: null, resolveUniform: selenaUniformValue, postProcessor: null };
+      textureCache: null, placeholder: null, resolveUniform: selenaUniformValue, postProcessor: null, ensureDetail: selectDetailLobeProgram, ensureInstancedDetail: selectInstancedDetailLobeProgram, ensureSoftParticles: () => softParticles.prepare(), ensureShadow: (m: any, kind: string) => { if (kind === "instanced") rigidShadowProgram ||= createSceneShadowProgram(gl, true, false); sceneWebGLWarmShadow(gl, shadowState, m, kind); } };
 
     // Per-frame shadow state, shared between render() and drawPBRObjectList().
     // Light matrices now live on the per-cascade objects in shadowSlots[s];
@@ -7722,7 +7722,7 @@
     function pbrDetailLobeProgram(mat: any, kind: string, builder: () => any) {
       const hasLobes = sceneWebGLMaterialHasPBRLobeMaps(mat);
       if (!hasLobes && !(mat && mat.detail)) return null;
-      if (!hasLobes) return sceneWebGLDetailProgram(gl, detailResources, kind);
+      if (!hasLobes) return sceneWebGLDetailProgram(gl, detailResources, kind); sceneWebGLPBRLobeBakeResources(gl, lobeResources);
       const prog = sceneWebGLPBRLobeProgram(gl, lobeResources, (mat && mat.detail ? "detail:" : "") + kind, builder);
       if (prog && mat && mat.detail && !prog._detailUniformsBound) {
         prog._detailUniformsBound = true;
@@ -7992,8 +7992,8 @@
       detailEnabled = frameMeta?.detailEnabled !== false;
       sceneWebGLPrepareDetailFrame(gl, detailResources, bundle.materials, textureCache);
 
-      programPreparation.textureCache = textureCache; programPreparation.placeholder = selenaPlaceholderTexture;
-      scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(bundle, frameMeta, canvas.parentNode), programPreparation); if (frameMeta?.warmup) scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(frameMeta.warmup, frameMeta, canvas.parentNode), programPreparation);
+      programPreparation.textureCache = textureCache; programPreparation.placeholder = selenaPlaceholderTexture; window.__gosx_scene3d_pipeline_idb_cache_api?.watchGL?.(gl, bundle.environment?.pipelineIDBCache);
+      scenePBRPrepareBundlePrograms(gl, scenePBRPreparationBundle(bundle, frameMeta, canvas.parentNode), programPreparation); if (frameMeta?.warmup && (frameMeta.warmup.taken = true)) sceneWebGLPrepareWarmup(gl, scenePBRPreparationBundle(Object.assign({}, frameMeta.warmup, { postEffects: sceneWebGLWarmupEffects(frameMeta.warmup.postEffects || [], bundle.environment, frameMeta) }), frameMeta, canvas.parentNode), programPreparation);
       postProcessor = programPreparation.postProcessor;
       if (!scenePBRFrameProgramsReady(gl, program)) return "pending";
       frameInput.preparedScene = preparedScene; frameInput.views = views;
@@ -9862,7 +9862,7 @@
         textureCacheEntries: textureCache.size, loadedTextures, failedTextures,
         ibl: Object.assign({ requested: false, active: false, state: "not-requested", reason: "", radianceMipLevels: 0 }, uniforms._gosxIBLDiagnostics || {}),
         textureVariantContext: { backend: textureVariantContext.backend, uploadReady: textureVariantContext.uploadReady, tokens: textureVariantContext.tokens.slice() },
-        retainedGeometry: webGLRetainedMeshBufferStats(),
+        retainedGeometry: webGLRetainedMeshBufferStats(), selenaSurfaceStats: sceneWebGLSelenaSurfaceStats(selenaSurfacePrograms),
         postProcessing: postProcessor?.diagnostics?.() || { linearSceneInput: true, hdrIntermediate: false, intermediateFormat: "unallocated", degraded: false, degradationReason: "" },
       };
     }

@@ -90,6 +90,7 @@ func specs() []Spec {
 				"../runtime/scene3d/webgl.ts",
 				"../runtime/scene3d/webgl-ocean-host.ts",
 				"../runtime/scene3d/webgl-volumetric-fog.ts",
+				"../runtime/scene3d/webgl-warmup.ts",
 				"../runtime/scene3d/webgl-atmosphere.ts",
 				"../runtime/scene3d/webgl-specular-bloom.ts",
 				"../runtime/scene3d/webgl-bloom.ts",

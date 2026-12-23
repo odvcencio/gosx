@@ -395,13 +395,13 @@
       for (const n of ["blit", "present"]) getPipeline(n, WGSL_POST_BLIT_FRAGMENT, pb);
       // Tone mapping (also the AgX atmosphere pass) is part of the picture, so
       // the first frame waits for it; every other effect may arrive later.
-      for (var effect of effects) wgpuDeferPipelines(device.__gosxPipelineGuard, effect.kind === SCENE_POST_TONE_MAPPING || (effect.kind === "atmosphere" && effect.agx) ? "" : effect.kind === "taa" ? "fxaa" : effect.kind, () => prepareEffect(effect, pb, pp, sl));
+      for (var effect of effects) wgpuDeferPipelines(device.__gosxPipelineGuard, effect.kind === SCENE_POST_TONE_MAPPING || (effect.kind === "atmosphere" && effect.agx) ? "" : effect.kind === "taa" ? "fxaa" : effect.kind, () => prepareEffect(effect, pb, pp, sl, wgpuNeedsDepthResolve(effects, samples) ? 1 : samples));
     }
-    function prepareEffect(effect: any, pb: any, pp: any, sl: any) {
+    function prepareEffect(effect: any, pb: any, pp: any, sl: any, depthSamples: number) { for (var fx of [window.__gosx_scene3d_smaa_api, window.__gosx_scene3d_depthfx_api]) fx?.prepare?.(depthFx, effect, [targetFormat, presentationFormat]);
         if (wgpuIsVolumetricEffect(effect)) volumetricsPost.prepare(targetFormat);
         // Built here so that a pass still compiling sits the frame out.
         if (effect.kind === "gtao" || effect.kind === SCENE_POST_SSAO) gtaoPost?.prepare?.(); else if (effect.kind === "ssr") ssrPost?.prepare?.();
-        if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat);
+        if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat); if (effect.kind === "atmosphere") atmospherePost.prepare?.(effect, depthSamples);
         if (effect.kind === SCENE_POST_BLOOM) {
           if (effect.mode === "mip") mipBloom.preparePipelines();
           else { getPipeline("bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, builtinSelenaPost.layout(false)); getPipeline("blur", postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT, pp); getPipeline("bloomComposite", WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, getBloomCompositeLayout()); }

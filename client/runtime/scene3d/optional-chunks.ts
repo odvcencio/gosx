@@ -302,9 +302,10 @@ function sceneGetLazyChunkTelemetry(): { dedupHits: number; entries: Record<stri
 
 // sceneShaderWarmupSpec is the scene's warm-up declaration. Props carry it flat
 // (Props.shaderWarmup) or nested under the scene (props.scene.shaderWarmup); chunk
-// selection, compute loading and frame dispatch all read it here.
+// selection, compute loading and frame dispatch all read it here. Props.pipelineWarmup
+// alone needs the same chunk.
 function sceneShaderWarmupSpec(props: any): any {
-  return (props && (props.shaderWarmup || (props.scene && props.scene.shaderWarmup))) || null;
+  return (props && (props.shaderWarmup || props.scene?.shaderWarmup || props.pipelineWarmup || props.scene?.pipelineWarmup)) || null;
 }
 
 // sceneShaderWarmupFrame returns this frame's warm-up bundle, or null. The

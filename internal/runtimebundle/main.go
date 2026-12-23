@@ -221,6 +221,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
 			sourceFile("bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts"),
 			sourceFile("../runtime/scene3d/webgl-volumetric-fog.ts"),
+			sourceFile("../runtime/scene3d/webgl-warmup.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgl-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgl-bloom.ts"),
@@ -1411,6 +1412,8 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 // glslPackedChunks and wgslPackedChunks name the chunks whose built-in shaders
 // ship shortened. The other chunks ship shader text as authored.
 var glslPackedChunks = map[string]bool{
+	// bootstrap.js carries the shaders of both backends.
+	"bootstrap.js":                              true,
 	"bootstrap-feature-scene3d-webgl.js":        true,
 	"bootstrap-feature-scene3d-postfx-webgl.js": true,
 	"bootstrap-feature-scene3d-screen-fx.js":    true,
@@ -1418,9 +1421,12 @@ var glslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-terrain.js":      true,
 	"bootstrap-feature-scene3d-shadows.js":      true,
 	"bootstrap-feature-scene3d-webgl-ocean.js":  true,
+	// Its passes draw on both backends.
+	"bootstrap-feature-scene3d-depthfx.js": true,
 }
 
 var wgslPackedChunks = map[string]bool{
+	"bootstrap.js":                                  true,
 	"bootstrap-feature-scene3d-webgpu.js":           true,
 	"bootstrap-feature-scene3d-webgpu-water.js":     true,
 	"bootstrap-feature-scene3d-webgpu-post.js":      true,
@@ -1451,10 +1457,10 @@ var wgslPackedChunks = map[string]bool{
 // TestPackedShadersKeepPatchTargets checks that.
 func packChunkShaders(chunk, code string) string {
 	if glslPackedChunks[chunk] {
-		return packBuiltinGLSL(code)
+		code = packBuiltinGLSL(code)
 	}
 	if wgslPackedChunks[chunk] {
-		return packBuiltinWGSL(code)
+		code = packBuiltinWGSL(code)
 	}
 	return code
 }

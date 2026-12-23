@@ -526,13 +526,13 @@ function createSceneAtmospherePostWebGPU(host: any) {
    if(composite)entries.push({binding:4,visibility:F,texture:{sampleType:"float"}});
    const result=device.createBindGroupLayout({entries});layouts.set(key,result);return result;
  }
+ function variant(effect: any,samples: number,rayOnly: any) {
+   const depth=rayOnly || effect.haze,depthSamples=depth?samples:1,key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+depthSamples,bgl=layout(key,depth,depthSamples,!rayOnly && effect.rays);
+   return {key,depth,bgl,pipeline:host.getPipeline(key,wgslCache[key]||(wgslCache[key]=sceneAtmospherePostWGSL(effect,depthSamples,rayOnly)),bgl)};
+ }
  function pass(args: any,effect: any,target: any,rayOnly: any) {
-   // A resolved depth view is single-sampled even when the frame rendered
-   // MSAA; derive the depth sample count from the view actually bound.
-   const depth=rayOnly || effect.haze,depthSamples=depth?(args.context.depthResolved?1:args.context.samples):1;
-   const key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+depthSamples;
-   const bgl=layout(key,depth,depthSamples,!rayOnly && effect.rays);
-   const pipeline=host.getPipeline(key,wgslCache[key]||(wgslCache[key]=sceneAtmospherePostWGSL(effect,depthSamples,rayOnly)),bgl);
+   // A resolved depth view is single-sampled even when the frame rendered MSAA.
+   const {key,depth,bgl,pipeline}=variant(effect,args.context.depthResolved?1:args.context.samples,rayOnly);
    const buffer=host.getParamBuffer(key,256);device.queue.writeBuffer(buffer,0,data);
    const entries: any[]=[{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
    if(depth)entries.push({binding:3,resource:args.context.depthView});
@@ -540,7 +540,7 @@ function createSceneAtmospherePostWebGPU(host: any) {
    const g=typeof wgpuCachedBindGroup==="function"?wgpuCachedBindGroup(device,bgCache,key,bgl,entries):device.createBindGroup({layout:bgl,entries});
    host.fullscreenPass(args.encoder,pipeline,g,target);
  }
- return {begin:function(effects: any){if(!effects.some((e: any)=>e.rays))release();},
+ return {begin:function(effects: any){if(!effects.some((e: any)=>e.rays))release();}, prepare:function(effect: any,samples: number){if(effect.rays)variant({rays:effect.rays},samples,true);variant(effect,samples,false);},
    apply:function(args: any){
      sceneAtmospherePostUniforms(args.effect,args.context,true,data);
      if(args.effect.rays){

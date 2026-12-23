@@ -464,10 +464,10 @@ const SCENE_WEBGL_MOTION_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0,
 // records of last frame's model matrix and joint palette. helpers comes from
 // the PBR renderer: { attribute, data, indices } bind an object's cached
 // direct streams and authored indices.
-function createSceneWebGLMotionVectors(gl: any) {
+function createSceneWebGLMotionVectors(gl: any, programs?: any) {
   var water = new Float32Array(20);
   var canDraw = Boolean(gl.getExtension("EXT_color_buffer_float"));
-  var st: any = { gl: gl, records: new Map(), instanced: new Map(), maskDrawn: false, track: false, untracked: 0, instancedVelocityDraws: 0, instancedMaskDraws: 0, lastHelpers: null, programs: {}, target: null, vao: null, width: 0, height: 0, frame: 0, active: false,
+  var st: any = { gl: gl, records: new Map(), instanced: new Map(), maskDrawn: false, track: false, untracked: 0, instancedVelocityDraws: 0, instancedMaskDraws: 0, lastHelpers: null, programs: programs || {}, target: null, vao: null, width: 0, height: 0, frame: 0, active: false,
     current: new Float32Array(16), previous: new Float32Array(16), currentVP: new Float32Array(16), previousVP: new Float32Array(16),
     water: water, ocean: water.subarray(0, 4), pools: water.subarray(4, 20) };
   return {

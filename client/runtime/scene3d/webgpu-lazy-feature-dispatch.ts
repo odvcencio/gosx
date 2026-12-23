@@ -1,22 +1,43 @@
 // Thin WebGPU frame hooks for opt-in Lazy passes.
 function wgpuLazyFlag(val: any): boolean { return val === true || Boolean(val && typeof val === "object" && val.enabled === true); }
 function wgpuLazyGlobal(name: string): any { return typeof window !== "undefined" ? (window as any)["__gosx_scene3d_" + name] : null; }
-function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
+// The passes that draw a warm-up batch's listed effects, with the tone curve
+// that a chain without one gets. Null while the file that draws them loads.
+function wgpuWarmupEffects(s: any, warmup: any, env: any): any[] | null {
+  const fuse = (window as any).__gosx_scene3d_api?.sceneAtmosphereEffects;
+  const effects = fuse ? fuse(warmup.postEffects || [], env) : warmup.postEffects || [];
+  if (!effects.length) return effects;
+  if (s.postProcessor || wgpuPostChainReady()) return sceneTransmissionEffects(effects, env);
+  if (s.postChainMissing) return [];
+  sceneWebGPURequestLeaf(s, "webgpu-post", () => { s.postChainMissing = true; });
+  return null;
+}
+
+// Prepares a warm-up batch for the target the scene draws into now and, when a
+// listed effect brings another, for that one too.
+function wgpuPrepareWarmupSets(s: any, device: any, warmup: any, live: any, effects: any[], post: boolean, wfx: any[]): void {
+  const specular = sceneSpecularBloomRequested(wfx), moves = wfx.length > 0 && (!post || (specular && !s.pipeState.selectiveBloom));
+  for (const moved of moves ? [false, true] : [false]) {
+    if (moved) Object.assign(s.pipeState, { targetFormat: "rgba16float", selectiveBloom: specular });
+    const chain = post || moved;
+    for (const set of wgpuWarmupSets(s, live, warmup, moved)) prepareBundleSet(s, device, set, set.prepared, chain && wfx.length ? wfx : effects, chain);
+    wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx);
+  }
+}
+
+function wgpuLazyWarmIDB(s: any, env: any): void {
   const setting = env.pipelineIDBCache;
   if (s._gosxLazyIDBWarmed || !wgpuLazyFlag(setting)) return;
   const api = wgpuLazyGlobal("pipeline_idb_cache_api");
   if (!api || typeof api.warmFromCache !== "function") return;
   s._gosxLazyIDBWarmed = true;
   const configured = setting && typeof setting === "object" ? setting : {};
-  const descriptors = Array.isArray(manifest) ? manifest : Array.isArray(configured.manifest) ? configured.manifest : [];
-  const defKey = "gosx-scene3d-default";
-  const cacheKey = typeof configured.cacheKey === "string" && configured.cacheKey.trim()
-    ? configured.cacheKey
-    : descriptors.length > 0 ? undefined : defKey;
-  const needsKey = typeof api.prewarmKey === "function" && !cacheKey;
+  // Each page stores its own set, so one does not replace another's.
+  const path = typeof location === "object" && location.pathname.length > 1 ? location.pathname : "";
+  const cacheKey = String(configured.cacheKey || "").trim() || "gosx-scene3d-default" + path;
   const publish = (result: any) => {
     const telemetry = {
-      key: result?.key || cacheKey || defKey,
+      key: result?.key || cacheKey,
       hit: result?.manifestHit === true || result?.cacheHit === true,
       miss: result?.manifestMiss === true || result?.found === false,
       warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
@@ -27,17 +48,11 @@ function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
     }
   };
   const fail = () => {
-    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey || defKey, hit: false, miss: true, warmed: 0, backend: "error" };
+    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey, hit: false, miss: true, warmed: 0, backend: "error" };
   };
   try {
-    if (needsKey) {
-      Promise.resolve(api.prewarmKey(cacheKey, descriptors, configured.adapterTag))
-        .then((key: string) => api.warmFromCache(s.device, key, { owner: s }))
-        .then(publish)
-        .catch(fail);
-      return;
-    }
-    api.warmFromCache(s.device, cacheKey || defKey, { owner: s })
+    const cache = api.watch?.(s.rawDevice, configured, cacheKey);
+    api.warmFromCache(s.device, cacheKey, { owner: s, cache })
       .then(publish)
       .catch(fail);
   } catch (_error) {
@@ -205,7 +220,7 @@ function wgpuLazyWaterWakes(s: any, encoder: any, bundle: any, time: number, del
 function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   const env = bundle && bundle.environment;
   if (!s || !s.device || !env) return null;
-  wgpuLazyWarmIDB(s, env, frame?.pipelineManifest || bundle?.pipelineWarmupManifest || env?.pipelineIDBCache?.manifest || s._gosxPipelineManifestForWarmup); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
+  wgpuLazyWarmIDB(s, env); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
   if (s._gosxElioVFX && !wgpuLazyFlag(env.elioVFX)) { s._gosxElioVFX = false; wgpuLazyGlobal("elio_vfx_api")?.disposeDevice?.(s); } // turned off
   for (const [k, g, m] of [["studioIBL", "studio_ibl", "StudioIBL"], ["planarReflector", "planar_reflector", "PlanarReflector"], ["gpuDriven", "gpu_driven", "GPUDriven"], ["foliage", "foliage", "Foliage"]]) // simulations run before what reads them is drawn
     if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["render" + m + "Frame"]?.(wgpuLazyFeatureCtx(s, k, frame, wgpuLazyCtx(s, encoder, env, frame, null)));

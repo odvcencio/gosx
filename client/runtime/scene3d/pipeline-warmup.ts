@@ -8,6 +8,9 @@
 // through createRenderPipelineAsync, and the frame waits while any program is
 // pending. A first use after boot then finds its program in the cache.
 //
+// Props.pipelineWarmup lists raw renderer pipelines. They travel with the last
+// batch, and each backend compiles the entries written in its shader language.
+//
 // Progress is published on the mount for loading screens and game/boot:
 // data-gosx-scene3d-shaders (compiling | ready), -shaders-done, -shaders-total,
 // and the "gosx:scene3d:shader-progress" event with {done, total, failed, ready}.
@@ -66,7 +69,7 @@ function sceneShaderWarmupBundle(spec: any, sceneObjectMaterialProfile: any): an
     const castShadow = entry.castShadow === true;
     if (castShadow) bundle.lights = [{ kind: "directional", castShadow: true }];
     if (entry.instances > 0) {
-      bundle.instancedMeshes.push({ id: source.id, kind: "box", materialIndex, renderPass, castShadow, count: Math.floor(entry.instances) });
+      bundle.instancedMeshes.push({ id: source.id, kind: "box", materialIndex, renderPass, castShadow, count: Math.floor(entry.instances), doubleSided: entry.doubleSided === true });
       return;
     }
     const skinned = entry.skinned === true;
@@ -80,6 +83,8 @@ function sceneShaderWarmupBundle(spec: any, sceneObjectMaterialProfile: any): an
     bundle.meshObjects.push(record);
     passes[scenePBRObjectRenderPass(record, material)].push(record);
   });
+  // A backend takes the entries out of the list, so each compiles once.
+  bundle.pipelines = Array.isArray(spec && spec.pipelines) ? spec.pipelines.slice() : [];
   // WebGPU prepares from precomputed passes; the hash keys its variant cache.
   bundle.prepared = { pbrPasses: passes, pipelineVariantHash: "warmup:" + entries.length + ":" + bundle.postEffects.length + ":" + bundle.warmupParticles.length };
   return bundle;
@@ -111,8 +116,9 @@ function sceneShaderWarmupCounts(renderer: any): any {
 // A replacement renderer (WebGPU device loss, WebGL fallback) restarts the
 // warm-up.
 function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: any): any {
-  const spec = props && (props.shaderWarmup || (props.scene && props.scene.shaderWarmup));
-  if (!spec || !mount || !renderer) return null;
+  const pipelines = props && (props.pipelineWarmup || props.scene?.pipelineWarmup);
+  let spec = props && (props.shaderWarmup || (props.scene && props.scene.shaderWarmup));
+  if (!(spec || pipelines) || !mount || !renderer) return null;
   let state = sceneShaderWarmups.get(mount);
   if (!state || state.renderer !== renderer) {
     if (state && state.readyHandler && typeof state.mount.removeEventListener === "function") {
@@ -120,13 +126,15 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
     }
     state = {
       renderer, phase: "compiling", published: "", backend: String(renderer.kind || ""),
-      source: spec, plan: sceneShaderWarmupPlan(spec), cursor: 0, budget: sceneShaderWarmupBudget(spec),
+      source: (spec = Object.assign({}, spec, { pipelines })), plan: sceneShaderWarmupPlan(spec), cursor: 0, budget: sceneShaderWarmupBudget(spec),
       currentBundle: null, currentBatchSize: 0, mount, started: Date.now(),
     };
     sceneShaderWarmups.set(mount, state);
     if (typeof mount.addEventListener === "function") {
       state.readyHandler = function() {
-        if (sceneShaderWarmups.get(mount) !== state || state.phase === "ready" || !state.currentBundle) return;
+        // A chunk that finished loading raises this event too: a batch no
+        // renderer has taken is not done.
+        if (sceneShaderWarmups.get(mount) !== state || state.phase === "ready" || !state.currentBundle?.taken) return;
         state.cursor += state.currentBatchSize;
         state.currentBatchSize = 0;
         state.currentBundle = null;
@@ -146,12 +154,15 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
       materials: state.plan.slice(state.cursor, end),
       postEffects: isFinal ? state.source.postEffects : [],
       particles: isFinal ? state.source.particles : [],
+      pipelines: isFinal ? state.source.pipelines : [],
     });
     state.currentBatchSize = end - state.cursor;
     state.currentBundle = sceneShaderWarmupBundle(batchSpec, profile);
     // Two batches of one size must not share a variant key.
     state.currentBundle.prepared.pipelineVariantHash += ":" + state.cursor;
     state.currentBundle.warmupState = state;
+    // WebGPU lays every draw out for the richest listed material.
+    state.currentBundle.listedMaterials = state.plan.map((entry: any) => profile(entry.material || {}));
   }
   sceneShaderWarmupPublish(mount, state, sceneShaderWarmupCounts(renderer));
   sceneShaderWarmupPoll(state);
@@ -166,7 +177,7 @@ function sceneShaderWarmupFinish(meta: any, outcome: any): any {
   const state = meta && meta.warmup && meta.warmup.warmupState;
   if (!state || state.phase === "ready") return outcome;
   const counts = sceneShaderWarmupCounts(state.renderer);
-  if (outcome === "submitted" && !counts.pending) {
+  if (outcome === "submitted" && !counts.pending && state.currentBundle?.taken !== false) {
     state.cursor += state.currentBatchSize;
     state.currentBatchSize = 0;
     state.currentBundle = null;
@@ -210,5 +221,48 @@ function sceneShaderWarmupPoll(state: any) {
   });
 }
 
-(window as any).__gosx_scene3d_warmup_api = { frame: sceneShaderWarmupStep, settle: sceneShaderWarmupFinish };
+// sceneWarmupPipelines compiles the WebGPU entries of Props.pipelineWarmup. An
+// entry names its WGSL (wgsl, or one source per stage in wgslSources) and the
+// pipeline descriptor without modules; the layout defaults to "auto". A failed
+// entry is reported and leaves the scene's own pipelines alone.
+function sceneWarmupPipelines(device: any, list: any[]) {
+  const guard = device.__gosxPipelineGuard;
+  const warn = function(entry: any, reason: any) {
+    console.warn("[gosx] PipelineWarmup entry " + JSON.stringify(entry.label || "") + ": " + (reason && reason.message || reason));
+  };
+  for (const entry of list ? list.splice(0) : []) {
+    if (!entry) continue;
+    if (entry.vertexGLSL || entry.fragmentGLSL) { // a WebGL2 entry
+      if (!(entry.vertexGLSL && entry.fragmentGLSL)) warn(entry, "needs both vertexGLSL and fragmentGLSL");
+      continue;
+    }
+    const sources = entry.wgslSources || {}, desc = entry.descriptor || {};
+    const compute = entry.kind === "compute-pipeline" || Boolean(desc.compute);
+    const stage = function(name: string) {
+      const code = sources[name] || entry.wgsl;
+      if (!code) throw new Error("no WGSL for the " + name + " stage");
+      return Object.assign({}, desc[name], { module: device.createShaderModule({ label: entry.label, code }) });
+    };
+    try {
+      if (entry.kind === "shader-module") { device.createShaderModule({ label: entry.label, code: entry.wgsl }); continue; }
+      const descriptor: any = Object.assign({}, desc, { label: entry.label, layout: desc.layout || "auto" });
+      if (compute) descriptor.compute = stage("compute");
+      else {
+        descriptor.vertex = stage("vertex");
+        if (desc.fragment) descriptor.fragment = stage("fragment");
+      }
+      if (guard) { guard.pending++; guard.created++; }
+      const done = function() { if (guard && --guard.pending === guard.deferredCount) guard.changed(); };
+      device[compute ? "createComputePipelineAsync" : "createRenderPipelineAsync"](descriptor).then(function(pipeline: any) {
+        // Held for the renderer's lifetime: the browser shares a live pipeline with an equal later request.
+        if (guard) (guard.warmed || (guard.warmed = [])).push(pipeline);
+        done();
+      }, function(error: any) { warn(entry, error); done(); });
+    } catch (error) {
+      warn(entry, error);
+    }
+  }
+}
+
+(window as any).__gosx_scene3d_warmup_api = { frame: sceneShaderWarmupStep, settle: sceneShaderWarmupFinish, pipelines: sceneWarmupPipelines };
 })();
