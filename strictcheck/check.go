@@ -168,6 +168,21 @@ func checkPackage(ctx context.Context, pkg *transpile.ParsedPackage, opts Option
 // extra lint (Options.ExtraLints) runs inside this function; see
 // checkPackage for why that ordering matters.
 func runBuiltinChecks(ctx context.Context, pkg *transpile.ParsedPackage, opts Options, root string) error {
+	// A refused legacy body must not hide what the other stages find in this
+	// or a neighbouring file, so its error joins theirs.
+	legacyErr := validateLegacyComponentBodies(pkg.Files())
+	err := runPackageChecks(ctx, pkg, opts, root)
+	switch {
+	case legacyErr == nil:
+		return err
+	case err == nil:
+		return legacyErr
+	default:
+		return errors.Join(legacyErr, err)
+	}
+}
+
+func runPackageChecks(ctx context.Context, pkg *transpile.ParsedPackage, opts Options, root string) error {
 	files := pkg.Files()
 	if err := validateStrictRenderEntries(files); err != nil {
 		return err

@@ -46,10 +46,5 @@ func lowerTernaryExprSource(src string) (fileExprFunc, bool) {
 	if cond == nil || cons == nil || alt == nil {
 		return nil, false
 	}
-	return func(env fileRenderEnv) any {
-		if truthy(cond(env)) {
-			return cons(env)
-		}
-		return alt(env)
-	}, true
+	return lowerFileTernary(deciding(cond, isCallSource(condSrc)), cons, alt), true
 }

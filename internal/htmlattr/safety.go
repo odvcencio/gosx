@@ -135,3 +135,12 @@ func IconDataURL(value string) bool {
 	}
 	return false
 }
+
+// EngineInMarkup is the mount attribute by which the page renderer tells the
+// island renderer that an engine is a tag of the page. Such an engine is sent
+// only with its own markup. No authored attribute name holds a space.
+const EngineInMarkup = "gosx: in markup"
+
+// EngineMark opens the comment that stands for an engine without an element,
+// such as a worker. The engine's position in the manifest and "-->" follow.
+const EngineMark = "<!--gosx-engine "
