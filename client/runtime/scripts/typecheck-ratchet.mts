@@ -20,6 +20,17 @@
 // rises. Narrowing a shared declaration can move errors from one file to
 // another; --allow-shift accepts such per-file rises when the total falls.
 //
+// A check may also name a chunk manifest ("chunks") and the directory its
+// source paths are relative to ("chunksRoot"). The script then joins the
+// sources of every chunk in it, in the manifest's order, into one virtual file
+// per chunk: that is how cmd/buildbootstrap builds the browser bundles, and
+// the prefix/suffix fragments of client/js/bootstrap-src parse only in that
+// joined form. A chunk with a non-TypeScript source is skipped. "scope" limits
+// the count to fragments under one path prefix; the other sources of a chunk
+// still take part in the compile so that their names resolve, and other checks
+// own their errors. A fragment that sits in several chunks counts once per
+// chunk, because it type-checks once per chunk.
+//
 // Some runtime files are fragments of one script: the build joins them in
 // order, so a fragment alone does not parse. A check lists those fragments as
 // a joined file. The script compiles the joined text and counts each error
@@ -69,6 +80,22 @@ for (const [joinedName, parts] of Object.entries(check.joined || {})) {
   }
   joined.set(path.join(runtimeRoot, joinedName), { text, ranges });
 }
+if (check.chunks) {
+  const manifestPath = path.join(runtimeRoot, check.chunks);
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  for (const chunk of manifest.chunks) {
+    if (!chunk.sources.every((part: string) => /\.ts$/.test(part))) continue;
+    let text = "";
+    const ranges = [];
+    for (const part of chunk.sources) {
+      const file = path.resolve(runtimeRoot, check.chunksRoot || ".", part);
+      const source = readFileSync(file, "utf8");
+      ranges.push({ file: relative(file), start: text.length });
+      text += source.endsWith("\n") ? source : source + "\n";
+    }
+    joined.set(path.join(runtimeRoot, "generated", "chunks", chunk.name.replace(/\.js$/, "") + ".joined.ts"), { text, ranges });
+  }
+}
 const fragments = new Set([...joined.values()].flatMap((entry) => entry.ranges.map((range) => range.file)));
 for (const fragment of fragments) {
   if (config.fileNames.some((file) => relative(file) === fragment)) {
@@ -104,7 +131,8 @@ if (fatal.length > 0) {
 }
 
 const actual = new Map();
-const add = (file) => actual.set(file, (actual.get(file) || 0) + 1);
+const inScope = (file: string) => !check.scope || file.startsWith(check.scope);
+const add = (file) => { if (inScope(file)) actual.set(file, (actual.get(file) || 0) + 1); };
 for (const diagnostic of program.getSemanticDiagnostics()) {
   if (!diagnostic.file) throw new Error(describe(diagnostic));
   add(sourceName(diagnostic.file, diagnostic.start || 0));

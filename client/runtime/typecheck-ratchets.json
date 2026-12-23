@@ -17,5 +17,12 @@
   "embedded-strict": {
     "config": "tsconfig.embedded.json",
     "baseline": "embedded-strict-baseline.json"
+  },
+  "bootstrap-src": {
+    "config": "tsconfig.bootstrap.json",
+    "baseline": "bootstrap-src-baseline.json",
+    "chunks": "../js/bootstrap-src/chunks.json",
+    "chunksRoot": "../js",
+    "scope": "../js/bootstrap-src/"
   }
 }

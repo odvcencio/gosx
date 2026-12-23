@@ -4,6 +4,12 @@
 
 ### Added
 
+- `client/js/bootstrap-src` is under a `tsc` ratchet. `npm run typecheck`
+  (in `client/runtime`) joins the sources of each chunk in
+  `bootstrap-src/chunks.json`, as `cmd/buildbootstrap` does, type-checks the
+  result, and holds a per-file error baseline (`bootstrap-src-baseline.json`)
+  that can only fall. A new coverage test fails when any `.ts` file under
+  `client/` is outside every tsconfig, joined file or chunk.
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip

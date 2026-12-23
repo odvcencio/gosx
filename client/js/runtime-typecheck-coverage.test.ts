@@ -1,7 +1,8 @@
 "use strict";
 
-// Every TypeScript source under client/runtime must be type-checked: by a
-// tsconfig's program, or as a fragment of a joined file in a ratchet check.
+// Every TypeScript source under client/ must be type-checked: by a tsconfig's
+// program, as a fragment of a joined file in a ratchet check, or as a source of
+// a chunk in a ratchet check that names a chunk manifest.
 // tsconfig.scene3d.json and tsconfig.host.json use include globs, so a new
 // file is checked unless someone excludes it.
 
@@ -12,7 +13,7 @@ const test = require("node:test");
 
 const runtimeRoot = path.resolve(__dirname, "../runtime");
 const ts = require("../runtime/node_modules/typescript");
-type RatchetCheck = { config: string; joined?: Record<string, string[]> };
+type RatchetCheck = { config: string; joined?: Record<string, string[]>; chunks?: string; chunksRoot?: string; scope?: string };
 const ratchets: Record<string, RatchetCheck> = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "typecheck-ratchets.json"), "utf8"));
 const relative = (file: string): string => path.relative(runtimeRoot, file).split(path.sep).join("/");
 
@@ -27,6 +28,36 @@ function runtimeSources(dir: string = runtimeRoot): string[] {
   return found.sort();
 }
 
+// Every .ts file under client/, as a path relative to client/runtime.
+const clientRoot = path.resolve(__dirname, "..");
+function clientTypeScript(): string[] {
+  return runtimeSources(clientRoot).filter((file) => file.endsWith(".ts"));
+}
+
+// The sources a chunk-manifest check compiles, as paths relative to client/runtime.
+function chunkSources(check: RatchetCheck): string[] {
+  if (!check.chunks) return [];
+  const manifest = JSON.parse(fs.readFileSync(path.join(runtimeRoot, check.chunks), "utf8"));
+  const found = new Set<string>();
+  for (const chunk of manifest.chunks) {
+    if (!chunk.sources.every((part: string) => part.endsWith(".ts"))) continue;
+    for (const part of chunk.sources) found.add(relative(path.resolve(runtimeRoot, check.chunksRoot ?? ".", part)));
+  }
+  return [...found];
+}
+
+function checkedFiles(): Set<string> {
+  const checked = new Set<string>();
+  for (const config of ["tsconfig.json", "tsconfig.lit2d.json", ...Object.values(ratchets).map((check) => check.config)]) {
+    for (const file of programFiles(config)) checked.add(file);
+  }
+  for (const check of Object.values(ratchets)) {
+    for (const parts of Object.values(check.joined || {})) for (const part of parts) checked.add(part);
+    for (const file of chunkSources(check)) checked.add(file);
+  }
+  return checked;
+}
+
 function programFiles(config: string): string[] {
   const parsed = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, ts.sys);
   assert.deepEqual(parsed.errors, [], config + " has config errors");
@@ -34,15 +65,25 @@ function programFiles(config: string): string[] {
 }
 
 test("every client/runtime TypeScript source is type-checked", () => {
-  const checked = new Set();
-  for (const config of ["tsconfig.json", "tsconfig.lit2d.json", ...Object.values(ratchets).map((check) => check.config)]) {
-    for (const file of programFiles(config)) checked.add(file);
-  }
-  for (const check of Object.values(ratchets)) {
-    for (const parts of Object.values(check.joined || {})) for (const part of parts) checked.add(part);
-  }
+  const checked = checkedFiles();
   const unchecked = runtimeSources().filter((file) => !checked.has(file));
   assert.deepEqual(unchecked, [], "add these files to a tsconfig include glob, or join them in typecheck-ratchets.json");
+});
+
+test("every client TypeScript source is type-checked", () => {
+  const checked = checkedFiles();
+  const unchecked = clientTypeScript().filter((file) => !checked.has(file));
+  assert.deepEqual(unchecked, [], "add these .ts files to a tsconfig include glob, a joined file, or a chunk in client/js/bootstrap-src/chunks.json");
+});
+
+// A bootstrap-src file that is in no bundle (15-scene-ir-schema-strict.ts is a
+// development tool) is listed in tsconfig.bootstrap.json "files" instead.
+test("every client/js/bootstrap-src source is in a chunk or in the bootstrap tsconfig", () => {
+  const check = ratchets["bootstrap-src"];
+  assert.ok(check?.chunks, "bootstrap-src ratchet missing");
+  const known = new Set([...chunkSources(check), ...programFiles(check.config)]);
+  const orphans = clientTypeScript().filter((file) => file.startsWith("../js/bootstrap-src/") && !known.has(file));
+  assert.deepEqual(orphans, [], "a bootstrap-src file that no chunk lists is never built; add it to a chunk, list it in tsconfig.bootstrap.json, or delete it");
 });
 
 // navigationSources lists sourceFile("path") and sourceFile(constant) entries;
