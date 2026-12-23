@@ -4,6 +4,17 @@
 
 ### Added
 
+- `ctx.DeferState`, `ctx.SuspenseState` (and `...WithOptions`): streamed blocks
+  whose resolver gets its own `*PageState` (`DeferredStateResolver`). Islands,
+  engines, hubs and controllers registered on `state.Runtime()` stream after the
+  fragment as a manifest delta (`<script data-gosx-manifest-delta>`) and the
+  browser hydrates them through `window.__gosx.applyManifestDelta`. Entry IDs
+  carry a block scope (`gosx-island-d1-0`) so they never repeat the page
+  manifest's IDs. New: `hydrate.Manifest.SetIDScope`, `island.Renderer.Fork`.
+  Before, an island registered inside `ctx.Defer` or `ctx.Suspense` was missing
+  from the manifest that flushed with the shell, so it never hydrated. A
+  resolver that calls the request's own `ctx.Runtime()` also raced with sibling
+  blocks and the response writer; use `DeferState` instead.
 - `physics.RagdollDirector`: a generic ragdoll director on top of
   `ActiveRagdoll`. It owns a world with a flat ground and any number of actors.
   An actor tracks a clip pose, goes physical on `Hit`, and hands back to the clip

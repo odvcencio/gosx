@@ -147,6 +147,7 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 		flusher.Flush()
 	}
 
+	res.Deferred.sealOwner()
 	streamDeferredChunksWithBasePath(w, res.Deferred, flusher, res.Nonce, basepath.FromRequest(res.Request))
 
 	if marked {
@@ -157,6 +158,10 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 type deferredChunk struct {
 	slotID string
 	html   string
+	// manifestDelta is the JSON manifest of the islands, engines, hubs and
+	// controllers the block registered on its own PageState. It is empty for a
+	// block that registered none.
+	manifestDelta string
 }
 
 // StreamShell writes and flushes <head> and shell HTML immediately without
@@ -218,6 +223,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	// Structured Head/Shell/BodyFunc streaming: flush <head> + shell first so
 	// stylesheets, preloads, and chrome arrive before BodyFunc or deferred work.
 	if !res.Head.IsZero() || !res.Shell.IsZero() || res.BodyFunc != nil {
+		res.Deferred.sealOwner()
 		shellBlocks := res.Deferred.snapshot()
 		shellChunks := startDeferredBlocks(shellBlocks)
 
@@ -269,6 +275,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 
 	// Node-based early shell streaming: launch already-registered deferred
 	// goroutines immediately while rendering/flushing the shell prefix.
+	res.Deferred.sealOwner()
 	blocks := res.Deferred.snapshot()
 	chunks := startDeferredBlocks(blocks)
 
@@ -339,18 +346,23 @@ func startDeferredBlocks(blocks []deferredBlock) <-chan deferredChunk {
 	}
 	chunks := make(chan deferredChunk, len(blocks))
 	for _, block := range blocks {
-		go func(b deferredBlock) {
-			chunks <- deferredChunk{
-				slotID: b.id,
-				html:   resolveDeferredHTML(b),
-			}
-		}(block)
+		// Fork here, on the goroutine that owns the parent state, not inside the
+		// goroutine below: the parent keeps changing while the shell and body
+		// render, and a fork inside the goroutine would read it mid-write.
+		var state *PageState
+		if block.resolveState != nil && block.parent != nil {
+			state = block.parent.forkDeferred(block.scope)
+		}
+		go func(b deferredBlock, state *PageState) {
+			html, delta := resolveDeferredHTML(b, state)
+			chunks <- deferredChunk{slotID: b.id, html: html, manifestDelta: delta}
+		}(block, state)
 	}
 	return chunks
 }
 
 func emitDeferredChunk(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunk deferredChunk) {
-	io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
+	io.WriteString(w, renderDeferredChunkWithManifest(chunk.slotID, basepath.HTML(prefix, chunk.html), chunk.manifestDelta, nonce))
 	if flusher != nil {
 		flusher.Flush()
 	}
@@ -393,31 +405,81 @@ func streamDeferredChunksWithBasePath(w http.ResponseWriter, registry *DeferredR
 	drainDeferredChunks(w, flusher, nonce, prefix, chunks, len(blocks))
 }
 
-func resolveDeferredHTML(block deferredBlock) string {
-	if block.resolve == nil {
-		return ""
+// resolveDeferredHTML runs the block's resolver and renders the result. state
+// is the block's private PageState for a DeferredStateResolver, nil otherwise.
+// The second result is the block's manifest delta; a block that fails, or
+// panics, streams its error node and no delta.
+func resolveDeferredHTML(block deferredBlock, state *PageState) (string, string) {
+	if block.resolve == nil && (block.resolveState == nil || state == nil) {
+		return "", ""
 	}
 
 	var node gosx.Node
+	failed := false
 	func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				node = defaultDeferredError(panicError(recovered))
+				failed = true
 			}
 		}()
 
-		resolved, err := block.resolve()
+		var resolved gosx.Node
+		var err error
+		if block.resolveState != nil {
+			resolved, err = block.resolveState(state)
+		} else {
+			resolved, err = block.resolve()
+		}
 		if err != nil {
 			node = defaultDeferredError(err)
+			failed = true
 			return
 		}
 		node = resolved
 	}()
 
-	return gosx.RenderHTML(node)
+	// Render before reading the delta: rendering can still register entries.
+	html := gosx.RenderHTML(node)
+	if failed {
+		return html, ""
+	}
+	return html, state.manifestDelta()
 }
 
 func renderDeferredChunk(slotID, html, nonce string) string {
+	return renderDeferredChunkWithManifest(slotID, html, "", nonce)
+}
+
+// renderDeferredChunkWithManifest renders the streamed chunk. When delta is not
+// empty, the chunk also carries it as an inert JSON script and a second script
+// that hands it to window.__gosx.applyManifestDelta once the fragment is in
+// the document. If the runtime has not booted yet, the delta waits in
+// window.__gosx_manifest_deltas, which the runtime drains when it is ready.
+func renderDeferredChunkWithManifest(slotID, html, delta, nonce string) string {
+	chunk := renderDeferredChunkFragment(slotID, html, nonce)
+	if delta == "" {
+		return chunk
+	}
+	deltaID := slotID + "-manifest"
+	scriptNonce := nonceAttr(nonce)
+	var b strings.Builder
+	b.WriteString(chunk)
+	b.WriteString(`<script type="application/json" id=`)
+	b.WriteString(strconv.Quote(deltaID))
+	b.WriteString(` data-gosx-manifest-delta`)
+	b.WriteString(scriptNonce)
+	b.WriteString(`>`)
+	b.WriteString(strings.ReplaceAll(delta, "<", `\u003c`))
+	b.WriteString(`</script><script`)
+	b.WriteString(scriptNonce)
+	b.WriteString(`>(function(){var el=document.getElementById(`)
+	b.WriteString(strconv.Quote(deltaID))
+	b.WriteString(`);if(!el){return;}var delta;try{delta=JSON.parse(el.textContent);}catch(e){return;}el.remove();var g=window.__gosx;if(g&&typeof g.applyManifestDelta==="function"){g.applyManifestDelta(delta);return;}(window.__gosx_manifest_deltas=window.__gosx_manifest_deltas||[]).push(delta);})();</script>`)
+	return b.String()
+}
+
+func renderDeferredChunkFragment(slotID, html, nonce string) string {
 	templateID := slotID + "-content"
 	// The chunk carries the same nonce the policy header names. Without it a
 	// nonce-based Content-Security-Policy blocks the script and the placeholder

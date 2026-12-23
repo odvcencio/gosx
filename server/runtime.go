@@ -2,7 +2,9 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/assetpipe"
@@ -17,6 +19,12 @@ import (
 // PageRuntime tracks page-scoped islands, engines, and hubs plus the bootstrap
 // assets needed to mount them on the client.
 type PageRuntime struct {
+	// mu serializes every method that reads or changes the runtime. A page's
+	// deferred resolvers run on their own goroutines and may register islands
+	// on the shared runtime, as may the handler itself.
+	mu       sync.Mutex
+	sealed   bool // the manifest has been sent; a registration now reaches no browser
+	warned   bool
 	renderer *island.Renderer
 	active   bool
 	head     []pageRuntimeHeadEntry
@@ -76,6 +84,8 @@ func (r *PageRuntime) EnableBootstrap() {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.active = true
 	if r.renderer != nil {
 		r.renderer.EnableBootstrap()
@@ -89,6 +99,8 @@ func (r *PageRuntime) RequireFeature(name string) error {
 	if r == nil || r.renderer == nil {
 		return fmt.Errorf("page runtime is nil")
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err := r.renderer.RequireFeature(name); err != nil {
 		return err
 	}
@@ -99,7 +111,12 @@ func (r *PageRuntime) RequireFeature(name string) error {
 // FeaturePaths maps the runtime feature chunks the page loads to their public
 // URLs; see island.Renderer.FeaturePaths. It returns nil for an inactive page.
 func (r *PageRuntime) FeaturePaths() map[string]string {
-	if r == nil || r.renderer == nil || !r.active {
+	if r == nil || r.renderer == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
 		return nil
 	}
 	return r.renderer.FeaturePaths()
@@ -110,6 +127,9 @@ func (r *PageRuntime) Engine(cfg engine.Config, fallback gosx.Node) gosx.Node {
 	if r == nil {
 		return fallback
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	r.active = true
 	return r.renderer.RenderEngine(cfg, fallback)
 }
@@ -119,8 +139,33 @@ func (r *PageRuntime) Island(prog *islandprogram.Program, props any) gosx.Node {
 	if r == nil || prog == nil {
 		return gosx.Text("")
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.islandLocked(prog, props)
+}
+
+func (r *PageRuntime) islandLocked(prog *islandprogram.Program, props any) gosx.Node {
+	r.noteRegistration()
 	r.active = true
 	return r.renderer.RenderIslandFromProgram(prog, props)
+}
+
+// seal records that the page manifest has been sent. Entries registered after
+// that never reach the browser, so noteRegistration reports the first one.
+func (r *PageRuntime) seal() {
+	r.mu.Lock()
+	r.sealed = true
+	r.mu.Unlock()
+}
+
+// noteRegistration logs once per request when a registration arrives after the
+// manifest flushed. The caller holds r.mu.
+func (r *PageRuntime) noteRegistration() {
+	if !r.sealed || r.warned {
+		return
+	}
+	r.warned = true
+	log.Printf("gosx: an island, engine, hub or controller was registered on ctx.Runtime() after the page manifest was sent, probably inside ctx.Defer or ctx.Suspense; the browser never hydrates it. Register it from ctx.DeferState or ctx.SuspenseState instead.")
 }
 
 // IslandWithProgramAsset registers an exact browser-loadable program asset
@@ -130,8 +175,10 @@ func (r *PageRuntime) IslandWithProgramAsset(prog *islandprogram.Program, props 
 	if r == nil || prog == nil || strings.TrimSpace(ref) == "" {
 		return gosx.Text("")
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.renderer.SetProgramAsset(prog.Name, ref, format, hash)
-	return r.Island(prog, props)
+	return r.islandLocked(prog, props)
 }
 
 // ComputeIsland registers a headless island program for page-scoped client
@@ -153,6 +200,9 @@ func (r *PageRuntime) ComputeIsland(cfg island.ComputeIslandConfig) string {
 	if r == nil {
 		return ""
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	id, err := r.renderer.RegisterComputeIsland(cfg)
 	if err != nil {
 		return ""
@@ -166,6 +216,9 @@ func (r *PageRuntime) BindHub(name, path string, bindings []hydrate.HubBinding) 
 	if r == nil || strings.TrimSpace(name) == "" || strings.TrimSpace(path) == "" {
 		return ""
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	r.active = true
 	return r.renderer.BindHub(name, path, bindings)
 }
@@ -176,6 +229,9 @@ func (r *PageRuntime) BindHubDocument(name, path string, config hydrate.HubDocum
 	if r == nil || r.renderer == nil {
 		return "", fmt.Errorf("page runtime is nil")
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	id, err := r.renderer.BindHubDocument(name, path, config)
 	if err == nil {
 		r.active = true
@@ -189,6 +245,9 @@ func (r *PageRuntime) BindHubInput(name, path string, bindings []hydrate.HubBind
 	if r == nil || strings.TrimSpace(name) == "" || strings.TrimSpace(path) == "" {
 		return ""
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	r.active = true
 	return r.renderer.BindHubInput(name, path, bindings, input)
 }
@@ -199,6 +258,9 @@ func (r *PageRuntime) BindHubWithRoundTrip(name, path string, bindings []hydrate
 	if r == nil || strings.TrimSpace(name) == "" || strings.TrimSpace(path) == "" {
 		return ""
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	r.active = true
 	return r.renderer.BindHubWithRoundTrip(name, path, bindings, roundTrip)
 }
@@ -211,6 +273,8 @@ func (r *PageRuntime) SetTextureVariants(manifest assetpipe.VariantManifest) {
 	if r == nil || r.renderer == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.renderer.Manifest().SetTextureVariants(manifest)
 	r.active = true
 }
@@ -221,6 +285,9 @@ func (r *PageRuntime) Controller(config controller.Config) string {
 	if r == nil {
 		return ""
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	id := r.renderer.RegisterController(config)
 	if id != "" {
 		r.active = true
@@ -234,6 +301,9 @@ func (r *PageRuntime) Commands(cmds ...command.Command) error {
 	if r == nil {
 		return nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noteRegistration()
 	if err := r.renderer.AddCommands(cmds...); err != nil {
 		return err
 	}
@@ -247,6 +317,8 @@ func (r *PageRuntime) ClientIdentity(config hydrate.ClientIdentityConfig) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.active = true
 	r.renderer.SetClientIdentity(config)
 }
@@ -270,6 +342,8 @@ func (r *PageRuntime) SetProgramDir(dir string) {
 	if r == nil || r.renderer == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.renderer.SetProgramDir(dir)
 }
 
@@ -280,6 +354,8 @@ func (r *PageRuntime) SetProgramFormat(format string) {
 	if r == nil || r.renderer == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.renderer.SetProgramFormat(format)
 }
 
@@ -291,6 +367,8 @@ func (r *PageRuntime) SetProgramAsset(componentName, path, format, hash string) 
 	if r == nil || r.renderer == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.renderer.SetProgramAsset(componentName, path, format, hash)
 }
 
@@ -300,6 +378,8 @@ func (r *PageRuntime) AddHead(nodes ...gosx.Node) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, node := range nodes {
 		if node.IsZero() {
 			continue
@@ -316,6 +396,8 @@ func (r *PageRuntime) ManagedScript(src string, opts ManagedScriptOptions, args 
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	src = strings.TrimSpace(src)
 	if src == "" {
 		return
@@ -357,6 +439,8 @@ func (r *PageRuntime) headWithNonce(nonce string, hostProvided bool) gosx.Node {
 	if r == nil {
 		return gosx.Text("")
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	nodes := []gosx.Node{}
 	if r.active {
 		nodes = append(nodes,
@@ -395,7 +479,12 @@ func (r *PageRuntime) PreloadHints() gosx.Node {
 
 // PreloadHintsWithNonce attaches the request nonce to script preload hints.
 func (r *PageRuntime) PreloadHintsWithNonce(nonce string) gosx.Node {
-	if r == nil || !r.active {
+	if r == nil {
+		return gosx.Text("")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
 		return gosx.Text("")
 	}
 	return r.renderer.PreloadHintsWithNonce(nonce)
@@ -412,7 +501,12 @@ func (r *PageRuntime) PageHead() gosx.Node {
 // PageHeadWithNonce is PageHead, attaching nonce to GoSX-owned script
 // elements when nonce is non-empty.
 func (r *PageRuntime) PageHeadWithNonce(nonce string) gosx.Node {
-	if r == nil || !r.active {
+	if r == nil {
+		return gosx.Text("")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
 		return gosx.Text("")
 	}
 	return r.renderer.PageHeadWithNonce(nonce)
@@ -420,12 +514,22 @@ func (r *PageRuntime) PageHeadWithNonce(nonce string) gosx.Node {
 
 // Active reports whether the page registered any runtime engines.
 func (r *PageRuntime) Active() bool {
-	return r != nil && r.active
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.active
 }
 
 // Summary reports the bootstrap/runtime surface declared by the page runtime.
 func (r *PageRuntime) Summary() PageRuntimeSummary {
-	if r == nil || r.renderer == nil || !r.active {
+	if r == nil || r.renderer == nil {
+		return PageRuntimeSummary{BootstrapMode: "none"}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
 		return PageRuntimeSummary{BootstrapMode: "none"}
 	}
 	summary := r.renderer.Summary()

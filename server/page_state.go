@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"m31labs.dev/gosx"
@@ -28,6 +29,7 @@ type PageState struct {
 	cache           *CacheState
 	runtime         *PageRuntime
 	runtimeDisabled bool
+	runtimeSealed   bool
 	nonce           string
 	language        string
 	navigationHead  func(nonce string) gosx.Node
@@ -360,8 +362,8 @@ func (s *PageState) Head() gosx.Node {
 			hostProvided = true
 		}
 	}
-	if s.runtime != nil && !s.runtimeDisabled {
-		if runtimeHead := s.runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
+	if rt := s.RuntimeState(); rt != nil && !s.runtimeDisabled {
+		if runtimeHead := rt.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
 			nodes = append(nodes, runtimeHead)
 		}
 	}
@@ -387,11 +389,35 @@ func (s *PageState) Runtime() *PageRuntime {
 	if s == nil {
 		return nil
 	}
+	pageStateMu.Lock()
+	defer pageStateMu.Unlock()
 	if s.runtime == nil {
 		s.runtime = NewPageRuntime()
 		s.runtime.renderer.SetBasePath(s.basePath)
+		s.runtime.sealed = s.runtimeSealed
 	}
 	return s.runtime
+}
+
+// pageStateMu guards the lazily created fields of every PageState: the runtime
+// and the deferred registry. A PageState is copied by value (Context embeds
+// it), so the lock cannot live in the struct. Both initializations are short,
+// so one lock for all pages does not contend in practice.
+var pageStateMu sync.Mutex
+
+// sealRuntime records that the page manifest has been sent. A runtime
+// registration after this point reaches no browser; PageRuntime logs the first.
+func (s *PageState) sealRuntime() {
+	if s == nil {
+		return
+	}
+	pageStateMu.Lock()
+	s.runtimeSealed = true
+	rt := s.runtime
+	pageStateMu.Unlock()
+	if rt != nil {
+		rt.seal()
+	}
 }
 
 // RuntimeState returns the current runtime registry without forcing initialization.
@@ -399,6 +425,8 @@ func (s *PageState) RuntimeState() *PageRuntime {
 	if s == nil {
 		return nil
 	}
+	pageStateMu.Lock()
+	defer pageStateMu.Unlock()
 	return s.runtime
 }
 
@@ -482,13 +510,90 @@ func (s *PageState) DeferWithOptions(opts DeferredOptions, fallback gosx.Node, r
 	return s.DeferredRegistry().DeferWithOptions(opts, fallback, resolve)
 }
 
+// DeferState is Defer for a resolver that registers islands, engines, hubs or
+// controllers. The resolver gets a PageState of its own, and what it registers
+// on that state streams to the browser with the fragment. See
+// DeferredStateResolver.
+func (s *PageState) DeferState(fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	return s.DeferStateWithOptions(DeferredOptions{}, fallback, resolve)
+}
+
+// SuspenseState is Suspense for a resolver that registers islands, engines,
+// hubs or controllers. See DeferState.
+func (s *PageState) SuspenseState(fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	return s.SuspenseStateWithOptions(DeferredOptions{}, fallback, resolve)
+}
+
+// SuspenseStateWithOptions is SuspenseWithOptions for a DeferredStateResolver.
+func (s *PageState) SuspenseStateWithOptions(opts DeferredOptions, fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	if opts.Boundary == "" {
+		opts.Boundary = "component"
+	}
+	return s.DeferStateWithOptions(opts, fallback, resolve)
+}
+
+// DeferStateWithOptions is DeferWithOptions for a DeferredStateResolver.
+func (s *PageState) DeferStateWithOptions(opts DeferredOptions, fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	if s == nil || resolve == nil {
+		return fallback
+	}
+	return s.DeferredRegistry().register(opts, fallback, deferredBlock{resolveState: resolve, parent: s})
+}
+
+// forkDeferred returns the private PageState a deferred block resolves against.
+// The stream calls it on the goroutine that owns s, before it starts the
+// block's goroutine, so the copy never overlaps a write to s.
+func (s *PageState) forkDeferred(scope string) *PageState {
+	child := &PageState{
+		basePath:        s.basePath,
+		requestPath:     s.requestPath,
+		nonce:           s.nonce,
+		language:        s.language,
+		runtimeDisabled: s.runtimeDisabled,
+	}
+	if rt := s.RuntimeState(); rt != nil && rt.renderer != nil {
+		// The parent's resolvers may still register on its renderer, so read it
+		// under its lock.
+		rt.mu.Lock()
+		child.runtime = &PageRuntime{renderer: rt.renderer.Fork(scope)}
+		rt.mu.Unlock()
+	} else {
+		child.runtime = NewPageRuntime()
+		child.runtime.renderer.SetBasePath(s.basePath)
+		child.runtime.renderer.Manifest().SetIDScope(scope)
+	}
+	return child
+}
+
+// manifestDelta returns the JSON manifest of what a deferred block registered,
+// or "" when it registered nothing or the page runs without a runtime.
+func (s *PageState) manifestDelta() string {
+	if s == nil || s.runtimeDisabled || s.runtime == nil {
+		return ""
+	}
+	// s is a block's private state, but lock anyway: the runtime owns its lock.
+	s.runtime.mu.Lock()
+	defer s.runtime.mu.Unlock()
+	if !s.runtime.active || !s.runtime.renderer.HasManifestEntries() {
+		return ""
+	}
+	data, err := s.runtime.renderer.ManifestJSON()
+	if err != nil {
+		return ""
+	}
+	return data
+}
+
 // DeferredRegistry returns the page-scoped deferred fragment registry.
 func (s *PageState) DeferredRegistry() *DeferredRegistry {
 	if s == nil {
 		return nil
 	}
+	pageStateMu.Lock()
+	defer pageStateMu.Unlock()
 	if s.deferred == nil {
 		s.deferred = NewDeferredRegistry()
+		s.deferred.owner = s
 	}
 	return s.deferred
 }

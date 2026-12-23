@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/hydrate"
@@ -97,6 +98,16 @@ type DocumentContext struct {
 // shell has been written.
 type DeferredResolver func() (gosx.Node, error)
 
+// DeferredStateResolver resolves a streamed page fragment against its own
+// PageState. The state is private to the block: islands, engines, hubs and
+// controllers the resolver registers on state.Runtime() reach the browser as a
+// manifest delta streamed with the fragment, and no other goroutine touches the
+// state. Use it, not DeferredResolver, whenever the fragment registers anything
+// on the page runtime. A DeferredResolver that calls the request's own
+// ctx.Runtime() races with the response writer and with sibling blocks, and
+// what it registers misses the manifest that flushed with the shell.
+type DeferredStateResolver func(state *PageState) (gosx.Node, error)
+
 // DeferredOptions configures a streamed placeholder region.
 type DeferredOptions struct {
 	ID       string
@@ -108,12 +119,24 @@ type DeferredOptions struct {
 type deferredBlock struct {
 	id      string
 	resolve DeferredResolver
+
+	// resolveState and parent are set for blocks registered with a
+	// DeferredStateResolver. scope names the block's manifest delta.
+	resolveState DeferredStateResolver
+	parent       *PageState
+	scope        string
 }
 
 // DeferredRegistry tracks deferred page fragments for streaming responses.
 type DeferredRegistry struct {
-	blocks []deferredBlock
-	nextID int
+	// mu guards blocks and the counters: a resolver may register a nested block.
+	mu sync.Mutex
+	// owner is the PageState that created the registry. The stream seals its
+	// runtime once the page manifest has flushed.
+	owner     *PageState
+	blocks    []deferredBlock
+	nextID    int
+	nextScope int
 }
 
 // Context carries request-scoped page metadata, headers, and status.
@@ -401,7 +424,19 @@ func NewDeferredRegistry() *DeferredRegistry {
 
 // HasDeferred reports whether any deferred fragments have been registered.
 func (r *DeferredRegistry) HasDeferred() bool {
-	return r != nil && len(r.blocks) > 0
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.blocks) > 0
+}
+
+// sealOwner tells the owning page's runtime that its manifest has been sent.
+func (r *DeferredRegistry) sealOwner() {
+	if r != nil && r.owner != nil {
+		r.owner.sealRuntime()
+	}
 }
 
 // Defer renders fallback content immediately, then streams the resolved node
@@ -431,9 +466,17 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 	if resolve == nil {
 		return fallback
 	}
+	return r.register(opts, fallback, deferredBlock{resolve: resolve})
+}
+
+// register adds block to the registry, fills in its ID, and returns the
+// placeholder element that holds fallback until the block streams in.
+func (r *DeferredRegistry) register(opts DeferredOptions, fallback gosx.Node, block deferredBlock) gosx.Node {
 	if r == nil {
 		return fallback
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
 	id := opts.ID
 	if id == "" {
@@ -446,10 +489,10 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 		tag = "div"
 	}
 
-	r.blocks = append(r.blocks, deferredBlock{
-		id:      id,
-		resolve: resolve,
-	})
+	block.id = id
+	r.nextScope++
+	block.scope = "d" + strconv.Itoa(r.nextScope)
+	r.blocks = append(r.blocks, block)
 
 	attrs := []any{
 		gosx.Attrs(
@@ -468,7 +511,12 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 }
 
 func (r *DeferredRegistry) snapshot() []deferredBlock {
-	if r == nil || len(r.blocks) == 0 {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.blocks) == 0 {
 		return nil
 	}
 	out := make([]deferredBlock, len(r.blocks))
