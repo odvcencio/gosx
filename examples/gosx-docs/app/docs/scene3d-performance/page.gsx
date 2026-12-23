@@ -109,27 +109,7 @@ func Page() Node {
 			</p>
 		</section>
 		<section id="benchmarking">
-			<h2>Benchmark guidance (<span class="inline-code">perf/scene3d_bench</span> and <span class="inline-code">FrameStats</span>)</h2>
-			<p>
-				Use the canonical benchmark suite in <span class="inline-code">perf/scene3d_bench</span> to evaluate changes across both WebGPU and WebGL2 (and compare against the Three.js reference harness) over five standard workloads (30 warmup frames, 180 measured frames at 1280×720):
-			</p>
-			<ul>
-				<li>
-					<span class="inline-code">1k-unique-meshes</span> — 1,000 distinct non-instanced draw calls with varied materials and transforms (exercises VAO/UBO caching, multi-draw, and state sorting).
-				</li>
-				<li>
-					<span class="inline-code">100k-instances</span> — 100,000 instanced meshes with <span class="inline-code">GPUDriven</span> frustum and Hi-Z occlusion culling enabled.
-				</li>
-				<li>
-					<span class="inline-code">500-skinned-rigs</span> — 500 animated skeletal crowd figures testing skinning throughput and pose updates.
-				</li>
-				<li>
-					<span class="inline-code">pbr-postfx-hero</span> — clustered lighting, 3-cascade shadow maps, SSAO/GTAO, mip bloom, ACES tonemapping, and TAA.
-				</li>
-				<li>
-					<span class="inline-code">cold-start-first-frame</span> — bundle parse through first complete rendered frame (<span class="inline-code">ColdStartMS</span>).
-				</li>
-			</ul>
+			<h2>Benchmark guidance (<span class="inline-code">FrameStats</span>)</h2>
 			<p>
 				The synthetic scene contains 45 rigs, 2,000 crowd instances and 120 scenery meshes. Compare <span class="inline-code">control</span> (no commands) with <span class="inline-code">full</span> (eight light changes, one environment update and 120 color patches). Set <span class="inline-code">GPU_CHROME_ENDPOINT</span> to a headed Chrome DevTools endpoint.
 			</p>
@@ -145,7 +125,7 @@ func Page() Node {
 				Set <span class="inline-code">GOSX_BEACON_CPU_P95_MS</span> or <span class="inline-code">GOSX_BEACON_GPU_P95_MS</span> to gate the p95 timings. These variables do not turn on frame sampling by themselves.
 			</p>
 			<p>
-				Track tail latency rather than mean FPS alone: <span class="inline-code">perf/scene3d_bench</span> aggregates <span class="inline-code">FrameMS</span> (min, mean, p50, p95, p99, max), <span class="inline-code">CPUSubmitMS</span>, <span class="inline-code">GPUMS</span>, <span class="inline-code">OnePercentLowFPS</span>, <span class="inline-code">MeanDrawCalls</span>, <span class="inline-code">TotalUploadCalls</span>, <span class="inline-code">TotalUploadedBytes</span>, <span class="inline-code">JSHeapPeakDeltaBytes</span>, and <span class="inline-code">DeviceLost</span>. In production apps, read <span class="inline-code">scene.Surface.FrameStats</span> (or <span class="inline-code">getFrameStats()</span> on the mount handle) for the live 120-frame rolling window of FPS, p50/p95 frame, main-thread, and GPU milliseconds.
+				Track tail latency rather than mean FPS alone. In production apps, read <span class="inline-code">scene.Surface.FrameStats</span> (or <span class="inline-code">getFrameStats()</span> on the mount handle) for the live 120-frame rolling window of FPS, p50/p95 frame, main-thread, and GPU milliseconds.
 			</p>
 		</section>
 		<section id="measurement">

@@ -174,7 +174,7 @@
   "../js/scene3d-authored-program-cache.test.mts": 21,
   "../js/scene3d-auto-exposure.test.ts": 17,
   "../js/scene3d-bench-client.test.mts": 15,
-  "../js/scene3d-bench-threejs-parity.test.mts": 18,
+  "../js/scene3d-bench-threejs-parity.test.mts": 13,
   "../js/scene3d-bloom-mip.test.ts": 73,
   "../js/scene3d-browser-diagnostic-ownership.test.ts": 11,
   "../js/scene3d-clip-frame-alloc.probe.mts": 43,

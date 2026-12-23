@@ -25,7 +25,7 @@ var reporter []byte
 // nodeRunnable matches the folders CI runs Node tests in.
 func nodeRunnable(p string) bool {
 	switch dir := path.Dir(p); dir {
-	case "client/js", "scripts", "dev/studio_ui", "perf/scene3d_bench/browser", "perf/memory":
+	case "client/js", "scripts", "dev/studio_ui", "perf/memory":
 		return true
 	default:
 		return path.Dir(dir) == "client/runtime"

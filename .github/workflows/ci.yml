@@ -85,7 +85,7 @@ jobs:
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
             ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \
-            motion/ physics/ island/scene_preload.go dev/studio_ui/ perf/scene3d_bench/browser/ \
+            motion/ physics/ island/scene_preload.go dev/studio_ui/ \
             render/bundle/ cmd/buildbootstrap/ internal/runtimebundle/ scripts/scene3d-temporal-reference/
           emit_flag nested_mods netplay/webrtc/ hub/webtransport/ editor/ build/ \
             examples/native-webgpu/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
@@ -961,9 +961,9 @@ jobs:
       - name: Install runtime test dependencies
         run: cd client/runtime && npm ci
 
-      - name: Studio and browser benchmark tests
+      - name: Studio tests
         if: matrix.shard == 0
-        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts
+        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts
 
       - name: Scene3D renderer contract tests (second half)
         env:

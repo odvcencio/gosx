@@ -269,7 +269,6 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `perf/budget` | internal-use | yes | Loads the versioned inputs for performance allocations. |
 | `perf/ouroboros` | internal-use | yes | Browser and build-size evidence tooling for performance gates. |
 | `perf/perftest` | internal-use | yes | Provides testing.T-integrated browser profiling helpers for use in .dmj test blocks and Go test functions. |
-| `perf/scene3d_bench` | internal-use | yes | Provides a head-to-head benchmark harness comparing GoSX Scene3D against a Three.js reference harness across five canonical 3D workloads: |
 | `perf/wire` | internal-use | yes | Measures what a page costs over the network before any script runs: the document, every resource the HTML asks the browser to load, and every runtime asset the GoSX manifest tells the bootstrap to fetch. |
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
