@@ -29,7 +29,11 @@ package ir
 import (
 	"fmt"
 	"go/build"
+	"go/scanner"
+	"go/token"
 	"html"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -520,6 +524,11 @@ func (l *lowerer) precedingCommentLines(n *gotreesitter.Node) []string {
 // binding.go) so a parameter named "signal" shadows the package meaning
 // the same way a local declared inside the body does.
 func (l *lowerer) analyzeBody(funcDecl, bodyNode *gotreesitter.Node, rootID NodeID, isIsland bool) *ComponentScope {
+	scope, _ := l.analyzeBodyWithSupported(funcDecl, bodyNode, rootID, isIsland)
+	return scope
+}
+
+func (l *lowerer) analyzeBodyWithSupported(funcDecl, bodyNode *gotreesitter.Node, rootID NodeID, isIsland bool) (*ComponentScope, map[*gotreesitter.Node]bool) {
 	scope := &ComponentScope{
 		Locals: make(map[string]string),
 	}
@@ -546,6 +555,7 @@ func (l *lowerer) analyzeBody(funcDecl, bodyNode *gotreesitter.Node, rootID Node
 	// inspected, matching Go's `:=`/`var` scoping: a name a statement
 	// declares shadows sibling statements that follow it, never its own
 	// right-hand side.
+	supported := make(map[*gotreesitter.Node]bool)
 	for i := 0; i < int(stmtList.NamedChildCount()); i++ {
 		child := stmtList.NamedChild(i)
 		if child == nil {
@@ -553,9 +563,13 @@ func (l *lowerer) analyzeBody(funcDecl, bodyNode *gotreesitter.Node, rootID Node
 		}
 		switch l.nodeType(child) {
 		case "short_var_declaration":
-			l.analyzeShortVarDecl(child, scope, lex)
+			if l.analyzeShortVarDecl(child, scope, lex) {
+				supported[child] = true
+			}
 		case "var_declaration":
-			l.analyzeVarDecl(child, scope, lex)
+			if l.analyzeVarDecl(child, scope, lex) {
+				supported[child] = true
+			}
 		}
 	}
 
@@ -598,9 +612,9 @@ func (l *lowerer) analyzeBody(funcDecl, bodyNode *gotreesitter.Node, rootID Node
 	}
 	// Only return scope if we found anything.
 	if len(scope.Signals) == 0 && len(scope.Computeds) == 0 && len(scope.Handlers) == 0 {
-		return nil
+		return nil, supported
 	}
-	return scope
+	return scope, supported
 }
 
 // paramNames returns the parameter identifiers of a function or
@@ -627,23 +641,26 @@ func (l *lowerer) paramNames(funcDecl *gotreesitter.Node) []string {
 
 // analyzeShortVarDecl checks if a short variable declaration matches
 // a signal, computed, or handler pattern.
-func (l *lowerer) analyzeShortVarDecl(n *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) {
+func (l *lowerer) analyzeShortVarDecl(n *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) bool {
 	// short_var_declaration has "left" (expression_list) and "right" (expression_list)
 	leftNode := l.childByField(n, "left")
 	rightNode := l.childByField(n, "right")
 	if leftNode == nil || rightNode == nil {
-		return
+		return false
 	}
 
 	names := l.extractAssignedNames(leftNode)
 	exprs := l.extractAssignedExprs(rightNode)
-	l.analyzeAssignments(names, exprs, scope, lex)
+	ok := l.analyzeAssignments(names, exprs, scope, lex)
 	for _, name := range names {
 		lex.Bind(name)
 	}
+	return ok
 }
 
-func (l *lowerer) analyzeVarDecl(n *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) {
+func (l *lowerer) analyzeVarDecl(n *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) bool {
+	sawSpec := false
+	allOK := true
 	for i := 0; i < int(n.NamedChildCount()); i++ {
 		child := n.NamedChild(i)
 		if child == nil {
@@ -651,19 +668,26 @@ func (l *lowerer) analyzeVarDecl(n *gotreesitter.Node, scope *ComponentScope, le
 		}
 		switch l.nodeType(child) {
 		case "var_spec":
-			l.analyzeVarSpec(child, scope, lex)
+			sawSpec = true
+			if !l.analyzeVarSpec(child, scope, lex) {
+				allOK = false
+			}
 		case "var_spec_list":
 			for j := 0; j < int(child.NamedChildCount()); j++ {
 				spec := child.NamedChild(j)
 				if spec != nil && l.nodeType(spec) == "var_spec" {
-					l.analyzeVarSpec(spec, scope, lex)
+					sawSpec = true
+					if !l.analyzeVarSpec(spec, scope, lex) {
+						allOK = false
+					}
 				}
 			}
 		}
 	}
+	return sawSpec && allOK
 }
 
-func (l *lowerer) analyzeVarSpec(n *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) {
+func (l *lowerer) analyzeVarSpec(n *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) bool {
 	names := l.extractAssignedNames(n)
 	var values *gotreesitter.Node
 	for i := 0; i < int(n.NamedChildCount()); i++ {
@@ -673,26 +697,31 @@ func (l *lowerer) analyzeVarSpec(n *gotreesitter.Node, scope *ComponentScope, le
 			break
 		}
 	}
-	l.analyzeAssignments(names, l.extractAssignedExprs(values), scope, lex)
+	ok := l.analyzeAssignments(names, l.extractAssignedExprs(values), scope, lex)
 	for _, name := range names {
 		lex.Bind(name)
 	}
+	return ok
 }
 
-func (l *lowerer) analyzeAssignments(names []string, exprs []*gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) {
-	for idx, varName := range names {
-		if idx >= len(exprs) {
-			return
-		}
-		l.analyzeAssignedExpr(varName, exprs[idx], scope, lex)
+func (l *lowerer) analyzeAssignments(names []string, exprs []*gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) bool {
+	if len(names) == 0 || len(names) != len(exprs) {
+		return false
 	}
+	allOK := true
+	for idx, varName := range names {
+		if !l.analyzeAssignedExpr(varName, exprs[idx], scope, lex) && !(varName == "_" && l.inertExpr(exprs[idx])) {
+			allOK = false
+		}
+	}
+	return allOK
 }
 
 func (l *lowerer) extractAssignedNames(n *gotreesitter.Node) []string {
 	if n == nil {
 		return nil
 	}
-	if t := l.nodeType(n); t == "identifier" || t == "true" || t == "false" {
+	if t := l.nodeType(n); t == "identifier" || literalName(t) {
 		return []string{l.text(n)}
 	}
 	var names []string
@@ -701,11 +730,36 @@ func (l *lowerer) extractAssignedNames(n *gotreesitter.Node) []string {
 		if child == nil {
 			continue
 		}
-		if t := l.nodeType(child); t == "identifier" || t == "true" || t == "false" {
+		if t := l.nodeType(child); t == "identifier" || literalName(t) {
 			names = append(names, l.text(child))
 		}
 	}
 	return names
+}
+
+// literalName reports whether page expressions always read name as a literal.
+func literalName(name string) bool {
+	return name == "true" || name == "false" || name == "nil"
+}
+
+// recordRedeclaredLiterals notes the func components that the server renders and
+// for which the file or a parameter gives such a name another meaning.
+func (l *lowerer) recordRedeclaredLiterals() {
+	for i := range l.prog.Components {
+		comp := &l.prog.Components[i]
+		if comp.Syntax != ComponentSyntaxLegacy || comp.IsIsland {
+			continue
+		}
+		for _, name := range slices.Concat(l.prog.GoDecls, comp.UnboundParams) {
+			if literalName(name) {
+				comp.UnexecutedBody = append(comp.UnexecutedBody, Diagnostic{
+					Span:    comp.Span,
+					Message: fmt.Sprintf("component %s sees another declaration of %s, but page expressions always read it as the literal", comp.Name, name),
+					Hint:    "rename that declaration",
+				})
+			}
+		}
+	}
 }
 
 func (l *lowerer) extractAssignedExprs(n *gotreesitter.Node) []*gotreesitter.Node {
@@ -718,28 +772,28 @@ func (l *lowerer) extractAssignedExprs(n *gotreesitter.Node) []*gotreesitter.Nod
 	exprs := make([]*gotreesitter.Node, 0, n.NamedChildCount())
 	for i := 0; i < int(n.NamedChildCount()); i++ {
 		child := n.NamedChild(i)
-		if child != nil {
+		if child != nil && l.nodeType(child) != "comment" {
 			exprs = append(exprs, child)
 		}
 	}
 	return exprs
 }
 
-func (l *lowerer) analyzeAssignedExpr(varName string, rightExpr *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) {
+func (l *lowerer) analyzeAssignedExpr(varName string, rightExpr *gotreesitter.Node, scope *ComponentScope, lex *LexicalScope) bool {
 	if varName == "" || rightExpr == nil {
-		return
+		return false
 	}
 
 	if sig, ok := l.signalInfoForAssignedExpr(varName, rightExpr, lex); ok {
 		scope.Signals = append(scope.Signals, sig)
 		scope.Locals[varName] = "signal"
-		return
+		return true
 	}
 
 	if computed, ok := l.computedInfoForAssignedExpr(varName, rightExpr, lex); ok {
 		scope.Computeds = append(scope.Computeds, computed)
 		scope.Locals[varName] = "computed"
-		return
+		return true
 	}
 
 	if handler, ok := l.handlerInfoForAssignedExpr(varName, rightExpr); ok {
@@ -750,19 +804,20 @@ func (l *lowerer) analyzeAssignedExpr(varName string, rightExpr *gotreesitter.No
 			factory, ok := parseEventFactory(rightExpr, l, lex)
 			if !ok {
 				l.errorf(rightExpr, "event handler factory %q must take exactly one parameter of type string, bool, int, int64, or float64 and return a zero-argument func literal from a single return statement", varName)
-				return
+				return true
 			}
 			if l.eventFactories == nil {
 				l.eventFactories = make(map[string]*eventFactory)
 			}
 			l.eventFactories[varName] = factory
 			scope.Locals[varName] = "factory"
-			return
+			return true
 		}
 		scope.Handlers = append(scope.Handlers, handler)
 		scope.Locals[varName] = "handler"
-		return
+		return true
 	}
+	return false
 }
 
 func (l *lowerer) signalInfoForAssignedExpr(varName string, rightExpr *gotreesitter.Node, lex *LexicalScope) (SignalInfo, bool) {
@@ -1191,12 +1246,12 @@ func (l *lowerer) returnExprNodes(returnStmt *gotreesitter.Node) []*gotreesitter
 	var exprs []*gotreesitter.Node
 	for i := 0; i < int(returnStmt.NamedChildCount()); i++ {
 		child := returnStmt.NamedChild(i)
-		if child == nil {
+		if child == nil || l.nodeType(child) == "comment" {
 			continue
 		}
 		if l.nodeType(child) == "expression_list" {
 			for j := 0; j < int(child.NamedChildCount()); j++ {
-				if expr := child.NamedChild(j); expr != nil {
+				if expr := child.NamedChild(j); expr != nil && l.nodeType(expr) != "comment" {
 					exprs = append(exprs, expr)
 				}
 			}
@@ -1213,7 +1268,7 @@ func (l *lowerer) returnExprNodes(returnStmt *gotreesitter.Node) []*gotreesitter
 			continue
 		}
 		text := strings.TrimSpace(l.text(child))
-		if text == "" || text == "return" {
+		if text == "" || text == "return" || l.nodeType(child) == "comment" {
 			continue
 		}
 		exprs = append(exprs, child)
@@ -1357,6 +1412,199 @@ func (l *lowerer) lowerSourceFile(root *gotreesitter.Node) {
 			l.lowerStrictComponentDecl(child)
 		}
 	}
+	l.collectGoDecls(root)
+	l.recordRedeclaredLiterals()
+}
+
+// collectGoDecls records the top-level Go funcs, consts and vars, and which of
+// them are not components. An expression cannot read a type and a tag cannot
+// name one, so types are left out.
+func (l *lowerer) collectGoDecls(root *gotreesitter.Node) {
+	nodeTypes := l.nodeTypeNames(root)
+	for i := 0; i < int(root.NamedChildCount()); i++ {
+		child := root.NamedChild(i)
+		kind := l.nodeType(child)
+		switch kind {
+		case "function_declaration", "method_declaration":
+			nameNode := l.childByField(child, "name")
+			if nameNode == nil {
+				continue
+			}
+			name := l.text(nameNode)
+			body := l.childByField(child, "body")
+			entry := l.containsGSX(body) || l.mayReturnNode(name, child, nodeTypes)
+			if kind == "method_declaration" {
+				if entry && (name == "Page" || name == "Layout") {
+					l.recordUnrendered("", "method "+name, child, entry)
+				}
+				continue
+			}
+			if name == "init" {
+				l.recordSkippedInit("func init", child)
+			}
+			l.prog.GoDecls = append(l.prog.GoDecls, name)
+			if l.findGSXReturn(body) == nil {
+				l.recordUnrendered(name, "function "+name, child, entry)
+			}
+		case "const_declaration", "var_declaration":
+			l.collectGoValueDecls(child)
+		}
+	}
+}
+
+// recordSkippedInit notes code that Go runs when the package loads. Reading the
+// .gsx file does not run it, so a guard or registration there is lost.
+func (l *lowerer) recordSkippedInit(what string, decl *gotreesitter.Node) {
+	l.prog.SkippedInit = append(l.prog.SkippedInit, Diagnostic{
+		Span:    l.span(decl),
+		Message: what + " in a .gsx file never runs when the page is interpreted",
+		Hint:    "move it into a .go file beside the page",
+	})
+}
+
+// nodeTypeNames returns the file's types that are an alias or a definition of
+// something that names Node.
+func (l *lowerer) nodeTypeNames(root *gotreesitter.Node) map[string]bool {
+	var specs []*gotreesitter.Node
+	for i := 0; i < int(root.NamedChildCount()); i++ {
+		if child := root.NamedChild(i); l.nodeType(child) == "type_declaration" {
+			for j := 0; j < int(child.NamedChildCount()); j++ {
+				specs = append(specs, child.NamedChild(j))
+			}
+		}
+	}
+	names := make(map[string]bool)
+	for more := true; more; {
+		more = false
+		for _, spec := range specs {
+			name := l.childByField(spec, "name")
+			if name == nil || names[l.text(name)] || !l.namesNode(l.childByField(spec, "type"), names) {
+				continue
+			}
+			names[l.text(name)], more = true, true
+		}
+	}
+	return names
+}
+
+// namesNode reports whether the type n names Node, directly or through one of
+// types. A struct or an interface is never a Node under another name.
+func (l *lowerer) namesNode(n *gotreesitter.Node, types map[string]bool) bool {
+	if n == nil {
+		return false
+	}
+	switch l.nodeType(n) {
+	case "struct_type", "interface_type":
+		return false
+	case "qualified_type":
+		name := l.childByField(n, "name")
+		return name != nil && l.text(name) == "Node"
+	case "type_identifier":
+		return l.text(n) == "Node" || types[l.text(n)]
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if l.namesNode(n.NamedChild(i), types) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *lowerer) collectGoValueDecls(n *gotreesitter.Node) {
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		child := n.NamedChild(i)
+		switch l.nodeType(child) {
+		case "var_spec_list":
+			l.collectGoValueDecls(child)
+		case "var_spec", "const_spec":
+			value := l.childByField(child, "value")
+			if l.nodeType(child) == "var_spec" && value != nil && !l.inertExpr(value) && slices.Contains(l.extractAssignedNames(child), "_") {
+				l.recordSkippedInit("a blank variable with a value that does something", child)
+			}
+			for _, name := range l.extractAssignedNames(child) {
+				l.prog.GoDecls = append(l.prog.GoDecls, name)
+				l.recordUnrendered(name, name, child, l.containsGSX(child) || l.containsFuncReturningNode(child))
+			}
+		}
+	}
+}
+
+func (l *lowerer) recordUnrendered(name, what string, decl *gotreesitter.Node, entry bool) {
+	l.prog.Unrendered = append(l.prog.Unrendered, UnrenderedDecl{
+		Name:  name,
+		Entry: entry,
+		Diagnostic: Diagnostic{
+			Span:    l.span(decl),
+			Message: fmt.Sprintf("%s did not lower to a component: the IR renderer needs a top-level func that returns a GSX element or fragment", what),
+			Hint:    "return the element or fragment itself, without parentheses or a call around it" + compileHint(name),
+		},
+	})
+}
+
+// lostDeclarationCode marks a dropped local. The page renderer, gosx check and
+// the build refuse it. LowerIsland alone still accepts it, so its direct
+// callers must read Component.UnexecutedBody.
+const lostDeclarationCode = "legacy-lost-declaration"
+
+// compileHint says how the page can run name as compiled Go. Nothing runs a
+// compiled Layout.
+func compileHint(name string) string {
+	const compile = ", or compile this file to Go with gosx compile and "
+	switch strings.ToLower(name) {
+	case "layout":
+		return ""
+	case "page", "notfound", "notfoundpage", "error", "errorpage":
+		// Render has its own signature, so the function needs a wrapper.
+		return compile + "call the function from your own route.FileModuleOptions.Render function"
+	}
+	return compile + "bind the function to the page through route.FileModuleOptions.Bindings"
+}
+
+func (l *lowerer) returnsNode(funcNode *gotreesitter.Node) bool {
+	result := l.childByField(funcNode, "result")
+	if result == nil {
+		return false
+	}
+	return nodeResultPattern.MatchString(l.text(result))
+}
+
+// mayReturnNode is returnsNode for a func that may also return a Node under a
+// name that this file gives it. Only an exported func counts then, because a
+// helper has no reason to be exported.
+func (l *lowerer) mayReturnNode(name string, funcNode *gotreesitter.Node, nodeTypes map[string]bool) bool {
+	return l.returnsNode(funcNode) || token.IsExported(name) && l.namesNode(l.childByField(funcNode, "result"), nodeTypes)
+}
+
+var nodeResultPattern = regexp.MustCompile(`\bNode\b`)
+
+func (l *lowerer) containsFuncReturningNode(n *gotreesitter.Node) bool {
+	if n == nil {
+		return false
+	}
+	if l.nodeType(n) == "func_literal" {
+		return l.returnsNode(n)
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if l.containsFuncReturningNode(n.NamedChild(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *lowerer) containsGSX(n *gotreesitter.Node) bool {
+	if n == nil {
+		return false
+	}
+	if l.isGSXNode(n) {
+		return true
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if l.containsGSX(n.NamedChild(i)) {
+			return true
+		}
+	}
+	return false
 }
 
 // collectStrictSchemas runs in two passes over root's top-level
@@ -3078,7 +3326,8 @@ func (l *lowerer) lowerFunctionDecl(n *gotreesitter.Node) {
 
 	// Analyze the function body for signal/computed/handler declarations.
 	// This extracts the component scope needed for island lowering.
-	scope := l.analyzeBody(n, bodyNode, rootID, isIsland)
+	scope, supported := l.analyzeBodyWithSupported(n, bodyNode, rootID, isIsland)
+	unexecutedBody, hasUnexecutedReturn := l.legacyBodyIssues(name, bodyNode, supported, isIsland)
 
 	// Run before reading the directives, so a misspelled one is reported as
 	// itself rather than as a component that mysteriously is not an island.
@@ -3108,12 +3357,15 @@ func (l *lowerer) lowerFunctionDecl(n *gotreesitter.Node) {
 		// Read, never recomputed: collectStrictSchemas already decided this
 		// for every component in the file, whatever its category, and every
 		// call-site rule read the same map. One owner.
-		AcceptsChildren: l.childrenHoles[name],
-		Syntax:          ComponentSyntaxLegacy,
-		Root:            rootID,
-		IsIsland:        l.hasIslandDirective(n),
-		Scope:           scope,
-		Span:            l.span(n),
+		AcceptsChildren:     l.childrenHoles[name],
+		Syntax:              ComponentSyntaxLegacy,
+		Root:                rootID,
+		IsIsland:            l.hasIslandDirective(n),
+		Scope:               scope,
+		Span:                l.span(n),
+		UnexecutedBody:      unexecutedBody,
+		HasUnexecutedReturn: hasUnexecutedReturn,
+		UnboundParams:       l.unboundParams(n),
 	}
 
 	// Check for engine directive
@@ -3974,6 +4226,260 @@ func (l *lowerer) lowerEngineSurface(comp *Component) {
 	comp.SurfaceHandlers = handlers
 }
 
+func (l *lowerer) containsReturnStatement(n *gotreesitter.Node) bool {
+	if n == nil || l.nodeType(n) == "func_literal" {
+		return false
+	}
+	if l.nodeType(n) == "return_statement" {
+		return true
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if l.containsReturnStatement(n.NamedChild(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *lowerer) legacyBodyIssues(name string, bodyNode *gotreesitter.Node, supported map[*gotreesitter.Node]bool, isIsland bool) ([]Diagnostic, bool) {
+	stmtList := l.statementListNode(bodyNode)
+	if stmtList == nil {
+		stmtList = bodyNode
+	}
+	if stmtList == nil {
+		return nil, false
+	}
+	var stmts []*gotreesitter.Node
+	for i := 0; i < int(stmtList.NamedChildCount()); i++ {
+		child := stmtList.NamedChild(i)
+		if child == nil {
+			continue
+		}
+		typ := l.nodeType(child)
+		if typ == "comment" || typ == "empty_statement" {
+			continue
+		}
+		stmts = append(stmts, child)
+	}
+	if len(stmts) == 0 {
+		return nil, false
+	}
+
+	earlyReturnHint := "render conditional markup with <If when={...}> inside one final return statement" + compileHint(name)
+	preReturnHint := "compute defaults or values in Load or render conditionally with <If when={...}>" + compileHint(name)
+	if isIsland {
+		earlyReturnHint = "move conditional markup into <If when={...}> or control flow into an event handler; islands only execute signal, computed, and handler declarations before one final GSX return"
+		preReturnHint = "only signal, computed, and handler declarations may precede the final GSX return in an island"
+	}
+
+	var issues []Diagnostic
+	hasUnexecutedReturn := false
+	for i := 0; i < len(stmts)-1; i++ {
+		stmt := stmts[i]
+		if isIsland && (supported[stmt] || l.nodeType(stmt) == "type_declaration") || l.inertStatement(stmt, bodyNode) {
+			continue
+		}
+		if l.containsReturnStatement(stmt) {
+			hasUnexecutedReturn = true
+			issues = append(issues, Diagnostic{
+				Span:    l.span(stmt),
+				Message: fmt.Sprintf("component %s contains a conditional or early return that the IR renderer does not execute", name),
+				Hint:    earlyReturnHint,
+			})
+			continue
+		}
+		code := ""
+		switch l.nodeType(stmt) {
+		case "short_var_declaration", "var_declaration", "const_declaration":
+			code = lostDeclarationCode
+		}
+		issues = append(issues, Diagnostic{
+			Span:    l.span(stmt),
+			Message: fmt.Sprintf("component %s contains a statement before return that the IR renderer does not execute", name),
+			Hint:    preReturnHint,
+			Code:    code,
+		})
+	}
+
+	last := stmts[len(stmts)-1]
+	if l.nodeType(last) != "return_statement" {
+		hasUnexecutedReturn = true
+		if l.containsReturnStatement(last) {
+			issues = append(issues, Diagnostic{
+				Span:    l.span(last),
+				Message: fmt.Sprintf("component %s contains a conditional or early return that the IR renderer does not execute", name),
+				Hint:    earlyReturnHint,
+			})
+		} else {
+			issues = append(issues, Diagnostic{
+				Span:    l.span(last),
+				Message: fmt.Sprintf("component %s must end with a single top-level GSX return statement for IR rendering", name),
+				Hint:    earlyReturnHint,
+			})
+		}
+		return issues, hasUnexecutedReturn
+	}
+	exprs := l.returnExprNodes(last)
+	if len(exprs) == 2 && l.text(exprs[1]) == "nil" {
+		exprs = exprs[:1]
+	}
+	if len(exprs) != 1 || !l.isGSXNode(exprs[0]) {
+		hasUnexecutedReturn = true
+		issues = append(issues, Diagnostic{
+			Span:    l.span(last),
+			Message: fmt.Sprintf("component %s must return a single GSX element or fragment from its final return statement for IR rendering", name),
+			Hint:    earlyReturnHint,
+		})
+	}
+	return issues, hasUnexecutedReturn
+}
+
+// inertStatement reports whether skipping n cannot change what the component
+// shows or does. Only a declaration that nothing later in body names qualifies,
+// and an assignment of a plain value to the blank identifier.
+func (l *lowerer) inertStatement(n, body *gotreesitter.Node) bool {
+	if n == nil {
+		return true
+	}
+	read := func(asTag bool, names ...string) bool {
+		return slices.ContainsFunc(names, func(name string) bool {
+			return literalName(name) || name != "_" && l.reads(body, n.EndByte(), name, asTag)
+		})
+	}
+	switch l.nodeType(n) {
+	case "comment", "empty_statement":
+		return true
+	case "block", "statement_list": // the scope of what it declares
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if !l.inertStatement(n.NamedChild(i), n) {
+				return false
+			}
+		}
+		return true
+	case "if_statement":
+		return l.childByField(n, "initializer") == nil &&
+			l.inertExpr(l.childByField(n, "condition")) &&
+			l.inertStatement(l.childByField(n, "consequence"), body) &&
+			l.inertStatement(l.childByField(n, "alternative"), body)
+	case "for_statement":
+		var clause *gotreesitter.Node
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if child := n.NamedChild(i); l.nodeType(child) == "range_clause" {
+				clause = child
+			}
+		}
+		if clause == nil {
+			return false
+		}
+		left, right := l.childByField(clause, "left"), l.childByField(clause, "right")
+		// "for props.Phone = range x" assigns; ":=" only declares.
+		return right != nil && l.inertExpr(right) &&
+			(left == nil || strings.Contains(string(l.src[left.EndByte():right.StartByte()]), ":=")) &&
+			l.inertStatement(l.childByField(n, "body"), body)
+	case "type_declaration", "const_declaration", "var_declaration", "var_spec_list":
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			spec := n.NamedChild(i)
+			switch l.nodeType(spec) {
+			case "comment":
+			case "var_spec_list":
+				if !l.inertStatement(spec, body) {
+					return false
+				}
+			case "type_spec", "type_alias":
+				name := l.childByField(spec, "name")
+				if name == nil || read(true, l.text(name)) {
+					return false
+				}
+			case "const_spec", "var_spec":
+				value := l.childByField(spec, "value")
+				isVar := l.nodeType(spec) == "var_spec"
+				if value != nil && isVar && !l.inertExpr(value) || read(isVar, l.extractAssignedNames(spec)...) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	case "short_var_declaration":
+		return l.inertExpr(l.childByField(n, "right")) && !read(true, l.extractAssignedNames(l.childByField(n, "left"))...)
+	case "assignment_statement":
+		left, right := l.childByField(n, "left"), l.childByField(n, "right")
+		return left != nil && l.inertExpr(right) &&
+			strings.TrimSpace(l.text(left)) == "_" &&
+			strings.TrimSpace(string(l.src[left.EndByte():right.StartByte()])) == "="
+	}
+	return false
+}
+
+// reads reports whether the Go code under n, from byte from on, names name.
+// Text, tag names, attribute names and quoted values are not Go code. A tag
+// does read a value that could be a component, which asTag says.
+func (l *lowerer) reads(n *gotreesitter.Node, from uint32, name string, asTag bool) bool {
+	if n == nil || n.EndByte() <= from {
+		return false
+	}
+	if n.StartByte() >= from {
+		switch l.nodeType(n) {
+		case "identifier", "type_identifier":
+			return l.text(n) == name
+		case "jsx_tag_name":
+			tag := strings.TrimSpace(l.text(n))
+			root, _, _ := strings.Cut(tag, ".")
+			return asTag && root == name && IsComponent(tag)
+		case "jsx_attribute_expression":
+			// The grammar gives braces in an attribute as one token.
+			return goCodeNames(l.text(n), name)
+		}
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if l.reads(n.NamedChild(i), from, name, asTag) {
+			return true
+		}
+	}
+	return false
+}
+
+// goCodeNames reports whether the Go tokens of source use name other than as a
+// member.
+func goCodeNames(source, name string) bool {
+	var s scanner.Scanner
+	s.Init(token.NewFileSet().AddFile("", -1, len(source)), []byte(source), nil, 0)
+	member := false
+	for {
+		_, tok, literal := s.Scan()
+		if tok == token.EOF {
+			return false
+		}
+		if tok == token.IDENT && literal == name && !member {
+			return true
+		}
+		member = tok == token.PERIOD
+	}
+}
+
+// inertExpr reports whether evaluating n has no effect: names, field reads
+// and literals only.
+func (l *lowerer) inertExpr(n *gotreesitter.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch l.nodeType(n) {
+	case "identifier", "true", "false", "nil", "int_literal", "float_literal", "rune_literal", "interpreted_string_literal", "raw_string_literal", "comment":
+		return true
+	case "selector_expression":
+		return l.inertExpr(l.childByField(n, "operand"))
+	case "expression_list":
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if !l.inertExpr(n.NamedChild(i)) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // findGSXReturn searches a function body for a return statement containing GSX.
 func (l *lowerer) findGSXReturn(n *gotreesitter.Node) *gotreesitter.Node {
 	if n == nil || l.nodeType(n) == "func_literal" {
@@ -4004,6 +4510,23 @@ func (l *lowerer) isGSXNode(n *gotreesitter.Node) bool {
 	typ := l.nodeType(n)
 	return typ == "jsx_element" || typ == "jsx_raw_text_element" ||
 		typ == "jsx_self_closing_element" || typ == "jsx_fragment"
+}
+
+// unboundParams returns funcDecl's parameters other than props and children.
+func (l *lowerer) unboundParams(funcDecl *gotreesitter.Node) []string {
+	params := l.childByField(funcDecl, "parameters")
+	if params == nil {
+		return nil
+	}
+	var names []string
+	for i := 0; i < int(params.NamedChildCount()); i++ {
+		for _, name := range l.extractAssignedNames(params.NamedChild(i)) {
+			if name != "props" && name != "children" && name != "_" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 func (l *lowerer) extractProps(funcDecl *gotreesitter.Node) (string, string) {

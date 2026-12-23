@@ -224,3 +224,38 @@ component Toggle() {
 		t.Fatalf("implicit event field declaration missing from inline handler:\n%s", out)
 	}
 }
+
+func TestTranspileLegacyPreservesEarlyReturnAndDefaults(t *testing.T) {
+	source := []byte(`package ui
+
+import "m31labs.dev/gosx"
+
+func InspectorRowView(show bool, label string) gosx.Node {
+	if label == "" {
+		label = "Untitled"
+	}
+	if !show {
+		return <p>Hidden</p>
+	}
+	return <p>{label}</p>
+}
+`)
+	out, err := Transpile(source, Options{SourceFile: "inspector.gsx"})
+	if err != nil {
+		t.Fatalf("Transpile: %v", err)
+	}
+	for _, want := range []string{
+		`if label == ""`,
+		`label = "Untitled"`,
+		`if !show`,
+		`return gosx.El("p", gosx.Text("Hidden"))`,
+		`return gosx.El("p", gosx.Expr(label))`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "inspector_out.go", out, parser.AllErrors); err != nil {
+		t.Fatalf("transpiled output is not valid Go: %v\n%s", err, out)
+	}
+}

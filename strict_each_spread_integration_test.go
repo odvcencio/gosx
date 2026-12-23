@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	gosx "m31labs.dev/gosx"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/strictcheck"
 )
@@ -97,15 +98,13 @@ type RosterCard struct {
 	BreakdownTotal string
 }
 
-func Page() Node {
-	roster := []RosterCard{
-		{Name: "Ada Lovelace", HasBreakdown: true, BreakdownTotal: "12.4", Breakdown: []BreakdownRow{
-			{Scored: true, Label: "Pass Yds", Calc: "250/25", Points: "10.0"},
-			{Scored: false, Label: "INT", Calc: "0", Points: "0"},
-		}},
-	}
+type PageProps struct {
+	Roster []RosterCard
+}
+
+func Page(props PageProps) Node {
 	return <div>
-		<Each of={roster} as="player">
+		<Each of={props.Roster} as="player">
 			<RosterRow {...player}></RosterRow>
 		</Each>
 	</div>
@@ -142,12 +141,13 @@ type DraftSeat struct {
 	Autopick     bool
 }
 
-func Page() Node {
-	teams := []DraftSeat{
-		{OnClock: true, Tone: "red", Abbreviation: "NE", Ready: true, Autopick: false},
-	}
+type PageProps struct {
+	Teams []DraftSeat
+}
+
+func Page(props PageProps) Node {
 	return <div>
-		<Each of={teams} as="team">
+		<Each of={props.Teams} as="team">
 			<DraftTeam {...team}></DraftTeam>
 		</Each>
 	</div>
@@ -212,15 +212,7 @@ func Page() Node {
 // acceptance fixture for design spec section 6's RosterRow row: it
 // compiles the post-extension source (proving PropsSlices for the
 // Breakdown loop) and checks it through the real Go-compiler-backed
-// strictcheck pipeline. It does not additionally render the legacy Page
-// entry: like the pre-existing BoardRow fixture (open question 1's
-// reasoning), Page's local roster slice is a Go composite literal, which
-// the file-interpreter render path does not execute — that is a full-
-// transpile/compiled-Go concern strictcheck's real `go list -export`
-// already covers, and render parity for the loop-plus-spread shape itself
-// is proved directly against a hand-built ir.Program in
-// route/strict_component_test.go's TestStrictEachRendersSliceParityWithGeneratedGo
-// and TestStrictSpreadParityWithExplicitAttrCall.
+// strictcheck pipeline, then renders Page from a props value.
 func TestGridironAcceptanceRosterRowCompilesChecksAndRenders(t *testing.T) {
 	prog, err := gosx.Compile([]byte(rosterRowFixtureSource))
 	if err != nil {
@@ -234,15 +226,45 @@ func TestGridironAcceptanceRosterRowCompilesChecksAndRenders(t *testing.T) {
 		t.Fatalf("PropsSlices[Breakdown].Elem = %q, want BreakdownRow", rosterRow.PropsSlices["Breakdown"].Elem)
 	}
 
+	type BreakdownRow struct {
+		Scored              bool
+		Label, Calc, Points string
+	}
+	type card struct {
+		Name           string
+		HasBreakdown   bool
+		Breakdown      []BreakdownRow
+		BreakdownTotal string
+	}
+	renderFixturePage(t, prog, map[string]any{"Roster": []card{{Name: "Ada"}}}, "<strong>Ada</strong>")
 	checkFixtureInRealModule(t, "rosterrow", "rosterrow.gsx", rosterRowFixtureSource)
+}
+
+func renderFixturePage(t *testing.T, prog *ir.Program, props map[string]any, want string) {
+	t.Helper()
+	html, err := route.RenderProgramComponent(prog, "Page", route.ProgramRenderEnv{
+		Values: map[string]any{"props": props},
+	})
+	if err != nil || !strings.Contains(html, want) {
+		t.Fatalf("render Page: err=%v html=%q", err, html)
+	}
 }
 
 // TestGridironAcceptanceDraftTeamCompilesAndChecks is the E2 acceptance
 // fixture for design spec section 6's DraftTeam row.
 func TestGridironAcceptanceDraftTeamCompilesAndChecks(t *testing.T) {
-	if _, err := gosx.Compile([]byte(draftTeamFixtureSource)); err != nil {
+	prog, err := gosx.Compile([]byte(draftTeamFixtureSource))
+	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
+	type seat struct {
+		OnClock      bool
+		Tone         string
+		Abbreviation string
+		Ready        bool
+		Autopick     bool
+	}
+	renderFixturePage(t, prog, map[string]any{"Teams": []seat{{Tone: "red", Abbreviation: "NE"}}}, "tone-red")
 	checkFixtureInRealModule(t, "draftteam", "draftteam.gsx", draftTeamFixtureSource)
 }
 
