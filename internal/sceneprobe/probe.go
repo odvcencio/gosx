@@ -328,6 +328,13 @@ func (p *Probe) NeedsSMAA() bool {
 	return p != nil && (p.hasPostEffect("smaa") || p.Scene.NeedsSMAA())
 }
 
+// NeedsGTAO reports whether the scene declares a gtao post effect in either
+// accepted props shape. Both renderers run GTAO from
+// bootstrap-feature-scene3d-gtao.js; no other scene fetches it.
+func (p *Probe) NeedsGTAO() bool {
+	return p != nil && (p.hasPostEffect("gtao") || p.Scene.NeedsGTAO())
+}
+
 // hasPostEffect reports whether this level's postEffects or postFX lists an
 // effect of one of kinds.
 func (p *Probe) hasPostEffect(kinds ...string) bool {

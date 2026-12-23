@@ -119,6 +119,10 @@ var postEffectRoundTripCases = map[string]postEffectRoundTripCase{
 		effect: SMAA{Threshold: 0.0625, MaxSearchSteps: 24, CornerRounding: 0.5},
 		wantIR: SMAAIR{Threshold: 0.0625, MaxSearchSteps: 24, CornerRounding: 0.5},
 	},
+	"GTAO": {
+		effect: GTAO{Radius: 0.75, Intensity: 0.8, Quality: "high"},
+		wantIR: GTAOIR{Radius: 0.75, Intensity: float64(float32(0.8)), Quality: "high"},
+	},
 	"CustomPost": {
 		effect: CustomPost{
 			Name:  "flare-shield",

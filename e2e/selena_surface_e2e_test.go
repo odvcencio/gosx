@@ -106,6 +106,38 @@ func e2eSceneFiles(t *testing.T, radiance func(d ibl.Vec3) (float64, float64, fl
 	return files, env
 }
 
+// e2eScene3DExtraAttrs adds attributes to the scene3d feature script of renderScene3DStable's page, the way a
+// production page advertises the chunk of an effect its scenes use (for example a chunk URL). Empty by default.
+var e2eScene3DExtraAttrs string
+
+// e2eScene3DSettleTolerance, when above zero, lets renderScene3DStable call a scene settled once consecutive stills differ
+// by no more than this mean absolute code, for an effect whose noise moves with each frame drawn. Zero requires equal bytes.
+var e2eScene3DSettleTolerance float64
+
+// meanAbsDiff is the mean absolute difference of two same-size images over red, green and blue, in 8-bit codes.
+func meanAbsDiff(a, b image.Image) float64 {
+	bounds := a.Bounds()
+	if b.Bounds() != bounds {
+		return math.MaxFloat64
+	}
+	sum, n := 0.0, 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r1, g1, b1, _ := a.At(x, y).RGBA()
+			r2, g2, b2, _ := b.At(x, y).RGBA()
+			sum += math.Abs(float64(r1)-float64(r2)) + math.Abs(float64(g1)-float64(g2)) + math.Abs(float64(b1)-float64(b2))
+			n += 3
+		}
+	}
+	return sum / float64(n) / 257
+}
+
+// e2eScene3DInitScript runs in the page before its first script, after the diagnostics. Empty by default.
+var e2eScene3DInitScript string
+
+// e2eScene3DGTAOState is the stage's GTAO attribute and whether its chunk loaded, read when the last scene settled.
+var e2eScene3DGTAOState string
+
 func e2eSceneBackends() []string {
 	backends := []string{"webgl"}
 	if os.Getenv("GPU_CHROME_ENDPOINT") != "" || os.Getenv("GOSX_SELENA_SURFACE_WEBGPU") == "1" {
@@ -141,7 +173,7 @@ func renderScene3DStable(t *testing.T, backend string, props scene.Props, files 
 		t.Fatal(err)
 	}
 	runtime := `<script src="/gosx/bootstrap-runtime.js"></script>
-<script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" src="/gosx/bootstrap-feature-scene3d.js"></script>`
+<script data-gosx-script="feature-scene3d" data-gosx-scene3d-webgl-url="/gosx/bootstrap-feature-scene3d-webgl.js" ` + e2eScene3DExtraAttrs + ` src="/gosx/bootstrap-feature-scene3d.js"></script>`
 	page := []byte(fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#scene{width:%dpx;height:%dpx}</style></head><body><div id="scene"></div>
 %s
 <script>window.ready=(async()=>{window.handle=await window.__gosx_engine_factories.GoSXScene3D({mount:document.getElementById('scene'),emit(){},props:%s});window.mounted=true;})().catch(error=>{window.mountError=String(error);});</script></body></html>`, int(props.Width), int(props.Height), runtime, payload))
@@ -174,10 +206,11 @@ func renderScene3DStable(t *testing.T, backend string, props scene.Props, files 
 	} else {
 		flags["enable-unsafe-webgpu"] = true
 	}
-	browser := newBrowserPage(t, chrome, flags, int(props.Width)+80, int(props.Height)+80, surfaceDiagnosticsScript, 180*time.Second)
+	browser := newBrowserPage(t, chrome, flags, int(props.Width)+80, int(props.Height)+80, surfaceDiagnosticsScript+e2eScene3DInitScript, 180*time.Second)
 	browser.navigate(t, url+"/")
 	var reading scene3DReading
 	var last []byte
+	var lastImg image.Image
 	same := 0
 	start := time.Now()
 	for deadline := start.Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
@@ -209,22 +242,25 @@ func renderScene3DStable(t *testing.T, backend string, props scene.Props, files 
 			last = nil
 			continue
 		}
-		if last != nil && bytes.Equal(last, shot) {
+		if last != nil && (bytes.Equal(last, shot) || (e2eScene3DSettleTolerance > 0 && lastImg != nil && meanAbsDiff(lastImg, img) <= e2eScene3DSettleTolerance)) {
 			same++
 		} else {
 			same = 0
 		}
-		last = shot
+		last, lastImg = shot, img
 		if same >= 2 && time.Since(start) > 3*time.Second {
 			if errs := browser.PageErrors(); len(errs) != 0 {
 				t.Fatalf("page errors: %v", errs)
 			}
+			browser.eval(t, `(document.getElementById('scene')?.getAttribute('data-gosx-scene3d-gtao') || '') + ' ## ' + (document.getElementById('scene')?.getAttribute('data-gosx-scene3d-gtao-objects') || '-') + ' | loaded=' + !!window.__gosx_scene3d_gtao_api + ' | ' + JSON.stringify(window.__gosx_scene3d_gtao_api && window.__gosx_scene3d_gtao_api.stats.last || null) + ' | ' + (() => { const r = window.__gosx_scene3d_gtao_api && window.__gosx_scene3d_gtao_api.stats.rawAO; if (!r) return 'noraw'; const col = x => { const a = []; for (let y = 36; y <= 128; y += 3) a.push(y + ':' + r.data[(y * r.width + x) * 2].toFixed(2) + '/' + r.data[(y * r.width + x) * 2 + 1].toFixed(2)); return a.join(' '); }; return 'col160 ' + col(160) + ' || col130 ' + col(130); })()`, &e2eScene3DGTAOState)
 			return img
 		}
 	}
 	var diag []string
 	browser.eval(t, `window.__gosxShaderDiag || []`, &diag)
-	t.Fatalf("%s scene never settled: %+v; pageErrors=%v; shader logs=%q; console=%s", backend, reading, browser.PageErrors(), diag, browser.Console())
+	var stage string
+	browser.eval(t, `(() => { const e = document.getElementById('scene'); const a = {}; for (const n of e ? e.getAttributeNames() : []) if (/frame|pending|pipeline|gtao|draw|render/i.test(n)) a[n] = e.getAttribute(n); return JSON.stringify({attrs: a, stats: window.__gosxScene3DWebGPUStats || null}); })()`, &stage)
+	t.Fatalf("%s scene never settled: %+v; pageErrors=%v; shader logs=%q; stage=%s; console=%s", backend, reading, browser.PageErrors(), diag, stage, browser.Console())
 	return nil
 }
 

@@ -325,6 +325,25 @@ type SMAA struct {
 
 func (SMAA) isPostEffect() {}
 
+// GTAO is ground-truth ambient occlusion, computed at half resolution before
+// lighting. It darkens indirect light only: the ambient term and the image
+// light with its reflections (through specular occlusion). A direct light is
+// never darkened, so a sunlit patch and an emissive panel read the same with
+// GTAO on and off. Its place in Effects is ignored, because it runs before
+// lighting; a scene without GTAO runs no GTAO pass and loads no GTAO code.
+//
+// It needs an image light (the diffuse term moves to nine spherical harmonic
+// coefficients and the occlusion texture takes the irradiance slot); without
+// one the effect is skipped and the renderer says so in a diagnostic. Zero
+// fields take the defaults.
+type GTAO struct {
+	Radius    float32 // world units the horizon search reaches, 0.05..8 (default 0.5)
+	Intensity float32 // 0..1 (default 1)
+	Quality   string  // "low" (2 slices of 4 steps, default) or "high" (4 slices of 4 steps)
+}
+
+func (GTAO) isPostEffect() {}
+
 // TAA accumulates jittered frames with depth reprojection and neighborhood clamping.
 // Place one TAA last, replacing FXAA, and admit "taa" only on quality rungs with
 // frame headroom. WebGL2 needs float targets and a depth copy; other paths use

@@ -41,6 +41,7 @@ const (
 	PostEffectKindFXAA           = "fxaa"
 	PostEffectKindTAA            = "taa"
 	PostEffectKindSMAA           = "smaa"
+	PostEffectKindGTAO           = "gtao"
 	PostEffectKindCustomPost     = "customPost"
 	PostEffectKindGodRays        = "godRays"
 	PostEffectKindGrain          = "grain"
@@ -68,6 +69,7 @@ var postEffectIRDecoders = map[string]func([]byte) (PostEffectIR, error){
 	PostEffectKindFXAA:           decodePostEffectIRAs[FXAAIR],
 	PostEffectKindTAA:            decodePostEffectIRAs[TAAIR],
 	PostEffectKindSMAA:           decodePostEffectIRAs[SMAAIR],
+	PostEffectKindGTAO:           decodePostEffectIRAs[GTAOIR],
 	PostEffectKindCustomPost:     decodePostEffectIRAs[CustomPostIR],
 	PostEffectKindGodRays:        decodePostEffectIRAs[GodRaysIR],
 	PostEffectKindGrain:          decodePostEffectIRAs[GrainIR],
@@ -563,6 +565,37 @@ func (s SMAA) lower() SMAAIR {
 	return ir
 }
 
+// GTAOIR lowers GTAO into the bundle.postEffects[i] shape:
+//
+//	{kind: "gtao", radius, intensity, quality}
+//
+// Lowering fills the defaults and clamps each field to its documented range,
+// so the runtime reads the values as they are.
+type GTAOIR struct {
+	Radius    float64 `json:"radius"`
+	Intensity float64 `json:"intensity"`
+	Quality   string  `json:"quality"`
+}
+
+func (ir GTAOIR) legacyProps() map[string]any {
+	return map[string]any{"kind": PostEffectKindGTAO, "radius": ir.Radius, "intensity": ir.Intensity, "quality": ir.Quality}
+}
+func (ir GTAOIR) MarshalJSON() ([]byte, error) { return json.Marshal(ir.legacyProps()) }
+
+func (g GTAO) lower() GTAOIR {
+	ir := GTAOIR{Radius: 0.5, Intensity: 1, Quality: "low"}
+	if g.Radius > 0 {
+		ir.Radius = max(0.05, min(8, float64(g.Radius)))
+	}
+	if g.Intensity > 0 {
+		ir.Intensity = min(1, float64(g.Intensity))
+	}
+	if g.Quality == "high" {
+		ir.Quality = "high"
+	}
+	return ir
+}
+
 // FXAAIR lowers FXAA into the bundle.postEffects[i] shape:
 //
 //	{kind: "fxaa"}
@@ -755,6 +788,8 @@ func (pfx PostFX) sceneIR() []PostEffectIR {
 		case FXAA:
 			out = append(out, FXAAIR{})
 		case SMAA:
+			out = append(out, ev.lower())
+		case GTAO:
 			out = append(out, ev.lower())
 		case Decals:
 			out = append(out, ev.lower())

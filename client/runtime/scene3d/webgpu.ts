@@ -3748,7 +3748,7 @@
   // render/bundle/renderer.go keeps the OPPOSITE face on the native path.
   // render/bundle/shadow_drift_test.go pins both settings and states why they
   // differ. Change either side there, not here alone.
-  function wgpuCreateShadowPipeline(device, shadowLayout, vertexModule, frontFace) {
+  function wgpuCreateShadowPipeline(device, shadowLayout, vertexModule, frontFace, cullMode?) {
     return wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-shadow",
       layout: device.createPipelineLayout({ bindGroupLayouts: [shadowLayout] }),
@@ -3757,7 +3757,7 @@
         entryPoint: "vertexMain",
         buffers: WGPU_SHADOW_VERTEX_LAYOUT,
       },
-      primitive: { topology: "triangle-list", cullMode: "front", frontFace: frontFace || "ccw" },
+      primitive: { topology: "triangle-list", cullMode: cullMode || "front", frontFace: frontFace || "ccw" },
       depthStencil: {
         format: "depth24plus",
         depthWriteEnabled: true,
@@ -6674,7 +6674,7 @@
     // validation retries RAW rendering instead of drawing dead frames
     // forever with a poisoned post-FX target.
     bundle = sceneAtmosphereBundle(bundle, frameMeta);
-    var postEffects = (Array.isArray(bundle.postEffects) ? bundle.postEffects : []).filter(function(effect) { return !pipelineGuard.disabled.has(effect.kind); });
+    var screenAOEffect: any = null, postEffects = (Array.isArray(bundle.postEffects) ? bundle.postEffects : []).filter(function(effect) { if (effect.kind === "gtao") { screenAOEffect = effect; return false; } return !pipelineGuard.disabled.has(effect.kind); });
     postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgpu", hasWorldLines || hasScreenLines || hasSurfaces || hasPointsData || hasWaterData || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)), s.canvas.parentNode);
     var authoredPostEffects = postEffects.length > 0;
     var hasTransmission = sceneTransmissionPresent(bundle);
@@ -6718,8 +6718,8 @@
       wgpuToneMapMode(bundle.environment, usePostProcessing)
     );
     uploadLights(uniformState, gpuRes, s.device, bundle.lights, wgpuPhysicalLights(bundle.environment));
-    uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment);
-    uploadEnvUniforms(uniformState, gpuRes, s.device, selenaState.frame, bundle.environment);
+    uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment); var gtaoApi = (window as any).__gosx_scene3d_gtao_api; if (screenAOEffect && gtaoApi && gtaoApi.webgpu) gtaoApi.webgpu.prepare(s.device, uniformState, screenAOEffect, { projection: uniformState.scratchProjMatrix, width: scaledW, height: scaledH }); else { uniformState.screenAORequest = null; uniformState.screenAOView = null; }
+    uploadEnvUniforms(uniformState, gpuRes, s.device, selenaState.frame, bundle.environment); pipeState.screenAOLive = uniformState.screenAOLive; if (screenAOEffect) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-gtao", !gtaoApi || !gtaoApi.webgpu ? "loading" : uniformState.screenAOLive ? "on" : "skipped:" + (uniformState.screenAORequest ? "no-image-light" : "orthographic"));
     if (s.temporalAA.beginFrame(postEffects, { postProcessing: usePostProcessing, perspective: !!cam && cam.kind !== "orthographic" && !(bundle.camera && bundle.camera.mode === "ortho2d"), width: scaledW, height: scaledH, samples: sampleCount, view: uniformState.scratchViewMatrix, projection: uniformState._frameUniformF, projectionOffset: 16, viewProjection: uniformState.scratchSelenaViewProjection, now: performance.now() })) s.device.queue.writeBuffer(gpuRes.frameUniformBuffer, 64, uniformState._frameUniformF, 16, 16);
 
     // --- Shadow Pass ---
@@ -6830,7 +6830,7 @@
     pipeState.pbrShadowsActive = activeShadowCount > 0;
     uploadShadowUniforms(uniformState, gpuRes, s.device, drawState.shadowSlots, shadowLightMatrices, shadowLightIndices, bundle.lights); sceneSelenaFrameLighting(selenaState.frame, cam, uniformState.scratchViewMatrix, bundle, drawState.shadowSlots, shadowLightIndices, shadowLightMatrices, "gpu");
 
-    // Create frame bind group.
+    if ((window as any).__gosx_gtao_debug_objects) queueWebGPUAttribute(telemetryState, "data-gosx-scene3d-gtao-objects", JSON.stringify((bundle.meshObjects || []).map(function(o: any) { return { id: o.id, kind: o.kind, retained: !!o.retainedGeometry, direct: !!o.directVertices, cast: !!o.castShadow, v0: o.vertexOffset, vc: o.vertexCount, culled: !!o.viewCulled, model: o.modelMatrix ? Array.from(o.modelMatrix).map(function(n: any) { return Math.round(n * 100) / 100; }) : null, comb: o.modelMatrix ? Array.from(sceneMat4MultiplyInto(new Float32Array(16), uniformState.scratchSelenaViewProjection, o.modelMatrix)).map(function(n: any) { return Math.round(n * 1000) / 1000; }) : null }; }).concat([{ vp: Array.from(uniformState.scratchSelenaViewProjection).map(function(n: any) { return Math.round(n * 1000) / 1000; }) }]))); if (uniformState.screenAOLive && gtaoApi) gtaoApi.webgpu.encode(s.device, encoder, uniformState, { projection: uniformState.scratchProjMatrix, far: cam.far, drawDepth: function(view: any) { renderShadowPass(drawState, s.device, encoder, uniformState.scratchSelenaViewProjection, bundle, { view: view, screenDepth: true, arenaSlot: 2, arenaSlots: 3 }, pbrSceneBuffers); } });
     var shadowView0 = drawState.shadowSlots[0] ? drawState.shadowSlots[0].view : null;
     var shadowView1 = drawState.shadowSlots[1] ? drawState.shadowSlots[1].view : null;
     if (!uniformState.transmissionResources) uniformState.transmissionResources = wgpuCreateTransmissionResources(s.device);

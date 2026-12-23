@@ -832,6 +832,17 @@ var outputs = []output{
 		},
 	},
 	{
+		// The GTAO post effect (scene.GTAO), both backends. Loaded only for
+		// scenes whose post chain lists "gtao"; the renderers reach it through
+		// window.__gosx_scene3d_gtao_api.
+		name: "bootstrap-feature-scene3d-gtao.js",
+		sources: []source{
+			sourceFile("../runtime/scene3d/gtao.ts"),
+			sourceFile("../runtime/scene3d/gtao-wgpu.ts"),
+			sourceFile("../runtime/scene3d/gtao-gl.ts"),
+		},
+	},
+	{
 		name:    "bootstrap-feature-scene3d-model-preparation.js",
 		sources: []source{sourceFile("../runtime/scene3d/model-preparation.ts")},
 	},

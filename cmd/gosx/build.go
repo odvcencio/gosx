@@ -87,6 +87,9 @@ var runtimeFeatureChunks = []struct{ name, role string }{
 	// The SMAA post effect (scene/postfx.go). The Scene3D renderers fetch
 	// /gosx/bootstrap-feature-scene3d-smaa.js when a scene's chain lists one.
 	{"scene3d-smaa", "scene3d"},
+	// The GTAO post effect (scene/postfx.go). The Scene3D renderers fetch
+	// /gosx/bootstrap-feature-scene3d-gtao.js when a scene's chain lists one.
+	{"scene3d-gtao", "scene3d"},
 }
 
 type wasmCompiler string

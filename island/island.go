@@ -2463,6 +2463,7 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
+		{"gtao", r.requiredFeaturePath("scene3d-gtao"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGTAO)},
 		{"compute", r.bootstrapFeatureScene3dComputePath, needsCompute},
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
 	} {

@@ -563,6 +563,14 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-gtao.js",
+      "sources": [
+        "../runtime/scene3d/gtao.ts",
+        "../runtime/scene3d/gtao-wgpu.ts",
+        "../runtime/scene3d/gtao-gl.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-model-preparation.js",
       "sources": [
         "../runtime/scene3d/model-preparation.ts"

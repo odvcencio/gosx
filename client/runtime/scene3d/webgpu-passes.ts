@@ -1504,7 +1504,10 @@
     words[15] = ibl.active ? Math.max(1, ibl.diagnostics.radianceMipLevels | 0) : 0;
     words[16] = envMap.active ? 1 : 0;
     data[17] = wgpuEnvMapMaxLod(envMap);
-    words[18] = physical ? 1 : 0; words[19] = 0;
+    words[18] = physical ? 1 : 0;
+    // EnvUniforms.screenAO (the last pad word): the occlusion strength while screen occlusion runs, which needs an image light.
+    uniformState.screenAOLive = !!(ibl.active && uniformState.screenAORequest && uniformState.screenAORequest.strength > 0);
+    data[19] = uniformState.screenAOLive ? uniformState.screenAORequest.strength : 0;
     device.queue.writeBuffer(gpuRes.envUniformBuffer, 0, data);
   }
   // uploadShadowUniforms packs every slot's cascades (webgpu-shadows module).
@@ -1682,6 +1685,8 @@
     var iblRadianceView = uniformState.iblResources.active && uniformState.iblResources.radiance ? uniformState.iblResources.radiance.view : gpuRes.placeholderCubeView;
     var iblBRDFView = uniformState.iblResources.active && uniformState.iblResources.brdfLUT ? uniformState.iblResources.brdfLUT.view : gpuRes.placeholderView;
     var envMapView = uniformState.envMapResources.active && uniformState.envMapResources.record ? uniformState.envMapResources.record.view : gpuRes.placeholderView;
+    // Screen occlusion takes the equirect slot: an image light is bound whenever it runs, and syncEnvironmentMap clears the equirect then.
+    if (uniformState.screenAOLive && uniformState.screenAOView) envMapView = uniformState.screenAOView;
     var cache = uniformState._frameBindGroupCache;
     if (
       cache &&
@@ -1817,7 +1822,12 @@
     });
   }
 
-  function getShadowPipeline(pipeState: any, device: any, reflected?: any) {
+  function getShadowPipeline(pipeState: any, device: any, reflected?: any, camera?: any) {
+    if (camera) {
+      var cameraKey = reflected ? "screenDepthReflectedPipeline" : "screenDepthPipeline";
+      if (!pipeState[cameraKey]) pipeState[cameraKey] = wgpuCreateShadowPipeline(device, pipeState.shadowBindGroupLayout, pipeState.shadowVertexModule, reflected ? "cw" : "ccw", "none");
+      return pipeState[cameraKey];
+    }
     if (reflected) {
       if (!pipeState.shadowReflectedPipeline) pipeState.shadowReflectedPipeline = wgpuCreateShadowPipeline(device, pipeState.shadowBindGroupLayout, pipeState.shadowVertexModule, "cw");
       return pipeState.shadowReflectedPipeline;
@@ -1835,12 +1845,33 @@
   // module while a shadow slot is active, or the unshadowed module.
   function pbrFragment(pipeState: any, device: any, detail: boolean) {
     if (detail) return pipeState.detailResources.fragment;
+    if (pipeState.screenAOLive) return wgpuScreenAOFragment(pipeState, device, pipeState.pbrShadowsActive);
     if (pipeState.pbrShadowsActive) return pipeState.pbrFragmentModule;
     if (!pipeState.pbrUnshadowedFragmentModule) pipeState.pbrUnshadowedFragmentModule = device.createShaderModule({ label: "pbr-frag-unshadowed", code: wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT) });
     return pipeState.pbrUnshadowedFragmentModule;
   }
 
-  function pbrKeyPrefix(pipeState: any, detail: boolean) { return (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|"); }
+  // wgpuScreenAOSource rewrites the PBR fragment so screen occlusion multiplies the ambient term and the image light's
+  // reflection, and nothing in the direct light loop. The edits are string literals in .replace calls on purpose: the
+  // bundler pins the names they hold, so the shader's local names survive minification and the match holds in the shipped
+  // text. helpers is the GTAO chunk's WGSL (the occlusion read and the two visibility terms).
+  function wgpuScreenAOSource(code: string, helpers: string): string {
+    var out = code.replace(/(lightModel: u32,\s*)_pad3: u32,/, "$1screenAO: f32,");
+    out = out.replace("fn gosxPBRColor(in: VertexOutput) -> vec4f {", helpers + "\nfn gosxPBRColor(in: VertexOutput) -> vec4f {");
+    out = out.replace(" ambient = ambient * ambientOcclusion;", " let gosxAO = min(ambientOcclusion, gosxScreenAOSample(in.clipPos.xy, in.worldPos)); ambient = ambient * gosxAmbientVisibility(gosxAO, albedo);");
+    out = out.replace("gosxSpecularRadiance += specularEnvironment * ambientOcclusion;", "gosxSpecularRadiance += specularEnvironment * gosxSpecularVisibility(NoV, gosxAO, roughness);");
+    if (out.indexOf("screenAO: f32") < 0 || out.indexOf("fn gosxScreenAOSample(") < 0 || out.indexOf("gosxAmbientVisibility(gosxAO, albedo)") < 0 || out.indexOf("gosxSpecularVisibility(NoV, gosxAO, roughness)") < 0) throw new Error("gtao: the PBR fragment has changed shape");
+    return out;
+  }
+
+  // wgpuScreenAOFragment builds that fragment once per renderer, so a scene without GTAO keeps the module it always had.
+  function wgpuScreenAOFragment(pipeState: any, device: any, shadows: boolean) {
+    var key = shadows ? "screenAOShadowedModule" : "screenAOUnshadowedModule", api = (window as any).__gosx_scene3d_gtao_api;
+    if (!pipeState[key]) pipeState[key] = device.createShaderModule({ label: "pbr-frag-screen-ao", code: wgpuScreenAOSource(shadows ? WGSL_PBR_FRAGMENT : wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT), api.webgpu.wgsl.helpers) });
+    return pipeState[key];
+  }
+
+  function pbrKeyPrefix(pipeState: any, detail: boolean) { return (!detail && pipeState.screenAOLive ? "gtao|" : "") + (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|"); }
 
   // Get or create a PBR pipeline for the given blend mode.
   // PBR variant: true for detail, a Selena surface variant, else false.
@@ -2164,9 +2195,14 @@
   }
 
   function renderShadowPass(drawState: any, device: any, encoder: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
-    var sp = getShadowPipeline(drawState.pipeState, device);
+    // shadowResource.screenDepth draws the half-resolution depth the screen occlusion reads: the camera's matrix in
+    // place of a light's, both faces (the main pass draws double-sided), and every opaque draw whether or not it casts a shadow.
+    var camDepth = !!shadowResource.screenDepth, depthMaterials = camDepth && Array.isArray(bundle.materials) ? bundle.materials : [];
+    var sp = getShadowPipeline(drawState.pipeState, device, false, camDepth);
     if (!sp) return;
     var objects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
+    // The camera flavours are made on first use, and a pipeline still validating throws: require them before the pass opens.
+    if (camDepth) { wgpuRequirePipeline(sp); if (objects.some(sceneWebGPUObjectReflected)) wgpuRequirePipeline(getShadowPipeline(drawState.pipeState, device, true, true)); if (Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length) wgpuRequirePipeline(getShadowInstancedPipeline(drawState.pipeState, device)); }
     // Each light owns a base matrix followed by its retained caster matrices.
     // Reserve both regions before encoding so the second light cannot grow
     // or destroy the shared arena before this frame's single submission.
@@ -2194,7 +2230,8 @@
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
       if (!obj || obj.viewCulled) continue;
-      if (!obj.castShadow) continue;
+      if (!obj.castShadow && !camDepth) continue;
+      if (camDepth && scenePBRObjectRenderPass(obj, depthMaterials[obj.materialIndex] || null) !== "opaque") continue;
       if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0) continue;
       if (obj._crowdBatch === true || obj._crowdSkin) continue;
       var sharedBufferDraws = drawSharedBufferShadowCaster(drawState, device, pass, shadowBG, baseMatrixOffset, sp, shadowState, obj);
@@ -2210,13 +2247,13 @@
         // so every model-space caster folds in its own transform per draw.
         var reflectedCaster = sceneWebGPUObjectReflected(obj), retainedPipelineKind = sceneWebGPUPipelineKind(reflectedCaster, "static");
         if (shadowState.pipeline !== retainedPipelineKind) {
-          pass.setPipeline(wgpuRequirePipeline(getShadowPipeline(drawState.pipeState, device, reflectedCaster)));
+          pass.setPipeline(wgpuRequirePipeline(getShadowPipeline(drawState.pipeState, device, reflectedCaster, camDepth)));
           shadowState.pipeline = retainedPipelineKind;
         }
         if (!webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 0, obj, "positions", 3)) continue;
         var casterIndexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
         var casterModel = obj.modelMatrix, casterMatrix = lightMatrix;
-        if (casterModel && casterModel.length >= 16) {
+        if (casterModel && casterModel.length >= 16 && !(camDepth && (window as any).__gosx_gtao_debug_nomodel)) {
           if (!drawState._shadowCombinedMatrixScratch) drawState._shadowCombinedMatrixScratch = new Float32Array(16);
           sceneMat4MultiplyInto(drawState._shadowCombinedMatrixScratch, lightMatrix, casterModel);
           casterMatrix = drawState._shadowCombinedMatrixScratch;
@@ -2243,8 +2280,8 @@
     }
 
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-    webGPUCrowdHost(drawState, device).drawShadow(pass, Math.max(0, Math.floor(sceneNumber(shadowResource.lightSlot, 0))));
-    drawInstancedShadowMeshes(drawState, device, pass, bundle, Math.max(0, Math.floor(sceneNumber(shadowResource.lightSlot, 0))));
+    if (!camDepth) webGPUCrowdHost(drawState, device).drawShadow(pass, Math.max(0, Math.floor(sceneNumber(shadowResource.lightSlot, 0))));
+    drawInstancedShadowMeshes(drawState, device, pass, bundle, Math.max(0, Math.floor(sceneNumber(shadowResource.lightSlot, 0))), camDepth);
     pass.end();
     return casterDraws;
   }
@@ -2665,13 +2702,14 @@
     return bounds || { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 };
   }
 
-  function drawInstancedShadowMeshes(drawState: any, device: any, pass: any, bundle: any, lightSlot = 0) {
+  function drawInstancedShadowMeshes(drawState: any, device: any, pass: any, bundle: any, lightSlot = 0, camDepth = false) {
     var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
     var drew = false;
     for (var i = 0; i < meshes.length; i++) {
       var mesh = meshes[i];
-      if (!mesh || mesh.viewCulled || !mesh.castShadow) continue;
-      if (webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot)) { drew = false; continue; }
+      if (!mesh || mesh.viewCulled || (!mesh.castShadow && !camDepth)) continue;
+      if (camDepth && scenePBRObjectRenderPass(mesh, instancedMeshMaterial(mesh, Array.isArray(bundle.materials) ? bundle.materials : [])) !== "opaque") continue;
+      if (!camDepth && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot)) { drew = false; continue; }
       var instanceCount = instancedMeshCount(mesh);
       var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
       if (!transformData) continue;
@@ -4301,7 +4339,20 @@
   // the first render call falls straight through since device is
   // already set.
   function startInit() { /* no-op: device already initialized */ }
-  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) prepareBundlePipelines(s, device, warmup, warmup.prepared, [], false); // Props.ShaderWarmup variants (pipeline-warmup.ts)
+  // prepareBundlePipelines warms every pipeline the bundle draws with, so a frame never meets one still validating. A scene that
+  // lists GTAO also gets the screen-occlusion variants and the camera depth pipelines, once per prepared state.
+  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) {
+    prepareBundlePipelinesBase(s, device, bundle, prepared, effects, post, warmup);
+    var api = (window as any).__gosx_scene3d_gtao_api, baseKey = s.preparedPipelineKey;
+    if (!(api && api.webgpu && baseKey && Array.isArray(bundle.postEffects) && bundle.postEffects.some(function(effect: any) { return effect && effect.kind === "gtao"; })) || s.screenAOWarmKey === baseKey) return;
+    var live = s.pipeState.screenAOLive;
+    s.pipeState.screenAOLive = true; s.preparedPipelineKey = "";
+    prepareBundlePipelinesBase(s, device, bundle, prepared, effects, post, warmup);
+    getShadowPipeline(s.pipeState, device, false, true); getShadowPipeline(s.pipeState, device, true, true);
+    if (Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length) getShadowInstancedPipeline(s.pipeState, device);
+    s.pipeState.screenAOLive = live; s.preparedPipelineKey = s.screenAOWarmKey = baseKey;
+  }
+  function prepareBundlePipelinesBase(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) { if (warmup) prepareBundlePipelines(s, device, warmup, warmup.prepared, [], false); // Props.ShaderWarmup variants (pipeline-warmup.ts)
     var materials = bundle.materials || [];
     var instancedVariants = (bundle.instancedMeshes || []).map(function(mesh: any) {
       var material = instancedMeshMaterial(mesh, materials), blend = scenePBRObjectRenderPass(mesh, material);

@@ -243,3 +243,28 @@ func TestProbeNeedsPostFX(t *testing.T) {
 		t.Fatal("a nil probe needs no post-effect chunk")
 	}
 }
+
+func TestProbeNeedsGTAO(t *testing.T) {
+	cases := map[string]bool{
+		`{}`:                                false,
+		`{"postEffects":[{"kind":"ssao"}]}`: false,
+		`{"postEffects":[{"kind":"smaa"}]}`: false,
+		`{"postEffects":[{"kind":"gtao"}]}`: true,
+		`{"postFX":[{"kind":"toneMapping"},{"kind":"gtao"}]}`: true,
+		`{"scene":{"postEffects":[{"kind":"gtao"}]}}`:         true,
+		`{"postEffects":[null,7,{"kind":3}]}`:                 false,
+	}
+	for raw, want := range cases {
+		p := Decode(json.RawMessage(raw))
+		if p.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, p.Err)
+		}
+		if got := p.NeedsGTAO(); got != want {
+			t.Errorf("%s: NeedsGTAO = %v, want %v", raw, got, want)
+		}
+	}
+	var nilProbe *Probe
+	if nilProbe.NeedsGTAO() {
+		t.Fatal("a nil probe needs no GTAO chunk")
+	}
+}
