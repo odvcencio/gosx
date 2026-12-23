@@ -26,6 +26,7 @@ func (Context) RuntimeMode() engine.Runtime               { return engine.Runtim
 func (Context) Capabilities() []engine.Capability         { return nil }
 func (Context) RequiredCapabilities() []engine.Capability { return nil }
 func (Context) HasCapability(engine.Capability) bool      { return false }
+func (Context) Supports(engine.Capability) bool           { return false }
 func (Context) PropsJSON() ([]byte, error)                { return nil, ErrUnsupported }
 func (Context) DecodeProps(any) error                     { return ErrUnsupported }
 func (Context) Emit(string, any) error                    { return ErrUnsupported }

@@ -83,6 +83,18 @@ func (c Context) HasCapability(capability engine.Capability) bool {
 	return false
 }
 
+// Supports reports whether the browser has the capability right now. It runs
+// the probe the page runs for RequiredCapabilities, so an engine can ask for a
+// capability it only prefers: whether a WebGL 2 context can be made, for
+// example. Declaring a capability is not the same as the browser having it.
+func (c Context) Supports(capability engine.Capability) bool {
+	fn := c.value.Get("supports")
+	if fn.Type() != js.TypeFunction {
+		return false
+	}
+	return fn.Invoke(string(capability)).Truthy()
+}
+
 // PropsJSON serializes the decoded props object.
 func (c Context) PropsJSON() ([]byte, error) {
 	stringify := js.Global().Get("JSON").Get("stringify")

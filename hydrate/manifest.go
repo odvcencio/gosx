@@ -183,6 +183,12 @@ type EngineEntry struct {
 	// ProgramRef is the URL path to the engine's WASM bundle.
 	ProgramRef string `json:"programRef"`
 
+	// ProgramSize is the module's uncompressed size in bytes when the build
+	// manifest names it. The client reports download progress against it,
+	// because a compressed response's Content-Length counts encoded bytes
+	// while the stream it reads counts decoded ones.
+	ProgramSize int64 `json:"programSize,omitempty"`
+
 	// MountID is the DOM element ID the engine should attach to.
 	MountID string `json:"mountId,omitempty"`
 

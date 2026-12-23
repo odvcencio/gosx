@@ -23,6 +23,7 @@
     const capabilityList = api.capabilityList;
     const requiredCapabilityList = api.requiredCapabilityList;
     const engineCapabilityStatus = api.engineCapabilityStatus;
+    const browserCapabilitySupported = api.browserCapabilitySupported;
     const applyRuntimeCapabilityState = api.applyRuntimeCapabilityState;
     const activateInputProviders = api.activateInputProviders;
     const releaseInputProviders = api.releaseInputProviders;

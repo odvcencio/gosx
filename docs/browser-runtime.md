@@ -67,3 +67,53 @@ for deployment.
 A mount whose pattern starts with `/gosx/` wins over the built-in runtime handler for matching requests, with no fallback when the mount returns 404. A broad `/gosx/` mount also takes `/gosx/runtime.wasm` and the bootstrap scripts. Mount exact paths or use a narrower prefix such as `/gosx/islands/`. POST requests to `/gosx/action/` retain their existing routing. Public files and rewrites under `/gosx/` remain behind the runtime handler.
 
 An application that renders an island without a configured runtime root currently receives no diagnostic (#879).
+
+## Loading progress for a Go-WASM engine
+
+A Go-WASM engine's module can be tens of megabytes, and the engine cannot say
+anything until it has downloaded. While it streams, the page runtime writes the
+progress on the document root, so a stylesheet can draw a bar and a label with
+no script of yours:
+
+| On `<html>` | Value |
+|---|---|
+| `--gosx-engine-load` | `0` to `1`, the bytes read over the bytes expected, summed over every Go-WASM engine module. It never goes down. |
+| `--gosx-engine-load-percent` | The same as a whole number, `0` to `100`, for `counter-set` and `content`. |
+| `data-gosx-engine-load` | The same number as `--gosx-engine-load`, with three decimals. |
+| `data-gosx-engine-load-state` | `loading` while a module streams, `ready` once every module is compiled, `failed` if one could not load. |
+
+Writes come at most ten times a second, apart from the first and the last. When
+the size is unknown the state is `loading` and the number is left unset until
+the module is ready.
+
+The expected size is the engine entry's `programSize`, the module's uncompressed
+size from the build manifest (`goWASM` assets), which the server fills in when
+the engine's `WASMPath` is the URL `GoWASMURL` returns. Without it the response's
+`Content-Length` is used, but only for a response that is not content-encoded:
+for a compressed response `Content-Length` counts encoded bytes while the
+stream the page reads counts decoded ones.
+
+```css
+.bar {
+  background: linear-gradient(to right, gold calc(var(--gosx-engine-load, 0) * 100%), #333 0);
+}
+.bar::after {
+  counter-set: pct var(--gosx-engine-load-percent, 0);
+  content: "Downloading the game · " counter(pct) "%";
+}
+```
+
+## Asking the browser what it has
+
+`wasm.Context.Supports(capability)` runs the probe the page runs for
+`RequiredCapabilities` and answers for the browser as it is now. Use it for a
+capability the engine prefers but does not require, for example a renderer:
+
+```go
+if !ctx.Supports(engine.CapWebGPU) && !ctx.Supports(engine.CapWebGL2) {
+	// say so in plain words; the stadium cannot draw
+}
+```
+
+`HasCapability` answers a different question: whether the capability was
+declared for the engine.

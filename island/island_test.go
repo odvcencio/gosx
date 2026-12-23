@@ -2125,3 +2125,28 @@ func TestDeferredScene3DSkipsPreloadHints(t *testing.T) {
 		}
 	}
 }
+
+func TestGoWASMEngineEntryCarriesTheModulesUncompressedSize(t *testing.T) {
+	const hash = "0123456789abcdef"
+	manifest := &buildmanifest.Manifest{GoWASM: map[string]buildmanifest.HashedAsset{
+		"game": {File: "game." + hash + ".wasm", Hash: hash, Size: 32537972},
+	}}
+	r := NewRenderer("main")
+	if err := r.ApplyBuildManifest(manifest, "/gosx/assets"); err != nil {
+		t.Fatal(err)
+	}
+	url := manifest.GoWASMURL("/gosx/assets", "game")
+	r.RenderEngine(engine.Config{Name: "Game", Kind: engine.KindWorker, Runtime: engine.RuntimeGoWASM, WASMPath: url}, gosx.Node{})
+	r.RenderEngine(engine.Config{Name: "Other", Kind: engine.KindWorker, Runtime: engine.RuntimeGoWASM, WASMPath: "/elsewhere/other.wasm"}, gosx.Node{})
+	engines := r.Manifest().Engines
+	if got := engines[0].ProgramSize; got != 32537972 {
+		t.Errorf("the build manifest's module has programSize %d, want 32537972", got)
+	}
+	if got := engines[1].ProgramSize; got != 0 {
+		t.Errorf("a module the build manifest does not name has programSize %d, want 0", got)
+	}
+	data, err := json.Marshal(engines[0])
+	if err != nil || !strings.Contains(string(data), `"programSize":32537972`) {
+		t.Errorf("the entry's JSON lacks programSize: %s (%v)", data, err)
+	}
+}

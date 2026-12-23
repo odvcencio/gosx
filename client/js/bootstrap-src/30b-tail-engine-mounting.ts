@@ -189,6 +189,120 @@
     cancelGoWASMEngineModuleIfUnused(record);
   }
 
+  // engine-load-progress:begin
+  // How far the Go-WASM engine downloads are, for a page that wants a loading
+  // bar. The document root carries:
+  //
+  //   --gosx-engine-load            0 to 1, a CSS custom property
+  //   --gosx-engine-load-percent    the same as a whole number, 0 to 100, which
+  //                                 a stylesheet can print with a counter
+  //   data-gosx-engine-load         the same number, three decimals
+  //   data-gosx-engine-load-state   "loading", "ready" or "failed"
+  //
+  // The number is the bytes read so far over the bytes expected, summed over
+  // every engine module in flight, and never goes down. The expected size is
+  // the entry's programSize (the module's uncompressed size from the build
+  // manifest), else the response's Content-Length when the response is not
+  // content-encoded. A compressed response's Content-Length counts encoded
+  // bytes while the stream counts decoded ones, so it is never used for that.
+  // With no known size the state is "loading" and the number is left unset
+  // until the module is ready. Writes are limited to ten a second, apart from
+  // the first and the last.
+  const goWASMEngineLoads = new Map();
+  let goWASMEngineLoadFloor = 0;
+  let goWASMEngineLoadWrittenAt = 0;
+
+  function goWASMEngineExpectedBytes(record, response) {
+    const declared = Number(record.programSize);
+    if (Number.isFinite(declared) && declared > 0) return declared;
+    const headers = response && response.headers;
+    if (headers && typeof headers.get === "function" && !headers.get("content-encoding")) {
+      const length = Number(headers.get("content-length"));
+      if (Number.isFinite(length) && length > 0) return length;
+    }
+    return 0;
+  }
+
+  function publishGoWASMEngineLoad(force) {
+    const root = typeof document !== "undefined" && document ? document.documentElement : null;
+    if (!root) return;
+    const now = Date.now();
+    if (!force && now - goWASMEngineLoadWrittenAt < 100) return;
+    let received = 0;
+    let total = 0;
+    let known = true;
+    let loading = false;
+    let failed = false;
+    goWASMEngineLoads.forEach(function(load) {
+      if (load.state === "failed") failed = true;
+      if (load.state === "loading") loading = true;
+      if (load.total > 0) {
+        received += Math.min(load.received, load.total);
+        total += load.total;
+      } else if (load.state === "loading") {
+        known = false;
+      }
+    });
+    const state = failed ? "failed" : loading ? "loading" : "ready";
+    if (state === "ready") {
+      goWASMEngineLoadFloor = 1;
+    } else if (known && total > 0) {
+      goWASMEngineLoadFloor = Math.max(goWASMEngineLoadFloor, Math.min(1, received / total));
+    }
+    goWASMEngineLoadWrittenAt = now;
+    root.setAttribute("data-gosx-engine-load-state", state);
+    if (state === "ready" || (known && total > 0)) {
+      const text = goWASMEngineLoadFloor.toFixed(3);
+      root.setAttribute("data-gosx-engine-load", text);
+      if (root.style && typeof root.style.setProperty === "function") {
+        root.style.setProperty("--gosx-engine-load", text);
+        root.style.setProperty("--gosx-engine-load-percent", String(Math.floor(goWASMEngineLoadFloor * 100)));
+      }
+    }
+  }
+
+  // trackGoWASMEngineDownload returns a response that reads the same bytes and
+  // counts them as they pass.
+  function trackGoWASMEngineDownload(record, response) {
+    const load = { received: 0, total: goWASMEngineExpectedBytes(record, response), state: "loading" };
+    goWASMEngineLoads.set(record, load);
+    publishGoWASMEngineLoad(true);
+    if (!response || !response.body || typeof response.body.getReader !== "function" ||
+        typeof ReadableStream !== "function" || typeof Response !== "function") {
+      return response;
+    }
+    const reader = response.body.getReader();
+    const counted = new ReadableStream({
+      async pull(controller) {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          controller.close();
+          return;
+        }
+        load.received += chunk.value.byteLength;
+        publishGoWASMEngineLoad(false);
+        controller.enqueue(chunk.value);
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      },
+    });
+    return new Response(counted, { status: response.status, statusText: response.statusText, headers: response.headers });
+  }
+
+  function finishGoWASMEngineDownload(record, state) {
+    let load = goWASMEngineLoads.get(record);
+    if (!load) {
+      load = { received: 0, total: 0, state: "loading" };
+      goWASMEngineLoads.set(record, load);
+    }
+    if (load.state !== "loading") return;
+    load.state = state;
+    if (state === "ready") load.received = load.total;
+    publishGoWASMEngineLoad(true);
+  }
+  // engine-load-progress:end
+
   async function bootGoWASMEngineModule(record) {
     const programRef = record.programRef;
     const tinyGo = record.toolchain === "tinygo";
@@ -222,6 +336,7 @@
       );
     }
 
+    response = trackGoWASMEngineDownload(record, response);
     const go = new StandardGo();
     if (!go.env || typeof go.env !== "object") go.env = {};
     go.env[goWASMEngineRegistrationTokenEnv] = record.token;
@@ -239,6 +354,8 @@
         cause,
       );
     }
+
+    finishGoWASMEngineDownload(record, "ready");
 
     const ready = new Promise(function(resolve, reject) {
       record.resolveReady = resolve;
@@ -319,12 +436,13 @@
     return record;
   }
 
-  function loadGoWASMEngineModule(programRef, pending, toolchain) {
+  function loadGoWASMEngineModule(programRef, pending, toolchain, programSize) {
     let record = goWASMEngineModules.get(programRef);
     if (!record) {
       let rejectCancellation;
       record = {
         programRef,
+        programSize,
         toolchain,
         token: goWASMEngineRegistrationToken(),
         state: "booting",
@@ -345,6 +463,7 @@
       record.rejectCancellation = rejectCancellation;
       goWASMEngineModules.set(programRef, record);
       record.boot = bootGoWASMEngineModule(record).catch(function(cause) {
+        finishGoWASMEngineDownload(record, "failed");
         invalidateGoWASMEngineModule(record, cause, record.state === "exited" ? "exited" : "failed");
         throw cause;
       });
@@ -362,7 +481,7 @@
         entry,
       );
     }
-    const record = loadGoWASMEngineModule(programRef, pending, entry && entry.toolchain);
+    const record = loadGoWASMEngineModule(programRef, pending, entry && entry.toolchain, entry && entry.programSize);
     try {
       await record.boot;
     } finally {
@@ -1244,6 +1363,12 @@
       capabilities: entry.capabilities || [],
       requiredCapabilities: capabilityStatus.required,
       capabilityStatus: capabilityStatus,
+      // supports asks the browser, now, whether it has a capability: the
+      // probe the page runs for requiredCapabilities, for a capability the
+      // engine only prefers ("webgpu" or "webgl2" for a renderer).
+      supports(capability) {
+        return typeof browserCapabilitySupported === "function" && Boolean(browserCapabilitySupported(capability));
+      },
       programRef: entry.programRef || "",
       runtimeMode: entry.runtime || "",
       runtime: runtime,

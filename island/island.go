@@ -45,15 +45,19 @@ import (
 
 // Renderer handles island-aware rendering of GoSX component trees.
 type Renderer struct {
-	fixturePreview                        bool
-	basePath                              string
-	manifest                              *hydrate.Manifest
-	counter                               int
-	bundleID                              string
-	releaseManifestText                   bool
-	programDir                            string // directory where island programs are stored
-	programFormat                         string // "json" or "bin"
-	programAssets                         map[string]programAsset
+	fixturePreview      bool
+	basePath            string
+	manifest            *hydrate.Manifest
+	counter             int
+	bundleID            string
+	releaseManifestText bool
+	programDir          string // directory where island programs are stored
+	programFormat       string // "json" or "bin"
+	programAssets       map[string]programAsset
+	// goWASMSizes maps an application module's URL to its uncompressed size in
+	// bytes, from the build manifest, so an engine entry can say how many bytes
+	// the client will stream.
+	goWASMSizes                           map[string]int64
 	wasmExecPath                          string
 	standardGoWASMExecPath                string
 	patchPath                             string
@@ -251,6 +255,7 @@ func NewRenderer(bundleID string) *Renderer {
 		r.manifest.Bundles[bundleID] = bundle
 	}
 	r.programAssets = maps.Clone(template.programAssets)
+	r.goWASMSizes = maps.Clone(template.goWASMSizes)
 	r.runtimeVariants = maps.Clone(template.runtimeVariants)
 	r.featureChunkPaths = maps.Clone(template.featureChunkPaths)
 	return &r
@@ -1137,6 +1142,15 @@ func (r *Renderer) ApplyBuildManifest(manifest *buildmanifest.Manifest, assetBas
 	}
 	r.perfAssets = clonePerfAssetUses(manifest.PerfAssetUses)
 	r.perfAssetBaseURL = assetBaseURL
+	r.goWASMSizes = nil
+	for name, asset := range manifest.GoWASM {
+		if url := manifest.GoWASMURL(assetBaseURL, name); url != "" && asset.Size > 0 {
+			if r.goWASMSizes == nil {
+				r.goWASMSizes = make(map[string]int64)
+			}
+			r.goWASMSizes[url] = asset.Size
+		}
+	}
 
 	runtime := manifest.RuntimeURLs(assetBaseURL)
 	r.bootstrapRuntimeConfigured = runtime.BootstrapRuntime != ""
@@ -1719,6 +1733,7 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 	}
 
 	r.manifest.Engines[len(r.manifest.Engines)-1].DeferUntilOpen = cfg.DeferUntilOpen
+	r.manifest.Engines[len(r.manifest.Engines)-1].ProgramSize = r.goWASMSizes[strings.TrimSpace(cfg.WASMPath)]
 	if cfg.LitSurface != nil {
 		r.manifest.Engines[len(r.manifest.Engines)-1].LitSurface = cfg.LitSurface
 		if err := r.manifest.RequireFeature("lit2d"); err != nil {
