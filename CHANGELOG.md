@@ -25,6 +25,7 @@
 - **Names and tags on server pages (`route`):**
   - A Go parameter of a `func` component takes the attribute of its name, as `item={x}` sets `item`; without one it reads the page's value of that name, and when neither exists, reading it is an error.
   - On a page or layout written as `func`, `props` holds nothing, so reading it is an error unless `Bindings` provide it.
+  - `route.RenderProgramComponent` passes `ProgramRenderEnv.Props` to a `func` component as `props`. Before, it ignored them, so `<If when={!props.Banned}>` was always true.
   - A Go name of the file wins over the page's built-in names, such as `data` and `user`, so a package called `user` is not the signed-in user; `Bindings` still win over it.
   - A file that declares `true`, `false` or `nil` is refused, because page expressions always read the literals.
   - A function read without its call is an error when it is a condition, an operand of `!`, `&&` or `||`, or compared with anything but `nil`.

@@ -169,6 +169,8 @@ func renderFileProgram(prog *ir.Program, component string, opts fileRenderOption
 			return gosx.Node{}, false, locateEntryRenderError(fmt.Errorf("render strict entry %s (props %s): %w", comp.Name, comp.PropsType, err), prog, comp)
 		}
 		entryEnv = entryEnv.withValue("props", props)
+	} else if comp.Syntax != ir.ComponentSyntaxStrict && opts.CallerProps && opts.EntryProps != nil {
+		entryEnv = entryEnv.withValue("props", opts.EntryProps)
 	}
 	// gosx#226, gosx#246: a strict component rendered as the render entry has
 	// no caller-side <Component>...</Component> children for writeLocalComponent

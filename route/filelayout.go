@@ -420,6 +420,10 @@ type fileRenderOptions struct {
 	// entry's data comes from ctx.Data and a DataLoader, not a Go-typed
 	// caller. See renderFileProgramHTML's strict-entry branch.
 	EntryProps any
+	// CallerProps says that EntryProps came from Go code that rendered the
+	// component, so a legacy entry reads them as props. On a file-routed page
+	// they are what Load returned, which such an entry reads from data.
+	CallerProps bool
 	// SourceDir is the absolute directory of the .gsx file being rendered.
 	// A shared (./ or ../ prefixed) import resolves relative to it — see
 	// writeSharedComponent. ir.Program carries no reliable directory of its

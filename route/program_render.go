@@ -37,9 +37,9 @@ import (
 //     instead of rendering. A same-shaped struct under a different Go type
 //     name is accepted, matching a generated-Go spread caller's own
 //     boundary (strictSpreadProps proves field coverage, not the source
-//     struct's own type identity — see TestStrictSpreadProps). Ignored for
-//     a legacy (non-strict) component, and for a strict component with no
-//     declared props.
+//     struct's own type identity — see TestStrictSpreadProps). A legacy
+//     component (a func) reads Props as its props, a map or a struct, with no
+//     such proof. Ignored for a strict component with no declared props.
 //   - RenderIsland turns a local //gosx:island child (referenced as <Name/>) into
 //     a hydrated server-rendered mount — pass server.PageRuntime.Island or
 //     island.(*Renderer).RenderIslandFromProgram. When nil, island children
@@ -134,6 +134,7 @@ func RenderProgramComponent(prog *ir.Program, component string, env ProgramRende
 			islandPageHead:     env.IslandPageHead,
 		},
 		EntryProps:    env.Props,
+		CallerProps:   true,
 		EntryChildren: entryChildrenNode(children),
 		EntrySlots:    env.Slots,
 		Profile:       env.Profile,
