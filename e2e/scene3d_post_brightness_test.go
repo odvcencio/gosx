@@ -5,6 +5,7 @@ package e2e
 import (
 	"fmt"
 	"image"
+	"math"
 	"testing"
 
 	"m31labs.dev/gosx/scene"
@@ -136,14 +137,14 @@ func TestScene3DPostEffectsKeepEdges(t *testing.T) {
 	runSettingCases(t, cases)
 }
 
-// bloomLamp is a small bright square on black. The bloom around it shows the shape of the blur.
-func bloomLamp(radius float32) scene.Props {
+// bloomLamp is a small square on black that shines with the given light. The bloom around it shows the shape of the blur.
+func bloomLamp(light float64, radius float32) scene.Props {
 	p := scene.Props{
 		Background:  "#000000",
 		MSAASamples: 1,
 		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 50, Near: 0.1, Far: 30},
 		Graph: scene.NewGraph(scene.Mesh{ID: "lamp", Geometry: scene.BoxGeometry{Width: 0.4, Height: 0.4, Depth: 0.1},
-			Material: scene.StandardMaterial{Color: "#000000", Emissive: 6, EmissiveColor: &[3]float64{1, 1, 1}}}),
+			Material: scene.StandardMaterial{Color: "#000000", Emissive: light, EmissiveColor: &[3]float64{1, 1, 1}}}),
 	}
 	if radius != 0 {
 		p.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Bloom{Threshold: 0.5, Strength: 1, Radius: radius}, scene.Tonemap{Mode: scene.TonemapReinhard}}}
@@ -177,7 +178,7 @@ func TestScene3DBloomRadiusPixels(t *testing.T) {
 			studio := openSettingStudio(t, backend)
 			reach[backend] = map[float32]int{}
 			for _, radius := range []float32{5, 12, 24, 40} {
-				studio.mount(t, bloomLamp(radius))
+				studio.mount(t, bloomLamp(6, radius))
 				img, err := studio.settled(t, false, func(img image.Image) error {
 					n, err := bloomReach(img)
 					reach[backend][radius] = n
@@ -197,6 +198,45 @@ func TestScene3DBloomRadiusPixels(t *testing.T) {
 	for radius, gl := range reach["webgl"] {
 		if gpu := reach["webgpu"][radius]; gl < gpu-3 || gl > gpu+3 {
 			t.Errorf("Radius %g reaches %d pixels with WebGL2 and %d with WebGPU", radius, gl, gpu)
+		}
+	}
+}
+
+// TestScene3DBloomThresholdPixels checks that a highlight glows little when it is
+// just above the Threshold, that the glow grows with its light, and that both
+// backends draw the same glow.
+func TestScene3DBloomThresholdPixels(t *testing.T) {
+	lights := []float64{0.4, 0.6, 1, 2, 6} // the Threshold is 0.5
+	glow := map[string][]float64{}
+	for _, backend := range []string{"webgl", "webgpu"} {
+		t.Run(backend, func(t *testing.T) {
+			studio := openSettingStudio(t, backend)
+			for _, light := range lights {
+				studio.mount(t, bloomLamp(light, 12))
+				img, err := studio.settled(t, false, func(img image.Image) error {
+					if square := meanLight(img, image.Rect(155, 115, 165, 125)); square < 50 {
+						return fmt.Errorf("the square has light %.0f, want it to be there", square)
+					}
+					return nil
+				})
+				studio.keep(t, fmt.Sprintf("bloom-light-%g", light), img)
+				if err != nil {
+					t.Fatalf("light %g: %v", light, err)
+				}
+				glow[backend] = append(glow[backend], meanLight(img, image.Rect(172, 115, 176, 125)))
+			}
+			t.Logf("glow next to the square by its light %v: %.1f", lights, glow[backend])
+			if g := glow[backend]; g[0] > 1 || g[1] > 35 || g[2] < g[1]+20 || g[3] < g[2]+20 || g[4] < g[3]+20 {
+				t.Errorf("the glow is %.1f by light %v, want none below the Threshold, at most 35 just above it, and more with each light", g, lights)
+			}
+		})
+	}
+	if len(glow["webgl"]) != len(lights) || len(glow["webgpu"]) != len(lights) {
+		return // one of them has failed above, or did not run
+	}
+	for i, light := range lights {
+		if gl, gpu := glow["webgl"][i], glow["webgpu"][i]; math.Abs(gl-gpu) > 3 {
+			t.Errorf("light %g glows with %.1f on WebGL2 and %.1f on WebGPU", light, gl, gpu)
 		}
 	}
 }

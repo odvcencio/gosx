@@ -1859,7 +1859,7 @@
     "}",
   ].join("\n");
 
-  // Bloom bright pass — extracts pixels above luminance threshold.
+  // Bloom bright pass. As in post/bloom-bright.sel, a pixel's glow grows from zero at the threshold.
   const SCENE_POST_BLOOM_BRIGHT_SOURCE = [
     "#version 300 es",
     "precision highp float;",
@@ -1869,8 +1869,8 @@
     "out vec4 fragColor;",
     "void main() {",
     "vec3 color = texture(u_texture, v_uv).rgb;",
-    "float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));",
-    "fragColor = vec4(brightness > u_threshold ? color : vec3(0.0), 1.0);",
+    "float excess = max(dot(color, vec3(0.2126, 0.7152, 0.0722)) - u_threshold, 0.0);",
+    "fragColor = vec4(color * (excess / (excess + 1.0)), 1.0);",
     "}",
   ].join("\n");
 

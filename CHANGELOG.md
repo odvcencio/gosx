@@ -142,6 +142,9 @@
   - The poster picture of a splat goes away when the splat is ready, also when its ID holds a quote or a backslash.
 - **WebGL2 transparency (`client/runtime/scene3d`):**
   - A resize with `scene.WBOIT` no longer leaves a vertex array object behind.
+- **Bloom at its threshold on WebGL2 (`client/runtime/scene3d`):**
+  - The default `Bloom` grows from zero at `Threshold` on WebGL2, as on WebGPU and in native scenes. Before, a pixel just above the threshold glowed at full strength at once, and a highlight near the threshold flickered.
+  - **This changes how scenes look:** `Bloom` without a `Mode` glows less on WebGL2. A lower `Threshold` or a higher `Strength` brings the old look back. `Mode: "mip"` is unchanged.
 - **Effects with TAA (`client/runtime/scene3d`):**
   - On WebGPU with `scene.TAA` and `MSAASamples: 1`, effects that read depth, such as ambient occlusion, reflections and depth of field, no longer use the last frame's depth on every second frame.
   - On WebGPU, `scene.TAA` now smooths the noise of `SSAO`, `GTAO` and `SSR` when they come before it at the start of the effect list, as on WebGL2. Existing scenes with that order look different: reflections flicker less, and reflections and contact shadows get softer edges. Put `scene.TAA` first to keep the old order.
