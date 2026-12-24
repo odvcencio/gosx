@@ -96,6 +96,16 @@ test("shader warmup prioritizes visible declarations and emits a bounded batch p
   assert.equal(api.frame(mount, props, renderer, profile), null);
 });
 
+// The renderer's side and the cache's own file, with fakes in place of the parts
+// that touch storage.
+function warmSceneContext(fakes: any, extra: any = {}) {
+  const sandbox: any = { console, WeakMap, WeakSet, Map, Set, dispatchEvent() {}, CustomEvent: class {}, ...extra };
+  runScript(LAZY_DISPATCH, sandbox);
+  runScript("client/runtime/scene3d/pipeline-idb-cache.ts", sandbox);
+  Object.assign(sandbox.__gosx_scene3d_pipeline_idb_cache_api, fakes);
+  return sandbox;
+}
+
 test("WebGPU cache warmup reports non-blocking hit and miss telemetry", async () => {
   const events: any[] = [];
   class EventMock {
@@ -103,19 +113,14 @@ test("WebGPU cache warmup reports non-blocking hit and miss telemetry", async ()
     detail: any;
     constructor(type: string, init: any) { this.type = type; this.detail = init.detail; }
   }
-  const sandbox: any = {
-    CustomEvent: EventMock,
-    dispatchEvent(event: any) { events.push(event); },
-    wgpuEnvUsesHDR: () => false,
-  };
-  runScript(LAZY_DISPATCH, sandbox);
   const state: any = { device: {}, _gosxLazyIDBWarmed: false };
-  sandbox.__gosx_scene3d_pipeline_idb_cache_api = {
+  const sandbox = warmSceneContext({
+    watch: () => null,
     warmFromCache: async (_device: any, key: string) => ({
       backend: "memory", found: key === "exists", cacheHit: key === "exists",
       manifestHit: key === "exists", manifestMiss: key !== "exists", warmed: key === "exists" ? 3 : 0,
     }),
-  };
+  }, { CustomEvent: EventMock, dispatchEvent(event: any) { events.push(event); } });
   sandbox.wgpuLazyWarmIDB(state, { pipelineIDBCache: { enabled: true, cacheKey: "exists" } });
   await Promise.resolve();
   await Promise.resolve();
@@ -200,16 +205,12 @@ test("the watched pipeline cache shares equal pipelines and stores what the rend
 
 test("the pipeline cache settings reach the watched cache", () => {
   const calls: any[] = [];
-  const sandbox: any = {
-    console, window: null, CustomEvent: class {}, dispatchEvent() {}, location: { pathname: "/arena" },
-    __gosx_scene3d_pipeline_idb_cache_api: {
-      watch: (device: any, setting: any, key: string) => { calls.push([device, setting.dbName, setting.maxEntries, key]); return "cache"; },
-      warmFromCache: (_device: any, key: string, opts: any) => { calls.push([key, opts.cache]); return Promise.resolve(null); },
-    },
-    wgpuLazyFlag: (value: any) => Boolean(value && value.enabled),
-  };
-  runScript(LAZY_DISPATCH, sandbox);
-  sandbox.wgpuLazyWarmIDB({ rawDevice: "raw", device: "guarded" }, { pipelineIDBCache: { enabled: true, dbName: "mine", maxEntries: 9 } });
+  const sandbox = warmSceneContext({
+    watch: (device: any, setting: any, key: string) => { calls.push([device, setting.dbName, setting.maxEntries, key]); return "cache"; },
+    warmFromCache: (_device: any, key: string, opts: any) => { calls.push([key, opts.cache]); return Promise.resolve(null); },
+  }, { location: { pathname: "/arena" } });
+  const renderer = { rawDevice: "raw", device: "guarded" };
+  for (let frame = 0; frame < 2; frame++) sandbox.wgpuLazyWarmIDB(renderer, { pipelineIDBCache: { enabled: true, dbName: "mine", maxEntries: 9 } });
   assert.deepEqual(calls, [["raw", "mine", 9, "gosx-scene3d-default/arena"], ["gosx-scene3d-default/arena", "cache"]]);
 });
 

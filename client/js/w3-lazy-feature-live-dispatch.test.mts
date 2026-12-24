@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
+import * as cascadesModule from "../runtime/scene3d/radiance-cascades-wgpu.mts";
 
 const require = createRequire(import.meta.url);
 const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
@@ -97,10 +98,7 @@ test("live opt-in lazy scene dispatches all pre-frame, post-frame, and dispose p
   const fakeBindings = { vsmPageTableView: { id: "vsm-pt" } };
   const ctx = loadDispatcherContext({
     __gosx_scene3d_pipeline_idb_cache_api: {
-      warmFromCache(device, key, { owner }) {
-        calls.push(["idb.warm", device.id, key, owner.id]);
-        return Promise.resolve({ hits: 1 });
-      },
+      warmScene(owner, _device, setting) { calls.push(["idb.warm", owner.device.id, setting.cacheKey, owner.id]); },
       dispose(owner) { calls.push(["idb.dispose", owner.id]); },
     },
     __gosx_scene3d_floating_origin_api: {
@@ -438,12 +436,15 @@ test("native TAA and upscaled TAA keep producer history read-only through exposu
 test("radiance cascades take GI's cascade count, and an unfinished trace asks for the next frame", () => {
   let cascades: unknown = 0, asked = 0, converged = false;
   const ctx: any = loadDispatcherContext({
-    __gosx_scene3d_radiance_cascades_api: { renderRadianceCascadesFrame: (c: any) => { cascades = c.config.cascadeCount; return null; } },
     __gosx_scene3d_pathtracer_wgpu_api: { renderPathTracerFrame: () => ({ rendered: true, converged }) },
   });
+  Object.assign(ctx, cascadesModule, {
+    createRadianceCascadesController: (_device: any, { config }: any) => { cascades = config.cascadeCount; return { render: () => false }; },
+  });
+  vm.runInContext(transpileTS("client/runtime/scene3d/radiance-cascades-bridge.ts"), ctx);
   const state = { device: {}, canvas: { dispatchEvent(event: any) { assert.equal(event.detail, "converging"); asked++; } } };
   const environment = { gi: { enabled: true, radianceCascades: true, cascadeCount: 6 }, pathTracer: { enabled: true } };
-  const frame = () => ctx.wgpuLazyPostFrame(state, {}, { bundle: { environment }, postTarget: { colorView: {} }, scaledW: 64, scaledH: 48 });
+  const frame = () => ctx.wgpuLazyPostFrame(state, { beginComputePass() {} }, { bundle: { environment }, postTarget: { colorView: {} }, scaledW: 64, scaledH: 48 });
   frame();
   assert.equal(cascades, 6);
   assert.equal(asked, 1);

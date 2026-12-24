@@ -5,18 +5,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
+import * as cascadesModule from "../runtime/scene3d/radiance-cascades-wgpu.mts";
 const require = createRequire(import.meta.url);
 const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 
 const globals = globalThis as any;
 const built: number[] = [];
 let disposed = 0;
-globals.window = { __gosx_scene3d_radiance_cascades_api: {
+globals.window = {};
+Object.assign(globals, cascadesModule, {
   createRadianceCascadesController(_device: unknown, { config }: any) {
     built.push(config.cascadeCount);
     return { render: () => true, outputView: () => ({}), resize() {}, dispose() { disposed++; } };
   },
-} };
+});
+(0, eval)(stripTypeScriptTypes(readFileSync(new URL("../runtime/scene3d/radiance-cascades-bridge.ts", import.meta.url), "utf8")));
 const dispatch = stripTypeScriptTypes(readWebGPULazyDispatchSource());
 const cascades = new Function(dispatch + "\nreturn wgpuLazyRadianceCascades;")();
 

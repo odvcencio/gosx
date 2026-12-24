@@ -825,7 +825,7 @@
     "../runtime/scene3d/webgpu-water.ts": 4444,
     "../runtime/scene3d/webgpu-passes.ts": 3704,
     "../runtime/scene3d/webgpu-prepare.ts": 129,
-    "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": 314,
+    "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts": 256,
     "../runtime/scene3d/webgpu-lazy-feature-scene.ts": 187,
     "../runtime/scene3d/webgl-points.ts": 161,
     "../runtime/scene3d/dof-gl.ts": 53,
