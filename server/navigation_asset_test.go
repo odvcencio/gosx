@@ -77,7 +77,7 @@ func TestNavigationAssetHashAndRepresentations(t *testing.T) {
 }
 
 func TestNavigationAssetRemainsImmutableAfterSessionRead(t *testing.T) {
-	m := session.MustNew("navigation-asset-test-secret", session.Options{})
+	m := newSessions(t, "navigation-asset-test-secret")
 	w := httptest.NewRecorder()
 	m.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session.Current(r).Set("viewer", "signed-in")

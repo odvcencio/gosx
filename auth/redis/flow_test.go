@@ -21,12 +21,22 @@ import (
 	"m31labs.dev/gosx/session"
 )
 
+// newSessions returns a session manager with the default options.
+func newSessions(t testing.TB, secret string) *session.Manager {
+	t.Helper()
+	sessions, err := session.New(secret, session.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sessions
+}
+
 func TestRedisMagicLinkStoreSupportsCallbackFlow(t *testing.T) {
 	mini := miniredis.RunT(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	defer client.Close()
 
-	sessions := session.MustNew("redis-magic-link-secret", session.Options{})
+	sessions := newSessions(t, "redis-magic-link-secret")
 	authn := auth.New(sessions, auth.Options{LoginPath: "/login"})
 	store := NewMagicLinkStore(client, Options{Prefix: "gosx:test"})
 
@@ -76,7 +86,7 @@ func TestRedisWebAuthnStoreSupportsRegistrationAndLoginFlow(t *testing.T) {
 	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	defer client.Close()
 
-	sessions := session.MustNew("redis-webauthn-secret", session.Options{})
+	sessions := newSessions(t, "redis-webauthn-secret")
 	authn := auth.New(sessions, auth.Options{LoginPath: "/login"})
 	store := NewWebAuthnStore(client, Options{Prefix: "gosx:test"})
 	webauthn := authn.WebAuthn(auth.WebAuthnOptions{

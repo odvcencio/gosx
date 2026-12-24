@@ -21,7 +21,7 @@ import (
 )
 
 func TestWebAuthnRegistrationAndAuthenticationRoundTrip(t *testing.T) {
-	sessions := session.MustNew("webauthn-test-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-test-secret")
 	authn := New(sessions, Options{LoginPath: "/login"})
 	store := NewMemoryWebAuthnStore()
 	webauthn := authn.WebAuthn(WebAuthnOptions{
@@ -172,7 +172,7 @@ func TestWebAuthnRegistrationAndAuthenticationRoundTrip(t *testing.T) {
 }
 
 func TestWebAuthnCustomCOSEVerifier(t *testing.T) {
-	sessions := session.MustNew("webauthn-custom-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-custom-secret")
 	authn := New(sessions, Options{})
 	key := []byte("unrecognized PQC public key")
 	signature := []byte("hybrid signature")
@@ -265,7 +265,7 @@ func TestWebAuthnCustomCOSEVerifier(t *testing.T) {
 }
 
 func TestWebAuthnRejectsReplayedCounter(t *testing.T) {
-	sessions := session.MustNew("webauthn-replay-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-replay-secret")
 	authn := New(sessions, Options{})
 	store := NewMemoryWebAuthnStore()
 	webauthn := authn.WebAuthn(WebAuthnOptions{
@@ -338,7 +338,7 @@ func TestWebAuthnRejectsReplayedCounter(t *testing.T) {
 
 func TestWebAuthnRejectsExpiredChallenge(t *testing.T) {
 	now := time.Date(2026, 3, 26, 15, 0, 0, 0, time.UTC)
-	sessions := session.MustNew("webauthn-expired-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-expired-secret")
 	authn := New(sessions, Options{})
 	webauthn := authn.WebAuthn(WebAuthnOptions{
 		RPID:   "localhost",
@@ -522,7 +522,7 @@ func TestWebAuthnVerifyHelperUsesExpectedCurve(t *testing.T) {
 func TestWebAuthnFinishAuthenticationUsesCurrentRoles(t *testing.T) {
 	login := func(t *testing.T, resolver WebAuthnResolver) (User, *http.Cookie, *session.Manager, *Manager) {
 		t.Helper()
-		sessions := session.MustNew("webauthn-current-roles-secret", session.Options{})
+		sessions := newSessions(t, "webauthn-current-roles-secret")
 		authn := New(sessions, Options{LoginPath: "/login"})
 		store := NewMemoryWebAuthnStore()
 		webauthn := authn.WebAuthn(WebAuthnOptions{
@@ -626,7 +626,7 @@ func TestWebAuthnFinishAuthenticationUsesCurrentRoles(t *testing.T) {
 }
 
 func TestWebAuthnFinishAuthenticationFailsWhenResolverReturnsNoUser(t *testing.T) {
-	sessions := session.MustNew("webauthn-empty-resolver-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-empty-resolver-secret")
 	authn := New(sessions, Options{LoginPath: "/login"})
 	store := NewMemoryWebAuthnStore()
 	webauthn := authn.WebAuthn(WebAuthnOptions{
@@ -693,7 +693,7 @@ func TestWebAuthnFinishAuthenticationFailsWhenResolverReturnsNoUser(t *testing.T
 }
 
 func TestWebAuthnLoginOptionsReturnsCSRFTokenForFinish(t *testing.T) {
-	sessions := session.MustNew("webauthn-csrf-token-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-csrf-token-secret")
 	authn := New(sessions, Options{})
 	webauthn := authn.WebAuthn(WebAuthnOptions{RPID: "localhost", Origin: "http://localhost:8080"})
 
@@ -732,7 +732,7 @@ func TestWebAuthnLoginOptionsReturnsCSRFTokenForFinish(t *testing.T) {
 }
 
 func TestWebAuthnHandlersRejectOversizedBodies(t *testing.T) {
-	sessions := session.MustNew("webauthn-body-limit-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-body-limit-secret")
 	authn := New(sessions, Options{})
 	webauthn := authn.WebAuthn(WebAuthnOptions{RPID: "localhost", Origin: "http://localhost:8080"})
 

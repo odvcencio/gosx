@@ -15,6 +15,16 @@ import (
 	"m31labs.dev/gosx/session"
 )
 
+// newSessions returns a session manager with the default options.
+func newSessions(t testing.TB, secret string) *session.Manager {
+	t.Helper()
+	sessions, err := session.New(secret, session.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sessions
+}
+
 func TestRegistryRegisterAndInvoke(t *testing.T) {
 	r := NewRegistry()
 	called := false
@@ -490,7 +500,7 @@ func TestRegistryHTTPStructuredValidationError(t *testing.T) {
 }
 
 func TestServeHandlerFlashesBrowserFormStateWhenSessionPresent(t *testing.T) {
-	sessions := session.MustNew("action-session-test-secret", session.Options{})
+	sessions := newSessions(t, "action-session-test-secret")
 	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			ServeHandler(w, r, func(ctx *Context) error {
@@ -789,7 +799,7 @@ func TestActionPrivateKeyValuesAreNotReturnedOrFlashed(t *testing.T) {
 	}
 
 	// Flashed native redirect state must not carry them either.
-	sessions := session.MustNew("private-key-flash-secret", session.Options{})
+	sessions := newSessions(t, "private-key-flash-secret")
 	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodPost {
 			ServeHandler(w, req, func(ctx *Context) error {

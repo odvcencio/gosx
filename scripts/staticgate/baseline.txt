@@ -1,53 +1,6 @@
 # Accepted staticcheck findings: folder, check, message and an optional note, tab separated.
 # Do not add lines. `make test-static-update` removes the ones you fix.
 # staticcheck v0.8.2
-action	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-action	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-action	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-action	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-action	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth/redis	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-auth/redis	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
 client/vm	U1000	const kindScalar is unused
 client/vm	U1000	field byObject is unused
 client/vm	U1000	field valid is unused
@@ -79,7 +32,6 @@ desktop/enginehost	U1000	field seen is unused
 dev	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since Go 1.26 and an alternative has been available since Go 1.20
 dev	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since Go 1.26 and an alternative has been available since Go 1.20
 dev	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-e2e	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
 examples/game-stress/engine	U1000	field posted is unused
 examples/game-stress/engine	U1000	field started is unused
 examples/game-stress/web	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated
@@ -117,20 +69,11 @@ render/bundle	U1000	func (*Renderer).describePick is unused
 render/bundle	U1000	type pickState is unused
 render/bundle	U1000	type presentResources is unused
 room/store	U1000	field err is unused
-route	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-route	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
 scene/preview	U1000	func greenRGBA is unused
 scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated
 scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated
 scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated
 server	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated
-server	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-server	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-server	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-server	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-server	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-server	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-server	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
 server	U1000	func runSplatGeneration is unused
 server	U1000	func serveYouTubeAudioBridge is unused
 server/redis	U1000	func testServer.advance is unused

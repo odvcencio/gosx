@@ -22,7 +22,7 @@ import (
 func TestWebAuthnAnonymousRegistrationFailsClosed(t *testing.T) {
 	for _, contentType := range []string{"application/json", "application/x-www-form-urlencoded"} {
 		t.Run(contentType, func(t *testing.T) {
-			sessions := session.MustNew("registration-security-secret", session.Options{})
+			sessions := newSessions(t, "registration-security-secret")
 			authn := New(sessions, Options{})
 			passkeys := authn.WebAuthn(WebAuthnOptions{Origin: "https://app.example"})
 			body := `{"user":{"id":"admin","roles":["admin"],"meta":{"privileged":true}}}`
@@ -51,7 +51,7 @@ func TestWebAuthnAnonymousRegistrationFailsClosed(t *testing.T) {
 }
 
 func TestWebAuthnRegistrationIgnoresClientIdentity(t *testing.T) {
-	sessions := session.MustNew("registration-identity-secret", session.Options{})
+	sessions := newSessions(t, "registration-identity-secret")
 	authn := New(sessions, Options{})
 	trusted := User{ID: "ada", Email: "ada@app.example", Name: "Ada", Roles: []string{"member"}, Meta: map[string]any{"source": "server"}}
 	passkeys := authn.WebAuthn(WebAuthnOptions{
@@ -95,7 +95,7 @@ func TestWebAuthnSignUpCallbackRequiresServerAuthorization(t *testing.T) {
 		{name: "empty identity"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			sessions := session.MustNew("signup-security-secret", session.Options{})
+			sessions := newSessions(t, "signup-security-secret")
 			authn := New(sessions, Options{})
 			passkeys := authn.WebAuthn(WebAuthnOptions{
 				Origin:           "https://app.example",
@@ -146,7 +146,7 @@ func TestWebAuthnRegistrationPreservesCurrentIdentityAndPrivileges(t *testing.T)
 		{name: "signed out", want: ErrWebAuthnRegistrationUnauthorized},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			sessions := session.MustNew("registration-session-secret", session.Options{})
+			sessions := newSessions(t, "registration-session-secret")
 			authn := New(sessions, Options{})
 			passkeys := authn.WebAuthn(WebAuthnOptions{Origin: "https://app.example"})
 			initial := webAuthnSignInCookie(t, sessions, authn, User{ID: "ada", Roles: []string{"admin"}, Meta: map[string]any{"privileged": true}})
@@ -200,7 +200,7 @@ func TestWebAuthnLoginOptionsProtectCredentialIDs(t *testing.T) {
 		{name: "signed-in another account", login: "other", signed: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			sessions := session.MustNew("login-options-security-secret", session.Options{})
+			sessions := newSessions(t, "login-options-security-secret")
 			authn := New(sessions, Options{})
 			store := NewMemoryWebAuthnStore()
 			for _, id := range []string{"ada", "other"} {
@@ -283,7 +283,7 @@ func TestMemoryWebAuthnStoreRejectsCredentialOverwrite(t *testing.T) {
 }
 
 func TestWebAuthnRejectsLegacyRegistrationState(t *testing.T) {
-	sessions := session.MustNew("legacy-registration-secret", session.Options{})
+	sessions := newSessions(t, "legacy-registration-secret")
 	authn := New(sessions, Options{})
 	passkeys := authn.WebAuthn(WebAuthnOptions{Origin: "https://app.example"})
 	sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +305,7 @@ func TestWebAuthnRejectsLegacyRegistrationState(t *testing.T) {
 }
 
 func TestWebAuthnFinishRegistrationRejectsCredentialOverwrite(t *testing.T) {
-	sessions := session.MustNew("registration-overwrite-secret", session.Options{})
+	sessions := newSessions(t, "registration-overwrite-secret")
 	authn := New(sessions, Options{})
 	passkeys := authn.WebAuthn(WebAuthnOptions{Origin: "https://app.example"})
 	initial := webAuthnSignInCookie(t, sessions, authn, User{ID: "ada"})

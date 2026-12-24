@@ -13,6 +13,16 @@ import (
 	"m31labs.dev/gosx/session"
 )
 
+// newSessions returns a session manager with the default options.
+func newSessions(t testing.TB, secret string) *session.Manager {
+	t.Helper()
+	sessions, err := session.New(secret, session.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sessions
+}
+
 func cacheTestSession(t *testing.T, manager *session.Manager) *http.Cookie {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -27,7 +37,7 @@ func cacheTestSession(t *testing.T, manager *session.Manager) *http.Cookie {
 }
 
 func TestSessionPagesSeparateAnonymousAndPrivateHTML(t *testing.T) {
-	m := session.MustNew("page-cache-session-secret", session.Options{})
+	m := newSessions(t, "page-cache-session-secret")
 	cookie := cacheTestSession(t, m)
 	app := New()
 	app.Use(m.Middleware)
@@ -100,7 +110,7 @@ func TestSessionPagesSeparateAnonymousAndPrivateHTML(t *testing.T) {
 }
 
 func TestAnonymousSessionPageKeepsNonceSecurityPolicy(t *testing.T) {
-	m := session.MustNew("page-cache-session-secret", session.Options{})
+	m := newSessions(t, "page-cache-session-secret")
 	app := New()
 	app.Use(m.Middleware)
 	app.EnableNavigation()
@@ -125,7 +135,7 @@ func TestSessionVisitorsBypassISR(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeISRManifest(t, root, isrManifest{Routes: []isrRoute{{Path: "/", File: "index.html", RevalidateSeconds: 60}}})
-	m := session.MustNew("page-cache-session-secret", session.Options{})
+	m := newSessions(t, "page-cache-session-secret")
 	cookie := cacheTestSession(t, m)
 	app := New()
 	app.SetRuntimeRoot(root)
@@ -172,7 +182,7 @@ func TestSessionVisitorsBypassISR(t *testing.T) {
 func TestISRDoesNotStoreSessionCreatingResponse(t *testing.T) {
 	root := t.TempDir()
 	writeISRManifest(t, root, isrManifest{Routes: []isrRoute{{Path: "/", File: "index.html"}}})
-	m := session.MustNew("page-cache-session-secret", session.Options{})
+	m := newSessions(t, "page-cache-session-secret")
 	app := New()
 	app.SetRuntimeRoot(root)
 	app.EnableISR()

@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"m31labs.dev/gosx/session"
 )
 
 func TestReturnTargetURLFormIsPrivateAndPreservesFragment(t *testing.T) {
@@ -229,7 +227,7 @@ func TestReturnTargetIsOmittedFromManagedJSONValues(t *testing.T) {
 }
 
 func TestReturnTargetNativeValidationFlashOmitsReservedValue(t *testing.T) {
-	sessions := session.MustNew("return-target-session-secret", session.Options{})
+	sessions := newSessions(t, "return-target-session-secret")
 	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodPost {
 			ServeHandler(w, req, func(ctx *Context) error {
@@ -278,7 +276,7 @@ func TestReturnTargetNativeValidationFlashOmitsReservedValue(t *testing.T) {
 }
 
 func TestRedirectBackWithMessageNativePRGUsesSubmittedTargetAndFlashesMessage(t *testing.T) {
-	sessions := session.MustNew("redirect-back-native-secret", session.Options{})
+	sessions := newSessions(t, "redirect-back-native-secret")
 	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodPost {
 			ServeHandler(w, req, func(ctx *Context) error {
@@ -555,7 +553,7 @@ func TestExplicitValidRedirectPreservesQueryAndFragment(t *testing.T) {
 
 func TestNativeRedirectDoesNotPersistPasswordInSessionCookie(t *testing.T) {
 	const sentinel = "sentinel-password-value"
-	sessions := session.MustNew("password-redirect-secret", session.Options{})
+	sessions := newSessions(t, "password-redirect-secret")
 	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodPost {
 			ServeHandler(w, req, func(ctx *Context) error {

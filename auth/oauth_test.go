@@ -37,7 +37,7 @@ func TestOAuthCallbackSignsIn(t *testing.T) {
 	}))
 	defer providerServer.Close()
 
-	sessions := session.MustNew("oauth-test-secret", session.Options{})
+	sessions := newSessions(t, "oauth-test-secret")
 	authn := New(sessions, Options{LoginPath: "/login"})
 	oauth := authn.OAuth(OAuthOptions{
 		HTTPClient: providerServer.Client(),
@@ -122,7 +122,7 @@ func TestOAuthCallbackSignsIn(t *testing.T) {
 }
 
 func TestOAuthCallbackRejectsInvalidState(t *testing.T) {
-	sessions := session.MustNew("oauth-state-secret", session.Options{})
+	sessions := newSessions(t, "oauth-state-secret")
 	authn := New(sessions, Options{})
 	oauth := authn.OAuth(OAuthOptions{
 		Providers: []OAuthProvider{
@@ -221,7 +221,7 @@ func newOAuthStateTestFlow(t *testing.T) (*session.Manager, *OAuth, func()) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"test-token","token_type":"Bearer"}`))
 	}))
-	sessions := session.MustNew("oauth-state-map-secret", session.Options{})
+	sessions := newSessions(t, "oauth-state-map-secret")
 	authn := New(sessions, Options{})
 	providers := make([]OAuthProvider, 0, 2)
 	for _, name := range []string{"demo", "other"} {

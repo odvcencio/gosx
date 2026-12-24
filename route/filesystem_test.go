@@ -22,6 +22,16 @@ import (
 	"m31labs.dev/gosx/session"
 )
 
+// newSessions returns a session manager with the default options.
+func newSessions(t testing.TB, secret string) *session.Manager {
+	t.Helper()
+	sessions, err := session.New(secret, session.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sessions
+}
+
 func TestScanDirDiscoversPagesAndSpecialFiles(t *testing.T) {
 	root := t.TempDir()
 	writeRouteFile(t, root, "page.gsx", `package docs
@@ -3554,7 +3564,7 @@ func Page() Node {
 		t.Fatal(err)
 	}
 
-	sessions := session.MustNew("route-render-session-secret", session.Options{})
+	sessions := newSessions(t, "route-render-session-secret")
 	handler := sessions.Middleware(sessions.Protect(router.Build()))
 
 	getReq := httptest.NewRequest(http.MethodGet, "/account/draco?tab=security", nil)
@@ -3634,7 +3644,7 @@ func Page() Node {
 		t.Fatal(err)
 	}
 
-	sessions := session.MustNew("route-render-session-secret", session.Options{})
+	sessions := newSessions(t, "route-render-session-secret")
 	handler := sessions.Middleware(router.Build())
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
