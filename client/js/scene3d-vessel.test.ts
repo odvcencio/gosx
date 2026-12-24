@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {FakeElement,FakeWebGLContext,createContext,installManualRAF,runScript,flushAsyncWork,bootstrapSource,createBoardWebGPUHarness,createWebGLRendererForPost,makePointsBundle,renderPreparedFrame}=require('./runtime-test-harness.ts');
-const sources={};for(const part of ['walk','ocean-query','vessel'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
+const sources={};for(const part of ['walk','ocean-query','vessel','webgl-ocean'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
 async function mountScene(vessel=true,maxFPS=60,realShip=false,coarse=false,spectator=false,reduced=false,options={}) {
  const mount=new FakeElement('div',null);mount.id='mounted-vessel';mount.setAttribute('data-gosx-engine','GoSXScene3D');
  const camera={x:0,y:4.2,z:6.5,rotationX:0,rotationY:0,fov:60,near:.1,far:200};
@@ -34,7 +34,7 @@ async function mountScene(vessel=true,maxFPS=60,realShip=false,coarse=false,spec
   manifest:{engines:[{id:'ship-scene',component:'GoSXScene3D',kind:'surface',mountId:mount.id,props}]}});
  if(options.webgl2)env.context.WebGL2RenderingContext=FakeWebGLContext;
  env.context.atob=atob;const script=env.document.createElement('script');script.setAttribute('data-gosx-script','feature-scene3d');
- for(const name of ['walk','ocean-query','vessel'])script.setAttribute('data-gosx-scene3d-'+name+'-url','/'+name+'.js');env.document.head.appendChild(script);
+ for(const name of ['walk','ocean-query','vessel','webgl-ocean'])script.setAttribute('data-gosx-scene3d-'+name+'-url','/'+name+'.js');env.document.head.appendChild(script);
  const raf=installManualRAF(env.context);runScript(bootstrapSource,env.context,'bootstrap.js');env.document.dispatchEvent({type:'DOMContentLoaded'});
  for(let i=0;i<12;i++) {await flushAsyncWork();raf.flush(i*17);}
  const mounted=env.context.__gosx.engines.get('ship-scene');assert.ok(mounted&&mounted.handle);

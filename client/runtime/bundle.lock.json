@@ -883,8 +883,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgl-ocean.js",
-      "sha256": "9d649171c5f4a0cd7ffd7b77c6eae6b2f516ddee18f38c1b514d562c4c12847f",
-      "size": 21045,
+      "sha256": "a2df75be07260e0e5289b865f46435c296293d9c76394429d318f726a80bd6e8",
+      "size": 21023,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -907,8 +907,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu-ocean.js",
-      "sha256": "1f293693b978fc8a9a17908756251ea406be7ed1fda73c483868aae2fc44008c",
-      "size": 20868,
+      "sha256": "74d016afe8aec51162714cd1d589ede5701f976da4d790000934f5d201291a09",
+      "size": 20846,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1043,15 +1043,15 @@
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "67a0cf2dc49025633320f856ad1d41f1d7a9350def7cdd0b468c39d4371bddda",
-      "size": 49336,
+      "sha256": "dec137d9f87a2519ecbaff84c9cdd48252ba8111a36324deb3286fe09e299d55",
+      "size": 49021,
       "gzipSize": 0,
       "brotliSize": 0
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "3a78cd19829725c49457a9ac15ec28cd68081308420023da7b3bc5e8c2cc6c17",
-      "size": 2592344,
+      "sha256": "f5899f4b005513519ad4ebb63fcdc09a1c74f4425cc986b295b38206d76a631e",
+      "size": 2551139,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1337,10 +1337,10 @@
     "client/js/bootstrap-src/26v-feature-scene3d-offscreen-host-suffix.ts": "9079e64e2e5e8c58b7af2b5df9d2bff944a329c8dad24fd27dd641997b95c51b",
     "client/js/bootstrap-src/26w-feature-scene3d-motion-prefix.ts": "a77eeb8f128ba64da0010eac145cdfd0c25ee47357bd7f2199783520b5830e8a",
     "client/js/bootstrap-src/26w-feature-scene3d-motion-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
-    "client/js/bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts": "e60b7c9a02495b0e8d98d21301f2f76327a5e19436e49dc4e78279fdd22e11f0",
+    "client/js/bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts": "541cb2c9283c094587b2acd2853555e09d6f9eec6e204d295fe9d2cc30accd0b",
     "client/js/bootstrap-src/26x-feature-scene3d-webgl-ocean-prefix.ts": "f0a4a73fbbcbabaa3da7bb0afd6ea907345d4e4a5bc13f3af774d65ad1181ff7",
     "client/js/bootstrap-src/26x-feature-scene3d-webgl-ocean-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
-    "client/js/bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts": "b65e27433d61f4b2d0874cc6506dda448a9bec9e42f963f56c6eb449a51d9e1b",
+    "client/js/bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts": "69d0175a8a62dd851261d2096cb0f5158a7d30301ac302874c5797edb6a76fcf",
     "client/js/bootstrap-src/26x-feature-scene3d-webgpu-ocean-prefix.ts": "9c221abd47e3fb47639ed41566df756aaa4ee84850843660fc1e277033c8a3f9",
     "client/js/bootstrap-src/26x-feature-scene3d-webgpu-ocean-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
     "client/js/bootstrap-src/28-video-sync-fallback.ts": "3ad0011bf232ba6b3b05ff640cd75a38271c6dd03256aa45829045e76e7600a5",

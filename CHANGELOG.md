@@ -128,6 +128,8 @@
   - Finding the islands of an app asks the Go tool once instead of once for each package.
   - Compressed copies of large assets are kept in the runtime cache and used again while the asset is the same. Text files are compressed in parallel.
   - The second `gosx dev` start of the documentation site takes 14 seconds instead of 77.
+- **`bootstrap.js` loads the open ocean on demand (`client/js`):**
+  - It is 9 KB smaller (Brotli). An app that copies runtime files by hand needs `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js` beside it for scenes with `Environment.Ocean`.
 
 ## v0.70.0
 

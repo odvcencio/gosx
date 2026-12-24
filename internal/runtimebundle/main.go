@@ -216,11 +216,9 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			sourceFile("../runtime/scene3d/webgl-instanced-custom.ts"),
-			// The Environment.Ocean passes ship beside the renderer that calls them.
+			// The Environment.Ocean passes ship only in the per-backend ocean
+			// chunks; the monolith keeps the stand-ins that load them.
 			sourceFile("../runtime/scene3d/webgl-ocean-host.ts"),
-			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
-			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
-			sourceFile("bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts"),
 			sourceFile("../runtime/scene3d/webgl-volumetric-fog.ts"),
 			sourceFile("../runtime/scene3d/webgl-warmup.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
@@ -278,9 +276,6 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-post.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean-host.ts"),
-			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
-			sourceFile("../runtime/scene3d/webgpu-reflect.ts"),
-			sourceFile("bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts"),
 			sourceFile("../runtime/scene3d/webgpu-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgpu-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgpu-bloom.ts"),
