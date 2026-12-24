@@ -107,6 +107,76 @@ test('uncut slots skip clearing until occupant cut state or matrix changes; grou
   assert.equal(c.cutWrites.length, n);
 });
 
+test('material signature rows and active keys survive reorder, duplicates, mutation and churn', () => {
+  const c = fixture();
+  const f = c.frame;
+  const a = { kind: 'pbr', color: '#111111' };
+  const aClone = { ...a };
+  const b = { kind: 'pbr', color: '#222222' };
+  const cObject = { kind: 'pbr', color: '#333333' };
+  const d = { kind: 'pbr', color: '#444444' };
+  const sig = (material: any) => c.webGPUMaterialSignature(material);
+  const rowFor = (material: any) => f.groupKeys.find((row: string[]) => row[0] === `${sig(material)}:0`);
+  const keysFor = (materials: any[]) => [...new Set(materials.flatMap((material) => [0, 1, 2, 3].map((slot) => `${sig(material)}:${slot}`)))].sort();
+  const checkRow = (row: string[], material: any) => assert.deepEqual([...row], [0, 1, 2, 3].map((slot) => `${sig(material)}:${slot}`));
+  const prep = (materials: any[], missingMaterial = false) => {
+    f.epoch = (f.epoch || 0) + 1;
+    c.webGPUMaterialFrameRefreshSignatures(f, materials, missingMaterial);
+    c.webGPUSweepMaterialFrame(f, new Set());
+  };
+
+  prep([a, b, cObject]);
+  const initialRows = new Map([[sig(a), rowFor(a)], [sig(b), rowFor(b)], [sig(cObject), rowFor(cObject)]]);
+  for (const material of [a, b, cObject]) checkRow(rowFor(material), material);
+  assert.deepEqual([...f.activeKeys].sort(), keysFor([a, b, cObject]));
+
+  const active = f.activeKeys;
+  let additions = 0;
+  const add = active.add.bind(active);
+  (active as any).add = (key: string) => { additions++; return add(key); };
+  const revision = f.signatureRevision;
+  for (const key of initialRows.get(sig(a))!) f.resources.set(key, { owner: {}, seenEpoch: -1 });
+  prep([cObject, a, aClone, b]);
+  assert.ok(f.signatureRevision > revision, 'signature revision changes for a reorder');
+  assert.equal(additions, 0, 'unchanged membership does not reinsert active keys');
+  assert.strictEqual(f.groupKeys[0], initialRows.get(sig(cObject)));
+  assert.strictEqual(f.groupKeys[1], initialRows.get(sig(a)));
+  assert.strictEqual(f.groupKeys[2], initialRows.get(sig(a)), 'duplicate clone reuses the signature row');
+  assert.strictEqual(f.groupKeys[3], initialRows.get(sig(b)));
+  for (const material of [cObject, a, aClone, b]) checkRow(rowFor(material), material);
+  assert.deepEqual([...f.activeKeys].sort(), keysFor([cObject, a, aClone, b]));
+  assert.equal(f.resources.size, 4, 'duplicate references keep the material resources alive');
+
+  prep([cObject, d, b]);
+  assert.equal(f.activeKeys.size, 12);
+  assert.ok(f.activeKeys.size <= 3 * 4);
+  assert.deepEqual([...f.activeKeys].sort(), keysFor([cObject, d, b]));
+  assert.equal(f.resources.size, 0, 'resources are swept once the last matching row is removed');
+  for (const key of f.groupKeys[1]) f.resources.set(key, { owner: {}, seenEpoch: -1 });
+  const beforeMutation = f.signatureRevision;
+  d.color = '#444455';
+  prep([cObject, d, b]);
+  assert.ok(f.signatureRevision > beforeMutation, 'material mutation invalidates its signature row');
+  assert.ok(f.groupKeys[1].every((key: string) => f.activeKeys.has(key)));
+  assert.equal(f.resources.size, 0, 'resources for the mutated signature are swept');
+
+  for (let i = 0; i < 8; i++) {
+    const churned = { kind: 'pbr', color: `#${i}00000` };
+    prep([cObject, churned, b]);
+    assert.equal(f.activeKeys.size, 12);
+    assert.deepEqual([...f.activeKeys].sort(), keysFor([cObject, churned, b]));
+  }
+  prep([cObject, d, b], true);
+  const missing = c.webGPUMaterialSignature(undefined);
+  checkRow(f.groupKeys[3], undefined);
+  assert.deepEqual([...f.groupKeys[3]], [0, 1, 2, 3].map((slot) => `${missing}:${slot}`));
+  assert.equal(f.activeKeys.size, 16, 'missing material retains all four variants');
+  for (const key of f.groupKeys[3]) f.resources.set(key, { owner: {}, seenEpoch: -1 });
+  prep([cObject, d, b]);
+  assert.deepEqual([...f.activeKeys].sort(), keysFor([cObject, d, b]));
+  assert.equal(f.resources.size, 0, 'missing-material resources are swept when the fallback disappears');
+});
+
 test('material membership retains unused layouts, drops removed signatures and expires fallback draws', () => {
   const c = fixture();
   const f = c.frame;

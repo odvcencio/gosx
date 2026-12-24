@@ -4641,20 +4641,38 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     signatures.length = count;
     var groups = materialFrame.groups || (materialFrame.groups = []);
     var groupKeys = materialFrame.groupKeys || (materialFrame.groupKeys = []);
+    var variants = materialFrame.signatureVariants || (materialFrame.signatureVariants = new Map());
     groups.length = signatures.length; groupKeys.length = signatures.length;
     for (var index = 0; index < signatures.length; index++) {
       var previous = signatures[index];
       var signature = signatures[index] = webGPUMaterialSignature(materials[index]);
       var group = groups[index] || (groups[index] = []); group.length = 0;
       var keys = previous === signature ? groupKeys[index] : null;
-      if (!keys) { changed = true; groupKeys[index] = [signature + ":0", signature + ":1", signature + ":2", signature + ":3"]; }
+      if (!keys) {
+        changed = true;
+        var variant = variants.get(signature);
+        if (!variant) { variant = { keys: [signature + ":0", signature + ":1", signature + ":2", signature + ":3"], lastRevision: -1 }; variants.set(signature, variant); }
+        groupKeys[index] = variant.keys;
+      }
     }
     // Retain all four layout/shadow variants. Fallback bindings use their draw epoch.
     if (changed) {
-      materialFrame.signatureRevision = (materialFrame.signatureRevision || 0) + 1;
+      var previousRevision = materialFrame.signatureRevision || 0;
+      var revision = materialFrame.signatureRevision = previousRevision + 1;
       var active = materialFrame.activeKeys || (materialFrame.activeKeys = new Set());
-      active.clear();
-      for (var row of groupKeys) for (var key of row) active.add(key);
+      for (var currentSignature of signatures) {
+        var current = variants.get(currentSignature);
+        if (current.lastRevision !== revision) {
+          if (current.lastRevision !== previousRevision) for (var key of current.keys) active.add(key);
+          current.lastRevision = revision;
+        }
+      }
+      for (var [oldSignature, oldVariant] of variants) {
+        if (oldVariant.lastRevision !== revision) {
+          for (var removedKey of oldVariant.keys) active.delete(removedKey);
+          variants.delete(oldSignature);
+        }
+      }
     }
   }
   function webGPUSweepMaterialFrame(materialFrame: any, buffers: Set<any>) {
