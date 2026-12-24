@@ -44,6 +44,7 @@ function loadInstanceStream(documentStub) {
     decode: window.__gosx_scene3d_instance_stream_bridge.decode,
     apply: window.__gosx_scene3d_instance_stream_apply,
     dispatchInstanceStream: window.__gosx_scene3d_instance_stream_bridge.dispatchInstanceStream,
+    window,
   };
 }
 
@@ -58,6 +59,7 @@ function goFixtureFrames() {
   const byName = {};
   for (const entry of entries) {
     byName[entry.name] = new Uint8Array(Buffer.from(entry.bytes, "base64"));
+    if (entry.decoded) Object.assign(byName, { [entry.name + ":decoded"]: entry.decoded });
   }
   return byName;
 }
@@ -483,4 +485,117 @@ test("one loop snapshot covers consecutive stream writes to a pending frame", ()
     return { snapshots, writes, frames };
   `);
   assert.deepEqual(run(), { snapshots: ["instance-stream", "pose-frame", "instance-stream", "instance-stream"], writes: 33, frames: 2 });
+});
+
+test("a real Go-encoded quantized TRS frame decodes and expands to the Go reference matrices", () => {
+  const { decode, apply, window: page } = loadInstanceStream({});
+  const window: any = page;
+  const frames = goFixtureFrames() as any;
+  const frame = decode(frames["quantized-trs"]);
+  assert.ok(frame, "expected a decoded frame");
+  assert.equal(frame.kind, 3);
+  assert.equal(frame.count, 3);
+  assert.equal(frame.words.length, 15);
+  assert.ok(frame.cell.step.every((v: any) => v > 0));
+
+  const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const sceneState = { instancedMeshes: [entry] };
+  const scheduled: any[] = [];
+  const result = apply(sceneState, frames["quantized-trs"], (reason: any) => scheduled.push(reason), null);
+  assert.deepEqual(result, { applied: true, revision: 4 });
+  assert.equal(entry.count, 3);
+  assert.equal(entry._instanceStreamRevision, 1, "the entry counts its own changes");
+  assert.equal(entry._quantizedTRS.mirrored, false);
+  assert.deepEqual(apply(sceneState, frames["quantized-trs"], () => {}, null), { applied: false, reason: "stale-revision" });
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, undefined, "apply must not expand on the CPU");
+
+  const expected = frames["quantized-trs:decoded"];
+  const matrices = entry.transforms;
+  const colors = entry.colors;
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
+  assert.equal(entry.transforms, matrices, "one expansion per revision");
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
+  expected.forEach((inst: any, n: any) => {
+    const [x, y, z, w] = inst.Rotation;
+    const [sx, sy, sz] = inst.Scale;
+    const col0 = [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + w * z) * sx, 2 * (x * z - w * y) * sx];
+    const col1 = [2 * (x * y - w * z) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + w * x) * sy];
+    const col2 = [2 * (x * z + w * y) * sz, 2 * (y * z - w * x) * sz, (1 - 2 * (x * x + y * y)) * sz];
+    const want = [...col0, 0, ...col1, 0, ...col2, 0, ...inst.Position, 1];
+    for (let k = 0; k < 16; k++) {
+      assert.ok(Math.abs(matrices[n * 16 + k] - want[k]) <= 1e-5 * Math.max(1, Math.abs(want[k])), `instance ${n} element ${k}: ${matrices[n * 16 + k]} vs ${want[k]}`);
+    }
+    for (let k = 0; k < 4; k++) assert.ok(Math.abs(colors[n * 4 + k] - inst.Color[k]) < 1e-6);
+  });
+
+  // The planner's Object.assign copy must not expand; the copy gets its own accessors.
+  const copy: any = Object.assign({}, entry);
+  assert.equal(Object.hasOwn(copy, "transforms"), false);
+  window.__gosx_scene3d_quantized_attach(copy);
+  assert.equal(copy.transforms, matrices, "the copy shares the cached expansion");
+  assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
+  // A plain assignment (a group parent composing transforms) replaces the accessor.
+  const composed = new Float32Array(48);
+  copy.transforms = composed;
+  assert.equal(copy.transforms, composed);
+});
+
+test("a later float frame replaces a quantized batch's packed storage", () => {
+  const { apply, window } = loadInstanceStream({});
+  const frames = goFixtureFrames() as any;
+  const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const sceneState = { instancedMeshes: [entry] };
+  apply(sceneState, frames["quantized-trs"], () => {}, null);
+  assert.ok(entry._quantizedTRS);
+  // Kind 0, revision 9, three instances, id "swarm" (5 bytes, padded to 8), identity matrices.
+  const floats = new Uint8Array(24 + 8 + 3 * 64);
+  const view = new DataView(floats.buffer);
+  floats.set([0x47, 0x53, 0x58, 0x49, 1, 0, 0, 0]);
+  view.setUint32(8, 9, true);
+  view.setUint32(16, 3, true);
+  view.setUint16(20, 5, true);
+  floats.set(new TextEncoder().encode("swarm"), 24);
+  for (let n = 0; n < 3; n++) for (let k = 0; k < 4; k++) view.setFloat32(32 + n * 64 + k * 20, 1, true);
+  const result = apply(sceneState, floats, () => {}, null);
+  assert.equal(result.applied, true, JSON.stringify(result));
+  assert.equal(entry._quantizedTRS, null);
+  assert.equal(entry.count, 3);
+  assert.equal(entry.transforms.length, 48);
+  assert.equal(entry.transforms[0], 1);
+});
+
+test("quantized frames with a bad cell or a non-finite half scale are rejected whole", () => {
+  const { apply } = loadInstanceStream({});
+  const frames = goFixtureFrames() as any;
+  const good = frames["quantized-trs"];
+  const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const sceneState = { instancedMeshes: [entry] };
+  const badCell = good.slice();
+  new DataView(badCell.buffer).setFloat32(24 + 8 + 12, 0, true); // step x = 0 (id "swarm" pads to 8)
+  assert.equal(apply(sceneState, badCell, () => {}, null).applied, false);
+  const badScale = good.slice();
+  new DataView(badScale.buffer).setUint32(24 + 8 + 24 + 4, 0x7c00 << 16 | 0x3c00, true); // scale x = +Inf
+  assert.equal(apply(sceneState, badScale, () => {}, null).applied, false);
+  assert.equal(entry._quantizedTRS, undefined);
+  assert.equal(apply(sceneState, good, () => {}, null).applied, true);
+});
+
+test("a quantized frame knows whether it holds mirrored instances", () => {
+  const { apply } = loadInstanceStream({});
+  const good = (goFixtureFrames() as any)["quantized-trs"];
+  const signs = [0x8000, 0x8000, 0x8000]; // on scale x, y and z of the second instance
+  for (const [flips, mirrored] of [[[0], true], [[1], true], [[2], true], [[0, 1], false], [[0, 1, 2], true]] as [number[], boolean][]) {
+    const frame = good.slice(), view = new DataView(frame.buffer, frame.byteOffset);
+    const words = 24 + 8 + 24 + 20; // header, id, cell, first instance
+    for (const axis of flips) {
+      const at = words + 6 + axis * 2;
+      view.setUint16(at, view.getUint16(at, true) ^ signs[axis], true);
+    }
+    const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+    assert.equal(apply({ instancedMeshes: [entry] }, frame, () => {}, null).applied, true);
+    assert.equal(entry._quantizedTRS.mirrored, mirrored, "negative scales on axes " + flips);
+    const m = entry.transforms.subarray(16, 32);
+    const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    assert.equal(det < 0, mirrored, "the matrices agree");
+  }
 });

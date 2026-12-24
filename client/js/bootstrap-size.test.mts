@@ -56,7 +56,7 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-postfx-webgl.js", raw: 28557, gzip: 9964, brotli: 9292 },
   { file: "bootstrap-feature-scene3d-vessel.js", raw: 42345, gzip: 15604, brotli: 14230 },
   // Wave 38: live NRC reservoir/cascade exchange WGSL, VSM feedback/mip, cloud transmittance, splat GPU counter & worker codecs.
-  { file: "bootstrap.js", raw: 2592000, gzip: 768000, brotli: 620000 },
+  { file: "bootstrap.js", raw: 2592000, gzip: 769000, brotli: 620000 },
   { file: "bootstrap-runtime.js", raw: 195094, gzip: 55702, brotli: 49864 },
   { file: "bootstrap-lite.js", raw: 155214, gzip: 43907, brotli: 39858 },
   { file: "bootstrap-feature-scene3d-webgl.js", raw: 386429, gzip: 123477, brotli: 106719 },
@@ -69,7 +69,7 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-compute.js", raw: 33305, gzip: 10551, brotli: 9745 },
   // Loaded only by scenes that turn GPU-driven drawing on: the host, then the
   // controller for environment.gpuDriven.
-  { file: "bootstrap-feature-scene3d-gpu-driven-host.js", raw: 34765, gzip: 11896, brotli: 11101 },
+  { file: "bootstrap-feature-scene3d-gpu-driven-host.js", raw: 38765, gzip: 12896, brotli: 12101 },
   { file: "bootstrap-feature-scene3d-gpu-driven.js", raw: 28017, gzip: 9438, brotli: 8770 },
   { file: "bootstrap-feature-scene3d-decompress.js", raw: 9500, gzip: 3800, brotli: 3300 },
   { file: "bootstrap-feature-scene3d-command.js", raw: 19505, gzip: 8196, brotli: 7493 },

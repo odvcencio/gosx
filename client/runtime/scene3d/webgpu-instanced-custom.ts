@@ -133,7 +133,7 @@ function wgpuCpuCulledMesh(mesh: any, transforms: any, colors: any, viewProjecti
   const packed = pack(transforms, 16), tints = colors ? pack(colors, 4) : null;
   return Object.assign({}, mesh, {
     id: mesh.id + ":cpu", count: kept.length, instanceCount: kept.length,
-    transforms: packed, _cachedTransforms: packed, colors: tints, _cachedInstanceColors: tints, transformRevision: 0, colorRevision: 0, _instanceStreamRevision: 0, _gosxTransformChange: null, _gosxColorChange: null,
+    transforms: packed, _quantizedTRS: null, _cachedTransforms: packed, colors: tints, _cachedInstanceColors: tints, transformRevision: 0, colorRevision: 0, _instanceStreamRevision: 0, _gosxTransformChange: null, _gosxColorChange: null,
   });
 }
 
