@@ -16,14 +16,47 @@ const { FakeWebGLContext, FakeElement, createContext, runScript, bootstrapSource
   makeFakeGPUDevice, scene3dWebGLSplitManifest, installManualRAF, bootstrapRuntimeSource, bootstrapFeatureScene3DSource, flushSceneInitialFrameBoundary } = require("./runtime-test-harness.ts");
 const { readBuilt } = require("./built-runtime.ts");
 
-function loadHelpers() {
+type VMContext = import("node:vm").Context;
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type Bounds = import("./runtime-test-harness.ts").Bounds;
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakeGPUPass = import("./runtime-test-harness.ts").FakeGPUPass;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+type ScenePostEffect = import("./runtime-test-harness.ts").ScenePostEffect;
+type Vector3 = import("./runtime-test-harness.ts").Vector3;
+
+interface ShadowMesh {
+  id: string; castShadow?: boolean; staticShadow?: boolean;
+  vertexOffset: number; vertexCount: number;
+  bounds?: Partial<Bounds>; modelMatrix?: Float32Array; geometryRevision?: number;
+  directVertices?: boolean; vertices?: { positions: Float32Array; indices: Uint32Array; immutable: boolean; revision: number };
+  viewCulled?: boolean; shadowCulled?: boolean; depthNear?: number;
+  skin?: object; _crowdSkin?: object; _crowdBatch?: boolean; _worldBakedBounds?: boolean;
+}
+interface ShadowFrame { worldMeshPositions?: number[] | Float32Array; meshObjects: ShadowMesh[] }
+interface MaskedFrame {
+  materials: { alphaCutoff: number; opacity?: number; textureDescriptors?: { baseColor: { uri: string } } }[];
+  instancedMeshes: { castShadow: boolean; materialIndex: number; colors: number[] }[];
+}
+interface ShadowLight { kind: string; directionX?: number; directionY?: number; directionZ?: number }
+interface StaticShadowHelpers {
+  sceneShadowIsStaticCaster(mesh: ShadowMesh | null): boolean;
+  sceneShadowComputeBounds(bundle: ShadowFrame, staticOnly: boolean): Bounds | null;
+  sceneShadowStaticLightSpaceMatrix(light: ShadowLight, bounds: Bounds | null): object | null;
+  sceneShadowStaticKey(bundle: ShadowFrame, light: ShadowLight, size: number): number;
+  sceneShadowMaskKey(bundle: MaskedFrame, revision: number, active?: boolean): number;
+}
+
+function loadHelpers(): StaticShadowHelpers {
   const source = fs.readFileSync(path.join(__dirname, "bootstrap-src/16c-scene-shared-pbr.ts"), "utf8");
   const start = source.indexOf("  // --- Static shadow layer");
   const end = source.indexOf("  // Compute the AABB of all objects in the bundle.");
   assert.ok(start > 0 && end > start, "the static shadow helpers moved");
   const boundsStart = source.indexOf("  function sceneShadowComputeBounds(");
   const boundsEnd = source.indexOf("\n  }\n", boundsStart) + 4;
-  const context: any = { Math, Float64Array, Uint32Array, isFinite, Number };
+  const context: VMContext = { Math, Float64Array, Uint32Array, isFinite, Number };
   vm.createContext(context);
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
@@ -35,7 +68,7 @@ function loadHelpers() {
 }
 
 const helpers = loadHelpers();
-const mesh = (id: string, extra: any = {}): any => ({ id, castShadow: true, staticShadow: true, vertexOffset: 0, vertexCount: 3,
+const mesh = (id: string, extra: Partial<ShadowMesh> = {}): ShadowMesh => ({ id, castShadow: true, staticShadow: true, vertexOffset: 0, vertexCount: 3,
   bounds: { minX: -1, minY: 0, minZ: -1, maxX: 1, maxY: 2, maxZ: 1 }, _worldBakedBounds: true, ...extra });
 
 test("masked shadows track coverage, instance alpha and upload completion", () => {
@@ -99,11 +132,11 @@ test("only a directional light gets a static fit", () => {
 
 test("the static key changes with the light, the size and a static caster, and not with anything else", () => {
   const light = { kind: "directional", directionX: 0.3, directionY: -1, directionZ: 0.1 };
-  const bundle = (extra: any = {}): any => ({ worldMeshPositions: new Float32Array(9).fill(1), meshObjects: [
+  const bundle = (extra: Partial<ShadowMesh> = {}): ShadowFrame => ({ worldMeshPositions: new Float32Array(9).fill(1), meshObjects: [
     mesh("bowl", { modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), ...extra }),
     { id: "player", castShadow: true, vertexOffset: 3, vertexCount: 3 },
   ] });
-  const key = (b: any, l: any = light, size = 1024) => helpers.sceneShadowStaticKey(b, l, size);
+  const key = (b: ShadowFrame, l = light, size = 1024) => helpers.sceneShadowStaticKey(b, l, size);
   const base = key(bundle());
   assert.equal(key(bundle()), base, "an identical frame keeps the key");
   assert.notEqual(key(bundle(), { ...light, directionX: 0.31 }), base, "the light direction");
@@ -113,7 +146,7 @@ test("the static key changes with the light, the size and a static caster, and n
   assert.notEqual(key(bundle({ modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 0, 0, 1]) })), base, "a static caster's transform");
   const retained = bundle({ directVertices: true, vertices: { positions: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), immutable: true, revision: 0 } });
   const retainedKey = key(retained);
-  const original = retained.meshObjects[0].vertices;
+  const original = retained.meshObjects[0].vertices!;
   retained.meshObjects[0].vertices = { ...original, indices: new Uint32Array([2, 1, 0]) };
   assert.notEqual(key(retained), retainedKey, "replacement retained topology can have the same revision and bounds");
   const large = bundle({ vertexCount: 192 });
@@ -143,9 +176,23 @@ test("every place on a grid of round positions has a static key of its own", () 
 
 // --- WebGPU ---------------------------------------------------------------
 
-function loadCSM() {
+interface ShadowDevice<View> { createTexture(desc: { size: number[] }): { createView(desc?: GPUTextureViewDescriptor): View } }
+interface ShadowSlot<View> {
+  hasStatic: boolean; staticView: View | null;
+  cascades: { lightMatrix: Float32Array | null; splitFar: number; biasScale: number }[];
+}
+interface CascadedShadowAPI {
+  wgpuEnsureShadowSlot<View>(device: ShadowDevice<View>, previous: ShadowSlot<View> | null, size: number, layers: number,
+    destroy: (texture: object) => void, withStatic?: boolean): ShadowSlot<View>;
+  wgpuFitStaticShadow(slot: ShadowSlot<object>, light: object, rawMatrix: Float32Array, staticBounds: Partial<Bounds> | null): boolean;
+  wgpuPackShadowUniforms(f: Float32Array, i32: Int32Array, slots: (ShadowSlot<object> | null)[], lightIndices: number[],
+    lights: { shadowBias: number }[]): number[] | null;
+  WGSL_SHADOW_UNIFORMS_STRUCT: string; WGSL_SHADOW_CASCADE_FNS: string; SCENE_WEBGPU_SHADOW_UNIFORM_BYTES: number;
+}
+
+function loadCSM(): CascadedShadowAPI {
   const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "webgpu-shadows.ts"), "utf8");
-  const context: any = { GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, TEXTURE_BINDING: 0x4 }, Float32Array, Int32Array, Uint32Array, Math };
+  const context: VMContext = { GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, TEXTURE_BINDING: 0x4 }, Float32Array, Int32Array, Uint32Array, Math };
   vm.createContext(context);
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
@@ -161,15 +208,15 @@ function loadCSM() {
 const csm = loadCSM();
 
 test("a slot with a static layer has one more depth layer, at the index after the cascades", () => {
-  const created: any[] = [];
-  const device = { createTexture(desc: any) { created.push(desc); return { createView: (v: any) => ({ v }) }; } };
-  const destroyed: any[] = [];
-  const slot = csm.wgpuEnsureShadowSlot(device, null, 512, 3, (t: any) => destroyed.push(t), true);
+  const created: { size: number[] }[] = [];
+  const device: ShadowDevice<{ v?: GPUTextureViewDescriptor }> = { createTexture(desc) { created.push(desc); return { createView: (v) => ({ v }) }; } };
+  const destroyed: object[] = [];
+  const slot = csm.wgpuEnsureShadowSlot(device, null, 512, 3, (t) => destroyed.push(t), true);
   assert.deepEqual(Array.from(created[0].size), [512, 512, 4]);
   assert.equal(slot.hasStatic, true);
-  assert.equal(slot.staticView.v.baseArrayLayer, 3, "the static layer follows the three cascades");
-  assert.equal(csm.wgpuEnsureShadowSlot(device, slot, 512, 3, (t: any) => destroyed.push(t), true), slot, "a matching slot is reused");
-  const plain = csm.wgpuEnsureShadowSlot(device, slot, 512, 3, (t: any) => destroyed.push(t));
+  assert.equal(slot.staticView!.v!.baseArrayLayer, 3, "the static layer follows the three cascades");
+  assert.equal(csm.wgpuEnsureShadowSlot(device, slot, 512, 3, (t) => destroyed.push(t), true), slot, "a matching slot is reused");
+  const plain = csm.wgpuEnsureShadowSlot(device, slot, 512, 3, (t) => destroyed.push(t));
   assert.notEqual(plain, slot, "dropping the static casters rebuilds the texture without the layer");
   assert.equal(destroyed.length, 1);
   assert.deepEqual(Array.from(created[1].size), [512, 512, 3]);
@@ -182,7 +229,7 @@ test("the packed uniforms carry the static layer only while it holds a map", () 
   const f = new Float32Array(buffer), i32 = new Int32Array(buffer);
   const device = { createTexture: () => ({ createView: () => ({}) }) };
   const slot = csm.wgpuEnsureShadowSlot(device, null, 256, 2, () => {}, true);
-  slot.cascades.forEach((c: any) => { c.lightMatrix = new Float32Array(16).fill(1); c.splitFar = 10; c.biasScale = 1; });
+  slot.cascades.forEach((c) => { c.lightMatrix = new Float32Array(16).fill(1); c.splitFar = 10; c.biasScale = 1; });
   const light = { shadowBias: 0.004 };
   csm.wgpuPackShadowUniforms(f, i32, [slot, null], [0, -1], [light]);
   assert.equal(f[96], 0, "before the layer is fitted the flag is off");
@@ -212,7 +259,7 @@ test("the WGSL reads the static layer after the cascades and keeps the darker re
   assert.match(wgsl, /ndc\.z = clamp\(ndc\.z, 0\.0, 1\.0\);/, "a receiver past the far plane clamps instead of leaving the map");
 });
 
-function staticBundle(api: any, lights: any, { casterX = -60, staticShadow = true } = {}) {
+function staticBundle(api: SceneFrameAPI, lights: object[], { casterX = -60, staticShadow = true } = {}) {
   const state = api.createSceneState({
     scene: {
       materials: [{ id: "m", color: "#ffffff", roughness: 1 }],
@@ -232,33 +279,34 @@ function staticBundle(api: any, lights: any, { casterX = -60, staticShadow = tru
   );
 }
 
-async function harness(configure?: (device: any) => void) {
-  return createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+async function harness(configure?: (device: FakeGPUDevice) => void) {
+  return createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
     configure?.(device);
     const create = device.createTexture.bind(device);
-    device.createTexture = (desc: any) => {
+    device.createTexture = (desc) => {
       const texture = create(desc), view = texture.createView;
-      texture.createView = (viewDesc: any) => Object.assign(view.call(texture, viewDesc), { desc: viewDesc || null, texture });
+      texture.createView = (viewDesc) => Object.assign(view.call(texture, viewDesc), { desc: viewDesc || null, texture });
       return texture;
     };
   } });
 }
-const shadowPasses = (h: any, start: number) => h.fake.state.renderPasses.slice(start).filter((pass: any) => {
+const shadowPasses = (h: BoardWebGPUHarness, start: number) => h.fake.state.renderPasses.slice(start).filter((pass) => {
   const view = pass.descriptor && pass.descriptor.depthStencilAttachment && pass.descriptor.depthStencilAttachment.view;
   return pass.descriptor.colorAttachments.length === 0 && view && view.texture && view.texture.desc.label === "gosx-shadow-cascades";
 });
-const layerOf = (pass: any) => pass.descriptor.depthStencilAttachment.view.desc.baseArrayLayer;
+const layerOf = (pass: FakeGPUPass) => pass.descriptor.depthStencilAttachment!.view.desc!.baseArrayLayer;
 const sun = (extra = {}) => ({ id: "sun", kind: "directional", castShadow: true, directionX: 0.6, directionY: -0.8, directionZ: 0, shadowSize: 512, shadowCascades: 2, ...extra });
 
 test("WebGPU draws the static layer once, keeps static casters out of the cascades, and redraws on a change", async () => {
   const h = await harness();
   try {
     const api = h.env.context.__gosx_scene3d_api;
-    const render = (bundle: any) => { const start = h.fake.state.renderPasses.length; h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true }); return shadowPasses(h, start); };
+    const render = (bundle: SceneDrawBundle) => {
+      const start = h.fake.state.renderPasses.length; h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true }); return shadowPasses(h, start); };
 
     let passes = render(staticBundle(api, [sun()]));
     assert.deepEqual(passes.map(layerOf), [2, 0, 1], "the static layer, then the two cascades");
-    const texture = h.fake.state.textures.find((t: any) => t.desc && t.desc.label === "gosx-shadow-cascades");
+    const texture = h.fake.state.textures.find((t) => t.desc && t.desc.label === "gosx-shadow-cascades")!;
     assert.deepEqual(Array.from(texture.desc.size), [512, 512, 3], "two cascades and the static layer");
     assert.equal(passes[0].draws.length, 1, "the static layer draws the bowl and nothing else");
     assert.ok(passes[1].draws.length >= 1 && passes[2].draws.length >= 1, "the cascades still draw the moving caster");
@@ -280,8 +328,8 @@ test("WebGPU draws the static layer once, keeps static casters out of the cascad
 
     passes = render(staticBundle(api, [sun({ directionX: 0.5 })], { casterX: -62, staticShadow: false }));
     assert.deepEqual(passes.map(layerOf), [0, 1], "without the flag there is no layer");
-    assert.ok(passes.every((pass: any) => pass.draws.length >= 2), "and the bowl casts through the cascades again");
-    assert.deepEqual(Array.from(h.fake.state.textures.filter((t: any) => t.desc && t.desc.label === "gosx-shadow-cascades").at(-1).desc.size), [512, 512, 2]);
+    assert.ok(passes.every((pass) => pass.draws.length >= 2), "and the bowl casts through the cascades again");
+    assert.deepEqual(Array.from(h.fake.state.textures.filter((t) => t.desc && t.desc.label === "gosx-shadow-cascades").at(-1)!.desc.size), [512, 512, 2]);
   } finally { h.renderer.dispose(); }
 });
 
@@ -289,12 +337,12 @@ test("WebGPU retries a static layer interrupted by pending pipeline validation",
   let interrupt = true;
   const h = await harness(device => {
     const create = device.createCommandEncoder.bind(device);
-    device.createCommandEncoder = (desc: any) => {
+    device.createCommandEncoder = (desc) => {
       const encoder = create(desc);
       const begin = encoder.beginRenderPass.bind(encoder);
-      encoder.beginRenderPass = (pass: any) => {
+      encoder.beginRenderPass = (pass) => {
         const view = pass.depthStencilAttachment?.view;
-        if (interrupt && view?.texture?.desc?.label === "gosx-shadow-cascades" && view.desc.baseArrayLayer === 2) {
+        if (interrupt && view?.texture?.desc?.label === "gosx-shadow-cascades" && view.desc!.baseArrayLayer === 2) {
           interrupt = false;
           throw Object.assign(new Error("shadow pipeline pending"), { pipelineValidation: true });
         }
@@ -318,7 +366,7 @@ test("WebGPU holds a shadow map, and the matrices it was drawn with, between the
   const h = await harness();
   try {
     const api = h.env.context.__gosx_scene3d_api;
-    const render = (lights: any[], cadence = 4, worldOrigin: any = null) => {
+    const render = (lights: object[], cadence = 4, worldOrigin: Vector3 | null = null) => {
       const bundle = staticBundle(api, lights), start = h.fake.state.renderPasses.length;
       Object.assign(bundle, { expensivePassCadence: cadence, worldOrigin });
       h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true });
@@ -356,7 +404,7 @@ test("WebGPU holds a shadow map, and the matrices it was drawn with, between the
 // mountedFrames mounts a page with one box under a sun and a quality rung that
 // redraws shadows every fourth frame. It returns, for each of the next 120
 // animation frames, whether the picture and the shadow map were drawn.
-async function mountedFrames(box: any, postEffects: any[] = []) {
+async function mountedFrames(box: Partial<SceneObjectRecord>, postEffects: ScenePostEffect[] = []) {
   const mount = new FakeElement("div", null), fake = makeFakeGPUDevice({ renderBundles: true });
   mount.id = "scene-cadence";
   const chunks = Object.fromEntries(["engines", "scene3d-webgpu", "scene3d-postfx-webgpu", "scene3d-webgpu-post", "scene3d-compute", "scene3d-shadows"].map((name) =>
@@ -380,8 +428,8 @@ async function mountedFrames(box: any, postEffects: any[] = []) {
   for (let frame = 1; frame <= 120; frame++) {
     const start = fake.state.renderPasses.length;
     raf.flush(frame * 16); await flushAsyncWork();
-    const passes = fake.state.renderPasses.slice(start).map((pass: any) => pass.descriptor);
-    frames.push({ picture: passes.some((p: any) => p.colorAttachments.length > 0), shadow: passes.some((p: any) => p.colorAttachments.length === 0) });
+    const passes = fake.state.renderPasses.slice(start).map((pass) => pass.descriptor);
+    frames.push({ picture: passes.some((p) => p.colorAttachments.length > 0), shadow: passes.some((p) => p.colorAttachments.length === 0) });
   }
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "stopped");
   return frames;
@@ -414,7 +462,7 @@ test("WebGPU spot lights have no static layer and shadow static casters through 
     const passes = shadowPasses(h, start);
     assert.equal(passes.length, 1);
     assert.ok(passes[0].draws.length >= 2, "the flagged mesh is drawn into the spot's map");
-    assert.deepEqual(Array.from(h.fake.state.textures.find((t: any) => t.desc && t.desc.label === "gosx-shadow-cascades").desc.size), [512, 512, 1]);
+    assert.deepEqual(Array.from(h.fake.state.textures.find((t) => t.desc && t.desc.label === "gosx-shadow-cascades")!.desc.size), [512, 512, 1]);
   } finally { h.renderer.dispose(); }
 });
 
@@ -442,24 +490,24 @@ async function mountWebGLStaticScene(staticShadow: boolean) {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
-  return { mount, gl: mount.children[0].getContext("webgl2"), env };
+  return { mount, gl: mount.children[0].getContext("webgl2")!, env };
 }
 
 test("WebGL2 holds the static layer as one more array layer and draws it once", async () => {
   const { mount, gl, env } = await mountWebGLStaticScene(true);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const layers = gl.ops.filter((op: any) => op[0] === "framebufferTextureLayer").map((op: any) => op[5]);
+  const layers = gl.ops.filter((op) => op[0] === "framebufferTextureLayer").map((op) => op[5]);
   assert.deepEqual(layers, [0, 1, 2], "two cascades, then the static layer");
   assert.equal(mount.getAttribute("data-gosx-scene3d-webgl-static-shadow-layers"), "1");
   assert.equal(mount.getAttribute("data-gosx-scene3d-webgl-static-shadow-passes"), "1");
-  const enabled = gl.ops.filter((op: any) => op[0] === "uniform2f" && op[1] === "u_staticShadow0").at(-1);
+  const enabled = gl.ops.filter((op) => op[0] === "uniform2f" && op[1] === "u_staticShadow0").at(-1);
   assert.equal(enabled && enabled[2], 1, "the receiver shader is told the layer holds a map");
   assert.equal(env.consoleLogs.error.length, 0);
 });
 
 test("WebGL2 without the flag allocates no static layer", async () => {
   const { mount, gl, env } = await mountWebGLStaticScene(false);
-  assert.deepEqual(gl.ops.filter((op: any) => op[0] === "framebufferTextureLayer").map((op: any) => op[5]), [0, 1]);
+  assert.deepEqual(gl.ops.filter((op) => op[0] === "framebufferTextureLayer").map((op) => op[5]), [0, 1]);
   assert.equal(mount.getAttribute("data-gosx-scene3d-webgl-static-shadow-layers") || "0", "0");
   assert.equal(mount.getAttribute("data-gosx-scene3d-webgl-static-shadow-passes") || "0", "0");
   assert.equal(env.consoleLogs.error.length, 0);

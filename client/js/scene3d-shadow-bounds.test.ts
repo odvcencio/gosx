@@ -7,22 +7,35 @@ const {
   bootstrapRuntimeSource, createContext, freshFeatureBundleSource, runScript,
 } = require("./runtime-test-harness.ts");
 
-function harness() {
+type Bounds = import("./runtime-test-harness.ts").Bounds;
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+interface ShadowScene { meshObjects: object[]; worldMeshPositions?: ArrayLike<number>; }
+interface ShadowBatch { id: string; castShadow?: boolean; receiveShadow?: boolean; _gosxObjectBatch?: boolean; bounds?: Bounds }
+interface InstancedShadowScene extends ShadowScene { instancedMeshes?: ShadowBatch[] }
+type BoxOf = (mesh: ShadowBatch, index: number) => Bounds | null;
+interface ShadowAPI extends SceneFrameAPI {
+  sceneShadowComputeBounds(bundle: ShadowScene): Bounds;
+  // With boxOf, a scene that has nothing to fit gives null.
+  sceneShadowComputeBounds(bundle: InstancedShadowScene, staticOnly: boolean, boxOf: BoxOf): Bounds | null;
+}
+
+function harness(): { api: ShadowAPI; F32: Float32ArrayConstructor } {
   const env = createContext({});
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
   return { api: env.context.__gosx_scene3d_api, F32: vm.runInContext("Float32Array", env.context) };
 }
 
-function fit(api, bundle) {
+function fit(api: ShadowAPI, bundle: ShadowScene): Bounds {
   return JSON.parse(JSON.stringify(api.sceneShadowComputeBounds(bundle)));
 }
 
-function scan(api, bundle) {
+function scan(api: ShadowAPI, bundle: ShadowScene) {
   return fit(api, { ...bundle, meshObjects: bundle.meshObjects.map(o => ({ ...o, _worldBakedBounds: false })) });
 }
 
-function mesh(F32, overrides = {}) {
+function mesh(F32: Float32ArrayConstructor, overrides = {}) {
   return {
     id: "baked", kind: "mesh", visible: true, materialKind: "standard", wireframe: false,
     x: 1 / 3, y: -1 / 7, z: 1 / 11, rotationX: 0, rotationY: 0.31, rotationZ: 0,
@@ -41,7 +54,7 @@ function mesh(F32, overrides = {}) {
   };
 }
 
-function draw(api, objects) {
+function draw(api: ShadowAPI, objects: SceneObjectRecord[]) {
   return api.createSceneRenderBundle(800, 600, "#000", { x: 0, y: 3, z: 9, fov: 72, near: 0.05, far: 128 },
     objects, [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
 }
@@ -78,7 +91,7 @@ test("baked fits preserve indexed triangle selection, culling, receivers and ret
   const bundle = draw(api, [indexed, retained, receiver, ignored, culled]);
   assert.ok(bundle.meshObjects.some(o => o.retainedGeometry && o.castShadow));
   assert.deepEqual(fit(api, bundle), scan(api, bundle));
-  const receiverBounds = bundle.meshObjects.find(o => o.id === "receiver" && o.retainedGeometry).bounds;
+  const receiverBounds = bundle.meshObjects.find(o => o.id === "receiver" && o.retainedGeometry)!.bounds;
   assert.equal(fit(api, bundle).minX, receiverBounds.minX, "receive-only retained meshes contribute to the fit");
   assert.ok(fit(api, bundle).maxX < 10, "unused vertices and culled meshes do not expand the fit");
 });
@@ -103,17 +116,17 @@ test("manual, invalid and signed-zero bounds retain the legacy vertex scan", () 
 
 test("instanced meshes set the fit, and a scene with nothing to fit says so", () => {
   const { api } = harness();
-  const boxes: Record<string, any> = { tree: { minX: 300, minY: 0, minZ: -2, maxX: 304, maxY: 6, maxZ: 2 } };
-  const seen: any[] = [];
-  const boxOf = (mesh: any, index: number) => { seen.push([mesh.id, index]); return boxes[mesh.id] || null; };
-  const instanced = (bundle: any) => JSON.parse(JSON.stringify(api.sceneShadowComputeBounds(bundle, false, boxOf)));
+  const boxes: Record<string, Bounds> = { tree: { minX: 300, minY: 0, minZ: -2, maxX: 304, maxY: 6, maxZ: 2 } };
+  const seen: [id: string, index: number][] = [];
+  const boxOf: BoxOf = (mesh, index) => { seen.push([mesh.id, index]); return boxes[mesh.id] || null; };
+  const instanced = (bundle: InstancedShadowScene): Bounds | null => JSON.parse(JSON.stringify(api.sceneShadowComputeBounds(bundle, false, boxOf)));
   const tree = { id: "tree", castShadow: true };
   const grass = { id: "grass" };
   const batch = { id: "batch", _gosxObjectBatch: true, receiveShadow: true, bounds: { minX: 290, minY: -1, minZ: 0, maxX: 291, maxY: 0, maxZ: 1 } };
 
   assert.deepEqual(instanced({ meshObjects: [], instancedMeshes: [grass, tree] }), boxes.tree, "no box around the origin joins it");
   assert.deepEqual(seen, [["tree", 1]], "a mesh that neither casts nor receives does not widen the fit");
-  assert.equal(instanced({ meshObjects: [], instancedMeshes: [batch, tree] }).minX, 290, "a batch keeps its own bounds");
+  assert.equal(instanced({ meshObjects: [], instancedMeshes: [batch, tree] })!.minX, 290, "a batch keeps its own bounds");
   assert.equal(instanced({ meshObjects: [], instancedMeshes: [grass] }), null);
   assert.equal(instanced({ meshObjects: [] }), null);
 });

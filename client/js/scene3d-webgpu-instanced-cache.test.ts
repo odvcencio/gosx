@@ -11,7 +11,11 @@ const assert = require("node:assert/strict");
 
 const { createBoardWebGPUHarness, flushAsyncWork, mainRenderPasses } = require("./runtime-test-harness.ts");
 
-function instancedSceneState(api, id, count, perInstanceColor = false) {
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type SceneState = import("./runtime-test-harness.ts").SceneState;
+
+function instancedSceneState(api: SceneFrameAPI, id: string, count: number, perInstanceColor = false) {
   const transforms = [];
   for (let i = 0; i < count; i += 1) {
     transforms.push(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, (i % 20) - 10, 0, -Math.floor(i / 20), 1);
@@ -24,7 +28,7 @@ function instancedSceneState(api, id, count, perInstanceColor = false) {
   }, { tier: "full" });
 }
 
-function frameBundle(api, instancedMeshes) {
+function frameBundle(api: SceneFrameAPI, instancedMeshes: object[]) {
   return api.createSceneRenderBundle(
     64, 64, "#000000",
     { x: 0, y: 2, z: 12, fov: 60, near: 0.05, far: 200 },
@@ -32,7 +36,7 @@ function frameBundle(api, instancedMeshes) {
   );
 }
 
-async function renderFrames(harness, api, state, frames, startFrame) {
+async function renderFrames(harness: BoardWebGPUHarness, api: SceneFrameAPI, state: SceneState | null, frames: number, startFrame: number) {
   const samples = [];
   for (let frame = 0; frame < frames; frame += 1) {
     const meshes = state ? api.sceneStateInstancedMeshesWithMaterials(state) : [];
@@ -70,7 +74,7 @@ test("instanced cache: equivalent meshes share a binding until their materials d
     const bundle = frameBundle(api, [first, second]);
     harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: ms, active: true });
     await flushAsyncWork();
-    const pass = mainRenderPasses(harness.fake).at(-1);
+    const pass = mainRenderPasses(harness.fake).at(-1)!;
     assert.equal(pass.draws.length, 2);
     const groups: { slot: number; group: object }[] = pass.bindGroups;
     return groups.filter(g => g.slot === 1).map(g => g.group);

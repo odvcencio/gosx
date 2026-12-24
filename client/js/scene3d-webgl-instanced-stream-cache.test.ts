@@ -5,32 +5,42 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const { webGLInstancedStreamSource } = require("./scene3d-webgl-stream-source.ts");
+type FakeBuffer = import("./runtime-test-harness.ts").FakeBuffer;
+interface StreamCall { kind: string; buffer: FakeBuffer | null; offset?: number; bytes?: number }
+interface StreamOptions { id?: string; slot?: string; length?: number; dirty?: [from: number, to: number] }
+interface StreamContext {
+  instancedStreamRecords: Map<object, object>; pointsEntryBuffers: Set<FakeBuffer>; instancedStreamEpoch: number;
+  // The stream source, run in this context, adds these.
+  uploadInstancedStream?(owner: { id: string }, index: number, slot: string, data: ArrayBufferView, length?: number, dirty?: [from: number, to: number]): FakeBuffer;
+  retireInstancedStreams?(): void;
+  [name: string]: unknown;
+}
 const streamSource = webGLInstancedStreamSource(readSceneRendererBackendSrc("webgl"));
 
 function fixture() {
-  const calls = [], storage = new Map();
-  let bound, sequence = 0, arrayAllocations = 0;
-  const context = {
+  const calls: StreamCall[] = [], storage = new Map<FakeBuffer, Uint8Array>();
+  let bound!: FakeBuffer, sequence = 0, arrayAllocations = 0;
+  const context: StreamContext = {
     instancedStreamRecords: new Map(), pointsEntryBuffers: new Set(), instancedStreamEpoch: 1,
     Float32Array, Uint32Array: new Proxy(Uint32Array, { construct(target, args) { arrayAllocations++; return Reflect.construct(target, args); } }),
     gl: {
       ARRAY_BUFFER: 1, DYNAMIC_DRAW: 2,
       createBuffer: () => ({ id: ++sequence }),
-      bindBuffer: (_target, buffer) => { bound = buffer; },
-      bufferData: (_target, data) => {
+      bindBuffer: (_target: number, buffer: FakeBuffer) => { bound = buffer; },
+      bufferData: (_target: number, data: number | ArrayBufferView) => {
         const bytes = typeof data === "number" ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
         storage.set(bound, bytes); calls.push({ kind: "allocate", buffer: bound, bytes: bytes.length });
       },
-      bufferSubData: (_target, offset, data) => {
+      bufferSubData: (_target: number, offset: number, data: ArrayBufferView) => {
         const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        storage.get(bound).set(bytes, offset); calls.push({ kind: "upload", buffer: bound, offset, bytes: bytes.length });
+        storage.get(bound)!.set(bytes, offset); calls.push({ kind: "upload", buffer: bound, offset, bytes: bytes.length });
       },
-      deleteBuffer: buffer => { storage.delete(buffer); calls.push({ kind: "delete", buffer }); },
+      deleteBuffer: (buffer: FakeBuffer) => { storage.delete(buffer); calls.push({ kind: "delete", buffer }); },
     },
   };
   vm.runInNewContext(streamSource, context);
-  const upload = (data, options = {}) => context.uploadInstancedStream({ id: options.id || "instances" }, 0, options.slot || "transforms", data, options.length, options.dirty);
-  const equalGPU = (buffer, data) => assert.deepEqual(storage.get(buffer), new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  const upload = (data: ArrayBufferView, options: StreamOptions = {}) => context.uploadInstancedStream!({ id: options.id || "instances" }, 0, options.slot || "transforms", data, options.length, options.dirty);
+  const equalGPU = (buffer: FakeBuffer, data: ArrayBufferView) => assert.deepEqual(storage.get(buffer), new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   return { context, calls, storage, upload, equalGPU, allocations: () => arrayAllocations };
 }
 
@@ -106,9 +116,9 @@ test("unchanged streams stay alive, absent streams retire and re-create correctl
   const h = fixture(), data = new Float32Array(16).fill(1);
   const first = h.upload(data);
   h.context.instancedStreamEpoch++;
-  h.upload(data); h.context.retireInstancedStreams();
+  h.upload(data); h.context.retireInstancedStreams!();
   assert.equal(h.storage.has(first), true);
-  h.context.instancedStreamEpoch++; h.context.retireInstancedStreams();
+  h.context.instancedStreamEpoch++; h.context.retireInstancedStreams!();
   assert.equal(h.storage.has(first), false);
   assert.equal(h.context.instancedStreamRecords.size, 0);
   assert.equal(h.context.pointsEntryBuffers.size, 0);
@@ -169,8 +179,8 @@ function rendererFixture(count = 1000) {
     id: "rendered-instances", count, kind: "box", width: .2, height: .2, depth: .2,
     transforms: Array.from(transforms), colors: Array.from(colors), color: "#ffffff", castShadow: false, receiveShadow: false,
   }] } }, { tier: "full" });
-  const gl = h.canvas.getContext("webgl2"), calls = [], buffers = new Set();
-  let bound;
+  const gl = h.canvas.getContext("webgl2"), calls: StreamCall[] = [], buffers = new Set<FakeBuffer | null>();
+  let bound!: FakeBuffer | null;
   const bind = gl.bindBuffer.bind(gl), allocate = gl.bufferData.bind(gl), upload = gl.bufferSubData.bind(gl);
   gl.bindBuffer = (target, buffer) => { if (target === gl.ARRAY_BUFFER) bound = buffer; return bind(target, buffer); };
   gl.bufferData = (target, data, usage) => {
@@ -183,7 +193,7 @@ function rendererFixture(count = 1000) {
     if (target === gl.ARRAY_BUFFER && buffers.has(bound)) calls.push({ kind: "upload", buffer: bound, offset, bytes: data.byteLength });
     return upload(target, offset, data);
   };
-  const render = frame => {
+  const render = (frame: number) => {
     const meshes = api.sceneStateInstancedMeshesWithMaterials(state);
     const bundle = api.createSceneRenderBundle(320, 180, "#000000",
       { x: frame * .01, y: 2, z: 12, fov: 60, near: .05, far: 200 },

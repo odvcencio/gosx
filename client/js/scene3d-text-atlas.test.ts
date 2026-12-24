@@ -7,31 +7,47 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { transpileScene3DSource } = require("./scene3d-test-source.ts");
 
-function transpile(file) {
+type DrawCall =
+  | [name: "clearRect" | "fillRect", ...rect: number[]]
+  | [name: "fillText", text: string, x: number, y: number, font: string, fillStyle?: string]
+  | [name: "strokeText", text: string, x: number, y: number, lineWidth?: number, strokeStyle?: string];
+interface AtlasContext {
+  ops: DrawCall[]; font: string; fillStyle?: string; strokeStyle?: string; lineWidth?: number;
+  clearRect(...rect: number[]): void; fillRect(...rect: number[]): void; measureText(text: string): { width: number };
+  fillText(text: string, x: number, y: number): void; strokeText(text: string, x: number, y: number): void;
+}
+// The atlas code sets the canvas size.
+interface AtlasCanvas { ctx: AtlasContext; width?: number; height?: number; getContext(kind: string): AtlasContext | null; toDataURL(type: string): string }
+interface AtlasAPI {
+  register(specs: object[] | null, mount?: object): void; release(mount: object): void;
+  url(texture: string): string; canvas(texture: string): AtlasCanvas | null;
+}
+
+function transpile(file: string) {
   return transpileScene3DSource("../runtime/scene3d/" + file);
 }
 const code = transpile("text-atlas.ts");
 const shimCode = transpile("optional-chunks.ts");
 
-function load() {
-  const canvases = [];
-  const document = { createElement(tag) {
+function load(): { api: AtlasAPI; window: object; canvases: AtlasCanvas[] } {
+  const canvases: AtlasCanvas[] = [];
+  const document = { createElement(tag: string) {
     assert.equal(tag, "canvas");
-    const ops = [];
-    const ctx = {
+    const ops: DrawCall[] = [];
+    const ctx: AtlasContext = {
       ops, font: "",
       clearRect(...a) { ops.push(["clearRect", ...a]); },
       fillRect(...a) { ops.push(["fillRect", ...a]); },
       // Each character is as wide as 0.6 of the font size.
-      measureText(text) { const size = Number(/(\d+(\.\d+)?)px/.exec(this.font)[1]); return { width: text.length * size * 0.6 }; },
+      measureText(text) { const size = Number(/(\d+(\.\d+)?)px/.exec(this.font)![1]); return { width: text.length * size * 0.6 }; },
       fillText(text, x, y) { ops.push(["fillText", text, x, y, this.font, this.fillStyle]); },
       strokeText(text, x, y) { ops.push(["strokeText", text, x, y, this.lineWidth, this.strokeStyle]); },
     };
-    const canvas = { ctx, getContext: kind => (kind === "2d" ? ctx : null), toDataURL: type => "data:" + type + ";base64,ATLAS" + canvases.length };
+    const canvas: AtlasCanvas = { ctx, getContext: kind => (kind === "2d" ? ctx : null), toDataURL: type => "data:" + type + ";base64,ATLAS" + canvases.length };
     canvases.push(canvas);
     return canvas;
   } };
-  const window = {};
+  const window: import("node:vm").Context = {};
   const context = vm.createContext({ window, document });
   vm.runInContext(code, context);
   return { api: window.__gosx_scene3d_text_atlas_api, window, canvases };
@@ -57,7 +73,7 @@ test("atlases draw once, skip blank cells and shrink long labels to fit", () => 
   assert.deepEqual(fills.map(op => [op[2], op[3]]), [[50, 25], [50, 75]]);
   // "7" keeps the padded cell height as its size; the long label shrinks to the padded width minus the outline.
   assert.match(fills[0][4], /^700 40px sans-serif$/);
-  const longSize = Number(/(\d+(\.\d+)?)px/.exec(fills[1][4])[1]);
+  const longSize = Number(/(\d+(\.\d+)?)px/.exec(fills[1][4])![1]);
   assert.ok(Math.abs(longSize * 0.6 * 10 - (100 * 0.8 - 4)) < 1e-6, "long label width " + longSize * 6);
   assert.equal(canvas.ctx.ops.filter(op => op[0] === "strokeText").length, 2, "outlined labels get a stroke");
 });
@@ -88,15 +104,15 @@ test("atlas URLs resolve to the drawn image and other URLs pass through", () => 
 // when a later prop update brings atlases, resolves atlas URLs through the
 // chunk once it is there, and delegates warm-up frames to the warm-up chunk.
 test("base shims load the opt-in chunks and delegate to them", async () => {
-  const loads = [];
-  const events = [];
-  const window = { __gosx_scene3d_api: {} };
+  const loads: [kind: string, key: string, fallback: string][] = [];
+  const events: string[] = [];
+  const window: import("node:vm").Context = { __gosx_scene3d_api: {} };
   const helpers = { applyScenePostUniformsCommand() {}, sceneObjectMaterialProfile() {}, sceneWorldObjectRenderPass() {}, scenePBRObjectRenderPass() {} };
-  const context = vm.createContext(Object.assign({ window, CustomEvent: class { constructor(type) { this.type = type; } },
-    ensureSceneGatedFeatureLoaded(kind, key, fallback) { loads.push([kind, key, fallback]); return Promise.resolve({}); } }, helpers));
+  const context = vm.createContext(Object.assign({ window, CustomEvent: class { declare type: string; constructor(type: string) { this.type = type; } },
+    ensureSceneGatedFeatureLoaded(kind: string, key: string, fallback: string) { loads.push([kind, key, fallback]); return Promise.resolve({}); } }, helpers));
   vm.runInContext(shimCode + "\n;globalThis.__s = { sceneTextAtlasURL, sceneRegisterTextAtlases, sceneShaderWarmupFrame, sceneShaderWarmupSettle };", context);
   const s = context.__s;
-  const mount = { dispatchEvent(event) { events.push(event.type); } };
+  const mount = { dispatchEvent(event: { type: string }) { events.push(event.type); } };
   assert.equal(s.sceneTextAtlasURL(spec.texture), "", "no chunk yet: no image");
   assert.equal(s.sceneTextAtlasURL("/a.png"), "/a.png");
   s.sceneRegisterTextAtlases({}, mount);
@@ -105,15 +121,15 @@ test("base shims load the opt-in chunks and delegate to them", async () => {
   assert.deepEqual(loads, [["text-atlas", "gosxScene3dTextAtlasUrl", ""]]);
   await Promise.resolve(); await Promise.resolve();
   assert.deepEqual(events, ["gosx:scene3d:program-ready"], "the mount redraws when the chunk lands");
-  const registered = [];
-  window.__gosx_scene3d_text_atlas_api = { register: list => registered.push(list), url: () => "data:x" };
+  const registered: object[][] = [];
+  window.__gosx_scene3d_text_atlas_api = { register: (list: object[]) => registered.push(list), url: () => "data:x" };
   s.sceneRegisterTextAtlases({ textAtlases: [spec] }, mount);
   assert.deepEqual(registered, [[spec]]);
   assert.equal(s.sceneTextAtlasURL(spec.texture), "data:x");
   assert.equal(window.__gosx_scene3d_api.sceneTextAtlasURL, s.sceneTextAtlasURL, "renderer chunks import the resolver from the scene API");
   assert.equal(s.sceneShaderWarmupFrame({}, { shaderWarmup: {} }, {}), null, "no warm-up chunk: no warm-up bundle");
   assert.equal(s.sceneShaderWarmupSettle({ warmup: {} }, "pending"), "pending");
-  window.__gosx_scene3d_warmup_api = { frame: (_m, _p, _r, profile) => (profile === helpers.sceneObjectMaterialProfile ? "bundle" : "no profile"), settle: (_meta, outcome) => outcome + "!" };
+  window.__gosx_scene3d_warmup_api = { frame: (_m: object, _p: object, _r: object, profile: () => void) => (profile === helpers.sceneObjectMaterialProfile ? "bundle" : "no profile"), settle: (_meta: object, outcome: string) => outcome + "!" };
   assert.equal(s.sceneShaderWarmupFrame({}, {}, {}), null, "a scene without Props.shaderWarmup pays one property read");
   assert.equal(s.sceneShaderWarmupFrame({}, { shaderWarmup: {} }, {}), "bundle");
   assert.equal(s.sceneShaderWarmupSettle({ warmup: {} }, "submitted"), "submitted!");

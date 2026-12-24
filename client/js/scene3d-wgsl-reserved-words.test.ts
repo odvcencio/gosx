@@ -165,7 +165,7 @@ const dir = path.join(__dirname, "..", "runtime", "scene3d");
 // quoted string fragments (single or double quotes) that the renderers join
 // into shaders. Quoted strings count when they declare something in WGSL
 // syntax: "let x", "var<..> x", "fn name(", or an @group/@binding attribute.
-function wgslSources(text) {
+function wgslSources(text: string) {
   const out = [];
   let m;
   const templates = /`([^`]*)`/gs;
@@ -180,7 +180,7 @@ function wgslSources(text) {
   return out;
 }
 
-function declared(source) {
+function declared(source: string) {
   const names = [];
   // Template substitutions are not WGSL text; blank them so they never match.
   const text = source.replace(/\$\{[^}]*\}/g, "0");

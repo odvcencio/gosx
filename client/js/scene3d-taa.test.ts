@@ -3,24 +3,29 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createWebGLRendererForPost, makeWebGLBundleWithCustomPost, createBoardWebGPUHarness, makePointsBundle } = require("./runtime-test-harness.ts");
 
-function temporalHarness(options = {}) {
+type FakeUniformLocation = import("./runtime-test-harness.ts").FakeUniformLocation;
+type GPUUpload = import("./runtime-test-harness.ts").GPUUpload;
+type ScenePostEffect = import("./runtime-test-harness.ts").ScenePostEffect;
+type TemporalOptions = import("./runtime-test-harness.ts").WebGLHarnessOptions & { float?: boolean };
+
+function temporalHarness(options: TemporalOptions = {}) {
   const h = createWebGLRendererForPost({ fresh: true, ...options });
   const gl = h.canvas.getContext("webgl2");
   gl.TEXTURE1 = gl.TEXTURE0 + 1; gl.FRAMEBUFFER_COMPLETE = 0x8cd5;
   gl.checkFramebufferStatus = () => gl.FRAMEBUFFER_COMPLETE; gl.deleteRenderbuffer = () => {};
-  gl.uniform4fv = (loc, values) => gl.uniform4f(loc, ...values);
+  gl.uniform4fv = (loc, values: [number, number, number, number]) => gl.uniform4f(loc, ...values);
   if (options.float !== false) {
     const ext = gl.getExtension.bind(gl);
     gl.getExtension = name => name === "EXT_color_buffer_float" ? {} : ext(name);
   }
-  const params = [], projections = [], jitters = [], sceneProjections = [];
+  const params: number[][] = [], projections: number[][] = [], jitters: number[][] = [], sceneProjections: number[][] = [];
   const uniform4f = gl.uniform4f.bind(gl), uniformMatrix = gl.uniformMatrix4fv.bind(gl);
-  gl.uniform4f = (loc, ...v) => {
+  gl.uniform4f = (loc: FakeUniformLocation, ...v) => {
     if (loc.name === "u_temporalParams") params.push(v);
     if (loc.name === "u_temporalJitter") jitters.push(v);
     uniform4f(loc, ...v);
   };
-  gl.uniformMatrix4fv = (loc, transpose, v) => { if (loc.name === "u_projectionMatrix") sceneProjections.push(Array.from(v)); if (loc.name === "u_projection") projections.push(Array.from(v)); uniformMatrix(loc, transpose, v); };
+  gl.uniformMatrix4fv = (loc: FakeUniformLocation, transpose, v) => { if (loc.name === "u_projectionMatrix") sceneProjections.push(Array.from(v)); if (loc.name === "u_projection") projections.push(Array.from(v)); uniformMatrix(loc, transpose, v); };
   const mount = h.env.document.createElement("div"); mount.appendChild(h.canvas);
   const bundle = makeWebGLBundleWithCustomPost();
   bundle.postEffects = [{ kind: "toneMapping" }, { kind: "taa", historyWeight: 0.9, clampGamma: 1.25, depthThreshold: 0.01 }];
@@ -35,15 +40,15 @@ test("TAA jitters the rendered projection and reuses only valid color and depth 
   assert.notEqual(h.projections[0][8], h.projections[1][8], "Halton samples move the actual render projection");
   assert.equal(h.gl.ops.filter(op => op[0] === "blitFramebuffer" && op[1] === h.gl.DEPTH_BUFFER_BIT).length, 2);
   h.bundle.camera.x += 10; h.frame();
-  assert.equal(h.params.at(-1)[3], 0, "camera cut rejects history");
-  h.frame(); assert.equal(h.params.at(-1)[3], 1);
+  assert.equal(h.params.at(-1)![3], 0, "camera cut rejects history");
+  h.frame(); assert.equal(h.params.at(-1)![3], 1);
   h.bundle.postEffects[0].exposure = 2; h.frame();
-  assert.equal(h.params.at(-1)[3], 0, "effect change rejects history");
+  assert.equal(h.params.at(-1)![3], 0, "effect change rejects history");
   h.canvas.width = 640; h.canvas.height = 360; h.frame();
-  assert.equal(h.params.at(-1)[3], 0, "resize rejects history");
+  assert.equal(h.params.at(-1)![3], 0, "resize rejects history");
   h.bundle.postEffects = []; h.frame();
   h.bundle.postEffects = [{ kind: "taa" }]; h.frame();
-  assert.equal(h.params.at(-1)[3], 0, "quality suppression discards history");
+  assert.equal(h.params.at(-1)![3], 0, "quality suppression discards history");
   h.renderer.dispose();
 });
 
@@ -114,20 +119,20 @@ for (const [kind, parameters] of Object.entries(parameterClasses)) {
   test(`TAA resets history for every ${kind} parameter`, () => {
     const h = temporalHarness();
     try {
-      const effect = { kind };
+      const effect: ScenePostEffect = { kind };
       for (const [name, [initial]] of Object.entries(parameters)) effect[name] = initial;
       h.bundle.postEffects = kind === "taa" ? [effect] : [effect, { kind: "taa" }];
       h.frame(); h.frame();
       assert.deepEqual(h.params.map(p => p[3]), [0, 1]);
       for (const [name, [, changed]] of Object.entries(parameters)) {
         effect[name] = changed; h.frame();
-        assert.equal(h.params.at(-1)[3], 0, `${kind}.${name} change rejects history`);
+        assert.equal(h.params.at(-1)![3], 0, `${kind}.${name} change rejects history`);
         assert.equal(h.mount.getAttribute("data-gosx-scene3d-antialiasing"), "fxaa");
-        assert.deepEqual(h.sceneProjections.at(-1).slice(8, 10), [0, 0]);
-        h.frame(); assert.equal(h.params.at(-1)[3], 1, `${kind}.${name} settles on the next frame`);
+        assert.deepEqual(h.sceneProjections.at(-1)!.slice(8, 10), [0, 0]);
+        h.frame(); assert.equal(h.params.at(-1)![3], 1, `${kind}.${name} settles on the next frame`);
       }
       h.bundle.postEffects = JSON.parse(JSON.stringify(h.bundle.postEffects)); h.frame();
-      assert.equal(h.params.at(-1)[3], 1, "equivalent descriptors retain history");
+      assert.equal(h.params.at(-1)![3], 1, "equivalent descriptors retain history");
     } finally { h.renderer.dispose(); }
   });
 }
@@ -140,17 +145,17 @@ test("TAA tracks nested future parameters, chain changes, and contact light inpu
     h.bundle.lights = [{ kind: "directional", directionX: 0, directionY: -1, directionZ: 0 }];
     h.frame(); h.frame();
     grade.future.curve[1] = 2; h.frame();
-    assert.equal(h.params.at(-1)[3], 0, "nested parameters are compared by value");
+    assert.equal(h.params.at(-1)![3], 0, "nested parameters are compared by value");
     h.frame(); h.bundle.lights[0].directionX = 1; h.frame();
-    assert.equal(h.params.at(-1)[3], 0, "implicit contact shadow sunlight invalidates history");
-    h.frame(); h.bundle.postEffects.at(-1).intensity = 0.5; h.frame();
-    assert.equal(h.params.at(-1)[3], 1, "downstream color never enters TAA history");
+    assert.equal(h.params.at(-1)![3], 0, "implicit contact shadow sunlight invalidates history");
+    h.frame(); h.bundle.postEffects.at(-1)!.intensity = 0.5; h.frame();
+    assert.equal(h.params.at(-1)![3], 1, "downstream color never enters TAA history");
     [h.bundle.postEffects[0], h.bundle.postEffects[1]] = [h.bundle.postEffects[1], h.bundle.postEffects[0]];
-    h.frame(); assert.equal(h.params.at(-1)[3], 0, "upstream order invalidates history");
+    h.frame(); assert.equal(h.params.at(-1)![3], 0, "upstream order invalidates history");
     h.frame(); h.bundle.postEffects.splice(0, 1); h.frame();
-    assert.equal(h.params.at(-1)[3], 0, "removing an upstream pass invalidates history");
+    assert.equal(h.params.at(-1)![3], 0, "removing an upstream pass invalidates history");
     h.frame(); h.bundle.postEffects.unshift({ kind: "bloom" }); h.frame();
-    assert.equal(h.params.at(-1)[3], 0, "adding an upstream pass invalidates history");
+    assert.equal(h.params.at(-1)![3], 0, "adding an upstream pass invalidates history");
   } finally { h.renderer.dispose(); }
 });
 
@@ -176,7 +181,7 @@ test("contrast, saturation, and exposure edits reset the review reproduction", t
     const grade = { kind: "colorGrade", contrast: 1, saturation: 1, exposure: 1 };
     h.bundle.postEffects = [grade, { kind: "taa" }];
     h.frame(); h.frame();
-    for (const parameter of ["contrast", "saturation", "exposure"]) { grade[parameter] = 1.5; h.frame(); }
+    for (const parameter of ["contrast", "saturation", "exposure"] as const) { grade[parameter] = 1.5; h.frame(); }
     const validity = h.params.map(p => p[3]);
     t.diagnostic(`review history validity: ${JSON.stringify(validity)}`);
     assert.deepEqual(validity, [0, 1, 0, 0, 0]);
@@ -189,12 +194,12 @@ test("WebGPU TAA fallback uploads changed upstream parameters on the next frame"
     const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
     for (const [kind, parameters] of Object.entries(parameterClasses)) {
       if (kind === "taa") continue; // WebGPU has no temporal implementation.
-      const effect = { kind };
+      const effect: ScenePostEffect = { kind };
       for (const [name, [initial]] of Object.entries(parameters)) effect[name] = initial;
       bundle.postEffects = [effect, { kind: "taa" }];
       h.renderer.render(bundle, { width: 320, height: 180 });
       for (const [name, [, changed]] of Object.entries(parameters)) {
-        const previous = new Map(h.fake.state.writeBufferCalls.map(w => [w.buffer, Array.from(w.data || [])]));
+        const previous = new Map(h.fake.state.writeBufferCalls.map(w => [w.buffer, Array.from(w.data as GPUUpload || [])]));
         const textures = h.fake.state.textures.length;
         effect[name] = changed;
         const start = h.fake.state.writeBufferCalls.length;
@@ -203,7 +208,7 @@ test("WebGPU TAA fallback uploads changed upstream parameters on the next frame"
           assert.ok(h.fake.state.textures.length > textures, "bloom scale rebuilds its targets");
         } else {
           assert.ok(h.fake.state.writeBufferCalls.slice(start).some(w =>
-            previous.has(w.buffer) && JSON.stringify(previous.get(w.buffer)) !== JSON.stringify(Array.from(w.data || []))),
+            previous.has(w.buffer) && JSON.stringify(previous.get(w.buffer)) !== JSON.stringify(Array.from(w.data as GPUUpload || []))),
           `${kind}.${name} reaches a changed uniform upload`);
         }
       }
@@ -219,10 +224,10 @@ test("software TAA pixels stabilize jittered foreground/clear-depth silhouettes 
   const h = temporalHarness();
   try {
     h.frame();
-    const program = h.gl.programMatching("u_temporalParams");
-    const fragment = program.attached.find(shader => shader.type === h.gl.FRAGMENT_SHADER).source;
+    const program = h.gl.programMatching("u_temporalParams")!;
+    const fragment = program.attached.find(shader => shader.type === h.gl.FRAGMENT_SHADER)!.source;
     const run = spawnSync(python, [path.join(__dirname, "testdata/scene3d-taa-pixels.py")], {
-      input: JSON.stringify({ taa: fragment, fxaa: h.gl.programMatching("greenLuma").attached.find(shader => shader.type === h.gl.FRAGMENT_SHADER).source }), encoding: "utf8", timeout: 30000,
+      input: JSON.stringify({ taa: fragment, fxaa: h.gl.programMatching("greenLuma")!.attached.find(shader => shader.type === h.gl.FRAGMENT_SHADER)!.source }), encoding: "utf8", timeout: 30000,
       env: { ...process.env, LIBGL_ALWAYS_SOFTWARE: "1", GALLIUM_DRIVER: "llvmpipe" },
     });
     if (run.error?.code === "ENOENT") return t.skip("Python is unavailable for the optional CPU raster test");
@@ -239,7 +244,7 @@ test("every-frame parameter invalidation renders FXAA with a stable projection",
     for (let i = 0; i < 8; i++) {
       h.bundle.postEffects[0].exposure = 1 + i * 0.1; h.frame();
       assert.equal(h.mount.getAttribute("data-gosx-scene3d-antialiasing"), "fxaa");
-      assert.deepEqual(h.sceneProjections.at(-1).slice(8, 10), [0, 0]);
+      assert.deepEqual(h.sceneProjections.at(-1)!.slice(8, 10), [0, 0]);
     }
     assert.ok(h.gl.programMatching("greenLuma"));
     h.frame(); assert.equal(h.mount.getAttribute("data-gosx-scene3d-antialiasing"), "taa");
@@ -259,7 +264,7 @@ for (const invalidation of ["camera cut", "projection", "resize", "frame gap"]) 
         if (invalidation === "frame gap") time += 300;
         h.frame();
         assert.equal(h.mount.getAttribute("data-gosx-scene3d-antialiasing"), "fxaa");
-        assert.deepEqual(h.sceneProjections.at(-1).slice(8, 10), [0, 0]);
+        assert.deepEqual(h.sceneProjections.at(-1)!.slice(8, 10), [0, 0]);
       }
     } finally { h.renderer.dispose(); }
   });

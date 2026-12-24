@@ -2,7 +2,7 @@
 // WebGPU temporal anti-aliasing: jitter, history lifetime, motion vectors for
 // moving meshes, the particle and water reactive masks, and the FXAA fallback.
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -10,16 +10,61 @@ const ts = require("../runtime/node_modules/typescript");
 const { createBoardWebGPUHarness, makePointsBundle, flushAsyncWork } = require("./runtime-test-harness.ts");
 const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
-function extract(file, name) {
+type VMContext = import("node:vm").Context;
+type FakeGPUBindingResource = import("./runtime-test-harness.ts").FakeGPUBindingResource;
+type FakeGPUTextureView = import("./runtime-test-harness.ts").FakeGPUTextureView;
+// A stub keeps the descriptor that made it.
+interface StubDescriptor { label?: string; size?: number; usage?: number; format?: string; sampleCount?: number }
+interface StubResource<Descriptor = StubDescriptor> {
+  kind: string; desc: Descriptor; size?: number; destroyed?: boolean;
+  createView(): object;
+  destroy(): void;
+}
+interface StubBinding { binding: number; resource: object }
+interface StubGroupDescriptor extends StubDescriptor { layout: StubResource; entries: StubBinding[] }
+interface StubPassDescriptor { label: string; colorAttachments: { view: object }[] }
+type StubDevice = ReturnType<typeof stubDevice>;
+type LoggedCommand = [name: string, ...details: unknown[]];
+interface HistorySlot { color: object; confidence: object; previousConfidence: object }
+
+interface Skin { count: number; outputBuffer: { size: number } }
+interface SkinOwner { id: string; _gosxTAAPreviousSkin?: StubResource }
+interface TAAObject extends SkinOwner {
+  skinned?: boolean; retainedGeometry?: boolean; resourceOwner?: SkinOwner; modelMatrix: Float32Array; vertexCount: number;
+}
+interface TAAResources {
+  device: StubDevice; linearSampler: object;
+  materialGroup(): object;
+  previousSkin(obj: TAAObject): StubResource | null;
+  skinRecord(obj: TAAObject): Skin | null;
+  bindPositions(pass: ReturnType<typeof stubPass>, slot: number): boolean;
+  bindIndices(): number;
+}
+interface TAAEffect { kind: string }
+interface TemporalAA {
+  beginFrame(effects: TAAEffect[], frame: object): boolean;
+  selectDepthView(main: object): object;
+  capturePreviousSkins(encoder: ReturnType<typeof stubEncoder>, objects: TAAObject[]): void;
+  resolve(encoder: ReturnType<typeof stubEncoder>, effects: TAAEffect[], frame: object): TAAEffect[];
+  stats(): { taaMovers: number; taaResets: number };
+}
+interface TAAFunctions {
+  wgpuCreateTemporalAA(resources: () => TAAResources): TemporalAA;
+  sceneWebGPUTAAJitter(projection: Float32Array, offset: number, width: number, height: number, index: number): [u: number, v: number];
+  sceneWebGPUInvertMat4(m: Float32Array, out: Float32Array): boolean;
+  sceneWebGPUTAAWaterRegions(bundle: object, out: Float32Array, offset: number): void;
+}
+
+function extract(file: string, name: string) {
   const source = fs.readFileSync(path.join(__dirname, file), "utf8");
   const start = source.indexOf("function " + name + "(");
   return source.slice(start, source.indexOf("\n  }\n", start) + 4);
 }
 
-function loadTAA() {
+function loadTAA(): TAAFunctions {
   const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "taa-wgpu.ts"), "utf8");
   const cameraSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "temporal-camera.ts"), "utf8");
-  const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set };
+  const context: VMContext = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set };
   vm.createContext(context);
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
@@ -37,23 +82,23 @@ function loadTAA() {
 const api = loadTAA();
 
 function stubDevice() {
-  const writes: any[] = [];
-  const object = (kind: string) => (desc: any) => ({ kind, desc, size: desc.size, createView: () => ({ kind: kind + "-view" }), destroy() { this.destroyed = true; } });
+  const writes: { buffer: StubResource; offset: number; length: number }[] = [];
+  const object = <Descriptor extends StubDescriptor = StubDescriptor>(kind: string) => (desc: Descriptor): StubResource<Descriptor> => ({ kind, desc, size: desc.size, createView: () => ({ kind: kind + "-view" }), destroy() { this.destroyed = true; } });
   return checkGPUBindings({
     writes,
-    createTexture: object("texture"), createBuffer: object("buffer"), createBindGroup: object("group"),
+    createTexture: object("texture"), createBuffer: object("buffer"), createBindGroup: object<StubGroupDescriptor>("group"),
     createBindGroupLayout: object("layout"), createPipelineLayout: object("pipelineLayout"), createShaderModule: object("module"),
-    queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, length: data.length }) },
+    queue: { writeBuffer: (buffer: StubResource, offset: number, data: Float32Array) => writes.push({ buffer, offset, length: data.length }) },
   });
 }
 
-function stubPass(log) {
-  return { setPipeline() {}, setBindGroup() {}, setVertexBuffer(slot, buffer, offset, size) { log.push(["vertex", slot, buffer, offset, size]); },
-    draw(n, i) { log.push(["draw", n, i]); }, drawIndexed(n) { log.push(["drawIndexed", n]); }, end() {} };
+function stubPass(log: LoggedCommand[]) {
+  return { setPipeline() {}, setBindGroup() {}, setVertexBuffer(slot: number, buffer: object, offset?: number, size?: number) { log.push(["vertex", slot, buffer, offset, size]); },
+    draw(n: number, i?: number) { log.push(["draw", n, i]); }, drawIndexed(n: number) { log.push(["drawIndexed", n]); }, end() {} };
 }
 
-function stubEncoder(log) {
-  return { beginRenderPass: (desc) => { log.push(["pass", desc.label]); return stubPass(log); }, copyBufferToBuffer: (...args) => log.push(["copy", ...args.slice(1)]) };
+function stubEncoder(log: LoggedCommand[]) {
+  return { beginRenderPass: (desc: StubPassDescriptor) => { log.push(["pass", desc.label]); return stubPass(log); }, copyBufferToBuffer: (...args: unknown[]) => log.push(["copy", ...args.slice(1)]) };
 }
 
 const identity = () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -89,14 +134,14 @@ test("water regions pack the ocean band and up to four pools", () => {
   assert.equal(out[11], 0, "absent pools are off");
 });
 
-function frame(view, extra = {}) {
+function frame(view: Float32Array, extra: object = {}) {
   const projection = new Float32Array(32);
   projection.set([1.2, 0, 0, 0, 0, 1.6, 0, 0, 0, 0, -0.5, -1, 0, 0, -0.05, 0], 16);
   return Object.assign({ postProcessing: true, perspective: true, width: 320, height: 180, samples: 1, view, projection, projectionOffset: 16, viewProjection: identity(), now: 0 }, extra);
 }
 
 test("a moving retained mesh and a skinned mesh draw motion vectors; still meshes do not", () => {
-  const device = stubDevice(), log = [];
+  const device = stubDevice(), log: LoggedCommand[] = [];
   const skin = { count: 900, outputBuffer: { size: 960 * 40 } }, positions = { tag: "positions" };
   const temporal = api.wgpuCreateTemporalAA(() => ({
     device, linearSampler: {}, materialGroup: () => ({}), previousSkin: (obj) => obj._gosxTAAPreviousSkin || null,
@@ -105,7 +150,7 @@ test("a moving retained mesh and a skinned mesh draw motion vectors; still meshe
   }));
   const moving = { id: "crate", retainedGeometry: true, modelMatrix: identity(), vertexCount: 24 };
   const still = { id: "wall", retainedGeometry: true, modelMatrix: identity(), vertexCount: 24 };
-  const hero = { id: "hero", skinned: true, retainedGeometry: true, modelMatrix: identity(), vertexCount: 900 };
+  const hero: TAAObject = { id: "hero", skinned: true, retainedGeometry: true, modelMatrix: identity(), vertexCount: 900 };
   const effects = [{ kind: "taa" }];
   const resolveFrame = { colorView: {}, colorFormat: "rgba16float", depthView: {}, samples: 1, objects: [moving, still, hero], particles: [], frameGroup: {}, bundle: {} };
   for (let i = 0; i < 3; i++) {
@@ -124,24 +169,24 @@ test("a moving retained mesh and a skinned mesh draw motion vectors; still meshe
 });
 
 test("a skinned mesh keeps one previous-skin copy on its owner while its draw record is rebuilt each frame", () => {
-  const made = [];
+  const made: StubResource[] = [];
   const sized = () => {
     const device = stubDevice(), create = device.createBuffer;
     device.createBuffer = (desc) => { const buffer = create(desc); buffer.size = desc.size; made.push(buffer); return buffer; };
     return device;
   };
   let device = sized();
-  const skin = { count: 900, outputBuffer: { size: 960 * 40 } }, owner = { id: "runner" };
+  const skin = { count: 900, outputBuffer: { size: 960 * 40 } }, owner: SkinOwner = { id: "runner" };
   const temporal = api.wgpuCreateTemporalAA(() => ({
     device, linearSampler: {}, materialGroup: () => ({}), previousSkin: (obj) => (obj.resourceOwner || obj)._gosxTAAPreviousSkin || null,
     skinRecord: (obj) => obj.skinned ? skin : null, bindPositions: () => true, bindIndices: () => 0,
   }));
   const effects = [{ kind: "taa" }];
   const copies = () => made.filter((buffer) => buffer.desc && buffer.desc.label === "gosx-taa-previous-skin");
-  const step = (i, vertexCount = skin.count, viewCulled = false) => {
+  const step = (i: number, vertexCount = skin.count, viewCulled = false) => {
     // The scene hands the renderer a new draw record for the same owner every frame.
     const record = { id: "runner", skinned: true, resourceOwner: owner, modelMatrix: identity(), vertexCount, viewCulled };
-    const log = [], encoder = stubEncoder(log);
+    const log: LoggedCommand[] = [], encoder = stubEncoder(log);
     temporal.beginFrame(effects, frame(identity(), { now: i * 16 }));
     temporal.capturePreviousSkins(encoder, [record]);
     skin.count = vertexCount;
@@ -169,10 +214,10 @@ test("a skinned mesh keeps one previous-skin copy on its owner while its draw re
 test("a resized skin output survives until the encoding frame has submitted", async () => {
   const passes = "../runtime/scene3d/webgpu-passes.ts";
   const functions = extract(passes, "webGPUElioEnsureOutputBuffer");
-  const context = {
+  const context: VMContext = {
     GPUBufferUsage: { STORAGE: 128, VERTEX: 32, COPY_DST: 8, COPY_SRC: 4 }, queueMicrotask,
-    wgpuTrackedBufferSize: (buffer) => buffer.size,
-    wgpuCreateTrackedBuffer(mesh, device, usage, size) {
+    wgpuTrackedBufferSize: (buffer: StubResource) => buffer.size,
+    wgpuCreateTrackedBuffer(mesh: { pointsEntryGPUBuffers: Set<StubResource> }, device: StubDevice, usage: number, size: number) {
       const buffer = device.createBuffer({ usage, size });
       mesh.pointsEntryGPUBuffers.add(buffer);
       return buffer;
@@ -181,12 +226,12 @@ test("a resized skin output survives until the encoding frame has submitted", as
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(functions, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 
-  const device = stubDevice(), mesh = { pointsEntryGPUBuffers: new Set() }, record = {};
-  const copySource = context.webGPUElioEnsureOutputBuffer(mesh, device, record, 64);
-  const grown = context.webGPUElioEnsureOutputBuffer(mesh, device, record, 128);
+  const device = stubDevice(), mesh = { pointsEntryGPUBuffers: new Set<StubResource>() }, record = {};
+  const copySource: StubResource = context.webGPUElioEnsureOutputBuffer(mesh, device, record, 64);
+  const grown: StubResource = context.webGPUElioEnsureOutputBuffer(mesh, device, record, 128);
   assert.notStrictEqual(grown, copySource);
   assert.ok(!copySource.destroyed, "the frame can still submit a copy from the old output");
-  await new Promise(queueMicrotask);
+  await new Promise<void>(queueMicrotask);
   assert.equal(copySource.destroyed, true);
   assert.ok(!mesh.pointsEntryGPUBuffers.has(copySource));
   assert.ok(!grown.destroyed && mesh.pointsEntryGPUBuffers.has(grown));
@@ -197,7 +242,7 @@ test("history resets on a camera cut, a resize and a long gap", () => {
   const temporal = api.wgpuCreateTemporalAA(() => ({ device, linearSampler: {}, materialGroup: () => ({}), previousSkin: () => null, skinRecord: () => null, bindPositions: () => true, bindIndices: () => 0 }));
   const effects = [{ kind: "taa" }];
   const resolveFrame = { colorView: {}, colorFormat: "rgba16float", depthView: {}, samples: 1, objects: [], particles: [], frameGroup: {}, bundle: {} };
-  const step = (view, extra) => { const valid = temporal.beginFrame(effects, frame(view, extra)); temporal.resolve(stubEncoder([]), effects, resolveFrame); return valid; };
+  const step = (view: Float32Array, extra: object) => { const valid = temporal.beginFrame(effects, frame(view, extra)); temporal.resolve(stubEncoder([]), effects, resolveFrame); return valid; };
   step(identity(), { now: 0 });
   assert.equal(step(identity(), { now: 16 }), true, "a steady camera keeps history");
   const moved = identity(); moved[12] = -5;
@@ -210,7 +255,7 @@ test("history resets on a camera cut, a resize and a long gap", () => {
 });
 
 test("color and confidence history rotate together with the previous depth", () => {
-  const device = stubDevice(), depths = [], confidence = [], slots = [];
+  const device = stubDevice(), depths: StubResource[] = [], confidence: StubResource[] = [], slots: HistorySlot[] = [];
   const makeTexture = device.createTexture, makeGroup = device.createBindGroup;
   device.createTexture = (desc) => {
     const texture = makeTexture(desc);
@@ -218,27 +263,27 @@ test("color and confidence history rotate together with the previous depth", () 
     if (desc.label === "gosx-taa-confidence") confidence.push(texture);
     return texture;
   };
-  let bindings;
+  let bindings: StubBinding[];
   device.createBindGroup = (desc) => {
     if (desc.layout.desc.label === "gosx-taa-resolve") bindings = desc.entries;
     return makeGroup(desc);
   };
   const temporal = api.wgpuCreateTemporalAA(() => ({ device, linearSampler: {}, materialGroup: () => ({}), previousSkin: () => null, skinRecord: () => null, bindPositions: () => true, bindIndices: () => 0 }));
   const effects = [{ kind: "taa" }], main = {}, msaa = {};
-  const step = (index, base, samples = 1) => {
+  const step = (index: number, base: object, samples = 1) => {
     temporal.beginFrame(effects, frame(identity(), { now: index * 16, samples }));
     const depthView = temporal.selectDepthView(base);
     const encoder = stubEncoder([]), begin = encoder.beginRenderPass;
-    let targets;
+    let targets!: StubPassDescriptor["colorAttachments"];
     encoder.beginRenderPass = (desc) => {
       if (desc.label === "gosx-taa-resolve") targets = desc.colorAttachments;
       return begin(desc);
     };
     temporal.resolve(encoder, effects, { colorView: {}, colorFormat: "rgba16float", depthView, samples, objects: [], particles: [], frameGroup: {}, bundle: {} });
     assert.equal(targets.length, 2);
-    slots.push({ color: targets[0].view, confidence: targets[1].view, previousConfidence: bindings.find((entry) => entry.binding === 7).resource });
-    assert.strictEqual(bindings.find((entry) => entry.binding === 2).resource, depthView);
-    return { depthView, previous: bindings.find((entry) => entry.binding === 6).resource };
+    slots.push({ color: targets[0].view, confidence: targets[1].view, previousConfidence: bindings.find((entry) => entry.binding === 7)!.resource });
+    assert.strictEqual(bindings.find((entry) => entry.binding === 2)!.resource, depthView);
+    return { depthView, previous: bindings.find((entry) => entry.binding === 6)!.resource };
   };
   assert.deepEqual(step(0, main), { depthView: main, previous: main });
   const second = step(1, main);
@@ -266,11 +311,11 @@ test("color and confidence history rotate together with the previous depth", () 
 
 test("WebGPU renders the temporal resolve once history exists and falls back to FXAA before", async () => {
   // Match the GPUTexture usage flags the graph checks on imported targets.
-  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
     const create = device.createTexture.bind(device);
-    device.createTexture = (desc: any) => Object.assign(create(desc), { usage: desc.usage });
+    device.createTexture = (desc) => Object.assign(create(desc), { usage: desc.usage });
   } });
-  const canvas = h.canvas.getContext("webgpu");
+  const canvas = h.canvas.getContext("webgpu")!;
   const acquire = canvas.getCurrentTexture.bind(canvas);
   canvas.getCurrentTexture = () => Object.assign(acquire(), { usage: h.env.context.GPUTextureUsage.RENDER_ATTACHMENT });
   try {
@@ -286,41 +331,41 @@ test("WebGPU renders the temporal resolve once history exists and falls back to 
     }
     const resolved = labels.findIndex((list) => list.includes("gosx-taa-resolve"));
     assert.ok(resolved >= 0, "a resolve pass runs: " + JSON.stringify(labels));
-    const stats = h.mount.__gosxScene3DWebGPUStats;
+    const stats = h.mount.__gosxScene3DWebGPUStats!;
     assert.equal(stats.taaActive, 1);
     assert.equal(stats.taaHistoryValid, 1);
-    const module = h.fake.state.shaderModules.find((m) => m.label === "taa-resolve");
+    const module = h.fake.state.shaderModules.find((m) => m.label === "taa-resolve")!;
     assert.match(module.code, /toYCoCg/);
     assert.match(module.code, /reactive \* 0\.85/);
-    assert.ok(h.fake.state.writeBufferCalls.some((call) => call.offset === 64 && call.data && call.data.length >= 16), "the jittered projection is re-uploaded");
+    assert.ok(h.fake.state.writeBufferCalls.some((call) => call.offset === 64 && call.data && call.data.length! >= 16), "the jittered projection is re-uploaded");
     const maskPipeline = h.fake.state.renderPipelines.find((p) => p.desc && p.desc.label === "gosx-taa-particle-mask");
     assert.ok(maskPipeline, "particle mask pipeline is created");
-    assert.equal(maskPipeline.desc.layout.desc.bindGroupLayouts[1].desc.entries.length, 0, "particle mask uses an empty group(1) layout without material textures");
+    assert.equal(maskPipeline.desc.layout.desc!.bindGroupLayouts[1].desc.entries.length, 0, "particle mask uses an empty group(1) layout without material textures");
   } finally { h.renderer.dispose(); }
 });
 
 test("effects after the resolve read the depth of their own frame", async () => {
-  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
     const create = device.createTexture.bind(device);
-    device.createTexture = (desc: any) => Object.assign(create(desc), { usage: desc.usage });
+    device.createTexture = (desc) => Object.assign(create(desc), { usage: desc.usage });
   } });
-  const canvas = h.canvas.getContext("webgpu");
+  const canvas = h.canvas.getContext("webgpu")!;
   const acquire = canvas.getCurrentTexture.bind(canvas);
   canvas.getCurrentTexture = () => Object.assign(acquire(), { usage: h.env.context.GPUTextureUsage.RENDER_ATTACHMENT });
   try {
     const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
     bundle.postEffects = [{ kind: "taa" }, { kind: "contactShadows" }, { kind: "ssao" }, { kind: "dof" }, { kind: "toneMapping" }];
-    const frames: { depth: any, read: any[] }[] = [];
+    const frames: { depth: FakeGPUTextureView, read: FakeGPUBindingResource[] }[] = [];
     for (let i = 0; i < 6; i++) {
       const start = h.fake.state.renderPasses.length;
       h.renderer.render(bundle, { width: 320, height: 180 }, { nowMS: 1000 + i * 16 });
       await flushAsyncWork();
       const passes = h.fake.state.renderPasses.slice(start);
-      const resolve = passes.findIndex((pass: any) => pass.descriptor.label === "gosx-taa-resolve");
-      frames.push({ depth: passes[0].descriptor.depthStencilAttachment.view,
-        read: passes.slice(resolve + 1).flatMap((pass: any) => pass.bindGroups.flatMap((bound: any) => bound.group.desc.entries.map((entry: any) => entry.resource))) });
+      const resolve = passes.findIndex((pass) => pass.descriptor.label === "gosx-taa-resolve");
+      frames.push({ depth: passes[0].descriptor.depthStencilAttachment!.view,
+        read: passes.slice(resolve + 1).flatMap((pass) => pass.bindGroups.flatMap((bound) => bound.group.desc.entries.map((entry) => entry.resource))) });
     }
-    const targets = new Set(frames.map((frame) => frame.depth));
+    const targets = new Set<FakeGPUBindingResource>(frames.map((frame) => frame.depth));
     assert.equal(targets.size, 2, "the frames alternate between two depth targets");
     frames.forEach(({ depth, read }, i) => {
       const depths = read.filter((view) => targets.has(view));

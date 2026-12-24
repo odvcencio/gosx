@@ -12,10 +12,28 @@ import test from 'node:test';
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 
-function load(files = ['smaa', 'smaa-wgpu', 'smaa-gl']) {
-  const window = { console };
+interface SmaaShaders { vertex: string; edges: string; weights: string; blend: string }
+interface SmaaAPI {
+  wgsl: SmaaShaders; glsl: SmaaShaders;
+  settings(effect: object): { threshold: number; steps: number; corner: number };
+  // Returns the view that the chain goes on from.
+  webgpuRun(state: object, effect: object, index: number, encoder: object, input: object, output: object,
+    format: GPUTextureFormat, depth: null, width: number, height: number, frame: null, chain: null): object;
+  dispose(state: object): void;
+}
+interface FakeTexture {
+  format: GPUTextureFormat; size: number[]; destroyed: boolean;
+  createView(): { texture: FakeTexture }; destroy(): void;
+}
+interface PipelineDescriptor {
+  label: string;
+  fragment: { targets: { format: GPUTextureFormat }[]; module: GPUShaderModuleDescriptor };
+}
+
+function load(files = ['smaa', 'smaa-wgpu', 'smaa-gl']): SmaaAPI {
+  const window: import('node:vm').Context = { console };
   const context = vm.createContext({ window, console, Float32Array, Map, Object, Math, Number,
     GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 }, GPUShaderStage: { FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 } });
   context.globalThis = context;
@@ -35,7 +53,7 @@ test('settings take the Go defaults and clamp to the documented ranges', () => {
 test('both renderers send smaa to the SMAA chunk through the depth-effect hook and present without it', () => {
   for (const [file, fn] of [['webgpu.ts', 'wgpuDepthFxPass'], ['webgl.ts', 'sceneWebGLDepthFxPass']]) {
     const source = read('../runtime/scene3d/' + file);
-    const line = source.split('\n').find(l => l.includes('function ' + fn + '('));
+    const line = source.split('\n').find(l => l.includes('function ' + fn + '('))!;
     assert.match(line, /effect\.kind === "smaa" \? window\.__gosx_scene3d_smaa_api : window\.__gosx_scene3d_depthfx_api/, file);
     assert.match(line, /return api \? .* : rest\[[01]\]/, file + ': without the chunk the chain continues from its input');
     assert.match(source, /window\.__gosx_scene3d_smaa_api\?\.dispose\(state\)/, file + ': the post processor releases SMAA targets');
@@ -45,16 +63,18 @@ test('both renderers send smaa to the SMAA chunk through the depth-effect hook a
 
 test('WebGPU encodes edges, weights and blend into RG8, RGBA8 and the chain target, and reuses its targets', () => {
   const api = load();
-  const log = { textures: [], passes: [], writes: 0, groups: 0, pipelines: [] };
+  const log: {
+    textures: FakeTexture[]; passes: { label: string; view: object }[]; writes: number; groups: number; pipelines: GPUTextureFormat[];
+  } = { textures: [], passes: [], writes: 0, groups: 0, pipelines: [] };
   const device = checkGPUBindings({
-    createBindGroupLayout: d => ({ label: d.label }), createPipelineLayout: d => d, createShaderModule: d => d,
-    createBuffer: d => ({ size: d.size, destroy() {} }),
-    createRenderPipeline: d => { log.pipelines.push(d.fragment.targets[0].format); return { label: d.label, code: d.fragment.module.code }; },
-    createBindGroup: d => { log.groups++; return d; },
-    createTexture: d => { const t = { format: d.format, size: d.size, destroyed: false, createView: () => ({ texture: t }), destroy() { t.destroyed = true; } }; log.textures.push(t); return t; },
+    createBindGroupLayout: (d: GPUBindGroupLayoutDescriptor) => ({ label: d.label }), createPipelineLayout: (d: GPUPipelineLayoutDescriptor) => d, createShaderModule: (d: GPUShaderModuleDescriptor) => d,
+    createBuffer: (d: GPUBufferDescriptor) => ({ size: d.size, destroy() {} }),
+    createRenderPipeline: (d: PipelineDescriptor) => { log.pipelines.push(d.fragment.targets[0].format); return { label: d.label, code: d.fragment.module.code }; },
+    createBindGroup: (d: GPUBindGroupDescriptor) => { log.groups++; return d; },
+    createTexture: (d: GPUTextureDescriptor & { size: number[] }) => { const t: FakeTexture = { format: d.format, size: d.size, destroyed: false, createView: () => ({ texture: t }), destroy() { t.destroyed = true; } }; log.textures.push(t); return t; },
     queue: { writeBuffer: () => { log.writes++; } },
   });
-  const encoder = { beginRenderPass: d => ({ setPipeline: p => log.passes.push({ label: p.label, view: d.colorAttachments[0].view }), setBindGroup() {}, draw: n => assert.equal(n, 3), end() {} }) };
+  const encoder = { beginRenderPass: (d: { colorAttachments: { view: object }[] }) => ({ setPipeline: (p: { label: string }) => log.passes.push({ label: p.label, view: d.colorAttachments[0].view }), setBindGroup() {}, draw: (n: number) => assert.equal(n, 3), end() {} }) };
   const state = { device };
   const input = { name: 'chain' }, output = { name: 'next' };
   for (let frame = 0; frame < 3; frame++) {
@@ -91,9 +111,9 @@ test('shader sources: every pass reads whole pixels and the two backends share o
 
 // ---- CPU model of the three passes (rows top to bottom, as in the WGSL) ----
 
-function smaaModel(img, W, H, { threshold = 0.05, steps = 32, corner = 0.25 } = {}) {
-  const clampi = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const luma = (x, y) => Math.max(0, Math.min(1, img[clampi(y, 0, H - 1) * W + clampi(x, 0, W - 1)]));
+function smaaModel(img: Float32Array, W: number, H: number, { threshold = 0.05, steps = 32, corner = 0.25 } = {}) {
+  const clampi = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const luma = (x: number, y: number) => Math.max(0, Math.min(1, img[clampi(y, 0, H - 1) * W + clampi(x, 0, W - 1)]));
   const edges = new Float32Array(W * H * 2);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const c = luma(x, y), l = luma(x - 1, y), t = luma(x, y - 1);
@@ -104,9 +124,9 @@ function smaaModel(img, W, H, { threshold = 0.05, steps = 32, corner = 0.25 } = 
     edges[(y * W + x) * 2] = e[0] * (m <= 2 * d[0] ? 1 : 0);
     edges[(y * W + x) * 2 + 1] = e[1] * (m <= 2 * d[1] ? 1 : 0);
   }
-  const E = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? [0, 0] : [edges[(y * W + x) * 2], edges[(y * W + x) * 2 + 1]]);
-  const endHeight = (cp, cq, kp, kq) => (cp * cq > 0 ? 0 : 0.5 * (cq * (kq > 0 ? corner : 1) - cp * (kp > 0 ? corner : 1)));
-  function walk(px, py, s, k) {
+  const E = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? [0, 0] : [edges[(y * W + x) * 2], edges[(y * W + x) * 2 + 1]]);
+  const endHeight = (cp: number, cq: number, kp: number, kq: number) => (cp * cq > 0 ? 0 : 0.5 * (cq * (kq > 0 ? corner : 1) - cp * (kp > 0 ? corner : 1)));
+  function walk(px: number, py: number, s: number, k: number) {
     const a = k === 1 ? [1, 0] : [0, 1], q = k === 1 ? [0, -1] : [-1, 0], first = s < 0 ? 0 : 1;
     let d = 0;
     for (;;) {
@@ -118,21 +138,21 @@ function smaaModel(img, W, H, { threshold = 0.05, steps = 32, corner = 0.25 } = 
     }
     return [d, 0];
   }
-  const span = (x0, x1, h0, h1) => {
+  const span = (x0: number, x1: number, h0: number, h1: number) => {
     const a = Math.max(x0, 0), b = Math.min(x1, 1);
     if (b <= a) return [0, 0];
     const v = (b - a) * (h0 + (h1 - h0) * (0.5 * (a + b) - x0) / (x1 - x0));
     return [Math.max(-v, 0), Math.max(v, 0)];
   };
-  const area = (d1, d2, h1, h2) => { const m = 0.5 * (d2 + 1 - d1), p = span(-d1, m, h1, 0), r = span(m, d2 + 1, 0, h2); return [p[0] + r[0], p[1] + r[1]]; };
+  const area = (d1: number, d2: number, h1: number, h2: number) => { const m = 0.5 * (d2 + 1 - d1), p = span(-d1, m, h1, 0), r = span(m, d2 + 1, 0, h2); return [p[0] + r[0], p[1] + r[1]]; };
   const wts = new Float32Array(W * H * 4);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const e = E(x, y), o = (y * W + x) * 4;
     if (e[1] > 0) { const l = walk(x, y, -1, 1), r = walk(x, y, 1, 1); [wts[o], wts[o + 1]] = area(l[0], r[0], l[1], r[1]); }
     if (e[0] > 0) { const u = walk(x, y, -1, 0), v = walk(x, y, 1, 0); [wts[o + 2], wts[o + 3]] = area(u[0], v[0], u[1], v[1]); }
   }
-  const Wt = (x, y, c) => (x >= W || y >= H ? 0 : wts[(y * W + x) * 4 + c]);
-  const lin = (x, y) => Math.pow(Math.max(img[clampi(y, 0, H - 1) * W + clampi(x, 0, W - 1)], 0), 2.2);
+  const Wt = (x: number, y: number, c: number) => (x >= W || y >= H ? 0 : wts[(y * W + x) * 4 + c]);
+  const lin = (x: number, y: number) => Math.pow(Math.max(img[clampi(y, 0, H - 1) * W + clampi(x, 0, W - 1)], 0), 2.2);
   const out = new Float32Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const up = Wt(x, y, 0), left = Wt(x, y, 2), down = Wt(x, y + 1, 1), right = Wt(x + 1, y, 3);
@@ -148,9 +168,9 @@ function smaaModel(img, W, H, { threshold = 0.05, steps = 32, corner = 0.25 } = 
 // A white half-plane on black, its edge through the image centre at angle deg
 // from the x axis: the aliased image (pixel centres) and the 16 x 16 coverage
 // reference, both display-encoded.
-function halfPlane(deg, [ox, oy] = [0.37, 0.21], W = 96, H = 96) {
+function halfPlane(deg: number, [ox, oy] = [0.37, 0.21], W = 96, H = 96) {
   const t = deg * Math.PI / 180, nx = -Math.sin(t), ny = Math.cos(t), cx = W / 2 + ox, cy = H / 2 + oy;
-  const inside = (x, y) => (x - cx) * nx + (y - cy) * ny > 0;
+  const inside = (x: number, y: number) => (x - cx) * nx + (y - cy) * ny > 0;
   const aliased = new Float32Array(W * H), reference = new Float32Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     aliased[y * W + x] = inside(x + 0.5, y + 0.5) ? 1 : 0;
@@ -162,7 +182,7 @@ function halfPlane(deg, [ox, oy] = [0.37, 0.21], W = 96, H = 96) {
 }
 
 // Mean absolute display error over the pixels the edge crosses, away from the image border.
-function edgeError(img, ref, W, H) {
+function edgeError(img: Float32Array, ref: Float32Array, W: number, H: number) {
   let sum = 0, n = 0;
   for (let y = 4; y < H - 4; y++) for (let x = 4; x < W - 4; x++) {
     const r = ref[y * W + x];
@@ -187,7 +207,7 @@ test('CPU model: edges at shallow and steep angles land much closer to the super
 // comes out worse than no AA (0.147 -> 0.231). Diagonal patterns are the named
 // follow-up; until then the mean over offsets must still improve.
 test('CPU model: near 45 degrees (no diagonal patterns yet) the mean edge error over line offsets still falls', () => {
-  const offsets = [[0, 0], [0.1, 0], [0.25, 0], [0.5, 0], [0.37, 0.21], [0.05, 0.3]];
+  const offsets: [number, number][] = [[0, 0], [0.1, 0], [0.25, 0], [0.5, 0], [0.37, 0.21], [0.05, 0.3]];
   for (const deg of [30, 38, 45, 52, 60]) {
     let none = 0, smaa = 0;
     for (const offset of offsets) {

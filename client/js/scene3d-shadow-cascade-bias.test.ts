@@ -4,25 +4,28 @@
 // fine near cascade inherits a bias several of its texels deep, and a negative
 // bias darkens lit surfaces in a band (the Blackglass Coast beacon tower).
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 const { createContext, FakeElement, FakeWebGLContext, runScript, bootstrapSource, flushAsyncWork } = require("./runtime-test-harness.ts");
 
-function loadBiasScale() {
+type Uniform1fv = Extract<import("./runtime-test-harness.ts").WebGLOp, ["uniform1fv", ...unknown[]]>;
+type BiasScale = (reference: Float32Array, cascade: Float32Array) => number;
+
+function loadBiasScale(): BiasScale {
   const source = fs.readFileSync(path.join(__dirname, "bootstrap-src", "16c-scene-shared-pbr.ts"), "utf8");
   const start = source.indexOf("function sceneShadowCascadeBiasScale(");
   const end = source.indexOf("\n  }\n", start) + 4;
-  const context = {};
+  const context: import("node:vm").Context = {};
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nglobalThis.scale = sceneShadowCascadeBiasScale;", context);
   return context.scale;
 }
 
 // An orthographic GL clip matrix with the given half width and depth range.
-function ortho(half, depth) {
+function ortho(half: number, depth: number) {
   return new Float32Array([1 / half, 0, 0, 0, 0, 1 / half, 0, 0, 0, 0, -2 / depth, 0, 0, 0, -1, 1]);
 }
 
@@ -53,8 +56,8 @@ test("the WebGL renderer uploads one scaled bias per cascade", async () => {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
-  const gl = mount.children[0].getContext("webgl2");
-  const upload = gl.ops.filter((op) => op[0] === "uniform1fv" && op[1] === "u_shadowBias0").at(-1);
+  const gl = mount.children[0].getContext("webgl2")!;
+  const upload = gl.ops.filter((op): op is Uniform1fv => op[0] === "uniform1fv" && op[1] === "u_shadowBias0").at(-1);
   assert.ok(upload, "the bias uploads as a per-cascade array");
   const bias = upload[3];
   assert.equal(upload[2], 4);

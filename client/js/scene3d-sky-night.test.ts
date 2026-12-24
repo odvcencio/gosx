@@ -4,19 +4,29 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createBoardWebGPUHarness, createWebGLRendererForPost, makePointsBundle } = require("./runtime-test-harness.ts");
 
+type SceneSettings = import("./runtime-test-harness.ts").SceneSettings;
+interface Point { x: number; y: number; z: number }
+interface NightSky { starDensity: number; starBrightness: number; starSeed: number; moonPhase: number; moonRadius: number; moonIntensity: number }
+interface NightEnvironment { sky: SceneSettings & { night?: NightSky }; ocean: SceneSettings }
+interface SkyAPI {
+  normalizeSceneEnvironment(environment: { sky: object; ocean?: object }): NightEnvironment;
+  sceneSkyUniformData(out: Float32Array, environment: NightEnvironment, view: Float32Array, camera: { fov: number }, aspect: number, linear: boolean, night: boolean): void;
+  sceneOceanUniformData(ocean: SceneSettings, environment: NightEnvironment, camera: Point, timeSeconds: number, linear: boolean, quality: string): Float32Array;
+}
+
 const NIGHT_SUN = { x: 0.3, y: -0.35, z: -0.9 };
 
-async function api() {
+async function api(): Promise<SkyAPI> {
   const h = await createBoardWebGPUHarness({ fresh: true });
   return h.env.context.__gosx_scene3d_api;
 }
 
-function env(a, sky) {
+function env(a: SkyAPI, sky: object) {
   return a.normalizeSceneEnvironment({ sky: Object.assign({ mode: "physical", sunDirection: NIGHT_SUN }, sky),
     ocean: { level: 0 } });
 }
 
-function skyBlock(a, environment) {
+function skyBlock(a: SkyAPI, environment: NightEnvironment) {
   const out = new Float32Array(56);
   const view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   a.sceneSkyUniformData(out, environment, view, { fov: 60 }, 1.6, true, true);
@@ -27,7 +37,7 @@ test("night layer normalizes and keeps the sky unchanged when absent", async () 
   const a = await api();
   assert.equal(env(a, {}).sky.night, undefined);
   const n = env(a, { night: { starDensity: 4, starBrightness: 9, starSeed: 12, moonPhase: 1.25, moonRadius: 9, moonIntensity: 7,
-    moonDirection: { x: 0, y: 1, z: 0 } } }).sky.night;
+    moonDirection: { x: 0, y: 1, z: 0 } } }).sky.night!;
   assert.equal(n.starDensity, 1);
   assert.equal(n.starBrightness, 4);
   assert.equal(n.starSeed, 12);
@@ -63,14 +73,14 @@ test("sky block packs stars, moon direction and phase for both backends", async 
 
 test("the ocean takes the moon as its key light once the sun is down", async () => {
   const a = await api();
-  const sea = e => a.sceneOceanUniformData(e.ocean, e, { x: 0, y: 6, z: 0 }, 0, true, "high");
+  const sea = (e: NightEnvironment) => a.sceneOceanUniformData(e.ocean, e, { x: 0, y: 6, z: 0 }, 0, true, "high");
   const moon = { x: 0, y: 0.5, z: -Math.sqrt(0.75) };
   const base = sea(env(a, {}));
   const full = sea(env(a, { night: { moonPhase: 0.5, moonDirection: moon } }));
   const quarter = sea(env(a, { night: { moonPhase: 0.25, moonDirection: moon } }));
   const fresh = sea(env(a, { night: { moonPhase: 0, moonDirection: moon } }));
   const overcast = sea(env(a, { clouds: { coverage: 1, opacity: 1 }, night: { moonPhase: 0.5, moonDirection: moon } }));
-  const sun = o => o[132] + o[133] + o[134];
+  const sun = (o: Float32Array) => o[132] + o[133] + o[134];
   assert.ok(sun(base) < 0.01, "no moon: the sun is below the horizon and the sea has no key light");
   assert.ok(sun(full) > 0.5, "full moon lights the sea");
   assert.deepEqual([full[136], full[137], full[138]].map(v => +v.toFixed(5)), [moon.x, moon.y, moon.z].map(v => +v.toFixed(5)), "key direction is the moon");
@@ -86,10 +96,10 @@ test("the ocean takes the moon as its key light once the sun is down", async () 
   assert.deepEqual(Array.from(noon.slice(128, 139)), Array.from(noonBase.slice(128, 139)), "by day the night layer leaves the sea alone");
 });
 
-function unit(v) { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; }
-function sunAt(deg) { const r = deg * Math.PI / 180; return { x: 0.3 * Math.cos(r), y: Math.sin(r), z: -0.95 * Math.cos(r) }; }
-function key(o) { return [o[136], o[137], o[138]]; }
-function sea(a, e) { return a.sceneOceanUniformData(e.ocean, e, { x: 0, y: 6, z: 0 }, 0, true, "high"); }
+function unit(v: Point) { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; }
+function sunAt(deg: number) { const r = deg * Math.PI / 180; return { x: 0.3 * Math.cos(r), y: Math.sin(r), z: -0.95 * Math.cos(r) }; }
+function key(o: Float32Array) { return [o[136], o[137], o[138]]; }
+function sea(a: SkyAPI, e: NightEnvironment) { return a.sceneOceanUniformData(e.ocean, e, { x: 0, y: 6, z: 0 }, 0, true, "high"); }
 
 test("twilight takes the moon's direction outright, never a blend, including with the moon opposite the sun", async () => {
   const a = await api();
@@ -115,8 +125,8 @@ test("twilight takes the moon's direction outright, never a blend, including wit
 test("the half moon is about a tenth of the full moon and the cap follows the light", async () => {
   const a = await api();
   const moon = { x: 0, y: 0.5, z: -Math.sqrt(0.75) };
-  const at = p => sea(a, env(a, { night: { moonPhase: p, moonDirection: moon } }));
-  const lum = o => o[132] + o[133] + o[134];
+  const at = (p: number) => sea(a, env(a, { night: { moonPhase: p, moonDirection: moon } }));
+  const lum = (o: Float32Array) => o[132] + o[133] + o[134];
   assert.ok(lum(at(0.25)) < lum(at(0.5)) * 0.15 && lum(at(0.25)) > lum(at(0.5)) * 0.08, "half moon near 1/8");
   assert.ok(at(0.25)[135] < at(0.5)[135] * 0.2, "the highlight cap drops with the light");
 });
@@ -146,7 +156,7 @@ test("a moon below the horizon fades its disc, halo and ambient", async () => {
 
 test("a negative field hides what it controls", async () => {
   const a = await api();
-  const e = night => skyBlock(a, env(a, { night }));
+  const e = (night: Partial<NightSky>) => skyBlock(a, env(a, { night }));
   assert.equal(e({ starBrightness: -1 })[48], 0, "stars");
   const m = e({ moonIntensity: -1, moonPhase: 0.5 });
   assert.equal(m[47], 2, "disc"); assert.equal(m[54] + m[55], 0, "halo");
@@ -162,7 +172,7 @@ test("the WebGL sky shader carries the night function and no other shader does",
   gl.uniform4fv = () => {};
   gl.createSampler = () => ({}); gl.deleteSampler = () => {};
   gl.samplerParameteri = () => {}; gl.bindSampler = () => {};
-  const sources = [], original = gl.shaderSource.bind(gl);
+  const sources: string[] = [], original = gl.shaderSource.bind(gl);
   gl.shaderSource = (shader, source) => { sources.push(source); return original(shader, source); };
   const bundle = makePointsBundle(null); bundle.points = [];
   bundle.environment.sky = { mode: "physical", sunDirection: NIGHT_SUN, night: { moonPhase: 0.5 } };

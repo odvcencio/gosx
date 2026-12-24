@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -9,7 +9,10 @@ const { createBoardWebGPUHarness, makeFakeGPUDevice, flushAsyncWork, deviceCallS
 const viewport = { width: 64, height: 64 };
 const camera = { x: 0, y: 2, z: 12, fov: 60, near: 0.05, far: 200 };
 const lights = [0, 1].map(i => ({ kind: "directional", castShadow: true, directionX: i ? 1 : -1, directionY: -2, directionZ: -1 }));
-async function draw(h, bundle) {
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+
+async function draw(h: BoardWebGPUHarness, bundle: object) {
   const before = deviceCallSnapshot(h.fake);
   const buffers = h.fake.state.buffers.length;
   const start = h.fake.state.renderPasses.length;
@@ -18,7 +21,7 @@ async function draw(h, bundle) {
   return { ...deviceCallDelta(before, deviceCallSnapshot(h.fake)), result, buffers: h.fake.state.buffers.length - buffers,
     pending: result === "pending" ? 1 : 0, passes: h.fake.state.renderPasses.slice(start) };
 }
-function bakedBundle(h, count, shadow = false, retained = false, mixed = false) {
+function bakedBundle(h: BoardWebGPUHarness, count: number, shadow = false, retained = false, mixed = false): SceneDrawBundle {
   const api = h.env.context.__gosx_scene3d_api;
   const objects = Array.from({ length: count }, (_, i) => api.normalizeSceneObject({ id: "box" + i, kind: "box", x: i * 0.1, color: "#88ccff", wireframe: false, castShadow: shadow }, i, null));
   if (mixed) objects[1] = api.normalizeSceneObject({ id: "retained", kind: "gltf-mesh", wireframe: false,
@@ -59,7 +62,7 @@ test("WebGPU static coloured instances upload zero bytes; edits upload once acro
 });
 test("WebGPU world-baked meshes bind four shared buffers and draw distinct first vertices", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
-  const draws = [];
+  const draws: Parameters<import("./runtime-test-harness.ts").FakeGPUPass["draw"]>[] = [];
   const original = h.fake.device.createCommandEncoder.bind(h.fake.device);
   h.fake.device.createCommandEncoder = (...args) => {
     const encoder = original(...args);
@@ -95,7 +98,7 @@ test("WebGPU shadow bind groups survive frames and rebuild when the arena grows"
     const grown = await draw(h, bakedBundle(h, 40, true));
     const newGroups = grown.passes.filter(p => p.descriptor.colorAttachments.length === 0).map(p => p.bindGroups[0].group);
     assert.ok(newGroups.every((g, i) => g !== groups[i]));
-    assert.ok(newGroups.every(g => !g.desc.entries[0].resource.buffer.destroyed));
+    assert.ok(newGroups.every(g => !g.desc.entries[0].resource.buffer!.destroyed));
   } finally { h.renderer.dispose(); }
 });
 
@@ -136,7 +139,7 @@ for (const builtinCull of [false, true]) for (const retired of ["scratch", "tran
 function uploadHelperHarness() {
   const source = readSceneRendererBackendSrc("webgpu");
   const planner = fs.readFileSync(path.join(__dirname, "bootstrap-src/15b-scene-planner.ts"), "utf8");
-  function take(text, name) {
+  function take(text: string, name: string) {
     const start = text.indexOf("function " + name + "(");
     assert.ok(start >= 0, name);
     const next = /\n\s*function [\w$]+\(/.exec(text.slice(start + 1));
@@ -151,8 +154,8 @@ function uploadHelperHarness() {
 }
 
 test("WebGPU upload snapshots scan once per frame and identity, reuse storage, and upload changed bytes", () => {
-  const { fake, context: c, F32 } = uploadHelperHarness(), owner = {}, values = new F32(16000);
-  const upload = data => c.wgpuStablePBRAttributeBuffer(c.meshState, c.device, "positions", data, owner, "positionsB");
+  const { fake, context: c, F32 } = uploadHelperHarness(), owner: { positions?: Float32Array } = {}, values = new F32(16000);
+  const upload = (data: Float32Array) => c.wgpuStablePBRAttributeBuffer(c.meshState, c.device, "positions", data, owner, "positionsB");
   upload(values);
   const snapshot = owner.positions;
   upload(values); upload(values); upload(values);
@@ -164,17 +167,17 @@ test("WebGPU upload snapshots scan once per frame and identity, reuse storage, a
   assert.equal(c.scans, 2);
   assert.equal(owner.positions, snapshot, "same-size changes reuse the owned snapshot");
   assert.equal(fake.state.writeBufferCalls.length, 2, "same snapshot identity still uploads changed bytes");
-  assert.equal(fake.state.writeBufferCalls.at(-1).data[12], 3);
+  assert.equal(fake.state.writeBufferCalls.at(-1)!.data[12], 3);
   const equal = values.slice();
   upload(equal);
   assert.equal(c.scans, 3, "a different data identity is checked in the same frame");
   assert.equal(fake.state.writeBufferCalls.length, 2);
   c.meshState.instancedCacheOwnerEpoch++;
   equal[12] = 4; upload(equal);
-  assert.equal(fake.state.writeBufferCalls.at(-1).data[12], 4);
+  assert.equal(fake.state.writeBufferCalls.at(-1)!.data[12], 4);
   const grown = new F32(32000); grown.set(equal); upload(grown);
   assert.notEqual(owner.positions, snapshot);
-  assert.equal(fake.state.writeBufferCalls.at(-1).data.length, grown.length);
+  assert.equal(fake.state.writeBufferCalls.at(-1)!.data.length, grown.length);
   c.meshState.pointsEntryGPUBuffers.clear(); upload(grown);
   assert.equal(fake.state.writeBufferCalls.length, 5, "a stale renderer buffer is recreated even in the cached frame");
 });
@@ -191,7 +194,7 @@ test("WebGPU typed content comparison preserves NaN payloads, signed zero and vi
 });
 
 test("WebGPU main world draws clamp negative and fractional vertex offsets", async () => {
-  const firstVertices = [];
+  const firstVertices: number[] = [];
   const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
     const create = device.createCommandEncoder.bind(device);
     device.createCommandEncoder = (...args) => {
@@ -227,7 +230,7 @@ test("WebGPU baked buffers rebind after a retained mesh changes vertex slots", a
     for (const object of bundle.meshObjects) object.depthWrite = true;
     await draw(h, bundle);
     const cost = await draw(h, bundle);
-    const main = cost.passes.find(p => p.descriptor.colorAttachments.length > 0);
+    const main = cost.passes.find(p => p.descriptor.colorAttachments.length > 0)!;
     assert.equal(main.vertexBuffers.length, 12);
     for (let slot = 0; slot < 4; slot++) {
       assert.equal(main.vertexBuffers[slot].buffer, main.vertexBuffers[8 + slot].buffer);

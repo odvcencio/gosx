@@ -1,17 +1,23 @@
 "use strict";
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { FakeWebGLContext, FakeElement, createContext, runScript, bootstrapSource, flushAsyncWork } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+type VMContext = import("node:vm").Context;
+type FakeFramebuffer = import("./runtime-test-harness.ts").FakeFramebuffer;
+type FakeTexture = import("./runtime-test-harness.ts").FakeTexture;
+type FakeUniformLocation = import("./runtime-test-harness.ts").FakeUniformLocation;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type WebGLOp = import("./runtime-test-harness.ts").WebGLOp;
 
 function setup() {
   const source = readSceneRendererBackendSrc("webgl");
   const context = vm.createContext({ console, window: {} });
-  const run = (code) => vm.runInContext(code, context);
-  const slice = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
+  const run = (code: string) => vm.runInContext(code, context);
+  const slice = (text: string, start: string, end: string) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
   run("function sceneNumber(v, d) { return Number.isFinite(Number(v)) ? Number(v) : d; } var sceneFiniteNumber = sceneNumber;");
   run(slice(fs.readFileSync(path.join(__dirname, "bootstrap-src/15a1-scene-texture-budget.ts"), "utf8"),
     "var SCENE_TEXTURE_UNIT_MATERIALS", "function sceneTextureMipBytes"));
@@ -24,26 +30,30 @@ function setup() {
 }
 
 class ArrayGL extends FakeWebGLContext {
+  declare maxUnits: number; declare activeUnit: number;
+  declare units: Map<string, FakeTexture | null>; // by unit and target, "9:35866"
   constructor(maxUnits = 16) {
     super(); this.maxUnits = maxUnits; this.units = new Map(); this.activeUnit = 0;
   }
-  getParameter(name) { return name === this.MAX_TEXTURE_IMAGE_UNITS ? this.maxUnits : super.getParameter(name); }
-  activeTexture(unit) { this.activeUnit = unit - this.TEXTURE0; super.activeTexture(unit); }
-  bindTexture(target, texture) { this.units.set(`${this.activeUnit}:${target}`, texture); super.bindTexture(target, texture); }
+  getParameter(name: GLenum) { return name === this.MAX_TEXTURE_IMAGE_UNITS ? this.maxUnits : super.getParameter(name); }
+  activeTexture(unit: GLenum) { this.activeUnit = unit - this.TEXTURE0; super.activeTexture(unit); }
+  bindTexture(target: GLenum, texture: FakeTexture | null) { this.units.set(`${this.activeUnit}:${target}`, texture); super.bindTexture(target, texture); }
 }
-function uniforms(gl) {
-  const result = {};
+function uniforms(gl: { getUniformLocation(program: object | null, name: string): FakeUniformLocation | null }) {
+  const result: Record<string, FakeUniformLocation | null> = {};
   for (let s = 0; s < 2; s++) for (const name of ["shadowMap", "hasShadow", "shadowBias", "shadowSoftness", "shadowLightIndex", "shadowCascades", "lightSpaceMatrices", "shadowCascadeSplits"]) {
     result[name + s] = gl.getUniformLocation({}, "u_" + name + s);
   }
   return result;
 }
-function slot(api, gl, n, seed) {
-  const s = api.createSceneShadowSlot(gl, 256, n);
+interface ShadowSlot { size: number; depthTexture: FakeTexture; cascades: Array<{ lightMatrix: number[]; splitFar: number }>; }
+function slot(api: VMContext, gl: ArrayGL, n: number, seed: number) {
+  const s: ShadowSlot = api.createSceneShadowSlot(gl, 256, n);
   s.cascades.forEach((c, i) => { c.lightMatrix = Array(16).fill(seed + i); c.splitFar = (i + 1) * 100 / n; });
   return s;
 }
-function last(gl, op, name) { return gl.ops.filter(v => v[0] === op && v[1] === name).at(-1); }
+type Uniform1iOp = Extract<WebGLOp, [name: "uniform1i", ...args: unknown[]]>;
+function last(gl: FakeWebGLContext, op: Uniform1iOp[0], name: string) { return gl.ops.filter((v): v is Uniform1iOp => v[0] === op && v[1] === name).at(-1)!; }
 
 test("eight cascades share two depth arrays and fit IBL on the minimum WebGL2 device", () => {
   const api = setup(), gl = new ArrayGL();
@@ -121,13 +131,41 @@ const SCENE_TRIANGLE = {
   },
 };
 
+// The uniforms of the shadow and PBR programs that the evidence below reads.
+interface ShadowUniforms {
+  u_lightViewProjection?: Float32Array;
+  u_shadowCascades0?: number; u_shadowCascades1?: number;
+  u_hasShadow0?: number; u_hasShadow1?: number;
+  u_shadowLightIndex0?: number; u_shadowLightIndex1?: number;
+  u_shadowCascadeSplits0?: Float32Array; u_shadowCascadeSplits1?: Float32Array;
+  u_lightSpaceMatrices0?: Float32Array; u_lightSpaceMatrices1?: Float32Array;
+  [name: string]: number | Float32Array | undefined;
+}
+// Each pair holds the two shadow slots; samplerUnits is by slot and cascade, "1_3".
+interface PBRDrawSnapshot {
+  sequence: number;
+  samplerUnits: Record<string, number>;
+  cascades: Array<number | undefined>; hasShadow: Array<number | undefined>; lightIndices: Array<number | undefined>;
+  splits: Array<Float32Array | null>; matrices: Array<Float32Array | null>;
+  unitTextures: Record<string, number | null>;
+}
+
+type TrackingGL = InstanceType<ReturnType<typeof trackingContextClass>>;
+
 // Tracking subclass of the shared fake: reports a configured
 // MAX_TEXTURE_IMAGE_UNITS and records DRAW-TIME shadow evidence (current
 // framebuffer/depth attachment, current program uniform values, and actual
 // draws) so tests can assert what the GPU really sampled without touching
 // the shared class. All methods forward to super.
-function trackingContextClass(maxUnits) {
+function trackingContextClass(maxUnits: number) {
   return class extends FakeWebGLContext {
+    declare _maxUnits: number; declare _activeUnit: number;
+    declare _currentFramebuffer?: FakeFramebuffer | null;
+    declare unitTextures: Map<number, number | null>;
+    declare depthTargets: Map<string, string>;
+    declare shadowDrawMatrices: Map<string, Float32Array>;
+    declare pbrDrawSnapshot: PBRDrawSnapshot | null;
+    declare drawCounter: number;
     constructor() {
       super();
       this.MAX_TEXTURE_IMAGE_UNITS = 0x8872;
@@ -143,31 +181,31 @@ function trackingContextClass(maxUnits) {
       // Monotonic counter distinguishing successive recorded draws.
       this.drawCounter = 0;
     }
-    getParameter(param) {
+    getParameter(param: GLenum) {
       if (param === this.MAX_TEXTURE_IMAGE_UNITS) return this._maxUnits;
       return super.getParameter(param);
     }
-    activeTexture(unit) {
+    activeTexture(unit: GLenum) {
       this._activeUnit = unit - this.TEXTURE0;
       super.activeTexture(unit);
     }
-    bindTexture(target, texture) {
+    bindTexture(target: GLenum, texture: FakeTexture | null) {
       if (target === this.TEXTURE_2D_ARRAY && this._activeUnit >= 0) {
         this.unitTextures.set(this._activeUnit, texture && texture.id);
       }
       super.bindTexture(target, texture);
     }
-    bindFramebuffer(target, framebuffer) {
+    bindFramebuffer(target: GLenum, framebuffer: FakeFramebuffer | null) {
       if (target === this.FRAMEBUFFER) this._currentFramebuffer = framebuffer || null;
       super.bindFramebuffer(target, framebuffer);
     }
-    framebufferTextureLayer(target, attachment, texture, level, layer) {
+    framebufferTextureLayer(target: GLenum, attachment: GLenum, texture: FakeTexture, level: GLint, layer: GLint) {
       if (attachment === this.DEPTH_ATTACHMENT && this._currentFramebuffer) {
         this.depthTargets.set(this._currentFramebuffer.id, texture.id + ":" + layer);
       }
       super.framebufferTextureLayer(target, attachment, texture, level, layer);
     }
-    _recordUniform(name, value) {
+    _recordUniform(name: string | null, value: number | number[] | Float32Array) {
       const program = this._activeProgram;
       if (!program || !name) return;
       if (!program._uniformValues) program._uniformValues = {};
@@ -175,19 +213,19 @@ function trackingContextClass(maxUnits) {
         ? Float32Array.from(value)
         : value;
     }
-    uniform1f(location, value) {
+    uniform1f(location: FakeUniformLocation | null, value: GLfloat) {
       this._recordUniform(location && location.name, value);
       super.uniform1f(location, value);
     }
-    uniform1i(location, value) {
+    uniform1i(location: FakeUniformLocation | null, value: GLint) {
       this._recordUniform(location && location.name, value);
       super.uniform1i(location, value);
     }
-    uniform1fv(location, value) {
+    uniform1fv(location: FakeUniformLocation | null, value: number[] | Float32Array) {
       this._recordUniform(location && location.name, value);
       super.uniform1fv(location, value);
     }
-    uniformMatrix4fv(location, transpose, value) {
+    uniformMatrix4fv(location: FakeUniformLocation | null, transpose: GLboolean, value: number[] | Float32Array) {
       this._recordUniform(location && location.name, value);
       super.uniformMatrix4fv(location, transpose, value);
     }
@@ -195,14 +233,14 @@ function trackingContextClass(maxUnits) {
       const program = this._activeProgram;
       if (!program) return;
       this.drawCounter++;
-      const values = program._uniformValues || {};
+      const values: ShadowUniforms = program._uniformValues || {};
       if (program === this.programMatching("u_lightViewProjection")) {
         const textureID = this._currentFramebuffer && this.depthTargets.get(this._currentFramebuffer.id);
         if (textureID != null) {
-          this.shadowDrawMatrices.set(textureID, Float32Array.from(values.u_lightViewProjection));
+          this.shadowDrawMatrices.set(textureID, Float32Array.from(values.u_lightViewProjection!));
         }
       } else if (program === this.programMatching("u_specularF0")) {
-        const snapshot = {
+        const snapshot: PBRDrawSnapshot = {
           sequence: this.drawCounter,
           samplerUnits: {},
           cascades: [values.u_shadowCascades0, values.u_shadowCascades1],
@@ -221,22 +259,22 @@ function trackingContextClass(maxUnits) {
         this.pbrDrawSnapshot = snapshot;
       }
     }
-    drawArrays(mode, first, count) {
+    drawArrays(mode: GLenum, first: GLint, count: GLsizei) {
       this._recordDraw();
       super.drawArrays(mode, first, count);
     }
-    drawElements(mode, count, type, offset) {
+    drawElements(mode: GLenum, count: GLsizei, type: GLenum, offset: GLintptr) {
       this._recordDraw();
       super.drawElements(mode, count, type, offset);
     }
-    deleteFramebuffer(framebuffer) {
+    deleteFramebuffer(framebuffer: FakeFramebuffer | null) {
       const opCountBefore = this.ops.length;
       super.deleteFramebuffer(framebuffer);
       if (framebuffer && this.ops.length > opCountBefore) {
         this.depthTargets.delete(framebuffer.id);
       }
     }
-    deleteTexture(texture) {
+    deleteTexture(texture: FakeTexture | null) {
       const opCountBefore = this.ops.length;
       super.deleteTexture(texture);
       if (!texture || this.ops.length === opCountBefore) return;
@@ -252,13 +290,13 @@ function trackingContextClass(maxUnits) {
 // rendered depth targets whose uploaded cascade matrices match the shadow-pass
 // matrices recorded for each texture. Returns the PBR snapshot. A missing
 // snapshot is a failure, never a silent success.
-function assertDrawTimeShadowEvidence(gl, expectedDepthResources) {
+function assertDrawTimeShadowEvidence(gl: TrackingGL, expectedDepthResources: number) {
   const snap = gl.pbrDrawSnapshot;
   assert.ok(snap, "observed an actual PBR draw with shadow uniforms");
   assert.equal(gl.shadowDrawMatrices.size, expectedDepthResources);
   const seen = new Set();
   for (const slot of [0, 1]) {
-    const cascades = snap.cascades[slot];
+    const cascades = snap.cascades[slot]!;
     const matrices = snap.matrices[slot];
     const splits = snap.splits[slot];
     if (!snap.hasShadow[slot]) {
@@ -278,14 +316,14 @@ function assertDrawTimeShadowEvidence(gl, expectedDepthResources) {
       assert.ok(gl.shadowDrawMatrices.has(textureID), "depth texture " + textureID + " rendered a shadow pass");
       assert.deepEqual(
         Array.from(matrices.slice(c * 16, c * 16 + 16)),
-        Array.from(gl.shadowDrawMatrices.get(textureID)),
+        Array.from(gl.shadowDrawMatrices.get(textureID)!),
         "cascade matrix for " + slot + "_" + c + " matches its depth draw");
     }
   }
   return snap;
 }
 
-async function mountTwoCascadeShadowScene(maxUnits) {
+async function mountTwoCascadeShadowScene(maxUnits: number) {
   const TrackingContext = trackingContextClass(maxUnits);
   const mount = new FakeElement("div", null);
   mount.id = "scene-shadow-budget-root";
@@ -330,7 +368,7 @@ async function mountTwoCascadeShadowScene(maxUnits) {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2") as TrackingGL;
   return { mount, gl, env };
 }
 
@@ -393,7 +431,7 @@ test("spot shadow shares the cascade budget without invalid lights consuming aut
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2") as TrackingGL;
   let snap = assertDrawTimeShadowEvidence(gl, 5);
   assert.deepEqual(snap.lightIndices, [2, 3]);
   assert.deepEqual(snap.cascades, [1, 4]);
@@ -423,19 +461,19 @@ test("32-unit WebGL keeps its shadow budget and releases removed lights", async 
   const { mount, gl, env } = await mountTwoCascadeShadowScene(32);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
   const handle = env.context.__gosx.engines.get("gosx-engine-shadow-budget").handle;
-  const stateLights = mount.__gosxScene3DState.lights;
+  const stateLights = mount.__gosxScene3DState!.lights;
   const liveDepthCount = () => new Set(gl.depthTargets.values()).size;
   const authoredCascades = () =>
     Array.from(stateLights.values())
       .filter((light) => light && light.castShadow)
-      .map((light) => light.shadowCascades)
+      .map((light) => light.shadowCascades!)
       .sort((a, b) => a - b);
   // Authored light state is only a request; budget negotiation never rewrites it.
   assert.deepEqual(authoredCascades(), [4, 4]);
 
   // Baseline: 32 units sustain 4+4 cascades (8 live depth resources).
   assert.equal(liveDepthCount(), 8);
-  let prevSequence = gl.pbrDrawSnapshot.sequence;
+  let prevSequence = gl.pbrDrawSnapshot!.sequence;
   assertDrawTimeShadowEvidence(gl, 8);
 
   let snap = assertDrawTimeShadowEvidence(gl, 8);
@@ -448,11 +486,11 @@ test("32-unit WebGL keeps its shadow budget and releases removed lights", async 
 
   // Removing sun-b via a scene command disposes only its slot: 4 live depths,
   // slot 1 disabled, slot 0 untouched.
-  prevSequence = gl.pbrDrawSnapshot.sequence;
+  prevSequence = gl.pbrDrawSnapshot!.sequence;
   await handle.applyCommands([{ kind: 1, objectId: "sun-b" }]);
   await flushAsyncWork();
   await flushAsyncWork();
-  assert.ok(gl.pbrDrawSnapshot.sequence > prevSequence, "new PBR draw after light removal");
+  assert.ok(gl.pbrDrawSnapshot!.sequence > prevSequence, "new PBR draw after light removal");
   assert.equal(liveDepthCount(), 4);
   snap = assertDrawTimeShadowEvidence(gl, 4);
   assert.deepEqual(snap.cascades, [4, 0]);

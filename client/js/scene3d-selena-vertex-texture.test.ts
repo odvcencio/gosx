@@ -20,13 +20,19 @@ const {
   createBoardWebGPUHarness,
 } = require("./runtime-test-harness.ts");
 
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type FakeGPURenderPipeline = import("./runtime-test-harness.ts").FakeGPURenderPipeline;
+type Forward<Method extends (...args: never[]) => unknown> = import("./runtime-test-harness.ts").Forward<Method>;
+interface BoundBuffer { buffer: FakeGPUBuffer; offset: number; size?: number; }
+interface MeshDraw { indexCount?: number; vertexCount?: number; pipeline: FakeGPURenderPipeline | null; bound: Record<number, BoundBuffer>; }
+
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "testdata", "selena-vertex-texture.json"), "utf8"));
 
 const VERTEX = 1;
 const FRAGMENT = 2;
 
 test("compiled Selena descriptor marks only the vertex-sampled texture vertexStage", () => {
-  const byName = Object.fromEntries(fixture.layout.textures.map((t) => [t.name, t]));
+  const byName = Object.fromEntries(fixture.layout.textures.map((t: { name: string }) => [t.name, t]));
   assert.equal(byName.heightMap.vertexStage, true);
   assert.equal(byName.tint.vertexStage, undefined);
   assert.equal(fixture.layout.requires.glVertexTextureUnits, 1);
@@ -65,8 +71,8 @@ for (const stageConstants of [true, false]) {
 
     const pipeline = harness.fake.state.renderPipelines.find((p) => p.desc && String(p.desc.label || "").indexOf("gosx-selena-") === 0);
     assert.ok(pipeline, "expected a compiled gosx-selena-* render pipeline");
-    const entries = pipeline.desc.layout.desc.bindGroupLayouts[0].desc.entries;
-    const at = (binding) => entries.find((e) => e.binding === binding);
+    const entries = pipeline!.desc.layout.desc!.bindGroupLayouts[0].desc.entries;
+    const at = (binding: number) => entries.find((e) => e.binding === binding)!;
     // heightMap texture(1)+sampler(2): vertex-visible. tint texture(3)+sampler(4): fragment only.
     assert.equal(at(1).visibility, VERTEX | FRAGMENT, "heightMap texture");
     assert.equal(at(2).visibility, VERTEX | FRAGMENT, "heightMap sampler");
@@ -101,21 +107,21 @@ test("WebGPU draws a retained Selena mesh from its own vertex buffers", async ()
   }, { tier: "full" });
   const bundle = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 0, z: 6, fov: 60, near: 0.05, far: 128 },
     api.sceneStateObjectsWithMaterials(state), [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
-  const retained = bundle.meshObjects.find((o) => o.id === "retained");
+  const retained = bundle.meshObjects.find((o: { id: string }) => o.id === "retained");
   assert.ok(retained && retained.retainedGeometry && retained.directVertices, "the box at the origin is retained");
-  assert.ok(bundle.meshObjects.some((o) => o.id === "baked" && !o.retainedGeometry), "the moved box is world-baked");
+  assert.ok(bundle.meshObjects.some((o: { id: string; retainedGeometry?: boolean }) => o.id === "baked" && !o.retainedGeometry), "the moved box is world-baked");
 
   // Snapshot the bound vertex buffers at every draw.
-  const draws = [];
+  const draws: MeshDraw[] = [];
   const createEncoder = harness.fake.device.createCommandEncoder;
   harness.fake.device.createCommandEncoder = function(...args) {
     const encoder = createEncoder.apply(this, args);
     const begin = encoder.beginRenderPass;
     encoder.beginRenderPass = function(...passArgs) {
       const pass = begin.apply(this, passArgs);
-      const bound = {};
-      let pipeline = null;
-      const setPipeline = pass.setPipeline, setVertexBuffer = pass.setVertexBuffer, drawIndexed = pass.drawIndexed, draw = pass.draw;
+      const bound: MeshDraw["bound"] = {};
+      let pipeline: MeshDraw["pipeline"] = null;
+      const setPipeline: Forward<typeof pass.setPipeline> = pass.setPipeline, setVertexBuffer: Forward<typeof pass.setVertexBuffer> = pass.setVertexBuffer, drawIndexed: Forward<typeof pass.drawIndexed> = pass.drawIndexed, draw: Forward<typeof pass.draw> = pass.draw;
       pass.setPipeline = function(p) { pipeline = p; return setPipeline.apply(this, arguments); };
       pass.setVertexBuffer = function(slot, buffer, offset, size) { bound[slot] = { buffer, offset: offset || 0, size }; return setVertexBuffer.apply(this, arguments); };
       pass.drawIndexed = function(indexCount) { draws.push({ indexCount, pipeline, bound: Object.assign({}, bound) }); return drawIndexed.apply(this, arguments); };
@@ -133,13 +139,13 @@ test("WebGPU draws a retained Selena mesh from its own vertex buffers", async ()
   // units along x from the retained box's own.
   const selena = draws.filter((d) => d.pipeline && String(d.pipeline.desc && d.pipeline.desc.label || "").indexOf("gosx-selena-") === 0);
   assert.ok(selena.length > 0, "the Selena boxes are drawn");
-  const positionSlot = fixture.layout.attributes.findIndex((a) => a.name === "position");
+  const positionSlot = fixture.layout.attributes.findIndex((a: { name: string }) => a.name === "position");
   const want = JSON.stringify(Array.from(retained.vertices.positions.subarray(0, retained.vertexCount * 3)));
   const read = selena.map((draw) => {
     const slot = draw.bound[positionSlot];
     const write = slot && harness.fake.state.writeBufferCalls.filter((c) => c.buffer === slot.buffer).at(-1);
     if (!write) return "";
-    const data = new Float32Array(write.data.buffer, write.data.byteOffset, write.data.byteLength / 4);
+    const data = new Float32Array(write.data.buffer!, write.data.byteOffset, write.data.byteLength / 4);
     return JSON.stringify(Array.from(data.subarray(slot.offset / 4, slot.offset / 4 + retained.vertexCount * 3)));
   });
   assert.ok(read.includes(want), "a draw reads the retained box's own positions");
@@ -149,7 +155,7 @@ test("WebGPU draws a retained Selena mesh from its own vertex buffers", async ()
 // Renders one Selena mesh with the vertex-texture fixture on a fake WebGL2
 // context that reports `vertexUnits` for MAX_VERTEX_TEXTURE_IMAGE_UNITS, and
 // returns the GLSL sources the renderer handed to the driver.
-async function webglShaderSources(vertexUnits, requires) {
+async function webglShaderSources(vertexUnits: number, requires?: object) {
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
   runScript(bootstrapSource, env.context, "bootstrap.js");
@@ -163,10 +169,10 @@ async function webglShaderSources(vertexUnits, requires) {
   const gl = canvas.getContext("webgl2");
   const getParameter = gl.getParameter.bind(gl);
   gl.getParameter = (param) => (param === gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS ? vertexUnits : getParameter(param));
-  const sources = [];
+  const sources: string[] = [];
   const shaderSource = gl.shaderSource.bind(gl);
   gl.shaderSource = (shader, source) => { sources.push(String(source)); return shaderSource(shader, source); };
-  const locations = { position: 0, normal: 1, uv: 2 };
+  const locations: Record<string, number> = { position: 0, normal: 1, uv: 2 };
   const getAttribLocation = gl.getAttribLocation.bind(gl);
   gl.getAttribLocation = (program, name) => (name in locations ? locations[name] : getAttribLocation(program, name));
   const renderer = backend.create(canvas, { background: "#000000" }, { tier: "full" });

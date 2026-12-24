@@ -1,7 +1,7 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const {
   createBoardWebGPUHarness, createWebGLRendererForPost, makePointsBundle,
 } = require("./runtime-test-harness.ts");
@@ -44,8 +44,8 @@ test("WebGPU draws a sky-only scene, keeps depth, and caches format-specific pip
     const passes = h.fake.state.renderPasses.slice(start);
     const draw = passes.flatMap(p => p.draws).find(d => d.pipeline?.desc?.label === "gosx-sky");
     assert.ok(draw, "a sky with no geometry still draws");
-    assert.equal(draw.pipeline.desc.depthStencil.depthWriteEnabled, false, "the sky leaves scene depth untouched");
-    assert.equal(draw.pipeline.desc.fragment.targets[0].format, post ? "rgba16float" : h.configureCalls.at(-1).format);
+    assert.equal(draw.pipeline!.desc.depthStencil!.depthWriteEnabled, false, "the sky leaves scene depth untouched");
+    assert.equal(draw.pipeline!.desc.fragment!.targets[0].format, post ? "rgba16float" : h.configureCalls.at(-1)!.format);
   }
   assert.equal(h.fake.state.renderPipelines.filter(p => p.desc.label === "gosx-sky").length, 2);
   assert.equal(h.mount.getAttribute("data-gosx-scene3d-sky"), "gradient");
@@ -68,7 +68,7 @@ test("WebGL draws sky-only frames and restores the flat background after removal
   const enabled = new Set([gl.CULL_FACE]);
   gl.isEnabled = cap => enabled.has(cap);
   gl.enable = cap => enabled.add(cap); gl.disable = cap => enabled.delete(cap);
-  gl.uniform4fv = (location, data) => gl.ops.push(["uniform4fv", location.name, Array.from(data)]);
+  gl.uniform4fv = (location, data) => gl.ops.push(["uniform4fv", location!.name, Array.from(data)]);
   gl.createSampler = () => ({}); gl.deleteSampler = () => {};
   gl.samplerParameteri = (...args) => gl.ops.push(["samplerParameteri", ...args]);
   gl.bindSampler = (...args) => gl.ops.push(["bindSampler", ...args]);

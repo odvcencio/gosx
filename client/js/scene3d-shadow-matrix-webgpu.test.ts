@@ -1,11 +1,18 @@
 "use strict";
 
 const { test } = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 const { createBoardWebGPUHarness, shadowUniformState } = require("./runtime-test-harness.ts");
 
-function multiplyMatrix(left, right) {
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakeGPUCommandBuffer = import("./runtime-test-harness.ts").FakeGPUCommandBuffer;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type ShadowBundle = import("./runtime-test-harness.ts").SceneDrawBundle & { meshObjects: { modelMatrix: ArrayLike<number> }[] };
+interface ShadowDraw { buffer: FakeGPUBuffer; offset: number; kind: string }
+
+function multiplyMatrix(left: ArrayLike<number>, right: ArrayLike<number>) {
   const out = new Float32Array(16);
   for (let column = 0; column < 4; column++) {
     for (let row = 0; row < 4; row++) {
@@ -17,7 +24,7 @@ function multiplyMatrix(left, right) {
   return Array.from(out);
 }
 
-function shadowBundle(harness, lights) {
+function shadowBundle(harness: BoardWebGPUHarness, lights: object[]) {
   const api = harness.env.context.__gosx_scene3d_api;
   const F32 = vm.runInContext("Float32Array", harness.env.context);
   const U32 = vm.runInContext("Uint32Array", harness.env.context);
@@ -46,7 +53,7 @@ function shadowBundle(harness, lights) {
       dynamic: true,
     },
   }];
-  const bundle = api.createSceneRenderBundle(
+  const bundle: ShadowBundle = api.createSceneRenderBundle(
     64, 64, "#000000", { x: 0, y: 0, z: 6, fov: 60, near: 0.05, far: 128 },
     objects.map((object, index) => api.normalizeSceneObject(object, index, null)),
     [], [], [], lights, {}, 0, [], [], [], [], [], 0, false,
@@ -64,9 +71,10 @@ function shadowBundle(harness, lights) {
 // Keep mutable GPU-buffer bytes and read them through the actual draw bindings
 // only at queue.submit. Snapshots of writeBuffer arguments would conceal a
 // later light overwriting the earlier light's matrices before execution.
-function recordDeferredShadows(device) {
-  const bytes = new Map();
-  const frames = [];
+function recordDeferredShadows(device: FakeGPUDevice) {
+  const bytes = new Map<FakeGPUBuffer, Uint8Array>();
+  // Each frame, by light and then by draw.
+  const frames: (ShadowDraw & { matrix: number[] })[][][] = [];
   const originalWrite = device.queue.writeBuffer.bind(device.queue);
   device.queue.writeBuffer = (buffer, offset, data, dataOffset = 0, size) => {
     originalWrite(buffer, offset, data, dataOffset, size);
@@ -74,30 +82,30 @@ function recordDeferredShadows(device) {
     const start = (data.byteOffset || 0) + dataOffset * width;
     const length = size === undefined ? data.byteLength - dataOffset * width : size * width;
     if (!bytes.has(buffer)) bytes.set(buffer, new Uint8Array(buffer.size));
-    bytes.get(buffer).set(new Uint8Array(data.buffer || data, start, length), offset);
+    bytes.get(buffer)!.set(new Uint8Array(data.buffer || data, start, length), offset);
   };
   const originalEncoder = device.createCommandEncoder.bind(device);
   device.createCommandEncoder = (...args) => {
     const encoder = originalEncoder(...args);
-    const shadowPasses = [];
+    const shadowPasses: ShadowDraw[][] = [];
     const originalBegin = encoder.beginRenderPass.bind(encoder);
     encoder.beginRenderPass = (descriptor) => {
       const pass = originalBegin(descriptor);
       if (descriptor.colorAttachments.length !== 0) return pass;
-      const draws = [];
+      const draws: ShadowDraw[] = [];
       shadowPasses.push(draws);
-      let binding;
+      let binding!: { buffer: FakeGPUBuffer; offset: number };
       const originalBind = pass.setBindGroup.bind(pass);
       pass.setBindGroup = (slot, group, offsets) => {
         originalBind(slot, group, offsets);
         if (slot === 0) {
-          const resource = group.desc.entries.find((entry) => entry.binding === 0).resource;
-          binding = { buffer: resource.buffer, offset: (resource.offset || 0) + (offsets?.[0] || 0) };
+          const resource = group.desc.entries.find((entry) => entry.binding === 0)!.resource;
+          binding = { buffer: resource.buffer!, offset: (resource.offset || 0) + (offsets?.[0] || 0) };
         }
       };
-      for (const kind of ["draw", "drawIndexed"]) {
+      for (const kind of ["draw", "drawIndexed"] as const) {
         const originalDraw = pass[kind].bind(pass);
-        pass[kind] = (...drawArgs) => {
+        pass[kind] = (...drawArgs: Parameters<typeof pass.drawIndexed>) => {
           originalDraw(...drawArgs);
           draws.push({ ...binding, kind });
         };
@@ -109,7 +117,7 @@ function recordDeferredShadows(device) {
     return encoder;
   };
   const originalSubmit = device.queue.submit.bind(device.queue);
-  device.queue.submit = (commands) => {
+  device.queue.submit = (commands: (FakeGPUCommandBuffer & { shadowPasses?: ShadowDraw[][] })[]) => {
     originalSubmit(commands);
     for (const command of commands) {
       frames.push((command.shadowPasses || []).map((draws) => draws.map((draw) => {
@@ -155,8 +163,8 @@ for (const kinds of lightPairs) {
       const matrices = [Array.from(receiver.slice(0, 16)), Array.from(receiver.slice(100, 116))];
       assert.notDeepEqual(matrices[0], matrices[1], "fixture lights produce distinct matrices");
       const slotsPerLight = bundle.meshObjects.length + 1;
-      const arenas = new Set();
-      const offsets = [];
+      const arenas = new Set<FakeGPUBuffer>();
+      const offsets: number[] = [];
       for (let light = 0; light < 2; light++) {
         const draws = frames[0][light];
         assert.equal(draws.length, 2, "each light draws retained and world-space casters");

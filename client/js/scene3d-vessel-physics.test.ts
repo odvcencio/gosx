@@ -1,13 +1,63 @@
 'use strict';
 const { transpileScene3DSource } = require("./scene3d-test-source.ts");
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
-const context={window:{}};
+type Pose = import('./runtime-test-harness.ts').Pose;
+type Vector3 = import('./runtime-test-harness.ts').Vector3;
+type Water = (x: number, z: number, time: number) => { y: number };
+type Floor = (x: number, z: number) => number;
+interface Steering { rudder?: number; sail?: number }
+interface CameraPose extends Vector3 { rotationX: number; rotationY: number; rotationZ: number; fov: number; near?: number }
+interface Vessel extends Pose {
+  config: { landings?: object[] }; helm: Vector3; mode: string; cameraMode: string; length: number;
+  yawVelocity: number; vx: number; vy: number; vz: number; vp: number; vr: number;
+  wind: number; strength: number; pressure: number; luff: number; trim: number; tack: number;
+  speed: number; distance: number; course: number; accumulator: number; bowImpact: number; grounded: boolean;
+  lookYaw: number; lookPitch: number; cameraReady: boolean; reduced: boolean;
+}
+interface VesselPhysics {
+  create(config: object, ocean: object, collision: object): Vessel;
+  advance(ship: Vessel, seconds: number, time: number, input: Steering, water: Water, floor: Floor): void;
+  presentation(ship: Vessel, reset?: boolean): Vessel;
+  buoyancy(ship: Vessel, seconds: number, time: number, water: Water, floor: Floor): void;
+  allowed(ship: Vessel, x: number, z: number, heading: number, floor: Floor): boolean;
+  helm(ship: Vessel, camera: Partial<Vector3>, quick?: boolean): string;
+  toggleCamera(ship: Vessel): string;
+  look(ship: Vessel, yaw: number, pitch: number): void;
+  camera(ship: Vessel, previous: object, seconds: number, time?: number, pose?: Vessel): CameraPose;
+  localPoint(ship: Vessel, x: number, y: number, z: number): Vector3;
+  speedCurve(offWind: number): number; windLoad(ship: Vessel): void; deckBob(ship: Vessel, seconds: number): number;
+}
+interface TouchInput { keys: Set<string>; rudder: number; sail: number }
+interface TouchControls {
+  create(): TouchInput;
+  down(input: TouchInput, role: string, pointer: number, x: number): boolean;
+  move(input: TouchInput, pointer: number, x: number): void;
+  up(input: TouchInput, pointer: number): void; clear(input: TouchInput): void;
+  value(input: TouchInput): Required<Steering>;
+}
+interface VesselModel { pose: ArrayLike<number>; update(ship: Vessel, camera: Vector3, seconds: number, detail: number): void }
+interface VesselModels {
+  create(scene: object, config: object, physics: VesselPhysics): VesselModel;
+  inversePoint(pose: ArrayLike<number>, point: Vector3): Vector3;
+}
+interface Wake {
+  trail: { x: number; z: number; time: number }[];
+  vertices: { positions: Float32Array; normals: Float32Array; uvs: Float32Array; indices: Uint32Array; count: number };
+  spray: { particles: object[]; vertices: { positions: Float32Array } };
+  update(ship: Vessel, seconds: number, water: Water, detail: number, camera?: { rotationY: number }): void;
+  reset(): void; dispose(): void;
+}
+interface Scene { objects: Map<string, object> }
+interface MeshVertices { positions: Float32Array; normals: Float32Array; uvs: Float32Array; indices?: Uint16Array; revision: number }
+interface SceneMesh { vertices: MeshVertices; visible?: boolean }
+const context: { window: import('node:vm').Context }={window:{}};
 for(const name of ['ocean-waves','ocean-query','vessel-navigation','vessel-physics','vessel-input','vessel-model','walk-surfaces'])vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/' + name + '.ts'),context);
-const api=context.window.__gosx_scene3d_vessel_physics,touch=context.window.__gosx_scene3d_vessel_input;
-const flat=(x,z,t)=>({y:0}),deep=()=>-10,radians=Math.PI/180;
+const api: VesselPhysics=context.window.__gosx_scene3d_vessel_physics,touch: TouchControls=context.window.__gosx_scene3d_vessel_input;
+const flat: Water=(x,z,t)=>({y:0}),deep=()=>-10,radians=Math.PI/180;
 function ship(config={},collision={}) {return api.create({nodeId:'ship',...config},{windDirection:0},collision);}
-function sail(s,seconds,input={rudder:0,sail:0},floor=deep) {for(let i=0;i<seconds*60;i++)api.advance(s,1/60,i/60,input,flat,floor);}
-const near=(a,b,e=1e-5)=>assert.ok(Math.abs(a-b)<e,`${a} != ${b}`);
+function sail(s: Vessel,seconds: number,input: Steering={rudder:0,sail:0},floor: Floor=deep) {for(let i=0;i<seconds*60;i++)api.advance(s,1/60,i/60,input,flat,floor);}
+// Some calls add a message, which near ignores.
+const near: (a: number, b: number, e?: number, message?: string) => void=(a,b,e=1e-5)=>assert.ok(Math.abs(a-b)<e,`${a} != ${b}`);
 test('course hold turns out of irons and converges without teleporting the vessel',()=>{
  const s=ship({navigation:true,heading:8*radians,windDirection:8});s.mode='sailing';s.trim=1;
  assert.equal(context.window.__gosx_scene3d_vessel_navigation.holdCourse(s,60),true);const initial=s.heading;sail(s,30);
@@ -66,7 +116,7 @@ test('the recorded W hold and short D hold clear irons and continue sailing afte
 });
 test('buoyancy samples bow, stern and beam; damping settles heave, pitch and roll',()=>{
  const s=ship();s.y=5;s.pitch=.3;s.roll=.3;let count=0;
- const wave=(x,z)=>{count++;return {y:.03*x-.02*z};};
+ const wave: Water=(x,z)=>{count++;return {y:.03*x-.02*z};};
  for(let i=0;i<600;i++)api.advance(s,1/60,i/60,{},wave,deep);
  assert.ok(count>=2400);near(s.y,0,.01);assert.ok(s.pitch>0);assert.ok(s.roll>0);assert.ok(Math.abs(s.vy)<.001);
  s.vx=8;s.mode='deck';s.trim=0;sail(s,8);assert.ok(s.speed<.15);
@@ -79,7 +129,7 @@ test('shallow seabed gently grounds the vessel and blocks entry without tunnelli
 });
 test('a grounded hull can turn and retreat toward deeper water without climbing the bank',()=>{
  const s=ship({heading:Math.PI/2,length:4,beam:2});s.mode='sailing';s.trim=1;
- const bank=(x,z)=>-.2+.8*x;
+ const bank: Floor=(x,z)=>-.2+.8*x;
  api.buoyancy(s,1/60,0,flat,bank);assert.equal(s.grounded,true);
  assert.equal(api.allowed(s,-.1,0,s.heading,bank),true);assert.equal(api.allowed(s,.1,0,s.heading,bank),false);
  sail(s,3,{rudder:.3},bank);assert.ok(s.x<-.05);assert.ok(s.heading<Math.PI/2);assert.ok(s.speed<.2);
@@ -159,7 +209,7 @@ test('fixed steps are invariant to render batching and clamp background-tab elap
 });
 test('render poses advance between physics ticks without changing the voyage or allocating another pose',()=>{
  const s=ship({heading:Math.PI/2});s.mode='sailing';s.trim=1;s.vx=-8.5;s.vz=.2/1.4;
- const pose=api.presentation(s),positions=[],authoritative=[];
+ const pose=api.presentation(s),positions: number[]=[],authoritative: number[]=[];
  for(let i=1;i<=120;i++) {
   api.advance(s,1/120,i/120,{},flat,deep);
   assert.equal(api.presentation(s),pose);positions.push(pose.x);authoritative.push(s.x);
@@ -168,10 +218,10 @@ test('render poses advance between physics ticks without changing the voyage or 
  for(let i=2;i<positions.length;i++)near(positions[i]-positions[i-1],-8.5/120,1e-6);
  const control=ship({heading:Math.PI/2});control.mode='sailing';control.trim=1;control.vx=-8.5;control.vz=.2/1.4;
  for(let i=1;i<=60;i++)api.advance(control,1/60,i/60,{},flat,deep);
- for(const key of ['x','z','heading','distance','speed'])near(s[key],control[key],1e-8);
+ for(const key of ['x','z','heading','distance','speed'] as const)near(s[key],control[key],1e-8);
  s.cameraMode='wheel';s.reduced=true;const h=api.localPoint(pose,s.helm.x,s.helm.y,s.helm.z),camera=api.camera(s,{},1/120,1,pose);
  near(camera.x,h.x);near(camera.y,h.y);near(camera.z,h.z);
- const model=context.window.__gosx_scene3d_vessel_model.create({objects:new Map()},{nodeId:'ship'},api);
+ const model: VesselModel=context.window.__gosx_scene3d_vessel_model.create({objects:new Map()},{nodeId:'ship'},api);
  model.update(pose,camera,1,1);near(model.pose[12],pose.x);near(model.pose[14],pose.z);
  const before={x:s.x,z:s.z,heading:s.heading};api.look(s,.2,.1);near(pose.lookYaw,.2);assert.deepEqual({x:s.x,z:s.z,heading:s.heading},before);
 });
@@ -185,15 +235,16 @@ test('render interpolation takes the short heading wrap and reset snaps instead 
  api.advance(s,0,1,{},flat,deep);assert.equal(api.presentation(s),fresh);
 });
 test('walk deck and ramp surfaces preserve terrain and respect yaw and slopes',()=>{
- const api=context.window.__gosx_scene3d_walk_surfaces,s=[{x:0,y:2,z:0,sizeX:2,sizeZ:10,slopeZ:-.1}];
+ const api: { height(surfaces: object[], x: number, z: number, ground: number): number }=context.window.__gosx_scene3d_walk_surfaces,
+  s: (Vector3 & { sizeX: number; sizeZ: number; slopeZ: number; rotationY?: number })[]=[{x:0,y:2,z:0,sizeX:2,sizeZ:10,slopeZ:-.1}];
  near(api.height(s,0,-4,-6),2.4);near(api.height(s,3,0,-6),-6);s[0].rotationY=Math.PI/2;near(api.height(s,4,0,-6),1.6);near(api.height(s,4,0,7),7);
 });
 
 test('model LODs, cloth trim and wind flag update reusable scene records',()=>{
- const modelAPI=context.window.__gosx_scene3d_vessel_model;
- const vertices=()=>({positions:new Float32Array([-1,4,0,1,4,0,-1,1,0,1,1,0]),normals:new Float32Array(12),uvs:new Float32Array([0,0,1,0,0,1,1,1]),revision:0});
- const canvas={vertices:vertices()},flag={vertices:{...vertices(),positions:new Float32Array([0,21,0,1,21,0,0,20,0,1,20,0])}},low={_modelHidden:true};
- const scene={objects:new Map([['ship/canvas-test',canvas],['ship/wind-flag',flag],['ship-low/hull',low]])};
+ const modelAPI: VesselModels=context.window.__gosx_scene3d_vessel_model;
+ const vertices=(): MeshVertices=>({positions:new Float32Array([-1,4,0,1,4,0,-1,1,0,1,1,0]),normals:new Float32Array(12),uvs:new Float32Array([0,0,1,0,0,1,1,1]),revision:0});
+ const canvas: SceneMesh={vertices:vertices()},flag={vertices:{...vertices(),positions:new Float32Array([0,21,0,1,21,0,0,20,0,1,20,0])}},low: { _modelHidden: boolean; visible?: boolean }={_modelHidden:true};
+ const scene={objects:new Map<string, object>([['ship/canvas-test',canvas],['ship/wind-flag',flag],['ship-low/hull',low]])};
  const config={nodeId:'ship',lods:[{nodeId:'ship-low',distance:100}]},s=ship({position:{x:12,z:-20},windDirection:0});s.trim=.5;
  const model=modelAPI.create(scene,config,api);model.update(s,{x:12,y:5,z:-20},0,1);
  assert.equal(canvas.visible,true);assert.equal(low.visible,false);assert.ok(canvas.vertices.positions[7]>1);assert.ok(flag.vertices.positions[5]>.9);
@@ -203,9 +254,9 @@ test('model LODs, cloth trim and wind flag update reusable scene records',()=>{
 
 test('wake is bounded, follows wave height, uses alpha without depth writes and disposes',()=>{
  vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/vessel-wake.ts'),context);
- const scene={objects:new Map()},helpers={addObject:(s,id,p)=>s.objects.set(id,p)},s=ship();s.mode='sailing';s.speed=5;
- const wake=context.window.__gosx_scene3d_vessel_wake.create(scene,helpers,{nodeId:'ship',wakeTexture:'/foam.png'});
- const wave=(x,z,t)=>({y:.2*Math.sin(x+t)+.1*Math.cos(z)});
+ const scene={objects:new Map()},helpers={addObject:(s: Scene,id: string,p: object)=>s.objects.set(id,p)},s=ship();s.mode='sailing';s.speed=5;
+ const wake: Wake=context.window.__gosx_scene3d_vessel_wake.create(scene,helpers,{nodeId:'ship',wakeTexture:'/foam.png'});
+ const wave: Water=(x,z,t)=>({y:.2*Math.sin(x+t)+.1*Math.cos(z)});
  for(let i=0;i<40;i++) {s.z=-i*.8;wake.update(s,i*.2,wave,1);}
  assert.ok(wake.trail.length<=24);const p=wake.vertices.positions;
  for(let i=0;i<240;i+=4) {
@@ -227,24 +278,24 @@ test('wake is bounded, follows wave height, uses alpha without depth writes and 
 
 test('Gerstner buoyancy is deterministic across render batching and responds to swell on both axes',()=>{
  const query=context.window.__gosx_scene3d_ocean_query,q=query.create({waveHeight:1.8,waveLength:24,choppiness:.7,windDirection:18},'high',deep);
- const sample=(x,z,t)=>query.sample(q,x,z,t),a=ship({heading:1.2}),b=ship({heading:1.2});a.mode=b.mode='sailing';a.trim=b.trim=.8;
+ const sample: Water=(x,z,t)=>query.sample(q,x,z,t),a=ship({heading:1.2}),b=ship({heading:1.2});a.mode=b.mode='sailing';a.trim=b.trim=.8;
  let heave=0,pitch=0,roll=0;
  for(let i=1;i<=480;i++) {api.advance(a,1/60,i/60,{rudder:.08},sample,deep);heave=Math.max(heave,Math.abs(a.y));pitch=Math.max(pitch,Math.abs(a.pitch));roll=Math.max(roll,Math.abs(a.roll));}
  for(let i=1;i<=80;i++)api.advance(b,.1,i/10,{rudder:.08},sample,deep);
- for(const key of ['x','y','z','heading','pitch','roll','vy','vp','vr','bowImpact'])near(a[key],b[key],1e-6);
+ for(const key of ['x','y','z','heading','pitch','roll','vy','vp','vr','bowImpact'] as const)near(a[key],b[key],1e-6);
  assert.ok(heave>.08);assert.ok(pitch>.005);assert.ok(roll>.04);
 });
 
 test('mounted vessel substeps share the rendered wave phase with and without the FFT fallback',()=>{
- const query=(context.window as any).__gosx_scene3d_ocean_query;
+ const query: { sample(quality: object, x: number, z: number, time: number): { y: number } }=context.window.__gosx_scene3d_ocean_query;
  const ocean={waveHeight:1.8,waveLength:24,choppiness:.7,windDirection:18};
  function simulate(fft:boolean) {
   const ticks:number[]=[],samples:number[]=[],poses:number[][]=[];
-  const w:any={
-   __gosx_scene3d_vessel_physics:{...api,advance(s:any,dt:number,now:number,input:any,probe:any,floor:any) {
+  const w: import('node:vm').Context={
+   __gosx_scene3d_vessel_physics:{...api,advance(s: Vessel,dt:number,now:number,input: Steering,probe: Water,floor: Floor) {
     api.advance(s,dt,now,input,(x:number,z:number,t:number)=>{ticks.push(t);return probe(x,z,t);},floor);
    }},
-   __gosx_scene3d_ocean_query:{...query,sample(q:any,x:number,z:number,t:number) {
+   __gosx_scene3d_ocean_query:{...query,sample(q: object,x:number,z:number,t:number) {
     samples.push(t);return query.sample(q,x,z,t);
    }},
    __gosx_scene3d_vessel_input:{setup:()=>({refresh(){},dispose(){}}),value:()=>({lookYaw:0,lookPitch:0})},
@@ -253,7 +304,9 @@ test('mounted vessel substeps share the rendered wave phase with and without the
   // No running graph or readback. The FFT sampler must fall back to the same CPU waves.
   if(fft)vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/ocean-fft.ts'),{window:w});
   vm.runInNewContext(transpileScene3DSource('../runtime/scene3d/mount-vessel.ts'),{window:w});
-  const handle=w.__gosx_scene3d_vessel_api.setup({closest:()=>({getAttribute:()=>null,setAttribute(){}})},
+  const handle: {
+   state: Pose; advance(dt: number, seconds: number, detail: number, paused: boolean, waterSeconds: number): void; dispose(): void;
+  }=w.__gosx_scene3d_vessel_api.setup({closest:()=>({getAttribute:()=>null,setAttribute(){}})},
    {vessel:{nodeId:'ship',wake:false}},{controller:{},dispose(){}},{environment:{ocean}},
    {lowHardware:()=>false,current:()=>({x:0,y:0,z:0})});
   let wall=60;
@@ -296,7 +349,7 @@ test('bow spray triggers on relative water entry, never on first sampling, and i
 });
 
 test('wake ages in world space through turns; deterministic spray is bounded and disappears on landing',()=>{
- const create=()=>{const scene={objects:new Map()},wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s,id,p)=>s.objects.set(id,p)},{nodeId:'ship'});return {scene,wake};};
+ const create=()=>{const scene={objects:new Map()},wake: Wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s: Scene,id: string,p: object)=>s.objects.set(id,p)},{nodeId:'ship'});return {scene,wake};};
  const a=create(),b=create(),s=ship();s.mode='sailing';s.speed=6;s.bowImpact=2;
  for(let i=0;i<40;i++) {s.z=-i*.4;s.heading=i*.025;for(const effect of [a,b])effect.wake.update(s,i*.1,flat,.4,{rotationY:.5});}
  assert.ok(a.wake.trail.length<20);assert.ok(a.wake.spray.particles.length<=10);assert.ok(a.wake.spray.particles.length>0);
@@ -309,8 +362,8 @@ test('wake ages in world space through turns; deterministic spray is bounded and
 });
 
 test('inactive wake skips ocean queries; reduced detail samples only distinct foam rows',()=>{
- const scene={objects:new Map()},s=ship(),wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s,id,p)=>s.objects.set(id,p)},{nodeId:'ship'});
- let queries=0;const wave=(x,z,t)=>{queries++;return {y:.2*Math.sin(x+t),normal:{x:0,y:1,z:0}};};
+ const scene={objects:new Map()},s=ship(),wake: Wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s: Scene,id: string,p: object)=>s.objects.set(id,p)},{nodeId:'ship'});
+ let queries=0;const wave: Water=(x,z,t)=>{queries++;return {y:.2*Math.sin(x+t),normal:{x:0,y:1,z:0}};};
  wake.update(s,0,wave,1);assert.equal(queries,0);
  s.mode='sailing';s.speed=5;
  for(let i=0;i<30;i++){s.z=-i;wake.update(s,i*.25,wave,.4);}
@@ -326,13 +379,13 @@ test('inactive wake skips ocean queries; reduced detail samples only distinct fo
 });
 
 test('foam remains attached between stamps and fans along the traveled path when the hull crabs',()=>{
- const scene={objects:new Map()},s=ship(),wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s,id,p)=>s.objects.set(id,p)},{nodeId:'ship'});
+ const scene={objects:new Map()},s=ship(),wake: Wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s: Scene,id: string,p: object)=>s.objects.set(id,p)},{nodeId:'ship'});
  s.mode='sailing';s.speed=6;s.heading=1.2;
  let queries=0;const water=()=>{queries++;return {y:0,normal:{x:0,y:1,z:0}};};
  for(let i=0;i<22;i++){s.z=-i*2.4;wake.update(s,i*.4,water,1);}
  s.z-=.3;queries=0;wake.update(s,8.45,water,1);
  const p=wake.vertices.positions,stern=api.localPoint(s,0,0,s.length*.51);
- const center=(start)=>[0,1,2,3].reduce((out,j)=>{out.x+=p[(start+j)*3]/4;out.z+=p[(start+j)*3+2]/4;return out;},{x:0,z:0});
+ const center=(start: number)=>[0,1,2,3].reduce((out,j)=>{out.x+=p[(start+j)*3]/4;out.z+=p[(start+j)*3+2]/4;return out;},{x:0,z:0});
  const fresh=center(4);assert.ok(Math.hypot(fresh.x-stern.x,fresh.z-stern.z)<.21,'fresh churn stays attached to the stern');
  assert.ok(queries<=80);assert.ok(wake.vertices.count<=260);assert.equal(scene.objects.size,2,'foam and bounded spray retain two effects');
  // The stored track runs along Z while the hull points diagonally. Its cross
@@ -345,7 +398,7 @@ test('foam remains attached between stamps and fans along the traveled path when
 });
 
 test('wake detail changes retain the full track while drawing fewer feathered age cells',()=>{
- const scene={objects:new Map()},s=ship(),wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s,id,p)=>s.objects.set(id,p)},{nodeId:'ship'});
+ const scene={objects:new Map()},s=ship(),wake: Wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s: Scene,id: string,p: object)=>s.objects.set(id,p)},{nodeId:'ship'});
  s.mode='sailing';s.speed=5;let queries=0;
  const water=()=>{queries++;return {y:0,normal:{x:0,y:1,z:0}};};
  // A reduced-detail frame with just one stamp must also remain valid.
@@ -354,7 +407,7 @@ test('wake detail changes retain the full track while drawing fewer feathered ag
  const snapshot=()=>Array.from(wake.trail,p=>({...p})),retained=snapshot();
  queries=0;wake.update(s,7.75,water,.4);
  assert.deepEqual(snapshot(),retained,'reducing work cannot truncate the visible wake history');
- assert.ok(7.75-wake.trail.at(-1).time>5,'the retained track spans the older dissolving tail');
+ assert.ok(7.75-wake.trail.at(-1)!.time>5,'the retained track spans the older dissolving tail');
  assert.ok(queries<=50,'reduced detail keeps its ocean-query budget');
  const uv=wake.vertices.uvs;
  for(let row=0;row<10;row++)for(let patch=0;patch<3;patch++){
@@ -366,7 +419,7 @@ test('wake detail changes retain the full track while drawing fewer feathered ag
  wake.dispose();
 });
 test('fresh wake textures keep their orientation and shape as the stern moves between stamps',()=>{
- const scene={objects:new Map()},s=ship(),wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s,id,p)=>s.objects.set(id,p)},{nodeId:'ship'});
+ const scene={objects:new Map()},s=ship(),wake: Wake=context.window.__gosx_scene3d_vessel_wake.create(scene,{addObject:(s: Scene,id: string,p: object)=>s.objects.set(id,p)},{nodeId:'ship'});
  s.mode='sailing';s.speed=8.5;
  const water=()=>({y:0,normal:{x:0,y:1,z:0}});
  wake.update(s,1,water,1);const first=Array.from(wake.vertices.positions.slice(0,36)),uv=Array.from(wake.vertices.uvs.slice(0,24));
@@ -388,10 +441,10 @@ test('deck bob is gentle and reduced motion removes added bob and wheel roll',()
 });
 
 test('pinching flutters the lower sail, keeps yard anchors fixed and deforms rig without accumulating drift',()=>{
- const make=()=>({positions:new Float32Array([-1,4,0,1,4,0,-1,1,0,1,1,0,0,1,0]),normals:new Float32Array(15),uvs:new Float32Array([0,0,1,0,0,1,1,1,.5,1]),indices:new Uint16Array([0,1,4,0,4,2,1,3,4]),revision:0});
+ const make=(): MeshVertices=>({positions:new Float32Array([-1,4,0,1,4,0,-1,1,0,1,1,0,0,1,0]),normals:new Float32Array(15),uvs:new Float32Array([0,0,1,0,0,1,1,1,.5,1]),indices:new Uint16Array([0,1,4,0,4,2,1,3,4]),revision:0});
  const canvas={vertices:make()},rope={vertices:make()},scene={objects:new Map([['ship/canvas-test',canvas],['ship/rope-rigging',rope]])};
  const s=ship({heading:35*radians});s.mode='sailing';s.trim=1;api.windLoad(s);
- const model=context.window.__gosx_scene3d_vessel_model.create(scene,{nodeId:'ship'},api),camera={x:0,y:5,z:10};
+ const model: VesselModel=context.window.__gosx_scene3d_vessel_model.create(scene,{nodeId:'ship'},api),camera={x:0,y:5,z:10};
  model.update(s,camera,1,1);const first=Array.from(canvas.vertices.positions),rig=Array.from(rope.vertices.positions);
  model.update(s,camera,1.13,1);assert.notEqual(canvas.vertices.positions[14],first[14]);near(canvas.vertices.positions[0],first[0]);near(canvas.vertices.positions[1],first[1]);
  for(let i=0;i<canvas.vertices.normals.length;i+=3)near(Math.hypot(...canvas.vertices.normals.slice(i,i+3)),1,1e-5);
@@ -399,7 +452,7 @@ test('pinching flutters the lower sail, keeps yard anchors fixed and deforms rig
 });
 
 test('landings require a slow nearby ship and a finite authored safe eye point',()=>{
- const nav=context.window.__gosx_scene3d_vessel_navigation,site={id:'island',position:{x:100,y:4.3,z:-200},radius:28,maxSpeed:1.5};
+ const nav: { landing(ship: Vessel): object | null }=context.window.__gosx_scene3d_vessel_navigation,site={id:'island',position:{x:100,y:4.3,z:-200},radius:28,maxSpeed:1.5};
  const s=ship({navigation:true,landings:[site]});s.mode='sailing';s.x=100;s.z=-180;s.speed=1;
  assert.equal(nav.landing(s),site);s.speed=2;assert.equal(nav.landing(s),null);s.speed=1;s.x=200;assert.equal(nav.landing(s),null);
  s.x=100;s.mode='moored';assert.equal(nav.landing(s),null);s.mode='deck';assert.equal(nav.landing(s),site);

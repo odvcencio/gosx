@@ -1,13 +1,36 @@
 "use strict";
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { createBoardWebGPUHarness, createWebGLRendererForPost, flushAsyncWork } = require("./runtime-test-harness.ts");
 
-function displaySRGB(linear) {
+type EitherRendererHarness = import("./runtime-test-harness.ts").EitherRendererHarness;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type FakeTexture = import("./runtime-test-harness.ts").FakeTexture;
+type GPUUpload = import("./runtime-test-harness.ts").GPUUpload;
+type RecordedBufferWrite = import("./runtime-test-harness.ts").RecordedBufferWrite;
+type ScenePostEffect = import("./runtime-test-harness.ts").ScenePostEffect;
+type TexImageArgs = import("./runtime-test-harness.ts").TexImageArgs;
+type WebGLOp = import("./runtime-test-harness.ts").WebGLOp;
+type GLCall<Name extends WebGLOp[0]> = Extract<WebGLOp, [Name, ...unknown[]]>;
+// Past the name, a clearColor call holds only its channels.
+type ClearColor = { slice(start: 1, end?: number): number[] } & GLCall<"clearColor">;
+// What either backend records: an array that starts with the call's name, or a buffer write.
+type RendererCall = (WebGLOp & { data?: undefined; offset?: undefined }) | (RecordedBufferWrite & { 0?: undefined; 1?: undefined });
+interface GlassMaterial { thickness?: number; attenuationDistance?: number; attenuationColor?: ArrayLike<number>; [field: string]: unknown }
+interface GlassBundle { meshObjects: { id: string; depthWrite?: boolean }[]; materials: GlassMaterial[] }
+// The output shader's alpha expression, run as JavaScript.
+type OutputAlpha = (color: { a: number }) => number;
+interface PostChainAPI {
+  sceneTransmissionEffects(effects: ScenePostEffect[], environment: object | null, bundle?: object): ScenePostEffect[];
+  sceneFrameLinear(effects: ScenePostEffect[]): boolean;
+}
+type SelenaAlpha = (color: { a: number }, u: { displayParams: { z: number } }, select: (a: number, b: number, c: boolean) => number) => number;
+
+function displaySRGB(linear: number) {
   return linear <= 0.0031308 ? 12.92 * linear : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
 }
 
-function triangle(material) {
+function triangle(material: object) {
   return { ...material, kind: "mesh", vertices: {
     count: 3, positions: [-1, -1, 0, 1, -1, 0, 0, 1, 0],
     normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], uvs: [0, 0, 1, 0, 0.5, 1],
@@ -22,7 +45,7 @@ async function fixture() {
     triangle({id:"wall",z:-2,color:"#ff9020",materialKind:"standard"}),
     triangle({id:"glass",z:0,color:"#ffffff",materialKind:"standard",opacity:1,transmission:1,thickness:1,attenuationDistance:2,attenuationColor:[0.25,0.5,1],ior:1.5}),
   ];
-  const bundle = api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},objects,[],[],[],[],{},0,[],[],[],[],[],0,false);
+  const bundle: GlassBundle = api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},objects,[],[],[],[],{},0,[],[],[],[],[],0,false);
   assert.equal(bundle.meshObjects.length, 2, "the fixture contains drawable opaque and glass triangles");
   return {h,bundle};
 }
@@ -34,15 +57,15 @@ test("opaque glass routes after opaque objects; mip capture excludes glass and r
   const passes=h.fake.state.renderPasses.slice(start);
   const mips=passes.filter(p=>String(p.descriptor.label||"").startsWith("gosx-transmission-mip-"));
   assert.equal(mips.length,7,"64 px needs seven mip levels");
-  assert.ok(mips.every(p => p.draws.length === 1 && p.draws[0].vertexCount === 4 && p.draws[0].pipeline.desc.primitive.topology === "triangle-strip"), "capture uses the shared fullscreen quad");
-  const first=passes.indexOf(mips[0]),last=passes.indexOf(mips.at(-1));
+  assert.ok(mips.every(p => p.draws.length === 1 && p.draws[0].vertexCount === 4 && p.draws[0].pipeline!.desc.primitive!.topology === "triangle-strip"), "capture uses the shared fullscreen quad");
+  const first=passes.indexOf(mips[0]),last=passes.indexOf(mips.at(-1)!);
   assert.ok(first>0 && last<passes.length-1,"opaque and glass draws must bracket the capture");
   const opaque = passes.slice(0, first).flatMap(p => p.draws).filter(d => d.vertexCount === 3 && d.pipeline?.desc?.depthStencil);
   const glass = passes.slice(last + 1).flatMap(p => p.draws).filter(d => d.vertexCount === 3 && d.pipeline?.desc?.depthStencil);
   assert.equal(opaque.length, 1, "the opaque triangle draws before capture");
   assert.equal(glass.length, 1, "the glass triangle draws after capture");
-  assert.equal(glass[0].pipeline.desc.depthStencil.depthWriteEnabled, true, "opaque glass writes depth");
-  assert.equal(glass[0].pipeline.desc.depthStencil.depthCompare, "less-equal");
+  assert.equal(glass[0].pipeline!.desc.depthStencil!.depthWriteEnabled, true, "opaque glass writes depth");
+  assert.equal(glass[0].pipeline!.desc.depthStencil!.depthCompare, "less-equal");
   assert.equal(h.mount.getAttribute("data-gosx-scene3d-transmission"),"screen");
   assert.equal(h.env.context.__gosx_scene3d_api.sceneTransmissionDepthWrite({},bundle.materials[1],false),true);
   assert.equal(h.env.context.__gosx_scene3d_api.sceneTransmissionDepthWrite({depthWrite:false},bundle.materials[1],false),false);
@@ -71,8 +94,8 @@ test("low tiers skip capture; recovering and resizing rebuild without retaining 
 test("WebGPU glass draw pipelines honor explicit depthWrite and partial opacity", async t => {
   const {h,bundle}=await fixture();
   t.after(() => h.renderer.dispose());
-  for (const [depthWrite, opacity, expected] of [[false,1,false], [undefined,0.35,false], [undefined,1,true]]) {
-    bundle.meshObjects.find(object => object.id === "glass").depthWrite = depthWrite;
+  for (const [depthWrite, opacity, expected] of [[false,1,false], [undefined,0.35,false], [undefined,1,true]] as const) {
+    bundle.meshObjects.find(object => object.id === "glass")!.depthWrite = depthWrite;
     bundle.materials[1] = {...bundle.materials[1], opacity};
     const start = h.fake.state.renderPasses.length;
     h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier:"full"}});
@@ -80,14 +103,14 @@ test("WebGPU glass draw pipelines honor explicit depthWrite and partial opacity"
     const capture = passes.findLastIndex(p => String(p.descriptor.label||"").startsWith("gosx-transmission-mip-"));
     const glass = passes.slice(capture+1).flatMap(p => p.draws).filter(d => d.vertexCount === 3 && d.pipeline?.desc?.depthStencil);
     assert.equal(glass.length, 1, "the glass triangle actually draws after capture");
-    assert.equal(glass[0].pipeline.desc.depthStencil.depthWriteEnabled, expected);
+    assert.equal(glass[0].pipeline!.desc.depthStencil!.depthWriteEnabled, expected);
   }
 });
 
 test("volume fields change material identity and preserve exact black attenuation", async () => {
   const {h}=await fixture();
   const api=h.env.context.__gosx_scene3d_api;
-  const make=thickness=>api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},
+  const make=(thickness: number)=>api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},
     [{id:"sheet",kind:"box",width:1,height:1,depth:1,materialKind:"standard",transmission:1,thickness,attenuationDistance:2,attenuationColor:[0,0.5,1]}],[],[],[],[],{},0,[],[],[],[],[],0,false);
   const a=make(1), b=make(2);
   assert.notEqual(a.materials[0].key,b.materials[0].key);
@@ -149,7 +172,7 @@ test("WebGL textured glass keeps its loaded albedo on frame three after automati
   t.after(() => h.renderer.dispose());
   const gl = h.canvas.getContext("webgl2"), api = h.env.context.__gosx_scene3d_api;
   let active = gl.TEXTURE0;
-  const bindings = new Map(), draws = [];
+  const bindings = new Map<number, FakeTexture | null>(), draws: (FakeTexture | null | undefined)[] = [];
   const activeTexture = gl.activeTexture.bind(gl), bindTexture = gl.bindTexture.bind(gl), drawArrays = gl.drawArrays.bind(gl);
   gl.activeTexture = unit => { active = unit; activeTexture(unit); };
   gl.bindTexture = (target, texture) => { if (target === gl.TEXTURE_2D) bindings.set(active, texture); bindTexture(target, texture); };
@@ -160,7 +183,7 @@ test("WebGL textured glass keeps its loaded albedo on frame three after automati
   const bundle = api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},
     [triangle({id:"glass",materialKind:"standard",texture:"/albedo.png",transmission:1,thickness:1})],
     [],[],[],[],{},0,[],[],[],[],[],0,false);
-  const render = tier => h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier}});
+  const render = (tier: string) => h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier}});
   render("full");
   await flushAsyncWork();
   render("full");
@@ -173,59 +196,59 @@ test("WebGL textured glass keeps its loaded albedo on frame three after automati
 
 for (const backend of ["WebGL", "WebGPU"]) {
   test(`${backend} implicit transmission output retains default ACES across quality tiers`, async t => {
-    const h = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
+    const h: EitherRendererHarness = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
     t.after(() => h.renderer.dispose());
     const api = h.env.context.__gosx_scene3d_api;
     const bundle = api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},
       [triangle({id:"glass",materialKind:"standard",transmission:1})],[],[],[],[],{},0,[],[],[],[],[],0,false);
     for (const tier of ["constrained", "full", "balanced", "constrained"]) {
-      const operations = backend === "WebGL" ? h.canvas.getContext("webgl2").ops : h.fake.state.writeBufferCalls;
+      const operations: RendererCall[] = backend === "WebGL" ? (h.canvas.getContext("webgl2") as FakeWebGLContext).ops : h.fake!.state.writeBufferCalls;
       const start = operations.length;
       h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier}});
       const frame = operations.slice(start);
       const mode = backend === "WebGL"
-        ? frame.findLast(op => op[0] === "uniform1i" && op[1] === "u_toneMapMode")[2]
-        : tier === "constrained" ? new Uint32Array(frame.find(op => op.data?.length >= 40 && op.offset === 0).data.buffer)[38]
-          : frame.findLast(op => op.data?.length === 4).data[1];
+        ? frame.findLast((op): op is RendererCall & GLCall<"uniform1i"> => op[0] === "uniform1i" && op[1] === "u_toneMapMode")![2]
+        : tier === "constrained" ? new Uint32Array(frame.find(op => op.data?.length! >= 40 && op.offset === 0)!.data!.buffer!)[38]
+          : frame.findLast(op => op.data?.length === 4)!.data![1];
       assert.equal(mode, 1, `${tier} uses the existing ACES curve`);
     }
   });
 
   test(`${backend} transparent transmission canvas preserves uncovered and glass alpha`, async t => {
-    const h = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
+    const h: EitherRendererHarness = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
     t.after(() => h.renderer.dispose());
     const api = h.env.context.__gosx_scene3d_api;
     const bundle = api.createSceneRenderBundle(64,64,"transparent",{x:0,y:0,z:5,fov:60,near:0.1,far:100},
       [triangle({id:"glass",materialKind:"standard",transmission:1,opacity:0.35})],[],[],[],[],{},0,[],[],[],[],[],0,false);
     h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier:"full"}});
-    let shader, clearAlpha, sharedAlpha, displayFlags;
+    let shader: string, clearAlpha: number, sharedAlpha: SelenaAlpha | undefined, displayFlags: number[];
     if (backend === "WebGL") {
-      const gl = h.canvas.getContext("webgl2");
-      clearAlpha = gl.ops.findLast(op => op[0] === "clearColor")[4];
-      const finalDraw = gl.ops.findLast(op => op[0] === "drawArrays");
-      assert.equal(gl.ops.findLast(op => op[0] === "bindFramebuffer")[2], null, "output reaches the canvas");
-      shader = gl.programs.find(p => p.id === finalDraw[4]).attached.find(s => s.type === gl.FRAGMENT_SHADER).source;
+      const gl = h.canvas.getContext("webgl2") as FakeWebGLContext;
+      clearAlpha = gl.ops.findLast(op => op[0] === "clearColor")![4];
+      const finalDraw = gl.ops.findLast(op => op[0] === "drawArrays")!;
+      assert.equal(gl.ops.findLast(op => op[0] === "bindFramebuffer")![2], null, "output reaches the canvas");
+      shader = gl.programs.find(p => p.id === finalDraw[4])!.attached.find(s => s.type === gl.FRAGMENT_SHADER)!.source!;
     } else {
-      clearAlpha = h.fake.state.renderPasses.find(p => p.descriptor.colorAttachments?.[0]?.clearValue).descriptor.colorAttachments[0].clearValue.a;
-      shader = h.fake.state.renderPasses.flatMap(p => p.draws).find(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping").pipeline.desc.fragment.module.code;
-      const output = h.fake.state.renderPasses.at(-1);
+      clearAlpha = h.fake!.state.renderPasses.find(p => p.descriptor.colorAttachments?.[0]?.clearValue)!.descriptor.colorAttachments[0].clearValue!.a;
+      shader = h.fake!.state.renderPasses.flatMap(p => p.draws).find(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping")!.pipeline!.desc.fragment!.module.code;
+      const output = h.fake!.state.renderPasses.at(-1)!;
       assert.equal(output.descriptor.colorAttachments[0].view.__kind, "canvasTextureView");
-      assert.equal(output.draws[0].pipeline.desc.fragment.module.label, "post-toneMapping", "the unchanged shared tone-map shader presents directly");
+      assert.equal(output.draws[0].pipeline!.desc.fragment!.module.label, "post-toneMapping", "the unchanged shared tone-map shader presents directly");
       const alpha = shader.match(/select\((\w+)\.a,\s*1\.0,\s*\(u\.displayParams\.z\s*>\s*0\.0\)\)/);
       assert.ok(alpha, "Selena selects input alpha unless opaque output is requested");
-      const tonePass = h.fake.state.renderPasses.findLast(p => p.draws.some(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping"));
-      const buffer = tonePass.bindGroups.at(-1).group.desc.entries.find(e => e.binding === 4).resource.buffer;
-      const upload = h.fake.state.writeBufferCalls.findLast(w => w.buffer === buffer).data;
+      const tonePass = h.fake!.state.renderPasses.findLast(p => p.draws.some(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping"))!;
+      const buffer = tonePass.bindGroups.at(-1)!.group.desc.entries.find(e => e.binding === 4)!.resource.buffer;
+      const upload = h.fake!.state.writeBufferCalls.findLast(w => w.buffer === buffer)!.data as GPUUpload;
       assert.equal(upload.length, 12, "the compose pass receives the complete Selena uniform block");
       displayFlags = Array.from(upload.slice(8));
       assert.deepEqual(displayFlags, [1,0,0,0], "browser output encodes sRGB and preserves sampled alpha");
-      sharedAlpha = new Function(alpha[1], "u", "select", `return ${alpha[0]};`);
+      sharedAlpha = new Function(alpha[1], "u", "select", `return ${alpha[0]};`) as SelenaAlpha;
     }
     assert.equal(clearAlpha, 0, "the scene target clears uncovered pixels to transparent");
     // Evaluate the alpha expression from the shader actually used by the output draw.
-    const expression = sharedAlpha ? null : shader.match(/(?:fragColor = vec4|return vec4f)\(color, ([^;]+)\);/)[1];
+    const expression = sharedAlpha ? null : shader.match(/(?:fragColor = vec4|return vec4f)\(color, ([^;]+)\);/)![1];
     const sample = shader.match(/(?:vec4|let) (\w+) = (?:texture|textureSample(?:Level)?)\(/)?.[1];
-    const outputAlpha = sharedAlpha ? color => sharedAlpha(color, {displayParams:{z:displayFlags[2]}}, (a,b,c) => c ? b : a) : new Function(sample || "sample", `return ${expression};`);
+    const outputAlpha: OutputAlpha = sharedAlpha ? color => sharedAlpha!(color, {displayParams:{z:displayFlags[2]}}, (a,b,c) => c ? b : a) : new Function(sample || "sample", `return ${expression};`) as OutputAlpha;
     for (const alpha of [clearAlpha, 0.35, 1]) {
       const actual = outputAlpha({a:alpha});
       assert.equal(actual, alpha, "the post pass preserves input alpha");
@@ -246,7 +269,7 @@ test("createSceneState round-trips volume fields for objects, instances and name
     instancedMeshes: [{id:"inline-instances", count:1, ...volume}, {id:"named-instances", count:1, material:"glass"}],
   };
   let state = api.createSceneState({scene:authored});
-  const fields = value => [value.thickness, value.attenuationDistance, Array.from(value.attenuationColor || [])];
+  const fields = (value: GlassMaterial) => [value.thickness, value.attenuationDistance, Array.from(value.attenuationColor || [])];
   for (let round=0; round<2; round++) {
     const objects = api.sceneStateObjectsWithMaterials(state), instances = api.sceneStateInstancedMeshesWithMaterials(state);
     for (const value of [...objects, ...instances, ...state.materials]) assert.deepEqual(fields(value), [2.4,3,[0.2,0.5,0.8]]);
@@ -260,7 +283,7 @@ test("createSceneState round-trips volume fields for objects, instances and name
 
 for (const backend of ["WebGL", "WebGPU"]) for (const purpose of ["pixel cap", "flat background"]) {
  test(`${backend} implicit transmission preserves ${purpose} across tiers`, async t => {
-  const h = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
+  const h: EitherRendererHarness = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
   t.after(() => h.renderer.dispose());
   h.canvas.width = h.canvas.height = 1024;
   const api = h.env.context.__gosx_scene3d_api;
@@ -268,23 +291,23 @@ for (const backend of ["WebGL", "WebGPU"]) for (const purpose of ["pixel cap", "
     [triangle({id:"glass",materialKind:"standard",transmission:1})],[],[],[],[],{},0,[],[],[],[],[],0,false);
   bundle.postFXMaxPixels = 65536;
   for (const tier of ["full", "constrained", "balanced", "full"]) {
-   const passStart = backend === "WebGPU" ? h.fake.state.renderPasses.length : 0;
+   const passStart = backend === "WebGPU" ? h.fake!.state.renderPasses.length : 0;
    h.renderer.render(bundle,{width:1024,height:1024},{qualityProfile:{tier}});
-   let rgb;
+   let rgb: number[];
    if (backend === "WebGL") {
-    const ops = h.canvas.getContext("webgl2").ops;
-    rgb = ops.findLast(op => op[0] === "clearColor").slice(1,4);
+    const ops = (h.canvas.getContext("webgl2") as FakeWebGLContext).ops;
+    rgb = ops.findLast((op): op is ClearColor => op[0] === "clearColor")!.slice(1,4);
     if (tier !== "constrained") {
-     const background = ops.findLast(op => op[0] === "uniform4fv" && op[1] === "u_background");
+     const background = ops.findLast((op): op is GLCall<"uniform4fv"> => op[0] === "uniform4fv" && op[1] === "u_background");
      if (background && background[2][3] >= 0) rgb = background[2].slice(0,3);
     }
     if (purpose === "pixel cap" && tier !== "constrained") assert.ok(ops.some(op => op[0] === "viewport" && op[3] === 256 && op[4] === 256), "implicit target obeys the cap");
    } else {
-    const pass = h.fake.state.renderPasses.slice(passStart).find(p => p.descriptor.colorAttachments?.[0]?.clearValue);
-    const clear = pass.descriptor.colorAttachments[0].clearValue;
+    const pass = h.fake!.state.renderPasses.slice(passStart).find(p => p.descriptor.colorAttachments?.[0]?.clearValue)!;
+    const clear = pass.descriptor.colorAttachments[0].clearValue!;
     rgb = [clear.r,clear.g,clear.b];
     if (purpose === "pixel cap" && tier !== "constrained") {
-     assert.ok(h.fake.state.textures.some(tex => tex.descriptor?.size?.width === 256 || tex.desc?.size?.[0] === 256 && tex.desc?.size?.[1] === 256), "implicit target obeys the cap");
+     assert.ok(h.fake!.state.textures.some(tex => tex.descriptor?.size?.width === 256 || tex.desc?.size?.[0] === 256 && tex.desc?.size?.[1] === 256), "implicit target obeys the cap");
     }
    }
    if (purpose === "flat background") for (const channel of rgb) {
@@ -298,13 +321,13 @@ for (const backend of ["WebGL", "WebGPU"]) for (const purpose of ["pixel cap", "
 
 
 for (const [backend, hdr] of [["WebGL",false],["WebGL",true],["WebGPU",true]]) test(`${backend} implicit backgrounds survive ${hdr ? "HDR" : "RGBA8"} output`, async t => {
- const h = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
+ const h: EitherRendererHarness = backend === "WebGPU" ? await createBoardWebGPUHarness({fresh:true}) : createWebGLRendererForPost({fresh:true});
  t.after(() => h.renderer.dispose());
- const gl = backend === "WebGL" ? h.canvas.getContext("webgl2") : null;
- const allocations=[];
+ const gl = backend === "WebGL" ? h.canvas.getContext("webgl2") as FakeWebGLContext : null;
+ const allocations: number[]=[];
  if(gl) {
   gl.RGBA8=0x8058;gl.RGBA16F=0x881a;
-  const upload=gl.texImage2D.bind(gl);gl.texImage2D=(...args)=>{allocations.push(args[2]);upload(...args);};
+  const upload=gl.texImage2D.bind(gl);gl.texImage2D=(...args: TexImageArgs)=>{allocations.push(args[2]);upload(...args);};
  }
  if(gl && hdr) {
   const extension=gl.getExtension.bind(gl);
@@ -317,16 +340,16 @@ for (const [backend, hdr] of [["WebGL",false],["WebGL",true],["WebGPU",true]]) t
   ["#808080","REINHARD",1,128],["#808080","Reinhard",1,128],["#808080"," FILMIC ",1,128],
   ["#0a0a0a","reinhard",1,10],
   ["transparent","reinhard",0.05,0],
- ]) {
+ ] as const) {
   const bundle = api.createSceneRenderBundle(64,64,background,{x:0,y:0,z:5,fov:60,near:0.1,far:100},
    [triangle({id:"glass",materialKind:"standard",transmission:1})],[],[],[],[],{},0,[],[],[],[],[],0,false);
   bundle.environment.toneMapping=mode;bundle.environment.exposure=exposure;
   for (const tier of ["full", "constrained", "full"]) {
-   const start = backend === "WebGPU" ? h.fake.state.renderPasses.length : gl.ops.length;
+   const start = backend === "WebGPU" ? h.fake!.state.renderPasses.length : gl!.ops.length;
    h.renderer.render(bundle,{width:64,height:64},{qualityProfile:{tier}});
-   let rgba;
-   if(gl) rgba=gl.ops.findLast(op=>op[0]==="clearColor").slice(1);
-   else {const clear=h.fake.state.renderPasses.slice(start).find(p=>p.descriptor.colorAttachments?.[0]?.clearValue).descriptor.colorAttachments[0].clearValue;rgba=[clear.r,clear.g,clear.b,clear.a];}
+   let rgba: number[];
+   if(gl) rgba=gl.ops.findLast((op): op is ClearColor=>op[0]==="clearColor")!.slice(1);
+   else {const clear=h.fake!.state.renderPasses.slice(start).find(p=>p.descriptor.colorAttachments?.[0]?.clearValue)!.descriptor.colorAttachments[0].clearValue!;rgba=[clear.r,clear.g,clear.b,clear.a];}
    let pixels=rgba;
    if(tier==="full") {
     const stored=rgba.map((value,i)=>i===3?value:hdr?value:Math.round(Math.min(1,Math.max(0,value))*255)/255);
@@ -343,9 +366,9 @@ for (const [backend, hdr] of [["WebGL",false],["WebGL",true],["WebGPU",true]]) t
      const ops=gl.ops.slice(start);
      assert.ok(allocations.includes(gl.RGBA8),"LDR allocates RGBA8");
      assert.ok(!allocations.includes(gl.RGBA16F),"LDR never allocates half-float targets");
-     assert.match(gl.programMatching("u_background").attached.find(shader=>shader.type===gl.FRAGMENT_SHADER).source,/u_background.a >= 0.0 && texColor.a == 0.0/);
+     assert.match(gl.programMatching("u_background")!.attached.find(shader=>shader.type===gl.FRAGMENT_SHADER)!.source!,/u_background.a >= 0.0 && texColor.a == 0.0/);
      assert.equal(stored[3],0,"untouched LDR pixels carry the background mask");
-     pixels=ops.findLast(op=>op[0]==="uniform4fv"&&op[1]==="u_background")[2];
+     pixels=ops.findLast((op): op is GLCall<"uniform4fv">=>op[0]==="uniform4fv"&&op[1]==="u_background")![2];
     }
    }
    for(const channel of pixels.slice(0,3)) {assert.ok(Number.isFinite(channel));assert.equal(Math.round(channel*255),expected);}
@@ -375,16 +398,16 @@ test("implicit backgrounds survive actual RGBA8 and half-float raster storage", 
  const api=h.env.context.__gosx_scene3d_api;
  const bundle=api.createSceneRenderBundle(64,64,"#fff",{x:0,y:0,z:5,fov:60},[triangle({id:"glass",materialKind:"standard",transmission:1})],[],[],[],[],{},0,[],[],[],[],[],0,false);
  h.renderer.render(bundle,{width:64,height:64});
- const gl=h.canvas.getContext("webgl2"),fragment=gl.programMatching("u_background").attached.find(shader=>shader.type===gl.FRAGMENT_SHADER).source;
- const cases=[];
- for(const ldr of [true,false])for(const [color,mode,exposure] of [["#fff","reinhard",0.05],["#fff","filmic",0.05],["#808080","REINHARD",1],["#808080"," FILMIC ",1],["transparent","reinhard",0.05]]) {
-  const clear=Array.from(api.sceneRenderBackground(color,{mode,exposure}));if(ldr)clear[3]=0;
+ const gl=h.canvas.getContext("webgl2"),fragment=gl.programMatching("u_background")!.attached.find(shader=>shader.type===gl.FRAGMENT_SHADER)!.source;
+ const cases: { ldr: boolean; clear: number[]; background: number[]; mode: number; exposure: number }[]=[];
+ for(const ldr of [true,false])for(const [color,mode,exposure] of [["#fff","reinhard",0.05],["#fff","filmic",0.05],["#808080","REINHARD",1],["#808080"," FILMIC ",1],["transparent","reinhard",0.05]] as const) {
+  const clear: number[]=Array.from(api.sceneRenderBackground(color,{mode,exposure}));if(ldr)clear[3]=0;
   cases.push({ldr,clear,background:Array.from(api.sceneRenderBackground(color,null)),mode:mode.trim().toLowerCase()==="filmic"?3:2,exposure});
  }
  const python=require("node:fs").existsSync("/usr/bin/python3")?"/usr/bin/python3":"python3";
  const run=spawnSync(python,[path.join(__dirname,"testdata/scene3d-background-pixels.py")],{input:JSON.stringify({fragment,cases}),encoding:"utf8",timeout:30000,env:{...process.env,LIBGL_ALWAYS_SOFTWARE:"1",GALLIUM_DRIVER:"llvmpipe"}});
  if(run.error?.code==="ENOENT")return t.skip("Python unavailable for optional CPU raster test");
- assert.equal(run.status,0,run.stderr||String(run.error));const pixels=JSON.parse(run.stdout);if(pixels.skip)return t.skip(pixels.skip);
+ assert.equal(run.status,0,run.stderr||String(run.error));const pixels: number[][] & { skip?: string }=JSON.parse(run.stdout);if(pixels.skip)return t.skip(pixels.skip);
  pixels.forEach((pixel,i)=>{
   assert.deepEqual(pixel.slice(0,4),cases[i].background.map(v=>Math.round(v*255)),"allocated target retains authored background");
   assert.equal(pixel[7],255,"foreground coverage survives");
@@ -407,10 +430,11 @@ test("background colors retain CSS forms and fallback during output conversion",
  ]) assert.deepEqual(Array.from(api.sceneRenderBackground(color,null)),expected,String(color));
 });
 
-test("a chain without a color conversion gets the environment's curve before its display effects", (t: any) => {
+test("a chain without a color conversion gets the environment's curve before its display effects", (t) => {
  const h=createWebGLRendererForPost({fresh:true});t.after(()=>h.renderer.dispose());
- const api=h.env.context.__gosx_scene3d_api;
- const kinds=(effects: any, env: any={toneMapping:"reinhard",exposure:2},bundle?: any)=>api.sceneTransmissionEffects(effects,env,bundle).map((e: any)=>e.implicit?`${e.mode} ${e.exposure}`:e.kind);
+ const api: PostChainAPI=h.env.context.__gosx_scene3d_api;
+ const kinds=(effects: ScenePostEffect[], env: object | null={toneMapping:"reinhard",exposure:2},bundle?: object)=>
+  api.sceneTransmissionEffects(effects,env,bundle).map((e)=>e.implicit?`${e.mode} ${e.exposure}`:e.kind);
  assert.deepEqual(kinds([]),["reinhard 2"]);
  const box={meshObjects:[{}]};
  assert.deepEqual(kinds([],{},box),[],"a direct draw converts in the material shader");
@@ -432,11 +456,11 @@ test("a chain without a color conversion gets the environment's curve before its
  }
 });
 
-test("effects on display colors run without a color conversion", (t: any) => {
+test("effects on display colors run without a color conversion", (t) => {
  const h=createWebGLRendererForPost({fresh:true});t.after(()=>h.renderer.dispose());
- const api=h.env.context.__gosx_scene3d_api, grain={kind:"atmosphere",grain:0.02};
- const lit=(change: any={})=>({meshObjects:[{}],background:"#102030",environment:{},...change});
- const converts=(effects: any[],bundle: any)=>{
+ const api: PostChainAPI=h.env.context.__gosx_scene3d_api, grain={kind:"atmosphere",grain:0.02};
+ const lit=(change: { background?: string; environment?: object }={})=>({meshObjects:[{}],background:"#102030",environment:{},...change});
+ const converts=(effects: ScenePostEffect[],bundle: ReturnType<typeof lit>)=>{
   const chain=api.sceneTransmissionEffects(effects,bundle.environment,bundle);
   assert.equal(chain!==effects,api.sceneFrameLinear(chain),"the frame is linear exactly when the chain converts it");
   return chain!==effects;

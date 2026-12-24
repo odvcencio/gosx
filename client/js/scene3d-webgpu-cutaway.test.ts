@@ -8,11 +8,30 @@
 
 const test = require("node:test");
 const vm = require("node:vm");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createBoardWebGPUHarness, flushAsyncWork, renderPreparedFrame } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type CrowdSkin = import("./runtime-test-harness.ts").CrowdSkin;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type Forward<Method extends (...args: never[]) => unknown> = import("./runtime-test-harness.ts").Forward<Method>;
+type SceneBuiltBundle<Mesh extends SceneMeshRecord> = import("./runtime-test-harness.ts").SceneBuiltBundle<Mesh>;
+type SceneBundleArgs = import("./runtime-test-harness.ts").SceneBundleArgs;
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type SceneMeshRecord = import("./runtime-test-harness.ts").SceneMeshRecord;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+
+interface MeshObject extends SceneObjectRecord { vertices: ReturnType<typeof meshVertices>; _crowdSkin?: CrowdSkin }
+type CutawayBundle = SceneBuiltBundle<SceneMeshRecord & { cut?: Float32Array }>;
+interface CutawayAPI extends SceneFrameAPI {
+  normalizeSceneObject(props: object, index: number): MeshObject;
+  createSceneRenderBundle(...frame: SceneBundleArgs): CutawayBundle;
+}
+interface BufferWrite { buffer: FakeGPUBuffer; offset: number; data: Float32Array }
+type CutawayHarness = BoardWebGPUHarness & { api: CutawayAPI; writes: BufferWrite[] };
 
 let F32 = Float32Array;
 
@@ -31,7 +50,7 @@ function meshVertices() {
   };
 }
 
-function meshObject(api, id, index, extra = {}) {
+function meshObject(api: CutawayAPI, id: string, index: number, extra: object = {}) {
   const object = api.normalizeSceneObject({ id, kind: "mesh", vertices: meshVertices(), materialKind: "standard", color: "#d98c5f", roughness: 0.6 }, index);
   Object.assign(object, { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, spinX: 0, spinY: 0, spinZ: 0, shiftX: 0, shiftY: 0, shiftZ: 0,
     static: false, skin: null, pickable: false, castShadow: false, receiveShadow: false, depthWrite: true }, extra);
@@ -40,7 +59,7 @@ function meshObject(api, id, index, extra = {}) {
   return object;
 }
 
-function bundleOf(api, objects, retained) {
+function bundleOf(api: CutawayAPI, objects: MeshObject[], retained: boolean) {
   const bundle = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 1.2, z: 3, fov: 62, near: 0.05, far: 100 }, objects, [], [], [], [], {}, 0.4, [], [], [], [], [], 0, false,
     { retainedGeometry: retained, worldBakedAttributeViews: false, rigidImportedBatches: false, crowdBatches: true });
   bundle.lights = [];
@@ -48,10 +67,10 @@ function bundleOf(api, objects, retained) {
 }
 
 async function setup() {
-  const harness = await createBoardWebGPUHarness({ modelChunk: true, fresh: true, fakeDeviceOptions: { renderBundles: true } });
+  const harness: BoardWebGPUHarness & Partial<Pick<CutawayHarness, "api" | "writes">> = await createBoardWebGPUHarness({ modelChunk: true, fresh: true, fakeDeviceOptions: { renderBundles: true } });
   harness.writes = [];
   const queue = harness.fake.device.queue;
-  const writeBuffer = queue.writeBuffer;
+  const writeBuffer: Forward<typeof queue.writeBuffer> = queue.writeBuffer;
   queue.writeBuffer = function(buffer, offset, data, dataOffset, size) {
     writeBuffer.apply(this, arguments);
     const view = ArrayBuffer.isView(data);
@@ -59,7 +78,7 @@ async function setup() {
     const start = (dataOffset || 0) * unit;
     const length = size === undefined ? data.byteLength - start : size * unit;
     const bytes = new Uint8Array(view ? data.buffer : data, (view ? data.byteOffset : 0) + start, length).slice();
-    harness.writes.push({ buffer, offset, data: new Float32Array(bytes.buffer) });
+    harness.writes!.push({ buffer, offset, data: new Float32Array(bytes.buffer) });
   };
   const createBuffer = harness.fake.device.createBuffer;
   harness.fake.device.createBuffer = function(desc) {
@@ -71,11 +90,11 @@ async function setup() {
   harness.canvas.width = 64;
   harness.canvas.height = 64;
   harness.api = harness.env.context.__gosx_scene3d_api;
-  return harness;
+  return harness as CutawayHarness;
 }
 
 let frameNumber = 0;
-async function draw(harness, bundle) {
+async function draw(harness: CutawayHarness, bundle: CutawayBundle) {
   frameNumber += 1;
   const result = await renderPreparedFrame(harness.renderer, bundle, { width: 64, height: 64 }, { nowMS: frameNumber * 16, sceneTime: 0.5, active: true });
   assert.equal(result, "submitted");
@@ -83,18 +102,18 @@ async function draw(harness, bundle) {
 }
 
 // Index of the first float of `values` found in `data`, or -1.
-function find(data, values) {
+function find(data: Float32Array, values: number[]) {
   for (let i = 0; i + values.length <= data.length; i++) {
     if (values.every((v, k) => data[i + k] === v)) return i;
   }
   return -1;
 }
 
-function writesWithCut(harness) {
+function writesWithCut(harness: CutawayHarness) {
   return harness.writes.filter((call) => find(call.data, CUT) >= 0);
 }
 
-function fragmentCode(harness) {
+function fragmentCode(harness: CutawayHarness) {
   const module = harness.fake.state.shaderModules.find((m) => m.label === "pbr-frag" || m.label === "pbr-frag-lean-unshadowed" || m.label === "pbr-frag-unshadowed");
   assert.ok(module, "the PBR fragment module exists");
   return module.code;
@@ -107,11 +126,11 @@ for (const retained of [true, false]) {
     const hull = meshObject(harness.api, "ship/hull", 0, { cutaway: cut });
     const plain = meshObject(harness.api, "plain", 1);
     const bundle = bundleOf(harness.api, [hull, plain], retained);
-    assert.equal(bundle.meshObjects.find((r) => r.id === "ship/hull").cut, cut, "the planner carries the planes on the record");
+    assert.equal(bundle.meshObjects.find((r) => r.id === "ship/hull")!.cut, cut, "the planner carries the planes on the record");
     await draw(harness, bundle);
     const writes = writesWithCut(harness);
     assert.ok(writes.length > 0, "a buffer write carries all twelve floats");
-    const call = writes.pop();
+    const call = writes.pop()!;
     const at = find(call.data, CUT);
     // The planes sit straight after the 16-float model matrix, in the same slot.
     assert.deepEqual(Array.from(call.data.slice(at - 16, at - 12), (v) => v + 0), [1, 0, 0, 0], "model matrix column 0 precedes the planes");
@@ -134,11 +153,11 @@ test("the model slot is bound to both stages and holds the planes", async () => 
   const harness = await setup();
   await draw(harness, bundleOf(harness.api, [meshObject(harness.api, "ship/hull", 0, { cutaway: new F32(CUT) })], true));
   const layouts = harness.fake.state.renderPipelines.map((p) => p.desc.layout && p.desc.layout.desc && p.desc.layout.desc.bindGroupLayouts).filter(Boolean);
-  const entries = layouts.flatMap((l) => l.flatMap((g) => (g.desc && g.desc.entries) || [])).filter((e) => e.binding === 19 && e.buffer && e.buffer.hasDynamicOffset);
+  const entries = layouts.flatMap((l) => l!.flatMap((g) => (g.desc && g.desc.entries) || [])).filter((e) => e.binding === 19 && e.buffer && e.buffer.hasDynamicOffset);
   assert.ok(entries.length > 0, "a pipeline layout carries the model slot");
   for (const entry of entries) {
     assert.ok(entry.visibility & 2, "visible to the fragment stage");
-    assert.ok(entry.buffer.minBindingSize >= 112, "covers the matrix and three vec4");
+    assert.ok(entry.buffer!.minBindingSize! >= 112, "covers the matrix and three vec4");
   }
 });
 
@@ -162,8 +181,8 @@ test("fade keeps the stated share of pixels and fade 0 hides the decks above", a
   const m = /fract\(([0-9.]+) \* fract\(dot\(in\.clipPos\.xy, vec2f\(([0-9.]+), ([0-9.]+)\)\)\)\)/.exec(code);
   assert.ok(m, "the dither is the WebGL interleaved gradient noise");
   const [k, a, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const fract = (x) => x - Math.floor(x);
-  const share = (fade) => {
+  const fract = (x: number) => x - Math.floor(x);
+  const share = (fade: number) => {
     let kept = 0;
     const n = 256;
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (fract(k * fract(x * a + y * b)) < fade) kept++;
@@ -182,7 +201,7 @@ test("a crowd on a cut vessel gets the planes in its params and culls on them", 
   const Float32Array = F32;
   const atlas = { id: "test-atlas", width: 4, height: 8, data: new Float32Array(4 * 8 * 4), clips: new Map([["Run", { start: 1, segments: 6, duration: 1 }]]), missingClips: new Set() };
   const bounds = { minX: -0.3, minY: 0, minZ: -0.3, maxX: 0.3, maxY: 1.2, maxZ: 0.3 };
-  const agents = [];
+  const agents: MeshObject[] = [];
   for (let i = 0; i < 3; i++) {
     const agent = meshObject(api, "p/a" + i + "/0", i, { parentMatrix: new F32([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, i, 0, -3, 1]) });
     agent._crowdSkin = { atlas, bounds, rows: new F32([0, 1, 0.5]), poseRows: null, batchID: "p", rev: 0, group: null, parent: "ship" };
@@ -192,11 +211,11 @@ test("a crowd on a cut vessel gets the planes in its params and culls on them", 
   await draw(harness, bundleOf(api, [ship, ...agents], true));
   const params = harness.fake.state.buffers.filter((b) => b.label === "gosx.crowd.params")[0];
   assert.ok(params, "the crowd params buffer exists");
-  const write = harness.writes.filter((call) => call.buffer === params).pop();
+  const write = harness.writes.filter((call) => call.buffer === params).pop()!;
   const at = find(write.data, Array.from(crowdCut));
   assert.ok(at >= 0, "the eight plane floats are in the params upload");
   assert.equal(at * 4, 624, "after the clip table, where the WGSL struct puts them");
-  const color = harness.fake.state.renderPipelines.find((p) => /^gosx-crowd-color/.test(p.desc.label));
+  const color = harness.fake.state.renderPipelines.find((p) => /^gosx-crowd-color/.test(p.desc.label!));
   assert.ok(color, "crowd color pipeline");
   const code = color.desc.vertex.module.code;
   assert.match(code, /cut: array<vec4f, 2>/);

@@ -3,24 +3,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import type { Context } from 'node:vm';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import harness from './runtime-test-harness.ts';
 
+interface ShipVertices {
+ positions:Float32Array;normals:Float32Array;uvs:Float32Array;tangents:Float32Array;
+ indices?:Uint16Array|Uint32Array;count:number;
+}
+// What the glTF reader gives, and what the vessel model then sets on a sail.
+interface ShipObject {
+ id:string;vertices:ShipVertices;material:{opacity:number};
+ visible?:boolean;doubleSided?:boolean;_modelHidden?:boolean;
+}
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
-const context=vm.createContext({window:{},Float32Array,Uint8Array,Uint16Array,Uint32Array,Int8Array,Int16Array,ArrayBuffer,DataView,TextDecoder});
+const context:Context=vm.createContext({window:{},Float32Array,Uint8Array,Uint16Array,Uint32Array,Int8Array,Int16Array,ArrayBuffer,DataView,TextDecoder});
 for(const source of ['client/js/bootstrap-src/11-scene-math.ts','client/runtime/scene3d/gltf.ts',
  'client/runtime/scene3d/vessel-navigation.ts','client/runtime/scene3d/vessel-physics.ts','client/runtime/scene3d/vessel-model.ts']) {
  vm.runInContext(transpileScene3DSource(source, fs.readFileSync(path.join(root, source), "utf8")),context);
 }
 const physics=context.window.__gosx_scene3d_vessel_physics,modelAPI=context.window.__gosx_scene3d_vessel_model;
-function load(lod) {
+function load(lod:string):ShipObject[] {
  const data=fs.readFileSync(path.join(root,'examples/gosx-docs/public/models/blackglass/clipper-'+lod+'.glb'));
  const parsed=context.sceneParseGLB(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength));
  return context.gltfExtractScene(parsed.json,parsed.binaryBuffer).objects;
 }
-function area(vertices) {
+function area(vertices:ShipVertices) {
  const p=vertices.positions,idx=vertices.indices;
  const n=idx&&idx.length>=3?idx.length:p.length/3;
  let result=0;
@@ -33,13 +43,13 @@ function area(vertices) {
  }
  return result;
 }
-function bounds(p) {
+function bounds(p:ArrayLike<number>) {
  const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
  for(let i=0;i<p.length;i++) {lo[i%3]=Math.min(lo[i%3],p[i]);hi[i%3]=Math.max(hi[i%3],p[i]);}
  return {lo,hi};
 }
 test('all shipped clipper LODs have visible bundled and set canvas with nonzero triangle area',()=>{
- const objects=new Map(),lods=['high','mid','low'];
+ const objects=new Map<string,ShipObject>(),lods=['high','mid','low'];
  for(const lod of lods) for(const object of load(lod)) {object.id='ship-'+lod+'/'+object.id;objects.set(object.id,object);}
  const config={nodeId:'ship-high',lods:[{nodeId:'ship-mid',distance:65},{nodeId:'ship-low',distance:120}]};
  const state=physics.create(config,{},{}),model=modelAPI.create({objects},config,physics);
@@ -99,8 +109,8 @@ test('stern camera contains the whole shipped ship at 65 degrees on desktop and 
 });
 test('WebGPU uploads live canvas alongside a larger retained hull without replacing it with zeros',async()=>{
  const h=await harness.createBoardWebGPUHarness({fresh:true});
- const baked=load('low').find(o=>o.id.startsWith('canvas-')).vertices;
- const retained=load('high').find(o=>o.id.startsWith('tarred-hull')).vertices;
+ const baked=load('low').find(o=>o.id.startsWith('canvas-'))!.vertices;
+ const retained=load('high').find(o=>o.id.startsWith('tarred-hull'))!.vertices;
  const camera={x:0,y:12,z:40,fov:65,near:.1,far:200};
  const bundle={width:640,height:480,camera,materials:[{color:'#d6c8a4',roughness:.88,opacity:1}],
   worldMeshPositions:baked.positions,worldMeshNormals:baked.normals,worldMeshUVs:baked.uvs,worldMeshTangents:baked.tangents,

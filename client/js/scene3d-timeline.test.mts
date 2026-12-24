@@ -6,30 +6,57 @@ import test from 'node:test';
 import { transpileRuntimeSource } from "./runtime-source.ts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
-const fixture = JSON.parse(read('../../scene/testdata/timeline.json'));
-const plain = value => JSON.parse(JSON.stringify(value));
+const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+
+interface Tween { node?: string; camera?: boolean; property: string; from: number; to: number; at: number; duration: number; ease?: { kind: number; args?: number[] } }
+interface TimelinePlan { version: number; id: string; tweens: Tween[] }
+interface TimelineCommand { kind: number; objectId?: string; data: Record<string, number> }
+interface Playback {
+  finished: Promise<{ finished: boolean; reason?: string }>; timeSeconds: number;
+  pause(): void; resume(): void; seek(seconds: number): void; finish(): void; cancel(reason?: string): void;
+}
+interface PlayOptions { alive(): boolean; apply(commands: TimelineCommand[]): void; replace(): void }
+// The bindings hold the poses that a finished timeline leaves on the nodes.
+interface MotionState { camera?: object; _gosxMotionRuntimeBindings?: Map<string, object> }
+interface TimelineAPI {
+  sample(plan: TimelinePlan, seconds: number): TimelineCommand[];
+  play(plan: TimelinePlan, options: PlayOptions): Playback;
+  playMounted(plan: TimelinePlan, state: MotionState, handle: object, apply: (state: MotionState, commands: TimelineCommand[]) => void,
+    camera: null, ...hooks: (() => unknown)[]): Playback;
+  attach(plan: TimelinePlan, mount: object, handle: object, alive: () => boolean): Playback;
+  clear(state: MotionState, handle: object, commands: { kind: number }[]): void;
+}
+interface StubHandle { __gosxScene3DCommandReady: boolean; applyCommands(commands: object[]): void; setCamera(): void; dispose(): void }
+interface FakeScript { src: string; nonce?: string; crossOrigin: string; referrerPolicy: string; onload(): void; onerror(): void }
+interface FakeDocument {
+  body: object; documentElement: object; scrollingElement: object; head?: { appendChild(): void };
+  addEventListener(): void; querySelector(): { nonce: string } | null;
+}
+type MotionListener = (media: { matches: boolean }) => void;
+
+const fixture: TimelinePlan = JSON.parse(read('../../scene/testdata/timeline.json'));
+const plain = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 
 function runtime(reduce = false) {
   let clock = 0, frameID = 0, alive = true;
-  const frames = new Map(), listeners = new Set(), writes = [];
-  const media = { matches: reduce, addEventListener(_name, fn) { listeners.add(fn); }, removeEventListener(_name, fn) { listeners.delete(fn); } };
+  const frames = new Map<number, FrameRequestCallback>(), listeners = new Set<MotionListener>(), writes: TimelineCommand[][] = [];
+  const media = { matches: reduce, addEventListener(_name: string, fn: MotionListener) { listeners.add(fn); }, removeEventListener(_name: string, fn: MotionListener) { listeners.delete(fn); } };
   const body = { nodeType: 1, querySelectorAll() { return []; } };
-  const document = { body, documentElement: body, scrollingElement: body, addEventListener() {}, querySelector() { return null; } };
-  const window = { __gosx: {}, console, matchMedia: () => media, addEventListener() {},
-    requestAnimationFrame(fn) { frames.set(++frameID, fn); return frameID; }, cancelAnimationFrame(id) { frames.delete(id); } };
+  const document: FakeDocument = { body, documentElement: body, scrollingElement: body, addEventListener() {}, querySelector() { return null; } };
+  const window: import('node:vm').Context = { __gosx: {}, console, matchMedia: () => media, addEventListener() {},
+    requestAnimationFrame(fn: FrameRequestCallback) { frames.set(++frameID, fn); return frameID; }, cancelAnimationFrame(id: number) { frames.delete(id); } };
   const context = vm.createContext({ window, document, console, performance: { now: () => clock }, Date, setTimeout, clearTimeout });
   vm.runInContext(read('bootstrap-src/06-motion-core.ts'), context);
   vm.runInContext(ts.transpileModule(read('../runtime/scene3d/command-runtime.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   vm.runInContext(transpileRuntimeSource('../runtime/host/compatibility.ts'), context);
   vm.runInContext(ts.transpileModule(read('../runtime/scene3d/script-loader.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   vm.runInContext('window.__gosx_scene3d_api.loadPresentation = ensureSceneGatedFeatureLoaded', context);
-  context.gosxApplyCurrentScriptNonce = script => { script.nonce = document.querySelector()?.nonce; };
+  context.gosxApplyCurrentScriptNonce = (script: FakeScript) => { script.nonce = document.querySelector()?.nonce; };
   vm.runInContext(ts.transpileModule(read('../runtime/scene3d/timeline.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
-  const api = window.__gosx_scene3d_api.timeline;
-  let current = null;
+  const api: TimelineAPI = window.__gosx_scene3d_api.timeline;
+  let current: Playback | null = null;
   return { api, window, context, writes, frames, listeners,
-    play(spec = fixture, apply = commands => writes.push(plain(commands))) {
+    play(spec = fixture, apply: PlayOptions['apply'] = commands => writes.push(plain(commands))) {
       current = api.play(spec, { alive: () => alive, apply, replace: () => current?.cancel('replaced') });
       return current;
     },
@@ -74,14 +101,14 @@ test('playback shares the scheduler, pauses, seeks, completes and stops scheduli
   const before = player.timeSeconds;
   r.frame(5000); assert.equal(player.timeSeconds, before);
   player.seek(0.55); r.frame();
-  assert.equal(r.writes.at(-1)[0].data.scaleX, 1.1);
+  assert.equal(r.writes.at(-1)![0].data.scaleX, 1.1);
   player.seek(0.05); r.frame();
-  assert.equal(r.writes.at(-1)[0].data.y, 0.5625);
+  assert.equal(r.writes.at(-1)![0].data.y, 0.5625);
   player.resume();
   for (let i = 0; i < 50; i++) { r.frame(); await Promise.resolve(); }
   assert.deepEqual(plain(await player.finished), { finished: true });
   assert.equal(r.frames.size, 0);
-  assert.equal(r.writes.at(-1)[0].data.y, 0);
+  assert.equal(r.writes.at(-1)![0].data.y, 0);
   assert.equal(r.listeners.size, 1); // The shared motion core owns the remaining listener.
 });
 
@@ -91,8 +118,8 @@ test('reduced motion settles final values at mount and when the preference chang
     if (!initiallyReduced) { r.frame(); r.frame(); r.reduce(); }
     r.frame();
     assert.deepEqual(plain(await player.finished), { finished: true });
-    assert.equal(r.writes.at(-1)[0].data.scaleX, 1);
-    assert.equal(r.writes.at(-1)[1].data.y, 2);
+    assert.equal(r.writes.at(-1)![0].data.scaleX, 1);
+    assert.equal(r.writes.at(-1)![1].data.y, 2);
     assert.equal(r.frames.size, 0);
   }
 });
@@ -124,7 +151,7 @@ test('invalid replacement is atomic and prepared playback owns its inputs', asyn
   assert.throws(() => player.seek(1));
   player.finish(); r.frame();
   assert.deepEqual(plain(await player.finished), { finished: true });
-  assert.equal(r.writes.at(-1)[0].data.y, 0);
+  assert.equal(r.writes.at(-1)![0].data.y, 0);
 });
 
 test('application failures reject finished and release scheduler work', async () => {
@@ -138,22 +165,22 @@ test('public bridge resolves a mounted timeline without applying command payload
   const r = runtime();
   vm.runInContext(ts.transpileModule(read('../runtime/scene3d/command-runtime.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
   const result = { finished: Promise.resolve() };
-  const handle = { __gosxScene3DCommandReady: true, applyCommands() { assert.fail('timeline dispatch is separate'); }, playTimeline(spec) { assert.equal(spec, fixture); return result; } };
+  const handle = { __gosxScene3DCommandReady: true, applyCommands() { assert.fail('timeline dispatch is separate'); }, playTimeline(spec: TimelinePlan) { assert.equal(spec, fixture); return result; } };
   assert.equal(await r.window.__gosx_scene3d_command_bridge.playTimeline(handle, fixture), result);
 });
 
 test('public playback shares a versioned request, preserves CSP policy and retries failed loads', async () => {
-  const r = runtime(), scripts = [], api = r.window.__gosx_scene3d_api;
+  const r = runtime(), scripts: FakeScript[] = [], api = r.window.__gosx_scene3d_api;
   delete api.timeline;
-  const handle = { __gosxScene3DCommandReady: true, applyCommands() {}, setCamera() {}, dispose() {} };
+  const handle: StubHandle = { __gosxScene3DCommandReady: true, applyCommands() {}, setCamera() {}, dispose() {} };
   const mount = { __gosxScene3DHandle: handle, __gosxScene3DState: { camera: {} }, isConnected: true };
   Object.assign(r.context.document, {
     querySelector: () => ({ dataset: { gosxScene3dTimelineUrl: '/runtime/timeline.hash.js?v=1' }, nonce: 'current-page' }),
-    createElement: () => ({ setAttribute(name, value) {
-      this[({ crossorigin: 'crossOrigin', referrerpolicy: 'referrerPolicy' })[name] || name] = value;
-    } }), head: { appendChild: script => scripts.push(script) },
+    createElement: () => ({ setAttribute(this: Record<string, string>, name: string, value: string) {
+      this[({ crossorigin: 'crossOrigin', referrerpolicy: 'referrerPolicy' } as Record<string, string>)[name] || name] = value;
+    } }), head: { appendChild: (script: FakeScript) => scripts.push(script) },
   });
-  const play = () => r.window.__gosx_scene3d_command_bridge.playTimeline(mount, fixture);
+  const play = (): Promise<Playback> => r.window.__gosx_scene3d_command_bridge.playTimeline(mount, fixture);
   const first = assert.rejects(play(), /failed to load/), second = assert.rejects(play(), /failed to load/);
   assert.equal(scripts.length, 1);
   assert.equal(scripts[0].src, '/runtime/timeline.hash.js?v=1');
@@ -181,7 +208,7 @@ test('public playback cannot fetch an unadvertised timeline', async () => {
 
 test('shared render bundles receive node bindings and release the camera after settling', async () => {
   for (const withTracks of [false, true]) {
-    const r = runtime(), state = {}, poses = [], handle = {};
+    const r = runtime(), state: MotionState = {}, poses: TimelineCommand[][] = [], handle = {};
     if (withTracks) vm.runInContext(ts.transpileModule(read('../runtime/motion/track.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
     for (const name of ['mount-controls.ts', 'controls-runtime.ts']) {
       vm.runInContext(ts.transpileModule(read('../runtime/scene3d/' + name), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
@@ -189,8 +216,8 @@ test('shared render bundles receive node bindings and release the camera after s
     const playback = r.api.playMounted(fixture, state, handle, (_state, commands) => poses.push(plain(commands)), null, () => {}, () => {}, () => true);
     playback.pause(); playback.seek(0.1); r.frame();
     const bundle = { camera: { y: 4, z: 6 }, meshObjects: [{ id: 'piece', y: 1, x: 2 }] };
-    const cameras = [];
-    r.context.applyMotionBindingsToRuntimeBundle(bundle, state, { applyCamera: camera => cameras.push({ ...camera }) });
+    const cameras: object[] = [];
+    r.context.applyMotionBindingsToRuntimeBundle(bundle, state, { applyCamera: (camera: object) => cameras.push({ ...camera }) });
     assert.equal(bundle.meshObjects[0].y, 0.25);
     assert.equal(bundle.meshObjects[0].x, 2);
     assert.equal(bundle.camera.y, 3.5);
@@ -201,22 +228,22 @@ test('shared render bundles receive node bindings and release the camera after s
     assert.equal(next.camera.y, 8, 'camera must be free for user control after completion');
     assert.equal(next.meshObjects[0].y, 0, 'settled pose must survive the shared runtime frame');
     r.api.clear(state, handle, [{ kind: 6 }]);
-    assert.equal(state._gosxMotionRuntimeBindings.size, 1, 'particle updates preserve settled transforms');
+    assert.equal(state._gosxMotionRuntimeBindings!.size, 1, 'particle updates preserve settled transforms');
     r.api.clear(state, handle, [{ kind: 2 }]);
-    assert.equal(state._gosxMotionRuntimeBindings.size, 0, 'authoritative transforms supersede presentation');
+    assert.equal(state._gosxMotionRuntimeBindings!.size, 0, 'authoritative transforms supersede presentation');
   }
 });
 
 test('demand-loaded adapters cancel paused playback on disposal and restore host methods', async () => {
   const r = runtime(), state = { camera: { y: 4 } };
-  let alive = true, observerCallback, disconnected = false;
+  let alive = true, observerCallback!: () => void, disconnected = false;
   r.context.MutationObserver = class {
-    constructor(callback) { observerCallback = callback; }
+    constructor(callback: () => void) { observerCallback = callback; }
     observe() {}
     disconnect() { disconnected = true; }
   };
   const mount = { __gosxScene3DState: state, isConnected: true };
-  const apply = commands => r.writes.push(plain(commands));
+  const apply = (commands: TimelineCommand[]) => r.writes.push(plain(commands));
   const dispose = () => { alive = false; };
   const handle = { applyCommands: apply, dispose, setCamera() {} };
   const playback = r.api.attach(fixture, mount, handle, () => alive);
@@ -231,7 +258,7 @@ test('demand-loaded adapters cancel paused playback on disposal and restore host
 
 test('shared hooks run in explicit order and install one adapter and observer', () => {
   for (const order of [[20, 10], [10, 20]]) {
-    const r = runtime(), calls = [];
+    const r = runtime(), calls: (string | number)[] = [];
     let observers = 0, disconnected = 0;
     r.context.MutationObserver = class {
       constructor() { observers++; }
@@ -239,8 +266,8 @@ test('shared hooks run in explicit order and install one adapter and observer', 
       disconnect() { disconnected++; }
     };
     const mount = { isConnected: true };
-    const apply = function(commands) { assert.equal(this, handle); calls.push('apply'); return commands; };
-    const dispose = function() { assert.equal(this, handle); calls.push('dispose'); };
+    const apply = function(this: object, commands: object[]) { assert.equal(this, handle); calls.push('apply'); return commands; };
+    const dispose = function(this: object) { assert.equal(this, handle); calls.push('dispose'); };
     const handle = { applyCommands: apply, dispose };
     const add = r.window.__gosx_scene3d_api.addCommandHook;
     let adapter, teardown, presentation;
@@ -267,7 +294,7 @@ test('shared hooks run in explicit order and install one adapter and observer', 
 });
 
 test('one failed cleanup still disposes every shared hook and the host', () => {
-  const r = runtime(), calls = [], mount = { isConnected: true };
+  const r = runtime(), calls: string[] = [], mount = { isConnected: true };
   const apply = () => {}, dispose = () => calls.push('host');
   const handle = { applyCommands: apply, dispose };
   const add = r.window.__gosx_scene3d_api.addCommandHook;

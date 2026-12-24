@@ -19,11 +19,29 @@ function loadSection(start: string, end: string, globals: Record<string, unknown
   return context;
 }
 
+type PassCall = [name: string, first?: object | number, group?: object, offsets?: ArrayLike<number>];
+interface PassDescriptor { colorAttachments: { view: object }[] }
+interface RecordingPass {
+  setPipeline(...args: [pipeline: object]): void;
+  draw(...args: [vertexCount: number]): void;
+  end(): void;
+  setBindGroup?(...args: [slot: number, group: object, offsets: Uint32Array]): void;
+}
+interface FrameEncoder { beginRenderPass(desc: PassDescriptor): RecordingPass; finish(): PassCall[] }
+interface PipelineGuard {
+  pending: number; framePipelinesReady: boolean;
+  canvasView?: object; canvasContext?: { getCurrentTexture(): { createView(): object } };
+}
+
+// What the pipeline choice reads from a draw and its material.
+interface DrawMaterial { detail?: boolean; selena?: boolean }
+interface DrawObject { directVertices?: boolean; negative?: boolean; depthWrite?: boolean; skin?: object }
+
 function encoderFixture() {
-  const calls: unknown[][] = [];
-  const pass = { setPipeline(...args: unknown[]) { calls.push(["pipeline", ...args]); }, draw(...args: unknown[]) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
-  const encoder = { beginRenderPass() { return pass; }, finish() { return calls; } };
-  const guard = { pending: 0, framePipelinesReady: false };
+  const calls: PassCall[] = [];
+  const pass: RecordingPass = { setPipeline(...args) { calls.push(["pipeline", ...args]); }, draw(...args) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
+  const encoder: FrameEncoder = { beginRenderPass() { return pass; }, finish() { return calls; } };
+  const guard: PipelineGuard = { pending: 0, framePipelinesReady: false };
   return { calls, pass, encoder, guard };
 }
 
@@ -49,9 +67,9 @@ test("pipeline preparation hits across orbit and resize and invalidates material
   const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
     getSelenaPipeline: () => null,
     getObjectSelenaPipeline: () => null, getPBRPipeline: () => { pbrCalls++; return {}; }, getShadowPipeline: () => ({}),
-    pbrVariant: (_ps, _gr, _dev, material) => Boolean(material && material.detail),
+    pbrVariant: (_ps: unknown, _gr: unknown, _dev: unknown, material?: DrawMaterial) => Boolean(material && material.detail),
     sceneAffineDeterminant: () => 1, sceneWebGPUObjectReflected: () => false,
-    sceneTransmissionDepthWrite: (_object, _material, depth) => depth, sceneOverlayDepthState: (_object: any, depth: any) => depth, scenePBRObjectBlendPass: () => "opaque",
+    sceneTransmissionDepthWrite: (_object: unknown, _material: unknown, depth: boolean) => depth, sceneOverlayDepthState: (_object: unknown, depth: boolean) => depth, scenePBRObjectBlendPass: () => "opaque",
     webGPUObjectIsSkinned: () => false, pipelineGuard: { pending: 0 },
   });
   const s = { initialPipelinesPrepared: false, preparedPipelineKey: "", pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false }, gpuRes: {}, meshState: {}, telemetryState: {} }, device = {};
@@ -78,7 +96,7 @@ test("glass gets the shader that reads the scene behind it", () => {
 test("deferred canvas replay preserves optional methods and snapshots dynamic offsets", () => {
   const h = encoderFixture(), sentinel = {}, view = {}, offsets = new Uint32Array([16]);
   h.pass.setBindGroup = (...args) => h.calls.push(["group", ...args]);
-  let acquired = 0, descriptor;
+  let acquired = 0, descriptor!: PassDescriptor;
   h.encoder.beginRenderPass = desc => { descriptor = desc; return h.pass; };
   h.guard.canvasView = sentinel;
   h.guard.canvasContext = { getCurrentTexture: () => { acquired++; return { createView: () => view }; } };
@@ -93,7 +111,7 @@ test("deferred canvas replay preserves optional methods and snapshots dynamic of
   assert.equal(acquired, 0); assert.equal(h.calls.length, 0);
   encoder.finish();
   assert.equal(acquired, 1); assert.equal(descriptor.colorAttachments[0].view, view);
-  assert.equal(h.calls[0][3][0], 16);
+  assert.equal(h.calls[0][3]![0], 16);
   assert.deepEqual(h.calls.slice(1), [["draw", 3], ["end"]]);
 });
 
@@ -102,18 +120,18 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
   const pipeState = { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false }, gpuRes = {}, device = {}, getSelenaPipeline = () => null;
   const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
     getSelenaPipeline,
-    getObjectSelenaPipeline: (_getSelena, _object, material) => material.selena ? {} : null,
-    getPBRPipeline: (_ps, _dev, ...args) => calls.push(["pbr", ...args]), getShadowPipeline: (...args) => calls.push(["shadow", ...args]),
-    pbrVariant: (_ps, _gr, _dev, material) => Boolean(material && material.detail),
-    sceneWebGPUObjectReflected: object => !!object.directVertices && object.negative,
-    sceneTransmissionDepthWrite: (object, _material, depth) => object.depthWrite ?? depth, sceneOverlayDepthState: (_object: any, depth: any) => depth, scenePBRObjectBlendPass: () => "alpha",
-    webGPUObjectIsSkinned: object => !!object.skin,
+    getObjectSelenaPipeline: (_getSelena: unknown, _object: unknown, material: DrawMaterial) => material.selena ? {} : null,
+    getPBRPipeline: (_ps: unknown, _dev: unknown, ...args: unknown[]) => calls.push(["pbr", ...args]), getShadowPipeline: (...args: unknown[]) => calls.push(["shadow", ...args]),
+    pbrVariant: (_ps: unknown, _gr: unknown, _dev: unknown, material?: DrawMaterial) => Boolean(material && material.detail),
+    sceneWebGPUObjectReflected: (object: DrawObject) => !!object.directVertices && object.negative,
+    sceneTransmissionDepthWrite: (object: DrawObject, _material: unknown, depth: boolean) => object.depthWrite ?? depth, sceneOverlayDepthState: (_object: unknown, depth: boolean) => depth, scenePBRObjectBlendPass: () => "alpha",
+    webGPUObjectIsSkinned: (object: DrawObject) => !!object.skin,
     ensureElioSkinPipeline: () => calls.push(["skin"]), ensureComputedMorphPipeline: () => calls.push(["morph"]),
-    instancedMeshMaterial: (mesh, materials) => materials[mesh.materialIndex], scenePBRObjectRenderPass: () => "alpha",
-    getPBRInstancedPipeline: (_ps, _dev, ...args) => calls.push(["instanced", ...args]), getPBRInstancedCullPipeline: (_ps, _dev, ...args) => calls.push(["cull", ...args]),
+    instancedMeshMaterial: (mesh: { materialIndex: number }, materials: DrawMaterial[]) => materials[mesh.materialIndex], scenePBRObjectRenderPass: () => "alpha",
+    getPBRInstancedPipeline: (_ps: unknown, _dev: unknown, ...args: unknown[]) => calls.push(["instanced", ...args]), getPBRInstancedCullPipeline: (_ps: unknown, _dev: unknown, ...args: unknown[]) => calls.push(["cull", ...args]),
     getShadowInstancedPipeline: () => calls.push(["shadow-instanced"]), pipelineGuard: { pending: 0 },
     wgpuInstancedAuthoredPipeline: () => null,
-    wgpuShadowCaster: light => !!light.castShadow,
+    wgpuShadowCaster: (light: { castShadow?: boolean }) => !!light.castShadow,
   });
   const s = { initialPipelinesPrepared: false, preparedPipelineKey: "", pipeState, gpuRes, meshState: {}, telemetryState: {} };
   const bundle = { materials: [{}, { selena: true }], lights: [{ castShadow: true }], instancedMeshes: [{ materialIndex: 0, cull: true, depthWrite: true }] };
@@ -135,41 +153,51 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
   assert.ok(calls.length > first, "instanced variant changes invalidate preparation at the same mesh count");
 });
 
+// The compile calls of the fake device. The test gives them stand-ins.
+interface CompilingDevice {
+  createComputePipeline(desc: object): object; createComputePipelineAsync?(desc: object): Promise<object>;
+  createRenderPipeline(desc: object): object; createRenderPipelineAsync?(desc: object): Promise<object>;
+}
+
 test("fake async pipeline compilation settles and rejects in a microtask", async () => {
   const { makeFakeGPUDevice, makeFakeGPUDeviceForPoints } = require("./runtime-test-harness.ts");
-  const fake = makeFakeGPUDevice();
+  const fake: { device: CompilingDevice } = makeFakeGPUDevice();
   let compiled = false;
   fake.device.createComputePipeline = () => { compiled = true; return {}; };
-  const pending = fake.device.createComputePipelineAsync({});
+  const pending = fake.device.createComputePipelineAsync!({});
   assert.ok(pending instanceof Promise); assert.equal(compiled, false);
   await pending; assert.equal(compiled, true);
   fake.device.createComputePipeline = () => { throw new Error("invalid compute"); };
-  await assert.rejects(fake.device.createComputePipelineAsync({}), /invalid compute/);
-  const points = makeFakeGPUDeviceForPoints();
+  await assert.rejects(fake.device.createComputePipelineAsync!({}), /invalid compute/);
+  const points: { device: CompilingDevice } = makeFakeGPUDeviceForPoints();
   points.device.createRenderPipeline = () => { throw new Error("invalid render"); };
-  await assert.rejects(points.device.createRenderPipelineAsync({ label: "gosx-pbr-opaque" }), /invalid render/);
+  await assert.rejects(points.device.createRenderPipelineAsync!({ label: "gosx-pbr-opaque" }), /invalid render/);
 });
+
+type SkinStream = "positions" | "joints" | "weights" | "normals" | "tangents";
+interface SkinVertices extends Record<SkinStream, Float32Array> { count: number; _gosxWGPUElioSkinVertexData?: object }
+interface TrackedBuffer { size: number; destroyed: boolean; destroy(): void }
 
 test("the skin input buffer is exactly the packed size, so a player whose gear shrinks does not read his normals from the wrong region", () => {
   // The skin kernel takes its vertex count from arrayLength(&verts) and puts the
   // normal and tangent regions at count and 2 * count; the draw reads them at the
   // padded count it packed. A buffer left larger after the count shrank (gear
   // taken off in a substitution) made the two disagree: flat, blocky shading.
-  const written = [];
-  const tracked = new Set();
+  const written: number[][] = [];
+  const tracked = new Set<TrackedBuffer>();
   const meshState = { pointsEntryGPUBuffers: tracked };
-  const stream = (count, tuple) => new Float32Array(count * tuple);
-  const vertices = (count) => ({ count, positions: stream(count, 3), joints: stream(count, 4), weights: stream(count, 4), normals: stream(count, 3), tangents: stream(count, 4) });
+  const stream = (count: number, tuple: number) => new Float32Array(count * tuple);
+  const vertices = (count: number): SkinVertices => ({ count, positions: stream(count, 3), joints: stream(count, 4), weights: stream(count, 4), normals: stream(count, 3), tangents: stream(count, 4) });
   const api = loadSection("  function webGPUElioSkinVertexBuffer", "  function webGPUElioEnsureOutputBuffer", {
     GPUBufferUsage: { STORAGE: 1, COPY_DST: 2 },
-    webGPUDirectAttribute: (obj, key) => obj.vertices[key],
-    webGPUDefaultAttributeData: (_state, obj, key) => obj.vertices[key],
+    webGPUDirectAttribute: (obj: { vertices: SkinVertices }, key: SkinStream) => obj.vertices[key],
+    webGPUDefaultAttributeData: (_state: unknown, obj: { vertices: SkinVertices }, key: SkinStream) => obj.vertices[key],
     wgpuSameItems: (a: unknown[], b: unknown[]) => a.length === b.length && a.every((item, i) => item === b[i]),
-    wgpuPackElioSkinVertices: (_key, _count, padded) => new Uint8Array(padded * 72),
-    wgpuTrackedBufferSize: (buffer) => buffer.size,
-    wgpuCreateTrackedBuffer: (state, _device, _usage, size) => { const buffer = { size, destroyed: false, destroy() { this.destroyed = true; } }; state.pointsEntryGPUBuffers.add(buffer); return buffer; },
+    wgpuPackElioSkinVertices: (_key: unknown, _count: unknown, padded: number) => new Uint8Array(padded * 72),
+    wgpuTrackedBufferSize: (buffer: TrackedBuffer) => buffer.size,
+    wgpuCreateTrackedBuffer: (state: typeof meshState, _device: unknown, _usage: unknown, size: number) => { const buffer = { size, destroyed: false, destroy() { this.destroyed = true; } }; state.pointsEntryGPUBuffers.add(buffer); return buffer; },
   });
-  const device = { queue: { writeBuffer: (buffer, _at, bytes) => written.push([buffer.size, bytes.byteLength]) } };
+  const device = { queue: { writeBuffer: (buffer: TrackedBuffer, _at: number, bytes: Uint8Array) => written.push([buffer.size, bytes.byteLength]) } };
   const object = { vertices: vertices(100) };
   const first = api.webGPUElioSkinVertexBuffer(meshState, device, object, 100, 128, 5);
   assert.equal(first.size, 128 * 72);

@@ -4,14 +4,22 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { freshFeatureBundleSource, createBoardWebGPUHarness, flushAsyncWork, makeFakeGPUDevice, deviceCallSnapshot, deviceCallDelta } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
-function loaderHarness(width, height, configure) {
-  const images = [];
-  const win = { __gosx_scene3d_api: {}, navigator: {}, console,
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakeGPUState = import("./runtime-test-harness.ts").FakeGPUState;
+type FakeGPUTexture = import("./runtime-test-harness.ts").FakeGPUTexture;
+type DeviceCallCounts = import("./runtime-test-harness.ts").DeviceCallCounts;
+interface ImageRecord { pending: boolean; loaded: boolean; failed: boolean; texture: FakeGPUTexture }
+interface ImageSize { width: number; height: number }
+type ScopeError = { message: string } | null;
+
+function loaderHarness(width: number, height: number, configure?: (device: FakeGPUDevice, state: FakeGPUState) => void) {
+  const images: (ImageSize & { onload?(): void })[] = [];
+  const win: import("node:vm").Context = { __gosx_scene3d_api: {}, navigator: {}, console,
     __gosx_scene3d_webgpu_probe: () => ({ adapter: false, device: null, ready: true }),
     GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
-    Image: class { constructor() { this.width = width; this.height = height; images.push(this); } set src(value) { this.url = value; } },
-    createImageBitmap: image => Promise.resolve({ width: image.width, height: image.height, close() {} }),
+    Image: class { declare width: number; declare height: number; declare url: string; constructor() { this.width = width; this.height = height; images.push(this); } set src(value: string) { this.url = value; } },
+    createImageBitmap: (image: ImageSize) => Promise.resolve({ width: image.width, height: image.height, close() {} }),
   };
   win.window = win; win.globalThis = win;
   const context = vm.createContext(win);
@@ -19,7 +27,7 @@ function loaderHarness(width, height, configure) {
   vm.runInContext(source.slice(0, end) + "window.textureLoader = wgpuLoadTexture;\n" + source.slice(end), context);
   const fake = makeFakeGPUDevice({});
   const create = fake.device.createTexture.bind(fake.device);
-  const views = [];
+  const views: { texture: FakeGPUTexture; descriptor?: GPUTextureViewDescriptor }[] = [];
   fake.device.createTexture = desc => {
     if (desc.size[0] === 0 || desc.size[1] === 0) throw new TypeError("invalid image dimensions");
     const texture = create(desc), original = texture.createView.bind(texture);
@@ -28,9 +36,9 @@ function loaderHarness(width, height, configure) {
   };
   if (configure) configure(fake.device, fake.state);
   const cache = vm.runInContext("new Map()", context);
-  async function load(uri, colorSpace = "srgb", device = fake.device, textureCache = cache) {
-    const record = win.textureLoader(device, uri, textureCache, { uri, colorSpace, role: "base-color", view: "2d" });
-    images.at(-1).onload();
+  async function load(uri: string, colorSpace = "srgb", device = fake.device, textureCache = cache) {
+    const record: ImageRecord = win.textureLoader(device, uri, textureCache, { uri, colorSpace, role: "base-color", view: "2d" });
+    images.at(-1)!.onload!();
     for (let i = 0; i < 12; i++) await Promise.resolve();
     return record;
   }
@@ -51,7 +59,7 @@ for (const [width, height] of [[0, 0], [0, 8], [8, 0]]) {
 }
 
 test("WebGPU mip validation failures retain the placeholder and invalidate the pipeline cache", async () => {
-  const trace = [];
+  const trace: string[] = [];
   let failed = false;
   const h = loaderHarness(8, 4, device => {
     device.pushErrorScope = filter => trace.push("push:" + filter);
@@ -63,8 +71,8 @@ test("WebGPU mip validation failures retain the placeholder and invalidate the p
     };
   });
   let closed = 0;
-  h.win.ImageBitmap = class { constructor(image) { this.width = image.width; this.height = image.height; } close() { closed++; } };
-  h.win.createImageBitmap = image => Promise.resolve(new h.win.ImageBitmap(image));
+  h.win.ImageBitmap = class { declare width: number; declare height: number; constructor(image: ImageSize) { this.width = image.width; this.height = image.height; } close() { closed++; } };
+  h.win.createImageBitmap = (image: ImageSize) => Promise.resolve(new h.win.ImageBitmap(image));
   const record = await h.load("/bad-validation.png");
   await flushAsyncWork();
   assert.deepEqual(trace, ["push:validation", "pop"]);
@@ -80,12 +88,12 @@ test("WebGPU mip validation failures retain the placeholder and invalidate the p
 });
 
 test("WebGPU overlapping image loads close scopes immediately and await their own validation", async () => {
-  const trace = [], settle = [];
+  const trace: string[] = [], settle: ((error: ScopeError) => void)[] = [];
   const h = loaderHarness(8, 4, device => {
     device.pushErrorScope = filter => trace.push("push:" + filter);
     device.popErrorScope = () => {
       trace.push("pop");
-      return new Promise(resolve => settle.push(resolve));
+      return new Promise<ScopeError>(resolve => settle.push(resolve));
     };
   });
   const first = await h.load("/first.png"), second = await h.load("/second.png");
@@ -113,15 +121,15 @@ test("WebGPU equirect reflections use explicit LOD and upload the loaded map's m
   assert.match(source, /textureSampleLevel\(envMapTex, envMapSampler, envEquirectUV\(Rr\), roughness \* maxLod\)/);
   assert.doesNotMatch(source, /textureSample\(envMapTex,/);
   const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device, state, env) {
-    env.context.Image = class { constructor() { this.width = 8; this.height = 4; } set src(value) { Promise.resolve().then(() => this.onload()); } };
+    env.context.Image = class { declare width: number; declare height: number; declare onload: () => void; constructor() { this.width = 8; this.height = 4; } set src(value: string) { Promise.resolve().then(() => this.onload()); } };
   } });
   try {
     const api = h.env.context.__gosx_scene3d_api;
     const object = api.normalizeSceneObject({ id: "reflection", kind: "sphere", color: "#ffffff", metalness: 1 }, 0, null);
     const bundle = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 0, z: 5, fov: 60 }, [object], [], [], [], [], { envMap: "/env.png" }, 0, [], [], [], [], [], 0, false);
     for (let frame = 0; frame < 3; frame++) { h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: frame * 16, active: true }); await flushAsyncWork(); }
-    const uploaded = () => h.fake.state.writeBufferCalls.filter(w => w.data.byteLength === 80).at(-1).data;
-    assert.equal(new Uint32Array(uploaded().buffer)[16], 1);
+    const uploaded = () => h.fake.state.writeBufferCalls.filter(w => w.data.byteLength === 80).at(-1)!.data;
+    assert.equal(new Uint32Array(uploaded().buffer!)[16], 1);
     assert.equal(uploaded()[17], 3);
     bundle.environment.envMap = "";
     h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 48, active: true }); await flushAsyncWork();
@@ -130,7 +138,7 @@ test("WebGPU equirect reflections use explicit LOD and upload the loaded map's m
 });
 for (const [width, height] of [[256, 128], [13, 5], [1, 16], [1, 1]]) {
   test(`WebGPU image ${width}x${height} generates its full mip chain once`, async () => {
-    const h = loaderHarness(width, height), before = deviceCallSnapshot(h.fake);
+    const h = loaderHarness(width, height), before: DeviceCallCounts & Record<string, number> = deviceCallSnapshot(h.fake);
     const record = await h.load("/checker.png");
     const count = Math.floor(Math.log2(Math.max(width, height))) + 1;
     const cost = deviceCallDelta(before, deviceCallSnapshot(h.fake));
@@ -142,7 +150,7 @@ for (const [width, height] of [[256, 128], [13, 5], [1, 16], [1, 1]]) {
     assert.equal(cost.renderPipelines, count > 1 ? 1 : 0);
     assert.equal(h.fake.state.copyExternalCalls.length, 1);
     assert.equal(cost.writeBufferBytes, 0);
-    const sources = h.views.filter(v => v.descriptor?.mipLevelCount === 1 && v.descriptor.baseMipLevel < count - 1);
+    const sources = h.views.filter(v => v.descriptor?.mipLevelCount === 1 && v.descriptor.baseMipLevel! < count - 1);
     assert.ok(sources.length >= count - 1);
     for (let frame = 0; frame < 5; frame++) assert.equal(h.win.textureLoader(h.fake.device, "/checker.png", h.cache,
       { uri: "/checker.png", colorSpace: "srgb", role: "base-color", view: "2d" }), record);
@@ -157,7 +165,7 @@ test("WebGPU mip pipelines cache per device and format across image textures", a
   assert.equal(h.fake.state.renderPipelines.length, 1);
   await h.load("/linear.png", "linear");
   assert.equal(h.fake.state.renderPipelines.length, 2);
-  assert.deepEqual(h.fake.state.renderPipelines.map(p => p.desc.fragment.targets[0].format), ["rgba8unorm-srgb", "rgba8unorm"]);
+  assert.deepEqual(h.fake.state.renderPipelines.map(p => p.desc.fragment!.targets[0].format), ["rgba8unorm-srgb", "rgba8unorm"]);
   assert.equal(h.fake.state.renderPasses.length, 9);
 });
 test("WebGPU mip generation failure keeps the placeholder and reports the image failed", async () => {

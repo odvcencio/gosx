@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { inflateSync } = require('node:zlib');
 const { buildTexturedGLB, textureColorCounts } = require('./testdata/textured-glb-fixture.cts');
 
-function decodeFixture(white) {
+function decodeFixture(white: boolean) {
   const glb = buildTexturedGLB({ white });
   assert.equal(glb.readUInt32LE(0), 0x46546c67);
   assert.equal(glb.readUInt32LE(4), 2);
@@ -27,7 +27,7 @@ function decodeFixture(white) {
   const primitive = doc.meshes[0].primitives[0];
   assert.deepEqual(primitive.attributes, { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 });
   assert.equal(doc.accessors[primitive.indices].count, 6);
-  assert.deepEqual(doc.accessors.slice(0, 3).map((a) => [a.count, a.type]),
+  assert.deepEqual(doc.accessors.slice(0, 3).map((a: { count: number; type: string }) => [a.count, a.type]),
     [[4, 'VEC3'], [4, 'VEC3'], [4, 'VEC2']]);
   assert.deepEqual(doc.materials, [{ pbrMetallicRoughness: {
     baseColorFactor: [1, 1, 1, 1], baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1,
