@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"m31labs.dev/gosx/internal/fileroutes"
 )
 
 // DirConfigureFunc applies request-scoped subtree configuration before a file
@@ -192,7 +194,7 @@ func resolveDirModules(registry *DirModuleRegistry, root string, dir string) []D
 		return nil
 	}
 	modules := []DirModule{}
-	for _, current := range parentFileRouteDirs(dir) {
+	for _, current := range fileroutes.ParentDirs(dir) {
 		module, ok := lookupDirModule(registry, root, current)
 		if !ok {
 			continue
@@ -236,7 +238,7 @@ func lookupDirModule(registry *DirModuleRegistry, root string, dir string) (DirM
 
 func dirModuleCandidates(root string, dir string) []string {
 	root = strings.TrimSpace(root)
-	dir = normalizeFileRouteDir(dir)
+	dir = fileroutes.NormalizeDir(dir)
 
 	candidates := []string{}
 	if dir != "" {
@@ -259,7 +261,7 @@ func dirModuleCandidates(root string, dir string) []string {
 			}
 		}
 	}
-	return appendUniqueStrings(nil, candidates...)
+	return fileroutes.AppendUnique(nil, candidates...)
 }
 
 func normalizeDirModuleSource(source string) string {

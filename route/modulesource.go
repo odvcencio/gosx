@@ -4,6 +4,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"m31labs.dev/gosx/internal/fileroutes"
 )
 
 func normalizeRouteModuleSource(source string) string {
@@ -47,7 +49,7 @@ func fileModuleLookupKeys(source string) []string {
 	if rel, ok := appRelativeRouteModuleSource(source); ok && rel != "" {
 		keys = append(keys, rel, path.Join("app", rel))
 	}
-	return appendUniqueStrings(nil, keys...)
+	return fileroutes.AppendUnique(nil, keys...)
 }
 
 func dirModuleLookupKeys(source string) []string {
@@ -63,7 +65,7 @@ func dirModuleLookupKeys(source string) []string {
 			keys = append(keys, rel, path.Join("app", rel))
 		}
 	}
-	return appendUniqueStrings(nil, keys...)
+	return fileroutes.AppendUnique(nil, keys...)
 }
 
 func moduleLookupKeySet(keys []string) map[string]struct{} {

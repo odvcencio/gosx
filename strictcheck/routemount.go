@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"m31labs.dev/gosx/internal/fileroutes"
 	"m31labs.dev/gosx/ir"
-	"m31labs.dev/gosx/route"
 )
 
 // validateRouteMountContract is strictcheck's whole-tree page-mount
@@ -101,7 +101,7 @@ func hasUnrenderedMainTemplate(dir, root string) bool {
 
 // isRoutablePageFileName reports whether path's base name is one the file
 // router treats as a standalone page ("page.gsx"/"index.gsx" and their
-// ".html" sibling extension -- see route/filesystem.go's routeFileKind).
+// ".html" sibling extension -- see internal/fileroutes/scan.go's fileKind).
 // "layout.gsx", "not-found.gsx", and "error.gsx" are structural, not
 // routes of their own, so they are out of scope for "is this reachable".
 func isRoutablePageFileName(path string) bool {
@@ -109,12 +109,12 @@ func isRoutablePageFileName(path string) bool {
 	return name == "page" || name == "index"
 }
 
-// mountedPageSet resolves every mount root through route.ScanDir -- the
-// framework's own file-route discovery, so this can never drift from what
-// AddDir would actually mount -- and returns the set of every page source
-// path (including special pages) it discovers, clean-path-normalized. A
-// root route.ScanDir itself fails to read is skipped, not fatal to the
-// whole set.
+// mountedPageSet resolves every mount root through the scanner behind
+// route.ScanDir -- the framework's own file-route discovery, so this can
+// never drift from what AddDir would actually mount -- and returns the set
+// of every page source path (including special pages) it discovers,
+// clean-path-normalized. A root the scanner itself fails to read is
+// skipped, not fatal to the whole set.
 func mountedPageSet(mountRoots []string) map[string]bool {
 	mounted := make(map[string]bool)
 	add := func(path string) {
@@ -123,7 +123,7 @@ func mountedPageSet(mountRoots []string) map[string]bool {
 		}
 	}
 	for _, mountRoot := range mountRoots {
-		routes, err := route.ScanDir(mountRoot)
+		routes, err := fileroutes.Scan(mountRoot)
 		if err != nil {
 			continue
 		}

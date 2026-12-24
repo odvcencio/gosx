@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"m31labs.dev/gosx/internal/fileroutes"
 	"m31labs.dev/gosx/ir"
-	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/transpile"
 )
 
@@ -108,7 +108,7 @@ func validateLayoutDataContract(root string, sources []string, opts Options) {
 		}
 		seenMounts[absMount] = true
 
-		routes, err := route.ScanDir(absMount)
+		routes, err := fileroutes.Scan(absMount)
 		if err != nil {
 			continue
 		}
@@ -204,9 +204,9 @@ func validateLayoutDataContract(root string, sources []string, opts Options) {
 	}
 }
 
-func layoutDataRenderContexts(routes route.FileRoutes) []layoutDataRenderContext {
+func layoutDataRenderContexts(routes fileroutes.Routes) []layoutDataRenderContext {
 	contexts := make(map[string]layoutDataRenderContext)
-	add := func(page route.FilePage, pattern, kind string, layouts []string) {
+	add := func(page fileroutes.Page, pattern, kind string, layouts []string) {
 		source, err := filepath.Abs(page.FilePath)
 		if err != nil {
 			return

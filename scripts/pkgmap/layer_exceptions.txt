@@ -8,8 +8,5 @@ engine/surface -> ir/golower
 ir -> island/aot
 physics/hubrunner -> hub
 physics/hubrunner -> sim
-strictcheck -> imagepipe
-strictcheck -> route
-strictcheck -> server
 telemetry -> server
 telemetry -> sim
