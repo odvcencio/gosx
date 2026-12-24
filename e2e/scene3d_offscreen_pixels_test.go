@@ -81,7 +81,8 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 			}
 
 			// shoot loads one page and returns its canvas before and after a resize.
-			shoot := func(extra map[string]any, wantOffscreen, wantFallback bool) (image.Image, image.Image) {
+			// complete, when set, tells whether the first picture shows everything.
+			shoot := func(extra map[string]any, wantOffscreen, wantFallback bool, complete func(image.Image) bool) (image.Image, image.Image) {
 				browser := renderUpgradeBrowser(t, backend, 320, 240, `window.__gosx_scene3d_render_truth = true;`)
 				browser.navigate(t, renderUpgradeServerWithAssets(t, root, page(extra), assets)+"/")
 				state := func() (got struct{ Ready, Backend, Offscreen, Fallback string }) {
@@ -101,34 +102,38 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 				if got.Backend != backend || (got.Offscreen == "worker") != wantOffscreen || (got.Fallback != "") != wantFallback {
 					t.Fatalf("state %+v; want backend=%s worker=%v fallback=%v console=%s", got, backend, wantOffscreen, wantFallback, browser.Console())
 				}
-				// The texture arrives after the first frame; wait for two equal shots.
-				settled := func() image.Image {
+				// The texture and the effects arrive after the first frame, so wait
+				// for two equal shots. On a slow machine a picture without its
+				// effects can also stand still that long: complete rules it out.
+				settled := func(complete func(image.Image) bool) image.Image {
 					var previous []byte
 					for until := time.Now().Add(30 * time.Second); ; {
 						time.Sleep(700 * time.Millisecond)
 						shot := browser.screenshotElement(t, "canvas")
-						if bytes.Equal(shot, previous) || time.Now().After(until) {
+						if late := time.Now().After(until); late || bytes.Equal(shot, previous) {
 							img, err := png.Decode(bytes.NewReader(shot))
 							if err != nil {
 								t.Fatal(err)
 							}
-							return img
+							if late || complete == nil || complete(img) {
+								return img
+							}
 						}
 						previous = shot
 					}
 				}
-				first := settled()
+				first := settled(complete)
 				var ignored bool
 				browser.eval(t, `(() => { const m = document.getElementById("offscreen"); m.style.width = "240px"; m.style.height = "180px"; return true; })()`, &ignored)
-				second := settled()
+				second := settled(nil)
 				if errs := browser.PageErrors(); len(errs) > 0 {
 					t.Fatalf("page errors: %v console=%s", errs, browser.Console())
 				}
 				return first, second
 			}
 
-			mainFirst, mainResized := shoot(nil, false, false)
-			workerFirst, workerResized := shoot(map[string]any{"offscreenWorker": true}, true, false)
+			mainFirst, mainResized := shoot(nil, false, false, nil)
+			workerFirst, workerResized := shoot(map[string]any{"offscreenWorker": true}, true, false, nil)
 			if stats := distinctColors(mainFirst); stats < 6 {
 				t.Fatalf("the reference picture has only %d colors", stats)
 			}
@@ -148,10 +153,12 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 
 			// A decal on the box needs the depth-effects chunk in the worker.
 			decals = true
-			decalFirst, _ := shoot(nil, false, false)
-			decalWorker, _ := shoot(map[string]any{"offscreenWorker": true}, true, false)
+			decalFirst, _ := shoot(nil, false, false, func(img image.Image) bool { return greenPixels(img) >= 200 })
+			decalWorker, _ := shoot(map[string]any{"offscreenWorker": true}, true, false, func(img image.Image) bool {
+				return differingPixels(decalFirst, img, 2) <= img.Bounds().Dx()*img.Bounds().Dy()/500
+			})
 			decals = false
-			if differingPixels(mainFirst, decalFirst, 8) < 500 {
+			if differingPixels(mainFirst, decalFirst, 8) < 500 || greenPixels(decalFirst) < 200 {
 				t.Fatal("the decal does not show on the page, so the comparison proves nothing")
 			}
 			changed := differingPixels(decalFirst, decalWorker, 2)
@@ -160,7 +167,7 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 				t.Errorf("decal: %d pixels differ between page and worker", changed)
 			}
 
-			shoot(map[string]any{"offscreenWorker": true, "offscreenWorkerURL": "/missing-worker.js"}, false, true)
+			shoot(map[string]any{"offscreenWorker": true, "offscreenWorkerURL": "/missing-worker.js"}, false, true, nil)
 		})
 	}
 }
@@ -176,4 +183,19 @@ func distinctColors(img image.Image) int {
 		}
 	}
 	return len(seen)
+}
+
+// greenPixels counts the pixels of the decal: nothing else in the scene is green.
+func greenPixels(img image.Image) int {
+	count := 0
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			if g>>8 > r>>8+40 && g>>8 > bl>>8+40 {
+				count++
+			}
+		}
+	}
+	return count
 }
