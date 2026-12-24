@@ -54,6 +54,8 @@
 
 ### Added
 
+- **Native desktop GPU (`render/gpu/native`):**
+  - A new module opens a window on Windows, macOS or Linux (X11) and gives `render/bundle` a GPU device in it, through Direct3D 12, Metal or Vulkan. It needs no C compiler. It refuses a software driver unless the caller allows one. Intel Macs are not supported yet. See `examples/native-webgpu`.
 - **The native renderer reports what it does not draw (`render/bundle`, `scene/preview`, `scene/capability`):**
   - `bundle.FrameStats.Unsupported` and `bundle.UnsupportedDiagnostics` name each part of a frame that the Go renderer skips, and each texture or environment map that it replaces with a placeholder. A post effect without a native pass, such as `taa`, `ssr` or `decals`, now gives `scene.native.post_effect_unsupported`. It used to vanish without a message.
   - `scene/preview` and `gosx scene` name every authored field that changes no pixel, for scenes, objects, materials, lights, water, environments, post effects and page settings. Splats, ribbons and deformable bodies count as dropped records, so a poster of a scene with one now fails its fidelity gate. `scene.preview.environment_fields_ignored` is now a warning.

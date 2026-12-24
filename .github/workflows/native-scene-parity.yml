@@ -1,0 +1,98 @@
+name: Native Scene3D parity
+
+# Opens the same typed scene in a native window and in Chrome, on Vulkan, Metal
+# and Direct3D 12, and compares the pictures. Hosted runners have no graphics
+# card: Linux and Windows render in software, and macOS uses the runner's
+# virtual GPU. Chrome renders the reference in software on all of them.
+# windows-scene-parity.yml covers a real Windows GPU.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-scene-parity.yml'
+      - 'scripts/test-native-scene-parity.sh'
+      - 'examples/native-webgpu/**'
+      - 'render/bundle/**'
+      - 'render/gpu/*.go'
+      - 'render/gpu/native/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-scene-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: ${{ matrix.api }} (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, api: Vulkan }
+          - { runner: macos-15, api: Metal }
+          # Known gap: this runner reads a cleared shadow map back as 0, so
+          # shadow darkens the whole scene (TestClearedShadowMapIsLit). Its
+          # virtual GPU is the likely cause, but a GoGPU bug on every Intel or
+          # AMD Mac is not ruled out: GoGPU gives those Macs private texture
+          # storage and Apple silicon shared storage. Run that test on a
+          # physical Intel Mac, or a Metal program without GoGPU on this runner,
+          # to settle it. Remove known_gap when the job passes.
+          - { runner: macos-15-intel, api: Metal, known_gap: true }
+          - { runner: windows-2025, api: D3D12 }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.known_gap == true }}
+    timeout-minutes: 20
+
+    steps:
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: render/gpu/native/go.mod
+          cache-dependency-path: |
+            go.sum
+            render/gpu/native/go.sum
+            examples/native-webgpu/go.sum
+
+      - name: Install a software Vulkan driver, an X11 display and a window manager
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers xvfb openbox
+
+      - name: Test the native module
+        shell: bash
+        run: cd render/gpu/native && GOWORK=off CGO_ENABLED=0 go test -count=1 ./...
+
+      # The pictures help to explain a failed test, so compare them either way.
+      - name: Compare the native window with Chrome
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          NATIVE_ARGS: -allow-cpu
+          BROWSER_ARGS: -software
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Without a window manager X11 ignores a request to minimize.
+            xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24' \
+              bash -c 'openbox & bash scripts/test-native-scene-parity.sh artifacts/native-parity'
+          else
+            bash scripts/test-native-scene-parity.sh artifacts/native-parity
+          fi
+
+      - name: Retain captures, diffs, and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-scene-parity-${{ matrix.runner }}
+          path: artifacts/native-parity/captures
+          if-no-files-found: ignore
+          retention-days: 14

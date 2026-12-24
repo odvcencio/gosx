@@ -463,7 +463,9 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
     if ((mapFlags & MAP_SHARED_SPEC) != 0u) { specScale = tint.a; }
     // Apply the map before clamping an authored HDR tint to unit reflectance.
     let tinted = min(material.emissive.xyz * tint.rgb, vec3f(1.0)) * specF90;
-    specF0 = select(tinted, specF0, tint.rgb == vec3f(1.0));
+    // One select per channel: Direct3D 12's HLSL has none for a vector condition.
+    specF0 = vec3f(select(tinted.r, specF0.r, tint.r == 1.0),
+      select(tinted.g, specF0.g, tint.g == 1.0), select(tinted.b, specF0.b, tint.b == 1.0));
   }
   specF0 *= specScale;
   specF90 *= specScale;
