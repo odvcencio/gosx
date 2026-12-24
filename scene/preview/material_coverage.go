@@ -28,32 +28,19 @@ import (
 // The tables objectMaterialFields and instanceMaterialFields list the material
 // fields that the native renderer does not draw.
 //
-// materialKind: render/bundle drops it before the GPU. materialFromRender reads
-// colour, opacity, the physical scalars and the map slots, and never reads Kind.
-// So a flat, ghost, glass, glow, matte or custom material still produces pixels
-// byte-identical to a standard material with the same colour and opacity.
-// TestMaterialKindsShadeIdentically pins that.
-//
-// wireframe: it has no lane in materialFingerprint, so it never reaches the
-// material uniform at all. It needs a line-topology pipeline and an edge walk in
-// render/bundle.
-//
 // Note on metalnessMap and emissiveMap: both are MODULATING maps. They scale a
 // factor, so they change nothing when that factor is zero. They are sampled, and
 // therefore not ignored — but an author who sees no change should check the
 // scalar before suspecting the map.
 
-// cpuBaselineMaterialKind is the one authored material kind that describes what
-// the CPU rasterizer actually does. Any other kind changes nothing, so the frame
-// says so; this kind changes nothing because nothing else was promised.
-const cpuBaselineMaterialKind = "standard"
-
-// materialKindIgnored reports whether an authored material kind promises a look
-// the CPU rasterizer does not produce. An empty kind lowers to "standard", so it
-// promises nothing and raises no note.
-func materialKindIgnored(kind string) bool {
-	trimmed := strings.ToLower(strings.TrimSpace(kind))
-	return trimmed != "" && trimmed != cpuBaselineMaterialKind
+// countUnknownKind counts a material kind that the native renderer does not know.
+// It draws such a kind as standard. A line kind belongs to line geometry.
+func countUnknownKind(used map[string]int, kind string) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "", "standard", "flat", "ghost", "glass", "glow", "matte", "custom":
+	default:
+		used["materialKind"]++
+	}
 }
 
 // IgnoredMaterialFields returns the authored material fields that the CPU
@@ -75,9 +62,11 @@ func materialCoverageDiagnostic(ir scene.SceneIR) (engine.RenderDiagnostic, bool
 	used := map[string]int{}
 	for i := range ir.Objects {
 		objectMaterialReader.count(used, &ir.Objects[i])
+		countUnknownKind(used, ir.Objects[i].MaterialKind)
 	}
 	for i := range ir.InstancedMeshes {
 		instanceMaterialReader.count(used, &ir.InstancedMeshes[i])
+		countUnknownKind(used, ir.InstancedMeshes[i].MaterialKind)
 	}
 	notes := fieldNote("info", "material", "native preview runs the full physically-based fragment stage; "+
 		"these authored fields still did not change the frame, with the number of records that set each: ", used, true)

@@ -217,14 +217,9 @@ func TestEnvironmentFieldsThatChangeNothingAreReported(t *testing.T) {
 	}
 }
 
-// TestMaterialKindsShadeIdentically pins the largest material gap in one place.
-//
-// render/bundle builds its material fingerprint from colour, opacity, the
-// physical scalars and the map slots. It never reads RenderMaterial.Kind. So a
-// flat, ghost, glass, glow, matte or custom material produces pixels that are
-// byte-identical to a standard material with the same style, and the frame now
-// says so through the ignored-fields note.
-func TestMaterialKindsShadeIdentically(t *testing.T) {
+// TestMaterialKindsDrawTheirLook checks every material kind of the browser. A
+// kind either changes the picture, or means the standard look, or is reported.
+func TestMaterialKindsDrawTheirLook(t *testing.T) {
 	render := func(t *testing.T, kind string) *preview.Result {
 		t.Helper()
 		doc := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"probe","kind":"sphere","radius":1.3,` +
@@ -251,17 +246,19 @@ func TestMaterialKindsShadeIdentically(t *testing.T) {
 		t.Fatal("the standard kind is what the rasterizer does, so it must raise no ignored-fields note")
 	}
 
-	for _, kind := range []string{"flat", "ghost", "glass", "glow", "matte", "custom", "line-basic", "line-dashed"} {
+	for kind, want := range map[string]struct{ changes, reported bool }{
+		"flat": {changes: true}, "ghost": {changes: true}, "glass": {changes: true}, "glow": {changes: true},
+		"matte": {}, "custom": {},
+		"line-basic": {reported: true}, "line-dashed": {reported: true}, "velvet": {reported: true},
+	} {
 		t.Run(kind, func(t *testing.T) {
 			result := render(t, kind)
-			if hashPixels(result.Image) != standardHash {
-				t.Fatalf("material kind %q now changes the frame; the CPU path gained a kind-aware shader, "+
-					"so remove materialKind from the ignored list", kind)
+			if changes := hashPixels(result.Image) != standardHash; changes != want.changes {
+				t.Errorf("material kind %q changes the frame: %t, want %t", kind, changes, want.changes)
 			}
-			diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.material_fields_ignored")
-			if !reported || !strings.Contains(diagnostic.Message, "materialKind") {
-				t.Fatalf("material kind %q shades like standard and was not named: %+v",
-					kind, result.Bundle.Diagnostics)
+			note, _ := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.material_fields_ignored")
+			if reported := strings.Contains(note.Message, "materialKind"); reported != want.reported {
+				t.Errorf("material kind %q is reported: %t, want %t: %+v", kind, reported, want.reported, result.Bundle.Diagnostics)
 			}
 		})
 	}
@@ -333,27 +330,13 @@ func TestPhysicallyBasedFieldsChangeNoPixel(t *testing.T) {
 		})
 	}
 
-	// wireframe is the one material field left that truly cannot reach a pixel.
-	// It has no lane in materialFingerprint, so it never reaches the material
-	// uniform; it needs a line-topology pipeline in render/bundle. Invert this
-	// case when that exists.
-	t.Run("wireframe", func(t *testing.T) {
-		result := render(t, `"wireframe":true`)
-		if hashPixels(result.Image) != baseHash {
-			t.Fatal("wireframe now changes a CPU pixel; remove it from IgnoredMaterialFields and invert this case")
-		}
-		diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.material_fields_ignored")
-		if !reported || !strings.Contains(diagnostic.Message, "wireframe") {
-			t.Fatalf("wireframe changed nothing and was not named: %+v", result.Bundle.Diagnostics)
-		}
-	})
-
 	// The style fields that do reach a pixel must change it. Without this half,
 	// a rasterizer that ignored every material field would pass the checks above.
 	for _, tc := range []struct{ name, json string }{
 		{"color", `"color":"#ff2200"`},
 		{"opacity", `"opacity":0.35,"blendMode":"alpha"`},
 		{"emissive", `"emissive":1`},
+		{"wireframe", `"wireframe":true`},
 	} {
 		t.Run("reaches-"+tc.name, func(t *testing.T) {
 			doc := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"probe","kind":"sphere","radius":1.3,` +
@@ -455,5 +438,41 @@ func TestEveryAuthoredLightKindChangesThePreviewFrame(t *testing.T) {
 				t.Fatalf("a %s light lit nothing; the preview drops that kind", tc.name)
 			}
 		})
+	}
+}
+
+// TestWireframeDrawsTheOutline checks what a wireframe covers and that a stretched
+// and turned mesh keeps its outline inside the solid shape.
+func TestWireframeDrawsTheOutline(t *testing.T) {
+	render := func(t *testing.T, fields string) (*preview.Result, float64) {
+		t.Helper()
+		doc := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"probe","color":"#ffffff","rotationY":0.5,"scaleX":1.4,` + fields + `}],` +
+			`"lights":[{"id":"sun","kind":"ambient","intensity":1}]}`
+		result, err := preview.RenderJSON([]byte(doc), preview.Options{
+			Width: matrixWidth, Height: matrixHeight, Background: "#000000",
+			Camera: cameraAt(0, 1, 5), DisableShadows: true, DisablePostFX: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		coverage, _, _ := frameMetrics(result)
+		return result, coverage
+	}
+	for _, shape := range []string{
+		`"kind":"box","width":1.5,"height":1.5,"depth":1.5`, `"kind":"sphere","radius":1`,
+		`"kind":"cylinder","radiusTop":0.8,"radiusBottom":1,"height":2,"segments":8`,
+	} {
+		_, solid := render(t, shape)
+		wire, lines := render(t, shape+`,"wireframe":true`)
+		if lines <= 0.01 || lines >= solid*0.9 {
+			t.Errorf("%s: outline covers %.3f of the frame, solid %.3f", shape, lines, solid)
+		}
+		if len(wire.Bundle.InstancedMeshes) != 0 || len(wire.Bundle.Diagnostics) != 0 {
+			t.Errorf("%s: %d filled meshes, diagnostics %+v", shape, len(wire.Bundle.InstancedMeshes), wire.Bundle.Diagnostics)
+		}
+	}
+	// The browser runtime fills a textured plane.
+	if plane, _ := render(t, `"kind":"plane","width":2,"height":2,"texture":"/floor.png","wireframe":true`); len(plane.Bundle.InstancedMeshes) != 1 {
+		t.Error("a textured plane is drawn as an outline")
 	}
 }

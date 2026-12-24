@@ -363,6 +363,10 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		}
 		material := textures.material(materialFromObject(object))
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
+		if drawsAsWire(object) {
+			appendWire(&frame, object, materialIndex)
+			continue
+		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: object.ID, Kind: object.Kind, Size: object.Size,
 			Width: object.Width, Height: object.Height, Depth: object.Depth,
@@ -696,7 +700,16 @@ func newMaterial(m engine.RenderMaterial, opacity, emissive *float64, cutoff sce
 	if m.Color == "" {
 		m.Color = "#ffffff"
 	}
+	// The kinds that the browser runtime gives an opacity and a glow of their own.
 	m.Opacity = 1
+	switch strings.ToLower(strings.TrimSpace(m.Kind)) {
+	case "ghost":
+		m.Opacity, m.Emissive = 0.42, 0.12
+	case "glass":
+		m.Opacity, m.Emissive = 0.28, 0.08
+	case "glow":
+		m.Opacity, m.Emissive = 0.92, 0.42
+	}
 	if opacity != nil {
 		m.Opacity = *opacity
 	}

@@ -54,8 +54,8 @@ import (
 // colors, which travel in unused lanes of the instance record.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "b682d17d1a413ce425e0d0df7163a93cc8a4a56bebdb20c04da2e47a8a66032e"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "5ee3aa94f4ef7c90ee3a53f8e5d45f1cdf04b15bd8c638ec16d567e31c3a9451"},
+		{"lit.wgsl", "litWGSL", litWGSL, "ddd5be71c00f14f6f92622b99a0e004ebb2f114d3dc9ad0a65090f3e36391af3"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "892dd2ce2653a71332f4c6b1d5029f12e4ccf6b14388dccbc9a6ca4f201abd4f"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

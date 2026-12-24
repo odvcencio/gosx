@@ -221,8 +221,9 @@ func TestBufferGeometryGeneratorsAreHonestlyUnsupported(t *testing.T) {
 }
 
 // TestLineGeometryIsHonestlyUnsupported pins the other admitted geometry gap.
-// rasterizeDraw serves the lit, unlit, shadow and particle pipelines, and skips
-// bundle.worldLine, so every line list and every line-based helper draws nothing.
+// BundleIR lowers the outline of a wireframe mesh to bundle.worldLine, but no
+// authored line list, so every line list and every line-based helper draws
+// nothing.
 func TestLineGeometryIsHonestlyUnsupported(t *testing.T) {
 	props := scene.Props{
 		Background: "#000000",
@@ -244,11 +245,11 @@ func TestLineGeometryIsHonestlyUnsupported(t *testing.T) {
 	coverage, unique, variance := frameMetrics(result)
 	if coverage > 0.001 {
 		t.Fatalf("line geometry now draws %.2f%% of the frame with %d colours and variance %.6f; "+
-			"rasterizeDraw gained the worldLine pipeline, so update the coverage table",
+			"BundleIR lowers it, so update the coverage table",
 			coverage*100, unique, variance)
 	}
 	diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.unsupported_geometry")
-	if !reported || !strings.Contains(diagnostic.Message, "bundle.worldLine line-list pipeline") {
+	if !reported || !strings.Contains(diagnostic.Message, "bundle.worldLine pipeline") {
 		t.Fatalf("line geometry drew nothing without naming the missing pipeline: %+v", result.Bundle.Diagnostics)
 	}
 }

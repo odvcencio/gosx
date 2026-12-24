@@ -12,7 +12,9 @@ import (
 
 const surfaceWGSL = `
 struct Scene {
-  viewProj : mat4x4<f32>,
+  viewProj      : mat4x4<f32>,
+  unused        : array<vec4<f32>, 27>,
+  displayParams : vec4<f32>, // at 496, see sceneUniformBlock
 };
 
 struct Material {
@@ -62,13 +64,25 @@ fn vs_main(
   return out;
 }
 
+fn encodeSRGB(c : vec3<f32>) -> vec3<f32> {
+  // One channel at a time: Direct3D 12's HLSL has no select for a vector condition.
+  return vec3<f32>(encodeChannel(c.r), encodeChannel(c.g), encodeChannel(c.b));
+}
+
+fn encodeChannel(c : f32) -> f32 {
+  return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+}
+
 @fragment
 fn fs_main(in : VSOut) -> FSOut {
   let sampled = textureSample(baseColorTexture, baseColorSampler, in.uv);
   let emissiveBoost = 1.0 + max(material.pbrParams.z, 0.0) * 0.5;
+  // The sampler decodes the texture. Encode it again when no later pass does.
+  let texel = select(sampled.rgb, encodeSRGB(sampled.rgb), scene.displayParams.w > 0.5);
+  let rgb = clamp(texel * material.baseColor.rgb * emissiveBoost, vec3<f32>(0.0), vec3<f32>(1.0));
   var out : FSOut;
   out.color = vec4<f32>(
-    clamp(sampled.rgb * material.baseColor.rgb * emissiveBoost, vec3<f32>(0.0), vec3<f32>(1.0)),
+    select(rgb, encodeSRGB(rgb), scene.displayParams.z > 0.5),
     clamp(sampled.a * material.baseColor.a, 0.0, 1.0),
   );
   out.pickId = in.pickId;
@@ -152,48 +166,45 @@ func surfaceBlendState(mode string) *gpu.BlendState {
 	}
 }
 
-func (r *Renderer) drawSurfaces(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
+func (r *Renderer) drawSurfaces(pass gpu.RenderPassEncoder, b engine.RenderBundle, mode string) error {
 	if len(b.Surfaces) == 0 {
 		return nil
 	}
-	r.pruneSurfaceCache(b.Surfaces)
-	for _, mode := range []string{surfacePassOpaque, surfacePassAlpha, surfacePassAdditive} {
-		entries := surfaceEntriesForPass(b.Surfaces, mode)
-		if len(entries) == 0 {
+	entries := surfaceEntriesForPass(b.Surfaces, mode)
+	if len(entries) == 0 {
+		return nil
+	}
+	pipeline := r.surfacePipelines[mode]
+	sceneBG := r.surfaceBindGrps[mode]
+	materialLayout := r.surfaceMaterialLayouts[mode]
+	if pipeline == nil || sceneBG == nil || materialLayout == nil {
+		return fmt.Errorf("bundle.surface: pipeline resources for %s are not built", mode)
+	}
+	pass.SetPipeline(pipeline)
+	pass.SetBindGroup(0, sceneBG)
+	for _, ref := range entries {
+		surface := b.Surfaces[ref.index]
+		res, err := r.ensureSurfaceBuffers(ref.index, surface)
+		if err != nil {
+			return err
+		}
+		if res == nil || res.vertexCount == 0 {
 			continue
 		}
-		pipeline := r.surfacePipelines[mode]
-		sceneBG := r.surfaceBindGrps[mode]
-		materialLayout := r.surfaceMaterialLayouts[mode]
-		if pipeline == nil || sceneBG == nil || materialLayout == nil {
-			return fmt.Errorf("bundle.surface: pipeline resources for %s are not built", mode)
+		fp := materialForSurface(b, surface)
+		mat, err := r.ensureMaterial(fp)
+		if err != nil {
+			return err
 		}
-		pass.SetPipeline(pipeline)
-		pass.SetBindGroup(0, sceneBG)
-		for _, ref := range entries {
-			surface := b.Surfaces[ref.index]
-			res, err := r.ensureSurfaceBuffers(ref.index, surface)
-			if err != nil {
-				return err
-			}
-			if res == nil || res.vertexCount == 0 {
-				continue
-			}
-			fp := materialForSurface(b, surface)
-			mat, err := r.ensureMaterial(fp)
-			if err != nil {
-				return err
-			}
-			materialBG, err := r.ensureSurfaceMaterialBindGroup(mat, fp, mode, materialLayout)
-			if err != nil {
-				return err
-			}
-			pass.SetBindGroup(1, materialBG)
-			pass.SetVertexBuffer(0, res.positions)
-			pass.SetVertexBuffer(1, res.uvs)
-			pass.SetVertexBuffer(2, res.pickIDs)
-			pass.Draw(res.vertexCount, 1, 0, 0)
+		materialBG, err := r.ensureSurfaceMaterialBindGroup(mat, fp, mode, materialLayout)
+		if err != nil {
+			return err
 		}
+		pass.SetBindGroup(1, materialBG)
+		pass.SetVertexBuffer(0, res.positions)
+		pass.SetVertexBuffer(1, res.uvs)
+		pass.SetVertexBuffer(2, res.pickIDs)
+		pass.Draw(res.vertexCount, 1, 0, 0)
 	}
 	return nil
 }

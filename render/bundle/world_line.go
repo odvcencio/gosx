@@ -2,6 +2,9 @@ package bundle
 
 import (
 	"fmt"
+	"math"
+	"slices"
+	"strings"
 
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/gpu"
@@ -47,13 +50,39 @@ fn fs_main(in : VSOut) -> FSOut {
 }
 `
 
+// worldLineLayer holds the pipelines for opaque and additive lines, built on
+// first use, and the vertex range of each pass in the shared buffers.
+type worldLineLayer struct {
+	worldLineOpaque, worldLineAdditive worldLinePipelineSet
+	worldLineRanges                    [3]worldLineRange
+}
+
+type worldLinePipelineSet struct {
+	pipeline  gpu.RenderPipeline
+	bindGroup gpu.BindGroup
+}
+
+type worldLineRange struct{ first, count int }
+
+// worldLinePasses lists the passes in the order of the ranges.
+var worldLinePasses = [3]string{surfacePassOpaque, surfacePassAlpha, surfacePassAdditive}
+
 func (r *Renderer) buildWorldLinePipeline() error {
-	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{
-		SourceWGSL: worldLineWGSL,
-		Label:      "bundle.worldLine",
-	})
+	pipeline, err := r.newWorldLinePipeline("bundle.worldLine", surfacePassAlpha)
 	if err != nil {
-		return fmt.Errorf("bundle.buildWorldLinePipeline: %w", err)
+		return err
+	}
+	r.worldLinePipeline = pipeline
+	r.worldLineBGLayout = pipeline.GetBindGroupLayout(0)
+	return nil
+}
+
+// newWorldLinePipeline builds the pipeline of one pass. Only opaque lines write
+// depth, as in the browser runtime.
+func (r *Renderer) newWorldLinePipeline(label, mode string) (gpu.RenderPipeline, error) {
+	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: worldLineWGSL, Label: label})
+	if err != nil {
+		return nil, fmt.Errorf("bundle.newWorldLinePipeline: %w", err)
 	}
 	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
@@ -72,7 +101,7 @@ func (r *Renderer) buildWorldLinePipeline() error {
 			Module:     shader,
 			EntryPoint: "fs_main",
 			Targets: []gpu.ColorTargetState{
-				{Format: r.hdrFormat, Blend: alphaBlendState(), WriteMask: gpu.ColorWriteAll},
+				{Format: r.hdrFormat, Blend: surfaceBlendState(mode), WriteMask: gpu.ColorWriteAll},
 				{Format: gpu.FormatR32Uint, WriteMask: gpu.ColorWriteAll},
 			},
 		},
@@ -83,80 +112,197 @@ func (r *Renderer) buildWorldLinePipeline() error {
 		},
 		DepthStencil: &gpu.DepthStencilState{
 			Format:            r.depthFormat,
-			DepthWriteEnabled: false,
+			DepthWriteEnabled: mode == surfacePassOpaque,
 			DepthCompare:      gpu.CompareLessEqual,
 		},
 		AutoLayout: true,
-		Label:      "bundle.worldLine",
+		Label:      label,
 	})
 	if err != nil {
-		return fmt.Errorf("bundle.buildWorldLinePipeline: %w", err)
+		return nil, fmt.Errorf("bundle.newWorldLinePipeline: %w", err)
 	}
-	r.worldLinePipeline = pipeline
-	r.worldLineBGLayout = pipeline.GetBindGroupLayout(0)
-	return nil
+	return pipeline, nil
 }
 
-func (r *Renderer) drawWorldLines(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
-	positions, colors, vertexCount := worldLineBufferBytes(b)
-	if vertexCount <= 1 {
+// worldLinePipelineFor returns the pipeline and the scene bind group of a pass.
+func (r *Renderer) worldLinePipelineFor(mode string) (worldLinePipelineSet, error) {
+	set := &r.worldLineOpaque
+	switch mode {
+	case surfacePassAlpha:
+		return worldLinePipelineSet{r.worldLinePipeline, r.worldLineBindGrp}, nil
+	case surfacePassAdditive:
+		set = &r.worldLineAdditive
+	}
+	if set.pipeline != nil {
+		return *set, nil
+	}
+	label := "bundle.worldLine." + mode
+	pipeline, err := r.newWorldLinePipeline(label, mode)
+	if err != nil {
+		return worldLinePipelineSet{}, err
+	}
+	bindGroup, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
+		Layout:  pipeline.GetBindGroupLayout(0),
+		Entries: []gpu.BindGroupEntry{{Binding: 0, Buffer: r.sceneUniformBuf, Size: sceneUniformSize}},
+		Label:   label + ".bindgroup",
+	})
+	if err != nil {
+		pipeline.Destroy()
+		return worldLinePipelineSet{}, fmt.Errorf("bundle.worldLinePipelineFor: %w", err)
+	}
+	*set = worldLinePipelineSet{pipeline, bindGroup}
+	return *set, nil
+}
+
+func (r *Renderer) destroyWorldLineLayer() {
+	for _, set := range [...]worldLinePipelineSet{r.worldLineOpaque, r.worldLineAdditive} {
+		if set.pipeline != nil {
+			set.bindGroup.Destroy()
+			set.pipeline.Destroy()
+		}
+	}
+	r.worldLineLayer = worldLineLayer{}
+}
+
+// uploadWorldLines fills the line buffers for the frame and records the vertex
+// range of each pass.
+func (r *Renderer) uploadWorldLines(b engine.RenderBundle) error {
+	positions, colors, ranges := r.worldLineBufferBytes(b)
+	r.worldLineRanges = ranges
+	if len(positions) == 0 {
 		destroyWorldLineResources(r.worldLineCache)
 		r.worldLineCache = nil
 		return nil
 	}
-	res, err := r.ensureWorldLineBuffers(positions, colors, vertexCount)
+	_, err := r.ensureWorldLineBuffers(positions, colors, len(positions)/12)
+	return err
+}
+
+// drawWorldLines draws the lines of one pass.
+func (r *Renderer) drawWorldLines(pass gpu.RenderPassEncoder, mode string) error {
+	span := r.worldLineRanges[slices.Index(worldLinePasses[:], mode)]
+	if span.count == 0 {
+		return nil
+	}
+	set, err := r.worldLinePipelineFor(mode)
 	if err != nil {
 		return err
 	}
-	if res == nil || res.vertexCount == 0 {
-		return nil
-	}
-	pass.SetPipeline(r.worldLinePipeline)
-	pass.SetBindGroup(0, r.worldLineBindGrp)
-	pass.SetVertexBuffer(0, res.positions)
-	pass.SetVertexBuffer(1, res.colors)
-	pass.Draw(res.vertexCount, 1, 0, 0)
+	pass.SetPipeline(set.pipeline)
+	pass.SetBindGroup(0, set.bindGroup)
+	pass.SetVertexBuffer(0, r.worldLineCache.positions)
+	pass.SetVertexBuffer(1, r.worldLineCache.colors)
+	pass.Draw(span.count, 1, span.first, 0)
 	return nil
 }
 
-func worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, int) {
+// worldLineBufferBytes returns the vertex streams of all lines, sorted by pass.
+// A bundle without objects holds one stream with an alpha of its own.
+func (r *Renderer) worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, [3]worldLineRange) {
+	var ranges [3]worldLineRange
 	if len(b.Objects) == 0 {
 		vertexCount := worldLineVertexCount(b)
 		if vertexCount <= 0 {
-			return nil, nil, 0
+			return nil, nil, ranges
 		}
-		return float64sToFloat32Bytes(b.WorldPositions[:vertexCount*3]), worldLineColorBytes(b.WorldColors, vertexCount), vertexCount
+		ranges[1].count = vertexCount
+		return float64sToFloat32Bytes(b.WorldPositions[:vertexCount*3]), worldLineColorBytes(b.WorldColors, vertexCount), ranges
 	}
-	positions := make([]float64, 0, len(b.WorldPositions))
-	colors := make([]float64, 0, len(b.WorldColors))
-	for _, object := range b.Objects {
-		if nativeObjectDrawable(b, object) || object.ViewCulled || object.VertexCount <= 0 {
-			continue
+	display := r.displayParams(b)
+	var positions, colors []float64
+	for pass, mode := range worldLinePasses {
+		ranges[pass].first = len(positions) / 3
+		for _, object := range b.Objects {
+			// An odd vertex has no partner to draw a line to.
+			count := object.VertexCount &^ 1
+			if count <= 0 || object.ViewCulled || nativeObjectDrawable(b, object) || !objectComponentRangeOK(b.WorldPositions, object, 3) {
+				continue
+			}
+			look := worldLineLookOf(b, object)
+			if look.mode != mode {
+				continue
+			}
+			start := object.VertexOffset
+			positions = append(positions, b.WorldPositions[start*3:(start+count)*3]...)
+			if objectComponentRangeOK(b.WorldColors, object, 4) {
+				for i := start * 4; i < (start+count)*4; i += 4 {
+					rgba := look.shade([4]float64(b.WorldColors[i : i+4]))
+					colors = append(colors, rgba[:]...)
+				}
+			} else {
+				for range count {
+					rgba := look.shade([4]float64{1, 1, 1, 1})
+					colors = append(colors, rgba[:]...)
+				}
+			}
 		}
-		positionStart := object.VertexOffset * 3
-		positionEnd := positionStart + object.VertexCount*3
-		if positionStart < 0 || positionEnd > len(b.WorldPositions) || positionStart > positionEnd {
-			continue
-		}
-		positions = append(positions, b.WorldPositions[positionStart:positionEnd]...)
-		if objectComponentRangeOK(b.WorldColors, object, 4) {
-			colorStart := object.VertexOffset * 4
-			colorEnd := colorStart + object.VertexCount*4
-			colors = append(colors, b.WorldColors[colorStart:colorEnd]...)
+		ranges[pass].count = len(positions)/3 - ranges[pass].first
+	}
+	if len(positions) == 0 {
+		return nil, nil, ranges
+	}
+	for i := range colors {
+		if i%4 != 3 {
+			colors[i] = r.authoredColor(colors[i], display)
 		}
 	}
-	vertexCount := len(positions) / 3
-	if vertexCount%2 != 0 {
-		vertexCount--
-		positions = positions[:vertexCount*3]
-		if len(colors) >= (vertexCount+1)*4 {
-			colors = colors[:vertexCount*4]
+	return float64sToFloat32Bytes(positions), float64sToFloat32Bytes(colors), ranges
+}
+
+// worldLineLook is what the material of a line object does to its colors.
+type worldLineLook struct {
+	mode, kind        string
+	opacity, emissive float64
+}
+
+func worldLineLookOf(b engine.RenderBundle, object engine.RenderObject) worldLineLook {
+	look := worldLineLook{mode: materialPassName(object.RenderPass), opacity: 1}
+	if object.MaterialIndex >= 0 && object.MaterialIndex < len(b.Materials) {
+		mat := b.Materials[object.MaterialIndex]
+		look.kind = strings.ToLower(strings.TrimSpace(mat.Kind))
+		look.opacity, look.emissive = float64(materialOpacity(mat)), mat.Emissive
+		if look.mode == "" {
+			switch flags := materialLook(mat, float32(look.opacity)); {
+			case flags&lookAdditive != 0:
+				look.mode = surfacePassAdditive
+			case flags&lookBlended != 0:
+				look.mode = surfacePassAlpha
+			}
 		}
 	}
-	if vertexCount <= 0 {
-		return nil, nil, 0
+	if look.mode == "" {
+		look.mode = surfacePassOpaque
 	}
-	return float64sToFloat32Bytes(positions), worldLineColorBytes(colors, vertexCount), vertexCount
+	return look
+}
+
+// shade does the work of WGSL_SCENE_COLOR_FRAGMENT in the browser runtime, which
+// tints the lines of some material kinds.
+func (l worldLineLook) shade(c [4]float64) [4]float64 {
+	c[3] *= l.opacity
+	mix := func(to [3]float64, t float64) {
+		for i := range to {
+			c[i] += (to[i] - c[i]) * t
+		}
+	}
+	gain := 1.0
+	switch l.kind {
+	case "ghost":
+		mix([3]float64{0.84, 0.94, 1}, 0.216)
+		c[3] *= 0.9
+	case "glass":
+		mix([3]float64{0.92, 0.98, 1}, 0.392)
+		c[3] *= 0.84
+	case "glow":
+		gain = 1 + math.Max(l.emissive, 0)*0.75
+	case "matte":
+		gain = 0.824
+	}
+	for i := range 3 {
+		c[i] = math.Min(math.Max(c[i]*gain, 0), 1)
+	}
+	c[3] = math.Min(math.Max(c[3], 0), 1)
+	return c
 }
 
 func worldLineVertexCount(b engine.RenderBundle) int {

@@ -1444,10 +1444,17 @@ func skinVertex(palette *Buffer, paletteOffset, paletteCount int, pos, normal [3
 }
 
 func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVertex, firstInstance int, indices []byte, indexStride int) {
-	if r.pipeline == nil || vertexCount < 3 || instanceCount <= 0 {
+	if r.pipeline == nil || instanceCount <= 0 {
 		return
 	}
 	label := r.pipeline.desc.Label
+	if strings.HasPrefix(label, "bundle.worldLine") {
+		r.rasterizeLines(vertexCount, firstVertex)
+		return
+	}
+	if vertexCount < 3 {
+		return
+	}
 	if label == "bundle.particles.render" {
 		r.rasterizeParticles(instanceCount, firstInstance)
 		return
@@ -1456,6 +1463,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if maskedShadow {
 		label = "bundle.shadow"
 	}
+	// The blended pipelines run the same shader. Their descriptor holds what
+	// differs: the blend state and the depth write.
+	label = strings.TrimSuffix(label, ".blended")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
 	}
@@ -2348,6 +2358,13 @@ func clampIndex(i, size int) int {
 	return i
 }
 
+// The look flags match the LOOK_ constants of litWGSL.
+const (
+	lookBlended uint8 = 1 << iota
+	lookUnlit
+	lookAdditive
+)
+
 // materialState is the CPU copy of the Material uniform litWGSL reads at group 1
 // binding 0, plus the nine texture views bound beside it.
 //
@@ -2355,7 +2372,7 @@ func clampIndex(i, size int) int {
 // a lane there and add a field here, or the rasterizer shades a material the
 // shader would shade differently and no golden frame can see the difference.
 type materialState struct {
-	blended        bool
+	look           uint8
 	baseColor      [3]float32
 	opacity        float32
 	alphaCutoff    float32
@@ -2484,7 +2501,7 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.transmission = readFloat32At(data, offset+88)
 			state.iridescence = readFloat32At(data, offset+92)
 			state.anisotropy = readFloat32At(data, offset+96)
-			state.blended = readFloat32At(data, offset+108) > 0.5
+			state.look = uint8(readFloat32At(data, offset+108))
 			if f0, ok := materialDielectricF0(data, offset); ok {
 				state.dielectricF0 = f0
 			}
@@ -2631,6 +2648,10 @@ type sceneLighting struct {
 	staticParams        [4]float32
 	// fogParams mirrors the lane at offset 480: the fog color and its density.
 	fogParams [4]float32
+	// displayParams mirrors the lane at offset 496: one more than the tone curve
+	// that the materials apply, or zero, the exposure, whether to encode sRGB, and
+	// a flag for textured surfaces.
+	displayParams [4]float32
 }
 
 // sceneLight is one decoded record of the light storage buffer. Every field
@@ -2676,6 +2697,10 @@ const sceneUniformSizeWithStatic = 480
 
 // sceneUniformSizeWithFog adds the fog vec4 at 480. A shorter buffer has no fog.
 const sceneUniformSizeWithFog = 496
+
+// sceneUniformSizeWithDisplay adds the display vec4 at 496. Without it an unlit
+// color goes through the tone curve.
+const sceneUniformSizeWithDisplay = 512
 
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
@@ -2765,6 +2790,9 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			}
 			if offset+sceneUniformSizeWithFog <= len(buf.data) {
 				state.fogParams = readVec4At(buf.data, offset+480)
+			}
+			if offset+sceneUniformSizeWithDisplay <= len(buf.data) {
+				state.displayParams = readVec4At(buf.data, offset+496)
 			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)
@@ -2891,18 +2919,56 @@ type litProgram struct {
 	// cascaded shadow map, or -1 when no light does.
 	lights      []sceneLight
 	shadowLight int
+
+	// backSide is true while the fill draws a triangle that faces away.
+	backSide bool
 }
 
-// tint applies the instance color to the solid color of a vertex. Only a blended
-// material shows the instance alpha.
+// tint applies the instance color to the solid color of a vertex.
 func (p *litProgram) tint(solid [4]float32) [4]float32 {
 	for i := 0; i < 3; i++ {
 		solid[i] = float32(solid[i] * p.instanceColor[i])
 	}
-	if p.material.blended {
-		solid[3] = float32(solid[3] * p.instanceColor[3])
-	}
+	solid[3] = float32(solid[3] * p.instanceColor[3])
 	return solid
+}
+
+// finish mirrors finish in litWGSL: an opaque material ignores its opacity, and
+// a blended one gives premultiplied color.
+func (p *litProgram) finish(color [3]float32, opacity float32) [4]float32 {
+	if p.material.look&lookBlended == 0 {
+		return [4]float32{color[0], color[1], color[2], 1}
+	}
+	a := clamp01f(opacity)
+	out := [4]float32{float32(color[0] * a), float32(color[1] * a), float32(color[2] * a), a}
+	if p.material.look&lookAdditive != 0 {
+		out[3] = 0
+	}
+	return out
+}
+
+// encodeDisplay mirrors encodeDisplay in litWGSL.
+func (l *sceneLighting) encodeDisplay(color [3]float32) [3]float32 {
+	for i, v := range color {
+		color[i] = maxF(v, 0)
+		if l.displayParams[2] > 0.5 {
+			color[i] = encodeSRGBChannel(color[i])
+		}
+	}
+	return color
+}
+
+// toDisplay mirrors toDisplay in litWGSL.
+func (l *sceneLighting) toDisplay(light [3]float32) [3]float32 {
+	curve := l.displayParams[0]
+	if curve == 0 {
+		return light
+	}
+	color := applyToneMap(light, curve-1, l.displayParams[1])
+	if curve == 4 {
+		return color
+	}
+	return l.encodeDisplay(color)
 }
 
 // newLitProgram binds one lighting state to one material and precomputes the
@@ -3241,6 +3307,9 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	if m.hasNormalMap {
 		N = perturbNormal(geomN, f.frame, m.normalMap.sampleRGB(f.uv))
 	}
+	if p.backSide {
+		N = scaleVec3(N, -1)
+	}
 	V := normalize3(subVec3(l.cameraPos, f.world))
 	// The primary light decides the Fresnel term the image-based lighting block
 	// reuses. litWGSL keeps the same two lines outside its light loop.
@@ -3256,6 +3325,24 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		float32(f.base[0] * sample[0]),
 		float32(f.base[1] * sample[1]),
 		float32(f.base[2] * sample[2]),
+	}
+
+	// Emissive. The map replaces the emissive colour; it does not tint it.
+	var emissive [3]float32
+	if m.emissiveScale != 0 {
+		emissiveColor := baseColor
+		if m.hasEmissiveMap {
+			emissiveColor = m.emissiveMap.sampleRGB(f.uv)
+		}
+		for i := range emissive {
+			emissive[i] = float32(emissiveColor[i] * m.emissiveScale)
+		}
+	}
+	if m.look&lookUnlit != 0 {
+		if l.displayParams[0] > 0 {
+			return l.encodeDisplay(add3(baseColor, emissive))
+		}
+		return add3(baseColor, emissive)
 	}
 
 	// glTF 2.0 packs roughness in green and metalness in blue. Read the same two
@@ -3323,17 +3410,8 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 	}
 
-	// Emissive. The map replaces the emissive colour; it does not tint it. The
-	// term is added after the light, so an unlit face still glows.
-	if m.emissiveScale != 0 {
-		emissiveColor := baseColor
-		if m.hasEmissiveMap {
-			emissiveColor = m.emissiveMap.sampleRGB(f.uv)
-		}
-		for i := 0; i < 3; i++ {
-			color[i] += float32(emissiveColor[i] * m.emissiveScale)
-		}
-	}
+	// The emissive term is added after the light, so a dark face still glows.
+	color = add3(color, emissive)
 
 	// Clear coat: a second, tighter lobe over the whole surface.
 	if clearcoat := clamp01f(m.clearcoat); clearcoat > 0 {
@@ -3385,7 +3463,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 			color[i] = mix(l.fogParams[i], color[i], factor)
 		}
 	}
-	return color
+	return l.toDisplay(color)
 }
 
 // sampleShadow combines the cascaded map and the static layer with min, so
@@ -3678,10 +3756,13 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 	// Winding convention, matching a GPU with FrontFaceCCW: edge() equals the
 	// cross product of the triangle in NDC (y up) because the screen y flip and
 	// edge()'s own sign cancel, so area > 0 means counter-clockwise, which is
-	// front facing. litWGSL keeps a fragment only when front facing equals
-	// orientation > 0.
-	if shading != nil && shading.orientation != 0 && (area > 0) != (shading.orientation > 0) {
-		return
+	// front facing. litWGSL keeps a back face only for a blended material, and
+	// turns its normal around.
+	if shading != nil {
+		shading.backSide = shading.orientation != 0 && (area > 0) != (shading.orientation > 0)
+		if shading.backSide && (shading.depthOnly || shading.material.look&lookBlended == 0) {
+			return
+		}
 	}
 	minX := max(0, int(math.Floor(float64(min3(pts[0][0], pts[1][0], pts[2][0])))))
 	minY := max(0, int(math.Floor(float64(min3(pts[0][1], pts[1][1], pts[2][1])))))
@@ -3696,7 +3777,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			w0 := edge(pts[1], pts[2], p)
 			w1 := edge(pts[2], pts[0], p)
 			w2 := edge(pts[0], pts[1], p)
-			if !sameSign(w0, area) || !sameSign(w1, area) || !sameSign(w2, area) {
+			if !covers(pts[1], pts[2], p, area) || !covers(pts[2], pts[0], p, area) || !covers(pts[0], pts[1], p, area) {
 				continue
 			}
 			w0 /= area
@@ -3744,8 +3825,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 					}
 					continue
 				}
-				lit := shading.shade(frag)
-				out[0], out[1], out[2] = lit[0], lit[1], lit[2]
+				out = shading.finish(shading.shade(frag), out[3])
 			}
 			writeRasterColor(target, x, y, out)
 			if target.id != nil {
@@ -4272,11 +4352,18 @@ func edge(a, b, c [2]float32) float32 {
 	return float32((c[0]-a[0])*(b[1]-a[1])) - float32((c[1]-a[1])*(b[0]-a[0]))
 }
 
-func sameSign(v, ref float32) bool {
-	if ref < 0 {
-		return v <= 0
+// covers reports whether p lies on the inner side of the edge from a to b, for a
+// triangle with this signed area. A point right on the edge belongs to the
+// triangle only when that is its top or left edge, as on a GPU, so two triangles
+// that share the edge draw the pixel once. A see-through surface would show it
+// twice. The arithmetic is in float64, so both triangles agree on the side.
+func covers(a, b, p [2]float32, area float32) bool {
+	dx, dy := float64(b[0])-float64(a[0]), float64(b[1])-float64(a[1])
+	side := float64((float64(p[0])-float64(a[0]))*dy) - float64((float64(p[1])-float64(a[1]))*dx)
+	if area < 0 {
+		dx, dy, side = -dx, -dy, -side
 	}
-	return v >= 0
+	return side > 0 || side == 0 && (dy > 0 || dy == 0 && dx < 0)
 }
 
 func pointOutsideClip(depth float32) bool {

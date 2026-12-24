@@ -8,9 +8,15 @@
   - `scene/preview` and `gosx scene` draw `Props.OrthographicCamera`, from typed props and from JSON, with the same edges and zoom as the browser. Shadow cascades fit its box. `preview.Options.OrthographicCamera` sets one directly.
   - Fog (`fogColor`, `fogDensity`) fades meshes as in the browser. Particles stay clear of it, and `scene.native.unsupported_particle-fog` says so.
   - `InstancedMesh.Colors` tints each instance. Alpha fades an instance of a blended material and counts toward `AlphaCutoff`.
+  - Unlit materials and the `flat`, `ghost`, `glass`, `glow` and `matte` kinds draw as in the browser, and an unlit color comes out as authored. See-through materials blend after the opaque ones, the farthest mesh first, and show their back faces. Additive ones add light.
+  - `Wireframe: true` draws the outline of a mesh with the same lines and line colors as the browser. An `InstancedMesh` stays filled, also as in the browser. The renderer now applies the opacity, blend mode and kind of a material to the world lines of an object, and the CPU device draws those lines.
 
 ### Fixed
 
+- **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
+  - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
+- **Seams in CPU-rendered see-through surfaces (`render/gpu/headless`):**
+  - Two triangles that share an edge both drew the pixels on it, so a see-through face showed its diagonal. The CPU device now follows the top-left rule of a GPU.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

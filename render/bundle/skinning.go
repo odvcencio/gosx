@@ -59,6 +59,8 @@ type BonePalette struct {
 	Buffer gpu.Buffer
 
 	bindGroup gpu.BindGroup
+	// blendedBindGroup is the same buffer for the blended skinned pipeline.
+	blendedBindGroup gpu.BindGroup
 }
 
 // CreateBonePalette allocates a storage buffer sized for capacity bones and
@@ -79,18 +81,22 @@ func (r *Renderer) CreateBonePalette(capacity int) (*BonePalette, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bundle.CreateBonePalette: %w", err)
 	}
-	bg, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
-		Layout: r.skinnedPaletteLayout,
-		Entries: []gpu.BindGroupEntry{
-			{Binding: 0, Buffer: buf, Size: capacity * BonePaletteSize},
-		},
-		Label: fmt.Sprintf("bundle.bonePalette(%d).bindgroup", capacity),
-	})
+	bg, err := r.createPaletteBindGroup(r.skinnedPaletteLayout, buf, capacity)
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle.CreateBonePalette: bind group: %w", err)
 	}
 	return &BonePalette{Capacity: capacity, Buffer: buf, bindGroup: bg}, nil
+}
+
+func (r *Renderer) createPaletteBindGroup(layout gpu.BindGroupLayout, buf gpu.Buffer, capacity int) (gpu.BindGroup, error) {
+	return r.device.CreateBindGroup(gpu.BindGroupDesc{
+		Layout: layout,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, Buffer: buf, Size: capacity * BonePaletteSize},
+		},
+		Label: fmt.Sprintf("bundle.bonePalette(%d).bindgroup", capacity),
+	})
 }
 
 // RegisterBonePalette makes palette available to RenderInstancedMesh entries
@@ -137,6 +143,10 @@ func (r *Renderer) DestroyBonePalette(palette *BonePalette) {
 	if palette.bindGroup != nil {
 		palette.bindGroup.Destroy()
 		palette.bindGroup = nil
+	}
+	if palette.blendedBindGroup != nil {
+		palette.blendedBindGroup.Destroy()
+		palette.blendedBindGroup = nil
 	}
 	palette.Buffer.Destroy()
 	palette.Buffer = nil
