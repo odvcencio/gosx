@@ -125,7 +125,8 @@ const (
 // By default, bright-pass extracts pixels above the luminance Threshold
 // into a half-resolution FBO, separable Gaussian blur runs horizontally and
 // vertically, and the result is additively composited back onto the scene at
-// Strength.
+// Strength. A pixel at the Threshold adds nothing, and its share grows with
+// its distance e above the Threshold, as e / (e + 1).
 type Bloom struct {
 	// Source defaults to scene color. Specular allocates an additional HDR
 	// attachment at the existing PostFX pixel cap only while requested.

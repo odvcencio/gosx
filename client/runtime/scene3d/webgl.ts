@@ -1859,7 +1859,7 @@
     "}",
   ].join("\n");
 
-  // Bloom bright pass — extracts pixels above luminance threshold.
+  // Bloom bright pass. As in post/bloom-bright.sel, a pixel's glow grows from zero at the threshold.
   const SCENE_POST_BLOOM_BRIGHT_SOURCE = [
     "#version 300 es",
     "precision highp float;",
@@ -1869,8 +1869,8 @@
     "out vec4 fragColor;",
     "void main() {",
     "vec3 color = texture(u_texture, v_uv).rgb;",
-    "float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));",
-    "fragColor = vec4(brightness > u_threshold ? color : vec3(0.0), 1.0);",
+    "float excess = max(dot(color, vec3(0.2126, 0.7152, 0.0722)) - u_threshold, 0.0);",
+    "fragColor = vec4(color * (excess / (excess + 1.0)), 1.0);",
     "}",
   ].join("\n");
 
@@ -9389,8 +9389,8 @@
           if (!bindScenePBRDirectAttribute(obj, "uvs1", uv1Loc, 2, dUV1)) uv1Ext?.bind?.(gl, currentProgram, obj, mat);
           else setUV1Flags();
           bindSkinStreams(obj, directVertices, count, isSkinned, currentAttribs);
-          directIndexCount = bindScenePBRDirectIndexBuffer(directVertices ? obj : null);
-          boundDirectVAO = sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
+          const direct = directVertices ? obj : null; directIndexCount = bindScenePBRDirectIndexBuffer(direct);
+          boundDirectVAO = sceneWebGLSafeBindDirectVAO(gl, currentProgram, direct, currentAttribs, directMeshAttributeCache);
         } else {
           if (uv1Want) setUV1Flags();
           directIndexCount = (cachedDirect.attributes.indices?.byteLength || 0) / Uint32Array.BYTES_PER_ELEMENT;
