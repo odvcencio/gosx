@@ -433,7 +433,7 @@ func mat4Scale(x, y, z float32) mat4 {
 
 func applyAnimationMatrixToTransforms(transforms []float64, instanceCount int, animation mat4) []float64 {
 	out := append([]float64(nil), transforms...)
-	matmul.Each((*[16]float32)(&animation), out[:min(instanceCount*16, len(out))])
+	matmul.Each((*[16]float32)(&animation), out[:min(instanceCount, len(out)/16)*16])
 	return out
 }
 

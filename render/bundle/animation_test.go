@@ -3,6 +3,7 @@ package bundle
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -359,5 +360,17 @@ func TestSampleNativeAnimationChannelSTEPAtInteriorKey(t *testing.T) {
 	lo, hi, _ := surroundingFrame([]float64{0, 1, 2}, 1.0)
 	if lo != 1 || hi != 2 {
 		t.Errorf("surroundingFrame at 1.0 = (%d,%d), want (1,2)", lo, hi)
+	}
+}
+
+func TestAnimationMatrixStopsAtTheLastTransform(t *testing.T) {
+	transforms := make([]float64, 40) // two matrices and half of a third
+	for i := range transforms {
+		transforms[i] = float64(i)
+	}
+	want := applyAnimationMatrixToTransforms(transforms, 2, mat4Scale(2, 2, 2))
+	// math.MaxInt times 16 does not fit in an int.
+	if got := applyAnimationMatrixToTransforms(transforms, math.MaxInt, mat4Scale(2, 2, 2)); !slices.Equal(got, want) {
+		t.Fatalf("transforms = %v, want %v", got, want)
 	}
 }
