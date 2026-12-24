@@ -44,7 +44,7 @@
       if (!s.postProcessor) s.postProcessor = wgpuCreatePostChain(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
         return sceneSelenaUniformData(material, owner, context, s.selenaState.frame);
       });
-      s.postProcessor.preparePipelines(effects, s.pipeState.activeSampleCount);
+      s.postProcessor.preparePipelines(effects, s.pipeState.activeSampleCount); prepareNormalPrepass(s, device, bundle, materials, passes, effects);
     }
     s.initialPipelinesPrepared = true;
     s.preparedPipelineKey = key;
