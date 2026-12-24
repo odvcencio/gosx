@@ -5,7 +5,7 @@ interface MotionTarget {
   id?: string; mountId?: string; file?: string; bindings: MotionBinding[];
   literal?: { value?: MotionFields; revision?: string; file?: string; field?: string; expected?: unknown; baseSha256?: string };
 }
-interface MotionSceneTarget extends MotionTarget { mount: InspectorMount; obj: InspectorNodeData; id: string; }
+interface MotionSceneTarget extends MotionTarget { mount: InspectorMount; id: string; }
 interface MotionPoseTarget { mount: InspectorMount; mountId: string; handle: InspectorHandle; id: string; field: string; original: number[]; }
 // Studio's source protocol is intentionally separate from the renderer's live
 // records. Extension data uses unknown so the strict ratchet exposes missing
@@ -77,7 +77,7 @@ interface MotionRuntime {
   scheduler: { on(phase: string, callback: () => void): () => void; request(callback: () => void): unknown; cancel(request: unknown): void };
 }
 interface MotionPreview {
-  key: string | null; d: MotionDraft; stale: boolean; entry: MotionEntry;
+  key: string | null; d: MotionDraft; stale: boolean; unfit?: boolean; entry: MotionEntry;
   stops: (() => void)[]; initial: Map<string, MotionValue>; inputs: Map<string, { time: number; value: MotionValue }[]>;
   scenes: Map<InspectorMount, { handle: InspectorHandle; clock: unknown; stop(): void }>; styles: Map<HTMLElement, Map<string, [string, string]>>; poses: Map<InspectorHandle, Map<string, MotionPoseTarget>>;
   local: Record<string, MotionEdit[]>; commands: Promise<void>; ready: Promise<void>;
@@ -104,6 +104,9 @@ interface Window {
 (() => {
   "use strict";
   const slots = ["v1", "v2", "v3"];
+  const unfit = "An edit in this slot does not fit the program, so the preview shows the source. ";
+  // A reload can be enough when the page is older than its source.
+  const unfitNote = (p: MotionPreview) => unfit+(p.sourceError || "Discard the slot to go on.");
   const project = (document.currentScript as HTMLScriptElement | null)?.dataset.gosxMotionProject || location.origin;
   const programs = new Map<HTMLElement, MotionEntry>(), previewRoots = new WeakMap<HTMLElement, MotionRecord | null>(), assets = new Map<string, Promise<void>>();
   const drafts = new Map<string, MotionDraft>(), pendingSaves = new WeakMap<MotionDraft, Promise<unknown>>();
@@ -324,20 +327,34 @@ interface Window {
     if (!edit.file) note("Preview only — no editable source literal.");
     persist(p);
   }
-  function stage(p: MotionPreview, edit: MotionEdit) {
-    put(p, edit);
-    rebuild(p);
-    render();
+  // Keep a change only if the program still runs with it.
+  function change(p: MotionPreview, apply: () => void) {
+    if (p.unfit) { render(); throw new Error(unfitNote(p)); }
+    const name = p.d.active, slot = p.d.slots[name];
+    const before = {...slot,edits:[...slot.edits]}, local = [...p.local[name]];
+    apply();
+    try { build(p,slotEdits(p)); }
+    catch (error) {
+      Object.assign(slot,before); p.local[name] = local;
+      persist(p); rebuild(p);
+      throw error;
+    }
+    finally { render(); }
   }
+  const stage = (p: MotionPreview, edit: MotionEdit) => change(p,() => put(p,edit));
   function applyEdit(program: MotionProgram, edit: MotionEdit) {
     if (!edit.motion || edit.field.startsWith("stagger.")) return;
     const spec = signal(program, edit.motion.signalId);
     if (!spec) return;
+    const key = /^frames\[(\d+)\]/.exec(edit.field);
+    const keys = edit.op === "splice" ? edit.index!+(edit.deleteCount || 0) : key ? Number(key[1])+1 : 0;
+    if (keys > (spec.frames?.length || 0)) throw new Error("The program does not have this key");
     if (edit.op === "splice") spec.frames!.splice(edit.index!, edit.deleteCount || 0, ...copy(edit.value as MotionFrame[]));
     else setField(spec, specPath(edit.field), edit.value);
   }
   function staggerDelay(spec: MotionStagger, i: number, n: number) {
-    const [cols, rows] = spec.grid || [0,0], origin = spec.from || 0, idx = spec.fromIdx || 0;
+    // Drafts of older versions can hold a single number here.
+    const [cols, rows] = Array.isArray(spec.grid) ? spec.grid : [0,0], origin = spec.from || 0, idx = spec.fromIdx || 0;
     if (cols > 0 && rows > 0) {
       const x = [0,cols-1,(cols-1)/2,idx%cols][origin];
       const y = [0,rows-1,(rows-1)/2,Math.floor(idx/cols)][origin];
@@ -373,9 +390,22 @@ interface Window {
     return drivers;
   }
   const nativeKinds = new Set(["curve","track","map","clamp","mix"]);
+  // A saved draft can hold an edit that the program cannot take, such as a new
+  // key for a signal that has no keys any more. Show the source then, so that
+  // the program still opens and the slot can be discarded. Its keys are not the
+  // keys on screen then, so change() refuses edits until that happens.
   function rebuild(p: MotionPreview) {
+    p.unfit = false;
+    try { build(p,slotEdits(p)); }
+    catch {
+      p.unfit = true;
+      build(p,[]);
+    }
+  }
+  const slotEdits = (p: MotionPreview) => p.unfit ? [] : [...p.d.slots[p.d.active].edits,...p.local[p.d.active]];
+  function build(p: MotionPreview, edits: MotionEdit[]) {
     if (p.graph) motion().disposePrograms(p.graph);
-    const program = copy(p.entry.program), edits = [...p.d.slots[p.d.active].edits, ...p.local[p.d.active]];
+    const program = copy(p.entry.program);
     for (const edit of edits) applyEdit(program, edit);
     shiftStaggers(p, program, edits);
     p.spec = program;
@@ -591,6 +621,7 @@ interface Window {
             el.style.setProperty(prop,el.style.getPropertyValue(prop),pair[1]);
           }
         }
+        forgetPoses(p);
         gizmo?.redraw();
       }));
       p.stops.push(p.transport.attach({sample:ms => {
@@ -604,12 +635,14 @@ interface Window {
         if (preview !== p || !changes.some(c => !panel?.contains(c.target) && !gizmo?.overlay?.contains(c.target))) return;
         syncMounts(p);
         if (changes.some(c => c.type === "childList" && [...c.addedNodes,...c.removedNodes].some(n => n.nodeType === 1))) rebuild(p);
+        gizmo?.redraw();
       });
       p.observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:["data-gosx-scene3d-ready","data-gosx-scene3d-mounted"]});
       await applyLiteralSlot(p);
       render();
       if (p.sourceError) note(p.sourceError);
       if (p.stale) note("Draft source revision changed. Reload or discard this draft before saving.");
+      if (p.unfit) note(unfitNote(p));
     })().catch(error => { if (preview === p) dispose(); throw error; });
     p.initialMs = Number.isFinite(p.d.playheadMs) ? p.d.playheadMs : 0;
     return p.ready;
@@ -700,8 +733,10 @@ interface Window {
       if (e.motion?.signalId === s.id && e.field.startsWith("frames[")) setField({frames},e.field,e.value);
     }
     frames.splice(s.frames!.filter(f => f.at < at).length,0,{at,value});
-    for (let j=edits.length-1;j>=0;j--) if (edits[j].motion?.signalId === s.id && edits[j].field.startsWith("frames[")) edits.splice(j,1);
-    stage(p,spliceEdit(edit,base,frames));
+    change(p,() => {
+      for (let j=edits.length-1;j>=0;j--) if (edits[j].motion?.signalId === s.id && edits[j].field.startsWith("frames[")) edits.splice(j,1);
+      put(p,spliceEdit(edit,base,frames));
+    });
   }
   function acknowledge(p: MotionPreview, name: string, sent: MotionEdit[], result: { results?: { ok?: boolean; file: string }[] }, revisions: Record<string, string>) {
     const d = p.d;
@@ -747,7 +782,8 @@ interface Window {
           if (e.field.startsWith("frames[") && Object.hasOwn(metadata.fields,e.field)) metadata.fields[e.field] = copy(next);
         }
       }
-      if (!alreadyApplied) applyEdit(p.entry.program,e);
+      // After a reload the page can hold a later source without a place for this edit.
+      if (!alreadyApplied) try { applyEdit(p.entry.program,e); } catch {}
       if (e.motion && e.field === "to") p.initial.set("target:"+e.motion.signalId,next as MotionValue);
       for (const slot of slots) {
         const edits = d.slots[slot].edits;
@@ -784,6 +820,7 @@ interface Window {
     const draft = p.d.slots[slot], retry = draft.attempt && same(draft.attempt.edits,sent);
     if (p.sourceError && !retry) throw new Error(p.sourceError);
     if (p.stale && !retry) throw new Error("Stale draft. Review the source revision before saving.");
+    if (p.unfit && !retry) throw new Error(unfitNote(p));
     if (!sent.length) { note("No source edits to save."); return; }
     const job = (async () => {
       if (!retry) draft.attempt = {key:uniqueKey(),edits:sent};
@@ -872,6 +909,12 @@ interface Window {
     }
     return mountIds.get(mount)!;
   }
+  // The page can add another object with the same id later. It keeps its own pose.
+  function forgetPoses(p: MotionPreview) {
+    for (const targets of p.poses.values()) for (const [key,t] of targets) {
+      if (!t.mount.__gosxScene3DState?.objects?.has(t.id)) targets.delete(key);
+    }
+  }
   function restorePoses(p: MotionPreview) {
     for (const targets of p.poses.values()) for (const t of targets.values()) {
       command(p,t,t.original).catch(e => note((e as Error).message));
@@ -885,7 +928,7 @@ interface Window {
   }
   function applyLiteralStyles(p: MotionPreview) {
     for (const [el,style] of p.literalStyles || []) restoreStyle(el,"transform",style);
-    for (const e of [...p.d.slots[p.d.active].edits,...p.local[p.d.active]]) {
+    for (const e of slotEdits(p)) {
       if (!e.motion && (e.field === "style" || e.field === "transform")) {
         const el = elements(p.entry.record.root,"[id]").find(el => el.id === e.nodeId);
         if (!el) continue;
@@ -897,7 +940,7 @@ interface Window {
   async function applyLiteralSlot(p: MotionPreview) {
     restorePoses(p);
     applyLiteralStyles(p);
-    for (const e of [...p.d.slots[p.d.active].edits,...p.local[p.d.active]]) {
+    for (const e of slotEdits(p)) {
       if (!e.mountId) continue;
       for (const mount of p.scenes.keys()) {
         if (mountIdentity(mount) !== e.mountId || !mount.__gosxScene3DHandle || !mount.__gosxScene3DState?.objects?.has(e.nodeId!)) continue;
@@ -924,9 +967,14 @@ interface Window {
     if (!input?.ray) throw new Error("No pick ray from this scene");
     return input;
   }
+  // The page can remove a picked element, an object or the whole scene at any time.
+  function liveObject({mount,handle,id}: MotionTarget) {
+    return mount!.isConnected && mount!.__gosxScene3DHandle === handle ? mount!.__gosxScene3DState?.objects?.get(id!) : undefined;
+  }
+  const live = (target: MotionTarget) => target.el ? target.el.isConnected : liveObject(target);
+  const targetName = ({el,id}: MotionTarget) => el ? el.id || el.tagName : id;
   function sampledPose(target: MotionTarget, field: string) {
-    const obj = target.mount!.__gosxScene3DState!.objects!.get(target.id!)!;
-    const result = pose(obj,field), prop = field.toLowerCase();
+    const result = pose(liveObject(target)!,field), prop = field.toLowerCase();
     for (const b of target.bindings) {
       const v = preview?.values.get(b.signal)?.get();
       const attr = b.property.toLowerCase();
@@ -943,7 +991,7 @@ interface Window {
     return result;
   }
   function sceneSpace(target: MotionSceneTarget) {
-    const {mount,obj} = target;
+    const {mount} = target, obj = liveObject(target)!;
     const canvas = mount.querySelector("canvas") || mount;
     const rect = canvas.getBoundingClientRect(), camera = mount.__gosxScene3DHandle!.getCamera!();
     const math = window.__gosx_scene3d_api!;
@@ -953,7 +1001,7 @@ interface Window {
     const projection = new DOMMatrix(Array.from(math.scenePBRProjectionMatrixForCamera(camera,rect.width/rect.height)));
     const clip = projection.multiply(view).multiply(parent);
     return {
-      pivot:destination === "Keyframe" ? sampledPose(target,"Position") : pose(mount.__gosxScene3DState!.objects!.get(target.id)!,"Position"),
+      pivot:destination === "Keyframe" ? sampledPose(target,"Position") : pose(obj,"Position"),
       project(v: number[]) { const [x,y] = point(clip,v); return [rect.left+(1+x)*rect.width/2,rect.top+(1-y)*rect.height/2]; },
       ray(x: number,y: number) {
         const {ray} = pickRay(mount,x,y);
@@ -1053,6 +1101,12 @@ interface Window {
     return field === "Position" ? "translate"+suffix+"("+delta+"px)" :
       field === "Rotation" ? "rotate"+suffix+"("+delta+"rad)" : "scale"+suffix+"("+(1+delta)+")";
   }
+  function gizmoLost(target: MotionTarget) {
+    if (live(target)) return false;
+    clearGizmo();
+    note(targetName(target)+" is no longer "+(target.el ? "on the page" : "in the scene"));
+    return true;
+  }
   function showGizmo(p: MotionPreview, target: MotionTarget) {
     clearGizmo();
     const overlay = document.createElement("div");
@@ -1068,7 +1122,7 @@ interface Window {
     });
     const pivotDot = document.createElement("i"); overlay.append(pivotDot);
     function redraw() {
-      if (target.mount && target.mount.__gosxScene3DHandle !== target.handle) { clearGizmo(); return; }
+      if (gizmoLost(target)) return;
       const geo = space(), o = geo.project(geo.pivot);
       pivotDot.style.left = o[0]+"px"; pivotDot.style.top = o[1]+"px";
       handles.forEach((b,i) => {
@@ -1082,7 +1136,7 @@ interface Window {
     }
     gizmo = {target,overlay,space,redraw};
     redraw();
-    note(target.mount ? "Selected "+target.id : "Selected "+(target.el!.id || target.el!.tagName));
+    if (gizmo) note("Selected "+targetName(target));
   }
   function clearGizmo() {
     if (!gizmo) return;
@@ -1117,7 +1171,7 @@ interface Window {
       const file = obj.sourceFile || mount.closest("[data-gosx-source-file]")?.getAttribute("data-gosx-source-file") || sceneFile || inspector!.state.studio.file;
       const literal = await sourceLiteral<MotionFields>(p,file,hit!.id,"","pose");
       if (preview !== p || mount.__gosxScene3DHandle !== handle) return;
-      showGizmo(p,{mount,handle,mountId:mountIdentity(mount),obj,id:hit!.id,literal,file,bindings:bindings.filter(b => b.target === "sceneNode" && b.node === hit!.id && elements(root,b.selector).includes(mount))});
+      showGizmo(p,{mount,handle,mountId:mountIdentity(mount),id:hit!.id,literal,file,bindings:bindings.filter(b => b.target === "sceneNode" && b.node === hit!.id && elements(root,b.selector).includes(mount))});
     } else {
       let item: HTMLElement | null = el as HTMLElement, matches: MotionBinding[] | undefined;
       while (item && root.contains(item)) {
@@ -1143,14 +1197,15 @@ interface Window {
 
   function beginDrag(p: MotionPreview, target: MotionTarget, axis: number, event: PointerEvent) {
     if (event.button !== 0 || gizmo!.cancel) return;
-    if (target.mount && target.mount.__gosxScene3DHandle !== target.handle) { clearGizmo(); return; }
+    if (gizmoLost(target)) return;
+    if (p.unfit) { note(unfitNote(p)); return; }
     event.preventDefault();
     const owner = gizmo!, geo = owner.space(), field = tool, mode = destination;
     const handle = event.currentTarget as HTMLElement, pointer = event.pointerId, el = target.el;
     const binding = el ? cssBinding(p,target,axis) : sceneBinding(target,axis);
     const spec = binding && signal(p.spec,binding.signal), output = (spec && p.values.get(spec.id)) as MotionCell | undefined;
     const initialValue = output?.get(), poseInfo = (!el && poseSlot(p,target.mount!,target.id!,field)) as MotionPoseTarget;
-    const original = el ? null : pose(target.mount!.__gosxScene3DState!.objects!.get(target.id!)!,field);
+    const original = el ? null : pose(liveObject(target)!,field);
     const initialPose = !el && mode === "Keyframe" ? sampledPose(target,field) : original;
     const inline = (el && [el.style.getPropertyValue("transform"),el.style.getPropertyPriority("transform")]) as [string, string] | undefined;
     const authored = el && authoredTransform(el);
@@ -1200,7 +1255,7 @@ interface Window {
       request = null;
       const next = latest; latest = null;
       if (next) chain = chain.then(() => {
-        if (!cancelled && preview === p && (el || target.mount!.__gosxScene3DHandle === target.handle)) return update(next as PointerEvent);
+        if (!cancelled && preview === p && live(target)) return update(next as PointerEvent);
       }).catch((error: Error) => { failure = error; note(error.message); });
     }
     function move(e: PointerEvent) {
@@ -1233,17 +1288,19 @@ interface Window {
       if (!cancelled && e) { latest = {clientX:e.clientX,clientY:e.clientY}; flush(); }
       cleanup();
       await chain;
-      if (cancelled || failure || preview !== p || !changed || (!el && target.handle !== target.mount!.__gosxScene3DHandle)) {
-        if (changed && !el) await command(p,poseInfo,original!);
+      const keyed = spec && (el || mode === "Keyframe") && spec.frames?.length;
+      const stopped = () => cancelled || failure || preview !== p || !changed || !live(target);
+      let dropped = stopped();
+      if (!el && changed && (dropped || keyed)) {
+        await command(p,poseInfo,original!).catch((error: Error) => { failure = error; note(error.message); });
+        dropped ||= stopped();
+      }
+      if (dropped) {
         if (changed && preview === p && el && !cancelled) rollbackElement();
         if (!el && output && preview === p) { output.set(initialValue!); sample(p,p.d.playheadMs); }
         return;
       }
-      if (spec && (el || mode === "Keyframe") && spec.frames?.length) {
-        if (!el) await command(p,poseInfo,original!);
-        if (cancelled || preview !== p || (!el && target.handle !== target.mount!.__gosxScene3DHandle)) return;
-        keyframe(p,spec,value as MotionValue);
-      }
+      if (keyed) keyframe(p,spec!,value as MotionValue);
       else if (el && spec && ["spring","tween"].includes(spec.kind)) stage(p,motionEdit(p,spec.id,"to",value));
       else if (el && !binding && literal) {
         const pending = p.d.slots[p.d.active].edits.find(e => e.nodeId === el.id && e.file === literal.file && e.field === literal.field);
@@ -1325,18 +1382,25 @@ interface Window {
     row(parent,label,el);
     return el;
   }
-  function editInput(parent: HTMLElement, label: string, value: unknown, save: (value: unknown) => void, kind?: string) {
+  // The field takes values shaped like the source, not like an old draft value.
+  function editInput(parent: HTMLElement, label: string, value: unknown, save: (value: unknown) => void, like: unknown = value) {
     const input = node("input");
-    input.type = kind || (typeof value === "number" ? "number" : "text");
+    input.type = typeof like === "number" ? "number" : "text";
     if (input.type === "number") input.step = "any";
     input.value = (Array.isArray(value) ? JSON.stringify(value) : value ?? "") as string;
     input.addEventListener("change",guarded(() => {
-      const next = Array.isArray(value) ? JSON.parse(input.value) : input.type === "number" ? input.valueAsNumber : input.value;
+      const next = Array.isArray(like) ? numbers(input.value,like.length) : input.type === "number" ? input.valueAsNumber : input.value;
       if (typeof next === "number" && !Number.isFinite(next)) throw new Error("Enter a finite number");
       return save(next);
     }));
     row(parent,label,input);
     return input;
+  }
+  function numbers(text: string, length: number) {
+    let value: unknown;
+    try { value = JSON.parse(text); } catch {}
+    if (!Array.isArray(value) || value.length !== length || !value.every(Number.isFinite)) throw new Error("Enter "+length+" numbers in brackets");
+    return value as number[];
   }
   function plot(parent: HTMLElement, label: string, values: number[]) {
     const canvas = node("canvas"); canvas.width=440; canvas.height=96;
@@ -1380,7 +1444,7 @@ interface Window {
         if ((v as number) <= (s.frames![index-1]?.at ?? -Infinity) || (v as number) >= (s.frames![index+1]?.at ?? Infinity)) throw new Error("Keep key times in increasing order");
         edit("frames["+index+"].at",v);
       });
-      editInput(parent,"Key value",frame.value,v=>edit("frames["+index+"].value",v));
+      editInput(parent,"Key value",frame.value,v=>edit("frames["+index+"].value",v),signal(p.entry.program,s.id)?.frames?.[0]?.value ?? frame.value);
       bezierControls(parent,"Outgoing ease",frame.ease,v=>edit("frames["+index+"].ease",v));
     }
     const recipe = p.entry.origins.stagger?.find(o=>o.signalId === s.id);
@@ -1388,21 +1452,21 @@ interface Window {
       const meta = p.entry.metadata.get(siteKey(s.id,recipe));
       if (meta?.trackIndex == null) { parent.append(node("p","Stagger target index unavailable")); return; }
       const fieldValue = (k: string,def: unknown) => {
-        const field="stagger."+k, value=p.d.slots[p.d.active].edits.find(e=>e.line===recipe.line && e.column===recipe.column && e.file===recipe.file && e.field===field)?.value ?? meta!.fields[field];
+        const field="stagger."+k, value=slotEdits(p).find(e=>e.line===recipe.line && e.column===recipe.column && e.file===recipe.file && e.field===field)?.value ?? meta!.fields[field];
         return (value as typeof missing | undefined)?.missing || value==null ? def : value;
       };
       choices(parent,"Stagger from",["First","Last","Center","Index"].map((n,i)=>[i,n]),fieldValue("from",0),v=>edit("stagger.from",Number(v)));
       for (const [k,label,def] of [["fromIdx","Origin index",0],["delay","Delay (s)",0],["grid","Grid [columns, rows]",[0,0]]] as [string, string, unknown][]) {
-        editInput(parent,label,fieldValue(k,def),v=>edit("stagger."+k,v));
+        editInput(parent,label,fieldValue(k,def),v=>edit("stagger."+k,v),def);
       }
     }
   }
   function bezierControls(parent: HTMLElement, label: string, ease: unknown, save: (value: unknown) => void) {
     const args = (ease as MotionEase | undefined)?.kind === 4 ? (ease as MotionEase).args : [0,0,1,1];
     editInput(parent,label+" [x1, y1, x2, y2]",args,v=>{
-      if (!Array.isArray(v) || v.length!==4 || !v.every(Number.isFinite)) throw new Error("Enter four finite Bézier coordinates");
-      save({kind:4,args:[clamp(v[0],0,1),v[1],clamp(v[2],0,1),v[3]]});
-    });
+      const [x1,y1,x2,y2] = v as number[];
+      save({kind:4,args:[clamp(x1,0,1),y1,clamp(x2,0,1),y2]});
+    },[0,0,1,1]);
     plot(parent,label,Array.from({length:65},(_,i)=>motion().ease(i/64,ease)));
   }
   function updateTime(ms: number) {
@@ -1449,6 +1513,8 @@ interface Window {
     editInput(body,"Source file",sceneFile,v=>{sceneFile=v as string;});
     body.append(button("Pick target",()=>{pickMode=true;note("Pick a mesh or element in the motion scope.");}));
     if (p.stale) note("Stale source revision. Draft retained.");
+    if (p.unfit) note(unfitNote(p));
+    else if (status?.textContent?.startsWith(unfit)) note("");
   }
 
   function tab(open: boolean) {
