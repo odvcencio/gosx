@@ -910,11 +910,11 @@ interface GPUBVHResourceHandle {
       shading,
       materials: matPacked.data,
     };
-    // Compute digest directly from packed typed buffers without a redundant full copy.
-    const digest = gpuBvhHashPack(pack);
-    pack.digestHex = digest;
+    // The digest reads every byte of the tree, which takes longer than a refit
+    // and most of a build. So it is worked out when a caller reads it. Frames
+    // must not: they tell trees apart by epoch or by the sync's geometryHash.
 
-    return pack;
+    return gpuBvhLazyDigest(pack);
   }
 
   function normalizePackInput(packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array): GPUBVHPackData {
@@ -1259,34 +1259,34 @@ function gpuBvhAlign16(n: number): number {
   return (n + 15) & ~15;
 }
 
-function gpuBvhHashPack(pack: GPUBVHPackData): string {
+// FNV-1a 64 of the chunks in order, in two 32-bit halves: a BigInt per byte is slow.
+function gpuBvhFnv1a64Hex(...chunks: Uint8Array[]): string {
   let lo = 0x84222325, hi = 0xcbf29ce4;
-  const hashByte = (b: number): void => {
-    const x = (lo ^ b) >>> 0, product = x * 435;
-    lo = product >>> 0;
-    hi = (Math.imul(hi, 435) + Math.imul(x, 256) + Math.floor(product / 0x100000000)) >>> 0;
-  };
-  const add = (bytes: Uint8Array): void => {
-    for (let i = 0; i < bytes.length; i++) hashByte(bytes[i]!);
-  };
-  add(new Uint8Array(pack.nodes.buffer, pack.nodes.byteOffset, Math.min(pack.nodeCount * 32, pack.nodes.byteLength)));
-  add(new Uint8Array(pack.triIndices.buffer, pack.triIndices.byteOffset, Math.min(pack.triIndexCount * 4, pack.triIndices.byteLength)));
-  for (let i = pack.triIndices.byteLength; i < gpuBvhAlign16(pack.triIndexCount * 4); i++) hashByte(0);
-  add(new Uint8Array(pack.triangles.buffer, pack.triangles.byteOffset, Math.min(pack.triCount * 48, pack.triangles.byteLength)));
-  add(new Uint8Array(pack.shading.buffer, pack.shading.byteOffset, Math.min(pack.triCount * 64, pack.shading.byteLength)));
-  add(new Uint8Array(pack.materials.buffer, pack.materials.byteOffset, Math.min(pack.materialCount * 96, pack.materials.byteLength)));
+  for (const bytes of chunks) {
+    for (let i = 0; i < bytes.length; i++) {
+      const x = (lo ^ bytes[i]!) >>> 0, product = x * 435;
+      lo = product >>> 0;
+      hi = (Math.imul(hi, 435) + Math.imul(x, 256) + Math.floor(product / 0x100000000)) >>> 0;
+    }
+  }
   return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
 }
 
-function gpuBvhFnv1a64Hex(bytes: Uint8Array): string {
-  let h = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  const mask = 0xffffffffffffffffn;
-  for (let i = 0; i < bytes.length; i++) {
-    h ^= BigInt(bytes[i]!);
-    h = (h * prime) & mask;
-  }
-  return h.toString(16).padStart(16, "0");
+function gpuBvhHashPack(pack: GPUBVHPackData): string {
+  const bytes = (data: ArrayBufferView, size: number) => new Uint8Array(data.buffer, data.byteOffset, Math.min(size, data.byteLength));
+  const indexBytes = pack.triIndexCount * 4;
+  return gpuBvhFnv1a64Hex(bytes(pack.nodes, pack.nodeCount * 32), bytes(pack.triIndices, indexBytes),
+    new Uint8Array(Math.max(0, gpuBvhAlign16(indexBytes) - pack.triIndices.byteLength)),
+    bytes(pack.triangles, pack.triCount * 48), bytes(pack.shading, pack.triCount * 64), bytes(pack.materials, pack.materialCount * 96));
+}
+
+// Hashes the pack as it is when digestHex is first read.
+function gpuBvhLazyDigest(pack: GPUBVHPackData): GPUBVHPackData {
+  let digest: string | undefined;
+  return Object.defineProperty(pack, "digestHex", { enumerable: true, configurable: true,
+    get() { return digest ??= gpuBvhHashPack(pack); },
+    set(value: string) { digest = value; },
+  });
 }
 
 function gpuBvhExpandBits10(v: number): number {
@@ -1471,11 +1471,7 @@ function gpuBvhBuildLBVH(
     shading,
     materials: emptyPack.materials,
   };
-  const encoded: Uint8Array = api.encodePack(pack);
-  const dv = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
-  const digest = BigInt(dv.getUint32(32, true)) | (BigInt(dv.getUint32(36, true)) << 32n);
-  pack.digestHex = digest.toString(16).padStart(16, "0");
-  return pack;
+  return gpuBvhLazyDigest(pack);
 }
 
 function gpuBvhWriteTriangleItem(
@@ -2049,6 +2045,11 @@ function gpuBvhResolveInstances(instances: any[], activeBlas: Map<string, GPUBVH
   return { resolved, moved, dropped, dirtyInstances, dirtyInstanceMask, membershipChanged, triTotal };
 }
 
+// The sync's geometryHash names one state of the scene. It never repeats on a
+// page, also not when a mesh moves back.
+let gpuBvhRevision = 0;
+const gpuBvhNextRevision = (): string => "bvh-" + (++gpuBvhRevision);
+
 function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHSceneSync {
   if (!device) throw new Error("gpu-bvh-wgpu: WebGPU device is required for createSceneSync");
   const api = (window as any).__gosx_scene3d_bvh_wgpu_api;
@@ -2109,7 +2110,7 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     if (sameLayout && moved.length) {
       st.refitted = gpuBvhRefitInstances(device, handle, resolved, moved);
       [prevInstanceHashes, nextInstanceHashes] = [nextInstanceHashes, prevInstanceHashes];
-      st.prevGeometryHash = handle.getPack().digestHex; st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 0;
+      st.prevGeometryHash = gpuBvhNextRevision(); st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 0;
       st.lastDirtyInstances = dirtyInstances; st.lastInstanceCount = resolved.length;
       return cleanResult({ updated: true, dirty: true, dirtyInstances, dirtyInstanceMask: dirtyInstanceMask >>> 0, fullReset: false, blasRebuilt, tlasRebuilt: 0, instCount: resolved.length, triCount: handle.getPack().triCount });
     }
@@ -2121,7 +2122,7 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     const tmpHashes = prevInstanceHashes;
     prevInstanceHashes = nextInstanceHashes;
     nextInstanceHashes = tmpHashes;
-    st.prevMatHash = matHash; st.prevGeometryHash = worldPack.digestHex; st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 1;
+    st.prevMatHash = matHash; st.prevGeometryHash = gpuBvhNextRevision(); st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 1;
     st.lastDirtyInstances = dirtyInstances; st.lastTlasNodeCount = tlas.nodeCount; st.lastInstanceCount = resolved.length;
     return cleanResult({ updated: true, dirty: true, dirtyInstances, dirtyInstanceMask: effectiveMask, fullReset, blasRebuilt, tlasRebuilt: 1, instCount: resolved.length, triCount: worldPack.triCount });
   };
@@ -2268,13 +2269,7 @@ function gpuBvhUploadDirty(device: any, buffers: GPUBVHBufferSet, pack: GPUBVHPa
     writeHeaderFull(buffers.header, pack);
     written += 48;
   }
-  // Computing a full content hash on every vertex edit would dominate
-  // the refit. Materialize it only for callers requesting the digest.
-  let digest: string | undefined;
-  Object.defineProperty(pack, "digestHex", { enumerable: true, configurable: true,
-    get() { return digest ??= gpuBvhHashPack(pack); },
-    set(value: string) { digest = value; },
-  });
+  gpuBvhLazyDigest(pack);
   return written;
 }
 

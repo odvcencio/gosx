@@ -648,6 +648,34 @@ test("RefitDynamic moves the bounds of the tree instead of building it again", (
   }
 });
 
+// The digest reads every byte of the tree: 0.8 s for 200,000 triangles in Node.
+// A digest that was already worked out does not see an edit made after it, so
+// an edited tree whose digest is right was not hashed before the edit.
+test("a frame with a moved mesh never hashes the whole tree", () => {
+  const win: any = loadWave2Context();
+  const api = win.__gosx_scene3d_bvh_wgpu_api;
+  const meshObjects = (matrix: number[]) => [{ id: "a", positions: corner, normals: facing, modelMatrix: matrix }, { id: "b", positions: corner, normals: facing }];
+  for (const refitDynamic of [false, true]) {
+    for (const traced of ["gi", "pathTracer"]) {
+      const mock = createMockWebGPUDevice(), owner = { device: mock.device }, name = `${traced}, refitDynamic ${refitDynamic}`;
+      const hashes = new Set<string>();
+      let tree: any;
+      for (const matrix of [identity, moved, moved]) {
+        const bundle = { environment: { gpuBVH: { enabled: true, refitDynamic }, [traced]: { enabled: true } }, meshObjects: meshObjects(matrix) };
+        tree = api.frame(owner, bundle);
+        hashes.add(tree.geometryHash);
+        const ctx = { owner, device: mock.device, bvh: tree.handle, bundle, width: 8, height: 8, viewProj: identity, invViewProj: identity, cameraPos: [0, 0, 4] };
+        if (traced === "gi") win.__gosx_scene3d_gi_wgpu_api.renderGIFrame({ ...ctx, gi: { enabled: true } });
+        else win.__gosx_scene3d_pathtracer_wgpu_api.renderPathTracerFrame({ ...ctx, pathTracer: { enabled: true } });
+      }
+      assert.equal(hashes.size, 2, `${name}: the hash changes with the move and only then`);
+      const pack = tree.handle.getPack();
+      pack.triangles[0] += 0.25;
+      assert.equal(pack.digestHex, api.decodePack(api.encodePack(pack)).digestHex, name);
+    }
+  }
+});
+
 test("the traced lights carry the authored colours, cones and sizes", () => {
   const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
   // Float offsets of the uniform: count 0, ambient sky 4, light records from 48.

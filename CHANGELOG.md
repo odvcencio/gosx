@@ -6,6 +6,8 @@
 
 - **Mirrored animated models (`client/runtime/scene3d`):**
   - A model with a skeleton that a negative scale mirrors now looks like its mirror image. Before, a double-sided one was too dark, because it was lit from behind, and a one-sided one showed its inside. This applied to both renderers, and in WebGL2 also to a crowd under a mirrored group.
+- **Moving objects in ray traced scenes (`client/runtime/scene3d`):**
+  - Moving one object in a scene with global illumination or path tracing no longer hashes the whole ray tracing tree on the CPU. At 200,000 triangles a move takes 182 ms instead of 1,446 ms, and 2 ms instead of 893 ms with `RefitDynamic`.
 - **`det.Log2` is accurate near 1 (`det`):**
   - Just above 1 most digits of its result were wrong, and up to about 1.25 the last ones. Between 0.5 and 2 it now uses the method of Go 1.28's `math.Log2`, within 2 units in the last place.
   - Results in that range change, in the same way on every platform. Regenerate recorded values, such as replays or golden files, that depend on them.
