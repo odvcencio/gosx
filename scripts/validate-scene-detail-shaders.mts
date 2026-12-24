@@ -6,8 +6,8 @@ import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
+const { transpileRuntimeSource } = require("../client/js/runtime-source.ts");
 const { readSceneRendererBackendSrc } = require("../client/js/scene3d-renderer-source-set.ts");
-const root = path.resolve(import.meta.dirname, "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-detail-shaders-"));
 let passed = 0;
 function validate(tool: string, args: string[]) {
@@ -17,9 +17,9 @@ function validate(tool: string, args: string[]) {
 }
 try {
   for (const backend of ["webgl", "webgpu"]) {
-    const context = vm.createContext({});
-    vm.runInContext(fs.readFileSync(path.join(root, "client/js/bootstrap-src/16c1-scene-detail.ts"), "utf8"), context);
-    vm.runInContext(readSceneRendererBackendSrc(backend), context);
+    const context = vm.createContext({ window: {} });
+    vm.runInContext(transpileRuntimeSource("bootstrap-src/16c1-scene-detail.ts"), context);
+    vm.runInContext(transpileRuntimeSource(backend + ".ts", readSceneRendererBackendSrc(backend)), context);
     if (backend === "webgl") {
       const fragment = path.join(dir, "detail.frag");
       fs.writeFileSync(fragment, vm.runInContext("sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true)", context));

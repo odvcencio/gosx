@@ -489,6 +489,7 @@ endif
 # glslangValidator. Without those tools the tests skip, or pass unchecked, so
 # this target requires both. It finds the files by content: a new shader test
 # joins by naming its validator, and a Go one needs Naga in its name too.
+# The detail shaders have a script of their own.
 SHADER_VALIDATORS := \bnaga\b|glslangValidator
 SHADER_NODE_TESTS = $(shell git grep -lE '$(SHADER_VALIDATORS)' -- 'client/js/*.test.*' 'client/runtime/*/*.test.*')
 # render/gpu/native is a module of its own: go test cannot reach it from here.
@@ -499,6 +500,7 @@ test-shaders:
 	naga --version
 	glslangValidator --version
 	GOSX_REQUIRE_NAGA=1 GOSX_REQUIRE_NAGA_HLSL=1 $(JS_TEST_NODE) --test $(SHADER_NODE_TESTS)
+	NAGA=naga GLSLANG_VALIDATOR=glslangValidator $(NODE) scripts/validate-scene-detail-shaders.mts
 	GOWORK=off $(GO) test -count=1 -v -run Naga $(addprefix ./,$(SHADER_GO_PACKAGES))
 
 # test-temporal-metrics tests the image metrics of the temporal reference tool.
