@@ -40,11 +40,17 @@ import (
 // the original two-buffer layout. Lit materials also decode ORM, height,
 // occlusion and specular maps within the existing uniform footprint.
 //
+// The lit and skinned hashes then changed when the specular colour map's
+// vector select became one select per channel, which Direct3D 12's HLSL
+// needs. A scene with that map on every mesh drew byte-identical pictures
+// before and after through render/gpu/native, on Mesa's software Vulkan driver
+// and not on a hardware GPU.
+//
 // A ranged light takes its decay inside the range window, as in the browser.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "fbe1f07893f764fe0befefd3ab903f61200e4940c890dbf5433446786eafc91c"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "d4672aaf98ef56751f1ad8af807b7d5491c2f3e74ff08cb208d1b742db30695b"},
+		{"lit.wgsl", "litWGSL", litWGSL, "109484c76baf6c5613e0ed9a8e271a134d379b1c81a6bfba8d5f99506fdfca52"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "eddc702b191e3e1587951d9dfa49e782b22e16727c92ea8a77be568f80db8724"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

@@ -70,8 +70,10 @@ type Record struct {
 	// selects.
 	LODGroup Presence `json:"lodGroup"`
 	// CastShadow of a light and CustomVertex of a material gate the shadows chunk.
-	CastShadow   Presence `json:"castShadow"`
-	CustomVertex string   `json:"customVertex"`
+	// CustomFragment also gates the instanced-shaders chunk.
+	CastShadow     Presence `json:"castShadow"`
+	CustomVertex   string   `json:"customVertex"`
+	CustomFragment string   `json:"customFragment"`
 
 	Generator            Presence `json:"generator"`
 	CompressedPositions  Presence `json:"compressedPositions"`
@@ -620,6 +622,22 @@ func (p *Probe) NeedsGPUDrivenHost() bool {
 	}
 	return p.lazyFlags[scenechunks.GPUDriven] || object(p.LazyFields.GPUDriven) ||
 		p.Scene != nil && object(p.Scene.LazyFields.GPUDriven)
+}
+
+// NeedsInstancedShaders reports whether a scene with an instanced mesh has an
+// authored shader, which bootstrap-feature-scene3d-instanced-shaders.js rewrites
+// to read the instances. Like the mount, it does not match materials to meshes.
+func (p *Probe) NeedsInstancedShaders() bool {
+	if p == nil {
+		return false
+	}
+	return len(p.InstancedMeshes) > 0 && (slices.ContainsFunc(p.InstancedMeshes, Record.authorsShader) || slices.ContainsFunc(p.Materials, Record.authorsShader)) ||
+		p.Scene.NeedsInstancedShaders()
+}
+
+func (r Record) authorsShader() bool {
+	return r.ShaderLayout != nil || strings.TrimSpace(r.CustomVertex) != "" || strings.TrimSpace(r.CustomFragment) != "" ||
+		len(r.CustomUniforms) > 0 || (r.MaterialOverride != nil && r.MaterialOverride.authorsShader())
 }
 
 // NeedsWebGPUCrowd also covers animated GLB instances. Model hydration

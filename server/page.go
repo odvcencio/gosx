@@ -102,6 +102,16 @@ type DocumentContext struct {
 // the page before; they are not guarded.
 type DeferredResolver func() (gosx.Node, error)
 
+// DeferredStateResolver resolves a streamed page fragment with a PageState of
+// its own. What it registers on that state (islands, engines, hubs, controllers
+// and commands) follows the fragment to the browser, which then starts it.
+//
+// Use it when the fragment registers any of these. A DeferredResolver that
+// registers them on the page's own runtime usually comes too late: the page
+// manifest left with the shell. Status, metadata, headers and head nodes that
+// are set on the state are not sent.
+type DeferredStateResolver func(state *PageState) (gosx.Node, error)
+
 // DeferredOptions configures a streamed placeholder region.
 type DeferredOptions struct {
 	ID       string
@@ -116,6 +126,10 @@ type deferredBlock struct {
 	copies  int
 	index   int
 	resolve DeferredResolver
+	// resolveState is set instead of resolve for a DeferredStateResolver, and
+	// registry then leads to the page state that the section copies.
+	resolveState DeferredStateResolver
+	registry     *DeferredRegistry
 }
 
 // DeferredRegistry tracks deferred page fragments for streaming responses.
@@ -125,6 +139,9 @@ type DeferredRegistry struct {
 	mu     sync.Mutex
 	blocks []deferredBlock
 	nextID int
+	// sealed is set once the page manifest is written. The runtime then warns
+	// about what a section still registers on it.
+	sealed bool
 	// custom is set once an app chose an ID, so two sections can share one.
 	custom bool
 	// page holds the islands and engines that go out with these sections.
@@ -458,6 +475,12 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 	if resolve == nil {
 		return fallback
 	}
+	return r.section(opts, fallback, deferredBlock{resolve: resolve})
+}
+
+// section registers block and returns the placeholder that shows fallback until
+// the block is streamed.
+func (r *DeferredRegistry) section(opts DeferredOptions, fallback gosx.Node, block deferredBlock) gosx.Node {
 	if r == nil {
 		return fallback
 	}
@@ -466,7 +489,7 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 	if tag == "" {
 		tag = "div"
 	}
-	id, copies := r.add(opts.ID, resolve)
+	id, copies := r.add(opts.ID, block)
 
 	placeholder := gosx.Attrs(gosx.Attr("id", id), gosx.BoolAttr("data-gosx-deferred"))
 	if copies > 0 {
@@ -484,7 +507,7 @@ func (r *DeferredRegistry) DeferWithOptions(opts DeferredOptions, fallback gosx.
 }
 
 // add notes a section and returns its ID, and how many earlier ones share it.
-func (r *DeferredRegistry) add(id string, resolve DeferredResolver) (string, int) {
+func (r *DeferredRegistry) add(id string, block deferredBlock) (string, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if id == "" {
@@ -500,12 +523,35 @@ func (r *DeferredRegistry) add(id string, resolve DeferredResolver) (string, int
 		}
 	}
 
-	r.blocks = append(r.blocks, deferredBlock{
-		id:      id,
-		copies:  copies,
-		resolve: resolve,
-	})
+	block.id, block.copies = id, copies
+	r.blocks = append(r.blocks, block)
 	return id, copies
+}
+
+// seal notes that the page manifest is written, so that the runtime of the page
+// warns about what comes too late for it.
+func (r *DeferredRegistry) seal() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.sealed = true
+	page := r.page
+	r.mu.Unlock()
+	if runtime := page.RuntimeState(); runtime != nil {
+		runtime.mu.Lock()
+		runtime.sealed = true
+		runtime.mu.Unlock()
+	}
+}
+
+// fork returns the state for a section with a DeferredStateResolver. The
+// goroutine that writes the page calls it before the section starts.
+func (r *DeferredRegistry) fork(index int) *PageState {
+	r.mu.Lock()
+	page := r.page
+	r.mu.Unlock()
+	return page.fork("d" + strconv.Itoa(index+1))
 }
 
 func (r *DeferredRegistry) snapshot() []deferredBlock {

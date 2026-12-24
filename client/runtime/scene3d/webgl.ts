@@ -9756,8 +9756,8 @@
         bindInstanceMatrixAttributes(baseLoc, bindings, matrixBuffer, instanceCount * 64);
         const colorBuffer = hasInstanceColor ? uploadInstancedStream(mesh, i, "colors", instanceColorData, instanceCount * 4) : null;
         if (hasInstanceColor) bindInstanceColors(ip, colorBuffer, bindings);
-        const streams = sceneWebGLBindInstancedStreams(gl, authored, mesh, geom, instanceCount, bindInstancedVertexAttribute, bindings);
-        if (!streams) { finishRigidBatchMatrices(ip.attributes); continue; }
+        const streams = !authored ? [] : window.__gosx_scene3d_instanced_shaders_api.bindGL(gl, authored, mesh, geom, instanceCount, bindInstancedVertexAttribute, bindings);
+        if (!streams) { finishCrowdBatchColors(ip); finishRigidBatchMatrices(ip.attributes); continue; }
         if (vaoState) vaoState.instancedDrawInfo = { program: ip.program, bindings };
         try {
           sceneWebGLWithDoubleSided(gl, mesh, mat, () => {
@@ -9769,7 +9769,7 @@
         }
         if (hasInstanceColor) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
-        sceneWebGLReleaseInstancedStreams(gl, streams);
+        if (authored) window.__gosx_scene3d_instanced_shaders_api.releaseGL(gl, streams);
       }
       useInstancedProgram(program);
       if (renderPass === "additive") retireInstancedStreams();

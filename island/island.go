@@ -135,6 +135,10 @@ type Renderer struct {
 	// to its hashed public chunk URL, filled by ApplyBuildManifest.
 	featureChunkPaths map[string]string
 	bootstrapOnly     bool
+	// lateSections is set when a streamed section can bring entries of its own.
+	lateSections bool
+	// pagePlan is, on a Fork, what the page of the section loads itself.
+	pagePlan *clientRuntimePlan
 }
 
 type programAsset struct {
@@ -258,6 +262,53 @@ func NewRenderer(bundleID string) *Renderer {
 	r.runtimeVariants = maps.Clone(template.runtimeVariants)
 	r.featureChunkPaths = maps.Clone(template.featureChunkPaths)
 	return &r
+}
+
+// Fork returns a renderer with this renderer's runtime configuration and an
+// empty manifest whose entry IDs carry scope. The fork shares no mutable state
+// with the receiver, so another goroutine can register islands, engines, hubs
+// and controllers on it while the receiver keeps serving its own page. Marshal
+// the fork's manifest with ManifestJSON to get a delta the browser merges into
+// the page it already booted.
+func (r *Renderer) Fork(scope string) *Renderer {
+	f := *r
+	plan := r.clientRuntimePlan()
+	f.pagePlan, f.lateSections = &plan, false
+	f.manifest = hydrate.NewManifest()
+	f.manifest.SetIDScope(scope)
+	f.manifest.Runtime = r.manifest.Runtime
+	f.manifest.Bundles = maps.Clone(r.manifest.Bundles)
+	f.counter = 0
+	f.engineIDs = nil
+	f.appProgramRefs = slices.Clone(r.appProgramRefs)
+	f.programAssets = maps.Clone(r.programAssets)
+	f.runtimeVariants = maps.Clone(r.runtimeVariants)
+	f.featureChunkPaths = maps.Clone(r.featureChunkPaths)
+	return &f
+}
+
+// ForkScriptsWithNonce returns the script tags that the entries of a Fork need
+// and its page does not load. Write them before the manifest of the fork. They
+// have no defer attribute, so they have run when the browser reads that manifest.
+func (r *Renderer) ForkScriptsWithNonce(nonce string) string {
+	if r == nil || r.pagePlan == nil {
+		return ""
+	}
+	var b strings.Builder
+	write := func(needed, loaded bool, name, path string) {
+		if needed && !loaded && path != "" {
+			fmt.Fprintf(&b, `<script data-gosx-script="%s" src="%s"%s></script>`, name, html.EscapeString(path), r.runtimeScriptAttrs(path, nonce))
+		}
+	}
+	plan := r.clientRuntimePlan()
+	write(plan.StandardGoWASMExec, r.pagePlan.StandardGoWASMExec, "standard-go-wasm-exec", r.standardGoWASMExecPath)
+	write(plan.WASMExec, r.pagePlan.WASMExec, "wasm-exec", r.wasmExecPath)
+	return b.String()
+}
+
+// HasManifestEntries reports whether anything was registered on the manifest.
+func (r *Renderer) HasManifestEntries() bool {
+	return r != nil && r.manifest.HasEntries()
 }
 
 func newRendererTemplate(manifest *buildmanifest.Manifest) *Renderer {
@@ -1748,7 +1799,7 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 
 	mountID := cfg.MountID
 	if engine.KindNeedsMount(cfg.Kind) && mountID == "" {
-		mountID = fmt.Sprintf("gosx-engine-mount-%d", len(r.manifest.Engines))
+		mountID = r.manifest.AutoMountID()
 	}
 
 	id, err := r.manifest.AddEngineWithRuntimeRequirements(
@@ -2713,6 +2764,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// A command may turn GPU-driven drawing on, so every page lists the
 		// host; only a scene that turns it on downloads it.
 		{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost)},
+		{"instanced-shaders", r.requiredFeaturePath("scene3d-instanced-shaders"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsInstancedShaders)},
 		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Models) > 0 || len(p.InstancedGLBMeshes) > 0 })},
 		// A scene may get focusable nodes or controls from a command, so every
 		// page lists these; only a scene that uses one downloads it.
@@ -2868,6 +2920,16 @@ func (r *Renderer) EnableBootstrap() {
 	r.bootstrapOnly = true
 }
 
+// EnableLateSections marks the page as one where a streamed section can bring
+// islands, engines, hubs or controllers of its own (see Fork). The page then
+// loads the runtime that can start them, also when it has none itself.
+func (r *Renderer) EnableLateSections() {
+	if r == nil {
+		return
+	}
+	r.bootstrapOnly, r.lateSections = true, true
+}
+
 // Checksum computes a content hash for cache invalidation.
 func Checksum(data []byte) string {
 	h := sha256.Sum256(data)
@@ -2913,7 +2975,7 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 	if bootstrap {
 		mode = "full"
 	}
-	if r.bootstrapOnly && !previewRelay && islands == 0 && computeIslands == 0 && engines == 0 && hubs == 0 && controllers == 0 && features == 0 {
+	if r.bootstrapOnly && !r.lateSections && !previewRelay && islands == 0 && computeIslands == 0 && engines == 0 && hubs == 0 && controllers == 0 && features == 0 {
 		mode = "lite"
 	}
 	// Preview-only pages need the shared signal bridge without island programs.
@@ -2941,7 +3003,7 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 		SharedRuntime:      previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		WASMExec:           previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		StandardGoWASMExec: r.hasGoWASMEngines(),
-		Patch:              islands > 0,
+		Patch:              islands > 0 || r.lateSections,
 		PreviewRelay:       previewRelay,
 	}
 }
@@ -3754,6 +3816,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-crowd":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd),
 		"gpu-driven-host":    r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost),
+		"instanced-shaders":  r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsInstancedShaders),
 		"control-forms":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"splat":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats),
 		"ribbon":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons),

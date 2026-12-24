@@ -376,7 +376,7 @@ test-js:
 	$(MAKE) test-runtime-types
 	# These Go tests inspect runtime TypeScript and JSON outside their package;
 	# bypass Go's package cache so source-only renderer edits are always seen.
-	GOWORK=off $(GO) test -count=1 -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./internal/runtimebundle/... ./cmd/buildbootstrap/...
+	GOWORK=off $(GO) test -count=1 -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./internal/runtimebundle/... ./internal/webgpulimits/... ./cmd/buildbootstrap/...
 	GOWORK=off $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./cmd/buildbootstrap --check
 	$(MAKE) test-js-node
 
@@ -472,7 +472,9 @@ endif
 # joins by naming its validator, and a Go one needs Naga in its name too.
 SHADER_VALIDATORS := \bnaga\b|glslangValidator
 SHADER_NODE_TESTS = $(shell git grep -lE '$(SHADER_VALIDATORS)' -- 'client/js/*.test.*' 'client/runtime/*/*.test.*')
-SHADER_GO_PACKAGES = $(sort $(dir $(shell git grep -lE '$(SHADER_VALIDATORS)' -- '*_test.go')))
+# render/gpu/native is a module of its own: go test cannot reach it from here.
+# Its tests use the Go naga library, and native-scene-parity.yml runs them.
+SHADER_GO_PACKAGES = $(sort $(dir $(shell git grep -lE '$(SHADER_VALIDATORS)' -- '*_test.go' ':(exclude)render/gpu/native')))
 .PHONY: test-shaders
 test-shaders:
 	naga --version

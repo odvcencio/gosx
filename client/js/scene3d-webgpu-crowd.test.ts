@@ -417,6 +417,48 @@ test("an agent that left its batch still skins, as a batch of one", async () => 
   assert.deepEqual(Array.from(draws, (d) => d.instanceCount).sort(), [1, 5]);
 });
 
+// crowdColorDraws returns the crowd draws of the main pass of one frame.
+async function crowdColorDraws(harness: any, agents: any[]): Promise<any[]> {
+  await draw(harness, bundleOf(harness.api, agents));
+  return mainRenderPasses(harness.fake).pop().draws.filter((d: any) => d.pipeline && /^gosx-crowd-color-pose/.test(d.pipeline.desc.label));
+}
+
+test("a crowd that is not double-sided keeps the plain shader", async () => {
+  const harness: any = await setup();
+  const { agents, atlas } = crowd(harness.api, 6);
+  harness.renderer.prepareCrowdAtlas(atlas);
+  const [{ pipeline }] = await crowdColorDraws(harness, agents);
+  assert.doesNotMatch(pipeline.desc.fragment.entryPoint, /DoubleSided$/);
+  assert.equal(pipeline.desc.vertex.constants, undefined);
+});
+
+test("a double-sided crowd lights its back faces", async () => {
+  const harness: any = await setup();
+  const { agents, atlas } = crowd(harness.api, 6);
+  harness.renderer.prepareCrowdAtlas(atlas);
+  for (const agent of agents) agent.doubleSided = true;
+  agents[4].color = "#5fb0d9"; // leaves the batch
+  const draws = await crowdColorDraws(harness, agents);
+  assert.deepEqual(Array.from(draws, (d) => d.instanceCount).sort(), [1, 5]);
+  for (const { pipeline } of draws) {
+    const { vertex, fragment } = pipeline.desc;
+    assert.match(fragment.entryPoint, /DoubleSided$/, "the back of a face needs the reversed normal");
+    assert.ok(fragment.module.code.includes("fn " + fragment.entryPoint + "("), "the entry point exists");
+    // A mirrored agent shows its outside as back faces, so its normal turns with it.
+    assert.equal(vertex.constants.GOSX_CROWD_DOUBLE_SIDED, 1);
+    assert.match(vertex.module.code, /override GOSX_CROWD_DOUBLE_SIDED: bool = false;/);
+  }
+});
+
+test("loose agents of one crowd are not merged across sidedness", async () => {
+  const harness: any = await setup();
+  const { agents, atlas } = crowd(harness.api, 4);
+  harness.renderer.prepareCrowdAtlas(atlas);
+  agents[2].doubleSided = agents[3].doubleSided = true;
+  const draws = await crowdColorDraws(harness, agents);
+  assert.deepEqual(Array.from(draws, (d) => [d.instanceCount, /DoubleSided$/.test(d.pipeline.desc.fragment.entryPoint)]).sort(), [[2, false], [2, true]]);
+});
+
 test("gpuDriven culls the camera view on the GPU and draws the survivors indirectly", async () => {
   const harness = await setup({ device: { timestampQuery: false } });
   const { agents, atlas } = crowd(harness.api, 200);

@@ -576,6 +576,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_hdr_api",
 		// Lazy Scene3D Gaussian Splatting chunk (bootstrap-feature-scene3d-splat.js).
 		"__gosx_scene3d_splat_api",
+		// Manifests of streamed sections that arrive before the page runtime
+		// starts (server/stream.go fills it, the runtime empties it).
+		"__gosx_manifest_deltas",
 		// Parts split out of the core and WebGPU chunks: camera controls, pointer input, the WebGPU post chain and the GPU-driven host.
 		"__gosx_scene3d_controls_api", "__gosx_scene3d_input_api", "__gosx_scene3d_webgpu_post_api", "__gosx_scene3d_gpu_driven_host_api",
 		// Transitions, clip poses and animated materials after the first frame.
@@ -587,6 +590,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// The open ocean of each renderer, which bootstrap.js carries inline.
 		"__gosx_scene3d_webgl_ocean_api",
 		"__gosx_scene3d_webgpu_ocean_api",
+		// Authored shaders on instanced meshes, in the on-demand instanced-shaders chunk.
+		"__gosx_scene3d_instanced_shaders_api",
 		// Frame graph reuse for Selena post chains, and the Selena effect chunk that draws them.
 		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
 		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.

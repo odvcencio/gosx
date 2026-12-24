@@ -31,6 +31,19 @@ func Page() Node {
 		<p>
 			Options can choose a stable ID, placeholder tag, class, and boundary label. IDs must remain unique in the rendered document.
 		</p>
+		<h2 id="islands-in-sections">Islands in a streamed section</h2>
+		<p>
+			The page manifest, which tells the browser what to start, is sent with the shell. A section that adds islands, engines, hubs or controllers therefore needs
+			<span class="inline-code">ctx.DeferState</span>
+			or
+			<span class="inline-code">ctx.SuspenseState</span>
+			. Its resolver receives a
+			<span class="inline-code">*server.PageState</span>
+			of its own. Register on
+			<span class="inline-code">state.Runtime()</span>
+			, and the section sends its own manifest after its HTML.
+		</p>
+		<CodeBlock lang="go" source={data.stateSample} />
 		<h2 id="fallback-content">Fallback content</h2>
 		<p>
 			The fallback is real server-rendered HTML, not an empty client-only marker. Make it useful and accessible: reserve layout space, label loading state, and avoid hiding content required to understand the page.

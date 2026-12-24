@@ -47,7 +47,7 @@ type placement struct {
 type section struct {
 	deferredBlock
 	started, placed, done bool
-	html                  string
+	html, delta, scripts  string
 }
 
 // newPlacement reads what r and its page registered so far, or returns nil when
@@ -339,6 +339,24 @@ func (p *placement) cleanManifests(part string, islands, engines map[int]bool) s
 	}
 }
 
+// cleanDelta is clean for a manifest on its own. It returns "" when nothing is
+// left in it.
+func (p *placement) cleanDelta(manifest string) string {
+	if !p.entriesMissing() {
+		return manifest
+	}
+	script := p.clean(manifestScriptOpen + ">" + manifest + scriptClose)
+	_, start, end, _, ok := nextScript(script, manifestScriptOpen, 0)
+	if !ok {
+		return ""
+	}
+	var left hydrate.Manifest
+	if json.Unmarshal([]byte(script[start:end]), &left) != nil || !left.HasEntries() {
+		return ""
+	}
+	return script[start:end]
+}
+
 // lists reports whether manifest is a beginning of this page's lists. An app
 // can write the manifest of its own renderer.
 func (p *placement) lists(manifest *hydrate.Manifest) bool {
@@ -521,7 +539,7 @@ func (p *placement) start(ctx context.Context, all bool) {
 // resolved takes a finished section. It waits when nothing shows it yet.
 func (p *placement) resolved(chunk deferredChunk) {
 	s := &p.sections[chunk.index]
-	s.done, s.html = true, chunk.html
+	s.done, s.html, s.delta, s.scripts = true, chunk.html, chunk.delta, chunk.scripts
 	if s.placed {
 		p.ready = append(p.ready, chunk.index)
 	}
@@ -549,7 +567,8 @@ func (p *placement) stream(ctx context.Context, w http.ResponseWriter, flusher h
 				p.ready = p.ready[1:]
 				part := basepath.HTML(p.basePath, s.html)
 				s.html = ""
-				io.WriteString(w, renderDeferredChunk(s.id, part, nonce))
+				io.WriteString(w, renderDeferredChunk(s.id, part, nonce)+basepath.HTML(p.basePath, s.scripts)+renderManifestDelta(s.id, s.delta, nonce))
+				s.delta, s.scripts = "", ""
 				wrote = true
 				p.open--
 				p.see(part)

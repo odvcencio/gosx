@@ -121,7 +121,7 @@ function loadSplatPassScript(): AnyRecord {
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
     selectSplatWGSL: () => "", cullSplatSortKeysWGSL: () => "",
     SPLAT_SORT_KEYS_WGSL: "", SPLAT_STREAM_KEYS_WGSL: "", SPLAT_SORT_KEYS_F16_WGSL: "", SPLAT_STREAM_KEYS_F16_WGSL: "",
-    SPLAT_BITONIC_SORT_WGSL: "", SPLAT_RADIX_HISTOGRAM_WGSL: "", SPLAT_RADIX_PREFIX_WGSL: "", SPLAT_RADIX_SCATTER_WGSL: "", SPLAT_RADIX_SCATTER_SUBGROUP_WGSL: "",
+    SPLAT_BITONIC_SORT_WGSL: "", SPLAT_RADIX_SORT_WGSL: "", SPLAT_RADIX_STAGES: [], SPLAT_RADIX_TILE: 4096,
     checkedSplatRange: () => true,
     packSplatRecords: (out: Float32Array) => out.fill(0),
   };

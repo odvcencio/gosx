@@ -355,6 +355,7 @@ interface Window {
   __gosx_scene3d_ocean_fft_surface: any;
   __gosx_scene3d_ocean_fft_api: any;
   __gosx_scene3d_shadows_api: any;
+  __gosx_scene3d_instanced_shaders_api: any;
   __gosx_scene3d_webgl_ocean_api: any;
   __gosx_scene3d_webgpu_ocean_api: any;
   __gosx_scene3d_terrain_api: any;

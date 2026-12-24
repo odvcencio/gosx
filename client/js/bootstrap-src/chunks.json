@@ -1229,6 +1229,13 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-instanced-shaders.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/instanced-shaders.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-offscreen-worker.js",
       "sourceMap": "debug-only",
       "sources": [

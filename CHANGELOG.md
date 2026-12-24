@@ -23,6 +23,8 @@
 
 ### Breaking
 
+- **The engine benchmark left the repository (`perf/scene3d_bench`):**
+  - The Go package, the browser runner that compared GoSX with other engines, and `docs/scene3d-benchmarks.md` are gone. The package was `internal-use` and has no replacement. For frame times of an app, read `scene.Surface.FrameStats`.
 - **Code before the final `return` of a `func` component is an error (`ir`, `route`, `strictcheck`):**
   - This applies to pages, layouts, error pages and components that the server renders from `.gsx`, and to islands, which may still declare signals, computed values and handlers there. `gosx build` lists every place in an app, and `gosx check` those of one folder. Neither knows what a page binds at run time.
   - Compute values in `Load` or pass them through `Bindings`, and choose between two pieces of markup with `<If when={...}>` inside one `return`. A local that repeats a bound value can be deleted.
@@ -96,6 +98,11 @@
   - WebGPU and WebGL2 now draw `LineDashedMaterial` with its gaps. WebGL2 drew solid lines, and a scene with dashes could not use WebGPU.
 - **Material animations on scene tags (`route`, `scene`):**
   - `Mesh.SpreadProps` and `InstancedMesh.SpreadProps` keep `MaterialAnims`, so they play on a page. The record needs an `id`.
+- **Scene3D render checks (`internal/scene3dgate`, `internal/webgpulimits`):**
+  - `make test-js` now fails when a shader or a bind group layout needs more than the WebGPU core limits allow, or when code uses an optional GPU feature without checking for it. Known cases sit on a list that can only shrink.
+  - `TestScene3DReferenceGate` compares two renders of a scene on a real GPU: image difference, cracks, shimmer, frame time and WebGPU errors. See "Reference-render gates on a real GPU" in `docs/scene3d-image-quality.md`.
+- **Native desktop GPU (`render/gpu/native`):**
+  - A new module opens a window on Windows, macOS or Linux (X11) and gives `render/bundle` a GPU device in it, through Direct3D 12, Metal or Vulkan. It needs no C compiler. It refuses a software driver unless the caller allows one. Intel Macs are not supported yet. See `examples/native-webgpu`.
 - **The native renderer reports what it does not draw (`render/bundle`, `scene/preview`, `scene/capability`):**
   - `bundle.FrameStats.Unsupported` and `bundle.UnsupportedDiagnostics` name each part of a frame that the Go renderer skips, and each texture or environment map that it replaces with a placeholder. A post effect without a native pass, such as `taa`, `ssr` or `decals`, now gives `scene.native.post_effect_unsupported`. It used to vanish without a message.
   - `scene/preview` and `gosx scene` name every authored field that changes no pixel, for scenes, objects, materials, lights, water, environments, post effects and page settings. Splats, ribbons and deformable bodies count as dropped records, so a poster of a scene with one now fails its fidelity gate. `scene.preview.environment_fields_ignored` is now a warning.
@@ -106,6 +113,10 @@
   - Find references, rename and workspace symbols work across `.go` and `.gsx` files, including unsaved ones. Long searches show progress and can be cancelled. Rename refuses, with the reason, when it cannot prove the result.
 - **Pages compiled to Go (`cmd/gosx`, `route`):**
   - With `build.pages.compile` set to `true`, `gosx build` turns file-routed pages and layouts into Go functions that write the same HTML, byte for byte. The build lists what stays interpreted, and why.
+- **Islands and engines in streamed sections (`server`, `island`, `hydrate`):**
+  - `ctx.DeferState` and `ctx.SuspenseState` stream a section whose islands, engines, hubs and controllers start in the browser. The resolver gets its own `*server.PageState`; register them on `state.Runtime()`. `DeferStateWithOptions` and `SuspenseStateWithOptions` take the same options as `DeferWithOptions`.
+  - In a `ctx.Defer` or `ctx.Suspense` resolver, an island registered on the runtime of the page still shows its HTML but does not start, because the page manifest was sent before. The server now logs this once for a page.
+  - New for custom renderers: `hydrate.Manifest.SetIDScope`, and `EnableLateSections`, `Fork` and `ForkScriptsWithNonce` on `island.Renderer`.
 - **Pull request checks (`.github`, `scripts`):**
   - CI now refuses a pull request with an unexplained break of the exported API, a dependency without a reason, a new known vulnerability, new dead code, a commit that does not build, or a fix without a test that failed before.
   - There is a pull request template, and forms for bug and rendering reports. `CONTRIBUTING.md` has the setup and first steps, and `SECURITY.md` says how to report a vulnerability in private.
@@ -224,7 +235,9 @@
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - The open ocean of each renderer is a file of its own too, `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js`. A scene without an ocean downloads 5 KB less (Brotli). A scene that gains an ocean later shows it as soon as the file has arrived.
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
-  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js`, `bootstrap-feature-scene3d-screen-fx.js` and `bootstrap-feature-scene3d-gpu-driven-host.js` when a scene needs them. Serve all three next to it.
+  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js`, `bootstrap-feature-scene3d-screen-fx.js`, `bootstrap-feature-scene3d-gpu-driven-host.js` and `bootstrap-feature-scene3d-instanced-shaders.js` when a scene needs them. Serve all four next to it.
+- **Back faces on WebGL2 (`client/runtime/scene3d`):**
+  - A see-through mesh now hides its back faces unless the mesh or its material sets `DoubleSided`, as on WebGPU. Before, WebGL2 always drew both sides of it. Set `DoubleSided` on glass or foliage that should show its far side.
 - **Deformable splats (`client/runtime/scene3d`):**
   - `YoungsModulus`, `PoissonRatio` and `Density` now all change how a body moves, so a deformable splat moves differently than before. Changing them on a live scene starts the body again from rest.
 - **Elio VFX defaults (`scene`):**
@@ -245,6 +258,8 @@
 - **Fog that darkened the scene (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light. A `PostFX` chain without a `scene.Tonemap` still shows linear values.
 
+- **Dark halves in WebGPU crowds (`client/runtime/scene3d`):**
+  - A crowd of a model with a double-sided material lights the back of its faces, as WebGL does. Before, those parts drew too dark on WebGPU.
 - **Crowds without their colours (`client/runtime/scene3d`):**
   - An animated `InstancedGLBMesh` always draws as one batch per body part and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour, on pages that load `bootstrap.js`, and on any page where the model file was ready before the renderer.
 - **Damaged compressed data (`scene`):**
@@ -259,6 +274,8 @@
   - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
+- **Baked image lighting (`scene`):**
+  - Lighting baked with `assetpipe/ibl` was ignored in the browser when a scene copied its texture formats, `rgba16float` and `rg16float`. Scenes now accept these names as well as `rgba16f` and `rg16f`.
 - **Navigation from a small page to an island page (`client/runtime/host`):**
   - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
@@ -270,6 +287,11 @@
 - **Splat settings that did nothing (`scene`, `client/runtime/scene3d`):**
   - `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin` and `ClipMax` now change the picture, and WebGL2 draws spherical harmonics as WebGPU does.
   - A splat follows its `ParentNode`, shows its `FallbackPosterURL` until it has loaded, and reacts to create, patch, transform and remove commands.
+- **Faster sorting of large splat clouds on WebGPU (`client/runtime/scene3d`):**
+  - A cloud of more than 4,096 splats is sorted again whenever the camera moves. Most of that time went into adding up counts in a single GPU workgroup. The work is now spread over the GPU, and the splats are drawn in exactly the same order.
+  - Such a cloud no longer needs a separate shader on a device with the optional `subgroups` feature. That shader did not compile, so sorting failed where a scene asked for the feature.
+- **Less CPU work per frame for animated characters (`client/runtime/scene3d`):**
+  - Posing a model's skeleton made new matrices for every joint in every frame, and the browser then had to clean them up. The matrices are now kept and used again, with the same results.
 - **Splats that drew twice (`client/runtime/scene3d`):**
   - On WebGPU, a splat outside the view could make the last splat of a cloud of up to 4,096 draw twice, too large and too bright.
 - **Sound settings that did nothing (`scene`, `client/js/bootstrap-src`):**
@@ -477,9 +499,7 @@
   `Environment.AmbientColor` to `"#000000"` with zero ambient intensity.
 - [Optional Draco and Basis decoders](docs/scene3d-codecs.md) for the browser
   glTF loader. Serve the codec files with your application.
-- [GoSX Studio](docs/scene3d-studio.md) for editing scenes and materials,
-  and a [browser benchmark runner](docs/scene3d-benchmarks.md) that records
-  the selected backend and separates software and hardware runs.
+- [GoSX Studio](docs/scene3d-studio.md) for editing scenes and materials.
 
 - **Scene3D Gaussian Splatting & Soft-Body NeDO Cages (`scene`, `hub/scene3d`, `server`, `client/runtime/scene3d`):**
   - Declarative `scene.Props.Splats` (`scene.SplatIR`, `scene.SplatDeformConfig`, `scene.IRSplatNode`, `scene.LowerSplat`) with content-gated lazy loading (`bootstrap-feature-scene3d-splat.js` via `data-gosx-scene3d-splat-url`) so scenes without splats pay zero script bytes or GPU overhead.

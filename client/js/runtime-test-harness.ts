@@ -52,6 +52,8 @@ const bootstrapFeatureScene3DPostFXWebGPUSource = readBuilt("bootstrap-feature-s
 const bootstrapFeatureScene3DPostFXWebGLSource = readBuilt("bootstrap-feature-scene3d-postfx-webgl.js");
 const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu");
 const bootstrapScene3DInputSourceFile = fs.readFileSync(path.join(__dirname, "bootstrap-src", "17-scene-input.ts"), "utf8");
+// Erasing the types takes about a second, and many tests read the same text.
+const erasedMountSources = new Map();
 const bootstrapScene3DMountSourceFile = readSceneMountSrc();
 const runtimeContractSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "generated", "runtime-abi.ts"), "utf8");
 const runtimeManifestHashMatch = runtimeContractSource.match(/manifestHash:\s*"([a-f0-9]{64})"/);
@@ -2560,7 +2562,13 @@ function createContext(options) {
     },
     queueMicrotask,
     setInterval,
-    setTimeout,
+    // The page's long guard timers must not keep a finished test file open. A
+    // test that waits for one fails, because nothing else keeps Node running.
+    setTimeout(callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) {
+      const timer = setTimeout(callback, delay, ...args) as unknown as { unref(): void };
+      if (Number(delay) >= 10000) timer.unref();
+      return timer;
+    },
     WebAssembly: {
       compile: async () => ({}),
       instantiate: async () => ({ instance: {} }),
@@ -4544,7 +4552,11 @@ function readSceneMountSrc(options = {}) {
     "../runtime/scene3d/mount.ts",
   ];
   const sources = options.leaves ? require("./scene3d-renderer-source-set.ts").orderedSceneSources(core, options.leaves) : core;
-  return require("./scene3d-renderer-source-set.ts").eraseTypeScriptAnnotations(readBootstrapSrc(...sources));
+  const source = readBootstrapSrc(...sources);
+  if (!erasedMountSources.has(source)) {
+    erasedMountSources.set(source, require("./scene3d-renderer-source-set.ts").eraseTypeScriptAnnotations(source));
+  }
+  return erasedMountSources.get(source);
 }
 
 // readBootstrapTailSrc joins every 30x-tail-*.js file in build order. The old
@@ -4658,6 +4670,13 @@ async function createBoardWebGPUHarness(options) {
     opts.fresh ? freshFeatureBundleSource("scene3d-gpu-driven-host", {}) : readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js"),
     env.context,
     "bootstrap-feature-scene3d-gpu-driven-host.js",
+    undefined,
+  );
+  // The mount fetches this chunk for an authored shader on an instanced mesh.
+  runScript(
+    opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", {}) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"),
+    env.context,
+    "bootstrap-feature-scene3d-instanced-shaders.js",
     undefined,
   );
   await flushAsyncWork();
@@ -5671,6 +5690,8 @@ function createWebGLRendererForPost(options) {
     // The monolith keeps the renderers inline but not their post effects.
     runScript(bootstrapFeatureScene3DPostFXWebGLSource, env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   }
+  // The mount fetches this chunk for an authored shader on an instanced mesh.
+  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", undefined) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"), env.context, "bootstrap-feature-scene3d-instanced-shaders.js", undefined);
   const api = env.context.__gosx_scene3d_api;
   const registry = api.sceneBackendRegistry;
   const backend = registry.select({ webgl: true, webgl2: true, webgpu: false, canvas: false, canvas2d: false });

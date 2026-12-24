@@ -30,6 +30,7 @@ func init() {
 				// shape of a Defer callback body written in Go, not .gsx markup.
 				"deferSample":   docsapp.DocSample("streaming/deferSample.go.sample"),
 				"optionsSample": docsapp.DocSample("streaming/optionsSample.go.sample"),
+				"stateSample":   docsapp.DocSample("streaming/stateSample.go.sample"),
 			}, nil
 		},
 		Bindings: func(ctx *route.RouteContext, page route.FilePage, data any) route.FileTemplateBindings {
