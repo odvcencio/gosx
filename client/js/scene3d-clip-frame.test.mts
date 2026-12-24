@@ -455,8 +455,9 @@ test("applying clip frames allocates (almost) nothing in steady state", () => {
   const out = execFileSync(process.execPath, ["--expose-gc", "--min-semi-space-size=64", "--max-semi-space-size=64", probe], { encoding: "utf8", timeout: 120000 });
   const { applyBytes, controlBytes, frames } = JSON.parse(out.trim().split("\n").pop());
   assert.equal(frames, 5000);
-  assert.ok(controlBytes > 50 * 1024 * frames / 10, `probe sanity: the general path allocated only ${controlBytes} bytes`);
-  // Budget: 1 KiB per frame (two models), against about 28 KiB for the general path.
+  // The general path must clearly exceed the budget below, or the probe measures nothing.
+  assert.ok(controlBytes > 2 * 1024 * frames, `probe sanity: the general path allocated only ${controlBytes} bytes`);
+  // Budget: 1 KiB per frame (two models), against about 4 KiB for the general path (one model).
   assert.ok(applyBytes < 1024 * frames, `steady-state apply allocated ${applyBytes} bytes over ${frames} frames (control: ${controlBytes})`);
 });
 
