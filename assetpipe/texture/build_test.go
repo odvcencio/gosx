@@ -4,7 +4,7 @@ import (
 	"image/color"
 	"testing"
 
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 // TestBuildEmitsDistinctTiers checks the ladder collapses duplicates.

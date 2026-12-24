@@ -9,10 +9,13 @@
 // scene/capability. Those two facts only compose if both sides spell a
 // capability the same way. This package owns the spelling.
 //
-// Every backend token and every feature token derives from the constants in
-// scene/capability, not from a copied string. A renamed Backend or Feature
-// therefore breaks the build here instead of silently producing a token nothing
-// matches.
+// The asset pipeline runs below the scene layer, so this package does not import
+// scene/capability. It takes a verdict through the Verdict interface, and a
+// backend or a feature as any string type. The tokens are built from the names
+// that scene/capability passes in. Only the three backend names that key the
+// format table are written here, and the tests compare them with the constants
+// of scene/capability, so a renamed Backend fails a test instead of silently
+// producing a token nothing matches.
 //
 // # The safety rule
 //
@@ -41,9 +44,24 @@ package variantsel
 import (
 	"sort"
 	"strings"
-
-	"m31labs.dev/gosx/scene/capability"
 )
+
+// The backend names that have a row in backendFormats, spelled as in
+// scene/capability.
+const (
+	backendWebGPU   = "webgpu"
+	backendWebGL    = "webgl"
+	backendCanvas2D = "canvas2d"
+)
+
+// Verdict is the part of a fidelity verdict that decides which variants a page
+// can use. capability.BackendCaps in scene/capability implements it.
+type Verdict interface {
+	// CapableBackends names every backend that can draw the page.
+	CapableBackends() []string
+	// DegradedFeatures names every feature that a capable backend lacks.
+	DegradedFeatures() []string
+}
 
 // Token is one capability name. Tokens are lowercase and namespaced with a
 // colon, so a reader can tell a backend from a texture format at a glance.
@@ -220,10 +238,12 @@ var webglExtensionFeatures = map[string][]Token{
 //
 // The returned set carries the container tokens too, because a consumer that
 // reached this function parses KTX2 and inflates scheme 3.
-func FromDeviceEvidence(backend capability.Backend, names []string) Set {
+//
+// backend is a capability.Backend, or its name.
+func FromDeviceEvidence[B ~string](backend B, names []string) Set {
 	set := NewSet(BackendToken(backend), ContainerKTX2, ContainerZlib)
-	switch backend {
-	case capability.BackendWebGPU:
+	switch string(backend) {
+	case backendWebGPU:
 		for _, name := range names {
 			feature, ok := webgpuFeatureNames[strings.TrimSpace(name)]
 			if !ok {
@@ -234,7 +254,7 @@ func FromDeviceEvidence(backend capability.Backend, names []string) Set {
 				set.Add(format)
 			}
 		}
-	case capability.BackendWebGL:
+	case backendWebGL:
 		for _, name := range names {
 			formats, ok := webglExtensionFeatures[strings.TrimSpace(name)]
 			if !ok {
@@ -263,19 +283,19 @@ func FromDeviceEvidence(backend capability.Backend, names []string) Set {
 	}
 	// Every GPU backend uploads the uncompressed formats, so the device set
 	// keeps the backend's own guarantees as well.
-	for _, token := range backendFormats[backend] {
+	for _, token := range backendFormats[string(backend)] {
 		set.Add(token)
 	}
 	return set
 }
 
-// BackendToken renders one capability.Backend as a token.
-func BackendToken(b capability.Backend) Token {
+// BackendToken renders one capability.Backend, or its name, as a token.
+func BackendToken[B ~string](b B) Token {
 	return Token("backend:" + strings.ToLower(strings.TrimSpace(string(b))))
 }
 
-// FeatureToken renders one capability.Feature as a token.
-func FeatureToken(f capability.Feature) Token {
+// FeatureToken renders one capability.Feature, or its name, as a token.
+func FeatureToken[F ~string](f F) Token {
 	return Token("feature:" + strings.ToLower(strings.TrimSpace(string(f))))
 }
 
@@ -338,15 +358,15 @@ func (s Set) Sorted() []string {
 // WebGL2 without an extension. TEXTURE_CUBE_MAP is core.
 //
 // Canvas2D: no GPU texture upload exists, so the row is empty.
-var backendFormats = map[capability.Backend][]Token{
-	capability.BackendWebGPU: {
+var backendFormats = map[string][]Token{
+	backendWebGPU: {
 		ContainerKTX2, ContainerZlib,
 		FormatRGBA8Unorm, FormatRGBA8UnormSRGB,
 		FormatRG8Unorm, FormatR8Unorm,
 		FormatRGBA16Float, FormatRG16Float,
 		ViewCube,
 	},
-	capability.BackendWebGL: {
+	backendWebGL: {
 		ContainerKTX2, ContainerZlib,
 		FormatRGBA8Unorm, FormatRGBA8UnormSRGB,
 		FormatRGB8Unorm, FormatRGB8UnormSRGB,
@@ -354,13 +374,14 @@ var backendFormats = map[capability.Backend][]Token{
 		FormatRGBA16Float, FormatRG16Float,
 		ViewCube,
 	},
-	capability.BackendCanvas2D: {},
+	backendCanvas2D: {},
 }
 
-// BackendTokens returns the texture capabilities of one backend.
-func BackendTokens(b capability.Backend) Set {
+// BackendTokens returns the texture capabilities of one capability.Backend, or
+// of the backend with that name.
+func BackendTokens[B ~string](b B) Set {
 	set := NewSet(BackendToken(b))
-	for _, token := range backendFormats[b] {
+	for _, token := range backendFormats[string(b)] {
 		set.Add(token)
 	}
 	return set
@@ -384,21 +405,21 @@ func BackendTokens(b capability.Backend) Set {
 // Canvas2D never contributes a texture capability, and its presence in Capable
 // never removes one. A Canvas2D-only verdict yields no texture capability at
 // all, which is correct: that page uploads no GPU texture.
-func FromBackendCaps(caps capability.BackendCaps) Set {
+func FromBackendCaps(caps Verdict) Set {
 	set := Set{}
-	var gpu []capability.Backend
-	for _, backend := range caps.Capable {
+	if caps == nil {
+		return set
+	}
+	var gpu []string
+	for _, backend := range caps.CapableBackends() {
 		set.Add(BackendToken(backend))
-		if backend == capability.BackendCanvas2D {
+		if backend == backendCanvas2D {
 			continue
 		}
 		gpu = append(gpu, backend)
 	}
-	for backend, features := range caps.Degraded {
-		_ = backend
-		for _, feature := range features {
-			set.Add(FeatureToken(feature))
-		}
+	for _, feature := range caps.DegradedFeatures() {
+		set.Add(FeatureToken(feature))
 	}
 	if len(gpu) == 0 {
 		return set

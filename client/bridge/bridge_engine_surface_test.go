@@ -5,7 +5,7 @@
 // the canvas2d adapter (TestHydrateReconcilerCanvas2DSucceeds) wires the
 // <CanvasBoard> primitive program shape (EngineNodes-driven reconciler),
 // engine surfaces ship a handler-driven program
-// shape: Mount + OnClick + OnFrame + ... lowered by ir/golower from .gsx
+// shape: Mount + OnClick + OnFrame + ... lowered by internal/golower from .gsx
 // + companion .go.
 //
 // The contract this file pins:
@@ -234,7 +234,7 @@ func TestHydrateEngineSurfaceDispatchEvent(t *testing.T) {
 // FuncLit closure path lowered into a Program — pinning that the bridge
 // correctly stitches the CanvasHostReceiver to the VM's InvokeClosure.
 //
-// Because FuncLit lowering is exercised by ir/golower tests already, this
+// Because FuncLit lowering is exercised by internal/golower tests already, this
 // test bypasses the lowerer and constructs the closure machinery directly:
 // the Mount handler emits OpClosure (referencing a synthetic FuncDef) and
 // passes the resulting ClosureVal as the StartLoop argument. The synthetic

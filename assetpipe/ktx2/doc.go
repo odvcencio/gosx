@@ -1,5 +1,6 @@
 // Package ktx2 implements a KTX2 container parser and writer for texture
-// assets in GoSX's render/bundle.Renderer.
+// assets. The asset pipeline writes containers with it, and
+// render/bundle.Renderer reads them.
 //
 // KTX2 (Khronos Texture 2.0) is an open, block-compressed texture format
 // that ships a VkFormat field + supercompressed mip data + a full
@@ -62,10 +63,9 @@
 // before texImage2D. The texture build step records that in the container's
 // GoSXtextureUnpackAlignment key.
 //
-// # Breakout contract
+// # Imports
 //
-// Everything inside this package is self-contained. If KTX2 growth
-// justifies it, the package can lift to a sibling module with zero
-// impact on render/bundle: render/bundle/texture.go only depends on
-// Parse + Image + Level.
+// This package imports only the standard library, so the asset pipeline and
+// the renderer can both use it. render/bundle/ktx2 forwards to it for code that
+// uses the old import path.
 package ktx2

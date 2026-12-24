@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	gosx "m31labs.dev/gosx"
+	"m31labs.dev/gosx/engine/surface/internal/components"
 	"m31labs.dev/gosx/island/program"
 )
 
@@ -18,12 +19,12 @@ func TestNewRenderer_Mount_DataAttrs(t *testing.T) {
 	const bytecodeURL = "/gosx/engines/Graph.abc12345.json"
 	const hashVal = "abc12345"
 
-	injectRegistryEntry(componentName, &registryEntry{
-		bytecodeURL:  bytecodeURL,
-		surfaceKind:  program.SurfaceCanvas2D,
-		hash:         hashVal,
-		capabilities: []string{"canvas", "pointer"},
-		mountAttrs:   map[string]string{"tabindex": "0"},
+	components.Register(componentName, &components.Entry{
+		BytecodeURL:  bytecodeURL,
+		SurfaceKind:  program.SurfaceCanvas2D,
+		Hash:         hashVal,
+		Capabilities: []string{"canvas", "pointer"},
+		MountAttrs:   map[string]string{"tabindex": "0"},
 	})
 
 	type GraphProps struct {
@@ -56,7 +57,7 @@ func TestNewRenderer_Mount_DataAttrs(t *testing.T) {
 }
 
 // TestNewRenderer_Mount_NoEntry returns a safe fallback node when the component
-// has not been registered via Discover.
+// has not been registered via surfacebuild.Discover.
 func TestNewRenderer_Mount_NoEntry(t *testing.T) {
 	r := NewRenderer("UnknownComponent")
 	node := r.Mount(nil)
@@ -75,10 +76,10 @@ func TestNewRenderer_Mount_NoEntry(t *testing.T) {
 // status attribute instead so the bootstrap degrades gracefully.
 func TestMountEmitsMissingStatusWhenBytecodeURLEmpty(t *testing.T) {
 	const componentName = "GraphMissingBytecode"
-	injectRegistryEntry(componentName, &registryEntry{
-		bytecodeURL:  "",
-		hash:         "",
-		capabilities: []string{"canvas"},
+	components.Register(componentName, &components.Entry{
+		BytecodeURL:  "",
+		Hash:         "",
+		Capabilities: []string{"canvas"},
 	})
 
 	r := NewRenderer(componentName)

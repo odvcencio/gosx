@@ -2,7 +2,7 @@
 //
 // These tests exercise the VM directly (no lowering) so a bug in the
 // evaluator can be bisected without going through the AST → opcode
-// stage. The lowerer tests (lhs_selectors_test.go in ir/golower) cover
+// stage. The lowerer tests (lhs_selectors_test.go in internal/golower) cover
 // the full path; this file pins the in-place mutation contract.
 
 package vm

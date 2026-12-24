@@ -121,13 +121,14 @@ func BenchmarkParseDocsPage(b *testing.B) {
 // BenchmarkLanguageFromBlob times the blob decode that Language() performs on
 // the first call. Startup cost matters: the CLI pays it on every invocation.
 func BenchmarkLanguageFromBlob(b *testing.B) {
-	if len(embeddedGrammarBlob) == 0 {
+	blob := GrammarBlob()
+	if len(blob) == 0 {
 		b.Skip("no embedded grammar blob")
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		lang, err := LoadLanguageBlob(embeddedGrammarBlob)
+		lang, err := LoadLanguageBlob(blob)
 		if err != nil {
 			b.Fatalf("load blob: %v", err)
 		}

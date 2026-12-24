@@ -8,8 +8,8 @@ import (
 
 	"m31labs.dev/gosx/assetpipe/hdrimage"
 	"m31labs.dev/gosx/assetpipe/ibl"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/assetpipe/variantsel"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 // IBLOptions controls the image-based lighting stage.

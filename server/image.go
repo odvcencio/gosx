@@ -15,7 +15,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	_ "golang.org/x/image/webp" // register the WebP decoder (gosx#199)
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/internal/imageformat"
 )
 
 const defaultImageEndpoint = "/_gosx/image"
@@ -408,7 +408,7 @@ func parseImageRequest(r *http.Request) (imageRequest, error) {
 		Width:   width,
 		Height:  height,
 		Quality: quality,
-		Format:  normalizeImageFormat(query.Get("fmt")),
+		Format:  imageformat.Normalize(query.Get("fmt")),
 	}, nil
 }
 
@@ -462,7 +462,7 @@ func renderImageVariant(filePath string, req imageRequest) (imageVariant, error)
 }
 
 func encodeImageVariant(buf *bytes.Buffer, img image.Image, format string, quality int) (string, error) {
-	switch normalizeImageFormat(format) {
+	switch imageformat.Normalize(format) {
 	case "jpeg":
 		if quality == 0 {
 			quality = 82
@@ -636,71 +636,27 @@ func AutoImageWidths(maxWidth int) []int {
 	return normalizeResponsiveWidths(widths)
 }
 
-func normalizeImageFormat(format string) string {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "jpg", "jpeg":
-		if strings.EqualFold(strings.TrimSpace(format), "") {
-			return ""
-		}
-		return "jpeg"
-	case "png":
-		return "png"
-	case "gif":
-		return "gif"
-	default:
-		return strings.ToLower(strings.TrimSpace(format))
-	}
-}
-
-// producibleImageFormats lists the output formats the optimizer handler can
-// encode (encodeImageVariant). Registering the WebP decoder (gosx#199) makes
-// WebP a decodable SOURCE format, but it stays out of this list: this
-// request-time handler only ever builds in stdlib encoders, so it can never
-// be a producible OUTPUT format here. Image checks a requested format
-// against this exact list before it builds a URL, so nothing renders a
-// fmt= value the handler would reject at request time.
-var producibleImageFormats = []string{"jpeg", "png", "gif"}
-
 // ValidateProducibleImageFormat rejects an Image format prop the optimizer
 // handler could never encode. An empty format defers to the source format
 // and always passes.
 //
-// Exported (gosx#201) so strictcheck's check-time <Image> contract can reject
-// the same unproducible format value before a render ever happens, using the
-// exact same allowlist and message this render-time check already uses —
-// one source of truth for both call sites, never two allowlists that could
-// drift apart.
+// The allowlist and the message live in internal/imageformat. strictcheck's
+// check-time <Image> contract (gosx#201) calls them there, so the check before
+// a render and the check during one cannot drift apart.
 func ValidateProducibleImageFormat(format string) error {
-	format = strings.TrimSpace(format)
-	if format == "" {
-		return nil
-	}
-	normalized := normalizeImageFormat(format)
-	if normalized == "webp" {
-		// Name the real situation, not just the allowlist: gosx ships no
-		// WebP encoder at all (no wasm runtime, no FFI shim), for this
-		// request-time handler or for the build-time imagepipe stage
-		// either — WebP encoding is a registered-Encoder extension point
-		// (imagepipe.RegisterEncoder), not something either path builds
-		// in by default.
-		return fmt.Errorf("gosx: Image format %q is not producible: gosx ships no built-in WebP encoder (want jpeg, png, or gif); register an imagepipe.Encoder for build-time WebP variants, or omit format to use the source's own format", format)
-	}
-	if !slices.Contains(producibleImageFormats, normalized) {
-		return fmt.Errorf("gosx: Image format %q is not a producible output format (want jpeg, png, or gif)", format)
-	}
-	return nil
+	return imageformat.ValidateProducible(format)
 }
 
 func selectTargetImageFormat(sourceFormat, requestedFormat string) (string, error) {
 	if requestedFormat != "" {
-		format := normalizeImageFormat(requestedFormat)
-		if !slices.Contains(producibleImageFormats, format) {
+		format := imageformat.Normalize(requestedFormat)
+		if !imageformat.Producible(format) {
 			return "", fmt.Errorf("unsupported image format %q", requestedFormat)
 		}
 		return format, nil
 	}
 
-	switch normalizeImageFormat(sourceFormat) {
+	switch imageformat.Normalize(sourceFormat) {
 	case "jpeg":
 		return "jpeg", nil
 	case "png":

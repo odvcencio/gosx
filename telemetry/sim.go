@@ -3,12 +3,12 @@ package telemetry
 import (
 	"time"
 
-	"m31labs.dev/gosx/sim"
+	"m31labs.dev/gosx/internal/simevent"
 )
 
 type simObserver struct{ loop *Loop }
 
-func (o simObserver) ObserveTick(e sim.TickEvent) {
+func (o simObserver) ObserveTick(e simevent.TickEvent) {
 	_ = o.loop.Observe(e.Duration, TickInfo{Lag: e.Lag, StateBytes: e.StateBytes, Inputs: e.Inputs})
 }
 
@@ -26,9 +26,10 @@ func (t *Telemetry) ownsLiveLoop(l *Loop) bool {
 }
 
 // SimObserver binds the runner's whole-tick event to this handle's loop meter.
+// The result is a sim.Observer.
 // Disabled, inert, foreign or closed meters return nil, preserving the runner's
 // path without timing reads. The application still owns the runner and meter.
-func (t *Telemetry) SimObserver(l *Loop) sim.Observer {
+func (t *Telemetry) SimObserver(l *Loop) simevent.Observer {
 	if !t.ownsLiveLoop(l) {
 		return nil
 	}

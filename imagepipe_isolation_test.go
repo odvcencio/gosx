@@ -20,7 +20,8 @@ var serverPackageTree = []string{
 // TestServerPackageTreeNeverImportsImagepipe is the module-graph proof
 // issue #200's isolation rule requires. It runs `go list -json` -- a
 // package's own direct, non-test import list -- over every package under
-// server and fails if "m31labs.dev/gosx/imagepipe" appears in it. That
+// server and fails if "m31labs.dev/gosx/imagepipe" or its image probe,
+// "m31labs.dev/gosx/internal/imageprobe", appears in it. That
 // import may only ever be reachable from a package's _test.go files, which
 // `go list -json` (field Imports) does not report; this mirrors gsxmail's
 // own structural_isolation_test.go pattern
@@ -47,8 +48,8 @@ func TestServerPackageTreeNeverImportsImagepipe(t *testing.T) {
 			t.Fatalf("parsing go list -json %s output: %v\n%s", pkg, err, out)
 		}
 		for _, dep := range info.Imports {
-			if dep == "m31labs.dev/gosx/imagepipe" {
-				t.Errorf("%s directly imports m31labs.dev/gosx/imagepipe from a non-_test.go file; server must never import the build-time image pipeline", pkg)
+			if dep == "m31labs.dev/gosx/imagepipe" || dep == "m31labs.dev/gosx/internal/imageprobe" {
+				t.Errorf("%s directly imports %s from a non-_test.go file; server must never import the build-time image pipeline", pkg, dep)
 			}
 		}
 	}

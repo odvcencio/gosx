@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/assetpipe/hdrimage"
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 func TestEncodeCubeKTX2RoundTrip(t *testing.T) {

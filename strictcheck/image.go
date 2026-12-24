@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"m31labs.dev/gosx/imagepipe"
+	"m31labs.dev/gosx/internal/imageformat"
+	"m31labs.dev/gosx/internal/imageprobe"
 	"m31labs.dev/gosx/ir"
-	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/transpile"
 )
 
@@ -31,7 +31,7 @@ import (
 //  1. alt is required and must not be empty.
 //  2. A local (root-relative) static src must name a real, readable image
 //     file under the project's public/ directory -- read with
-//     imagepipe.Probe, not just os.Stat, so a path that exists but is not
+//     imageprobe.Probe, not just os.Stat, so a path that exists but is not
 //     a decodable image (or is not an image at all) still fails. SVG is
 //     exempt from the decode check: gosx never optimizes SVG (see
 //     shouldOptimizeImageSource in server/image.go), so existence alone is
@@ -272,7 +272,7 @@ func imageLocalFileDiagnostic(span ir.Span, publicDir string, class imageSrcClas
 // server/image.go's own resolveImagePath cleans a request path (leading
 // slash, no ".." escape), then confirms it names a real file. SVG is
 // checked for existence only -- gosx never decodes or optimizes SVG (see
-// shouldOptimizeImageSource), so imagepipe.Probe (which cannot decode one
+// shouldOptimizeImageSource), so imageprobe.Probe (which cannot decode one
 // either) would otherwise reject a perfectly valid SVG source. Every other
 // extension is probed for real: existence alone is not enough when the
 // render-time renderer (and, at build time, imagepipe itself) must also
@@ -292,7 +292,7 @@ func imageLocalFileReadable(publicDir, src string) bool {
 		info, err := os.Stat(full)
 		return err == nil && info.Mode().IsRegular()
 	}
-	_, _, err = imagepipe.Probe(full)
+	_, _, err = imageprobe.Probe(full)
 	return err == nil
 }
 
@@ -336,7 +336,7 @@ func imageFormatDiagnostic(node *ir.Node, span ir.Span) (ir.Diagnostic, bool) {
 	if !found || attr.Kind != ir.AttrStatic {
 		return ir.Diagnostic{}, false
 	}
-	if err := server.ValidateProducibleImageFormat(attr.Value); err != nil {
+	if err := imageformat.ValidateProducible(attr.Value); err != nil {
 		return ir.Diagnostic{Span: span, Message: err.Error()}, true
 	}
 	return ir.Diagnostic{}, false

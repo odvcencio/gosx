@@ -6,7 +6,7 @@ Every importable package in `m31labs.dev/gosx`, grouped by layer. The [guides in
 
 ## Layers and import direction
 
-Layers run from the bottom up. A package may import its own layer and the layers listed before it in this table, subject to the extra rule in the second column. Browser-side and tool packages are special cases. A test (`scripts/pkgmap`) enforces the order and that no library imports a tool package, except for the known edges in `scripts/pkgmap/layer_exceptions.txt`; each is a place where the code does not yet follow the rule. The browser-side rule is enforced by `game/deps_test.go`.
+Layers run from the bottom up. A package may import its own layer and the layers listed before it in this table, subject to the extra rule in the second column. Browser-side and tool packages are special cases. A test (`scripts/pkgmap`) enforces the order for the native build, also through `internal` packages, and that no library imports a tool package, except for the known edges in `scripts/pkgmap/layer_exceptions.txt`; each is a place where the code does not yet follow the rule. The browser-side rule is enforced by `game/deps_test.go`.
 
 | Layer | Rule |
 |---|---|
@@ -57,6 +57,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `assetpipe/hlod` | experimental | yes | Builds deterministic Hierarchical Level of Detail (HLOD) cluster proxies from world-space source meshes, maintaining 64-bit cluster centers and cluster-local float32 proxy geometry for long-distance rendering. |
 | `assetpipe/ibl` | experimental | yes | Builds image-based lighting products from a linear high dynamic range environment image. |
 | `assetpipe/impostor` | experimental | yes | Provides deterministic octahedral impostor atlas projection, hemisphere and full-sphere direction encoding/decoding, quantized UV lookup, and baking metadata for distant 3D object rendering. |
+| `assetpipe/ktx2` | experimental | yes | Implements a KTX2 container parser and writer for texture assets. |
 | `assetpipe/manifest` | experimental | yes | Defines the file `gosx assets build` writes and the runtime side reads. |
 | `assetpipe/meshlet` | experimental | yes | Builds deterministic 64-vertex / 124-triangle GPU meshlets, bounding sphere and backface-cull normal cones, packed GPU buffers, and hierarchical LOD cluster DAGs for GPU-driven rendering. |
 | `assetpipe/meshopt` | experimental | yes | Encodes glTF buffer views for EXT_meshopt_compression. |
@@ -81,7 +82,6 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `motion/animgraph` | experimental | yes | Drives skeletal animation for Scene3D models from Go. |
 | `motion/animgraph/gltfclip` | experimental | yes | Reads animation clip names and durations from a glTF 2.0 asset (.glb or .gltf) so an animgraph.Graph can declare its clips without hand-typed durations. |
 | `physics` | experimental | yes | A deterministic rigid-body simulation. |
-| `physics/hubrunner` | experimental | no | Drives a physics world from a gosx hub through the server-authoritative sim runner. |
 | `physics/particles2d` | experimental | yes | A pooled, seeded CPU particle simulation in 2D. |
 | `physics/tile2d` | experimental | yes | A 2D tile-grid collision and kinematic-mover library. |
 | `physics/verlet` | experimental | yes | A 2D position-based dynamics toolkit: points joined by distance constraints (sticks), with ropes, cloth grids, a polar pendulum, a seeded wind field, and one-way chains for capes and tails. |
@@ -92,15 +92,17 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | Package | Tier | js/wasm files | What it is |
 |---|---|---|---|
 | `.` | stable | yes | The GoSX core: components, the .gsx grammar and parser, and the compiler entry points. |
+| `engine/surface/surfacebuild` | stable | yes | Compiles the engine surfaces of a GoSX project. |
 | `field` | experimental | yes | Provides a 3D vector field type with trilinear sampling, standard operators (advection, curl, divergence, gradient, blur, resample), per-component scalar quantization with delta encoding, and hub streaming. |
 | `format` | stable | yes | Provides a canonical formatter for GoSX source files. |
 | `ir` | experimental | yes | Defines the intermediate representation for GoSX components. |
 | `ir/exprcheck` | experimental | yes | Defines target support for scalar expression operations. |
-| `ir/golower` | experimental | yes | Lowers Go function bodies in .gsx files to the island program. |
+| `ir/golower` | experimental | yes | Lowers Go source files into program.Program values for the shared VM. |
+| `island/aot` | stable | yes | Defines proved scalar inputs for ahead-of-time island compilation. |
 | `render/boardgpu` | experimental | yes | Turns a Canvas2D board RenderBundle into GPU-drawable form: rect/line/sprite quads in the bundle's World* vertex streams (+ per-object RenderObjects in painter z-order) and the BoardFill Selena material on the flat fills. |
 | `render/bundle` | experimental | yes | GoSX's high-level renderer. |
 | `render/bundle/anim` | experimental | yes | Evaluates animation clips to bone palettes for render bundles. |
-| `render/bundle/ktx2` | experimental | yes | Implements a KTX2 container parser and writer for texture assets in GoSX's render/bundle.Renderer. |
+| `render/bundle/ktx2` | experimental | yes | The former import path of the KTX2 parser and writer. |
 | `render/bundle2d` | experimental | yes | Computes the Canvas2D RenderBundle for a static gosx.CanvasBoard entirely in plain server Go — no syscall/js, builds under normal GOOS=linux. |
 | `render/compute` | experimental | yes | The render-coupled-compute extension surface for the GoSX renderer: the GPU Resource Bus (a typed descriptor over render/gpu buffer and texture handles) plus the ExternalComputePass hook (see pass.go) that lets out-of-tree systems — Elio-generated kernels today, in-frame Eos inference later — record compute passes onto the frame's command encoder and publish their outputs as render inputs. |
 | `render/compute/bus` | experimental | yes | Provides a typed multi-stage GPU compute graph bus layered over m31labs.dev/gosx/render/compute and m31labs.dev/gosx/render/gpu. |
@@ -145,7 +147,6 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
 | `island` | stable | yes | Provides the island rendering and manifest generation system. |
-| `island/aot` | stable | yes | Defines proved scalar inputs for ahead-of-time island compilation. |
 | `island/perfscan` | stable | yes | Reads script and link references out of rendered page head HTML for the performance asset graph. |
 | `scheduled` | experimental | yes | Provides background-work primitives for the GoSX framework. |
 | `session` | stable | yes | Stores per-visitor state in a signed cookie. |
@@ -211,6 +212,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `netplay/dgram` | experimental | yes | Holds the fixed-slot datagram queue that netplay network transports use between their I/O goroutines and the game loop. |
 | `netplay/hubnet` | experimental | yes | Carries netplay signaling and fallback datagrams over a GoSX hub WebSocket. |
 | `netplay/signal` | experimental | yes | Defines the WebRTC signaling messages that netplay peers exchange over a GoSX hub WebSocket. |
+| `physics/hubrunner` | experimental | no | Drives a physics world from a gosx hub through the server-authoritative sim runner. |
 | `platform/opengame` | experimental | yes | The GoSX adapter for the OpenGame platform (opengame.io). |
 | `room` | experimental | yes | A server for online multiplayer GoSX games. |
 | `room/advance` | experimental | yes | Runs scheduled, per-group jobs for long-running online leagues: "advance the round when every human match is finished, or when the deadline passes". |

@@ -5,8 +5,8 @@ package texture
 // exactly this file. Read the BlockCodec comment in build.go for the seam.
 
 import (
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/assetpipe/texture/bc7"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 // init registers BC7.

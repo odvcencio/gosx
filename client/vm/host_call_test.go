@@ -1,7 +1,7 @@
 // Slice Y.E.2.3 — VM-level tests for OpHostCall + BindHost.
 //
 // These cover the evaluator contract independently of the lowerer (the
-// lowering side gets its own coverage in ir/golower/host_call_test.go).
+// lowering side gets its own coverage in internal/golower/host_call_test.go).
 // The shape: programs assembled by hand, BindHost called explicitly,
 // HostRecorder used to capture the dispatch sequence.
 

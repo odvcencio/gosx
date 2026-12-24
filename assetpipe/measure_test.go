@@ -16,8 +16,8 @@ import (
 
 	"m31labs.dev/gosx/assetpipe/hdrimage"
 	"m31labs.dev/gosx/assetpipe/ibl"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/assetpipe/meshsimplify"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 func writeSkyHDR(width, height int) []byte {

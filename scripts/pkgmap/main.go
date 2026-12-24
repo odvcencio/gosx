@@ -166,10 +166,11 @@ func Render(root string) ([]byte, error) {
 
 // skip drops packages that are not importable library surface.
 func skip(rel string) bool {
-	if rel == "internal" || strings.HasPrefix(rel, "internal/") || strings.Contains(rel, "/internal/") {
-		return true
-	}
-	return strings.HasPrefix(rel, "examples/") || strings.Contains(rel, "testdata")
+	return isInternal(rel) || strings.HasPrefix(rel, "examples/") || strings.Contains(rel, "testdata")
+}
+
+func isInternal(rel string) bool {
+	return rel == "internal" || strings.HasPrefix(rel, "internal/") || strings.Contains(rel, "/internal/")
 }
 
 func page(module string, pkgs []pkg) []byte {
@@ -178,7 +179,7 @@ func page(module string, pkgs []pkg) []byte {
 	b.WriteString("# Package map\n\n")
 	b.WriteString("Every importable package in `" + module + "`, grouped by layer. The [guides index](README.md) points to the guide for each topic; [stability tiers](STABILITY.md) explains the tier column.\n\n")
 	b.WriteString("## Layers and import direction\n\n")
-	b.WriteString("Layers run from the bottom up. A package may import its own layer and the layers listed before it in this table, subject to the extra rule in the second column. Browser-side and tool packages are special cases. A test (`scripts/pkgmap`) enforces the order and that no library imports a tool package, except for the known edges in `scripts/pkgmap/layer_exceptions.txt`; each is a place where the code does not yet follow the rule. The browser-side rule is enforced by `game/deps_test.go`.\n\n")
+	b.WriteString("Layers run from the bottom up. A package may import its own layer and the layers listed before it in this table, subject to the extra rule in the second column. Browser-side and tool packages are special cases. A test (`scripts/pkgmap`) enforces the order for the native build, also through `internal` packages, and that no library imports a tool package, except for the known edges in `scripts/pkgmap/layer_exceptions.txt`; each is a place where the code does not yet follow the rule. The browser-side rule is enforced by `game/deps_test.go`.\n\n")
 	b.WriteString("| Layer | Rule |\n|---|---|\n")
 	for _, l := range layers {
 		fmt.Fprintf(&b, "| %s | %s |\n", l.title, l.rule)
@@ -317,8 +318,9 @@ var layerIndex = map[string]int{"foundations": 0, "kernels": 1, "scene": 2, "web
 type Edge string
 
 // Violations returns the import edges that break the layer rules: an import of
-// a higher layer, or an import of a tools package by a library package. It
-// reads non-test imports for the native build only.
+// a higher layer, or an import of a tools package by a library package. An
+// internal package has no layer of its own, so what it imports counts for every
+// package that imports it. It reads non-test imports for the native build only.
 func Violations(root string) ([]Edge, error) {
 	rules, _, err := readRules(filepath.Join(root, "scripts", "pkgmap", "layers.txt"))
 	if err != nil {
@@ -341,6 +343,12 @@ func Violations(root string) ([]Edge, error) {
 		}
 		return strings.TrimPrefix(importPath, module+"/")
 	}
+	internal := map[string][]string{}
+	for _, p := range pkgs {
+		if isInternal(rel(p.ImportPath)) {
+			internal[p.ImportPath] = p.Imports
+		}
+	}
 	var out []Edge
 	for _, p := range pkgs {
 		from := rel(p.ImportPath)
@@ -348,7 +356,7 @@ func Violations(root string) ([]Edge, error) {
 		if p.Error != nil || len(p.GoFiles) == 0 || skip(from) || !ok {
 			continue
 		}
-		for _, imp := range p.Imports {
+		for _, imp := range throughInternal(p.Imports, internal) {
 			if imp != module && !strings.HasPrefix(imp, module+"/") {
 				continue
 			}
@@ -375,6 +383,29 @@ func Violations(root string) ([]Edge, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil
+}
+
+// throughInternal returns imports, each once, with every internal package
+// replaced by what it imports in turn.
+func throughInternal(imports []string, internal map[string][]string) []string {
+	var out []string
+	seen := map[string]bool{}
+	var add func([]string)
+	add = func(imports []string) {
+		for _, imp := range imports {
+			if seen[imp] {
+				continue
+			}
+			seen[imp] = true
+			if next, ok := internal[imp]; ok {
+				add(next)
+				continue
+			}
+			out = append(out, imp)
+		}
+	}
+	add(imports)
+	return out
 }
 
 const exceptionsFile = "layer_exceptions.txt"

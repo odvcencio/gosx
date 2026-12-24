@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Breaking
+
+- **Building engine surfaces is its own package (`engine/surface/surfacebuild`):**
+  - `Discover`, `LowerToBytecode` and `OnBuildEvent` moved there from `engine/surface`, with their types `LoweringResult`, `BuildEvent` and `BuildEventHook` and the constants `BuildSuccess` and `BuildFailure`. Import `m31labs.dev/gosx/engine/surface/surfacebuild` and write `surfacebuild.Discover(root)` instead of `surface.Discover(root)`. Behavior and the files in `.gosx/cache/surfaces` stay the same.
+  - `surface.Handler`, `surface.NewRenderer` and everything else in `engine/surface` keep their import path. A program that only draws surfaces no longer links the `.gsx` compiler.
+- **Telemetry operations (`telemetry`):**
+  - `(*Telemetry).ObserveOperation` takes a `telemetry.OperationEvent` instead of a `server.OperationEvent`. `telemetry.Enable` attaches it to the app, so most programs never call it. If yours does, pass `telemetry.OperationEvent(event)`.
+
 ### Added
 
 - **More of a scene in the native renderer (`render/bundle`, `scene/preview`):**
@@ -143,6 +151,12 @@
 
 ### Changed
 
+- **Packages that link less (`assetpipe`, `field`, `highlight`, `strictcheck`, `telemetry`):**
+  - The KTX2 reader and writer moved from `render/bundle/ktx2` to `assetpipe/ktx2`, so asset tools no longer link a render package. The old import path still works and is deprecated.
+  - `assetpipe/variantsel` no longer imports `scene/capability`. `FromBackendCaps` takes any value with `CapableBackends` and `DegradedFeatures`, two new methods of `capability.BackendCaps`, and the token functions take any string type. Existing calls compile unchanged.
+  - `highlight` parses GSX without linking the compiler, and no longer links `net/http`.
+  - The functions of `field` that took a `*hub.Hub` take any `field.Broadcaster` now, and a hub is one. A program that only decodes fields no longer links the hub server and `net/http`.
+  - `telemetry.Enable` takes any `telemetry.App`, and `*server.App` is one, so `telemetry` no longer links the app server and the game stack. `App.TelemetryHost` is the new method behind it; your code has no need to call it.
 - **Faster full CI runs (`.github/workflows/ci.yml`, `internal/citest`, `Makefile`):**
   - The race, CLI race, end-to-end browser and "without bundles" jobs run in more parallel shards, and the WebAssembly size and heap budgets have a job of their own. The same tests run.
   - The cache key of the compiled runtime names only the modules that the bundler links, so programs with other dependencies share one entry.

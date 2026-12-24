@@ -1,31 +1,18 @@
 //go:build !js
 
-// Bytecode lowering for engine surfaces. Wraps ir/golower so
-// engine/surface/discover.go can route annotation-free surface
-// declarations to the shared-VM bytecode path.
+// Bytecode lowering for engine surfaces. Wraps internal/golower so discover.go
+// can route surface declarations to the shared-VM bytecode path.
 //
-// Host-only (like discover.go, its sole caller): LowerToBytecode compiles
-// .gsx source into bytecode at build time via ir/golower, which pulls in
-// ir (and, transitively, gotreesitter for CST parsing — see ir/lower.go).
-// The WASM client only ever hydrates the already-compiled bytecode this
-// produces (client/bridge/bridge_engine_surface.go's decodeEngineSurfaceProgram
-// documents the JSON this emits, but never calls LowerToBytecode itself); it
-// has no legitimate reason to link the .gsx compiler or gotreesitter at all
-// — compile_stub_tinygo.go states exactly this intent for gosx.Compile, but
-// this file (lacking any exclusion) was the leak: TinyGo links gotreesitter
-// transitively through ir -> ir/lower.go, and something in that linked-in
-// grammar-loading path (encoding/gob's type-info construction against a
-// non-empty interface) trips TinyGo's internal/reflectlite gap
-// ("AssignableTo with interface" is unimplemented for interfaces with
-// methods — see /usr/local/lib/tinygo/src/internal/reflectlite/type.go)
-// during WASM boot, before any hydrate call — an unrecoverable panic that,
-// combined with this build's -panic=trap, silently traps as a bare
-// `unreachable` on every /admin/editor load. Excluding this file from js
-// builds (matching discover.go's existing `!js` tag) removes the entire
-// gotreesitter/gob chain from the WASM client, since neither of the other
-// engine/surface files the client imports (canvas_host_impl.go, vm_host.go,
-// context_host.go, surface.go, wrap.go, registry.go, head_assets.go,
-// annotation.go) reference ir or gotreesitter.
+// Host-only, like the rest of this package: LowerToBytecode compiles .gsx
+// source into bytecode at build time through internal/golower and ir, which
+// link gotreesitter. The WASM client only hydrates the bytecode this emits
+// (decodeEngineSurfaceProgram in client/bridge/bridge_engine_surface.go), so
+// it must never link this package. TinyGo can't even start with gotreesitter
+// linked in: its grammar loader uses encoding/gob, whose type setup calls
+// reflect's AssignableTo with a non-empty interface. TinyGo doesn't implement
+// that and panics, and with -panic=trap that is a bare `unreachable` while the
+// page loads. TestTinyGoWASMDependencyClosureExcludesGoTreeSitterAndGob in
+// cmd/gosx guards this.
 //
 // JS-side bootstrap wiring note: the bytecode dispatcher reads
 // data-gosx-engine-bytecode from the rendered <canvas> placeholder
@@ -51,7 +38,7 @@
 // the hyphae graph dogfood). Scene3D wiring stays the door open
 // for future 3D handlers.
 
-package surface
+package surfacebuild
 
 import (
 	"crypto/sha256"
@@ -64,8 +51,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"m31labs.dev/gosx/internal/golower"
 	"m31labs.dev/gosx/ir"
-	"m31labs.dev/gosx/ir/golower"
 	"m31labs.dev/gosx/island/program"
 )
 
@@ -105,10 +92,10 @@ type LoweringResult struct {
 // back to the legacy WASM path or report the issue to the author).
 func LowerToBytecode(sp *ir.SurfaceProgram, cacheDir string) (LoweringResult, error) {
 	if sp == nil {
-		return LoweringResult{}, fmt.Errorf("surface.LowerToBytecode: nil SurfaceProgram")
+		return LoweringResult{}, fmt.Errorf("surfacebuild.LowerToBytecode: nil SurfaceProgram")
 	}
 	if len(sp.SourceFiles) == 0 {
-		return LoweringResult{}, fmt.Errorf("surface.LowerToBytecode: %s has no source files (Dir was empty during LowerEngineSurface)", sp.Name)
+		return LoweringResult{}, fmt.Errorf("surfacebuild.LowerToBytecode: %s has no source files (Dir was empty during LowerEngineSurface)", sp.Name)
 	}
 
 	// Compile one package so cross-file calls share the function and struct

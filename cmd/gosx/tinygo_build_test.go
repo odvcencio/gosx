@@ -363,7 +363,7 @@ func TestTinyGoWASMDependencyClosurePrunesHostShaderCompiler(t *testing.T) {
 //
 // Root cause: engine/surface/lowering.go and ir/lower.go had no build
 // constraint excluding them from the WASM client, even though both are
-// host/build-time-only (their only callers — engine/surface/discover.go,
+// host/build-time-only (their only callers — discover.go of the same package,
 // compile.go, lsp/symbols.go — are all already `!js`/`!tinygo`). Importing
 // either pulled github.com/odvcencio/gotreesitter (and its encoding/gob
 // dependency, used by its embedded-grammar loader) into every TinyGo build
@@ -377,7 +377,7 @@ func TestTinyGoWASMDependencyClosurePrunesHostShaderCompiler(t *testing.T) {
 //
 // This test would have failed red before the fix (gotreesitter present as
 // an external module dependency of the TinyGo client/wasm closure) and is
-// green after (see engine/surface/lowering.go and ir/lower.go's
+// green after (lowering.go is in engine/surface/surfacebuild now; see its and ir/lower.go's
 // `!js`/`!tinygo` tags). tinyGoWASMDependencyClosure separates in-module
 // gosx packages from external modules — gotreesitter is a third-party
 // module (github.com/odvcencio/gotreesitter), so it shows up in the

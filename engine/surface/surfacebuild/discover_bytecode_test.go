@@ -4,7 +4,7 @@
 // `//gosx:engine surface=wasm` escape-hatch annotation after the
 // buildsurface deletion.
 
-package surface
+package surfacebuild
 
 import (
 	"net/http"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/engine/surface"
 	"m31labs.dev/gosx/ir"
 )
 
@@ -59,10 +60,9 @@ func TestDiscoverComponentBytecodeTwiceIsIdempotent(t *testing.T) {
 			{Path: "demo.go", Content: []byte("package handlers\n\nfunc F() int { return 42 }\n")},
 		},
 	}
-	mux := ensureHandler()
 	manifest := &surfaceManifest{Version: manifestSchemaVersion}
-	discoverComponentBytecode(sp, "demo.gsx", cacheDir, mux, manifest)
-	discoverComponentBytecode(sp, "demo.gsx", cacheDir, mux, manifest)
+	discoverComponentBytecode(sp, "demo.gsx", cacheDir, manifest)
+	discoverComponentBytecode(sp, "demo.gsx", cacheDir, manifest)
 
 	if len(manifest.Surfaces) != 2 {
 		t.Fatalf("manifest surfaces = %d, want 2 entries from two discoveries", len(manifest.Surfaces))
@@ -73,7 +73,7 @@ func TestDiscoverComponentBytecodeTwiceIsIdempotent(t *testing.T) {
 		defer close(done)
 		req := httptest.NewRequest(http.MethodGet, url, nil)
 		rec := httptest.NewRecorder()
-		Handler().ServeHTTP(rec, req)
+		surface.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Errorf("fetch %s = %d, want 200", url, rec.Code)
 		}

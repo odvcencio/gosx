@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"m31labs.dev/gosx/internal/imageformat"
 )
 
 // ImageResolver rewrites image URLs for a named backend.
@@ -89,7 +91,7 @@ func resolveLocalImageURL(src string, transform ImageTransform) (string, bool) {
 	if transform.Quality > 0 {
 		values.Set("q", strconv.Itoa(transform.Quality))
 	}
-	if format := normalizeImageFormat(transform.Format); format != "" {
+	if format := imageformat.Normalize(transform.Format); format != "" {
 		values.Set("fmt", format)
 	}
 	return defaultImageEndpoint + "?" + values.Encode(), true

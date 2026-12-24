@@ -1,6 +1,6 @@
 // KTX2 reader tests for 19a-scene-ktx2.ts.
 //
-// The oracle is not our own writer. render/bundle/ktx2/testdata holds ten
+// The oracle is not our own writer. assetpipe/ktx2/testdata holds ten
 // containers that KTX-Software 4.4.2 wrote with "ktx create --raw", one per BC
 // VkFormat. A round trip through one author's writer and reader proves the pair
 // is self-consistent; agreeing with the Khronos reference implementation proves
@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
-const fixtureDir = path.join(__dirname, "..", "..", "render", "bundle", "ktx2", "testdata");
+const fixtureDir = path.join(__dirname, "..", "..", "assetpipe", "ktx2", "testdata");
 const ktx2Source = fs.readFileSync(path.join(srcDir, "19a-scene-ktx2.ts"), "utf8");
 
 function loadKTX2() {
@@ -52,7 +52,7 @@ function readU8GoFixture(name) {
 // Every reference container, with the VkFormat, the WebGPU name and the WebGL2
 // internal format the reader must report for it.
 //
-// The VkFormat numbers come from render/bundle/ktx2/ktx2.go. The WebGPU names
+// The VkFormat numbers come from assetpipe/ktx2/ktx2.go. The WebGPU names
 // come from ktx2FormatToGPU in render/bundle/ktx2_loader.go composed with
 // encodeTextureFormat in render/gpu/jsgpu/encode.go. The WebGL2 numbers come
 // from the Khronos glext.h header.
@@ -256,7 +256,7 @@ function buildIBLContainer(vkFormat, width, height, faces, levelPayloads, keyVal
   const kvEntries = Object.entries(keyValues || {}).map(([key, value]) => {
     const keyBytes = encoder.encode(key);
     const valueBytes = encoder.encode(value);
-    // Match render/bundle/ktx2.encodeKeyValues exactly: key\0value\0.
+    // Match assetpipe/ktx2.encodeKeyValues exactly: key\0value\0.
     const pairLength = keyBytes.byteLength + 1 + valueBytes.byteLength + 1;
     const paddedLength = (pairLength + 3) & ~3;
     const entry = new Uint8Array(4 + paddedLength);

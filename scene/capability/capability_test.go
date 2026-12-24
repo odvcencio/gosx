@@ -1,6 +1,7 @@
 package capability
 
 import (
+	"slices"
 	"sort"
 	"testing"
 )
@@ -159,4 +160,25 @@ func degradedEqual(a, b map[Backend][]Feature) bool {
 		}
 	}
 	return true
+}
+
+// TestBackendCapsNames covers the two methods through which packages below the
+// scene layer read a verdict.
+func TestBackendCapsNames(t *testing.T) {
+	caps := BackendCaps{
+		Capable: []Backend{BackendWebGL, BackendCanvas2D},
+		Degraded: map[Backend][]Feature{
+			BackendWebGL:    {FeatureSkinning, FeatureIBL},
+			BackendCanvas2D: {FeatureIBL},
+		},
+	}
+	if got, want := caps.CapableBackends(), []string{"webgl", "canvas2d"}; !slices.Equal(got, want) {
+		t.Errorf("CapableBackends = %v, want %v", got, want)
+	}
+	if got, want := caps.DegradedFeatures(), []string{"ibl", "skinning"}; !slices.Equal(got, want) {
+		t.Errorf("DegradedFeatures = %v, want %v", got, want)
+	}
+	if got := (BackendCaps{}); len(got.CapableBackends()) != 0 || len(got.DegradedFeatures()) != 0 {
+		t.Error("an empty verdict names a backend or a feature")
+	}
 }

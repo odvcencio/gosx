@@ -1,6 +1,6 @@
 //go:build !js || !wasm
 
-package surface
+package surfacebuild
 
 import (
 	"encoding/json"

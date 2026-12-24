@@ -52,7 +52,6 @@ top: game  # package for game loops
 top: gameboy  # optional cartridge game engine
 top: go.mod  # the Go module file
 top: go.sum  # checksums of the dependencies
-top: gosx-grammar.blob  # the compiled GSX grammar
 top: highlight  # package for syntax highlighting
 top: hub  # package for realtime connections
 top: hydrate  # package that wakes islands

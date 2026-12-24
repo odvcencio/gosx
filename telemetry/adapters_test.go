@@ -26,8 +26,8 @@ func TestOperationAuthAndDegradedAdapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tel.Close(context.Background()) })
-	tel.ObserveOperation(server.OperationEvent{Component: "match", Operation: "start", Status: "ok", Duration: 20 * time.Millisecond, Target: "private-target-canary", Error: "private-error-canary"})
-	tel.ObserveOperation(server.OperationEvent{Component: "private-component-canary", Operation: "private-operation-canary", Status: "private-status-canary", Duration: -time.Second})
+	tel.ObserveOperation(OperationEvent{Component: "match", Operation: "start", Status: "ok", Duration: 20 * time.Millisecond, Target: "private-target-canary", Error: "private-error-canary"})
+	tel.ObserveOperation(OperationEvent{Component: "private-component-canary", Operation: "private-operation-canary", Status: "private-status-canary", Duration: -time.Second})
 	if got := hubSample(t, tel, "gosx_operations_total", "component", "match", "operation", "start", "status", "ok").Counter; got != 1 {
 		t.Fatal(got)
 	}
@@ -106,7 +106,7 @@ func TestAdaptersAreInertAfterCloseAndDuringConcurrentClose(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for n := 0; n < 1000; n++ {
-				tel.ObserveOperation(server.OperationEvent{Component: "isr", Operation: "refresh", Status: "ok"})
+				tel.ObserveOperation(OperationEvent{Component: "isr", Operation: "refresh", Status: "ok"})
 				observer.ObserveAuth(auth.AuthEvent{Type: "sign_in"})
 			}
 		}()
@@ -121,7 +121,7 @@ func TestAdaptersAreInertAfterCloseAndDuringConcurrentClose(t *testing.T) {
 		t.Fatal("closed observer changed a counter")
 	}
 	for _, disabled := range []*Telemetry{nil, {}} {
-		disabled.ObserveOperation(server.OperationEvent{})
+		disabled.ObserveOperation(OperationEvent{})
 		disabled.AuthObserver().ObserveAuth(auth.AuthEvent{})
 		if err := disabled.SetDegraded("database", true); err != nil {
 			t.Fatal(err)

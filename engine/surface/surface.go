@@ -29,14 +29,14 @@
 //
 // Nodes come from package markup (gosx.Node is the same type), so a js/wasm
 // build of this package, such as the client runtime in client/wasm, does not
-// link the .gsx compiler. The compiler-side files (discover.go, lowering.go,
-// runtime_handler.go) build only outside js.
+// link the .gsx compiler. Package surfacebuild compiles the surfaces and
+// registers them for NewRenderer and Handler.
 package surface
 
 import (
 	"encoding/json"
 
-	"m31labs.dev/gosx/island/program"
+	"m31labs.dev/gosx/engine/surface/internal/components"
 	"m31labs.dev/gosx/markup"
 )
 
@@ -247,28 +247,6 @@ func (c *Canvas) StartLoop(step func(dt float64)) { c.impl.startLoop(step) }
 
 // --- Server-side renderer ---
 
-// registryEntry is the in-memory record for a discovered surface component.
-//
-// Every surface lowers to shared-VM bytecode; the legacy per-component
-// WASM fields (wasmURL, stale) were removed when internal/buildsurface
-// was deleted.
-type registryEntry struct {
-	hash         string
-	propsType    string
-	capabilities []string
-	mountAttrs   map[string]string
-
-	// bytecodeURL is the path the client bootstrap fetches the shared-VM
-	// bytecode program from. The bootstrap hydrates through the shared
-	// client WASM's surface reconciler.
-	bytecodeURL  string
-	bytecodePath string
-	surfaceKind  program.SurfaceKind
-}
-
-// registry holds the per-process surface component entries populated by Discover.
-var registry = &surfaceRegistry{}
-
 // Renderer is the server-side renderer for a surface component.
 // Obtain one via NewRenderer; it is safe for concurrent use.
 type Renderer struct {
@@ -276,8 +254,8 @@ type Renderer struct {
 }
 
 // NewRenderer returns a Renderer for the named surface component.
-// The component must have been registered by a prior call to Discover (or by
-// an injected test entry via injectRegistryEntry).
+// The component must have been registered by a prior call to
+// surfacebuild.Discover.
 func NewRenderer(component string) *Renderer {
 	return &Renderer{component: component}
 }
@@ -298,7 +276,7 @@ func NewRenderer(component string) *Renderer {
 // can paint a "surface unavailable" placeholder without losing the layout
 // slot.
 func (r *Renderer) Mount(props any) markup.Node {
-	entry, ok := registry.lookup(r.component)
+	entry, ok := components.Lookup(r.component)
 
 	attrPairs := []any{
 		markup.Attr("data-gosx-engine-component", r.component),
@@ -309,25 +287,25 @@ func (r *Renderer) Mount(props any) markup.Node {
 	// the bootstrap may rely on them (e.g. id="graph-canvas" anchors the
 	// hyphae-viz CSS).
 	if ok {
-		for k, v := range entry.mountAttrs {
+		for k, v := range entry.MountAttrs {
 			attrPairs = append(attrPairs, markup.Attr(k, v))
 		}
 	}
 
-	if !ok || entry.bytecodeURL == "" {
+	if !ok || entry.BytecodeURL == "" {
 		attrPairs = append(attrPairs, markup.Attr("data-gosx-engine-status", "missing"))
 		return markup.El("canvas", markup.Attrs(attrPairs...))
 	}
 
 	propsJSON := encodeProps(props)
 	attrPairs = append(attrPairs,
-		markup.Attr("data-gosx-engine-bytecode", entry.bytecodeURL),
-		markup.Attr("data-gosx-engine-surface-kind", entry.surfaceKind.String()),
+		markup.Attr("data-gosx-engine-bytecode", entry.BytecodeURL),
+		markup.Attr("data-gosx-engine-surface-kind", entry.SurfaceKind.String()),
 		markup.Attr("data-gosx-engine-props", propsJSON),
 	)
-	if len(entry.capabilities) > 0 {
+	if len(entry.Capabilities) > 0 {
 		attrPairs = append(attrPairs,
-			markup.Attr("data-gosx-engine-caps", joinStrings(entry.capabilities, ",")),
+			markup.Attr("data-gosx-engine-caps", joinStrings(entry.Capabilities, ",")),
 		)
 	}
 
@@ -339,14 +317,14 @@ func (r *Renderer) Mount(props any) markup.Node {
 // before the bootstrap runs. Returns an empty fragment if the component
 // has not been discovered.
 func (r *Renderer) PageHead() markup.Node {
-	entry, ok := registry.lookup(r.component)
-	if !ok || entry.bytecodeURL == "" {
+	entry, ok := components.Lookup(r.component)
+	if !ok || entry.BytecodeURL == "" {
 		return markup.Fragment()
 	}
 	return markup.El("link",
 		markup.Attrs(
 			markup.Attr("rel", "preload"),
-			markup.Attr("href", entry.bytecodeURL),
+			markup.Attr("href", entry.BytecodeURL),
 			markup.Attr("as", "fetch"),
 			markup.Attr("crossorigin", "anonymous"),
 		),

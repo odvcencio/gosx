@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
+	"m31labs.dev/gosx/internal/fileroutes"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/server"
 )
@@ -68,17 +68,6 @@ type FileRoutesOptions struct {
 // FileRenderFunc renders a discovered file page for a request.
 type FileRenderFunc func(ctx *RouteContext, page FilePage) (gosx.Node, error)
 
-var defaultFileExtensions = []string{".gsx", ".html"}
-
-type fileRouteDir struct {
-	Rel       string
-	Layout    string
-	Config    FileRouteConfig
-	HasConfig bool
-	NotFound  *FilePage
-	Error     *FilePage
-}
-
 type resolvedFilePage struct {
 	page       FilePage
 	module     FileModule
@@ -97,192 +86,53 @@ type fileRouteRegistrar struct {
 	cssAssets         *fileCSSAssets
 }
 
-type fileRouteScanner struct {
-	root  string
-	dirs  map[string]*fileRouteDir
-	pages []FilePage
-}
-
 // ScanDir discovers file-based routes from a directory tree.
 func ScanDir(root string) (FileRoutes, error) {
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return FileRoutes{}, fmt.Errorf("resolve %s: %w", root, err)
-	}
-	scanner := newFileRouteScanner(root)
-	err = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		return scanner.visit(path, info)
-	})
+	found, err := fileroutes.Scan(root)
 	if err != nil {
 		return FileRoutes{}, err
 	}
-	return scanner.build()
+	routes := FileRoutes{
+		Pages:    make([]FilePage, 0, len(found.Pages)),
+		NotFound: scannedFilePagePointer(found.NotFound),
+		Error:    scannedFilePagePointer(found.Error),
+	}
+	for _, page := range found.Pages {
+		routes.Pages = append(routes.Pages, scannedFilePage(page))
+	}
+	for _, scope := range found.NotFoundScopes {
+		routes.NotFoundScopes = append(routes.NotFoundScopes, FileRouteScope{
+			Dir:       scope.Dir,
+			RoutePath: scope.RoutePath,
+			Pattern:   scope.Pattern,
+			Params:    scope.Params,
+			Page:      scannedFilePage(scope.Page),
+		})
+	}
+	return routes, nil
 }
 
-func newFileRouteScanner(root string) *fileRouteScanner {
-	return &fileRouteScanner{
-		root: root,
-		dirs: map[string]*fileRouteDir{
-			"": {Rel: ""},
-		},
+func scannedFilePage(page fileroutes.Page) FilePage {
+	return FilePage{
+		Root:      page.Root,
+		FilePath:  page.FilePath,
+		Source:    page.Source,
+		Dir:       page.Dir,
+		RoutePath: page.RoutePath,
+		Pattern:   page.Pattern,
+		Params:    page.Params,
+		Layouts:   page.Layouts,
+		Config:    scannedFileRouteConfig(page.Config),
+		ErrorPage: scannedFilePagePointer(page.ErrorPage),
 	}
 }
 
-func (s *fileRouteScanner) visit(path string, info os.FileInfo) error {
-	if info.IsDir() {
-		return s.visitDir(path, info)
-	}
-	if info.Name() == "route.config.json" {
-		return s.visitConfig(path)
-	}
-	return s.visitRouteFile(path, info.Name())
-}
-
-func (s *fileRouteScanner) visitDir(path string, info os.FileInfo) error {
-	if path != s.root && strings.HasPrefix(info.Name(), ".") {
-		return filepath.SkipDir
-	}
-	rel, err := s.relativePath(path)
-	if err != nil {
-		return err
-	}
-	ensureFileRouteDir(s.dirs, normalizeFileRouteDir(rel))
-	return nil
-}
-
-func (s *fileRouteScanner) visitConfig(path string) error {
-	rel, err := s.relativePath(path)
-	if err != nil {
-		return err
-	}
-	dirEntry := ensureFileRouteDir(s.dirs, normalizeFileRouteDir(filepath.Dir(filepath.ToSlash(rel))))
-	config, err := readFileRouteConfig(path)
-	if err != nil {
-		return err
-	}
-	dirEntry.Config = config
-	dirEntry.HasConfig = true
-	return nil
-}
-
-func (s *fileRouteScanner) visitRouteFile(path, name string) error {
-	kind, ok := routeFileKind(name)
-	if !ok {
+func scannedFilePagePointer(page *fileroutes.Page) *FilePage {
+	if page == nil {
 		return nil
 	}
-	page, _, err := filePageFromPath(s.root, path)
-	if err != nil {
-		return err
-	}
-	dirEntry := ensureFileRouteDir(s.dirs, page.Dir)
-	switch kind {
-	case "page":
-		s.pages = append(s.pages, page)
-	case "layout":
-		if dirEntry.Layout != "" {
-			return fmt.Errorf("multiple layout files in %s: %s and %s", dirEntry.Rel, filepath.Base(dirEntry.Layout), filepath.Base(path))
-		}
-		dirEntry.Layout = path
-	case "not_found":
-		if dirEntry.NotFound != nil {
-			return fmt.Errorf("multiple not-found files in %s: %s and %s", dirEntry.Rel, filepath.Base(dirEntry.NotFound.FilePath), filepath.Base(path))
-		}
-		dirEntry.NotFound = cloneFilePage(page)
-	case "error":
-		if dirEntry.Error != nil {
-			return fmt.Errorf("multiple error files in %s: %s and %s", dirEntry.Rel, filepath.Base(dirEntry.Error.FilePath), filepath.Base(path))
-		}
-		dirEntry.Error = cloneFilePage(page)
-	}
-	return nil
-}
-
-func (s *fileRouteScanner) relativePath(path string) (string, error) {
-	rel, err := filepath.Rel(s.root, path)
-	if err != nil {
-		return "", fmt.Errorf("relative path %s: %w", path, err)
-	}
-	return rel, nil
-}
-
-func (s *fileRouteScanner) build() (FileRoutes, error) {
-	result := FileRoutes{
-		Pages: make([]FilePage, 0, len(s.pages)),
-	}
-	for _, page := range s.pages {
-		result.Pages = append(result.Pages, s.decoratePage(page))
-	}
-	s.applyRootSpecialPages(&result)
-	if err := s.appendScopedNotFoundPages(&result); err != nil {
-		return FileRoutes{}, err
-	}
-	sortFileRouteResults(&result)
-	return result, nil
-}
-
-func (s *fileRouteScanner) decoratePage(page FilePage) FilePage {
-	page.Layouts = collectFileLayouts(page.Dir, s.dirs)
-	page.Config = collectFileRouteConfig(page.Dir, s.dirs)
-	page.ErrorPage = nearestFileErrorPage(page.Dir, s.dirs)
-	return page
-}
-
-func (s *fileRouteScanner) applyRootSpecialPages(result *FileRoutes) {
-	rootDir := s.dirs[""]
-	if rootDir == nil {
-		return
-	}
-	if rootDir.NotFound != nil {
-		page := s.decoratePage(cloneFilePageValue(*rootDir.NotFound))
-		result.NotFound = &page
-	}
-	if rootDir.Error != nil {
-		page := s.decoratePage(cloneFilePageValue(*rootDir.Error))
-		result.Error = &page
-	}
-}
-
-func (s *fileRouteScanner) appendScopedNotFoundPages(result *FileRoutes) error {
-	scopePatterns := make(map[string]string)
-	for _, dir := range sortFileRouteDirs(s.dirs) {
-		if dir.Rel == "" || dir.NotFound == nil {
-			continue
-		}
-		page := s.decoratePage(cloneFilePageValue(*dir.NotFound))
-		scope := FileRouteScope{
-			Dir:       dir.Rel,
-			RoutePath: page.RoutePath,
-			Pattern:   page.Pattern,
-			Params:    append([]string(nil), page.Params...),
-			Page:      page,
-		}
-		if other, ok := scopePatterns[scope.Pattern]; ok {
-			return fmt.Errorf("ambiguous scoped not-found pages for %s: %s and %s", scope.Pattern, other, scope.Page.Source)
-		}
-		scopePatterns[scope.Pattern] = scope.Page.Source
-		result.NotFoundScopes = append(result.NotFoundScopes, scope)
-	}
-	return nil
-}
-
-func sortFileRouteResults(result *FileRoutes) {
-	sort.Slice(result.Pages, func(i, j int) bool {
-		if result.Pages[i].Pattern == result.Pages[j].Pattern {
-			return result.Pages[i].Source < result.Pages[j].Source
-		}
-		return result.Pages[i].Pattern < result.Pages[j].Pattern
-	})
-	sort.Slice(result.NotFoundScopes, func(i, j int) bool {
-		left := patternDepth(result.NotFoundScopes[i].Pattern)
-		right := patternDepth(result.NotFoundScopes[j].Pattern)
-		if left == right {
-			return result.NotFoundScopes[i].Pattern > result.NotFoundScopes[j].Pattern
-		}
-		return left > right
-	})
+	converted := scannedFilePage(*page)
+	return &converted
 }
 
 // AddDir scans a directory tree and registers its file-based routes.
@@ -426,8 +276,8 @@ func (r *fileRouteRegistrar) registerError(bundle FileRoutes) error {
 
 func sortScopedNotFounds(scopes []scopedNotFound) {
 	sort.Slice(scopes, func(i, j int) bool {
-		left := patternDepth(scopes[i].pattern)
-		right := patternDepth(scopes[j].pattern)
+		left := fileroutes.PatternDepth(scopes[i].pattern)
+		right := fileroutes.PatternDepth(scopes[j].pattern)
 		if left == right {
 			return scopes[i].pattern > scopes[j].pattern
 		}
@@ -699,47 +549,6 @@ func defaultFileRouteError(err error) gosx.Node {
 	)
 }
 
-func filePageFromPath(root, path string) (FilePage, string, error) {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return FilePage{}, "", fmt.Errorf("relative path %s: %w", path, err)
-	}
-
-	slashRel := filepath.ToSlash(rel)
-	dir := normalizeFileRouteDir(filepath.Dir(slashRel))
-	base := filepath.Base(slashRel)
-	name := strings.TrimSuffix(base, filepath.Ext(base))
-	scopeRoutePath, scopePattern, scopeParams := buildFileRoute(fileRouteParts(dir))
-
-	switch name {
-	case "not-found":
-		return FilePage{Root: root, FilePath: path, Source: slashRel, Dir: dir, RoutePath: scopeRoutePath, Pattern: scopePattern, Params: scopeParams}, "not_found", nil
-	case "error":
-		return FilePage{Root: root, FilePath: path, Source: slashRel, Dir: dir, RoutePath: scopeRoutePath, Pattern: scopePattern, Params: scopeParams}, "error", nil
-	case "layout":
-		return FilePage{Root: root, FilePath: path, Source: slashRel, Dir: dir, RoutePath: scopeRoutePath, Pattern: scopePattern, Params: scopeParams}, "layout", nil
-	}
-
-	parts := strings.Split(strings.TrimSuffix(slashRel, filepath.Ext(slashRel)), "/")
-	switch name {
-	case "page":
-		parts = parts[:len(parts)-1]
-	case "index":
-		parts = parts[:len(parts)-1]
-	}
-
-	routePath, pattern, params := buildFileRoute(parts)
-	return FilePage{
-		Root:      root,
-		FilePath:  path,
-		Source:    slashRel,
-		Dir:       dir,
-		RoutePath: routePath,
-		Pattern:   pattern,
-		Params:    params,
-	}, "page", nil
-}
-
 func filePageActionPattern(pattern string) string {
 	pattern = strings.TrimSpace(pattern)
 	if pattern == "" || pattern == "/" {
@@ -767,187 +576,6 @@ func buildFileActionHandler(page FilePage, handlers FileActions, maxActionBodyBy
 			MaxBodyBytes: maxActionBodyBytes,
 		})
 	})
-}
-
-func buildFileRoute(parts []string) (string, string, []string) {
-	if len(parts) == 0 {
-		return "/", "/", nil
-	}
-
-	routeSegments := make([]string, 0, len(parts))
-	params := make([]string, 0, len(parts))
-	for _, part := range parts {
-		segment, param, include := fileRouteSegment(part)
-		if !include {
-			continue
-		}
-		if param != "" {
-			params = append(params, param)
-		}
-		routeSegments = append(routeSegments, segment)
-	}
-
-	if len(routeSegments) == 0 {
-		return "/", "/", params
-	}
-	pattern := "/" + strings.Join(routeSegments, "/")
-	return pattern, pattern, params
-}
-
-func fileRouteSegment(part string) (segment string, param string, include bool) {
-	if part == "" || isRouteGroupSegment(part) {
-		return "", "", false
-	}
-	switch {
-	// Legacy bracket syntax: [slug], [...path]
-	case strings.HasPrefix(part, "[...") && strings.HasSuffix(part, "]"):
-		name := strings.TrimSuffix(strings.TrimPrefix(part, "[..."), "]")
-		return "{" + name + "...}", name, true
-	case strings.HasPrefix(part, "[") && strings.HasSuffix(part, "]"):
-		name := strings.TrimSuffix(strings.TrimPrefix(part, "["), "]")
-		return "{" + name + "}", name, true
-	// Underscore syntax: _slug, __path (catch-all)
-	// Single underscore prefix = dynamic param, double = catch-all.
-	// Go-compatible: valid package names, works with go mod tidy.
-	case strings.HasPrefix(part, "__") && len(part) > 2:
-		name := part[2:]
-		return "{" + name + "...}", name, true
-	case strings.HasPrefix(part, "_") && len(part) > 1 && part[1] != '_':
-		name := part[1:]
-		return "{" + name + "}", name, true
-	default:
-		return part, "", true
-	}
-}
-
-func routeFileKind(name string) (string, bool) {
-	ext := filepath.Ext(name)
-	if !slices.Contains(defaultFileExtensions, ext) {
-		return "", false
-	}
-	switch strings.TrimSuffix(name, ext) {
-	case "page", "index":
-		return "page", true
-	case "layout":
-		return "layout", true
-	case "not-found":
-		return "not_found", true
-	case "error":
-		return "error", true
-	default:
-		return "", false
-	}
-}
-
-func ensureFileRouteDir(dirs map[string]*fileRouteDir, rel string) *fileRouteDir {
-	rel = normalizeFileRouteDir(rel)
-	if dir, ok := dirs[rel]; ok {
-		return dir
-	}
-	dir := &fileRouteDir{Rel: rel}
-	dirs[rel] = dir
-	return dir
-}
-
-func normalizeFileRouteDir(rel string) string {
-	rel = filepath.ToSlash(filepath.Clean(rel))
-	if rel == "." {
-		return ""
-	}
-	return strings.TrimPrefix(rel, "./")
-}
-
-func fileRouteParts(dir string) []string {
-	dir = normalizeFileRouteDir(dir)
-	if dir == "" {
-		return nil
-	}
-	return strings.Split(dir, "/")
-}
-
-func parentFileRouteDirs(dir string) []string {
-	dir = normalizeFileRouteDir(dir)
-	if dir == "" {
-		return []string{""}
-	}
-	parts := strings.Split(dir, "/")
-	dirs := make([]string, 0, len(parts)+1)
-	dirs = append(dirs, "")
-	for i := range parts {
-		dirs = append(dirs, strings.Join(parts[:i+1], "/"))
-	}
-	return dirs
-}
-
-func collectFileLayouts(dir string, dirs map[string]*fileRouteDir) []string {
-	layouts := []string{}
-	for _, current := range parentFileRouteDirs(dir) {
-		entry := dirs[current]
-		if entry == nil || entry.Layout == "" {
-			continue
-		}
-		layouts = append(layouts, entry.Layout)
-	}
-	return layouts
-}
-
-func nearestFileErrorPage(dir string, dirs map[string]*fileRouteDir) *FilePage {
-	for _, current := range slices.Backward(parentFileRouteDirs(dir)) {
-		entry := dirs[current]
-		if entry == nil || entry.Error == nil {
-			continue
-		}
-		page := cloneFilePageValue(*entry.Error)
-		page.Layouts = collectFileLayouts(page.Dir, dirs)
-		page.Config = collectFileRouteConfig(page.Dir, dirs)
-		return &page
-	}
-	return nil
-}
-
-func sortFileRouteDirs(dirs map[string]*fileRouteDir) []*fileRouteDir {
-	items := make([]*fileRouteDir, 0, len(dirs))
-	for _, dir := range dirs {
-		items = append(items, dir)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		left := patternDepth(mustBuildFileRoutePattern(items[i].Rel))
-		right := patternDepth(mustBuildFileRoutePattern(items[j].Rel))
-		if left == right {
-			return items[i].Rel < items[j].Rel
-		}
-		return left < right
-	})
-	return items
-}
-
-func mustBuildFileRoutePattern(dir string) string {
-	_, pattern, _ := buildFileRoute(fileRouteParts(dir))
-	return pattern
-}
-
-func patternDepth(pattern string) int {
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "" || pattern == "/" {
-		return 0
-	}
-	segments := strings.Split(strings.Trim(pattern, "/"), "/")
-	depth := 0
-	for _, segment := range segments {
-		if segment != "" {
-			depth++
-		}
-	}
-	return depth
-}
-
-func isRouteGroupSegment(part string) bool {
-	return strings.HasPrefix(part, "(") && strings.HasSuffix(part, ")") && len(part) > 2
-}
-
-func cloneFilePage(page FilePage) *FilePage {
-	cp := cloneFilePageValue(page)
-	return &cp
 }
 
 func cloneFilePageValue(page FilePage) FilePage {

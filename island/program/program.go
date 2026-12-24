@@ -379,7 +379,7 @@ const (
 
 // FuncDef defines a user-defined function callable from a handler or
 // from another user function via OpIndirectCall. The lowerer
-// (ir/golower/decl.go's pre-pass) walks the surface's top-level FuncDecls
+// (internal/golower/decl.go's pre-pass) walks the surface's top-level FuncDecls
 // and emits one FuncDef per declaration; the VM looks them up by Name
 // when an OpIndirectCall fires.
 //

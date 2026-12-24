@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"os"
 
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 func main() {

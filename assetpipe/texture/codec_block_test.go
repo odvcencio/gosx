@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/assetpipe/texture/bc7"
 	"m31labs.dev/gosx/assetpipe/texture/bcn"
 	"m31labs.dev/gosx/render/bundle"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 // dfdTransfer reads the transfer function byte out of a KTX2 container's Basic

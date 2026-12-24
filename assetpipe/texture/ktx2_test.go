@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 // TestEncodeKTX2RoundTripsEveryChannelCount checks the container against the

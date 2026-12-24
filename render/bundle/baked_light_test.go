@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/assetpipe/ibl"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/engine"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 func bakedURL(t *testing.T, data []byte, err error) string {

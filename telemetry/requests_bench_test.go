@@ -33,7 +33,7 @@ func BenchmarkOperationAndAuthAggregate(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				if name == "operation" {
-					tel.ObserveOperation(server.OperationEvent{Component: "isr", Operation: "refresh", Status: "ok", Duration: time.Millisecond})
+					tel.ObserveOperation(OperationEvent{Component: "isr", Operation: "refresh", Status: "ok", Duration: time.Millisecond})
 				} else {
 					tel.observeAuth(auth.AuthEvent{Type: "sign_in", Success: true})
 				}

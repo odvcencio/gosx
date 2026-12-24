@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/internal/observationcatalog"
-	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/telemetry/metric"
 )
 
@@ -55,7 +54,7 @@ func (t *Telemetry) initializeRequests() error {
 	s.inFlight, _ = v.Bind()
 	t.requests = s
 	for _, key := range []requestKey{{"public", "(public)"}, {"runtime", "(runtime)"}, {"isr", "(isr)"}, {"not_found", "(unmatched)"}, {"other", "(other)"}, {"hub", "(hub)"}} {
-		if err := t.reserveRequest(server.ObservationPattern{Kind: key.kind, Pattern: key.route, Methods: []string{"*"}}); err != nil {
+		if err := t.reserveRequest(observationcatalog.Pattern{Kind: key.kind, Pattern: key.route, Methods: []string{"*"}}); err != nil {
 			return err
 		}
 	}
@@ -92,7 +91,7 @@ func admittedMethods(values []string) [8]bool {
 // renderer can produce (including custom status codes, excluding hijack).
 // Its duration shares the page histogram instead of reserving another.
 // The page and error rows are one atomic admission, or both collapse to other.
-func (t *Telemetry) reserveRequest(row server.ObservationPattern) error {
+func (t *Telemetry) reserveRequest(row observationcatalog.Pattern) error {
 	s := t.requests
 	key := requestKey{row.Kind, row.Pattern}
 	if s.building[key] != nil {
@@ -157,7 +156,7 @@ func (t *Telemetry) reserveRequest(row server.ObservationPattern) error {
 	return nil
 }
 
-func (t *Telemetry) admitRequestCatalog(rows []server.ObservationPattern) {
+func (t *Telemetry) admitRequestCatalog(rows []observationcatalog.Pattern) {
 	if t.requests == nil || t.requests.table.Load() != nil {
 		return
 	}

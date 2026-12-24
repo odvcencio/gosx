@@ -29,12 +29,15 @@ physics/...                    kernels      experimental
 physics/verlet                 kernels      experimental
 physics/tile2d                 kernels      experimental
 physics/particles2d            kernels      experimental
+physics/hubrunner              game         experimental
 vessel/...                     kernels      experimental
 field/...                      scene        experimental
 engine/...                     kernels      stable
+engine/surface/surfacebuild    scene        stable
 assetpipe/...                  kernels      experimental
 assetpipe/navbake              game         experimental
 island/program/...             kernels      stable
+island/aot/...                 scene        stable
 scene/...                      scene        stable
 render/...                     scene        experimental
 ir/...                         scene        experimental
@@ -95,7 +98,6 @@ desc crdt Conflict-free replicated documents with a bloom-filter sync protocol.
 desc crdt/encoding Binary encoding of crdt changes and documents.
 desc crdt/sync The crdt sync message, bloom filter and peer state.
 desc textlayout Text measurement, line breaking and ellipsis, with browser-measured and approximate measurers.
-desc ir/golower Lowers Go function bodies in .gsx files to the island program.
 desc render/bundle/anim Evaluates animation clips to bone palettes for render bundles.
 desc scene/inspect Counts and inspects scene geometry and assets, for budgets and tooling.
 desc scene/schema JSON schema and validation for scene data.
