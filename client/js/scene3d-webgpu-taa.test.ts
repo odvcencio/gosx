@@ -298,3 +298,34 @@ test("WebGPU renders the temporal resolve once history exists and falls back to 
     assert.equal(maskPipeline.desc.layout.desc.bindGroupLayouts[1].desc.entries.length, 0, "particle mask uses an empty group(1) layout without material textures");
   } finally { h.renderer.dispose(); }
 });
+
+test("effects after the resolve read the depth of their own frame", async () => {
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+    const create = device.createTexture.bind(device);
+    device.createTexture = (desc: any) => Object.assign(create(desc), { usage: desc.usage });
+  } });
+  const canvas = h.canvas.getContext("webgpu");
+  const acquire = canvas.getCurrentTexture.bind(canvas);
+  canvas.getCurrentTexture = () => Object.assign(acquire(), { usage: h.env.context.GPUTextureUsage.RENDER_ATTACHMENT });
+  try {
+    const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
+    bundle.postEffects = [{ kind: "taa" }, { kind: "contactShadows" }, { kind: "ssao" }, { kind: "dof" }, { kind: "toneMapping" }];
+    const frames: { depth: any, read: any[] }[] = [];
+    for (let i = 0; i < 6; i++) {
+      const start = h.fake.state.renderPasses.length;
+      h.renderer.render(bundle, { width: 320, height: 180 }, { nowMS: 1000 + i * 16 });
+      await flushAsyncWork();
+      const passes = h.fake.state.renderPasses.slice(start);
+      const resolve = passes.findIndex((pass: any) => pass.descriptor.label === "gosx-taa-resolve");
+      frames.push({ depth: passes[0].descriptor.depthStencilAttachment.view,
+        read: passes.slice(resolve + 1).flatMap((pass: any) => pass.bindGroups.flatMap((bound: any) => bound.group.desc.entries.map((entry: any) => entry.resource))) });
+    }
+    const targets = new Set(frames.map((frame) => frame.depth));
+    assert.equal(targets.size, 2, "the frames alternate between two depth targets");
+    frames.forEach(({ depth, read }, i) => {
+      const depths = read.filter((view) => targets.has(view));
+      assert.ok(depths.length >= 3, `frame ${i}: ${depths.length} effects read depth`);
+      assert.ok(depths.every((view) => view === depth), `frame ${i} reads the depth of another frame`);
+    });
+  } finally { h.renderer.dispose(); }
+});

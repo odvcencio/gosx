@@ -68,6 +68,8 @@
   - The poster picture of a splat goes away when the splat is ready, also when its ID holds a quote or a backslash.
 - **WebGL2 transparency (`client/runtime/scene3d`):**
   - A resize with `scene.WBOIT` no longer leaves a vertex array object behind.
+- **Effects with TAA (`client/runtime/scene3d`):**
+  - On WebGPU with `scene.TAA` and `MSAASamples: 1`, effects that read depth, such as ambient occlusion, reflections and depth of field, no longer use the last frame's depth on every second frame.
 
 ### Changed
 

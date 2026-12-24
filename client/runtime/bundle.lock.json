@@ -915,8 +915,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu-post.js",
-      "sha256": "baa697d585d1249bd6758f8a06cecfa90c1255787dfa569efe6c7085502c3698",
-      "size": 16972,
+      "sha256": "f2d3853ac0f4ade16be03760c0332891d7cc61b8eec6d160b986f373ac63100b",
+      "size": 17044,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "18e051bf2629d8f04d45ac93d2b4321651ee5048b271c0a1ad2b67beaed332f7",
-      "size": 2592122,
+      "sha256": "9cf9ab6ce7fabf1bc2dc34ee999498526a2cfb7ea5965e8dabd0783bac7c2496",
+      "size": 2592200,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1669,7 +1669,7 @@
     "client/runtime/scene3d/webgpu-passes.ts": "c7d96807f285bf707c16b3c058dbf919c71c22e8a4fa8e29f82f6f6c1af2b1ab",
     "client/runtime/scene3d/webgpu-points.ts": "cd6c599f199688d80aa0af4e227c7f9f19903168a25f8eff8d8a89fef033a09e",
     "client/runtime/scene3d/webgpu-post-shaders.ts": "cea3e1ef6bc0b220998f3357c59ce4993241818bbbf36c4e7f548354c9a0b61e",
-    "client/runtime/scene3d/webgpu-post.ts": "cde37bbd01744fa98cfd5d79d6639c62626c9f142d4aecd53e780d6b7763e986",
+    "client/runtime/scene3d/webgpu-post.ts": "60a766d85616b5b4092dc9187854ec1516de984b6647cf1c91ea23dad0fa6305",
     "client/runtime/scene3d/webgpu-postfx.ts": "69d417757539fdbd1130be30e9467a33b6ead35586c3b24afd1bd991952b337d",
     "client/runtime/scene3d/webgpu-prepare.ts": "16efa731a9aa400687bd3c7ab90985b0ba1055d427bc5a751a6f91f17d627ecb",
     "client/runtime/scene3d/webgpu-present.ts": "59d515f4aca7f59a20e722d81b1fb2dba763f5594165f30a59774f55310c5b2f",
