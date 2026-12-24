@@ -319,7 +319,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	lamps := base
 	lamps.Graph = reflected.Graph
 	lamps.Graph.Nodes = append(slices.Clone(lamps.Graph.Nodes),
-		scene.Mesh{ID: "backdrop", Geometry: scene.BoxGeometry{Width: 8, Height: 5, Depth: 0.2}, Position: scene.Vec3(0, 0, -1.5), Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 1}},
+		scene.Mesh{ID: "backdrop", Geometry: scene.BoxGeometry{Width: 8, Height: 5, Depth: 0.2}, Position: scene.Vec3(0, 0, -1.5), Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 1}, ReceiveShadow: true},
 		scene.Mesh{ID: "post", Geometry: scene.BoxGeometry{Width: 0.2, Height: 1.6, Depth: 0.2}, Position: scene.Vec3(0.9, 0, 0.8), Material: scene.StandardMaterial{Color: "#80a0ff", Roughness: 1}, CastShadow: true},
 		scene.PointLight{ID: "bulb", Intensity: 12, Position: scene.Vec3(0.3, 0.4, 2.2), CastShadow: true},
 		scene.SpotLight{ID: "beam", Color: "#ffc080", Intensity: 40, Position: scene.Vec3(3, 2, 3), Direction: scene.Vec3(-0.7, -0.5, -1), Angle: 0.7, Penumbra: 0.4, CastShadow: true, ShadowSize: 512, ShadowSoftness: 0.2},

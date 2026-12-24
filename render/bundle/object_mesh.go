@@ -186,9 +186,9 @@ func (r *Renderer) drawObjectMesh(pass gpu.RenderPassEncoder, b engine.RenderBun
 
 func resolveObjectMaterialFingerprint(b engine.RenderBundle, object engine.RenderObject) materialFingerprint {
 	if object.MaterialIndex < 0 || object.MaterialIndex >= len(b.Materials) {
-		return defaultVertexColorMaterial()
+		return defaultVertexColorMaterial().receiving(object.ReceiveShadow)
 	}
-	return materialFromRender(b.Materials[object.MaterialIndex])
+	return materialFromRender(b.Materials[object.MaterialIndex]).receiving(object.ReceiveShadow)
 }
 
 func objectMeshKey(index int, object engine.RenderObject) string {

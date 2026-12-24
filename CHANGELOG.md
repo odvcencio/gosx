@@ -71,6 +71,8 @@
   - `LightProbe.Coefficients` and `Environment.IBL.SphericalHarmonics` light native scenes from the direction they describe, with the formula of the browser renderers. Before, a probe gave flat light and the harmonics of an environment did nothing. `engine.RenderLight.Coefficients` and `engine.RenderIBL.SphericalHarmonics` carry them in a frame.
 - **Shadows of every light in the native renderer (`render/bundle`, `scene/preview`):**
   - Spot lights, point lights and further directional lights with `CastShadow` cast shadows in native scenes, with their `ShadowBias`, `ShadowSize` and `ShadowSoftness`. Before, only the first directional light did. The lights share up to 64 shadow maps, and a point light takes six. A light past that limit is reported. `engine.RenderLight` gains `ShadowSoftness`.
+- **Lights without `CastShadow` in the native renderer (`render/bundle`):**
+  - The first directional light cast a shadow in native scenes even without `CastShadow`. It now casts none, as in the browser. If a later directional light has `CastShadow`, that light takes the shadow cascades. A program that fills `engine.RenderBundle` itself and wants the shadow must set `CastShadow` on the light. A bundle without lights keeps the shadow of its built-in light. Scenes of shared engine programs (`client/vm`) now pass `castShadow` of their lights on.
 - **Rectangular lights in the native renderer (`render/bundle`, `scene/preview`):**
   - `RectAreaLight` lights native scenes from its shape, with highlights, `Range` and `Decay`, by the formula of the browser. Before, it added no light. `engine.RenderLight` gains `Width` and `Height`.
 - **Area lights of the environment in the native renderer (`render/bundle`, `scene/preview`):**
@@ -108,6 +110,10 @@
   - The tone curve runs at its place among the effects. Effects behind it, such as `ColorGrade` and `Vignette`, work on the colors of the screen, and effects in front of it on light. Before, native scenes always applied the curve last, so a grade came out with other colors.
   - A `Background` keeps its authored color when an effect runs and the scene sets no tone curve. Before, `Bloom` or `Vignette` made it lighter. A curve from `Environment.ToneMapping`, `Environment.Exposure` or `scene.Tonemap` takes the background along, as in the browser.
   - Native scenes with post effects therefore change their look. Scenes without effects stay as they are. Previews no longer warn about `toneMapping.environment`.
+- **Default light of a scene in the native renderer (`scene/preview`):**
+  - Native scenes, previews and posters add no light of their own any more, so they are as dark as in the browser. Before, a scene without `SkyIntensity` or `GroundIntensity` got a full sky and ground light on top of its own. Now a scene that has lights, or sets any light in `Environment`, gets exactly that light, and a scene without either gets the soft sky of the browser. To brighten a scene, raise its `AmbientIntensity` or `SkyIntensity`. A program that fills `engine.RenderBundle` itself keeps the old light unless it sets the new `RenderEnvironment.NoDefaultLight`.
+- **SSAO in the native renderer (`render/bundle`):**
+  - `scene.SSAO` draws in native scenes, previews and posters as in the browser, with the same pass as `scene.GTAO` and all its settings. Before, native scenes ran an older effect that put dark rings around objects in front of a distant background, dimmed direct light and ignored `Slices`, `Steps`, `Falloff`, `BilateralBlur` and `IndirectStrength`. A scene that lists both effects runs the first.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Material changes on meshlet assets (`client/runtime/scene3d`):**
@@ -190,6 +196,9 @@
 
 ### Changed
 
+- **Shadows only on meshes that ask for them in the native renderer (`render/bundle`):**
+  - A mesh, instanced mesh or model without `ReceiveShadow` stays lit inside a shadow, as in the browser. Before, the native renderer drew every shadow on every surface, and reported the setting as ignored.
+  - A program that fills `engine.RenderBundle` itself sets `ReceiveShadow` on the `RenderObject` and `RenderInstancedMesh` records that should show shadows.
 - **Packages that link less (`assetpipe`, `field`, `highlight`, `strictcheck`, `telemetry`):**
   - The KTX2 reader and writer moved from `render/bundle/ktx2` to `assetpipe/ktx2`, so asset tools no longer link a render package. The old import path still works and is deprecated.
   - `assetpipe/variantsel` no longer imports `scene/capability`. `FromBackendCaps` takes any value with `CapableBackends` and `DegradedFeatures`, two new methods of `capability.BackendCaps`, and the token functions take any string type. Existing calls compile unchanged.

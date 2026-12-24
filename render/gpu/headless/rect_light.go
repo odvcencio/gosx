@@ -117,7 +117,7 @@ func (p *litProgram) rectAreaRadiance(light *sceneLight, world, normal, view, al
 
 	distance := math.Sqrt(dot64(center, center))
 	fade := det.Pow(math.Max(distance, 1), 2-float64(light.decay))
-	if light.firstMap > 0 {
+	if light.firstMap > 0 && p.material.look&lookNoShadow == 0 {
 		fade = float64(fade * float64(p.lighting.sampleLocalShadow(light, world)))
 	}
 	if limit := float64(light.rangeLimit); limit > 0 {

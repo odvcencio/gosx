@@ -22,11 +22,11 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	if got := len(d.shaders); got != 17 {
-		t.Errorf("expected 17 shader modules (unlit+lit+skinnedLit+surface+worldLine+shadow+cull+present+fxaa+bright+blur+ssao+dof+vignette+colorGrade+particleUpdate+particleRender), got %d", got)
+	if got := len(d.shaders); got != 16 {
+		t.Errorf("expected 16 shader modules (unlit+lit+skinnedLit+surface+worldLine+shadow+cull+present+fxaa+bright+blur+dof+vignette+colorGrade+particleUpdate+particleRender), got %d", got)
 	}
-	if got := len(d.pipelines); got != 17 {
-		t.Errorf("expected 17 render pipelines (unlit+lit+skinnedLit+3 surface modes+worldLine+shadow+present+fxaa+bright+blur+ssao+dof+vignette+colorGrade+particleRender), got %d", got)
+	if got := len(d.pipelines); got != 16 {
+		t.Errorf("expected 16 render pipelines (unlit+lit+skinnedLit+3 surface modes+worldLine+shadow+present+fxaa+bright+blur+dof+vignette+colorGrade+particleRender), got %d", got)
 	}
 	if got := len(d.computePipelines); got != 2 {
 		t.Errorf("expected 2 compute pipelines (cull + particleUpdate), got %d", got)
@@ -358,25 +358,28 @@ func TestFrameRunsNativeDepthBackedPostEffects(t *testing.T) {
 	}
 
 	passes := d.encoders[0].passes
-	if got := len(passes); got != 10 {
-		t.Fatalf("expected 10 passes (3 shadow + main + ssao + vignette + colorGrade + dof + compose + fxaa), got %d", got)
+	if got := len(passes); got != 12 {
+		t.Fatalf("expected 12 passes (3 shadow + main + 3 ssao + vignette + colorGrade + dof + compose + fxaa), got %d", got)
 	}
-	if passes[4].desc.Label != "bundle.postfx.ssao" {
-		t.Fatalf("pass 4 label = %q, want bundle.postfx.ssao", passes[4].desc.Label)
+	for i, want := range []string{"bundle.occlusion.gather", "bundle.occlusion.blend", "bundle.postfx.occlusion"} {
+		if got := passes[4+i].desc.Label; got != want {
+			t.Fatalf("pass %d label = %q, want %s", 4+i, got, want)
+		}
 	}
+	passes = passes[2:]
 	if passes[5].desc.Label != "bundle.postfx.vignette" {
-		t.Fatalf("pass 5 label = %q, want bundle.postfx.vignette", passes[5].desc.Label)
+		t.Fatalf("pass 7 label = %q, want bundle.postfx.vignette", passes[5].desc.Label)
 	}
 	if passes[6].desc.Label != "bundle.postfx.colorGrade" {
-		t.Fatalf("pass 6 label = %q, want bundle.postfx.colorGrade", passes[6].desc.Label)
+		t.Fatalf("pass 8 label = %q, want bundle.postfx.colorGrade", passes[6].desc.Label)
 	}
 	if passes[7].desc.Label != "bundle.postfx.dof" {
-		t.Fatalf("pass 7 label = %q, want bundle.postfx.dof", passes[7].desc.Label)
+		t.Fatalf("pass 9 label = %q, want bundle.postfx.dof", passes[7].desc.Label)
 	}
 	if passes[4].desc.DepthStencilAttachment != nil || passes[5].desc.DepthStencilAttachment != nil || passes[6].desc.DepthStencilAttachment != nil || passes[7].desc.DepthStencilAttachment != nil {
 		t.Fatal("native post-FX passes must sample depth instead of owning a depth attachment")
 	}
-	if got := latestWriteBytes(d.queue, "bundle.postfx.ssao.uniform"); string(got) != string(float32sToBytes([]float32{9, 0.8, 0.002, 0})) {
+	if got := latestWriteBytes(d.queue, "bundle.occlusion.uniform")[256:272]; string(got) != string(float32sToBytes([]float32{4 * 9, 0.8, 0.002, 1})) {
 		t.Fatalf("unexpected SSAO uniform bytes: %v", got)
 	}
 	focusDepth := float32(7.0 / 8.0)

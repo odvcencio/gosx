@@ -66,6 +66,7 @@ func TestLocalShadowsFallBehindTheirCasters(t *testing.T) {
 			{"directional", 1, nil},
 			{"rect-area", 2, func(l *engine.RenderLight) { l.Width, l.Height, l.Intensity = 0.2, 0.2, 400 }},
 		} {
+			receives := true
 			brightness := func(casts bool, aside float64) uint8 {
 				eye := at(2.7, aside)
 				light := engine.RenderLight{Kind: tc.kind, Color: "#ffffff", Intensity: 20, Angle: 1, CastShadow: casts,
@@ -76,13 +77,15 @@ func TestLocalShadowsFallBehindTheirCasters(t *testing.T) {
 				if tc.extra != nil {
 					tc.extra(&light)
 				}
+				wall := boxAt("wall", 10, at(9, 0), false)
+				wall.ReceiveShadow = receives
 				return drawLocalShadows(t, engine.RenderBundle{
 					Camera:    engine.RenderCamera{X: eye[0], Y: eye[1], Z: eye[2], RotationX: view.pitch, RotationY: view.heading, FOV: 0.5, Near: 0.05, Far: 50},
 					Materials: []engine.RenderMaterial{{Color: "#ffffff", Roughness: 1}},
 					// The first directional light takes the cascades. It shines away.
-					Lights: []engine.RenderLight{{Kind: "directional", Intensity: 1, DirectionX: -view.along[0], DirectionY: -view.along[1], DirectionZ: -view.along[2]}, light},
+					Lights: []engine.RenderLight{{Kind: "directional", CastShadow: true, Intensity: 1, DirectionX: -view.along[0], DirectionY: -view.along[1], DirectionZ: -view.along[2]}, light},
 					InstancedMeshes: []engine.RenderInstancedMesh{
-						boxAt("caster", 0.6, at(2, 1), true), boxAt("wall", 10, at(9, 0), false),
+						boxAt("caster", 0.6, at(2, 1), true), wall,
 					},
 				}).RGBAAt(24, 24).R
 			}
@@ -91,6 +94,10 @@ func TestLocalShadowsFallBehindTheirCasters(t *testing.T) {
 			}
 			if lit, beside := brightness(false, -tc.aside), brightness(true, -tc.aside); lit < 60 || beside != lit {
 				t.Errorf("%s %s: the wall beside the box is %d, and %d without a shadow", view.name, tc.kind, beside, lit)
+			}
+			receives = false
+			if lit, dark := brightness(false, tc.aside), brightness(true, tc.aside); lit != dark {
+				t.Errorf("%s %s: a wall without ReceiveShadow is %d behind the box, and %d without a shadow", view.name, tc.kind, dark, lit)
 			}
 		}
 	}
@@ -113,6 +120,42 @@ func TestLocalShadowMapsLeaveLitSidesAlone(t *testing.T) {
 	for y := 14; y < 34; y++ {
 		if a, b := with.RGBAAt(24, y), without.RGBAAt(24, y); a != b || b.R < 20 {
 			t.Fatalf("row %d of the lit front is %v, and %v without a shadow", y, a, b)
+		}
+	}
+}
+
+// TestObjectsShowShadowsOnlyWithReceiveShadow draws the wall as an entry of
+// RenderBundle.Objects, which takes its material another way than an instanced mesh.
+func TestObjectsShowShadowsOnlyWithReceiveShadow(t *testing.T) {
+	for _, material := range []int{0, -1} {
+		for _, kind := range []string{"directional", "spot"} {
+			brightness := func(casts, receives bool) uint8 {
+				b := engine.RenderBundle{
+					Camera:          engine.RenderCamera{X: 2, Z: -2.7, FOV: 0.5, Near: 0.05, Far: 50},
+					Materials:       []engine.RenderMaterial{{Color: "#ffffff", Roughness: 1}},
+					Lights:          []engine.RenderLight{{Kind: kind, Color: "#ffffff", Intensity: 20, Angle: 1, CastShadow: casts, DirectionZ: -1}},
+					InstancedMeshes: []engine.RenderInstancedMesh{boxAt("caster", 0.6, [3]float64{1, 0, -2}, true)},
+					Objects:         []engine.RenderObject{{ID: "wall", Kind: "model-mesh", MaterialIndex: material, VertexCount: 6, ReceiveShadow: receives}},
+				}
+				if kind == "directional" {
+					// The sun shines aside, so that its shadow falls where the one of the spot does.
+					b.Lights[0].Intensity, b.Lights[0].DirectionX = 2, 0.5
+				}
+				for _, corner := range [][2]float64{{-5, -5}, {5, -5}, {5, 5}, {-5, -5}, {5, 5}, {-5, 5}} {
+					b.WorldPositions = append(b.WorldPositions, corner[0], corner[1], -4)
+					b.WorldNormals = append(b.WorldNormals, 0, 0, 1)
+					b.WorldUVs = append(b.WorldUVs, 0, 0)
+					b.WorldColors = append(b.WorldColors, 1, 1, 1, 1)
+				}
+				return drawLocalShadows(t, b).RGBAAt(24, 24).R
+			}
+			lit := brightness(false, true)
+			if dark := brightness(true, true); lit < 60 || int(dark) > int(lit)/2 {
+				t.Errorf("material %d, %s: the wall is %d in the shadow and %d without it", material, kind, dark, lit)
+			}
+			if plain := brightness(true, false); plain != lit {
+				t.Errorf("material %d, %s: without ReceiveShadow the wall is %d, want %d", material, kind, plain, lit)
+			}
 		}
 	}
 }

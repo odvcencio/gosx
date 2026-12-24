@@ -204,8 +204,6 @@ type Renderer struct {
 	brightSourceKey, presentSourceKey string
 
 	// Native depth-backed post-FX run in HDR before bloom/present.
-	ssaoPipeline       gpu.RenderPipeline
-	ssaoBGLayout       gpu.BindGroupLayout
 	dofPipeline        gpu.RenderPipeline
 	dofBGLayout        gpu.BindGroupLayout
 	vignettePipeline   gpu.RenderPipeline
@@ -717,9 +715,6 @@ func (r *Renderer) Destroy() {
 	if r.blurPipeline != nil {
 		r.blurPipeline.Destroy()
 	}
-	if r.ssaoPipeline != nil {
-		r.ssaoPipeline.Destroy()
-	}
 	if r.dofPipeline != nil {
 		r.dofPipeline.Destroy()
 	}
@@ -1018,7 +1013,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	//
 	// A frame with no caster skips all three passes, but only once the cascades
 	// are known clear. Read shadowCascadesClear for why the state is needed.
-	casters := r.frameCastsShadow(b)
+	casters := shadowLightIndex >= 0 && r.frameCastsShadow(b)
 	for i := 0; i < cascadeCount; i++ {
 		r.recordShadowPass(enc, b, i, casters)
 	}
@@ -2621,22 +2616,45 @@ func (r *Renderer) authoredColor(value float64, display [4]float32) float64 {
 // primaryDirectionalIndex returns the index of the light the cascaded shadow map
 // is fitted to, or -1 when no authored light qualifies.
 //
-// The rule: the first light of kind "directional" wins, and a direction of
-// exactly zero disqualifies it, because a zero vector names no direction. A
+// The rule: the first light of kind "directional" with CastShadow wins, and
+// without one the first light of kind "directional". A direction of exactly
+// zero disqualifies the winner, because a zero vector names no direction. A
 // later directional light never replaces a disqualified earlier one.
+//
+// A winner without CastShadow steers the fit, but reads no shadow map: see
+// shadowDirectionalIndex.
 //
 // resolveDirectionalLight and resolveSceneLights both call this, so the light
 // that steers the cascade fit is always the same light that reads the shadow
 // map in litWGSL. Two separate rules would drift and put the shadow on a light
 // the cascades were never fitted to.
 func primaryDirectionalIndex(lights []engine.RenderLight) int {
-	for i, l := range lights {
-		if l.Kind != "directional" {
+	first := -1
+	for i := range lights {
+		if lights[i].Kind != "directional" {
 			continue
 		}
-		if l.DirectionX == 0 && l.DirectionY == 0 && l.DirectionZ == 0 {
-			return -1
+		if lights[i].CastShadow {
+			first = i
+			break
 		}
+		if first < 0 {
+			first = i
+		}
+	}
+	if first < 0 {
+		return -1
+	}
+	if l := &lights[first]; l.DirectionX == 0 && l.DirectionY == 0 && l.DirectionZ == 0 {
+		return -1
+	}
+	return first
+}
+
+// shadowDirectionalIndex returns the index of the light that reads the cascaded
+// shadow map, or -1 when no directional light asks for a shadow.
+func shadowDirectionalIndex(lights []engine.RenderLight) int {
+	if i := primaryDirectionalIndex(lights); i >= 0 && lights[i].CastShadow {
 		return i
 	}
 	return -1
@@ -2666,7 +2684,10 @@ func resolveDirectionalLight(b engine.RenderBundle) (dir [3]float32, color [4]fl
 	}
 
 	env := b.Environment
-	if env.AmbientColor != "" || env.AmbientIntensity != 0 {
+	if env.NoDefaultLight {
+		ac := parseCSSColor(env.AmbientColor, [3]float32{1, 1, 1})
+		ambient = [4]float32{ac[0], ac[1], ac[2], float32(env.AmbientIntensity)}
+	} else if env.AmbientColor != "" || env.AmbientIntensity != 0 {
 		ac := parseCSSColor(env.AmbientColor, [3]float32{0.5, 0.5, 0.5})
 		intensity := float32(env.AmbientIntensity)
 		if intensity == 0 {
@@ -2683,6 +2704,10 @@ func resolveDirectionalLight(b engine.RenderBundle) (dir [3]float32, color [4]fl
 // with primitive geometry.
 func resolveHemisphereAmbient(b engine.RenderBundle) (sky [4]float32, ground [4]float32) {
 	env := b.Environment
+	if env.NoDefaultLight {
+		return scaledLight(env.SkyColor, [3]float32{0.88, 0.94, 1}, env.SkyIntensity),
+			scaledLight(env.GroundColor, [3]float32{0.12, 0.16, 0.22}, env.GroundIntensity)
+	}
 	skyRGB := parseCSSColor(env.SkyColor, [3]float32{0.80, 0.88, 1.00})
 	groundRGB := parseCSSColor(env.GroundColor, [3]float32{0.28, 0.24, 0.22})
 	skyI := float32(env.SkyIntensity)
@@ -2695,6 +2720,11 @@ func resolveHemisphereAmbient(b engine.RenderBundle) (sky [4]float32, ground [4]
 	}
 	return [4]float32{float32(skyRGB[0] * skyI), float32(skyRGB[1] * skyI), float32(skyRGB[2] * skyI), 1},
 		[4]float32{float32(groundRGB[0] * groundI), float32(groundRGB[1] * groundI), float32(groundRGB[2] * groundI), 1}
+}
+
+func scaledLight(color string, unset [3]float32, intensity float64) [4]float32 {
+	rgb, scale := parseCSSColor(color, unset), float32(intensity)
+	return [4]float32{float32(rgb[0] * scale), float32(rgb[1] * scale), float32(rgb[2] * scale), 1}
 }
 
 // The scene light array.
@@ -2842,13 +2872,16 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 
 		out = append(out, rec)
 	}
+	if len(out) == 0 && b.Environment.NoDefaultLight {
+		return out, -1
+	}
 	if len(out) == 0 {
 		out = append(out, fallbackKeyLight())
 		// The cascades are fitted to the same fallback direction, so the
 		// synthetic light is the one that reads the shadow map.
 		return out, 0
 	}
-	return out, primaryDirectionalIndex(b.Lights)
+	return out, shadowDirectionalIndex(b.Lights)
 }
 
 // fallbackKeyLight is the built-in directional light a bundle with no lights

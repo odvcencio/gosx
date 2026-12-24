@@ -2422,6 +2422,7 @@ const (
 	lookUnlit
 	lookAdditive
 	lookDoubleSided
+	lookNoShadow
 )
 
 // materialState is the CPU copy of the Material uniform litWGSL reads at group 1
@@ -3427,7 +3428,9 @@ func (p *litProgram) directLight(
 		dg := float32(d * g)
 
 		shadow := float32(1)
-		if light.kind == lightKindDirectional && index == p.shadowLight {
+		if p.material.look&lookNoShadow != 0 {
+			shadow = 1
+		} else if light.kind == lightKindDirectional && index == p.shadowLight {
 			shadow = p.lighting.sampleShadow(f.world)
 		} else if light.firstMap > 0 {
 			shadow = p.lighting.sampleLocalShadow(light, f.world)

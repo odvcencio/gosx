@@ -374,6 +374,11 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":
 					field.SetBool(false)
+				case "ReceiveShadow":
+					ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "roof", Kind: "box", Width: 6, Height: 0.1, Depth: 6, Y: 1.6, CastShadow: true})
+					value = record.at(&ir)
+					base = renderProbe(t, ir)
+					value.FieldByName(name).SetBool(false)
 				case "Vertices":
 					field.Set(reflect.ValueOf(&scene.MeshVertices{Positions: []float64{-1, -1, 0, 1, -1, 0, 0, 1, 0}}))
 				default:
@@ -428,18 +433,19 @@ func TestDroppedRecordsAreReported(t *testing.T) {
 	}
 }
 
-// TestShadowRequestsThatChangeNothingAreReported covers the two shadow flags
-// whose effect depends on the other records.
+// TestShadowRequestsThatChangeNothingAreReported covers the shadow settings of
+// lights, whose effect depends on the kind of light.
 func TestShadowRequestsThatChangeNothingAreReported(t *testing.T) {
+	// ReceiveShadow used to be ignored and named here.
 	ir := probeScene()
 	base := renderProbe(t, ir)
 	ir.Objects[1].ReceiveShadow = false
 	result := renderProbe(t, ir)
-	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
-		t.Error("receiveShadow now changes the frame; remove receiveShadowIgnored")
+	if bytes.Equal(result.Image.Pix, base.Image.Pix) {
+		t.Error("the floor keeps its shadow without ReceiveShadow")
 	}
-	if message := messageFor(result, "scene.preview.object_fields_ignored"); !strings.Contains(message, "receiveShadow=false(1)") {
-		t.Errorf("receiveShadow is not named: %q", message)
+	if message := messageFor(result, "scene.preview.object_fields_ignored"); strings.Contains(message, "receiveShadow") {
+		t.Errorf("receiveShadow is drawn and must not be named: %q", message)
 	}
 
 	ir = probeScene()
@@ -473,7 +479,7 @@ func TestShadowRequestsThatChangeNothingAreReported(t *testing.T) {
 func TestLocalShadowSettingsShade(t *testing.T) {
 	for _, kind := range []string{"point", "spot", "directional"} {
 		ir := probeScene()
-		ir.Lights[0].CastShadow = false
+		ir.Lights[0].CastShadow = kind == "directional" // it takes the cascades
 		ir.Lights = append(ir.Lights, scene.LightIR{ID: "lamp", Kind: kind, Color: "#ffffff", Intensity: 9, X: -4, Y: 0.5, DirectionX: 1, DirectionY: -0.1})
 		last := renderProbe(t, ir)
 		lamp := &ir.Lights[1]
@@ -536,19 +542,23 @@ func messageOf(notes []engine.RenderDiagnostic) string {
 // the frames that the passes draw.
 func TestIgnoredPostEffectSettingsAreReported(t *testing.T) {
 	ir := probeScene()
-	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1}}
+	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1, Slices: 4, Falloff: 0.5}}
+	if message := messageFor(renderProbe(t, ir), "scene.preview.post_effect_fields_ignored"); message != "" {
+		t.Errorf("an SSAO setting is reported: %s", message)
+	}
+	ir.PostEffects = []scene.PostEffectIR{scene.TAAIR{HistoryWeight: 0.9}}
 	base := renderProbe(t, ir)
 	if message := messageFor(base, "scene.preview.post_effect_fields_ignored"); message != "" {
-		t.Errorf("a plain SSAO effect is reported: %s", message)
+		t.Errorf("a plain TAA effect is reported: %s", message)
 	}
-	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1, Slices: 4, Falloff: 0.5}}
+	ir.PostEffects = []scene.PostEffectIR{scene.TAAIR{HistoryWeight: 0.9, Upscale: true}}
 	result := renderProbe(t, ir)
 	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
-		t.Error("SSAO slices or falloff now change the frame; add them to postEffectParameters")
+		t.Error("TAA upscaling now changes the frame; add it to postEffectParameters")
 	}
 	message := messageFor(result, "scene.preview.post_effect_fields_ignored")
-	if !strings.Contains(message, "ssao.falloff") || !strings.Contains(message, "ssao.slices") {
-		t.Errorf("the ignored SSAO settings are not named: %q", message)
+	if !strings.Contains(message, "taa.upscale") {
+		t.Errorf("the ignored TAA setting is not named: %q", message)
 	}
 }
 

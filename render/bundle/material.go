@@ -85,7 +85,19 @@ const (
 	// lookDoubleSided keeps the back faces of an opaque material, in the picture
 	// and in the shadow maps.
 	lookDoubleSided
+	// lookNoShadow keeps every shadow off a mesh. It comes from the mesh, not from
+	// its material, see receiving.
+	lookNoShadow
 )
+
+// receiving returns the fingerprint for a mesh with this ReceiveShadow. An unlit
+// material shows no shadow, so it needs no second set of resources.
+func (fp materialFingerprint) receiving(shadow bool) materialFingerprint {
+	if !shadow && fp.look&lookUnlit == 0 {
+		fp.look |= lookNoShadow
+	}
+	return fp
+}
 
 func (fp *materialFingerprint) blended() bool { return fp.look&lookBlended != 0 }
 

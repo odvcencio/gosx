@@ -12,7 +12,7 @@ import (
 // so a unit is 50 pixels.
 func lineScene(object scene.ObjectIR) scene.SceneIR {
 	object.Kind, object.Color, object.MaterialKind = "lines", "#ffffff", "line-basic"
-	return scene.SceneIR{Objects: []scene.ObjectIR{object}}
+	return scene.SceneIR{Objects: []scene.ObjectIR{object}, Environment: scene.EnvironmentIR{AmbientIntensity: 1}}
 }
 
 func renderLines(t *testing.T, ir scene.SceneIR) *Result {

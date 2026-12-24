@@ -35,7 +35,7 @@ func postFXProbeScene(effects ...engine.RenderPostEffect) engine.RenderBundle {
 		Camera:     engine.RenderCamera{Y: 1, Z: 5, FOV: 1, Near: 0.1, Far: 100},
 		Materials:  []engine.RenderMaterial{{Kind: "standard", Color: "#ffcc66", Roughness: 0.6}},
 		Lights: []engine.RenderLight{{
-			Kind: "directional", Color: "#ffffff", Intensity: 1.2,
+			Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1.2,
 			DirectionX: -0.4, DirectionY: -1, DirectionZ: -0.3,
 		}},
 		InstancedMeshes: []engine.RenderInstancedMesh{{
@@ -188,7 +188,7 @@ func TestFullscreenCopyPassLabels(t *testing.T) {
 	// isFullscreenCopyPass, so these labels never reach the copy.
 	shadedLabels := []string{
 		"bundle.present", "bundle.present.compose",
-		"bundle.postfx.ssao", "bundle.postfx.dof", "bundle.fxaa311",
+		"bundle.postfx.dof", "bundle.fxaa311",
 		"bundle.postfx.vignette", "bundle.postfx.colorGrade",
 		"bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.bloom.bright", "bundle.bloom.blurH", "bundle.bloom.blurV",

@@ -134,6 +134,9 @@ func TestEveryGeomGeneratorRendersPixels(t *testing.T) {
 	}
 }
 
+// probeLight lights a probe from every side, so that the floors read its shape.
+const probeLight = `"ambientColor":"#596173","ambientIntensity":0.35,"skyColor":"#cce0ff","skyIntensity":1,"groundColor":"#473d38","groundIntensity":1`
+
 // geomProbeDocument builds one SceneIR document holding a single mesh of the
 // named kind. It sets every dimension field, so one document serves every
 // generator and each generator reads only the fields it needs.
@@ -141,7 +144,7 @@ func geomProbeDocument(kind string) string {
 	return `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"probe","kind":"` + kind +
 		`","size":1.6,"width":1.8,"height":1.8,"depth":1.8,"radius":1.1,"radiusTop":0.5,` +
 		`"radiusBottom":1,"tube":0.34,"color":"#ff8060"}],` +
-		`"lights":[{"id":"sun","kind":"directional","directionX":-0.4,"directionY":-1,"directionZ":-0.3,"intensity":1.2}]}`
+		`"lights":[{"id":"sun","kind":"directional","directionX":-0.4,"directionY":-1,"directionZ":-0.3,"intensity":1.2}],"environment":{` + probeLight + `}}`
 }
 
 // bufferGeometryGenerator names one public scene generator that lowers to a

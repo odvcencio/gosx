@@ -8,7 +8,7 @@ func postDepth(tex *Texture, uv [2]float32) float32 {
 	return readDepth(tex, 0, x, y)
 }
 
-func newDepthPostFragment(bg *BindGroup, dst postTarget, ao bool) postFragment {
+func newDepthPostFragment(bg *BindGroup, dst postTarget) postFragment {
 	src := postBindTexture(bg, 0)
 	depth := postBindTexture(bg, 2)
 	if src == nil || depth == nil || src.width <= 0 || src.height <= 0 || depth.width <= 0 || depth.height <= 0 {
@@ -17,9 +17,6 @@ func newDepthPostFragment(bg *BindGroup, dst postTarget, ao bool) postFragment {
 	params := postBindVec4(bg, 3)
 	center := newPostSampler(src, dst)
 	invW, invH := 1/float32(src.width), 1/float32(src.height)
-	if ao {
-		return newOcclusionFragment(center, depth, params, invW, invH)
-	}
 	focus, aperture, limit := clamp01f(params[0]), maxF(0, params[1]), maxF(0, params[2])
 	taps := center.filtered()
 	return func(uv [2]float32) [3]float32 {
@@ -43,33 +40,6 @@ func newDepthPostFragment(bg *BindGroup, dst postTarget, ao bool) postFragment {
 			}
 		}
 		return rgb
-	}
-}
-
-func newOcclusionFragment(src postSampler, depth *Texture, params [4]float32, invW, invH float32) postFragment {
-	radius, intensity, bias := maxF(1, params[0]), maxF(0, params[1]), maxF(0, params[2])
-	offsets := [8][2]float32{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {.707, .707}, {-.707, .707}, {.707, -.707}, {-.707, -.707}}
-	for i := range offsets {
-		offsets[i][0] = float32(offsets[i][0] * float32(invW*radius))
-		offsets[i][1] = float32(offsets[i][1] * float32(invH*radius))
-	}
-	return func(uv [2]float32) [3]float32 {
-		color := src.at(uv)
-		if intensity == 0 {
-			return color
-		}
-		z := postDepth(depth, uv) - bias
-		covered := 0
-		for _, o := range offsets {
-			if postDepth(depth, [2]float32{uv[0] + o[0], uv[1] + o[1]}) < z {
-				covered++
-			}
-		}
-		scale := 1 - minF(0.85, float32(float32(covered)*0.125*intensity))
-		for i := range color {
-			color[i] = float32(color[i] * scale)
-		}
-		return color
 	}
 }
 

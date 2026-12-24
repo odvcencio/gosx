@@ -169,3 +169,19 @@ func TestOcclusionResourcesFollowTheEffect(t *testing.T) {
 		t.Error("the effect leaves resources behind")
 	}
 }
+
+// TestSSAOIsTheSameEffect compares the two names, whose settings and defaults are
+// the same. A scene that lists both runs the first and hears about the second.
+func TestSSAOIsTheSameEffect(t *testing.T) {
+	for _, params := range []map[string]float64{nil, {"radius": 3, "intensity": 2, "slices": 5, "steps": 3, "falloff": 2, "bilateralBlur": 0.4, "indirectStrength": 0.7}} {
+		ground, plain := gtaoEffect(params), gtaoEffect(params)
+		plain.Kind = "ssao"
+		a, b := newTemporalRig(t, 64, Config{}).frame(cornerScene(ground)), newTemporalRig(t, 64, Config{}).frame(cornerScene(plain))
+		if !reflect.DeepEqual(a.Pix, b.Pix) {
+			t.Errorf("GTAO and SSAO differ with %v", params)
+		}
+		if notes := PostEffectDiagnostics(cornerScene(ground, plain)); len(notes) != 1 {
+			t.Errorf("a scene with both effects gets %+v, want one note", notes)
+		}
+	}
+}

@@ -87,13 +87,13 @@ func shadowScene(headingRadians float64) engine.RenderBundle {
 			GroundColor: "#483c38", GroundIntensity: 0.10,
 		},
 		Lights: []engine.RenderLight{{
-			Kind: "directional", Color: "#ffffff", Intensity: 1,
+			Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1,
 			DirectionX: 0, DirectionY: -1, DirectionZ: 0,
 		}},
 		InstancedMeshes: []engine.RenderInstancedMesh{
 			{
 				ID: "ground", Kind: "plane", Width: 40, Height: 40,
-				MaterialIndex: 0, InstanceCount: 1, Transforms: ground,
+				MaterialIndex: 0, InstanceCount: 1, Transforms: ground, ReceiveShadow: true,
 			},
 			{
 				ID: "casters", Kind: "cube", Size: 1.6,

@@ -137,7 +137,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 				st.haveSkinHash = true
 			}
 		}
-		fp := r.materialFPs.lookup(b.Materials, im.MaterialIndex)
+		fp := r.materialFPs.lookup(b.Materials, im.MaterialIndex).receiving(im.ReceiveShadow)
 		if !st.haveFP || st.mat == nil || st.fp != fp {
 			mat, err := r.ensureMaterial(fp)
 			if err != nil {

@@ -88,23 +88,22 @@ var instanceMaterialFields = fieldTable{
 }
 
 var objectFields = fieldTable{
-	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow Vertices Points LineSegments " +
+	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow ReceiveShadow Vertices Points LineSegments " +
 		"Visible LODGroup LODLevel LODMinDistance LODMaxDistance",
 	ignored: "Selected OutlineColor OutlineWidth Overlay OverlayOrder PlanarReflection Detail " +
 		"SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase " +
 		"Transition InState OutState Live",
-	// geometryDiagnostic names a mesh with referenced vertices, and
-	// receiveShadowIgnored reports ReceiveShadow.
-	elsewhere: "VerticesURL ReceiveShadow",
+	// geometryDiagnostic names a mesh with referenced vertices.
+	elsewhere: "VerticesURL",
 	inert:     "Pickable Interactive InteractiveOrder Label QualityGroup GizmoRing GizmoHelper GizmoFormMode",
 }
 
 var instanceFields = fieldTable{
-	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors Vertices Points LineSegments " +
+	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow ReceiveShadow Colors Vertices Points LineSegments " +
 		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance",
 	ignored: "Attributes Wind Overlay OverlayOrder Detail " +
 		"Transition InState OutState Live CullKernelWGSL",
-	elsewhere: "VerticesURL ReceiveShadow",
+	elsewhere: "VerticesURL",
 	// PreviewTransforms is an early copy of Transforms.
 	inert: "Pickable PreviewTransforms CullKernelWGSLRef CullKernelEntry CullRadius CullBackend",
 }
@@ -361,9 +360,6 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	for i := range ir.Sprites {
 		spriteReader.count(sprites, &ir.Sprites[i])
 	}
-	if n := receiveShadowIgnored(ir); n > 0 {
-		objects["receiveShadow=false"] = n
-	}
 	for i := range ir.Lights {
 		lightReader.count(lights, &ir.Lights[i])
 	}
@@ -382,8 +378,8 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 }
 
 // countShadowRequests counts what lights ask of their shadows in vain. The first
-// directional light casts into cascades, which have a fixed size and bias. The
-// other directional lights, spot lights and point lights have maps of their own.
+// directional light with CastShadow casts into cascades, which have a fixed size
+// and bias. The other directional lights, spot lights and point lights have maps of their own.
 func countShadowRequests(used map[string]int, lights []scene.LightIR) {
 	first := true
 	for i := range lights {
@@ -392,7 +388,7 @@ func countShadowRequests(used map[string]int, lights []scene.LightIR) {
 		case "point", "spot":
 			continue
 		case "directional":
-			if !first {
+			if !first || !light.CastShadow {
 				continue
 			}
 			first = false
@@ -411,37 +407,6 @@ func countShadowRequests(used map[string]int, lights []scene.LightIR) {
 			}
 		}
 	}
-}
-
-// receiveShadowIgnored counts the meshes that ask to stay out of a shadow. The
-// native renderer shades every surface with the shadow map.
-func receiveShadowIgnored(ir scene.SceneIR) int {
-	cast := false
-	for _, object := range ir.Objects {
-		cast = cast || object.CastShadow
-	}
-	for _, mesh := range ir.InstancedMeshes {
-		cast = cast || mesh.CastShadow
-	}
-	lit := false
-	for _, light := range ir.Lights {
-		lit = lit || (light.CastShadow && (light.Kind == "directional" || light.Kind == "spot" || light.Kind == "point"))
-	}
-	if !cast || !lit {
-		return 0
-	}
-	count := 0
-	for _, object := range ir.Objects {
-		if !object.ReceiveShadow {
-			count++
-		}
-	}
-	for _, mesh := range ir.InstancedMeshes {
-		if !mesh.ReceiveShadow {
-			count++
-		}
-	}
-	return count
 }
 
 const propsNote = "the native renderer does not use these authored page settings: "
@@ -488,7 +453,7 @@ func envelopeDiagnostics(data []byte) []engine.RenderDiagnostic {
 // postEffectParameters lists the numeric parameters that each native pass
 // reads. An effect that is absent has no pass, and its own diagnostic says so.
 var postEffectParameters = map[string]string{
-	"ssao":       "radius intensity strength bias",
+	"ssao":       "radius intensity bias falloff slices steps bilateralBlur indirectStrength",
 	"dof":        "focusDistance aperture maxBlur",
 	"gtao":       "radius intensity bias falloff slices steps bilateralBlur indirectStrength",
 	"ssr":        "maxDistance thickness roughnessLimit intensity maxSteps binarySteps edgeFade",
