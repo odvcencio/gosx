@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"sync/atomic"
 	"testing"
 
 	"m31labs.dev/gosx/internal/assetmeasure"
@@ -20,13 +21,17 @@ func executionCorpusEncoder(body []byte) (assetmeasure.Sizes, error) {
 func TestInlineActiveDocumentClosureCorpus(t *testing.T) {
 	rng := rand.New(rand.NewSource(55002))
 	seeds := documentExecutableSeeds()
-	dir := t.TempDir()
 	info := publicTestReport(t).Info
-	placements, rejected, sums := 0, 0, 0
+	var placements, rejected, sums atomic.Int64
+	t.Cleanup(func() {
+		t.Logf("seed=55002 snippets=%d placements=%d over-depth rejections=%d four-placement sums=%d", len(seeds)*8, placements.Load(), rejected.Load(), sums.Load())
+	})
 	for i, seed := range seeds {
 		for variant := 0; variant < 8; variant++ {
 			markup := documentSeedVariant(seed, variant, rng)
 			t.Run(fmt.Sprintf("%02d-%s/%d", i, seed.name, variant), func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
 				root, err := measureHTML([]byte(markup), HTMLMeasureOptions{}, executionCorpusEncoder)
 				if err != nil {
 					t.Fatal(err)
@@ -34,7 +39,7 @@ func TestInlineActiveDocumentClosureCorpus(t *testing.T) {
 				assertExecution := func(body string) (HTMLMeasurement, bool) {
 					caps, detectErr := pagecaps.FromHTML([]byte(body))
 					got, measureErr := measureHTML([]byte(body), HTMLMeasureOptions{}, executionCorpusEncoder)
-					placements++
+					placements.Add(1)
 					if detectErr != nil || measureErr != nil {
 						var input *InputError
 						// Some seeds already contain srcdoc. Adding an outer
@@ -43,7 +48,7 @@ func TestInlineActiveDocumentClosureCorpus(t *testing.T) {
 						if detectErr == nil || !errors.As(measureErr, &input) || input.Code != "capability" || input.Pointer != "/html" {
 							t.Fatalf("nesting rejection differs: detect=%v measure=%v", detectErr, measureErr)
 						}
-						rejected++
+						rejected.Add(1)
 						return HTMLMeasurement{}, false
 					}
 					if documentZeroJS(caps) != seed.zeroJS || got.executionCounts() != root.executionCounts() {
@@ -58,7 +63,7 @@ func TestInlineActiveDocumentClosureCorpus(t *testing.T) {
 					t.Fatal("root seed rejected")
 				}
 				child := measureCorpusReport(t, dir, info, markup, true, executionCorpusEncoder)
-				placements++
+				placements.Add(1)
 				if child.execution["/counter/"] != root.executionCounts() {
 					t.Fatalf("reachable child differs: %+v want %+v", child.execution["/counter/"], root.executionCounts())
 				}
@@ -85,9 +90,8 @@ func TestInlineActiveDocumentClosureCorpus(t *testing.T) {
 				if all.execution["/counter/"] != want {
 					t.Fatalf("closure sum differs: %+v want %+v", all.execution["/counter/"], want)
 				}
-				sums++
+				sums.Add(1)
 			})
 		}
 	}
-	t.Logf("seed=55002 snippets=%d placements=%d over-depth rejections=%d four-placement sums=%d", len(seeds)*8, placements, rejected, sums)
 }

@@ -16,6 +16,7 @@ import (
 const fiveFixed = "export const five = () => 5;\n"
 
 func TestNegatedBuildTagStillRuns(t *testing.T) {
+	t.Parallel()
 	for _, tags := range []string{"!tinygo", "!tinygo && !js"} {
 		repo, write := fixture(t)
 		write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": "//go:build " + tags + "\n\n" + addTest})
@@ -24,6 +25,7 @@ func TestNegatedBuildTagStillRuns(t *testing.T) {
 }
 
 func TestFailedAssertOnAnObjectWithFunctions(t *testing.T) {
+	t.Parallel()
 	repo, write := nodeFixture(t)
 	write(map[string]string{"client/js/src/five.mjs": fiveFixed,
 		"client/js/a.test.mjs": nodeTest("same page", "const page = { open() {} }; assert.equal(five() === 5 ? page : { open() {} }, page);") +
@@ -32,6 +34,7 @@ func TestFailedAssertOnAnObjectWithFunctions(t *testing.T) {
 }
 
 func TestNodeModulesStayInsideTheCheckout(t *testing.T) {
+	t.Parallel()
 	repo, write := nodeFixture(t)
 	write(map[string]string{"client/runtime/node_modules/pkg/x.txt": "x\n", "client/js/src/five.mjs": fiveFixed,
 		"client/js/a.test.mjs": "import fs from \"node:fs\";\n" + nodeTest("local packages",
@@ -87,6 +90,7 @@ func TestAuthorGitSettingsDoNotStopTheGate(t *testing.T) {
 // The base lacks what init needs, so the gate takes init out. A test that then
 // fails only for that reason shows nothing.
 func TestCodeRemovedFromTheBaseIsNoProof(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/round.go": "package sum\n\nfunc Round(a int) int { return a }\n",
 		"sum/init_test.go": `package sum
@@ -107,6 +111,7 @@ func TestReady(t *testing.T) {
 }
 
 func TestRedTestSwitchedOffIsNamed(t *testing.T) {
+	t.Parallel()
 	red := strings.Replace(addTest, "TestAdd", "TestRed", 1)
 	for name, files := range map[string]map[string]string{
 		"ignore tag":   {"sum/red_test.go": "//go:build ignore\n\n" + red},
@@ -125,6 +130,7 @@ func TestRedTestSwitchedOffIsNamed(t *testing.T) {
 
 // A second hang says nothing new, and each one costs the whole limit.
 func TestHangOnTheBaseRunsOnce(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	counter := filepath.Join(t.TempDir(), "runs")
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": `package sum
@@ -183,6 +189,7 @@ func TestSlowBrowserTestKeepsItsFirstResult(t *testing.T) {
 // A test that fails now and then, and that the change did not edit, must not
 // block the change.
 func TestOldFlakyTestDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	counter := filepath.Join(t.TempDir(), "runs")
 	flaky := `package sum
@@ -207,6 +214,7 @@ func TestOld(t *testing.T) {
 }
 
 func TestRepairsOutsideProductBehaviour(t *testing.T) {
+	t.Parallel()
 	for name, files := range map[string]map[string]string{
 		"package.json":    {"client/runtime/package.json": "{}\n", "client/runtime/package-lock.json": "{}\n"},
 		"type settings":   {"client/runtime/tsconfig.json": "{}\n"},
@@ -226,6 +234,7 @@ func TestRepairsOutsideProductBehaviour(t *testing.T) {
 }
 
 func TestManyTestsOfNewCodeDoNotHideTheProof(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	tests := addTest
 	for i := range 130 {
@@ -237,6 +246,7 @@ func TestManyTestsOfNewCodeDoNotHideTheProof(t *testing.T) {
 }
 
 func TestMovedNodeTestIsNotRemoved(t *testing.T) {
+	t.Parallel()
 	repo, write := nodeFixture(t)
 	other := nodeTest("is a number", "assert.equal(typeof five(), \"number\");")
 	write(map[string]string{"client/js/a.test.mjs": other})
@@ -250,6 +260,7 @@ func TestMovedNodeTestIsNotRemoved(t *testing.T) {
 
 // A red test that now passes is the proof, also when the change edits other tests.
 func TestRepairedRedTestBesideAnEditedTest(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/add_test.go": addTest})
 	commit(t, repo)
@@ -259,6 +270,7 @@ func TestRepairedRedTestBesideAnEditedTest(t *testing.T) {
 }
 
 func TestRedTestMadeHarmlessIsNamed(t *testing.T) {
+	t.Parallel()
 	red := strings.Replace(addTest, "TestAdd", "TestRed", 1)
 	repo, write := fixture(t)
 	write(map[string]string{"sum/red_test.go": red})
@@ -269,6 +281,7 @@ func TestRedTestMadeHarmlessIsNamed(t *testing.T) {
 }
 
 func TestPathTurnsFromFileToFolder(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][2]string{{"sum/testdata/bill", "sum/testdata/bill/eur"}, {"sum/testdata/bill/eur", "sum/testdata/bill"}} {
 		repo, write := fixture(t)
 		write(map[string]string{order[0]: "1\n"})
@@ -282,6 +295,7 @@ func TestPathTurnsFromFileToFolder(t *testing.T) {
 }
 
 func TestPartialCloneSaysWhatToDo(t *testing.T) {
+	t.Parallel()
 	origin, write := fixture(t)
 	for _, args := range [][]string{{"config", "uploadpack.allowFilter", "true"}, {"checkout", "-qb", "work"}} {
 		if out, err := exec.Command("git", append([]string{"-C", origin}, args...)...).CombinedOutput(); err != nil {
@@ -321,6 +335,7 @@ func TestMoreTitlesNameAFix(t *testing.T) {
 
 // The gate has only the standard compiler, so it cannot run a TinyGo test.
 func TestTinyGoOnlyTestIsNotRun(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	only := "//go:build tinygo\n\npackage sum\n\nimport \"testing\"\n\nfunc TestTiny(t *testing.T) { t.Fatal(\"needs TinyGo\") }\n"
 	write(map[string]string{"sum/tiny_test.go": only})
@@ -331,6 +346,7 @@ func TestTinyGoOnlyTestIsNotRun(t *testing.T) {
 
 // Only an edit by the author is worth a second look.
 func TestUntouchedRedTestIsNotCalledEdited(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/red_test.go": "package sum\n\nimport \"testing\"\n\nfunc TestRed(t *testing.T) { t.Fatal(\"red\") }\n"})
 	commit(t, repo)
@@ -343,6 +359,7 @@ func TestUntouchedRedTestIsNotCalledEdited(t *testing.T) {
 // With the standard compiler a TinyGo test can still show the fix, and a test
 // that the change breaks stays broken behind the tinygo tag.
 func TestTinyGoTestStillJudgesTheChange(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": "//go:build tinygo\n\n" + addTest})
 	expect(t, repo, 0, "| `sum.TestAdd` | fail | pass |", "PROVEN")
@@ -356,6 +373,7 @@ func TestTinyGoTestStillJudgesTheChange(t *testing.T) {
 
 // A golden file or a helper can turn a red test green as well as an edit of the test.
 func TestEditOfSharedTestDataIsNamed(t *testing.T) {
+	t.Parallel()
 	red := "package sum\n\nimport \"testing\"\n\nfunc TestRed(t *testing.T) {\n\tif Add(0, 0) != want {\n\t\tt.Fatal(\"red\")\n\t}\n}\n"
 	repo, write := fixture(t)
 	write(map[string]string{"sum/want_test.go": "package sum\n\nconst want = 99\n", "sum/red_test.go": red})

@@ -57,17 +57,18 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 			}
 			break
 		}
-		item := htmlSourceToken{kind: kind, start: offset, end: offset + len(raw)}
+		end := offset + len(raw)
 		if kind == html.StartTagToken || kind == html.SelfClosingTagToken || kind == html.EndTagToken {
 			if starttag.Repeated(raw) {
 				return result, measureFailure("wrong-fixture", "/html/attributes")
 			}
-			item.token = tokenizer.Token()
-			if kind != html.EndTagToken && htmlNormalizedElement(item.token.DataAtom) {
-				starts[offset] = item
+			if kind != html.EndTagToken {
+				if token, ok := htmlNormalizedToken(tokenizer, kind); ok {
+					starts[offset] = htmlSourceToken{kind: kind, token: token, start: offset, end: end}
+				}
 			}
 		}
-		offset = item.end
+		offset = end
 	}
 	// This pass records possible source positions, not namespaces or activity.
 	// It must not hide a real script inside e.g. an SVG title. Invalid speculative
@@ -82,11 +83,11 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 		if kind == html.ErrorToken {
 			break
 		}
-		if kind == html.StartTagToken || kind == html.SelfClosingTagToken {
-			repeated := starttag.Repeated(raw)
-			token := tokenizer.Token()
-			if htmlNormalizedElement(token.DataAtom) {
-				starts[offset] = htmlSourceToken{kind, token, offset, offset + len(raw), repeated}
+		// Both passes read the same tag from the same offset.
+		if _, found := starts[offset]; !found && (kind == html.StartTagToken || kind == html.SelfClosingTagToken) {
+			end, repeated := offset+len(raw), starttag.Repeated(raw)
+			if token, ok := htmlNormalizedToken(tokenizer, kind); ok {
+				starts[offset] = htmlSourceToken{kind, token, offset, end, repeated}
 			}
 		}
 		offset += len(raw)
@@ -269,6 +270,23 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 	}
 	sort.Slice(result.starts, func(i, j int) bool { return result.starts[i].start < result.starts[j].start })
 	return result, nil
+}
+
+// htmlNormalizedToken is Tokenizer.Token for the current tag, but it decodes the
+// attributes of normalized elements only.
+func htmlNormalizedToken(tokenizer *html.Tokenizer, kind html.TokenType) (html.Token, bool) {
+	name, more := tokenizer.TagName()
+	element := atom.Lookup(name)
+	if !htmlNormalizedElement(element) {
+		return html.Token{}, false
+	}
+	token := html.Token{Type: kind, DataAtom: element, Data: element.String()}
+	for more {
+		var key, value []byte
+		key, value, more = tokenizer.TagAttr()
+		token.Attr = append(token.Attr, html.Attribute{Key: atom.String(key), Val: string(value)})
+	}
+	return token, true
 }
 
 // These are the only elements with declarable transient attributes. A start

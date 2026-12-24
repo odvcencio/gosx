@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/net/html"
@@ -80,21 +81,25 @@ func TestInlineHTMLTreeNormalizationCorpus(t *testing.T) {
 	// This only finds candidate byte spans. Tree construction, independently
 	// of the production source association, determines whether each is ignored.
 	candidates := regexp.MustCompile(`(?i)(?:nonce|data-gosx-session|data-gosx-build-timestamp)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'&]+))`)
-	accepted, rejected, ignored, retained, mutations, disagreements := 0, 0, 0, 0, 0, 0
+	var accepted, rejected, ignored, retained, mutations, disagreements atomic.Int64
+	t.Cleanup(func() {
+		t.Logf("seed=53405 documents=%d accepted=%d rejected=%d declared changes=%d literal changes=%d undeclared mutations=%d disagreements=%d", len(corpus), accepted.Load(), rejected.Load(), ignored.Load(), retained.Load(), mutations.Load(), disagreements.Load())
+	})
 	for _, item := range corpus {
 		t.Run(item.name, func(t *testing.T) {
+			t.Parallel()
 			original, err := measureHTML(item.body, opts, normalizationIdentity)
 			if !treeOracleConsumesTail(item.body) {
 				if err == nil {
 					t.Error("discarded tree tail accepted")
 				}
-				rejected++
+				rejected.Add(1)
 				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			accepted++
+			accepted.Add(1)
 			mask := make([]bool, len(item.body))
 			failures := 0
 			fail := func(message string, offset int) {
@@ -102,7 +107,7 @@ func TestInlineHTMLTreeNormalizationCorpus(t *testing.T) {
 					t.Errorf("%s at byte %d", message, offset)
 				}
 				failures++
-				disagreements++
+				disagreements.Add(1)
 			}
 			for ordinal, match := range candidates.FindAllSubmatchIndex(item.body, -1) {
 				start, end := -1, -1
@@ -117,12 +122,12 @@ func TestInlineHTMLTreeNormalizationCorpus(t *testing.T) {
 				changed = append(changed, item.body[end:]...)
 				declared := treeOracleDeclaredValue(changed, opts, marker)
 				if declared {
-					ignored++
+					ignored.Add(1)
 					for i := start; i < end; i++ {
 						mask[i] = true
 					}
 				} else {
-					retained++
+					retained.Add(1)
 				}
 				result, err := measureHTML(changed, opts, normalizationIdentity)
 				if declared {
@@ -139,7 +144,7 @@ func TestInlineHTMLTreeNormalizationCorpus(t *testing.T) {
 				}
 				changed := bytes.Clone(item.body)
 				changed[i] ^= 0x20
-				mutations++
+				mutations.Add(1)
 				result, err := measureHTML(changed, opts, normalizationIdentity)
 				if err == nil && VerifyHTMLRenders(original, result) == nil {
 					fail("undeclared byte mutation lost", i)
@@ -147,7 +152,6 @@ func TestInlineHTMLTreeNormalizationCorpus(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("seed=53405 documents=%d accepted=%d rejected=%d declared changes=%d literal changes=%d undeclared mutations=%d disagreements=%d", len(corpus), accepted, rejected, ignored, retained, mutations, disagreements)
 }
 
 func mergedRootNormalizationCorpus() []htmlNormalizationCase {

@@ -5,6 +5,7 @@ import (
 	"html"
 	"math/rand"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"m31labs.dev/gosx/internal/pagecaps"
@@ -44,15 +45,15 @@ func executableBytePlacement(markup string, placement policyPlacement) (root, ch
 }
 
 func TestCheckInlineExecutableByteBoundaries(t *testing.T) {
-	dir := t.TempDir()
 	for _, kind := range []string{"script", "handler", "url", "refresh"} {
 		for _, placement := range policyPlacements() {
 			for _, length := range []int{1024, 1025} {
 				t.Run(fmt.Sprintf("%s/%s/%d", kind, placement.name, length), func(t *testing.T) {
+					t.Parallel()
 					gate := policyPlacementGate(t, inlineExecutablePolicy)
 					code := "/*" + strings.Repeat("x", length-4) + "*/"
 					root, child := executableBytePlacement(executableByteMarkup(kind, code), placement)
-					report := measureCorpusDocuments(t, dir, gate.Head.Info, root, child, executionCorpusEncoder)
+					report := measureCorpusDocuments(t, t.TempDir(), gate.Head.Info, root, child, executionCorpusEncoder)
 					want := int64(length)
 					if placement.template || placement.restricted {
 						want = 0
@@ -153,21 +154,31 @@ func TestInlineExecutableGeneratedCodeByteAccounting(t *testing.T) {
 	}
 	groups = append(groups, kinds)
 	rng := rand.New(rand.NewSource(55007))
-	dir := t.TempDir()
 	info := publicTestReport(t).Info
-	measurements := 0
+	var measurements atomic.Int64
+	t.Cleanup(func() {
+		t.Logf("seed=55007 classifier kinds=%d placements=%d generated measurements=%d", len(kinds), len(policyPlacements()), measurements.Load())
+	})
 	for groupIndex, group := range groups {
 		for _, placement := range policyPlacements() {
 			for variant := 0; variant < 4; variant++ {
+				// Draw the code sizes here, in one order: the subtests run in parallel.
+				sizes := make([][]int, len(group))
+				for i := range sizes {
+					sizes[i] = make([]int, 1+rng.Intn(3))
+					for copy := range sizes[i] {
+						sizes[i][copy] = rng.Intn(1400)
+					}
+				}
 				t.Run(fmt.Sprintf("group-%d/%s/%d", groupIndex, placement.name, variant), func(t *testing.T) {
+					t.Parallel()
 					var markup strings.Builder
 					var codeBytes, codeMax int64
-					for _, kind := range group {
-						copies := 1 + rng.Intn(3)
-						for copy := 0; copy < copies; copy++ {
+					for i, kind := range group {
+						for _, size := range sizes[i] {
 							// Multibyte characters and HTML-sensitive code exercise
 							// byte counts after attribute and srcdoc entity decoding.
-							code := "/*é<&'\" " + strings.Repeat("x", rng.Intn(1400)) + "*/"
+							code := "/*é<&'\" " + strings.Repeat("x", size) + "*/"
 							fragment := executableByteMarkup(witnesses[kind], code)
 							if variant%2 != 0 {
 								fragment = strings.ReplaceAll(fragment, "javascript:", "JaVaScRiPt:")
@@ -214,7 +225,7 @@ func TestInlineExecutableGeneratedCodeByteAccounting(t *testing.T) {
 					if classifiedBytes != codeBytes || classifiedMax != codeMax {
 						t.Fatalf("permitted code differs: bytes/max=%d/%d want=%d/%d", classifiedBytes, classifiedMax, codeBytes, codeMax)
 					}
-					report := measureCorpusDocuments(t, dir, info, root, child, executionCorpusEncoder)
+					report := measureCorpusDocuments(t, t.TempDir(), info, root, child, executionCorpusEncoder)
 					counts := report.execution["/counter/"]
 					if counts.InlineAppScriptBytes != classifiedBytes || counts.InlineAppScriptMax != classifiedMax {
 						t.Errorf("guardrail accounting differs from classifier: bytes/max=%d/%d want=%d/%d", counts.InlineAppScriptBytes, counts.InlineAppScriptMax, classifiedBytes, classifiedMax)
@@ -224,10 +235,9 @@ func TestInlineExecutableGeneratedCodeByteAccounting(t *testing.T) {
 							t.Errorf("guardrail policy=%t exists=%t max=%d", passed, exists, classifiedMax)
 						}
 					}
-					measurements++
+					measurements.Add(1)
 				})
 			}
 		}
 	}
-	t.Logf("seed=55007 classifier kinds=%d placements=%d generated measurements=%d", len(kinds), len(policyPlacements()), measurements)
 }

@@ -24,7 +24,7 @@ type Document struct {
 	ScriptsAllowed bool
 	Inline         bool
 	Frames         []*DocumentFrame
-	sources        *scriptSources
+	sources        *scriptSources // read on first use
 	embeddings     map[*html.Node]*DocumentFrame
 }
 
@@ -85,15 +85,15 @@ func ParseDocumentTree(body []byte, documentURL string, load DocumentLoader) (*D
 		if err != nil {
 			return nil, errors.New("invalid capability HTML")
 		}
-		doc := &Document{Root: root, Body: data, URL: u, Key: key, Depth: depth, ScriptsAllowed: allowed, Inline: inline, sources: readScriptSources(data), embeddings: map[*html.Node]*DocumentFrame{}}
+		doc := &Document{Root: root, Body: data, URL: u, Key: key, Depth: depth, ScriptsAllowed: allowed, Inline: inline, embeddings: map[*html.Node]*DocumentFrame{}}
 		doc.BaseURL = u
 		if inline {
 			doc.BaseURL = inheritedBase
 		}
 		baseSeen := false
-		_ = doc.Walk(func(n *html.Node, attrs map[string]string, _ int) error {
+		_ = walkLive(root, 0, func(n *html.Node, _ int) error {
 			if !baseSeen && n.Namespace == "" && n.Data == "base" {
-				if href, ok := attrs["href"]; ok {
+				if href, ok := nodeAttributes(n)["href"]; ok {
 					baseSeen = true
 					parent, err := url.Parse(doc.BaseURL)
 					child, childErr := url.Parse(strings.Trim(href, " \t\r\n\f"))
@@ -107,10 +107,11 @@ func ParseDocumentTree(body []byte, documentURL string, load DocumentLoader) (*D
 			return nil
 		})
 		tree.Documents = append(tree.Documents, doc)
-		if err := doc.Walk(func(n *html.Node, attrs map[string]string, _ int) error {
+		if err := walkLive(root, 0, func(n *html.Node, _ int) error {
 			if n.Type != html.ElementNode || n.Namespace != "" || !documentEmbeddingElements[n.Data] {
 				return nil
 			}
+			attrs := nodeAttributes(n)
 			frame := &DocumentFrame{Element: n, ScriptsAllowed: allowed && (n.Data != "iframe" || scriptsAllowed(attrs))}
 			ordinal := len(doc.Frames)
 			doc.Frames = append(doc.Frames, frame)
@@ -167,11 +168,8 @@ func ParseDocumentTree(body []byte, documentURL string, load DocumentLoader) (*D
 // consumers use the HTML5 tree builder's namespaces and first-attribute rule.
 // Other documents are explicit nodes rather than hidden recursive tag scans.
 func (doc *Document) Walk(visit func(*html.Node, map[string]string, int) error) error {
-	return walkHTML(doc.Root, false, func(n *html.Node, state HTMLState) error {
-		if state.Inert {
-			return nil
-		}
-		return visit(n, state.Attributes, state.Depth)
+	return walkLive(doc.Root, 0, func(n *html.Node, depth int) error {
+		return visit(n, nodeAttributes(n), depth)
 	})
 }
 

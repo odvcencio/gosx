@@ -42,7 +42,7 @@ type ExecutableSource struct {
 	ExactBody                   bool
 }
 
-func walkActiveDocuments(tree *DocumentTree, visit func(*html.Node, map[string]string, int) error, observe func(*Document, ExecutableSource)) error {
+func walkActiveDocuments(tree *DocumentTree, scriptBodies bool, visit func(*html.Node, map[string]string, int) error, observe func(*Document, ExecutableSource)) error {
 	seen := map[string]bool{}
 	for _, doc := range tree.Documents {
 		if !doc.ScriptsAllowed || seen[doc.Key] {
@@ -65,7 +65,13 @@ func walkActiveDocuments(tree *DocumentTree, visit func(*html.Node, map[string]s
 					}
 				}
 				if node.Data == "script" && ScriptExecutes(node.Namespace, attrs) {
-					body := doc.sources.lookup(node, attrs, scriptText(node))
+					var body scriptBody
+					if scriptBodies {
+						if doc.sources == nil {
+							doc.sources = readScriptSources(doc.Body)
+						}
+						body = doc.sources.lookup(node, attrs, scriptText(node))
+					}
 					_, async := attrs["async"]
 					_, deferred := attrs["defer"]
 					_, external := attrs["src"]

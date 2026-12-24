@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/andybalholm/brotli"
@@ -51,11 +52,20 @@ func producerTestPublic(t *testing.T, opts ProducerOptions, name, kind string, b
 	producerTestFile(t, opts.DistDir, "public/"+name, body)
 }
 
+// Each encoder holds megabytes of state, and the corpora make thousands of
+// small sidecars.
+var releaseEncoderPool = sync.Pool{New: func() any {
+	return &fixtureEncoders{gzip.NewWriter(nil), brotli.NewWriter(nil)}
+}}
+
 func producerTestEncodings(t *testing.T, dir, name string, body []byte) map[string][]byte {
 	t.Helper()
 	var gz, br bytes.Buffer
-	gzipWriter := gzip.NewWriter(&gz)
-	brotliWriter := brotli.NewWriter(&br)
+	encoders := releaseEncoderPool.Get().(*fixtureEncoders)
+	defer releaseEncoderPool.Put(encoders)
+	gzipWriter, brotliWriter := encoders.gzip, encoders.brotli
+	gzipWriter.Reset(&gz)
+	brotliWriter.Reset(&br)
 	if _, err := gzipWriter.Write(body); err != nil {
 		t.Fatal(err)
 	}

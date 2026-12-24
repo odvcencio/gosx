@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"m31labs.dev/gosx/internal/pagecaps"
 )
 
 func TestInlineForeignTemplateUsesHTMLNamespace(t *testing.T) {
@@ -329,4 +330,74 @@ func treeClosureOracleScripts(body []byte, depth int) (int64, error) {
 	}
 	err = walk(root, false)
 	return count, err
+}
+
+// Only normalized elements have their attributes decoded, and these must be the
+// tokens the tokenizer itself returns.
+func TestHTMLNormalizedTokenMatchesTokenizer(t *testing.T) {
+	normalized := 0
+	for _, item := range htmlSemanticCorpus(t) {
+		whole, partial := html.NewTokenizer(bytes.NewReader(item.body)), html.NewTokenizer(bytes.NewReader(item.body))
+		for {
+			kind := whole.Next()
+			if other := partial.Next(); other != kind {
+				t.Fatalf("%s: token kind %v, want %v", item.name, other, kind)
+			}
+			if kind == html.ErrorToken {
+				break
+			}
+			if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
+				continue
+			}
+			want := whole.Token()
+			got, ok := htmlNormalizedToken(partial, kind)
+			if ok != htmlNormalizedElement(want.DataAtom) {
+				t.Fatalf("%s: <%s> normalized=%t", item.name, want.Data, ok)
+			}
+			if ok {
+				normalized++
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("%s: token %+v, want %+v", item.name, got, want)
+				}
+			}
+		}
+	}
+	if normalized == 0 {
+		t.Fatal("the corpus has no normalized element")
+	}
+}
+
+// A classification of the root document that the caller already has must give
+// the result of a new one, and must not be used for another document.
+func TestInspectExecutionTreeReusesRootClassification(t *testing.T) {
+	bodies := []string{}
+	for _, seed := range documentExecutableSeeds() {
+		bodies = append(bodies, seed.markup, srcdocWrap(seed.markup, 1, ""), `<script>root("é")`+"\r\n</script>"+srcdocWrap(seed.markup, 2, `sandbox="allow-scripts"`))
+	}
+	for _, body := range bodies {
+		classified, err := classifyHTML([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inspect := func(root *htmlClassification) ([]string, pagecaps.Capabilities) {
+			tree, err := pagecaps.ParseDocumentTree([]byte(body), "/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sources []string
+			caps, err := inspectExecutionTree(tree, root, func(doc *pagecaps.Document, source pagecaps.ExecutableSource) {
+				sources = append(sources, fmt.Sprintf("%s %+v", doc.Key, source))
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sort.Strings(sources)
+			return sources, caps
+		}
+		want, wantCaps := inspect(nil)
+		got, gotCaps := inspect(&classified)
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotCaps, wantCaps) {
+			t.Errorf("%q:\n%q %+v\nwant\n%q %+v", body, got, gotCaps, want, wantCaps)
+		}
+	}
 }

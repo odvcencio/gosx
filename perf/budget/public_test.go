@@ -296,12 +296,14 @@ func TestPublicJSONLRawByteLimit(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, ending string }{{"lf", "\n"}, {"crlf", "\r\n"}} {
 		t.Run(tc.name+"-exact-limit", func(t *testing.T) {
+			t.Parallel()
 			if err := v.Validate(prefix(tc.ending, 0), "jsonl"); err != nil {
 				t.Fatal("valid JSONL exactly at the raw byte limit rejected:", err)
 			}
 		})
 	}
 	t.Run("crlf-unvalidated-suffix", func(t *testing.T) {
+		t.Parallel()
 		forbidden := append(bytes.Clone(record[:len(record)-1]), []byte(",\"hostname\":\"example.invalid\"}\r\n")...)
 		if err := v.Validate(bytes.NewReader(forbidden), "jsonl"); err == nil {
 			t.Fatal("forbidden-record control accepted")

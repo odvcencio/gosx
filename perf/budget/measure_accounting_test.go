@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"m31labs.dev/gosx/buildmanifest"
@@ -161,21 +163,37 @@ func TestMeasureReferenceAccountingCorpus(t *testing.T) {
 	shapes := []string{"distinct", "same-url", "redirect", "shared-redirect", "document-redirect"}
 	sizes := map[string]assetmeasure.Sizes{}
 	encodings := map[string]map[string][]byte{}
-	dir := t.TempDir()
-	staged := map[string]string{}
+	// A substituted CSS URL keeps this conservative-accounting oracle
+	// independent of the known-closure model.
+	document := []byte("<!doctype html><html><head><title>Fixture</title><style>body{background:var(--asset)}</style></head><body><p>Stable content</p></body></html>")
+	for _, raw := range []string{string(document), "body{color:red}", "body{color:blue}", "first redirect", "second redirect", "shared redirect", "document redirect"} {
+		s, err := testBodyNormalizer([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes[raw] = s
+		gz, br := testMeasureEncodings([]byte(raw))
+		encodings[raw] = map[string][]byte{"identity": []byte(raw), "gzip": gz, "br": br}
+	}
 	public := publicTestReport(t).Info
 	normalize := func(raw []byte) (assetmeasure.Sizes, error) {
-		key := string(raw)
-		if s, found := sizes[key]; found {
+		if s, found := sizes[string(raw)]; found {
 			return s, nil
 		}
-		s, err := testBodyNormalizer(raw)
-		sizes[key] = s
-		gz, br := testMeasureEncodings(raw)
-		encodings[key] = map[string][]byte{"identity": raw, "gzip": gz, "br": br}
-		return s, err
+		return testBodyNormalizer(raw)
 	}
-	corpus := 0
+	// Cases that do not overlap share a folder: unchanged fixture bodies and
+	// sidecars can be staged once without changing the inputs.
+	type stage struct {
+		dir    string
+		staged map[string]string
+	}
+	stages := make(chan stage, runtime.GOMAXPROCS(0))
+	for range cap(stages) {
+		stages <- stage{t.TempDir(), map[string]string{}}
+	}
+	var corpus atomic.Int64
+	t.Cleanup(func() { t.Logf("seed=%d corpus=%d", seed, corpus.Load()) })
 	for _, shape := range shapes {
 		for _, p1 := range phases {
 			for _, p2 := range phases {
@@ -185,10 +203,11 @@ func TestMeasureReferenceAccountingCorpus(t *testing.T) {
 						for _, reverse := range []bool{false, true} {
 							name := fmt.Sprintf("%s/%s/%s/owners-%d/%s/reverse-%v", shape, p1, p2, owners, encoding, reverse)
 							t.Run(name, func(t *testing.T) {
-								corpus++
-								// A substituted CSS URL keeps this conservative-accounting oracle
-								// independent of the known-closure model.
-								document := []byte("<!doctype html><html><head><title>Fixture</title><style>body{background:var(--asset)}</style></head><body><p>Stable content</p></body></html>")
+								t.Parallel()
+								release := <-stages
+								defer func() { stages <- release }()
+								dir, staged := release.dir, release.staged
+								corpus.Add(1)
 								first, second := []byte("body{color:red}"), []byte("body{color:blue}")
 								if shape != "distinct" || criticalMask%2 == 0 {
 									second = first
@@ -226,9 +245,6 @@ func TestMeasureReferenceAccountingCorpus(t *testing.T) {
 								}
 								responses := map[string]referenceHTTPBody{}
 								addResponse := func(url, kind, location string, raw []byte) {
-									if _, err := normalize(raw); err != nil {
-										t.Fatal(err)
-									}
 									responses[url] = referenceHTTPBody{raw: raw, wire: encodings[string(raw)][encoding], kind: kind, encoding: encoding, location: location}
 								}
 								addResponse("/counter/", "html", "", document)
@@ -253,8 +269,6 @@ func TestMeasureReferenceAccountingCorpus(t *testing.T) {
 									addResponse("/counter/", "html", "/final-document/", []byte("document redirect"))
 									addResponse("/final-document/", "html", "", document)
 								}
-								// Cases run sequentially; unchanged fixture bodies and
-								// sidecars can be staged once without changing the inputs.
 								for _, asset := range manifest.Assets {
 									url := asset.URL
 									for responses[url].location != "" {
@@ -299,7 +313,6 @@ func TestMeasureReferenceAccountingCorpus(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("seed=%d corpus=%d", seed, corpus)
 }
 
 func assertReferenceAccounting(t *testing.T, got AppReport, want referenceAccounting) {

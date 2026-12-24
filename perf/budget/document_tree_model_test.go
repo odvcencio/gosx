@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"sync/atomic"
 	"testing"
 
 	"m31labs.dev/gosx/internal/pagecaps"
@@ -292,9 +293,11 @@ func TestCheckDocumentTreeReferenceCorpus(t *testing.T) {
 		"/child":          {frames: []modelFrame{{inline: &modelDocument{}}, {src: "/child/srcdoc/0"}}},
 		"/child/srcdoc/0": {script: true},
 	})
-	disagreements := 0
+	var disagreements atomic.Int64
+	t.Cleanup(func() { t.Logf("seed=55004 trees=%d disagreements=%d", len(corpus), disagreements.Load()) })
 	for i, docs := range corpus {
 		t.Run(fmt.Sprintf("tree-%03d", i), func(t *testing.T) {
+			t.Parallel()
 			want := referenceDocumentTree(docs)
 			got, bodies, requests := measureModelTree(t, docs)
 			observed := map[string]bool{}
@@ -302,16 +305,16 @@ func TestCheckDocumentTreeReferenceCorpus(t *testing.T) {
 				observed[u] = true
 			}
 			if !reflect.DeepEqual(observed, want.fetched) {
-				disagreements++
+				disagreements.Add(1)
 				t.Errorf("fetched closure=%v want=%v", observed, want.fetched)
 			}
 			if got.execution["/counter/"] != want.execution {
-				disagreements++
+				disagreements.Add(1)
 				t.Errorf("execution=%+v want=%+v", got.execution["/counter/"], want.execution)
 			}
 			known := got.Coverage.Reachability == "known"
 			if known != want.known {
-				disagreements++
+				disagreements.Add(1)
 				t.Errorf("reachability=%s want known=%v", got.Coverage.Reachability, want.known)
 			}
 			var cold int64
@@ -320,18 +323,17 @@ func TestCheckDocumentTreeReferenceCorpus(t *testing.T) {
 			}
 			row := got.Rows[0]
 			if row.NormalizedBytes != cold || row.Requests != int64(len(want.fetched)) {
-				disagreements++
+				disagreements.Add(1)
 				t.Errorf("bytes/requests=%d/%d want=%d/%d", row.NormalizedBytes, row.Requests, cold, len(want.fetched))
 			}
 			for _, p := range row.Policies {
 				if p.Name == "zero-js" && p.Passed != (want.execution.ExecutableSources == 0) {
-					disagreements++
+					disagreements.Add(1)
 					t.Errorf("zero-js=%v want=%v", p.Passed, want.execution.ExecutableSources == 0)
 				}
 			}
 		})
 	}
-	t.Logf("seed=55004 trees=%d disagreements=%d", len(corpus), disagreements)
 }
 
 func TestCheckDocumentTreeRedirectPermissionUnion(t *testing.T) {

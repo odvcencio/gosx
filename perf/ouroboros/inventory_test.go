@@ -5,10 +5,14 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"maps"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -217,6 +221,63 @@ func TestSplitLinesMatchesCRLFLineSemantics(t *testing.T) {
 	want := []string{"one", "two", "three\r"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("splitLines() = %#v, want %#v", got, want)
+	}
+}
+
+// The scanner looks for a literal before it runs a pattern. It must find what
+// the patterns find alone.
+func TestTextEvidenceMatchesPlainPatterns(t *testing.T) {
+	pieces := []string{
+		"__gosx_hydrate", "__gosx_", "x__gosx_y", "__gosx", "JSON.parse(a)", "JSON.stringify", "JSON", "propsJSON", "patchJSON2", "valueJSON",
+		"window.a = 1", "window.b", "windowb", "globalThis.c=d", "globalThis", "xwindow.e", "import x", "export", " ", "\t", ";", "é", "\n", "\r\n", "\r", "\n\n",
+	}
+	random := rand.New(rand.NewPCG(5, 6))
+	for range 3000 {
+		var b strings.Builder
+		for range 1 + random.IntN(20) {
+			b.WriteString(pieces[random.IntN(len(pieces))])
+		}
+		text := b.String()
+		for _, scan := range []struct {
+			pattern *regexp.Regexp
+			literal string
+		}{{gosxNameRe, "__gosx_"}, {jsonCandidateRe, "JSON"}} {
+			got, want := scan.pattern.FindAllString(linesWith(text, scan.literal), -1), scan.pattern.FindAllString(text, -1)
+			if !slices.Equal(got, want) {
+				t.Fatalf("%q: %s finds %q in its lines, want %q", text, scan.pattern, got, want)
+			}
+		}
+
+		names, reads, writes, sites := map[string]bool{}, map[string]bool{}, map[string]bool{}, []string{}
+		for _, line := range splitLines(text) {
+			for _, name := range gosxNameRe.FindAllString(line, -1) {
+				names[name] = true
+			}
+			sites = append(sites, jsonCandidateRe.FindAllString(line, -1)...)
+			for _, match := range globalReadRe.FindAllStringSubmatch(line, -1) {
+				reads[match[2]] = true
+			}
+			for _, match := range globalWriteRe.FindAllStringSubmatch(line, -1) {
+				writes[match[2]] = true
+			}
+		}
+		var inv Inventory
+		collectTextEvidence("client/js/a.js", text, &inv)
+		gotNames, gotSites := map[string]bool{}, []string{}
+		for _, name := range inv.Surface.GosxNames {
+			gotNames[name.Name] = true
+		}
+		for _, site := range inv.Surface.SerializationSites {
+			gotSites = append(gotSites, site.Kind)
+		}
+		// Sites of one line have no fixed order.
+		slices.Sort(gotSites)
+		slices.Sort(sites)
+		if !maps.Equal(gotNames, names) || !slices.Equal(gotSites, sites) ||
+			!slices.Equal(inv.Structural.FreeGlobalReads, sortedBoolKeys(reads)) || !slices.Equal(inv.Structural.FreeGlobalWrites, sortedBoolKeys(writes)) {
+			t.Fatalf("%q: names %v sites %q reads %q writes %q, want %v %q %v %v", text, gotNames, gotSites,
+				inv.Structural.FreeGlobalReads, inv.Structural.FreeGlobalWrites, names, sites, reads, writes)
+		}
 	}
 }
 

@@ -99,6 +99,7 @@ func TestCheckPolicyPlacementMatrix(t *testing.T) {
 		for _, placement := range placements {
 			for _, violate := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/violate=%v", name, placement.name, violate), func(t *testing.T) {
+					t.Parallel()
 					gate := policyPlacementGate(t, name)
 					measured, info, err := measurePolicyPlacement(t, gate.Head.Info, name, placement, violate)
 					active := !placement.template

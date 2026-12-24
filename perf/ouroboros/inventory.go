@@ -1297,23 +1297,30 @@ func collectTextEvidence(rel, text string, inv *Inventory) {
 		if importExportRe.MatchString(line) {
 			inv.Structural.ImportsExports = append(inv.Structural.ImportsExports, Location{Path: rel, Line: lineNo, Text: strings.TrimSpace(line)})
 		}
-		for _, match := range gosxNameRe.FindAllString(line, -1) {
-			if nameOwners[match] == nil {
-				nameOwners[match] = map[string]bool{}
+		// Each pattern needs one of these literals, and few lines have them.
+		if strings.Contains(line, "__gosx_") {
+			for _, match := range gosxNameRe.FindAllString(line, -1) {
+				if nameOwners[match] == nil {
+					nameOwners[match] = map[string]bool{}
+				}
+				nameOwners[match][rel] = true
 			}
-			nameOwners[match][rel] = true
 		}
-		for _, m := range jsonCandidateRe.FindAllStringSubmatch(line, -1) {
-			kind := m[0]
-			inv.Surface.SerializationSites = append(inv.Surface.SerializationSites, SerializationSite{
-				Path: rel, Line: lineNo, Kind: kind, Phase: classifyPhase(rel, line), Text: strings.TrimSpace(line),
-			})
+		if strings.Contains(line, "JSON") {
+			for _, m := range jsonCandidateRe.FindAllStringSubmatch(line, -1) {
+				kind := m[0]
+				inv.Surface.SerializationSites = append(inv.Surface.SerializationSites, SerializationSite{
+					Path: rel, Line: lineNo, Kind: kind, Phase: classifyPhase(rel, line), Text: strings.TrimSpace(line),
+				})
+			}
 		}
-		for _, m := range globalReadRe.FindAllStringSubmatch(line, -1) {
-			reads[m[2]] = true
-		}
-		for _, m := range globalWriteRe.FindAllStringSubmatch(line, -1) {
-			writes[m[2]] = true
+		if strings.Contains(line, "window.") || strings.Contains(line, "globalThis.") {
+			for _, m := range globalReadRe.FindAllStringSubmatch(line, -1) {
+				reads[m[2]] = true
+			}
+			for _, m := range globalWriteRe.FindAllStringSubmatch(line, -1) {
+				writes[m[2]] = true
+			}
 		}
 	}
 	inv.Surface.GosxNames = gosxRecordsFromOwners(nameOwners, sourceFamilyForPath)
@@ -1356,6 +1363,25 @@ func splitLines(text string) []string {
 		start = index + 1
 	}
 	return append(lines, text[start:])
+}
+
+// linesWith returns the lines of text that contain literal. A pattern that needs
+// the literal and cannot match a line break finds the same matches in them.
+func linesWith(text, literal string) string {
+	var out strings.Builder
+	for {
+		at := strings.Index(text, literal)
+		if at < 0 {
+			return out.String()
+		}
+		start := strings.LastIndexByte(text[:at], '\n') + 1
+		end := len(text)
+		if newline := strings.IndexByte(text[at:], '\n'); newline >= 0 {
+			end = at + newline + 1
+		}
+		out.WriteString(text[start:end])
+		text = text[end:]
+	}
 }
 
 func uniqueStrings(values []string) []string {
@@ -1981,7 +2007,7 @@ func countSerializationSites(paths []string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		total += len(jsonCandidateRe.FindAllStringSubmatch(string(body), -1))
+		total += len(jsonCandidateRe.FindAllStringIndex(linesWith(string(body), "JSON"), -1))
 	}
 	return total, nil
 }
@@ -2027,7 +2053,7 @@ func collectGosxNamesInto(root string, paths []string, owners map[string]map[str
 		}
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
-		for _, name := range gosxNameRe.FindAllString(string(body), -1) {
+		for _, name := range gosxNameRe.FindAllString(linesWith(string(body), "__gosx_"), -1) {
 			if ignoreGosxRawName(name) {
 				continue
 			}

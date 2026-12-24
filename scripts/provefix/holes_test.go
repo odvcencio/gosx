@@ -77,6 +77,7 @@ func TestCommand(t *testing.T) {
 
 // Tests that ask git about their own checkout work on both sides.
 func TestCheckoutsHaveHistory(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/note.txt": "x\n", "sum/git_test.go": `package sum
 
@@ -105,6 +106,7 @@ func TestAdd(t *testing.T) {
 }
 
 func TestNoProductCodeNeedsNoProof(t *testing.T) {
+	t.Parallel()
 	for name, files := range map[string]map[string]string{
 		"documentation": {"README.md": "typo\n", "docs/guide.md": "x\n"},
 		"CI":            {".github/workflows/ci.yml": "on: push\n", "Makefile": "a:\n", "scripts/tool/main.go": "package main\n\nfunc main() {}\n"},
@@ -120,6 +122,7 @@ func TestNoProductCodeNeedsNoProof(t *testing.T) {
 }
 
 func TestExistingRedTestProvesTheFix(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/add_test.go": addTest})
 	commit(t, repo)
@@ -128,6 +131,7 @@ func TestExistingRedTestProvesTheFix(t *testing.T) {
 }
 
 func TestCompileFailureIsNoProof(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/double.go": "package sum\n\nfunc Double(a int) int { return 2 * a }\n",
 		"sum/double_test.go": newSymbolTest})
@@ -135,6 +139,7 @@ func TestCompileFailureIsNoProof(t *testing.T) {
 }
 
 func TestRemovedAndSkippedTestsAreNamed(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": addTest, "sum/old_test.go": "package sum\n"})
 	out := expect(t, repo, 0, "removes `sum.TestName`")
@@ -159,6 +164,7 @@ func TestRemovedAndSkippedTestsAreNamed(t *testing.T) {
 }
 
 func TestModuleThatDoesNotLoadOnTheBase(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"nested/go.mod": "module example.test/n\n\nnot a directive\n", "nested/n.go": "package n\n"})
 	commit(t, repo)
@@ -169,6 +175,7 @@ func TestModuleThatDoesNotLoadOnTheBase(t *testing.T) {
 }
 
 func TestJSWasmTestsRun(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"web/web_js.go": "package web\n\nfunc Name() string { return \"old\" }\n", "web/doc.go": "package web\n"})
 	commit(t, repo)
@@ -178,6 +185,7 @@ func TestJSWasmTestsRun(t *testing.T) {
 }
 
 func TestFlakyTestIsNoProof(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	counter := filepath.Join(t.TempDir(), "runs")
 	write(map[string]string{"sum/sum.go": "package sum\n\n// Add adds.\nfunc Add(a, b int) int { return a - b }\n",
@@ -200,6 +208,7 @@ func TestSometimes(t *testing.T) {
 }
 
 func TestReportShowsWhyATestFailed(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": strings.Replace(addTest, "t.Fatal(Add(2, 3))", `t.Fatal("wanted six")`, 1),
 		"sum/bad_test.go": "package sum\n\nimport \"testing\"\n\nfunc TestBad(t *testing.T) { t.Fatal(\"the sum is ::error::##[odd]\") }\n"})
@@ -210,6 +219,7 @@ func TestReportShowsWhyATestFailed(t *testing.T) {
 }
 
 func TestTestsWithoutATurnAreListedApart(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/slow_test.go": `package sum
 
@@ -229,6 +239,7 @@ func TestWaiting(t *testing.T) {}
 }
 
 func TestRaceFixIsProven(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	racy := "package sum\n\nimport \"sync\"\n\nvar mu sync.Mutex\nvar n int\n\nfunc Count() {\n\tvar wg sync.WaitGroup\n\tfor range 8 {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tn++\n\t\t}()\n\t}\n\twg.Wait()\n}\n"
 	write(map[string]string{"sum/count.go": racy})
@@ -239,13 +250,16 @@ func TestRaceFixIsProven(t *testing.T) {
 }
 
 func TestOtherKindsOfRegressionTest(t *testing.T) {
+	t.Parallel()
 	t.Run("example", func(t *testing.T) {
+		t.Parallel()
 		repo, write := fixture(t)
 		write(map[string]string{"sum/sum.go": fixedSum,
 			"sum/ex_test.go": "package sum\n\nimport \"fmt\"\n\nfunc ExampleAdd() {\n\tfmt.Println(Add(2, 3))\n\t// Output: 5\n}\n"})
 		expect(t, repo, 0, "| `sum.ExampleAdd` | fail | pass |")
 	})
 	t.Run("table in another file", func(t *testing.T) {
+		t.Parallel()
 		repo, write := fixture(t)
 		write(map[string]string{"sum/table_test.go": "package sum\n\nvar cases = [][3]int{{0, 0, 0}}\n",
 			"sum/use_test.go": "package sum\n\nimport \"testing\"\n\nfunc TestTable(t *testing.T) {\n\tfor _, c := range cases {\n\t\tif Add(c[0], c[1]) != c[2] {\n\t\t\tt.Fatal(c)\n\t\t}\n\t}\n}\n"})
@@ -254,12 +268,14 @@ func TestOtherKindsOfRegressionTest(t *testing.T) {
 		expect(t, repo, 0, "| `sum.TestTable` | fail | pass |")
 	})
 	t.Run("helper with a new type beside the test", func(t *testing.T) {
+		t.Parallel()
 		repo, write := fixture(t)
 		write(map[string]string{"sum/sum.go": fixedSum + "\ntype Pair struct{ A, B int }\n",
 			"sum/add_test.go": addTest + "\nfunc sumPair(p Pair) int { return Add(p.A, p.B) }\n\nfunc TestPair(t *testing.T) { sumPair(Pair{}) }\n"})
 		expect(t, repo, 0, "| `sum.TestAdd` | fail | pass |", "| `sum.TestPair` | does not build | pass |")
 	})
 	t.Run("import of a folder with a version suffix", func(t *testing.T) {
+		t.Parallel()
 		repo, write := fixture(t)
 		write(map[string]string{"yaml.v3/y.go": "package yaml\n\nconst Five = 5\n"})
 		commit(t, repo)
@@ -292,6 +308,7 @@ func nodeTest(name, body string) string {
 }
 
 func TestNodeFilesAreJudgedTogether(t *testing.T) {
+	t.Parallel()
 	repo, write := nodeFixture(t)
 	write(map[string]string{"client/js/src/five.mjs": "export const five = () => 5;\n",
 		"client/js/a.test.mjs": nodeTest("is five", "assert.equal(five(), 5);"),
@@ -300,6 +317,7 @@ func TestNodeFilesAreJudgedTogether(t *testing.T) {
 }
 
 func TestNodeFilesWithoutARowAreCounted(t *testing.T) {
+	t.Parallel()
 	repo, write := nodeFixture(t)
 	write(map[string]string{"client/js/a.test.mjs": nodeTest("same", "assert.ok(five());")})
 	commit(t, repo)
@@ -308,6 +326,7 @@ func TestNodeFilesWithoutARowAreCounted(t *testing.T) {
 	expect(t, repo, 1, "1 test file(s) ran and no result changed")
 }
 
+// Not parallel: other work could use up the short limit of the Node process.
 func TestNodeHangOnTheBaseIsAFailure(t *testing.T) {
 	repo, write := nodeFixture(t)
 	write(map[string]string{"client/js/src/five.mjs": "export const five = () => 5;\n",
@@ -392,6 +411,7 @@ func TestWaiverReasonCannotCommandTheRunner(t *testing.T) {
 // A shallow clone must share its objects too: git clone would copy them all.
 // Tags are there as well.
 func TestCheckoutsOfAShallowClone(t *testing.T) {
+	t.Parallel()
 	origin, write := fixture(t)
 	write(map[string]string{"sum/note.txt": "second commit\n"})
 	commit(t, origin)
@@ -430,6 +450,7 @@ func TestAdd(t *testing.T) {
 }
 
 func TestDeletedRedNodeTestIsNamed(t *testing.T) {
+	t.Parallel()
 	repo, write := nodeFixture(t)
 	write(map[string]string{"client/js/a.test.mjs": nodeTest("is five", "assert.equal(five(), 5);")})
 	commit(t, repo)

@@ -105,6 +105,7 @@ func TestCheckAndMeasureGeneratedBackendRouteCoverage(t *testing.T) {
 	}
 	for i, masks := range routeSets {
 		t.Run(fmt.Sprintf("set-%02d", i), func(t *testing.T) {
+			t.Parallel()
 			gate := backendCoverageOptions(t)
 			gate.File.Routes = []RouteRule{}
 			for j, mask := range masks {

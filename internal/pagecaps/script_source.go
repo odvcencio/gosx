@@ -22,6 +22,9 @@ type scriptSources struct {
 	foreign map[string]map[scriptKey]scriptBody
 }
 
+// parsedScriptText applies the changes the HTML parser makes to raw text.
+var parsedScriptText = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\x00", "\ufffd")
+
 // Raw spelling matters to byte guardrails and build signatures even when HTML
 // parsing normalizes CRLF, character references or CDATA. This lexer only
 // retains source bytes; the active DOM traversal decides what executes.
@@ -33,38 +36,45 @@ func readScriptSources(data []byte) *scriptSources {
 	finish := func() {
 		raw := bytes.Clone(body.Bytes())
 		sources.raw = append(sources.raw, rawScript{raw, typ, src})
-		text := strings.NewReplacer("\r\n", "\n", "\r", "\n", "\x00", "\ufffd").Replace(string(raw))
+		text := parsedScriptText.Replace(string(raw))
 		sources.add(sources.html, scriptKey{"", text, typ, src}, raw)
 		body.Reset()
 		active = false
 	}
 	for {
 		kind := lexer.Next()
-		raw := bytes.Clone(lexer.Raw())
 		if kind == html.ErrorToken {
 			if active {
-				body.Write(raw)
+				body.Write(lexer.Raw())
 				finish()
 			}
 			return sources
 		}
 		if active {
-			if kind == html.EndTagToken && lexer.Token().Data == "script" {
-				finish()
-			} else {
-				body.Write(raw)
+			// Reading a token may change its raw bytes.
+			start := body.Len()
+			body.Write(lexer.Raw())
+			if kind == html.EndTagToken {
+				if name, _ := lexer.TagName(); string(name) == "script" {
+					body.Truncate(start)
+					finish()
+				}
 			}
 			continue
 		}
 		if kind == html.StartTagToken || kind == html.SelfClosingTagToken {
-			token := lexer.Token()
-			if token.Data != "script" {
+			// Do not decode the attributes of other tags: a srcdoc can hold
+			// most of the document.
+			name, more := lexer.TagName()
+			if string(name) != "script" {
 				continue
 			}
 			attrs := map[string]string{}
-			for _, attr := range token.Attr {
-				if _, exists := attrs[attr.Key]; !exists {
-					attrs[attr.Key] = attr.Val
+			for more {
+				var key, value []byte
+				key, value, more = lexer.TagAttr()
+				if _, exists := attrs[string(key)]; !exists {
+					attrs[string(key)] = string(value)
 				}
 			}
 			active, typ, src = true, attrs["type"], attrs["src"]
