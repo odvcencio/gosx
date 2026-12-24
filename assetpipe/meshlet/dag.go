@@ -67,7 +67,7 @@ type DAGResult struct {
 	Positions  []float32 // the mesh's vertices, which every level indexes
 	Normals    []float32
 	UVs        []float32
-	Tangents   []float32
+	Tangents   []float32 // nil when the mesh has none
 }
 
 // BuildDAG builds a deterministic Nanite-style hierarchy of LOD clusters.
@@ -103,14 +103,9 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	if len(mesh.UVs) >= vCount*2 {
 		copy(pool.UVs, mesh.UVs[:vCount*2])
 	}
-	pool.Tangents = make([]float32, vCount*4)
+	pool.Tangents = nil
 	if len(mesh.Tangents) >= vCount*4 {
-		copy(pool.Tangents, mesh.Tangents[:vCount*4])
-	} else {
-		for v := 0; v < vCount; v++ {
-			pool.Tangents[v*4+0] = 1
-			pool.Tangents[v*4+3] = 1
-		}
+		pool.Tangents = append(pool.Tangents, mesh.Tangents[:vCount*4]...)
 	}
 	point := weldPositions(pool.Positions)
 

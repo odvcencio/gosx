@@ -35,6 +35,8 @@ If there is more than 5 MB of geometry, the browser reads only the start of the 
 
 `meshlet.WriteDAG` writes the older GSD1 asset, which draws each copy with one level of detail and is limited to smaller scenes, because the GPU looks at every meshlet of every copy. There a `LODErrorPixels` of zero draws the finest level.
 
+The mesh shows the texture maps of its material: color, normal, roughness, metalness, occlusion, the packed map of the last three, and glow. That needs `mesh.UVs`, two floats per vertex. `mesh.Tangents`, four floats per vertex, are optional: without them a normal map follows the UVs of each triangle. The whole mesh has one material. Height maps, transparency and the maps of effects such as clearcoat and sheen are not drawn on it, and neither are the maps on a `meshlet.WriteDAG` asset.
+
 Keep ordinary geometry in the scene for devices that use forward rendering, and to have something to show until the first part of the file arrives.
 
 ## Gaussian splat range streaming

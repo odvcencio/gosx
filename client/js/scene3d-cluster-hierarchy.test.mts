@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadVisBuffer } from "./scene3d-visbuffer-harness.mts";
 
-const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
+const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 const LEAF = 0x80000000;
 
 const CLOSED = 0x80000000;
@@ -31,7 +31,7 @@ function hierarchyAsset(leaves: number[], { finer, vertices = 3 }: { finer?: num
   const parts = layoutOf(clusters, nodes, leaves.length);
   const geometry = (count: number) => vertices * 32 + Math.ceil(count * 3 / 2) * 4;
   const bytes = new Uint8Array(parts.geometry + add(leaves.map(geometry))), d = new DataView(bytes.buffer);
-  [0x33445347, 2, clusters, clusters * 3, nodes, levels.length, leaves.length, Math.max(8, vertices), 3 * Math.max(...leaves)].forEach((word, i) => d.setUint32(i * 4, word, true));
+  [0x33445347, 3, clusters, clusters * 3, nodes, levels.length, leaves.length, Math.max(8, vertices), 3 * Math.max(...leaves)].forEach((word, i) => d.setUint32(i * 4, word, true));
   const sphere = (at: number) => d.setFloat32(at + 12, 2, true);
   const node = (i: number, first: number, count: number, error: number, page: number) => {
     const at = parts.nodes + i * 32;
@@ -103,7 +103,7 @@ test("damaged hierarchies are refused", () => {
   };
   const word = (offset: number, value: number) => damaged((d) => d.setUint32(offset, value >>> 0, true));
   assert.doesNotThrow(damaged(() => {}));
-  assert.throws(word(4, 1), /version 2/);
+  assert.throws(word(4, 1), /version 3/);
   assert.throws(word(20, 25), /dimensions/);
   assert.throws(word(20, 3), /tree mismatch/);
   // Each page alone would fit into a buffer, but not the two together.
@@ -331,8 +331,9 @@ test("the pages that the picture misses most are loaded, and stay while they are
   const look = async (notes: Record<number, number>) => {
     calls.notes = Array.from({ length: 12 }, (_, i) => notes[i] || 0);
     calls.bufferWrites.length = 0;
-    let rendered = false;
+    let rendered = false, tries = 0;
     do {
+      assert.ok(tries++ < 1000, "nothing was drawn");
       asked = 0;
       rendered = render({}, { dagURL: "/rock.gsd", cacheBytes: 1 }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
       await rest();
@@ -382,8 +383,9 @@ test("only the start of a big file is loaded, and then what the picture needs", 
     const look = async (notes: Record<number, number>) => {
       harness.calls.notes = Array.from({ length: count }, (_, i) => notes[i] || 0);
       ranges.length = 0;
-      let rendered = false;
+      let rendered = false, tries = 0;
       do {
+        assert.ok(tries++ < 1000, "nothing was drawn");
         asked = 0;
         rendered = harness.render({}, { dagURL: "/rock.gsd" }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
         await rest();
@@ -471,6 +473,28 @@ test("thousands of copies are uploaded once and drawn with two draw calls", () =
   const scene = calls.bufferWrites.map((w) => w.label).filter((label) => /pool|meshlets|instances|tree/.test(label));
   assert.deepEqual(scene, [], "a still frame uploaded the scene again");
   assert.equal(liveBufferBytes(), memory);
+});
+
+test("an asset is shaded with the maps of its own material while it has some", () => {
+  const { gpuScene, render, calls, device } = loadVisBuffer(FILES);
+  const pipelines: string[] = [], create = device.createComputePipeline;
+  device.createComputePipeline = (d: any) => { pipelines.push(d.label); return create(d); };
+  const asset = hierarchyAsset([2]);
+  new DataView(asset.buffer).setUint32(layoutOf(2, 2, 1).clusters + 40, 1, true); // material 1
+  const uploadInput = gpuScene.decodeDAG(asset, [{}, {}]);
+  const maps = { slots: ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"].map((prop, index) => ({ prop, index })),
+    fill: (material: any, loaded: Uint32Array, slots: any[], _: number, views: any[], samplers: any[]) => slots.forEach((slot, i) => {
+      loaded[slot.index] = Number(Boolean(material[slot.prop])); views[i] = samplers[i] = maps;
+    }) };
+  const frame = (...materials: any[]) => {
+    assert.equal(render({ materials }, {}, { uploadInput, maps }).rendered, true);
+    return calls.buffers.filter((b) => b.label.endsWith("maps") && !b.destroyed).length;
+  };
+  assert.equal(frame({ texture: "/a.png" }, {}), 0, "the map of another material");
+  assert.equal(frame({}, { texture: "/a.png" }), 1);
+  assert.equal(frame({}, { normalMap: "/b.png" }), 1);
+  assert.equal(pipelines.filter((label) => /shade-maps/.test(label)).length, 1);
+  assert.equal(frame({}, {}), 0);
 });
 
 test("the walk's buffers go when the scene has no hierarchy any more", () => {

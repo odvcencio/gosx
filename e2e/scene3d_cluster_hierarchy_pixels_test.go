@@ -102,6 +102,11 @@ func meshAsset(t *testing.T, mesh meshlet.Mesh, write func(io.Writer, meshlet.DA
 
 func rockScene(t *testing.T, camera scene.PerspectiveCamera, vis *scene.VisBufferConfig, nodes ...scene.Node) map[string]any {
 	t.Helper()
+	return materialScene(t, rockMaterial, camera, vis, nodes...)
+}
+
+func materialScene(t *testing.T, material scene.Material, camera scene.PerspectiveCamera, vis *scene.VisBufferConfig, nodes ...scene.Node) map[string]any {
+	t.Helper()
 	yes, no := true, false
 	raw, err := json.Marshal(scene.Props{
 		Width: 320, Height: 240, Background: "#101418", AutoRotate: &no, PreferWebGPU: &yes, Camera: camera, VisBuffer: vis,
@@ -109,7 +114,7 @@ func rockScene(t *testing.T, camera scene.PerspectiveCamera, vis *scene.VisBuffe
 		Graph: scene.NewGraph(append([]scene.Node{
 			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: -0.5, Y: -1, Z: -0.6}},
 			// Takes slot 0 of the palette, which is the asset's material.
-			scene.Mesh{ID: "palette", Position: scene.Vector3{Y: -500}, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: rockMaterial},
+			scene.Mesh{ID: "palette", Position: scene.Vector3{Y: -500}, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: material},
 		}, nodes...)...),
 	})
 	if err != nil {
@@ -126,7 +131,10 @@ var rockMaterial = scene.StandardMaterial{Color: "#c08050", Roughness: 0.8}
 
 // rockMeshes draws the copies as ordinary meshes that cast and receive shadows.
 func rockMeshes(rings int, placements scene.VisBufferPlacements) []scene.Node {
-	mesh := rock(rings)
+	return meshCopies(meshGeometry(rock(rings)), rockMaterial, placements)
+}
+
+func meshGeometry(mesh meshlet.Mesh) scene.BufferGeometry {
 	geometry := scene.BufferGeometry{}
 	for _, v := range mesh.Positions {
 		geometry.Positions = append(geometry.Positions, float64(v))
@@ -140,12 +148,16 @@ func rockMeshes(rings int, placements scene.VisBufferPlacements) []scene.Node {
 	for _, v := range mesh.Indices {
 		geometry.Indices = append(geometry.Indices, int(v))
 	}
+	return geometry
+}
+
+func meshCopies(geometry scene.BufferGeometry, material scene.Material, placements scene.VisBufferPlacements) []scene.Node {
 	var nodes []scene.Node
 	for i, p := range placements {
 		if p.Scale == 0 {
 			p.Scale = 1
 		}
-		nodes = append(nodes, scene.Mesh{ID: fmt.Sprintf("rock-%d", i), Geometry: geometry, Material: rockMaterial, CastShadow: true, ReceiveShadow: true,
+		nodes = append(nodes, scene.Mesh{ID: fmt.Sprintf("rock-%d", i), Geometry: geometry, Material: material, CastShadow: true, ReceiveShadow: true,
 			Position: p.Position, Rotation: p.Rotation, Scale: scene.Vector3{X: p.Scale, Y: p.Scale, Z: p.Scale}})
 	}
 	return nodes

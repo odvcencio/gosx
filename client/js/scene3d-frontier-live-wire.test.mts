@@ -31,7 +31,8 @@ function executeBridge(relativePath: string, window: any, globals: Record<string
 }
 
 function loadDispatch(window: any): any {
-  const context = vm.createContext({ window, Array, Boolean, Object, Promise, Number, Math, Float32Array, Uint32Array, CustomEvent: class CustomEvent {} });
+  const context = vm.createContext({ window, Array, Boolean, Object, Promise, Number, Math, Float32Array, Uint32Array, CustomEvent: class CustomEvent {},
+    WGPU_SURFACE_SLOTS: [], wgpuFillMaterialTextures() {} });
   vm.runInContext(transpile(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), context);
   return context;
 }
