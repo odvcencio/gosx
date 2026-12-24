@@ -30,15 +30,19 @@ func oceanBay(ocean *scene.Ocean) scene.Props {
 	}
 }
 
-// openOceanPage opens a page with the core runtime and the 3D file, as a server
-// sends them, that lists no other file. bootstrap.js would not do: it carries
-// both oceans.
-func openOceanPage(t *testing.T, backend string) *settingStudio {
+// What a server sends with a 3D scene: the core runtime and the 3D file, or
+// bootstrap.js, which has both. Neither lists another file here.
+const (
+	splitRuntime = `<script src="/gosx/bootstrap-runtime.js"></script><script data-gosx-script="feature-scene3d" src="/gosx/bootstrap-feature-scene3d.js"></script>`
+	wholeRuntime = `<script data-gosx-script="bootstrap" src="/bootstrap.js"></script>`
+)
+
+func openOceanPage(t *testing.T, backend, scripts string) *settingStudio {
 	t.Helper()
 	s := &settingStudio{backend: backend, pictures: map[string]image.Image{}, patience: 20 * time.Second}
 	s.browser = newBrowserPage(t, e2eChromePath(t), renderUpgradeFlags(backend), settingWidth+80, settingHeight+80, "", 5*time.Minute)
 	page := fmt.Appendf(nil, `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#setting{width:%dpx;height:%dpx}</style></head><body><div id="setting"></div>
-<script src="/host-compat.js"></script><script src="/gosx/bootstrap-runtime.js"></script><script data-gosx-script="feature-scene3d" src="/gosx/bootstrap-feature-scene3d.js"></script></body></html>`, settingWidth, settingHeight)
+<script src="/host-compat.js"></script>%s</body></html>`, settingWidth, settingHeight, scripts)
 	runtime, err := os.ReadFile(filepath.Join(renderUpgradeBundles(t), "bootstrap-runtime.js"))
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +50,13 @@ func openOceanPage(t *testing.T, backend string) *settingStudio {
 	s.browser.navigate(t, renderUpgradeServerWithAssets(t, e2eRepoRoot(t), page, map[string][]byte{"/gosx/bootstrap-runtime.js": runtime})+"/")
 	s.browser.eval(t, countLoadingScripts, nil)
 	return s
+}
+
+// oceanFiles lists the ocean files that the page has fetched.
+func (s *settingStudio) oceanFiles(t *testing.T) (files []string) {
+	t.Helper()
+	s.browser.eval(t, `performance.getEntriesByType("resource").map((e) => e.name.split("/").pop()).filter((name) => /gl-ocean|gpu-ocean/.test(name))`, &files)
+	return files
 }
 
 // lightOverASwell is the mean light of each part over about one swell of the
@@ -74,11 +85,8 @@ func TestScene3DOceanFileLoadsWithTheOcean(t *testing.T) {
 	parts := map[string]image.Rectangle{"sky": sky, "water": water}
 	for _, backend := range []string{"webgl", "webgpu"} {
 		t.Run(backend, func(t *testing.T) {
-			s := openOceanPage(t, backend)
-			fetched := func() (files []string) {
-				s.browser.eval(t, `performance.getEntriesByType("resource").map((e) => e.name.split("/").pop()).filter((name) => /gl-ocean|gpu-ocean/.test(name))`, &files)
-				return files
-			}
+			s := openOceanPage(t, backend, splitRuntime)
+			fetched := func() []string { return s.oceanFiles(t) }
 			s.mount(t, calm)
 			before, err := s.settled(t, false, func(image.Image) error { return nil })
 			if err != nil {
@@ -123,6 +131,38 @@ func TestScene3DOceanFileLoadsWithTheOcean(t *testing.T) {
 				if a, b := liveLight[name], freshLight[name]; a > b+4 || a < b-4 {
 					t.Errorf("the %s of the live scene has mean light %.1f, a fresh scene has %.1f", name, a, b)
 				}
+			}
+			if errs := s.browser.PageErrors(); len(errs) > 0 {
+				t.Errorf("page errors: %v", errs)
+			}
+		})
+	}
+}
+
+// bootstrap.js has both renderers, but fetches the ocean like the split runtime.
+func TestScene3DOceanWithBootstrapJS(t *testing.T) {
+	for _, backend := range []string{"webgl", "webgpu"} {
+		t.Run(backend, func(t *testing.T) {
+			s := openOceanPage(t, backend, wholeRuntime)
+			s.mount(t, oceanBay(nil))
+			s.waitForFrame(t)
+			if files := s.oceanFiles(t); len(files) != 0 {
+				t.Fatalf("a scene without an ocean fetched %v", files)
+			}
+			s.mount(t, oceanBay(&scene.Ocean{WaveHeight: 0.3, WaveLength: 20, DeepColor: "#03141f", ShallowColor: "#1f6f78"}))
+			picture, err := s.settled(t, true, func(img image.Image) error {
+				sky := meanLight(img, image.Rect(0, 0, settingWidth, settingHeight/4))
+				if water := meanLight(img, image.Rect(0, settingHeight*3/4, settingWidth, settingHeight)); water > sky-20 {
+					return fmt.Errorf("the lower quarter of the picture is not dark water: %.0f, the sky is %.0f", water, sky)
+				}
+				return nil
+			})
+			s.keep(t, "ocean-bootstrap-js", picture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if files, want := s.oceanFiles(t), []string{"bootstrap-feature-scene3d-" + backend + "-ocean.js"}; !slices.Equal(files, want) {
+				t.Fatalf("fetched %v, want %v", files, want)
 			}
 			if errs := s.browser.PageErrors(); len(errs) > 0 {
 				t.Errorf("page errors: %v", errs)

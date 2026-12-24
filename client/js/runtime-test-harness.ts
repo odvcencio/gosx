@@ -5682,14 +5682,14 @@ function createWebGLRendererForPost(options) {
     if ((opts as any).modelChunk) runScript(freshFeatureBundleSource("scene3d-model-hydration", undefined), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
     runScript(freshFeatureBundleSource("scene3d-compute"), env.context, "bootstrap-feature-scene3d-compute.js");
     runScript(freshFeatureBundleSource("scene3d-webgl"), env.context, "bootstrap-feature-scene3d-webgl.js");
-    // Loader tests opt out of the ocean chunk, which the mount fetches for a scene with an ocean.
-    if ((opts as any).oceanChunk !== false) runScript(freshFeatureBundleSource("scene3d-webgl-ocean", undefined), env.context, "bootstrap-feature-scene3d-webgl-ocean.js", undefined);
     runScript(freshFeatureBundleSource("scene3d-postfx-webgl"), env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   } else {
     runScript(bootstrapSource, env.context, "bootstrap.js");
     // The monolith keeps the renderers inline but not their post effects.
     runScript(bootstrapFeatureScene3DPostFXWebGLSource, env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   }
+  // Loader tests opt out of the ocean chunk, which the mount fetches for a scene with an ocean.
+  if ((opts as any).oceanChunk !== false) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-webgl-ocean", undefined) : readBuilt("bootstrap-feature-scene3d-webgl-ocean.js"), env.context, "bootstrap-feature-scene3d-webgl-ocean.js", undefined);
   // The mount fetches this chunk for an authored shader on an instanced mesh.
   runScript(opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", undefined) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"), env.context, "bootstrap-feature-scene3d-instanced-shaders.js", undefined);
   const api = env.context.__gosx_scene3d_api;

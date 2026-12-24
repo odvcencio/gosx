@@ -258,12 +258,14 @@ function isRendererOwnedChunkSource(backend, source) {
   return false;
 }
 function orderedSceneSources(core, leaves) {
-  const selected = new Set(core);
+  const selected = new Set<string>(core);
   for (const key of leaves) {
     const chunk = manifest.chunks.find(entry => entry.name === "bootstrap-feature-scene3d-" + key + ".js");
     for (const source of chunk.sources) selected.add(source);
   }
-  return manifest.chunks.find(chunk => chunk.name === "bootstrap.js").sources.filter(path => selected.has(path));
+  const inline = manifest.chunks.find(chunk => chunk.name === "bootstrap.js").sources;
+  // Passes that load on demand on every page follow the renderer.
+  return [...inline.filter(path => selected.has(path)), ...[...selected].filter(path => !inline.includes(path) && path.startsWith("../runtime/"))];
 }
 
 function readSceneRendererBackendSrc(backend, options = {}) {

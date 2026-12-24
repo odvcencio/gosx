@@ -1362,9 +1362,12 @@ type Label struct {
 	// AnchorX and AnchorY choose the point of the label that sits on Position,
 	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5 and 1;
 	// scene.Zero asks for 0.
-	AnchorX    float64
-	AnchorY    float64
-	Collision  string
+	AnchorX   float64
+	AnchorY   float64
+	Collision string
+	// Occlude hides the label while an opaque mesh covers its point, as seen
+	// from the camera. In the browser, animated characters that are drawn
+	// together as a crowd and an InstancedMesh hide nothing.
 	Occlude    bool
 	WhiteSpace string
 	TextAlign  string
@@ -1395,8 +1398,9 @@ type Sprite struct {
 	// AnchorX and AnchorY choose the point of the box that sits on Position,
 	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
 	// scene.Zero asks for 0.
-	AnchorX    float64
-	AnchorY    float64
+	AnchorX float64
+	AnchorY float64
+	// Occlude hides the sprite when Label.Occlude would hide a label.
 	Occlude    bool
 	Fit        string
 	Transition Transition
@@ -1459,8 +1463,9 @@ type HTML struct {
 	// AnchorX and AnchorY choose the point of the box that sits on Position,
 	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
 	// scene.Zero asks for 0.
-	AnchorX       float64
-	AnchorY       float64
+	AnchorX float64
+	AnchorY float64
+	// Occlude hides the element when Label.Occlude would hide a label.
 	Occlude       bool
 	PointerEvents string
 	Transition    Transition
