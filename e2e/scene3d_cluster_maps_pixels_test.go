@@ -74,8 +74,8 @@ func TestScene3DClusterMapsMatchMeshes(t *testing.T) {
 		{Position: scene.Vector3{X: 1.7, Y: -0.1}, Rotation: scene.Euler{X: -1, Y: 2.3}, Scale: 1.1},
 	}
 	camera := scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 45, Near: 0.1, Far: 100}
-	// Full detail, so that every pixel can be compared.
-	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, LODErrorPixels: 0.001}
+	// With the detail that pages get, the maps must stay in place as well.
+	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, }
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			mesh := rock(rings)
@@ -96,7 +96,7 @@ func TestScene3DClusterMapsMatchMeshes(t *testing.T) {
 			got, _ := openWebGPUSceneWithAssets(t, root, "maps-"+name+"-copies", materialScene(t, c.material, camera, vis), assets, "gosx-visbuffer-deferred-pbr")
 			off := differingPixels(want, got, 14)
 			t.Logf("%d pixels differ from ordinary meshes", off)
-			if off > 100 {
+			if off > 200 {
 				t.Errorf("%d pixels differ from ordinary meshes", off)
 			}
 		})

@@ -112,6 +112,10 @@ type simplifier struct {
 	markID    int32
 	live      int
 	size      float64 // length of the group's diagonal, for the normal term
+	uv        [][2]float64
+	uvUnit    float64        // of the mesh; 0 without a texture
+	slides    []slideQuadric // per local vertex; nil without a texture
+	pairs     [][2]int32
 }
 
 func (s *simplifier) triPoints(t int32) [3]int32 {
@@ -150,6 +154,12 @@ func (s *simplifier) candidate(from, to int32) (collapse, bool) {
 		a, b := s.pointNormal(from), s.pointNormal(to)
 		dx, dy, dz := float64(a[0]-b[0]), float64(a[1]-b[1]), float64(a[2]-b[2])
 		cost = math.Hypot(d, 0.01*s.size*math.Sqrt(dx*dx+dy*dy+dz*dz))
+	}
+	if s.slides != nil {
+		var ok bool
+		if s.pairs, ok = s.wedges(from, to, s.pairs); ok {
+			cost = math.Hypot(cost, s.slide(to, s.pairs))
+		}
 	}
 	return collapse{from: from, to: to, stamp: s.stamps[from], cost: cost, distance: d}, true
 }
@@ -281,6 +291,11 @@ func (s *simplifier) apply(from, to int32, wedges [][2]int32) {
 	s.gone[from] = true
 	s.adj[from] = nil
 	s.quadrics[to].add(s.quadrics[from])
+	if s.slides != nil {
+		for _, w := range wedges {
+			s.slides[w[1]].add(&s.slides[w[0]])
+		}
+	}
 	s.stamps[to]++
 	kept := s.adj[to][:0]
 	for _, t := range s.adj[to] {
@@ -348,10 +363,11 @@ func (s *simplifier) prepare() {
 }
 
 // run collapses edges, cheapest first, until target triangles are left or no
-// collapse is allowed. It returns the largest distance a vertex moved off the
-// surface it stood for.
+// collapse is allowed. It returns the largest distance that a vertex moved off
+// the surface it stood for, or its texture over that surface.
 func (s *simplifier) run(target int) float64 {
 	s.prepare()
+	s.prepareSlides()
 	queue := &collapseHeap{}
 	neighbours := func(p int32, visit func(int32)) {
 		s.markID++
@@ -391,8 +407,8 @@ func (s *simplifier) run(target int) float64 {
 		if !ok {
 			continue
 		}
+		worst = math.Max(worst, math.Hypot(c.distance, s.slide(c.to, pairs)))
 		s.apply(c.from, c.to, pairs)
-		worst = math.Max(worst, c.distance)
 		neighbours(c.to, func(n int32) {
 			if next, ok := s.candidate(c.to, n); ok {
 				heap.Push(queue, next)
