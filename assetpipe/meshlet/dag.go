@@ -67,7 +67,7 @@ type DAGResult struct {
 	Positions  []float32 // the mesh's vertices, which every level indexes
 	Normals    []float32
 	UVs        []float32
-	Tangents   []float32
+	Tangents   []float32 // nil when the mesh has none
 }
 
 // BuildDAG builds a deterministic Nanite-style hierarchy of LOD clusters.
@@ -78,11 +78,11 @@ type DAGResult struct {
 // was kept once can go later, and a closed surface ends as a handful of
 // triangles. Every level reads the mesh's own vertices.
 //
-// LODError is a distance in the units of the mesh. A cluster stands for its
-// surface where the error of its own group is small enough on screen and the
-// error of its parent group is not. Both are measured on group bounds that
-// contain the bounds below them, so the choice can differ across one mesh
-// without a crack.
+// LODError is a distance in the units of the mesh: how far the surface, or a
+// texture on it, is from its place. A cluster stands for its surface where the
+// error of its own group is small enough on screen and the error of its parent
+// group is not. Both are measured on group bounds that contain the bounds below
+// them, so the choice can differ across one mesh without a crack.
 func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	o := opts.normalized()
 	if err := checkMesh(mesh); err != nil {
@@ -103,16 +103,16 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	if len(mesh.UVs) >= vCount*2 {
 		copy(pool.UVs, mesh.UVs[:vCount*2])
 	}
-	pool.Tangents = make([]float32, vCount*4)
-	if len(mesh.Tangents) >= vCount*4 {
-		copy(pool.Tangents, mesh.Tangents[:vCount*4])
-	} else {
-		for v := 0; v < vCount; v++ {
-			pool.Tangents[v*4+0] = 1
-			pool.Tangents[v*4+3] = 1
+	for i, uv := range pool.UVs {
+		if uv-uv != 0 { // NaN or infinite; it would spoil the error of every cluster
+			pool.UVs[i] = 0
 		}
 	}
-	point := weldPositions(pool.Positions)
+	pool.Tangents = nil
+	if len(mesh.Tangents) >= vCount*4 {
+		pool.Tangents = append(pool.Tangents, mesh.Tangents[:vCount*4]...)
+	}
+	point, unit := weldPositions(pool.Positions), uvUnit(pool)
 
 	base := splitMesh(mesh, point, o.MeshletOptions)
 	nodes := make([]ClusterNode, 0, len(base)*2)
@@ -140,7 +140,7 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 		simplified := make([]groupLevel, len(grouped))
 		if err := eachGroup(len(grouped), func(i int) error {
 			var err error
-			simplified[i], err = simplifyGroup(pool, nodes, grouped[i], point, shared, o)
+			simplified[i], err = simplifyGroup(pool, nodes, grouped[i], point, shared, unit, o)
 			return err
 		}); err != nil {
 			return DAGResult{}, err
@@ -270,10 +270,10 @@ func sharedPoints(nodes []ClusterNode, grouped [][]uint32, point []uint32) []boo
 
 // simplifyGroup merges a group's triangles, simplifies them and cuts the result
 // into clusters.
-func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []uint32, shared []bool, o DAGOptions) (groupLevel, error) {
+func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []uint32, shared []bool, unit float64, o DAGOptions) (groupLevel, error) {
 	localVertex, localPoint := map[uint32]int32{}, map[uint32]int32{}
 	var global []uint32
-	s := &simplifier{}
+	s := &simplifier{uvUnit: unit}
 	bounds := make([]Bounds, 0, len(clusters))
 	var worst float32
 	for _, id := range clusters {
@@ -299,6 +299,7 @@ func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []ui
 					}
 					s.vertPoint = append(s.vertPoint, at)
 					s.normal = append(s.normal, [3]float32{pool.Normals[v*3], pool.Normals[v*3+1], pool.Normals[v*3+2]})
+					s.uv = append(s.uv, [2]float64{float64(pool.UVs[v*2]), float64(pool.UVs[v*2+1])})
 				}
 				tri[k] = local
 			}

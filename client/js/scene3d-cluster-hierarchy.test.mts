@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadVisBuffer } from "./scene3d-visbuffer-harness.mts";
 
-const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
+const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 const LEAF = 0x80000000;
 
 const CLOSED = 0x80000000;
@@ -31,7 +31,7 @@ function hierarchyAsset(leaves: number[], { finer, vertices = 3 }: { finer?: num
   const parts = layoutOf(clusters, nodes, leaves.length);
   const geometry = (count: number) => vertices * 32 + Math.ceil(count * 3 / 2) * 4;
   const bytes = new Uint8Array(parts.geometry + add(leaves.map(geometry))), d = new DataView(bytes.buffer);
-  [0x33445347, 2, clusters, clusters * 3, nodes, levels.length, leaves.length, Math.max(8, vertices), 3 * Math.max(...leaves)].forEach((word, i) => d.setUint32(i * 4, word, true));
+  [0x33445347, 3, clusters, clusters * 3, nodes, levels.length, leaves.length, Math.max(8, vertices), 3 * Math.max(...leaves)].forEach((word, i) => d.setUint32(i * 4, word, true));
   const sphere = (at: number) => d.setFloat32(at + 12, 2, true);
   const node = (i: number, first: number, count: number, error: number, page: number) => {
     const at = parts.nodes + i * 32;
@@ -103,7 +103,7 @@ test("damaged hierarchies are refused", () => {
   };
   const word = (offset: number, value: number) => damaged((d) => d.setUint32(offset, value >>> 0, true));
   assert.doesNotThrow(damaged(() => {}));
-  assert.throws(word(4, 1), /version 2/);
+  assert.throws(word(4, 1), /version 3/);
   assert.throws(word(20, 25), /dimensions/);
   assert.throws(word(20, 3), /tree mismatch/);
   // Each page alone would fit into a buffer, but not the two together.
@@ -301,7 +301,7 @@ test("whatever pages come and go, what is open can be drawn without holes", asyn
   }
   await frames();
   for (let round = 0; round < 60; round++) {
-    calls.notes = Array.from({ length: count }, () => random() < 0.15 ? 1 + Math.floor(random() * 1000) : 0);
+    calls.notes = Array.from({ length: count }, (_, page) => page && random() < 0.15 ? 1 + Math.floor(random() * 1000) : 0);
     await frames();
   }
   assert.ok(seen.size > 30, "only " + seen.size + " different states");
@@ -313,7 +313,7 @@ test("whatever pages come and go, what is open can be drawn without holes", asyn
   };
   for (let i = 0; i < count; i++) {
     const page = i * 7 % count;
-    calls.notes = Array.from({ length: count }, (_, k) => Number(k === page));
+    calls.notes = Array.from({ length: count }, (_, k) => Number(k && k === page));
     await frames();
     if (chain(page).size <= 8) assert.ok(open()[page], "page " + page + " did not open");
   }
@@ -331,8 +331,9 @@ test("the pages that the picture misses most are loaded, and stay while they are
   const look = async (notes: Record<number, number>) => {
     calls.notes = Array.from({ length: 12 }, (_, i) => notes[i] || 0);
     calls.bufferWrites.length = 0;
-    let rendered = false;
+    let rendered = false, tries = 0;
     do {
+      assert.ok(tries++ < 1000, "nothing was drawn");
       asked = 0;
       rendered = render({}, { dagURL: "/rock.gsd", cacheBytes: 1 }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
       await rest();
@@ -359,7 +360,7 @@ test("only the start of a big file is loaded, and then what the picture needs", 
   const firstPage = 2048 * 32 + Math.ceil((count - 1) * 3 / 2) * 4, laterPage = 2048 * 32 + 8;
   const where = (i: number) => i ? at.geometry + firstPage + (i - 1) * laterPage : at.geometry;
   const open = (answer: (range: string, version: string | null) => Response | null, headers: Record<string, string>) => {
-    const harness = loadVisBuffer(FILES), ranges: string[] = [], warnings: string[] = [];
+    const harness = loadVisBuffer(FILES), ranges: string[] = [], warnings: string[] = [], rests: Array<{ ms: number; end: () => void }> = [];
     let sent = 0, cancelled = false, asked = 0;
     const body = () => new ReadableStream({
       pull(c) {
@@ -369,7 +370,8 @@ test("only the start of a big file is loaded, and then what the picture needs", 
       cancel() { cancelled = true; },
     }, { highWaterMark: 0 });
     Object.assign(harness.context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
-      setTimeout: (run: () => void) => setImmediate(run), console: { warn: (...words: unknown[]) => warnings.push(words.join(" ")) },
+      // The test ends the long rests itself.
+      setTimeout: (run: () => void, ms: number) => { rests.push({ ms, end: run }); if (ms < 16000) setImmediate(run); }, console: { warn: (...words: unknown[]) => warnings.push(words.join(" ")) },
       fetch: async (_: URL, options: any) => {
         const range = options.headers?.Range;
         if (!range) return new Response(body(), { headers });
@@ -382,14 +384,15 @@ test("only the start of a big file is loaded, and then what the picture needs", 
     const look = async (notes: Record<number, number>) => {
       harness.calls.notes = Array.from({ length: count }, (_, i) => notes[i] || 0);
       ranges.length = 0;
-      let rendered = false;
+      let rendered = false, tries = 0;
       do {
+        assert.ok(tries++ < 1000, "nothing was drawn");
         asked = 0;
         rendered = harness.render({}, { dagURL: "/rock.gsd" }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
         await rest();
       } while (asked || !rendered);
     };
-    return { look, ranges, warnings, sent: () => sent, cancelled: () => cancelled };
+    return { look, ranges, warnings, rests, sent: () => sent, cancelled: () => cancelled };
   };
   const rangeOf = (i: number) => `bytes=${where(i)}-${where(i) + laterPage - 1}`;
   const headers = { "Accept-Ranges": "bytes", ETag: '"v1"' };
@@ -421,18 +424,23 @@ test("only the start of a big file is loaded, and then what the picture needs", 
   assert.deepEqual(flaky.ranges, Array(3).fill(rangeOf(60)));
   assert.deepEqual(flaky.warnings, []);
 
-  // After six tries it is left alone, until the picture has done without it.
-  failures = 6;
+  // The rests get longer, also when the camera turns away and back.
+  failures = 7;
   const broken = open(() => failures-- > 0 ? new Response(null, { status: 503 }) : null, headers);
   await broken.look({});
   await broken.look({ 60: 900 });
   assert.deepEqual(broken.ranges, Array(6).fill(rangeOf(60)));
+  assert.deepEqual(broken.rests.map((r) => r.ms), [500, 1000, 2000, 4000, 8000, 16000]);
   assert.match(broken.warnings.join(), /page 60 did not load.*503/);
-  await broken.look({ 60: 900 });
-  assert.deepEqual(broken.ranges, [], "asked for all the time");
   await broken.look({});
   await broken.look({ 60: 900 });
-  assert.deepEqual(broken.ranges, [rangeOf(60)], "the camera turned away and back");
+  assert.deepEqual(broken.ranges, [], "asked for before its rest was over");
+  broken.rests.at(-1)!.end();
+  await broken.look({ 60: 900 });
+  assert.equal(broken.rests.at(-1)!.ms, 32000);
+  broken.rests.at(-1)!.end();
+  await broken.look({ 60: 900 });
+  assert.deepEqual([failures, broken.rests.length, broken.warnings.length], [-1, 7, 1], "loaded once the server was back");
 
   // A new file under the same name must not be mixed with the old one.
   const changed = open(() => new Response(bytes.slice(0, 10)), headers);
@@ -473,13 +481,97 @@ test("thousands of copies are uploaded once and drawn with two draw calls", () =
   assert.equal(liveBufferBytes(), memory);
 });
 
+test("an asset is shaded with the maps of its own material while it has some", () => {
+  const { gpuScene, render, calls, device } = loadVisBuffer(FILES);
+  const pipelines: string[] = [], create = device.createComputePipeline;
+  device.createComputePipeline = (d: any) => { pipelines.push(d.label); return create(d); };
+  const asset = hierarchyAsset([2]);
+  new DataView(asset.buffer).setUint32(layoutOf(2, 2, 1).clusters + 40, 1, true); // material 1
+  const uploadInput = gpuScene.decodeDAG(asset, [{}, {}]);
+  const maps = { slots: ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"].map((prop, index) => ({ prop, index })),
+    fill: (material: any, loaded: Uint32Array, slots: any[], _: number, views: any[], samplers: any[]) => slots.forEach((slot, i) => {
+      loaded[slot.index] = Number(Boolean(material[slot.prop])); views[i] = samplers[i] = maps;
+    }) };
+  const frame = (...materials: any[]) => {
+    assert.equal(render({ materials }, {}, { uploadInput, maps }).rendered, true);
+    return calls.buffers.filter((b) => b.label.endsWith("maps") && !b.destroyed).length;
+  };
+  assert.equal(frame({ texture: "/a.png" }, {}), 0, "the map of another material");
+  assert.equal(frame({}, { texture: "/a.png" }), 1);
+  assert.equal(frame({}, { normalMap: "/b.png" }), 1);
+  assert.equal(pipelines.filter((label) => /shade-maps/.test(label)).length, 1);
+  assert.equal(frame({}, {}), 0);
+});
+
 test("the walk's buffers go when the scene has no hierarchy any more", () => {
   const { gpuScene, render, calls } = loadVisBuffer(FILES);
   const walk = () => calls.buffers.filter((b) => b.label.startsWith("gosx-hierarchy-") && !b.destroyed).length;
   render({}, {}, { uploadInput: gpuScene.decodeDAG(hierarchyAsset([2])) });
-  assert.equal(walk(), 7);
+  assert.equal(walk(), 6);
   render({}, {}, { uploadInput: { ...gpuScene.decodeDAG(hierarchyAsset([2])), hierarchy: undefined, geometryHash: "flat" } });
   assert.equal(walk(), 0);
+});
+
+test("a scene that may need more than the lists hold hears from the GPU", async () => {
+  const { gpuScene, render, calls } = loadVisBuffer(FILES), warnings: string[] = [];
+  const asset = (copies: number) => {
+    const input = gpuScene.placeInstances(gpuScene.decodeDAG(hierarchyAsset(Array(64).fill(64))), Array.from({ length: copies }, (_, i) => [i, 0, 0, 0, 0, 0, 1]).flat());
+    input.hierarchy.changed = () => { asked++; };
+    return input;
+  };
+  const size = (label: string) => calls.buffers.filter((b) => b.label === label && !b.destroyed)[0].size;
+  let asked = 0;
+  // Everything fits: 4,096 clusters and a little room to spare. Nothing is read back.
+  const few = asset(1);
+  for (let i = 0; i < 30; i++) { render({}, {}, { uploadInput: few }); await rest(); }
+  const reads = () => calls.buffers.filter((b) => b.label === "gosx-hierarchy-notes-read").length;
+  assert.equal(reads(), 0);
+  assert.equal(size("gosx-hierarchy-work"), 4342 * 5 * 8);
+
+  // 81,920,000 clusters: the lists have their greatest length.
+  const many = asset(20000);
+  const frames = async (n: number) => { for (let i = 0; i < n; i++) { render({}, {}, { uploadInput: many }); await rest(); } };
+  await frames(30);
+  assert.equal(size("gosx-hierarchy-work"), (262144 * 3 + 2097152 * 2) * 8);
+  assert.equal(reads(), 1);
+  asked = 0;
+  await frames(3);
+  assert.equal(asked, 0, "a picture that fits comes to rest");
+  calls.notes = [1];
+  await frames(1);
+  assert.equal(asked, 1, "a picture that will look different is drawn again");
+  const warn = console.warn;
+  console.warn = (text: string) => { warnings.push(text); };
+  try {
+    calls.notes = [2];
+    await frames(3);
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(asked, 1, "drawing again would not help");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /parts of them are missing/);
+
+  // The camera and the shadow maps share the note, one bit for each message.
+  calls.notes = [3];
+  await frames(1);
+  assert.equal(asked, 2, "one view is lost for good, another one will look different");
+
+  // Nobody listens once everything fits again, so the detail goes back at once.
+  calls.notes = [];
+  const reset = () => calls.bufferWrites.filter((w) => w.label === "gosx-hierarchy-counters").length;
+  assert.equal(reset(), 0);
+  render({}, {}, { uploadInput: few });
+  assert.equal(reset(), 1);
+});
+
+test("the counts tell the camera and the shadow maps apart", () => {
+  const { gpuScene, device } = loadVisBuffer(FILES);
+  const walk = new gpuScene.ClusterHierarchy(device, "", ""), bits = (f: number) => new Uint32Array(new Float32Array([f]).buffer)[0]!;
+  assert.deepEqual({ ...walk.counts(new Uint32Array([10, 20, 3, 0, bits(1.5), 1, 1, 4, 0, 0, 1, 1, 5, 0, bits(2)])) },
+    { nodesTested: 10, clustersTested: 20, clustersDropped: 3, coarser: 1.5, shadowClustersDropped: 9, shadowCoarser: 2 });
+  assert.deepEqual({ ...walk.counts(new Uint32Array(5)) },
+    { nodesTested: 0, clustersTested: 0, clustersDropped: 0, coarser: 1, shadowClustersDropped: 0, shadowCoarser: 1 });
 });
 
 // shadowSlot is a light's shadow map as the renderer keeps it, with one ortho
@@ -564,6 +656,31 @@ test("the renderer learns how far the copies reach and draws once more", async (
   frame({ castShadow: true });
   context.__gosx_scene3d_visbuffer_wgpu_api.dispose(owner);
   assert.equal(owner.drawState.meshletBounds, null);
+});
+
+test("a material that changes later changes on the copies", async () => {
+  const { render, context, calls } = loadVisBuffer(FILES);
+  serve(context, hierarchyAsset([2, 3]));
+  const owner = {}, options = { dagURL: "/rock.gsd", placements: Array.from({ length: 1000 }, (_, i) => [i, 0, 0, 0, 0, 0, 1]).flat() };
+  let loaded = 0;
+  // What a frame sends to the buffer with the instances and the materials.
+  const frame = (color: string, placed: any = options) => {
+    calls.bufferWrites.length = 0;
+    render({ materials: [{ color, roughness: 0.5 }] }, placed, { owner, onDAGReady: () => { loaded++; } });
+    return calls.bufferWrites.filter((w) => w.label === "gosx-gpusecene-instances-materials").map((w) => w.data.length);
+  };
+  frame("#ff0000");
+  for (let i = 0; i < 100 && !loaded; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(frame("#ff0000").length, 1);
+  assert.deepEqual(frame("#ff0000"), []);
+  assert.deepEqual(frame("#0000ff"), [64], "only the material is sent");
+  const [r, , b] = new Float32Array(calls.bufferWrites.find((w) => w.data.length === 64)!.data.buffer);
+  assert.deepEqual([r, b], [0, 1]);
+  assert.deepEqual(frame("#0000ff"), []);
+  const single = { dagURL: "/rock.gsd" };
+  frame("#0000ff", single);
+  assert.deepEqual(frame("#00ff00", single), [64]);
+  assert.deepEqual(frame("#00ff00", single), []);
 });
 
 test("an empty list of placements draws nothing, and no list draws the mesh once", async () => {

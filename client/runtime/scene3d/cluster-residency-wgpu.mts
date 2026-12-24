@@ -9,6 +9,7 @@
 // the pages with the coarser clusters that it replaces. The first page is
 // always there, so the whole mesh can be drawn whatever else is missing.
 import { ResidentPages } from "./residency.ts";
+import { NOTE_AGAIN, NOTE_LOST } from "./cluster-hierarchy-wgpu.mts";
 import { PAGED_VERTEX_BYTES, pageIndices } from "./cluster-pages-wgpu.mts";
 import type { HierarchyData } from "./cluster-pages-wgpu.mts";
 
@@ -27,14 +28,17 @@ const PAGE_CLOSED = 0x80000000;
 // Bytes sent to the GPU in one frame, so that a fast connection does not make
 // the picture stutter.
 const PAGE_FRAME_BYTES = 8 * 1024 * 1024;
-const PAGE_LOADS = 16, PAGE_READS = 64, PAGE_TRIES = 6;
+const PAGE_LOADS = 16, PAGE_READS = 64;
+// A page that does not load rests for half a second, then for twice as long each
+// time, up to about four minutes. After this many tries a warning says so.
+const PAGE_TRIES = 6, PAGE_REST = 250, PAGE_RESTS = 10;
 // GPUBufferUsage: storage and copies both ways, then a map for reading and copies to it.
 const PAGE_NOTES_USAGE = 0x80 | 0x04 | 0x08, PAGE_READ_USAGE = 0x01 | 0x08;
 
 export class ClusterPages {
   readonly data: HierarchyData;
   // One word for each page: 0, or 16 times how much too coarse the picture was
-  // without it, at worst.
+  // without it, at worst. The first page's word has the bits NOTE_AGAIN and NOTE_LOST.
   readonly notes: PageBuffer;
   #device: PageDevice;
   #to: PageBuffers;
@@ -44,6 +48,7 @@ export class ClusterPages {
   // Whether a frame has left notes since the last look at them.
   #due = false;
   #asked = false;
+  #lost = false;
   #dead = false;
   #free: number[] = [];
   // The place of each page on the GPU, or -1.
@@ -51,6 +56,7 @@ export class ClusterPages {
   #open: Uint8Array;
   #wanted: number[] = [];
   #tries = new Map<number, number>();
+  #resting = new Set<number>();
   // What a page takes on the GPU.
   #pageBytes: number;
 
@@ -79,14 +85,15 @@ export class ClusterPages {
     this.#setOpen(0);
   }
 
-  // frame goes before the walk of each frame.
-  frame(): void {
+  // frame goes before the walk of each frame. watch says to read the notes back
+  // even if all pages are there.
+  frame(watch = false): void {
     const { feedback, loaded, slots } = this.data;
     // Until something has asked for pages, take them in the order of the file.
     if (!this.#asked) this.#wanted = Array.from({ length: Math.min(loaded.length, slots) - 1 }, (_, i) => i + 1);
     this.#load();
     // The frame's commands have gone to the GPU when this task ends.
-    if (feedback) void Promise.resolve().then(() => this.#read()).catch((err) => { if (!this.#dead) console.warn("Scene3D page feedback failed", err); });
+    if (feedback || watch) void Promise.resolve().then(() => this.#read()).catch((err) => { if (!this.#dead) console.warn("Scene3D page feedback failed", err); });
   }
 
   stats(): { pages: number; resident: number; slots: number } {
@@ -100,7 +107,10 @@ export class ClusterPages {
     this.#staging?.destroy?.();
   }
 
-  #load(): void { this.#pages.frame(this.#wanted, () => this.#pageBytes); }
+  #load(): void {
+    const wanted = this.#resting.size ? this.#wanted.filter((page) => !this.#resting.has(page)) : this.#wanted;
+    this.#pages.frame(wanted, () => this.#pageBytes);
+  }
 
   async #read(): Promise<void> {
     this.#due = true;
@@ -117,7 +127,12 @@ export class ClusterPages {
         this.#device.queue.submit([encoder.finish()]);
         await this.#staging.mapAsync!(1);
         if (this.#dead) return;
-        this.#want(new Uint32Array(this.#staging.getMappedRange!()));
+        const notes = new Uint32Array(this.#staging.getMappedRange!());
+        this.#want(notes);
+        const said = notes[0]!;
+        if (said & NOTE_AGAIN) this.data.changed?.();
+        if (said & NOTE_LOST && !this.#lost) console.warn("Scene3D has more copies in view than its lists on the GPU hold, so parts of them are missing");
+        this.#lost ||= (said & NOTE_LOST) !== 0;
         this.#staging.unmap!();
         // A still scene has no next frame, so loading starts here.
         this.#load();
@@ -154,15 +169,14 @@ export class ClusterPages {
   #retry(page: number, err: unknown): void {
     const tries = (this.#tries.get(page) || 0) + 1;
     this.#tries.set(page, tries);
-    if (tries >= PAGE_TRIES) {
-      console.warn("Scene3D meshlet page " + page + " did not load", err);
-      return;
-    }
+    if (tries === PAGE_TRIES) console.warn("Scene3D meshlet page " + page + " did not load", err);
+    this.#resting.add(page);
     setTimeout(() => {
+      this.#resting.delete(page);
       if (this.#dead) return;
       this.#pages.retry(page);
       this.#load();
-    }, 250 * 2 ** tries);
+    }, PAGE_REST * 2 ** Math.min(tries, PAGE_RESTS));
   }
 
   #put(page: number, geometry: ArrayBuffer): number {

@@ -7,7 +7,7 @@ type VisBufferTextureTableMode = "none" | "array" | "bindless";
 type VisBufferMDIMode = "multi-draw-indirect" | "indexed-indirect-loop" | "compact-indirect";
 
 interface VisBufferShadeOptions {
-  samples?: number;
+  samples?: number; maps?: boolean; // for MapShading of cluster-material-wgpu.mts
   textureTable?: boolean;
   bindlessTextures?: boolean;
   textureTableMode?: VisBufferTextureTableMode;
@@ -94,7 +94,7 @@ interface VisBufferFrameInput {
   onReady?: () => void; // asks for another frame
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
-  swRaster?: any; hybridSW?: any; shadowMaps?: any[]; // ShadowMap of cluster-shadows-wgpu.mts, for the copies
+  swRaster?: any; hybridSW?: any; shadowMaps?: any[]; maps?: any; // ShadowMap of cluster-shadows-wgpu.mts, for the copies, and MaterialMaps
 }
 
 const VB_MAX_LIGHTS = 256; // the forward renderer's limit, which reports "light-cap" above it
@@ -113,7 +113,7 @@ struct VBFog { color: vec3f, density: f32, enabled: u32, pad0: u32, pad1: u32, p
 @group(0) @binding(15) var cascadeMaskTex: texture_2d<f32>;
 
 // Set where a pixel holds more than one triangle.
-var<private> vbEdgePixel: bool = false;
+var<private> vbEdgePixel: bool = false; var<private> vbOcclusion: f32 = 1.0; // from a map, for indirect light
 // The mask holds one surface per pixel, the one in front. At an edge a surface
 // behind it takes the texel of a neighbour at its own depth, or its samples
 // would be lit as the front surface is. A half resolution mask always takes the
@@ -238,7 +238,7 @@ fn vbShade(worldPos: vec3f, N: vec3f, albedo: vec3f, metalness: f32, roughness: 
         let Ec = (0.04 * coatDFG.x + coatDFG.y) * coat;
         ambient = ambient * (1.0 - Ec) + envDiffuse * Ec;
     }
-    if (vbEnv.lightModel == 1u) { ambient += indirect * albedo * (1.0 - metalness); }
+    if (vbEnv.lightModel == 1u) { ambient += indirect * albedo * (1.0 - metalness); } ambient *= vbOcclusion;
     var color = ambient + Lo + emission;
     if (vbFog.enabled != 0u) {
         let distance = length(worldPos - view.eyeAndMaxDist.xyz);
@@ -511,7 +511,9 @@ interface VisBufferController {
   function wgpuVisBufferShadeCS(opts?: VisBufferShadeOptions): string {
     const texMode = visBufferResolveShadeTextureTableMode(opts);
     const bindlessCount = Math.max(1, Math.floor(opts?.textureTableSize || 64));
-    const tex = visBufferShadeTextureSnippets(texMode, bindlessCount);
+    const tex = opts?.maps ? getGPUSceneAPI().mapSnippets() : visBufferShadeTextureSnippets(texMode, bindlessCount);
+    // A hierarchy asset has full floats in the last two words of a vertex.
+    const uvOf = (v: number) => opts?.maps ? `bitcast<vec2f>(vec2u(v${v}.colorRGBA, v${v}.materialId))` : `unpack2x16float(v${v}.uvHalf)`;
     const samples = opts?.samples === 4 ? 4 : 1;
     return [
       buildStructsWGSL(),
@@ -571,11 +573,12 @@ interface VisBufferController {
       "    let dNdx = n0 * bary.ddx.x + n1 * bary.ddx.y + n2 * bary.ddx.z;",
       "    let dNdy = n0 * bary.ddy.x + n1 * bary.ddy.y + n2 * bary.ddy.z;",
       "    let normalVariance = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.25);",
-      "    let uv0 = unpack2x16float(v0.uvHalf); let uv1 = unpack2x16float(v1.uvHalf); let uv2 = unpack2x16float(v2.uvHalf);",
+      `    let uv0 = ${uvOf(0)}; let uv1 = ${uvOf(1)}; let uv2 = ${uvOf(2)};`,
       "    let uv = uv0 * bary.lambda.x + uv1 * bary.lambda.y + uv2 * bary.lambda.z;",
       "    let duvdx = uv0 * bary.ddx.x + uv1 * bary.ddx.y + uv2 * bary.ddx.z;",
       "    let duvdy = uv0 * bary.ddy.x + uv1 * bary.ddy.y + uv2 * bary.ddy.z;",
-      "    let matBase = view.offsets.y + select(m.materialId, instMeta.z, m.materialId == 0xffffffffu) * 4u;",
+      "    let matId = select(m.materialId, instMeta.z, m.materialId == 0xffffffffu);",
+      "    let matBase = view.offsets.y + matId * 4u;",
       "    let mat0 = bitcast<vec4f>(instancesMaterials[matBase + 0u]);",
       "    let mat1 = bitcast<vec4f>(instancesMaterials[matBase + 1u]);",
       "    let mat2 = bitcast<vec4f>(instancesMaterials[matBase + 2u]);",
@@ -1363,6 +1366,25 @@ function visBufferSetSamples(st: any, samples: number): void {
   visBufferDestroySW(st);
   st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.shadeTexLayout = st.shadeTexPipeline = st.tilePipelines = null;
   st.cachedShadeBG = st.cachedShadeTexBG = null;
+  visBufferDropMapShading(st);
+}
+
+function visBufferDropMapShading(st: any): void {
+  st.mapShading?.destroy();
+  st.mapShading = null;
+}
+
+// The pipeline for the asset's material maps, once one of them has loaded.
+function visBufferMapShading(st: any, device: any, frame: VisBufferFrameInput, api: any): any {
+  if (!frame.maps) {
+    visBufferDropMapShading(st);
+    return null;
+  }
+  if (!st.mapShading) {
+    const { MapShading } = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+    st.mapShading = new MapShading(device, st.labelPrefix, st.shadeLayout, api.wgpuVisBufferShadeCS({ samples: st.samples, maps: true }));
+  }
+  return st.mapShading;
 }
 
 // One depth per pixel from the samples. Occlusion culling needs the farthest.
@@ -1738,8 +1760,9 @@ function visBufferEncodeShadePass(opts: {
 }): void {
   const { st, device, encoder, bufs, activeShadowView, frame, textureTableMode, api } = opts;
   const entries = () => visBufferShadeEntries(st, bufs, activeShadowView);
-  const table = visBufferShadeTextureTable(st, device, encoder, frame, textureTableMode, api);
-  let shadePipeline = st.shadePipeline;
+  const mapped = visBufferMapShading(st, device, frame, api);
+  const table = mapped ? null : visBufferShadeTextureTable(st, device, encoder, frame, textureTableMode, api);
+  let shadePipeline = mapped ? mapped.pipeline : st.shadePipeline;
   let shadeBG: any;
   if (table) {
     shadePipeline = st.shadeTexPipeline;
@@ -1756,9 +1779,10 @@ function visBufferEncodeShadePass(opts: {
   if (frame.timestampWrites && !frame.inlineTiming) shadeDesc.timestampWrites = frame.timestampWrites;
   const shadePass = encoder.beginComputePass(shadeDesc);
   st.classifiedMaterials = st.classifiedTiles = st.indirectMaterialPasses = 0;
-  const tiled = table ? null : visBufferTileShading(st, device, frame, entries);
+  const tiled = table || mapped ? null : visBufferTileShading(st, device, frame, entries);
   shadePass.setPipeline(tiled ? tiled.background : shadePipeline);
   shadePass.setBindGroup(0, tiled ? tiled.bindGroup() : shadeBG);
+  if (mapped) shadePass.setBindGroup(1, mapped.group(frame.maps));
   shadePass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
   shadePass.end();
   if (tiled) tiled.shade(encoder, bufs);
@@ -2066,18 +2090,18 @@ function visBufferDestroySW(st: any): void {
 async function visBufferReadRasterCounts(st: any): Promise<Record<string, number> | null> {
   const device = visBufferResolveDevice(st), buffers = st.gpuScene?.buffers?.();
   if (st.disposed || !device || !buffers?.drawArgsAndVis) return null;
-  const walk = st.gpuScene.walkCounters?.(), shadow = st.gpuScene.shadowTriangles?.();
-  const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const walks: any[] = st.gpuScene.walkCounters?.() ?? [], shadow = st.gpuScene.shadowTriangles?.();
+  const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 16 + 20 * walks.length, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const encoder = device.createCommandEncoder();
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, 48, staging, 0, 8);
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, st.gpuScene.counts().swListByteOffset, staging, 8, 4);
-  if (walk) encoder.copyBufferToBuffer(walk, 32, staging, 16, 12);
-  if (shadow) encoder.copyBufferToBuffer(shadow.buffer, shadow.offset, staging, 28, 4);
+  walks.forEach((walk, i) => encoder.copyBufferToBuffer(walk, 32, staging, 16 + 20 * i, 20));
+  if (shadow) encoder.copyBufferToBuffer(shadow.buffer, shadow.offset, staging, 12, 4);
   device.queue.submit([encoder.finish()]);
   await staging.mapAsync(GPUMapMode.READ);
   const words = new Uint32Array(staging.getMappedRange());
   const counts: Record<string, number> = { hardwareTriangles: words[0]!, softwareTriangles: words[1]!, softwareMeshlets: words[2]! };
-  if (walk) Object.assign(counts, { nodesTested: words[4]!, clustersTested: words[5]!, clustersDropped: words[6]!, shadowTriangles: words[7]! }, st.gpuScene.pageStats?.());
+  if (walks.length) Object.assign(counts, { shadowTriangles: words[3]! }, st.gpuScene.walkCounts(words.slice(4)), st.gpuScene.pageStats?.());
   staging.destroy();
   return counts;
 }
@@ -2124,6 +2148,7 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   visBufferDestroyLighting(st);
   visBufferDestroyTex(st.fallbackShadowTex);
   visBufferDestroyTex(st.residentTableTexture);
+  visBufferDropMapShading(st);
   st.residentTableTexture = st.residentTableView = st.residentTableSource = null;
   st.residentTableViews = [];
   st.fallbackShadowTex = st.fallbackShadowView = st.vsmCompSampler = st.materialTexSampler = null;
@@ -2172,15 +2197,15 @@ interface VisDAGAsset {
   failure?: string;
 }
 
-function visBufferPlacedDAG(asset: VisDAGAsset, options: any, api: any): any {
+function visBufferPlacedDAG(asset: VisDAGAsset, options: any, api: any, palette?: any[]): any {
   const placements = options.placements || undefined, receives = Boolean(options.receiveShadow);
-  if (!placements && !receives) return asset.input;
+  if (!placements && !receives) return asset.input = api.repaintDAG(asset.input, palette);
   if (!asset.placed || asset.placements !== placements || asset.receives !== receives) {
     asset.placements = placements;
     asset.receives = receives;
     asset.placed = api.placeInstances(asset.input, placements, receives);
   }
-  return asset.placed;
+  return asset.placed = api.repaintDAG(asset.placed, palette);
 }
 
 // A pending load may predate the first GPU controller. Tie cancellation
@@ -2328,10 +2353,19 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
     onReady: ctx.onDAGReady,
     lights: ctx.lights || ctx.bundle?.lights,
     lighting: ctx.lighting, shadowMaps: ctx.options?.castShadow ? visBufferShadowMaps(ctx) : undefined,
+    maps: visBufferMaterialMaps(ctx),
     hybridSW: ctx.hybridSW || ctx.options?.hybridSW || false,
     tileClassify: Boolean(ctx.options?.tileClassify),
     swRaster: ctx.swRaster || ctx.options?.swRaster || false,
   };
+}
+
+// The maps of a hierarchy asset's material. Every cluster names that material.
+function visBufferMaterialMaps(ctx: any): any {
+  const clusters: Uint8Array | undefined = ctx.uploadInput?.hierarchy?.meshlets;
+  if (!clusters) return null;
+  const material = new DataView(clusters.buffer, clusters.byteOffset).getUint32(40, true);
+  return (window as any).__gosx_scene3d_gpu_scene_wgpu_api.materialMaps(ctx.maps, ctx.materials || ctx.bundle?.materials, material);
 }
 
 // Every cascade of the renderer's shadow maps, drawn earlier this frame.
@@ -2364,7 +2398,7 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   if (dagURL && !ctx.uploadInput && device && neg.supported && gpuSceneApi?.fetchDAG) {
     const dag = visBufferOpenDAG(ctx, device, ownerKey, dagURL, gpuSceneApi);
     if (!dag.input) return visBufferFallbackResult(!dag.failure, "forward-fallback", dag.failure || "loading-dag", emptyFallback);
-    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options, gpuSceneApi) };
+    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options, gpuSceneApi, ctx.materials || ctx.bundle?.materials) };
     visBufferSetCasterBounds(ctx, gpuSceneApi);
   }
   const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"

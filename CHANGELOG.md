@@ -19,7 +19,8 @@
 - **Meshes with millions of triangles (`assetpipe/meshlet`, `scene`, `client/runtime/scene3d`):**
   - `meshlet.WriteHierarchy` writes a mesh at every level of detail with a tree over its pieces. With `VisBuffer` on WebGPU, the GPU picks the detail for each part of the mesh, skips what is off screen or hidden, and draws no more triangles than the picture needs. The mesh appears coarse and sharpens while the file loads. See `docs/scene3d-streaming.md`.
   - Of a big file, the browser loads only the parts that the picture needs, with HTTP range requests. `VisBufferConfig.CacheBytes` limits the graphics memory for them, 256 MB by default.
-  - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls.
+  - The mesh shows the color, normal, roughness, metalness, occlusion and glow maps of its material. They stay in place as the detail changes.
+  - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls. A picture that needs more pieces than the GPU's lists hold gets coarser until they fit.
   - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well.
 - **Preset materials that draw both sides (`scene`):**
   - `scene.MaterialStyle` has `DoubleSided`. Glass, ghost, glow, flat and matte meshes draw the front only, and `DoubleSided: scene.Bool(true)` brings the far side back.
@@ -69,6 +70,8 @@
   - `scene.GTAO` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. Corners and contacts lose part of their ambient light, direct light stays, and the noise is averaged over the frames. A flat floor seen at a flat angle keeps its light, which it does not in the browser yet.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
+- **Material changes on meshlet assets (`client/runtime/scene3d`):**
+  - The mesh of `VisBufferConfig.DAGURL` follows its material when a program changes the color, roughness or another value. Before, it kept the values from when its file was requested.
 - **Mirrored animated models (`client/runtime/scene3d`):**
   - A model with a skeleton that a negative scale mirrors now looks like its mirror image. Before, a double-sided one was too dark, because it was lit from behind, and a one-sided one showed its inside. This applied to both renderers, and in WebGL2 also to a crowd under a mirrored group.
 - **Moving objects in ray traced scenes (`client/runtime/scene3d`):**

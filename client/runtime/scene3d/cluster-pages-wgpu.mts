@@ -108,7 +108,7 @@ export function hierarchyLayout(header: Uint8Array, limits?: HierarchyLimits): H
   if (header.byteLength < HIERARCHY_HEADER_BYTES) throw new Error("Truncated cluster hierarchy header");
   const d = new DataView(header.buffer, header.byteOffset, header.byteLength);
   const word = (i: number) => d.getUint32(i * 4, true);
-  if (word(0) !== HIERARCHY_MAGIC || word(1) !== 2) throw new Error("Expected a GSD3 version 2 cluster hierarchy");
+  if (word(0) !== HIERARCHY_MAGIC || word(1) !== 3) throw new Error("Expected a GSD3 version 3 cluster hierarchy");
   const clusters = word(2), indices = word(3), nodes = word(4), depth = word(5), pages = word(6), roomVertices = word(7), roomIndices = word(8);
   const treeStart = clusters * 48, nodeStart = treeStart + clusters * 16;
   const sourceStart = nodeStart + nodes * 32, pageStart = sourceStart + clusters * 4, size = pageStart + pages * 16;

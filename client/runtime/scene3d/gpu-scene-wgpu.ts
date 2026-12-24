@@ -97,7 +97,7 @@ interface GPUSceneHostController {
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
   counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; dispatchVec4Offset?: number; };
-  stats: () => Record<string, unknown>; walkCounters: () => any; pageStats: () => { pages: number; resident: number; slots: number } | null; castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => void; shadowTriangles: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
+  stats: () => Record<string, unknown>; walkCounters: () => any[]; walkCounts: (words: Uint32Array) => Record<string, number>; pageStats: () => { pages: number; resident: number; slots: number } | null; castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => void; shadowTriangles: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -938,7 +938,7 @@ interface GPUSceneHostController {
         swListByteOffset: (st.drawArgsU32Offset + st.maxDrawArgs * 10) * 4,
       }),
       stats: () => gpuSceneHostStats(st),
-      walkCounters: () => st.walk?.counters() ?? null, pageStats: () => st.pages?.stats() ?? null,
+      walkCounters: () => st.walk?.counters() ?? [], walkCounts: (words: Uint32Array) => st.walk?.counts(words), pageStats: () => st.pages?.stats() ?? null,
       castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => gpuSceneCastShadows(st, encoder, maps, rasterWGSL, lodErrorPixels),
       shadowTriangles: () => st.shadows?.triangles() ?? null,
       dispose: () => gpuSceneDisposeHostState(st, host),
@@ -1358,7 +1358,7 @@ function gpuSceneSyncInstancesMaterials(
   // [instVec4Offset*16, matVec4Offset*16) only, never geometry or the dispatch table.
   const canPartial = Boolean(!force && st.instancesMaterialsBuf && st.instancesMaterialsBuf.size >= needed &&
     st.instanceCount === st.lastInstCount && st.materialCount === st.lastMatCount &&
-    dispatchClean && packedIM.totalClusterDraws === st.totalClusterDraws);
+    dispatchClean && (Boolean(input.hierarchy) || packedIM.totalClusterDraws === st.totalClusterDraws)); // the walk counts its own
 
   if (!canPartial) {
     st.instancesMaterialsBuf = gpuSceneEnsureStorageBuf(device, st.instancesMaterialsBuf, "gosx-gpusecene-instances-materials", needed);
@@ -1393,7 +1393,7 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
   if (st.disposed || !input) return empty;
   if (input.hierarchy && input === st.walkInput && !input.force) {
     st.lastFrameUploadSkipped = true;
-    st.pages.frame();
+    st.pages.frame(st.walk.tight);
     return { ...empty, ok: true };
   }
   // S3D-44: validate before resolving/preparing or allocating any GPU buffer.
@@ -1448,7 +1448,7 @@ function gpuSceneSyncPages(st: any, device: any, hierarchy: GPUSceneHierarchyInp
     const { ClusterPages } = gpuSceneHierarchyAPI();
     st.pages = new ClusterPages(device, hierarchy, { vertices: st.vertexPoolBuf, indices: st.indexPoolBuf, meshlets: st.meshletsBuf, tree });
   }
-  st.pages.frame();
+  st.pages.frame(st.walk.tight);
 }
 
 // A hierarchy asset lists no meshlets for each instance. The walk finds them,
@@ -2415,6 +2415,14 @@ function gpuScenePlaceInstances(input: GPUSceneUploadInput, placements?: ArrayLi
   return { ...input, instances, instancesHash: "placed-" + (++gpuSceneDAGRevision) };
 }
 
+// The asset with the values that the materials of the palette have now. It stays
+// the same object while they do, and keeps its geometry and instances anyway.
+function gpuSceneRepaintDAG(input: GPUSceneUploadInput, palette?: any[]): GPUSceneUploadInput {
+  if (!palette || palette.length < input.materials.length) return input;
+  const materials = palette.map(gpuSceneToMaterial);
+  return gpuSceneHashMaterials(materials) === gpuSceneHashMaterials(input.materials) ? input : { ...input, materials };
+}
+
 // Allocate the exact uncompressed payload once, as soon as the header has
 // arrived. The transfer may be compressed or have no Content-Length header.
 // onPage gets a hierarchy asset each time that more of it can be drawn.
@@ -2926,6 +2934,7 @@ Object.assign((window as any).__gosx_scene3d_gpu_scene_wgpu_api, {
   fetchDAG: gpuSceneFetchDAG,
   emitWGSL: gpuSceneEmitWGSL,
   placeInstances: gpuScenePlaceInstances,
+  repaintDAG: gpuSceneRepaintDAG,
   extractSceneForVisBuffer: gpuSceneExtractSceneForVisBuffer,
   dispose: gpuSceneDisposeAll,
 });

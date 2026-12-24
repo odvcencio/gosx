@@ -18,7 +18,7 @@ const ON = { enabled: true };
 function renderer() {
   const harness = loadVisBuffer();
   const context: any = harness.context;
-  Object.assign(context, cascades);
+  Object.assign(context, cascades, { WGPU_SURFACE_SLOTS: [], wgpuFillMaterialTextures() {} });
   for (const source of [readWebGPULazyDispatchSource(), fs.readFileSync(path.join(HERE, "../runtime/scene3d/radiance-cascades-bridge.ts"), "utf8")]) {
     vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   }

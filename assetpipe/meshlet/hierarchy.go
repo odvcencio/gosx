@@ -21,7 +21,7 @@ const (
 	HierarchyPageVertices = 2048
 	HierarchyPageIndices  = 11264
 
-	hierarchyVersion   uint32 = 2
+	hierarchyVersion   uint32 = 3
 	hierarchyLeaf      uint32 = 1 << 31
 	hierarchyNotLoaded uint32 = 1 << 31
 	hierarchyPageBytes        = 16
@@ -123,6 +123,7 @@ func PackHierarchy(dag DAGResult) (PackedHierarchy, error) {
 	if out.PackedGPUBuffers, err = PackDAG(ordered); err != nil {
 		return PackedHierarchy{}, err
 	}
+	packMapVertices(out.VertexPool, dag)
 	out.LODBounds = make([]byte, len(ordered.Nodes)*16)
 	for i, n := range ordered.Nodes {
 		putSphere(out.LODBounds[i*16:], n.LODBounds)
@@ -181,6 +182,27 @@ func PackHierarchy(dag DAGResult) (PackedHierarchy, error) {
 		}
 	}
 	return out, nil
+}
+
+// packMapVertices writes what a material's maps need over two words that no
+// shader reads, the color and the material: the UVs as full floats, because half
+// floats miss texels of a map with more than 2048 across. A mesh without
+// tangents gets zeros for them, and the shader takes them from its triangles.
+func packMapVertices(vertices []byte, dag DAGResult) {
+	n := len(vertices) / GPUVertexStrideBytes
+	put := binary.LittleEndian.PutUint32
+	for v := range n {
+		words := vertices[v*GPUVertexStrideBytes:][:GPUVertexStrideBytes]
+		if len(dag.Tangents) < n*4 {
+			put(words[20:], 0)
+		}
+		var uv [2]float32
+		if len(dag.UVs) >= n*2 {
+			uv = [2]float32(dag.UVs[v*2:])
+		}
+		put(words[24:], math.Float32bits(uv[0]))
+		put(words[28:], math.Float32bits(uv[1]))
+	}
 }
 
 // loadOrder puts coarse groups first, and neighbours next to each other.

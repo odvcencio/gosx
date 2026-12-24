@@ -101,6 +101,39 @@ func TestHierarchyPagesAlwaysShowTheWholeMesh(t *testing.T) {
 	}
 }
 
+func TestHierarchyVerticesCarryMaps(t *testing.T) {
+	m, _ := bumpySphere(16, 1)
+	m.UVs = nil
+	for i := range len(m.Positions) / 3 {
+		// 1 + 1/8192 is no half float.
+		m.UVs = append(m.UVs, 1+float32(i)/8192, -float32(i))
+	}
+	for _, tangents := range []bool{false, true} {
+		m.Tangents = nil
+		if tangents {
+			for range len(m.Positions) / 3 {
+				m.Tangents = append(m.Tangents, 0, 1, 0, -1)
+			}
+		}
+		d, err := BuildDAG(m, DAGOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := PackHierarchy(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]uint32{true: packSnorm4x8(0, 1, 0, -1)}[tangents]
+		for v := range int(p.VertexCount) {
+			at := p.VertexPool[v*GPUVertexStrideBytes:]
+			u, w := binary.LittleEndian.Uint32, math.Float32frombits
+			if u(at[20:]) != want || w(u(at[24:])) != m.UVs[v*2] || w(u(at[28:])) != m.UVs[v*2+1] {
+				t.Fatalf("tangents %t, vertex %d: %x", tangents, v, at[:GPUVertexStrideBytes])
+			}
+		}
+	}
+}
+
 func TestWriteHierarchyLayout(t *testing.T) {
 	m, _ := bumpySphere(48, 1)
 	m.MaterialID = 3
@@ -121,7 +154,7 @@ func TestWriteHierarchyLayout(t *testing.T) {
 	if string(raw[:4]) != "GSD3" {
 		t.Fatalf("magic %q", raw[:4])
 	}
-	for i, want := range []int{2, clusters, int(p.IndexCount), nodes, p.Depth, pages, HierarchyPageVertices, HierarchyPageIndices, 0, 0, 0} {
+	for i, want := range []int{3, clusters, int(p.IndexCount), nodes, p.Depth, pages, HierarchyPageVertices, HierarchyPageIndices, 0, 0, 0} {
 		if got := u(raw[4+i*4:]); got != uint32(want) {
 			t.Fatalf("header word %d is %d, want %d", i+1, got, want)
 		}

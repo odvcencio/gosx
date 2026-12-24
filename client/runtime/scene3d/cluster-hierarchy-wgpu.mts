@@ -12,6 +12,11 @@
 // hidden aside. The second starts from that and tests it against the depth of
 // what the first drew, so nothing that has come into view is missed.
 //
+// The lists between the steps have a fixed size. When a view is about to need more
+// than they hold, it accepts a larger error in the next frame, everywhere alike,
+// until everything fits. Only a sudden change, such as a cut to another camera,
+// can leave pieces out for a few frames before that.
+//
 // view.control.y says which phase it is: 0 or 1, or 2 for a shadow map, which
 // has no depth to test against and needs one phase.
 //
@@ -55,18 +60,24 @@ export interface HierarchyScene {
   instanceCount: number;
 }
 
+// What the bits of the walk's note for the first page say, which is always there:
+// that the next frame would look different, and that pieces are missing for good.
+export const NOTE_AGAIN = 1, NOTE_LOST = 2;
+
 // Clusters a draw can name: 14 bits of the visibility buffer's word.
 export const HIERARCHY_SECTION = 0x3fff;
-// The most entries in a work list and in the list of drawn clusters. A draw
-// record, its second phase and the software list take 44 bytes a cluster.
-const WORK_ITEMS = 262144;
+// The most entries in a list of nodes, in a list of clusters to test, and in the
+// list of drawn clusters. A draw record, its second phase and the software list
+// take 44 bytes a cluster. At the most, the lists take 63 MB, and the records of
+// shadow maps another 11 MB.
+const NODE_ITEMS = 262144, CLUSTER_ITEMS = 2097152, DRAW_ITEMS = 524288;
 const DRAW_BYTES = 44;
 
 const STORAGE = 0x80, UNIFORM = 0x40, INDIRECT = 0x100, COPY_DST = 0x08, COPY_SRC = 0x04, COMPUTE = 0x4;
 
 // The most clusters that one phase draws when it looks at this many.
 export function hierarchyDrawLimit(clusters: number, limits?: HierarchyLimits): number {
-  return Math.max(64, Math.min(clusters, WORK_ITEMS, Math.floor(largestBinding(limits) / DRAW_BYTES / 2)));
+  return Math.max(64, Math.min(clusters, DRAW_ITEMS, Math.floor(largestBinding(limits) / DRAW_BYTES / 2)));
 }
 
 const BINDINGS = `
@@ -74,8 +85,9 @@ struct Walk {
     prevViewProj: mat4x4f,
     instances: u32,
     nodes: u32, // where the nodes start in the tree
-    items: u32, // room in each work list
+    items: u32, // room in each list of nodes
     feedback: u32, // whether to note the pages that are needed
+    clusters: u32, // room in each list of clusters
 };
 @group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;
 @group(0) @binding(1) var<uniform> walk: Walk;
@@ -93,6 +105,11 @@ struct Walk {
 // take turns as the walk goes down a level, the nodes put aside for the second
 // phase, and the clusters found in each phase. The second phase's cluster list
 // starts with those the first put aside.
+//
+// FULLEST is how full the fullest list got, in 1024ths of its room, and more
+// than that if it was too small. The words from COARSER on stay from frame to
+// frame, for settle. COARSER is how many times the error that was asked for the
+// view accepts, as the bits of an f32.
 const COUNTERS = `
 const READ_BASE = 0u;
 const READ_COUNT = 1u;
@@ -105,6 +122,11 @@ const LATE_FOUND = 7u;
 const NODES_TESTED = 8u;
 const CLUSTERS_TESTED = 9u;
 const DROPPED = 10u;
+const FULLEST = 11u;
+const COARSER = 12u;
+const TREND = 13u;
+const FIT = 14u;
+const FIT_FULL = 15u;
 const HIDDEN = 0x80000000u;
 const CLOSED = 0x80000000u;
 `;
@@ -137,8 +159,10 @@ fn worldError(error: f32, scale: f32) -> f32 {
     return error * select(1.0, scale, view.viewportAndLod.z < 0.0);
 }
 
+fn coarser() -> f32 { return max(1.0, bitcast<f32>(atomicLoad(&counters[COARSER]))); }
+
 fn allowedError(sphere: vec4f) -> f32 {
-    let limit = view.viewportAndLod.z;
+    let limit = view.viewportAndLod.z * coarser();
     if (limit >= 0.0) { return limit; }
     let vp = view.viewProj;
     let row = vec3f(vp[0].w, vp[1].w, vp[2].w);
@@ -212,28 +236,30 @@ fn facesAway(p: Placement, packed: u32, sphere: vec4f) -> bool {
 
 fn early() -> bool { return view.control.y == 0u; }
 
-fn putNode(list: u32, counter: u32, item: vec2u) {
+fn put(list: u32, room: u32, counter: u32, item: vec2u) {
     let at = atomicAdd(&counters[counter], 1u);
-    if (at < walk.items) { work[list + at] = item; } else { atomicAdd(&counters[DROPPED], 1u); }
+    if (at < room) { work[list + at] = item; } else { atomicAdd(&counters[DROPPED], 1u); }
 }
 
 fn putClusters(instance: u32, first: u32, count: u32) {
     let base = atomicLoad(&counters[FOUND_BASE]);
     let at = atomicAdd(&counters[FOUND], count);
     for (var i = 0u; i < count; i = i + 1u) {
-        if (at + i < walk.items) { work[base + at + i] = vec2u(instance, first + i); } else { atomicAdd(&counters[DROPPED], 1u); }
+        if (at + i < walk.clusters) { work[base + at + i] = vec2u(instance, first + i); } else { atomicAdd(&counters[DROPPED], 1u); }
     }
 }
 
 fn open(instance: u32, node: u32, info: vec4u, sphere: vec4f, scale: f32) {
     if (info.z < HIDDEN) {
-        putNode(atomicLoad(&counters[WRITE_BASE]), WRITE_COUNT, vec2u(instance, node));
+        put(atomicLoad(&counters[WRITE_BASE]), walk.items, WRITE_COUNT, vec2u(instance, node));
         return;
     }
-    if (walk.feedback != 0u) {
+    let page = info.w & ~CLOSED;
+    // The first page is always there, and settle uses its note.
+    if (walk.feedback != 0u && page != 0u) {
         // How many times too coarse the surface is without this leaf.
         let error = worldError(min(bitcast<f32>(info.x), 1e30), scale);
-        atomicMax(&notes[info.w & ~CLOSED], u32(16.0 * error / max(allowedError(sphere), error * 1e-8)));
+        atomicMax(&notes[page], u32(16.0 * error / max(allowedError(sphere), error * 1e-8)));
     }
     if (info.w < CLOSED) { putClusters(instance, info.y, info.z - HIDDEN); }
 }
@@ -247,7 +273,7 @@ fn visit(instance: u32, node: u32, p: Placement) {
     if (goodEnough(bitcast<f32>(info.x), sphere, p.scale, slack) || !onScreen(sphere)) { return; }
     if (early()) {
         if (!inSight(walk.prevViewProj, sphere)) {
-            putNode(walk.items * 2u, LATE_NODES, vec2u(instance, node | HIDDEN));
+            put(walk.items * 2u, walk.items, LATE_NODES, vec2u(instance, node | HIDDEN));
             return;
         }
     } else if (!inSight(view.viewProj, sphere)) { return; }
@@ -302,13 +328,59 @@ fn cullFound(@builtin(global_invocation_id) gid: vec3u) {
     let phase = view.control.y & 1u;
     if (early()) {
         if (!inSight(walk.prevViewProj, sphere)) {
-            putNode(walk.items * 4u, LATE_FOUND, item);
+            put(walk.items * 3u + walk.clusters, walk.clusters, LATE_FOUND, item);
             return;
         }
     } else if (!inSight(view.viewProj, sphere)) { return; }
     let cluster = item.y - p.first;
     let id = ((item.x + cluster / ${HIERARCHY_SECTION}u) << 14u) | (cluster % ${HIERARCHY_SECTION}u);
     if (!emitCluster(id, m, sphere.xyz, sphere.w, phase)) { atomicAdd(&counters[DROPPED], 1u); }
+}
+
+const STEADY = 0u;
+const FELL = 1u;
+const HOLDS = 2u;
+
+fn persistent(word: u32) -> f32 { return bitcast<f32>(atomicLoad(&counters[word])); }
+
+// Ends a view's last phase, and says how coarse its next frame is.
+//
+// Copies of one size can all change their level at the same error, so that the
+// lists are too full at one value and nearly empty at the next. A still picture
+// comes to rest because the last value that fitted is kept: if a finer picture
+// was too much, that value comes back and holds until the lists get emptier.
+@compute @workgroup_size(1)
+fn settle() {
+    let drawn = max(atomicLoad(&drawArgsAndVis[5]), atomicLoad(&drawArgsAndVis[9]));
+    let lost = atomicLoad(&counters[DROPPED]) != 0u;
+    let full = max(max(f32(atomicLoad(&counters[FULLEST])) / 1024.0, f32(drawn) / f32(view.offsets.w)), select(0.0, 1.2, lost));
+    let now = coarser();
+    let trend = atomicLoad(&counters[TREND]);
+    var next = now;
+    var after = STEADY;
+    if (full > 0.95) {
+        if (trend == FELL) {
+            next = persistent(FIT);
+            after = HOLDS;
+        } else { next = now * max(1.05, sqrt(full) * 1.1); }
+    } else if (trend == HOLDS && full > persistent(FIT_FULL) * 0.85) {
+        after = HOLDS;
+    } else if (now > 1.0 && full < 0.8) {
+        atomicStore(&counters[FIT], bitcast<u32>(now));
+        atomicStore(&counters[FIT_FULL], bitcast<u32>(full));
+        next = now * max(0.5, sqrt(full / 0.9));
+        after = FELL;
+    }
+    // An error of 512 pixels leaves nothing to save.
+    let vp = view.viewProj;
+    let pixels = abs(view.viewportAndLod.z) * length(vec3f(vp[0].y, vp[1].y, vp[2].y)) * view.viewportAndLod.y * 0.5;
+    next = clamp(next, 1.0, max(1.0, 512.0 / max(pixels, 1e-9)));
+    atomicStore(&counters[COARSER], bitcast<u32>(next));
+    atomicStore(&counters[TREND], after);
+    // Asks for another frame, which a scene that draws only on a change needs, or
+    // says that pieces are missing and that a coarser picture is no way out.
+    if (next != now) { atomicOr(&notes[0], NOTE_AGAIN); }
+    else if (lost) { atomicOr(&notes[0], NOTE_LOST); }
 }
 `;
 
@@ -319,7 +391,11 @@ const STEP_KERNELS = `
 @group(0) @binding(1) var<storage, read_write> counters: array<atomic<u32>, 16>;
 @group(0) @binding(2) var<storage, read_write> dispatch: array<u32, 4>;
 
-fn hand(count: u32) {
+// Passes the first room of the wanted entries on.
+fn hand(wanted: u32, room: u32, tested: u32) {
+    let count = min(wanted, room);
+    atomicMax(&counters[FULLEST], u32(ceil(1024.0 * f32(wanted) / f32(room))));
+    atomicAdd(&counters[tested], count);
     atomicStore(&counters[READ_COUNT], count);
     dispatch[0] = (count + 63u) / 64u;
     dispatch[1] = 1u;
@@ -327,36 +403,32 @@ fn hand(count: u32) {
 }
 
 @compute @workgroup_size(1) fn startEarly() {
-    for (var i = 0u; i < 16u; i = i + 1u) { atomicStore(&counters[i], 0u); }
+    for (var i = 0u; i < COARSER; i = i + 1u) { atomicStore(&counters[i], 0u); }
     atomicStore(&counters[FOUND_BASE], walk.items * 3u);
 }
 
 @compute @workgroup_size(1) fn startLate() {
     atomicStore(&counters[WRITE_BASE], walk.items * 2u);
     atomicStore(&counters[WRITE_COUNT], atomicLoad(&counters[LATE_NODES]));
-    atomicStore(&counters[FOUND_BASE], walk.items * 4u);
-    atomicStore(&counters[FOUND], min(atomicLoad(&counters[LATE_FOUND]), walk.items));
+    atomicStore(&counters[FOUND_BASE], walk.items * 3u + walk.clusters);
+    atomicStore(&counters[FOUND], atomicLoad(&counters[LATE_FOUND]));
 }
 
 @compute @workgroup_size(1) fn nextLevel() {
     let base = atomicLoad(&counters[WRITE_BASE]);
-    let count = min(atomicLoad(&counters[WRITE_COUNT]), walk.items);
+    let wanted = atomicLoad(&counters[WRITE_COUNT]);
     atomicStore(&counters[READ_BASE], base);
     atomicStore(&counters[WRITE_BASE], select(0u, walk.items, base == 0u));
     atomicStore(&counters[WRITE_COUNT], 0u);
-    atomicAdd(&counters[NODES_TESTED], count);
-    hand(count);
+    hand(wanted, walk.items, NODES_TESTED);
 }
 
-@compute @workgroup_size(1) fn nextClusters() {
-    let count = min(atomicLoad(&counters[FOUND]), walk.items);
-    atomicAdd(&counters[CLUSTERS_TESTED], count);
-    hand(count);
-}
+@compute @workgroup_size(1) fn nextClusters() { hand(atomicLoad(&counters[FOUND]), walk.clusters, CLUSTERS_TESTED); }
 `;
 
 export function hierarchyWalkWGSL(structsWGSL: string, emitWGSL: string): string {
-  return structsWGSL + BINDINGS + COUNTERS + emitWGSL + WALK_KERNELS;
+  const notes = `const NOTE_AGAIN = ${NOTE_AGAIN}u;\nconst NOTE_LOST = ${NOTE_LOST}u;\n`;
+  return structsWGSL + BINDINGS + COUNTERS + notes + emitWGSL + WALK_KERNELS;
 }
 
 export function hierarchyStepWGSL(): string {
@@ -364,13 +436,16 @@ export function hierarchyStepWGSL(): string {
 }
 
 type Step = "startEarly" | "startLate" | "nextLevel" | "nextClusters";
-type Kernel = "cullInstances" | "expandNodes" | "cullFound";
+type Kernel = "cullInstances" | "expandNodes" | "cullFound" | "settle";
 
 export class ClusterHierarchy {
   // Clusters that a phase can draw.
   draws = 0;
-  // Entries in each work list.
+  // Whether the scene has more clusters than the lists hold.
+  tight = false;
+  // Entries in each list of nodes and of clusters.
   #items = 0;
+  #clusters = 0;
   #device: HierarchyDevice;
   #layout: unknown;
   #stepLayout: unknown;
@@ -380,22 +455,22 @@ export class ClusterHierarchy {
   #data: HierarchyData | null = null;
   #walk: HierarchyBuffer;
   #work: HierarchyBuffer | null = null;
-  // One set for the camera and one for shadow maps, so that counters() is about the camera.
-  #counters: HierarchyBuffer[];
   #dispatch: HierarchyBuffer;
-  #stepGroups: unknown[];
+  // The camera, then the shadow maps. Each is as coarse as its own lists need.
+  #views: Array<{ counters: HierarchyBuffer; steps: unknown }> = [];
+  // How many shadow maps the last frame had, and this one so far.
+  #maps = 0;
+  #cast = 0;
   #groups: Array<{ bound: unknown[]; group: unknown }> = [];
-  #uniform = new ArrayBuffer(80);
+  #uniform = new ArrayBuffer(96);
   // The camera whose depth the Hi-Z texture holds.
   #seen = new Float32Array(16);
   #hiz: unknown = null;
 
   constructor(device: HierarchyDevice, structsWGSL: string, emitWGSL: string) {
     this.#device = device;
-    const buffer = (label: string, size: number, usage: number) => device.createBuffer({ label: "gosx-hierarchy-" + label, size, usage });
-    this.#walk = buffer("walk", 80, UNIFORM | COPY_DST);
-    this.#counters = ["counters", "view-counters"].map((label) => buffer(label, 64, STORAGE | COPY_SRC));
-    this.#dispatch = buffer("dispatch", 16, STORAGE | INDIRECT);
+    this.#walk = device.createBuffer({ label: "gosx-hierarchy-walk", size: 96, usage: UNIFORM | COPY_DST });
+    this.#dispatch = device.createBuffer({ label: "gosx-hierarchy-dispatch", size: 16, usage: STORAGE | INDIRECT });
     const bind = (label: string, types: string[]) => device.createBindGroupLayout({ label: "gosx-hierarchy-" + label, entries: types.map((type, binding) => (
       type === "texture"
         ? { binding, visibility: COMPUTE, texture: { sampleType: "unfilterable-float" } }
@@ -409,22 +484,29 @@ export class ClusterHierarchy {
           layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module, entryPoint } });
       }
     };
-    compile("walk", this.#layout, hierarchyWalkWGSL(structsWGSL, emitWGSL), ["cullInstances", "expandNodes", "cullFound"], this.#kernels);
+    compile("walk", this.#layout, hierarchyWalkWGSL(structsWGSL, emitWGSL), ["cullInstances", "expandNodes", "cullFound", "settle"], this.#kernels);
     compile("step", this.#stepLayout, hierarchyStepWGSL(), ["startEarly", "startLate", "nextLevel", "nextClusters"], this.#steps);
-    this.#stepGroups = this.#counters.map((counters) => device.createBindGroup({ label: "gosx-hierarchy-step", layout: this.#stepLayout,
-      entries: [this.#walk, counters, this.#dispatch].map((b, binding) => ({ binding, resource: { buffer: b } })) }));
   }
 
   // upload takes the asset and how many copies of it the scene has.
   upload(data: HierarchyData, copies: number): void {
-    const clusters = data.clusters * copies;
-    this.draws = hierarchyDrawLimit(clusters, this.#device.limits);
-    const items = Math.max(64, Math.min(clusters, WORK_ITEMS, Math.floor(largestBinding(this.#device.limits) / 40)));
-    if (items > this.#items) {
+    const limits = this.#device.limits, room = Math.floor(largestBinding(limits) / 8);
+    // With a little to spare, so that a list that holds the whole scene never
+    // looks too full to settle.
+    const all = Math.ceil(data.clusters * copies * 1.06);
+    this.draws = hierarchyDrawLimit(all, limits);
+    const items = Math.max(this.#items, 64, Math.min(all, NODE_ITEMS, Math.floor(room / 8)));
+    const clusters = Math.max(this.#clusters, 64, Math.min(all, CLUSTER_ITEMS, Math.floor(room / 4)));
+    if (items > this.#items || clusters > this.#clusters) {
       this.#work?.destroy?.();
-      this.#work = this.#device.createBuffer({ label: "gosx-hierarchy-work", size: items * 5 * 8, usage: STORAGE });
+      this.#work = this.#device.createBuffer({ label: "gosx-hierarchy-work", size: (items * 3 + clusters * 2) * 8, usage: STORAGE });
       this.#items = items;
+      this.#clusters = clusters;
     }
+    const tight = all > Math.min(this.#items, this.#clusters, this.draws);
+    // Nobody reads the notes of a scene that always fits, so it starts at full detail.
+    if (this.tight && !tight) for (const { counters } of this.#views) this.#device.queue.writeBuffer(counters, 0, new Uint8Array(64));
+    this.tight = tight;
     if (this.#data === data) return;
     this.#tree?.destroy?.();
     this.#tree = this.#device.createBuffer({ label: "gosx-hierarchy-tree", size: data.tree.byteLength, usage: STORAGE | COPY_DST });
@@ -434,14 +516,27 @@ export class ClusterHierarchy {
   // ClusterPages fills the tree's buffer.
   tree(): HierarchyBuffer | null { return this.#tree; }
 
-  counters(): HierarchyBuffer { return this.#counters[0]!; }
+  // What the last frame counted, for the camera and then for each shadow map.
+  counters(): HierarchyBuffer[] { return this.#views.slice(0, 1 + this.#maps).map((view) => view.counters); }
+
+  // counts explains a copy of five words from byte 32 on of each of counters().
+  counts(words: Uint32Array): Record<string, number> {
+    const at = (view: number) => ({ dropped: words[view * 5 + 2]!, coarser: Math.max(1, new Float32Array(words.slice(view * 5 + 4, view * 5 + 5).buffer)[0]!) });
+    const maps = Array.from({ length: Math.max(0, words.length / 5 - 1) }, (_, i) => at(i + 1));
+    return { nodesTested: words[0]!, clustersTested: words[1]!, clustersDropped: at(0).dropped, coarser: at(0).coarser,
+      shadowClustersDropped: maps.reduce((sum, map) => sum + map.dropped, 0), shadowCoarser: Math.max(1, ...maps.map((map) => map.coarser)) };
+  }
 
   // encode records one phase into pass. Draw records go where the scene's own
   // cull shader puts them.
   encode(pass: HierarchyComputePass, scene: HierarchyScene, viewProj: ArrayLike<number>, phase: number): boolean {
     const data = this.#data;
     if (!data || !this.#tree) return false;
-    if (phase === 0) this.#writeWalk(data, scene, viewProj);
+    if (phase === 0) {
+      this.#writeWalk(data, scene, viewProj);
+      this.#maps = this.#cast;
+      this.#cast = 0;
+    }
     this.#record(pass, data, scene, phase, 0);
     return true;
   }
@@ -450,14 +545,17 @@ export class ClusterHierarchy {
   // It goes with the camera's phases of the same frame. slot tells the maps of
   // a frame apart.
   encodeView(pass: HierarchyComputePass, scene: HierarchyScene, slot: number): void {
-    if (this.#data && this.#tree) this.#record(pass, this.#data, scene, 2 + slot, 1);
+    if (!this.#data || !this.#tree) return;
+    this.#maps = this.#cast = slot + 1;
+    this.#record(pass, this.#data, scene, 2 + slot, 1 + slot);
   }
 
-  #record(pass: HierarchyComputePass, data: HierarchyData, scene: HierarchyScene, phase: number, counters: number): void {
-    const group = this.#group(scene, phase, this.#counters[counters]!);
+  #record(pass: HierarchyComputePass, data: HierarchyData, scene: HierarchyScene, phase: number, view: number): void {
+    const { counters, steps } = this.#views[view] ??= this.#newView();
+    const group = this.#group(scene, phase, counters);
     const step = (name: Step) => {
       pass.setPipeline(this.#steps[name]);
-      pass.setBindGroup(0, this.#stepGroups[counters]);
+      pass.setBindGroup(0, steps);
       pass.dispatchWorkgroups(1);
     };
     const run = (name: Kernel) => {
@@ -477,12 +575,23 @@ export class ClusterHierarchy {
     step("nextClusters");
     run("cullFound");
     pass.dispatchWorkgroupsIndirect(this.#dispatch, 0);
+    if (phase === 0) return;
+    run("settle");
+    pass.dispatchWorkgroups(1);
+  }
+
+  #newView(): { counters: HierarchyBuffer; steps: unknown } {
+    const counters = this.#device.createBuffer({ label: "gosx-hierarchy-counters", size: 64, usage: STORAGE | COPY_SRC | COPY_DST });
+    const steps = this.#device.createBindGroup({ label: "gosx-hierarchy-step", layout: this.#stepLayout,
+      entries: [this.#walk, counters, this.#dispatch].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    return { counters, steps };
   }
 
   destroy(): void {
-    for (const buffer of [this.#walk, this.#work, ...this.#counters, this.#dispatch, this.#tree]) buffer?.destroy?.();
+    for (const buffer of [this.#walk, this.#work, this.#dispatch, this.#tree, ...this.#views.map((view) => view.counters)]) buffer?.destroy?.();
     this.#tree = this.#data = null;
     this.#groups = [];
+    this.#views = [];
   }
 
   #writeWalk(data: HierarchyData, scene: HierarchyScene, viewProj: ArrayLike<number>): void {
@@ -491,7 +600,7 @@ export class ClusterHierarchy {
     if (this.#hiz !== scene.hiz) this.#seen.set(viewProj);
     this.#hiz = scene.hiz;
     new Float32Array(this.#uniform).set(this.#seen);
-    new Uint32Array(this.#uniform).set([scene.instanceCount, data.clusters, this.#items, data.feedback ? 1 : 0], 16);
+    new Uint32Array(this.#uniform).set([scene.instanceCount, data.clusters, this.#items, data.feedback ? 1 : 0, this.#clusters], 16);
     this.#device.queue.writeBuffer(this.#walk, 0, new Uint8Array(this.#uniform));
     this.#seen.set(viewProj);
   }
