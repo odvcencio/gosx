@@ -383,6 +383,15 @@
     });
   }
 
+  function startFeatures(features, manifest, reuseIDs, isNavigation) {
+    return Promise.all(features.map(function(feature) {
+      if (!feature || typeof feature.runtimeReady !== "function") {
+        return null;
+      }
+      return feature.runtimeReady(manifest, reuseIDs, isNavigation);
+    }));
+  }
+
   async function runRuntimeReadyForPendingManifest() {
     if (typeof window.__gosx_text_layout === "function" && window.__gosx_text_layout !== gosxTextLayout) {
       adoptTextLayoutImpl(window.__gosx_text_layout);
@@ -406,13 +415,7 @@
     }
 
     const manifest = pendingManifest;
-    const features = await pendingFeatureLoad;
-    await Promise.all(features.map(function(feature) {
-      if (!feature || typeof feature.runtimeReady !== "function") {
-        return null;
-      }
-      return feature.runtimeReady(manifest, pendingEngineReuseIDs, pendingIsNavigationBootstrap);
-    }));
+    await startFeatures(await pendingFeatureLoad, manifest, pendingEngineReuseIDs, pendingIsNavigationBootstrap);
     window.__gosx.ready = true;
     refreshGosxDocumentState("ready");
     document.dispatchEvent(new CustomEvent("gosx:ready"));
@@ -611,6 +614,49 @@
     await pendingFeatureLoad;
     window.__gosx_runtime_ready();
   }
+
+  // --------------------------------------------------------------------------
+  // Manifest deltas from streamed deferred blocks
+  // --------------------------------------------------------------------------
+
+  // A ctx.DeferState / ctx.SuspenseState block can register islands, engines,
+  // hubs and controllers after the page manifest has flushed. The server sends
+  // them as a manifest of their own after the fragment, and the chunk script
+  // calls window.__gosx.applyManifestDelta(delta), or queues the delta on
+  // window.__gosx_manifest_deltas when this runtime has not booted yet.
+  // Deltas apply one at a time, after the page's own boot has finished, so a
+  // delta never mounts into a runtime that is still starting.
+  let manifestDeltaTail = Promise.resolve();
+
+  function applyManifestDelta(delta) {
+    manifestDeltaTail = manifestDeltaTail.then(function() {
+      return mountManifestDelta(delta);
+    }).catch(function(error) {
+      console.error("[gosx] manifest delta failed:", error);
+    });
+    return manifestDeltaTail;
+  }
+
+  async function mountManifestDelta(delta) {
+    while (!window.__gosx.ready) await new Promise(function(resolve) { setTimeout(resolve, 25); });
+    inflateManifestShaderLibs(delta);
+    const features = ensureManifestFeatures(delta);
+    if (manifestNeedsWASMRuntime(delta) && !runtimeReady()) {
+      // The page started without the WASM runtime. Its ready signal starts
+      // pendingManifest, which must not start a second time.
+      const pageManifest = pendingManifest;
+      pendingManifest = null;
+      try {
+        await gosxRuntime.loader.load(delta.runtime, delta);
+      } finally {
+        pendingManifest = pageManifest;
+      }
+    }
+    await startFeatures(await features, delta, new Set(), false);
+  }
+
+  window.__gosx.applyManifestDelta = applyManifestDelta;
+  window.__gosx_manifest_deltas?.forEach(applyManifestDelta);
 
   gosxHost.lifecycle = Object.assign(gosxHost.lifecycle || {}, { bootstrapPage, disposePage, reusableEngines });
   gosxHostCompatibility.install("__gosx_bootstrap_page", bootstrapPage);

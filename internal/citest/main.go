@@ -809,6 +809,7 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99},
 	"TestScene3DObjectBatchPixels":            0, // 33s
 	"TestScene3DVisBufferShadowPixels":        0, // 18s
 	"TestScene3DSWRasterPixels":               0, // 14s
+	"TestDeferredIslandsHydrate":              0, // 241s
 
 	"TestDocsGalleryInitializesPageOwnedDemoScripts":      1, // 340s with the docs build
 	"TestScene3DFoliagePixelsOnWebGPU":                    1, // 144s

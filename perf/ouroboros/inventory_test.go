@@ -576,6 +576,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_hdr_api",
 		// Lazy Scene3D Gaussian Splatting chunk (bootstrap-feature-scene3d-splat.js).
 		"__gosx_scene3d_splat_api",
+		// Manifests of streamed sections that arrive before the page runtime
+		// starts (server/stream.go fills it, the runtime empties it).
+		"__gosx_manifest_deltas",
 		// Parts split out of the core and WebGPU chunks: camera controls, pointer input, the WebGPU post chain and the GPU-driven host.
 		"__gosx_scene3d_controls_api", "__gosx_scene3d_input_api", "__gosx_scene3d_webgpu_post_api", "__gosx_scene3d_gpu_driven_host_api",
 		// Transitions, clip poses and animated materials after the first frame.
